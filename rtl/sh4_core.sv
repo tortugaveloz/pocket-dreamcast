@@ -297,6 +297,8 @@ module sh4_core
            | (touches_t(u) & (fpu_tpend | e_fcmp));
     // irreversible starts (multiplier, FPU) and stores/maintenance when the store path is full
     hz_misc = ((u.mulk != MU_NONE || u.fp) & e_ld) | ((u.is_st | (u.mop != MO_NONE)) & dw_full)
+            // STC SR reads T / M / Q at issue: a writer of them in EX or MEM is waited for
+            | (u.crr & (u.cr == CR_SR) & ((e.v & (e.u.wr_t | e.u.wr_mq)) | (m.v & (m.t_we | m.mq_we))))
             // the shift amount of SHAD / SHLD is read at issue: a load in MEM (or a producer in EX, which the sequence excludes) waits
             | (u.is_alu & (u.aop == A_SHAD || u.aop == A_SHLD) & ((m_p1.en & (m_p1.idx == ib0.pb)) | (ex_w0 & (e.pw0 == ib0.pb))));
   end
@@ -330,6 +332,17 @@ module sh4_core
     s_w0 = mp0.en && (mp0.idx == idx);
     fsel = s_m0 ? 2'd1 : s_w1 ? 2'd3 : s_w0 ? 2'd2 : 2'd0;
   endfunction
+  // control-register read at issue (STC / STS): the writers have committed (hz_cr, hz_mac, hz_fp; T / M / Q: hz_misc)
+  logic [31:0] cr_iss;
+  always_comb begin
+    case (u.cr)
+      CR_SR:   cr_iss = sr_val;
+      CR_GBR:  cr_iss = gbr;      CR_VBR:  cr_iss = vbr;     CR_SSR:  cr_iss = ssr;   CR_SPC: cr_iss = spc;
+      CR_SGR:  cr_iss = sgr;      CR_DBR:  cr_iss = dbr;     CR_MACH: cr_iss = mach;  CR_MACL: cr_iss = macl;
+      CR_PR:   cr_iss = pr_r;     CR_FPUL: cr_iss = fpul_o;  CR_FPSCR:cr_iss = fpscr_o;
+      default: cr_iss = 32'd0;
+    endcase
+  end
   ebun_t e_n;
   // register-indirect targets known at issue: RTS (PR is current: the control-register hazard holds it until writers commit),
   // JMP / JSR when the register needs no forwarding; they redirect from here like the statically predicted branches
@@ -363,6 +376,11 @@ module sh4_core
       endcase
     end
     e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb; e_n.sqs = ib0.sqstep; e_n.sal = {4{e_n.sa}}; e_n.sbl = {4{e_n.sb}};
+    // the ALU's second operand: a control register read now (STC / STS: the ALU moves it), minus the size for @-Rn (the ALU
+    // forms the new pointer), otherwise vb.  The result select then has three inputs (adder, shifter, other ALU ops).
+    e_n.vba = e_n.vb;
+    if (u.crr) begin e_n.vba = cr_iss; e_n.sbl = 8'd0; e_n.u.aop = A_MOV; end
+    if (is_memop(u) && u.am == AM_PRE) begin e_n.vba = e_n.vr; e_n.sbl = 8'd0; e_n.u.aop = A_ADD; end
     begin
       logic [31:0] shb;                          // Rm with the MEM-stage result bypassed (only bits 31 and 4:0 are used)
       shb = (m_p0.en && m_p0.idx == ib0.pb) ? m_p0.data : bvb;
@@ -376,9 +394,9 @@ module sh4_core
               (u.aop == A_NEG) | (u.aop == A_NEGC) | (u.aop == A_DT) | (u.aop == A_DIV1);
       s_shd = (u.aop == A_SHAD) | (u.aop == A_SHLD);
       e_n.ts = u.is_alu ? (s_sum ? 3'b001 : 3'b010) : 3'b100;
-      if (is_memop(u))   e_n.rs = (u.am == AM_PRE) ? 6'b100000 : 6'b000001;
+      if (is_memop(u))   e_n.rs = 6'b000001;                     // @Rm+ / @-Rn: the pointer from the adder
       else if (u.is_alu) e_n.rs = s_sum ? 6'b000001 : s_shd ? 6'b000010 : 6'b000100;
-      else if (u.crr)    e_n.rs = 6'b010000;
+      else if (u.crr)    e_n.rs = 6'b000100;                     // the control register, moved by the ALU
       else               e_n.rs = 6'b000000;
     end
   end
@@ -396,7 +414,7 @@ module sh4_core
     for (int k = 0; k < 4; k++) begin          // one select copy per byte lane
       case (e.sal[2*k +: 2]) 2'd0: opa[8*k +: 8] = e.va[8*k +: 8]; 2'd1: opa[8*k +: 8] = m_p0.data[8*k +: 8];
                              2'd2: opa[8*k +: 8] = w_p0.data[8*k +: 8]; default: opa[8*k +: 8] = w_p1.data[8*k +: 8]; endcase
-      case (e.sbl[2*k +: 2]) 2'd0: opb[8*k +: 8] = e.vb[8*k +: 8]; 2'd1: opb[8*k +: 8] = m_p0.data[8*k +: 8];
+      case (e.sbl[2*k +: 2]) 2'd0: opb[8*k +: 8] = e.vba[8*k +: 8]; 2'd1: opb[8*k +: 8] = m_p0.data[8*k +: 8];
                              2'd2: opb[8*k +: 8] = w_p0.data[8*k +: 8]; default: opb[8*k +: 8] = w_p1.data[8*k +: 8]; endcase
     end
     case (e.sa2) 2'd0: opa2 = e.va; 2'd1: opa2 = m_p0.data; 2'd2: opa2 = w_p0.data; default: opa2 = w_p1.data; endcase
@@ -461,16 +479,6 @@ module sh4_core
   assign dr_size = e.u.sz;
 
   // control-register read
-  logic [31:0] cr_val;
-  always_comb begin
-    case (e.u.cr)
-      CR_SR:   cr_val = {sr_val[31:10], m_f, q_f, sr_val[7:1], t_f};
-      CR_GBR:  cr_val = gbr;      CR_VBR:  cr_val = vbr;     CR_SSR:  cr_val = ssr;   CR_SPC: cr_val = spc;
-      CR_SGR:  cr_val = sgr;      CR_DBR:  cr_val = dbr;     CR_MACH: cr_val = mach;  CR_MACL: cr_val = macl;
-      CR_PR:   cr_val = pr_r;     CR_FPUL: cr_val = fpul_o;  CR_FPSCR:cr_val = fpscr_o;
-      default: cr_val = 32'd0;
-    endcase
-  end
 
   // branch resolution (EX); the redirect itself is registered
   logic        br_v, br_jump, br_cond, br_taken, br_redir;
@@ -526,7 +534,7 @@ module sh4_core
     logic [31:0] w0d;
     // one-hot select decided at issue (e.rs): @-Rn writes the address, @Rm+ the ALU's base + size
     w0d = ({32{e.rs[0]}} & alu_sum) | ({32{e.rs[1]}} & alu_shd) | ({32{e.rs[2]}} & alu_oth) |
-          ({32{e.rs[4]}} & cr_val)  | ({32{e.rs[5]}} & ls_ea);          // (MT ops write only T; MOV Rm,Rn is an ALU move)
+          32'd0;                                                     // (MT ops write only T; MOV Rm,Rn is an ALU move)
     mp0_n = '{en: ev & e.u.wr0, ld: 1'b0, idx: e.pw0, data: w0d};
     mp1_n = '{en: ev & e.u.wr1, ld: 1'b1, idx: e.pw1, data: 32'd0};
   end
