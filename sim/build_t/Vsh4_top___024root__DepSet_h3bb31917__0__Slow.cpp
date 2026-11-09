@@ -2666,10 +2666,6 @@ VL_ATTR_COLD void Vsh4_top___024root___stl_sequent__TOP__0(Vsh4_top___024root* v
                                                   >> 0x16U) 
                                                  & (vlSelf->sh4_top__DOT__core__DOT__m[5U] 
                                                     >> 0xbU));
-    vlSelf->sh4_top__DOT__core__DOT__fpu_ser = (1U 
-                                                & ((~ (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dn)) 
-                                                   | (0U 
-                                                      != (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__enable))));
     vlSelf->sh4_top__DOT__core__DOT__fpu_busy = ((0U 
                                                   != (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__st)) 
                                                  | ((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ldpend) 
@@ -3580,7 +3576,7 @@ VL_ATTR_COLD void Vsh4_top___024root___stl_sequent__TOP__0(Vsh4_top___024root* v
                                                  | (IData)(vlSelf->sh4_top__DOT__core__DOT__m_fplong)) 
                                                 | (((vlSelf->sh4_top__DOT__core__DOT__ib0[1U] 
                                                      >> 0x15U) 
-                                                    & (IData)(vlSelf->sh4_top__DOT__core__DOT__fpu_ser)) 
+                                                    & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ser_q)) 
                                                    & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__pe_r))))) 
                                             | (([&]() {
                         vlSelf->__Vfunc_sh4_top__DOT__core__DOT__touches_t__22__u[0U] 
@@ -6572,7 +6568,6 @@ VL_ATTR_COLD void Vsh4_top___024root___ctor_var_reset(Vsh4_top___024root* vlSelf
     vlSelf->sh4_top__DOT__core__DOT__rr_i_tgt = VL_RAND_RESET_I(32);
     vlSelf->sh4_top__DOT__core__DOT__rp_pc = VL_RAND_RESET_I(32);
     vlSelf->sh4_top__DOT__core__DOT__fpu_busy = VL_RAND_RESET_I(1);
-    vlSelf->sh4_top__DOT__core__DOT__fpu_ser = VL_RAND_RESET_I(1);
     vlSelf->sh4_top__DOT__core__DOT__fp_ser_act = VL_RAND_RESET_I(1);
     vlSelf->sh4_top__DOT__core__DOT__fpscr_o = VL_RAND_RESET_I(32);
     vlSelf->sh4_top__DOT__core__DOT__d_seq = VL_RAND_RESET_I(1);
@@ -6720,6 +6715,7 @@ VL_ATTR_COLD void Vsh4_top___024root___ctor_var_reset(Vsh4_top___024root* vlSelf
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__flagr = VL_RAND_RESET_I(5);
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__rm = VL_RAND_RESET_I(2);
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fpul = VL_RAND_RESET_I(32);
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ser_q = VL_RAND_RESET_I(1);
     for (int __Vi0 = 0; __Vi0 < 4; ++__Vi0) {
         vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ri[__Vi0] = VL_RAND_RESET_I(5);
     }

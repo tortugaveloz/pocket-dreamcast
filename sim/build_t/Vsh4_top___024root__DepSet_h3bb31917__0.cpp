@@ -2370,10 +2370,6 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__1(Vsh4_top___024root* 
         = (IData)((((IData)(sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__eff_fl) 
                     >> 5U) | (0U != ((IData)(sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__eff_fl) 
                                      & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__enable)))));
-    vlSelf->sh4_top__DOT__core__DOT__fpu_ser = (1U 
-                                                & ((~ (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dn)) 
-                                                   | (0U 
-                                                      != (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__enable))));
     vlSelf->sh4_top__DOT__core__DOT__fpscr_o = (((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fr) 
                                                  << 0x15U) 
                                                 | (((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__sz) 
@@ -2727,7 +2723,7 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__1(Vsh4_top___024root* 
                                                  | (IData)(vlSelf->sh4_top__DOT__core__DOT__m_fplong)) 
                                                 | (((vlSelf->sh4_top__DOT__core__DOT__ib0[1U] 
                                                      >> 0x15U) 
-                                                    & (IData)(vlSelf->sh4_top__DOT__core__DOT__fpu_ser)) 
+                                                    & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ser_q)) 
                                                    & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__pe_r))))) 
                                             | (([&]() {
                         vlSelf->__Vfunc_sh4_top__DOT__core__DOT__touches_t__22__u[0U] 

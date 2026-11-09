@@ -48,7 +48,8 @@ module sh4_fpu
   logic [31:0] fpul;
   assign fpscr_o = {10'd0, fr, sz, pr, dn, cause, enable, flagr, rm};
   assign fpul_o  = fpul;
-  assign ser_needed = ~dn | (|enable);
+  logic ser_q;                                   // registered copy of ~DN | any enable (decides serialisation at issue)
+  assign ser_needed = ser_q;
 
   function automatic logic [4:0] phys(input logic [4:0] f, input logic frb);   // {other-bank, idx} -> FPR number
     phys = {f[4] ^ frb, f[3:0]};
@@ -173,7 +174,7 @@ module sh4_fpu
     fma_v <= 1'b0; ds_v <= 1'b0; ms_v <= 1'b0; dt_v <= 1'b0;
     if (exc_ack) exc_v <= 1'b0;
     if (rst) begin
-      fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01;
+      ser_q <= 1'b0; fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01;
       st <= S_IDLE; ldpend <= 1'b0; exc_v <= 1'b0; got <= 3'd0; row <= 3'd0; ph <= 1'b0;
     end else begin
       // ---- control register writes
@@ -181,6 +182,7 @@ module sh4_fpu
       if (fpscr_wr) begin
         fr <= cw_data[21]; sz <= cw_data[20]; pr <= cw_data[19]; dn <= cw_data[18]; cause <= cw_data[17:12];
         enable <= cw_data[11:7]; flagr <= cw_data[6:2]; rm <= cw_data[1:0];
+        ser_q <= ~cw_data[18] | (|cw_data[11:7]);
       end
       // ---- FP load completes
       if (ld_v) begin we1 <= 1'b1; wi1 <= phys(ld_fn, fr); wd1 <= ld_data; ldpend <= 1'b0; end
