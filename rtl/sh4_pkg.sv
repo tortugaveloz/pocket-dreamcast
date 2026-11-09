@@ -287,6 +287,7 @@ package sh4_pkg;
     logic [11:0] ecode;
     logic        pred;
     logic [4:0]  pw0, pw1;
+    logic [2:0]  sqs;            // index of the micro-op within its instruction
     logic [11:0] cwm;            // control registers the micro-op writes
     logic [5:0]  adc;            // adder controls (adder_ctl)
     logic [7:0]  ef;             // flags used by the issue logic: 0 srw, 1 rte, 2 mul, 3 load, 4 load writes a register, 5 long FP, 6 FP, 7 FP compare
@@ -312,6 +313,7 @@ package sh4_pkg;
     logic [2:0]  st_op;        // 0 store, 1 OCBI, 2 PREF
     logic [11:0] cwm;          // control registers written
     logic        exany;        // exc | trapa
+    logic [2:0]  sqs;          // index of the micro-op within its instruction (a replay resumes there)
     logic        memop;        // a load / store / maintenance access
     logic        mem_int;      // ... whose address is one of the registers owned by the core
     logic        creg;         // ... or one owned by the cache / store-queue block (classified in EX, registered)

@@ -4,6 +4,7 @@ import sys, os, random, struct, subprocess, tempfile
 sys.path.insert(0, os.path.dirname(__file__))
 import fpu_model as M
 T = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SIMT = os.environ.get('FPU_SIM_ROOT', T)          # where sim/fpu/build_* are (a mutated copy for tools/mutate.sh)
 unit = sys.argv[1]; N = int(sys.argv[2]) if len(sys.argv) > 2 else 20000
 R = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 SPECIAL = [0, 0x80000000, 0x3F800000, 0xBF800000, 0x7F7FFFFF, 0xFF7FFFFF, 0x00800000, 0x80800000, 0x00000001, 0x007FFFFF,
@@ -41,7 +42,7 @@ if unit == 'dot':
         dv.append((rm, dn, xs, ys))
     d = tempfile.mkdtemp(dir=os.environ.get('WORK', '/tmp'))
     open(d + '/v.txt', 'w').write('\n'.join('%x %x %s %s' % (rm, dn, ' '.join('%08x' % x for x in xs), ' '.join('%08x' % y for y in ys)) for rm, dn, xs, ys in dv) + '\n')
-    subprocess.run([f'{T}/sim/fpu/build_dot/VTOP', d + '/v.txt', d + '/r.txt'], check=True)
+    subprocess.run([f'{SIMT}/sim/fpu/build_dot/VTOP', d + '/v.txt', d + '/r.txt'], check=True)
     res = [tuple(int(x, 16) for x in l.split()) for l in open(d + '/r.txt')]
     bad = 0; far = 0
     for (rm, dn, xs, ys), (rb, rf) in zip(dv, res):
@@ -59,7 +60,7 @@ if unit == 'dot':
 d = tempfile.mkdtemp(dir=os.environ.get('WORK', '/tmp'))
 open(d + '/v.txt', 'w').write('\n'.join('%x %x %x %08x %08x %08x' % v for v in vec) + '\n')
 exe = {'fma': 'build_fma', 'divsqrt': 'build_divsqrt', 'misc': 'build_misc'}[unit]
-subprocess.run([f'{T}/sim/fpu/{exe}/VTOP', d + '/v.txt', d + '/r.txt'], check=True)
+subprocess.run([f'{SIMT}/sim/fpu/{exe}/VTOP', d + '/v.txt', d + '/r.txt'], check=True)
 res = [tuple(int(x, 16) for x in l.split()) for l in open(d + '/r.txt')]
 if unit == 'misc': res = [(r[0], r[1], r[2]) for r in res]
 bad = 0

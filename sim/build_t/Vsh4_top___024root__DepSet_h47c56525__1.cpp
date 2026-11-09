@@ -1280,9 +1280,11 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__2(Vsh4_top___024root* 
                                            & sh4_top__DOT__core__DOT__d_ent[0U]) 
                                           | (((IData)(vlSelf->sh4_top__DOT__core__DOT__d_seq) 
                                               << 4U) 
-                                             | (1U 
-                                                & ((~ (IData)(vlSelf->sh4_top__DOT__core__DOT__d_seq)) 
-                                                   | (IData)(vlSymsp->TOP__sh4_top__DOT__core__DOT__dec.seq_last)))));
+                                             | (((IData)(vlSelf->sh4_top__DOT__core__DOT__dec_step) 
+                                                 << 1U) 
+                                                | (1U 
+                                                   & ((~ (IData)(vlSelf->sh4_top__DOT__core__DOT__d_seq)) 
+                                                      | (IData)(vlSymsp->TOP__sh4_top__DOT__core__DOT__dec.seq_last))))));
     sh4_top__DOT__core__DOT__d_ent[5U] = ((0xe7ffffffU 
                                            & sh4_top__DOT__core__DOT__d_ent[5U]) 
                                           | ((((5U 

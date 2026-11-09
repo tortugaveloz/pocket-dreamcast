@@ -70,6 +70,8 @@ VL_ATTR_COLD void Vsh4_top_sh4_decode___ctor_var_reset(Vsh4_top_sh4_decode* vlSe
     vlSelf->__Vfunc_RB__19__x = VL_RAND_RESET_I(3);
     vlSelf->__Vfunc_RB__28__Vfuncout = VL_RAND_RESET_I(6);
     vlSelf->__Vfunc_RB__28__x = VL_RAND_RESET_I(3);
+    vlSelf->__Vfunc_RB__29__Vfuncout = VL_RAND_RESET_I(6);
+    vlSelf->__Vfunc_RB__29__x = VL_RAND_RESET_I(3);
     vlSelf->__Vfunc_R__34__Vfuncout = VL_RAND_RESET_I(6);
     vlSelf->__Vfunc_R__34__x = VL_RAND_RESET_I(4);
     vlSelf->__Vfunc_R__46__Vfuncout = VL_RAND_RESET_I(6);

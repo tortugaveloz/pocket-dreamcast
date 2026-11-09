@@ -1,9 +1,15 @@
-# FPU (stage B)
+# FPU
 
 Modules: `sh4_fpu.sv` (controller: 32 registers in two banks, FPSCR, FPUL, sequencing), `sh4_fpu_fma.sv`
-(FADD FSUB FMUL FMAC, fused, six register stages), `sh4_fpu_divsqrt.sv` (FDIV FSQRT, bit-serial, 27 cycles),
-`sh4_fpu_misc.sv` (FLOAT FTRC FCMP, one stage), `sh4_fpu_dot.sv` (FIPR / one FTRV row, four multipliers, six stages),
+(FADD FSUB FMUL FMAC, fused, 10 register stages), `sh4_fpu_divsqrt.sv` (FDIV FSQRT, bit-serial, about 30 cycles),
+`sh4_fpu_misc.sv` (FLOAT FTRC FCMP, 4 stages), `sh4_fpu_dot.sv` (FIPR / one FTRV row, four multipliers, 11 stages),
 `sh4_fp_pkg.sv` (classification, rounding and packing, double<->single). Decode of `0xFxxx` is in `sh4_decode.sv`.
+The units were pipelined deeply (every stage a few logic levels) to reach 100 MHz; each unit alone closes timing with
+margin (docs/area.md). The price is latency.
+
+How an operation flows: the operands are read from the FPR file while the instruction is in the issue stage and registered;
+the controller acts on the command one cycle after it leaves EX (so that a flush of the instruction behind a cache miss can
+still cancel it); a PR=1 operation spends one more cycle converting its double operands; then the unit.
 
 Instructions: FADD FSUB FMUL FDIV FSQRT FMAC FLDI0 FLDI1 FNEG FABS FCMP/EQ FCMP/GT FLOAT FTRC FCNVSD FCNVDS FIPR FTRV
 FRCHG FSCHG, FMOV in all SZ=0 and SZ=1 forms (including XD registers), FLDS FSTS, LDS/STS (.L) FPUL and FPSCR.
@@ -64,24 +70,26 @@ Behaviour fixed by this design where the manual leaves room or the real unit dif
 
 ## Performance (RTL, 100 MHz)
 
-The FPU takes **one FP-class instruction at a time**: a younger FP instruction waits until the previous one has
-completed; integer instructions (and T-free branches) run in the shadow of an FP computation. `tools/bench_fp.sh`
-(cycles per loop iteration of the loop `op; dt; bf`):
+The FPU takes **one FP-class instruction at a time**: a younger FP instruction waits until the previous one has completed
+and its register write has landed; integer instructions run in the shadow of an FP computation. `tools/bench_fp.sh`
+(cycles per iteration of the loop `op; dt; bf`, ideal memory; the loop's taken branch costs 3 of them):
 
-| Operation | cycles in this core | Real SH-4 (Table 8.3), cycles at 200 MHz: issue / latency |
+| Operation | cycles per iteration here | Real SH-4 (Table 8.3), cycles at 200 MHz: issue / latency |
 |---|---|---|
-| FADD, FSUB, FMUL, FMAC | 9 | 1 / 3-4 |
-| FDIV | 32 | 1 (but 12-13 busy) / 12-13 |
-| FSQRT | 31 | 1 / 11-12 |
-| FLOAT + FTRC (two instructions) | 9 | 1 / 3-4 each |
-| FIPR | 10 | 1 / 4-5 |
-| FTRV | 14 | 1 (4 busy) / 5-8 |
-| FMOV load + store of one word | 9 | 1 / 2 |
+| FADD, FSUB, FMUL, FMAC | 17 | 1 / 3-4 |
+| FDIV | 37 | 1 (but 12-13 busy) / 12-13 |
+| FSQRT | 36 | 1 / 11-12 |
+| FLOAT + FTRC (two instructions) | 19 | 1 / 3-4 each |
+| FIPR | 18 | 1 / 4-5 |
+| FTRV | 22 | 1 (4 busy) / 5-8 |
+| FMOV load + store of one word | 11 | 1 / 2 |
 
-(9 cycles = 1 for D, 1 for E/go, 6 for the fused pipeline, 1 write; the loop overhead hides in the shadow.) An FP
-operation therefore costs about 4-6x the real chip's latency in time and, because nothing overlaps, up to 18x in
-throughput for independent operations. A scoreboard on the 32 registers, a write-back slot calendar and operand
-reads for pairs of FP instructions would restore the overlap; they were not built.
+An FP operation therefore costs about 8-10x the real chip's time for a dependent chain (about 14 cycles at 100 MHz against 3-4 at
+200 MHz) and, because nothing overlaps, more than that in throughput for independent operations. This is the largest
+performance risk of the CPU: a Dreamcast game spends a large share of its time in FIPR / FTRV / FMAC / FADD sequences. What it
+would take: a scoreboard on the 32 registers, a write-back calendar, and operand reads for pairs of FP instructions so that
+the pipelined units (which accept one operation per cycle) overlap independent operations; none of that was built.
+The latency itself could be traded against the clock: with 100 MHz on this device the units need these depths.
 
 ## Area of the options (stage B)
 

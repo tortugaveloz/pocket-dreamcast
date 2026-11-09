@@ -12,27 +12,34 @@ How it is verified: [docs/verification.md](docs/verification.md).
 
 ## Decisions
 
-* **One clock, 100 MHz.** The real console's SH-4 runs at 200 MHz, dual-issue. Everything here (core, FPU, MMU,
-  caches, store queues) is on a single 100 MHz clock; the interfaces to the future peripherals (INTC, BSC, TMU,
-  DMAC, PowerVR2, AICA) are plain synchronous ports on that clock.
+* **One clock, 100 MHz.** The real console's SH-4 runs at 200 MHz, dual-issue. Everything here (core, FPU, caches, store
+  queues) is on a single 100 MHz clock; the interfaces to the future peripherals (INTC, BSC, TMU, DMAC, PowerVR2, AICA) are
+  plain synchronous ports on that clock (`sh4_top`: interrupts, a read channel, a write channel). **The timing target is not
+  met yet**: see docs/area.md for the measured Fmax and the paths that remain.
+* **Single issue.** The first version had optional dual issue; it cost +32 % logic and 2 ns of critical path for 0-12 % fewer
+  cycles on the benchmark loops (docs/cpu.md, 1.3). The core that targets 100 MHz is single issue with a 7-stage pipeline.
 * **fp64 is fp32.** `FPSCR.PR = 1` instructions convert their operands to single precision, compute in single
   precision and convert back. `docs/fpu.md` lists exactly what is and is not bit-exact.
 * **Operand cache is write-through, no write-allocate** (as MIRLO64's data cache): smaller than the SH-4's
   copy-back cache, and RAM that a DMA master or the PowerVR reads is always current. OCBP/OCBWB are no-ops,
   OCBI invalidates, MOVCA.L is a plain store. Details in `docs/cpu.md`.
+* **No MMU yet.** Only the `MMUCR.AT = 0` address space is built (U0/P0, P1, P2, P3 masked to 29 bits, P4 with the store queues
+  and the cache registers). The UTLB/ITLB is an optional later stage, to be measured separately; a first draft is parked in
+  `parked/`.
 * **Clean room.** Written from the Hitachi SH7750 Programming Manual (ADE-602-156B) and Hardware Manual only.
   See "Prior art looked at" below.
 
 ## Layout
 
 ```
-rtl/        SystemVerilog sources (sh4_*.sv)
-sim/        Verilator testbench (tb_core.cpp, Makefile) and the decoder dump bench
+rtl/        SystemVerilog sources (sh4_*.sv): core, FPU units, caches (sh4_mem.sv), top level
+sim/        Verilator testbenches: tb_core.cpp (core alone, toy cache), tb_top.cpp (core + caches + bus memory), sim/fpu, sim/decode
 tests/asm/  assembly tests (directed, self-checking system tests, random-test epilogue)
-tests/bench kernels used for the CPI figures
-tools/      assembler wrapper, random program generator, ISS, qemu/ISS/RTL comparison, mutation checks, Quartus flow
-quartus/    constraints for the standalone compiles
-docs/       cpu.md, area.md, verification.md, fpu.md ...
+tests/bench kernels used for the CPI figures (bench_fp: FPU kernels)
+tools/      assembler wrapper, random program generators, ISS, FP model, qemu/ISS/RTL comparison, mutation checks, Quartus flow
+quartus/    constraints for the standalone compiles (core.sdc, top.sdc, clk_only.sdc)
+docs/       cpu.md, fpu.md, area.md, verification.md
+parked/     the unfinished MMU draft (not part of the build)
 ```
 
 ## Building and running
@@ -42,21 +49,25 @@ Tools are taken from `$HOME/local` (extracted .deb packages: Verilator 5.020, `s
 
 ```
 . tools/env.sh
-(cd sim && make)                          # sim/build_s (single issue) and sim/build_d (dual issue)
-tools/run_rand.sh 1 200 30                # 200 random programs: ISS and qemu reference vs both RTL builds
-tools/run_sys.sh tests/asm/sys1.S tests/asm/irq1.S tests/asm/irq2.S tests/asm/irq3.S   # self-checking system tests
-tools/run_cmp.sh tests/asm/mac3.S         # one directed test against the references
+(cd sim && make)                          # sim/build_s (core alone) and sim/build_t (core + caches + bus)
+tools/run_rand.sh 1 200 30 +dwait=35 +ilat=3          # random programs: ISS and qemu reference vs the core (replays on misses)
+SIM=sim/build_t/Vsh4_top tools/run_rand.sh 1 200 30 +cache +dwait=30 +ilat=3     # the same on core + caches
+tools/run_sys.sh tests/asm/*.S            # self-checking system tests (cache1.S needs SIM=sim/build_t/Vsh4_top)
+tools/run_fp.sh 1 100 60                  # random FP programs vs qemu
+python3 tools/test_fpu.py fma             # an FPU unit against the model (fma, divsqrt, misc, dot); python3 tools/test_fp_dir.py
 tools/bench.sh                            # cycles per iteration of the kernels in tests/bench
 tools/mutate.sh                           # deliberate RTL bugs; the tests must notice
 python3 tools/check_decode.py sim/decode/decode_dump.txt   # decoder vs binutils over all 65536 opcodes
 ```
 
-Area and timing (standalone compile of the CPU, virtual pins, 100 MHz clock, three seeds):
+Area and timing (standalone compile, virtual pins, 100 MHz clock, three seeds each; `tools/final_fits.sh` runs all of the
+configurations of docs/area.md):
 
 ```
-tools/fit_batch.sh A sh4_core "DUAL=1" dual    # seeds 1-3, balanced and area-optimised
-tools/fit_table.py A_                          # mean and range over seeds
-tools/entity_table.py <fit dir>                # area per block
+SDC=$PWD/quartus/top.sdc tools/fit_batch.sh T sh4_top "" t1 3     # core + caches, seeds 1-3, balanced and area-optimised
+tools/fit_table.py T_t1                                           # mean and range over seeds
+tools/entity_table.py <fit dir>                                   # area per block
+tools/sta_ends.sh <fit dir>                                       # worst slack per endpoint group
 ```
 
 ## Prior art looked at

@@ -60,6 +60,8 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top_sh4_decode final : public VerilatedM
         CData/*2:0*/ __Vfunc_RB__19__x;
         CData/*5:0*/ __Vfunc_RB__28__Vfuncout;
         CData/*2:0*/ __Vfunc_RB__28__x;
+        CData/*5:0*/ __Vfunc_RB__29__Vfuncout;
+        CData/*2:0*/ __Vfunc_RB__29__x;
         CData/*5:0*/ __Vfunc_R__34__Vfuncout;
         CData/*3:0*/ __Vfunc_R__34__x;
         CData/*5:0*/ __Vfunc_R__46__Vfuncout;
@@ -78,10 +80,10 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top_sh4_decode final : public VerilatedM
         CData/*3:0*/ __Vfunc_R__69__x;
         CData/*5:0*/ __Vfunc_R__74__Vfuncout;
         CData/*3:0*/ __Vfunc_R__74__x;
-        CData/*5:0*/ __Vfunc_R__81__Vfuncout;
-        CData/*3:0*/ __Vfunc_R__81__x;
     };
     struct {
+        CData/*5:0*/ __Vfunc_R__81__Vfuncout;
+        CData/*3:0*/ __Vfunc_R__81__x;
         CData/*5:0*/ __Vfunc_R__82__Vfuncout;
         CData/*3:0*/ __Vfunc_R__82__x;
         CData/*5:0*/ __Vfunc_R__83__Vfuncout;
@@ -144,10 +146,10 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top_sh4_decode final : public VerilatedM
         CData/*7:0*/ __Vfunc_zx8__138__x;
         CData/*5:0*/ __Vfunc_R__139__Vfuncout;
         CData/*3:0*/ __Vfunc_R__139__x;
-        CData/*7:0*/ __Vfunc_sx8__140__x;
-        CData/*5:0*/ __Vfunc_R__141__Vfuncout;
     };
     struct {
+        CData/*7:0*/ __Vfunc_sx8__140__x;
+        CData/*5:0*/ __Vfunc_R__141__Vfuncout;
         CData/*3:0*/ __Vfunc_R__141__x;
         CData/*5:0*/ __Vfunc_R__146__Vfuncout;
         CData/*3:0*/ __Vfunc_R__146__x;
@@ -210,10 +212,10 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top_sh4_decode final : public VerilatedM
         CData/*5:0*/ __Vfunc_R__261__Vfuncout;
         CData/*3:0*/ __Vfunc_R__261__x;
         CData/*5:0*/ __Vfunc_R__262__Vfuncout;
-        CData/*3:0*/ __Vfunc_R__262__x;
-        CData/*5:0*/ __Vfunc_R__263__Vfuncout;
     };
     struct {
+        CData/*3:0*/ __Vfunc_R__262__x;
+        CData/*5:0*/ __Vfunc_R__263__Vfuncout;
         CData/*3:0*/ __Vfunc_R__263__x;
         CData/*5:0*/ __Vfunc_R__264__Vfuncout;
         CData/*3:0*/ __Vfunc_R__264__x;
@@ -276,10 +278,10 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top_sh4_decode final : public VerilatedM
         CData/*3:0*/ __Vfunc_R__324__x;
         CData/*5:0*/ __Vfunc_R__327__Vfuncout;
         CData/*3:0*/ __Vfunc_R__327__x;
-        CData/*5:0*/ __Vfunc_R__331__Vfuncout;
-        CData/*3:0*/ __Vfunc_R__331__x;
     };
     struct {
+        CData/*5:0*/ __Vfunc_R__331__Vfuncout;
+        CData/*3:0*/ __Vfunc_R__331__x;
         CData/*5:0*/ __Vfunc_R__333__Vfuncout;
         CData/*3:0*/ __Vfunc_R__333__x;
         CData/*5:0*/ __Vfunc_R__334__Vfuncout;
@@ -342,10 +344,10 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top_sh4_decode final : public VerilatedM
         CData/*3:0*/ __Vfunc_R__442__x;
         CData/*5:0*/ __Vfunc_R__443__Vfuncout;
         CData/*3:0*/ __Vfunc_R__443__x;
-        CData/*5:0*/ __Vfunc_R__445__Vfuncout;
-        CData/*3:0*/ __Vfunc_R__445__x;
     };
     struct {
+        CData/*5:0*/ __Vfunc_R__445__Vfuncout;
+        CData/*3:0*/ __Vfunc_R__445__x;
         CData/*5:0*/ __Vfunc_R__447__Vfuncout;
         CData/*3:0*/ __Vfunc_R__447__x;
         CData/*5:0*/ __Vfunc_R__449__Vfuncout;
@@ -408,10 +410,10 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top_sh4_decode final : public VerilatedM
         CData/*5:0*/ __Vfunc_R__512__Vfuncout;
         CData/*3:0*/ __Vfunc_R__512__x;
         CData/*7:0*/ __Vfunc_zx8__517__x;
-        CData/*7:0*/ __Vfunc_zx8__518__x;
-        CData/*5:0*/ __Vfunc_R__520__Vfuncout;
     };
     struct {
+        CData/*7:0*/ __Vfunc_zx8__518__x;
+        CData/*5:0*/ __Vfunc_R__520__Vfuncout;
         CData/*3:0*/ __Vfunc_R__520__x;
         CData/*5:0*/ __Vfunc_R__522__Vfuncout;
         CData/*3:0*/ __Vfunc_R__522__x;
@@ -474,10 +476,10 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top_sh4_decode final : public VerilatedM
         IData/*31:0*/ __Vfunc_zx8__493__Vfuncout;
         IData/*31:0*/ __Vfunc_zx8__494__Vfuncout;
         IData/*31:0*/ __Vfunc_sx8__496__Vfuncout;
-        IData/*31:0*/ __Vfunc_zx8__517__Vfuncout;
-        IData/*31:0*/ __Vfunc_zx8__518__Vfuncout;
     };
     struct {
+        IData/*31:0*/ __Vfunc_zx8__517__Vfuncout;
+        IData/*31:0*/ __Vfunc_zx8__518__Vfuncout;
         VL_OUTW(up,151,0,5);
         VL_OUTW(us,151,0,5);
         VlWide<5>/*151:0*/ __PVT__d;

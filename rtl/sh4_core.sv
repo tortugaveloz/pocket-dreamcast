@@ -165,7 +165,7 @@ module sh4_core
 
   // redirect requests, registered
   logic        rr_e_v, rr_i_v, rp_v, rp_wait, miss;
-  logic [31:0] rr_e_tgt, rr_i_tgt, rp_pc;
+  logic [31:0] rr_e_tgt, rr_i_tgt, rp_pc, rp_ipc;  logic [2:0] rp_step;  logic rp_arm;
 
   // FPU interface
   logic        fpu_busy, fpu_tpend, fpu_ser, fp_ser_act, fp_sz;
@@ -177,7 +177,11 @@ module sh4_core
   logic [15:0] d_ir;   logic d_pz;  logic [31:0] d_pc;
   assign d_ir = dq_ir;  assign d_pz = dq_pz;  assign d_pc = dq_pc;
   uop_t dp, dsu;  logic dsl;
-  sh4_decode dec (.ir(d_ir), .pc(d_pc), .big_endian(big_endian), .up(dp), .seq_step(3'd0), .us(dsu), .seq_last(dsl));
+  // a replayed instruction resumes at the micro-op that missed (its earlier micro-ops committed): otherwise two loads of one
+  // instruction that map to the same cache line would evict each other for ever
+  logic        dq_res; logic [2:0] dq_stp;
+  logic [2:0]  dec_step;  assign dec_step = dq_res ? dq_stp : 3'd0;
+  sh4_decode dec (.ir(d_ir), .pc(d_pc), .big_endian(big_endian), .up(dp), .seq_step(dec_step), .us(dsu), .seq_last(dsl));
 
   logic        d_seq;
   assign d_seq  = (dp.seq | (dp.fmov2 & fp_sz));
@@ -196,7 +200,7 @@ module sh4_core
     d_ent.pw0 = phys(uu.wd0, bk); d_ent.pw1 = phys(uu.wd1, bk);
     // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
     d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && d_ir[7] && !(&d_ir[6:1])));
-    d_ent.sq = d_seq; d_ent.sqstep = 3'd0; d_ent.sqlast = d_seq ? dsl : 1'b1;
+    d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_seq ? dsl : 1'b1;
     d_ent.agb = (uu.am == AM_GBRD || uu.am == AM_GBR0) ? 2'd1 : (uu.am == AM_ABS) ? 2'd2 : 2'd0;
     case (uu.am)
       AM_R0, AM_GBR0:                   d_ent.agi = 3'd2;
@@ -337,7 +341,7 @@ module sh4_core
       3'd3:    begin e_n.vr = (u.sz == 2'd0) ? 32'hFFFFFFFF : (u.sz == 2'd1) ? 32'hFFFFFFFE : 32'hFFFFFFFC; e_n.sr = 2'b00; end
       default: begin e_n.vr = 32'd0;                            e_n.sr = 2'b00; end
     endcase
-    e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb;
+    e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb; e_n.sqs = ib0.sqstep;
   end
 
   // ISS-stage branch events
@@ -485,7 +489,7 @@ module sh4_core
     m_n.st = is_memop(e.u) & (e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_PREF);
     m_n.st_be = st_be_l;
     m_n.st_op = e.u.is_st ? 3'd0 : (e.u.mop == MO_OCBI ? 3'd1 : 3'd2);
-    m_n.cwm = e.cwm;
+    m_n.cwm = e.cwm; m_n.sqs = e.sqs;
     m_n.memop = is_memop(e.u);
     m_n.mem_int = is_memop(e.u) & ls_core_sel;
     m_n.creg    = is_memop(e.u) & ls_creg_sel;
@@ -687,7 +691,7 @@ module sh4_core
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
       qh <= 4'd0; qt <= 4'd0; qc <= 5'd0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
-      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0;
+      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
       ib0 <= ib0_n; ib1 <= ib1_n;
@@ -709,7 +713,9 @@ module sh4_core
       rr_i_v <= br_iss & ~x_start;
       rr_i_tgt <= ri_tgt;
       rp_v <= miss;
-      if (miss) rp_pc <= m.isds ? m.pc - 32'd2 : m.pc;
+      if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
+      if (x_start) rp_arm <= 1'b0;
+      if (miss) begin rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; rp_arm <= 1'b1; end
       if (rp_v) rp_wait <= 1'b1;
       if (rp_wait & ~rh_r & ~rp_v) rp_wait <= 1'b0;
       if (x_start) begin rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; end
@@ -796,7 +802,7 @@ module sh4_core
       if (x_start || fe_redir) dec_ds <= 1'b0;
       else if (dec_take) dec_ds <= dp.dly;
       if (x_start || fe_redir) dq_v <= 1'b0;
-      else if (dq_load) begin dq_v <= 1'b1; dq_ir <= byp ? hw[off_r[1:0]] : q_h[qh]; dq_pz <= byp ? 1'b0 : q_pz[qh]; dq_pc <= fpc; end
+      else if (dq_load) begin dq_res <= rp_arm & (fpc == rp_ipc); dq_stp <= rp_step; dq_v <= 1'b1; dq_ir <= byp ? hw[off_r[1:0]] : q_h[qh]; dq_pz <= byp ? 1'b0 : q_pz[qh]; dq_pc <= fpc; end
       else if (dec_take) dq_v <= 1'b0;
       if (x_start) begin
         f_halt <= 1'b1; pz_pend <= 1'b0; qc <= 5'd0; qt <= qh;
