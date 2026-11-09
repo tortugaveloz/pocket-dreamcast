@@ -16,8 +16,8 @@ rm -rf $D; mkdir -p $D/rtl; cp ${RTL_DIR:-$T/rtl}/*.sv $D/rtl/; cp ${SDC:-$T/qua
   echo 'set_global_assignment -name NUM_PARALLEL_PROCESSORS 2'
   echo 'set_global_assignment -name SDC_FILE core.sdc'
   # package first
-  echo 'set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4_pkg.sv'
-  for f in rtl/*.sv; do [ $f = rtl/sh4_pkg.sv ] || echo "set_global_assignment -name SYSTEMVERILOG_FILE $f"; done
+  for f in rtl/*_pkg.sv; do [ -e $f ] && echo "set_global_assignment -name SYSTEMVERILOG_FILE $f"; done
+  for f in rtl/*.sv; do case $f in *_pkg.sv) ;; *) echo "set_global_assignment -name SYSTEMVERILOG_FILE $f" ;; esac; done
   python3 $T/tools/vpins.py $top rtl
   echo "set_global_assignment -name SEED $seed"
   for pv in $params; do echo "set_parameter -name ${pv%%=*} ${pv#*=}"; done

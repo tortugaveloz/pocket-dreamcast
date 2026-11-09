@@ -127,10 +127,10 @@ static uint64_t bits(uint64_t w, int lo, int n) { return (w >> lo) & ((1ull << n
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    int seed = 1, ntiles = 40, ntris = 60, nttris = 30, lat = 1, mesh = 0;
+    int seed = 1, ntiles = 40, ntris = 60, nttris = 30, lat = 1, mesh = 0; double fsize = 0; long pairs = 0, frags = 0;
     for (int i = 1; i < argc; i++) {
         sscanf(argv[i], "+seed=%d", &seed); sscanf(argv[i], "+tiles=%d", &ntiles); sscanf(argv[i], "+tris=%d", &ntris);
-        sscanf(argv[i], "+ttris=%d", &nttris); sscanf(argv[i], "+lat=%d", &lat);
+        sscanf(argv[i], "+ttris=%d", &nttris); sscanf(argv[i], "+lat=%d", &lat); sscanf(argv[i], "+size=%lf", &fsize);
         if (!strcmp(argv[i], "+mesh")) mesh = 1;
     }
     std::mt19937_64 rng(seed);
@@ -213,7 +213,7 @@ int main(int argc, char **argv) {
         float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
         double ox = tx * 32, oy = ty * 32;
         auto rtri = [&](bool trans) {
-            FTri f; double sz = std::pow(2.0, U(0, I(0, 9) < 7 ? 5 : 10));
+            FTri f; double sz = fsize > 0 ? fsize : std::pow(2.0, U(0, I(0, 9) < 7 ? 5 : 10));
             double cx = ox + U(-8, 40), cy = oy + U(-8, 40);
             for (int i = 0; i < 3; i++) { f.x[i] = cx + U(-sz, sz); f.y[i] = cy + U(-sz, sz); f.z[i] = std::pow(10.0, U(-3, 0.3)); }
             if (I(0, 3) == 0) f.z[1] = f.z[2] = f.z[0];
@@ -227,8 +227,14 @@ int main(int argc, char **argv) {
         int n = I(0, ntris);
         for (int k = 0; k < n; k++) {
             Rec r; if (!ta(rtri(false), r)) continue;
+            if (getenv("ONLY") && (t != atoi(getenv("ONLYTILE")) || k < atoi(getenv("ONLY")) || k > atoi(getenv("ONLYTO"))) ) continue;
             cmds.push_back({2, 0, 0, 0, 0, 0, r}); ntri_total++;
-            raster(r, tx, ty, [&](int p, uint32_t z) { if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; hit[p] = 1; } });
+            if (getenv("DBGTAG") && r.tag == strtoul(getenv("DBGTAG"), 0, 16)) { TSet q = tsetup(r, tx, ty); printf("dbgtag: pass %d tri %d empty %d box %d-%d %d-%d\n", npass, k, q.empty, q.seg0, q.seg1, q.by0, q.by1); }
+            if (!tsetup(r, tx, ty).empty) pairs++;
+            raster(r, tx, ty, [&](int p, uint32_t z) { frags++;
+                if (getenv("DBGPIX") && p == atoi(getenv("DBGPIX")) && npass == atoi(getenv("DBGPASS")))
+                    printf("dbg: tri %d tag %06x cmp %d zwd %d z %08x zb %08x -> %d\n", k, r.tag, r.cmp, r.zwd, z, zb[p], zcmp(r.cmp, z, zb[p]));
+                if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; hit[p] = 1; } });
         }
         cmds.push_back({3, 0, 0, 0, 0, 0, {}});
         expect.push_back({false, false, tg, hit}); npass++;
@@ -243,7 +249,8 @@ int main(int argc, char **argv) {
             cmds.push_back({1, 0, 0, 0, 1, pass == 0, {}});
             for (auto &r : trs) {
                 cmds.push_back({2, 0, 0, 0, 0, 0, r}); ntri_total++;
-                raster(r, tx, ty, [&](int p, uint32_t z) {
+                if (!tsetup(r, tx, ty).empty) pairs++;
+                raster(r, tx, ty, [&](int p, uint32_t z) { frags++;
                     uint64_t key = ((uint64_t)z << 24) | r.tag;
                     bool dok = zcmp(r.cmp, z, zb[p]);
                     bool gtp = pass == 0 || (pv[p] && key > pk[p]);
@@ -263,10 +270,10 @@ int main(int argc, char **argv) {
     // ---- drive: commands in, the TSP's reads out (in parallel with the next pass)
     struct Rd { int set; int addr; int pass; };
     std::deque<int> done_sets; std::deque<PassRes> done_exp;
-    int cur_set = -1, cur_addr = 0, errors = 0, checked = 0, rd_pend = 0, rd_addr = 0, hold = 0;
+    int cur_set = -1, cur_addr = 0, errors = 0, checked = 0, hold = 0; std::deque<std::pair<int,int>> rdq;   // (address, age)
     PassRes cur;
     long cycles = 0, busy_cycles = 0;
-    while ((!cmds.empty() || !done_sets.empty() || cur_set >= 0 || !m->idle) && cycles < 50000000) {
+    while ((!cmds.empty() || !done_sets.empty() || cur_set >= 0 || !rdq.empty() || !m->idle) && cycles < 50000000) {
         // inputs for this cycle
         if (!cmds.empty() && (!lat || I(0, 7))) {
             Cmd &c = cmds.front();
@@ -288,9 +295,9 @@ int main(int argc, char **argv) {
         bool in_acc = m->in_valid && m->in_ready;
         m->eval();
         in_acc = m->in_valid && m->in_ready;
-        // compare the data of the previous cycle's read (before the clock edge, outputs reflect the registered address)
-        if (rd_pend) {
-            int a = rd_addr, y = a / (32 / L), sg = a % (32 / L);
+        // compare the data of the read issued two cycles ago
+        if (!rdq.empty() && rdq.front().second == 2) {
+            int a = rdq.front().first, y = a / (32 / L), sg = a % (32 / L);
             for (int i = 0; i < L; i++) {
                 int p = y * 32 + sg * L + i;
                 uint64_t tg = bits(m->tsp_tag, i * 24, 24); int h = (int)bits((uint64_t)m->tsp_hit, i, 1);
@@ -299,13 +306,14 @@ int main(int argc, char **argv) {
                     errors++;
                 }
             }
-            rd_pend = 0;
-            if (rd_addr == D - 1) { m->tsp_release = 1; m->tsp_release_set = cur_set; cur_set = -1; checked++; }
+            rdq.pop_front();
+            if (a == D - 1) { m->tsp_release = 1; m->tsp_release_set = cur_set; cur_set = -1; checked++; }
         }
-        if (issue) { rd_pend = 1; rd_addr = cur_addr; cur_addr++; }
+        if (issue) { rdq.push_back({cur_addr, 0}); cur_addr++; }
         m->eval();
         bool was_busy = !m->idle;
         tick(); cycles++; if (was_busy) busy_cycles++;
+        for (auto &q : rdq) q.second++;
         if (in_acc) cmds.pop_front();
         if (m->done_valid) {
             PassRes e = expect.front(); expect.pop_front();
@@ -317,6 +325,8 @@ int main(int argc, char **argv) {
     }
     printf("L=%d AUTOSORT=%d seed %d: %d tiles, %d passes (%d checked), %d triangles sent, up to %d layers, %ld cycles (%ld busy): %s (%d errors)\n",
            L, AUTOSORT, seed, ntiles, npass, checked, ntri_total, maxlayers, cycles, busy_cycles, errors ? "FAIL" : "PASS", errors);
+    printf("  %ld triangle-tile pairs, %ld covered pixels: %.2f busy cycles a pair, %.2f pixels a pair\n", pairs, frags,
+           (double)busy_cycles / std::max(1L, pairs), (double)frags / std::max(1L, pairs));
     delete m;
     return errors ? 1 : 0;
 }
