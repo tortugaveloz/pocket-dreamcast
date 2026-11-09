@@ -539,7 +539,7 @@ module sh4_core
     m_n.memop = is_memop(e.u);
     m_n.mem_int = is_memop(e.u) & ls_core_sel;
     m_n.creg    = is_memop(e.u) & ls_creg_sel;
-    m_n.rsel    = {ls_creg_sel, ls_core_sel & (ls_ea[7:2] == 6'h0A), ls_core_sel & (ls_ea[7:2] == 6'h09),
+    m_n.rsel    = {1'b0, ls_core_sel & (ls_ea[7:2] == 6'h0A), ls_core_sel & (ls_ea[7:2] == 6'h09),
                    ls_core_sel & (ls_ea[7:2] == 6'h08), ls_core_sel & (ls_ea[7:2] == 6'h03)};
     m_n.ld = is_memop(e.u) & e.u.is_ld;
     m_n.ld_sz = e.u.sz; m_n.ld_sx = e.u.sx;
@@ -579,8 +579,9 @@ module sh4_core
       6'h0A:   int_rdata = {20'd0, reg_intevt};
       default: int_rdata = 32'd0;
     endcase
+    // dr_data is zero for the core's own registers and carries the cache-block registers (sh4_dcache); OR the core's in
     raw_ld = ({32{m.rsel[0]}} & reg_tea) | ({32{m.rsel[1]}} & {22'd0, reg_tra, 2'b00}) | ({32{m.rsel[2]}} & {20'd0, reg_expevt}) |
-             ({32{m.rsel[3]}} & {20'd0, reg_intevt}) | ({32{m.rsel[4]}} & creg_rdata) | ({32{~|m.rsel}} & dr_data);
+             ({32{m.rsel[3]}} & {20'd0, reg_intevt}) | dr_data;
     if (!BE) begin                       // little endian: AND-OR with the selects decided in EX
       logic sgn;
       sgn = |(m.lsb & {raw_ld[31], raw_ld[23], raw_ld[15], raw_ld[7]});
@@ -786,7 +787,9 @@ module sh4_core
       if (dec_take & d_ent.pred & ~dec_ds & (dp.dly | ~dq_qp)) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
       else if (fe_redir | x_start) rr_d_v <= 1'b0;         // acted on, or the branch was flushed by an older redirect
       rr_q_v <= pq;
-      rr_q_tgt <= fpc + 32'd4 + {{23{ld_ir[7]}}, ld_ir[7:0], 1'b0};
+      // (two adders: the queue head and the bypassed response, the late response flag selects last)
+      rr_q_tgt <= byp ? fpc + 32'd4 + {{23{hw[off_r[1:0]][7]}}, hw[off_r[1:0]][7:0], 1'b0}
+                      : fpc + 32'd4 + {{23{q_h[qh][7]}}, q_h[qh][7:0], 1'b0};
       rp_v <= miss;
       if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
       if (x_start) rp_arm <= 1'b0;

@@ -135,6 +135,8 @@ int main(int argc, char** argv) {
     }
     if (dr_req) {
       rd_reg = rd32(dr_addr);
+      // P4: the cache block's registers come with the data (as sh4_dcache does), anything else of P4 reads 0
+      if ((dr_addr >> 29) == 7) rd_reg = creg.count(dr_addr) ? creg[dr_addr] : 0;
       // a small direct-mapped cache of 8 lines of 32 bytes: a miss fills the line; random invalidations (dwait%) keep it busy
       uint32_t ln = dr_addr >> 5, ix = ln & 7;
       // one fill at a time: a request that misses while a fill is running is rejected without evicting anything

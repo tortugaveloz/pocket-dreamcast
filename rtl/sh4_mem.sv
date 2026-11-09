@@ -188,7 +188,8 @@ module sh4_dcache (
     if (is_p4_ld)      serve = 1'b1;
     else if (cacheable) serve = tag_hit && !conflict && !busy;
     else               serve = ub_hit && !busy;
-    m_rdata = ({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q) | ({32{sel_ub}} & ub_rd);
+    // (zero for P4 addresses other than the cache-block registers, so that the core can OR its own registers in)
+    m_rdata = ({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q) | ({32{sel_ub}} & ub_rd) | creg_rdata;
     m_miss  = m_mv && !serve;
   end
   assign hold = busy;
