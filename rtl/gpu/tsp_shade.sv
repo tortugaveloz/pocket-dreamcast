@@ -3,10 +3,11 @@
 // write-back's packing of a finished buffer into the frame buffer's pixel format.
 //
 // One pixel a clock in, its colour written 13 clocks later. Every multiplication has a stage of its own. Products that
-// share a factor (the bilinear filter's four channels, fog's three) are made two at a time in one 27 x 10 multiplication:
-// P = (d2 * 2^17 + d1) * f + 2^16 + 128 + 128 * 2^17. The low 17 bits hold d1 * f + 128 + 2^16, never negative
-// (|d1 * f| < 2^16), so the rest is exactly d2 * f + 128: the rounded ((d * f + 128) >> 8) of both are bit fields of P
-// ({~P[16], P[15:8]} and P[36:25]). 20 DSP blocks. Arithmetic (sim/gpu/tb_tsp.cpp's model is the specification):
+// share a factor (the bilinear filter's four channels, fog's three) are made two at a time in one 27 x 10 multiplication
+// with nothing around it: P = {d2, 8'b0, d1 + 256} * f. The low 17 bits are (d1 + 256) * f, never negative and under 2^17,
+// so the rest is exactly d2 * f. The other operand of each lerp is prepared a stage ahead: A = 256 (a - f) + 128 for
+// d1's channel (which takes the 256 f back out), 256 a + 128 for d2's; the result is (A + field) >> 8, one add.
+// 20 DSP blocks. Arithmetic (sim/gpu/tb_tsp.cpp's model is the specification):
 //   lerp(a, b, f) = a + (((b - a) * f + 128) >> 8)      bilinear: f = 0..255 (in 256ths)
 //   blend(a, b, f) = lerp(a, b, f + f[7])               decal alpha, fog: f = 255 gives exactly b
 //   mul(x, y)     = (x * (y + y[7])) >> 8               modulate, blend factors: y = 255 is exactly 1
@@ -59,17 +60,23 @@ module tsp_shade (
         return 8'(t + $signed({12'd0, a}));
     endfunction
     function automatic logic [7:0] sat(input logic [8:0] v); return v[8] ? 8'hFF : v[7:0]; endfunction
-    // two products d1 * f and d2 * f from one multiplication (see the header)
-    function automatic logic signed [36:0] pmul(input logic signed [9:0] d1, input logic signed [9:0] d2,
-                                                input logic signed [9:0] f);
-        logic signed [26:0] x; x = $signed({d2, 17'd0}) + 27'(d1);
-        return x * f + 37'sh0_0101_0080;               // 2^16 + 128 + 128 * 2^17
+    // the packed operand of two lerps a1 -> b1, a2 -> b2 (see the header): {b2 - a2, 8'b0, b1 - a1 + 256}
+    function automatic logic signed [26:0] pk(input logic [7:0] a1, input logic [7:0] b1, input logic [7:0] a2,
+                                              input logic [7:0] b2);
+        logic [8:0] lo; logic [9:0] hi;
+        lo = {1'b1, b1} - {1'b0, a1};
+        hi = {2'b0, b2} - {2'b0, a2};
+        return $signed({hi, 8'd0, lo});
     endfunction
-    // the two rounded results, (d * f + 128) >> 8, as bit fields
-    function automatic logic signed [11:0] rlo(input logic signed [36:0] p); return 12'($signed({~p[16], p[15:8]})); endfunction
-    function automatic logic signed [11:0] rhi(input logic signed [36:0] p); return $signed(p[36:25]); endfunction
-    function automatic logic [7:0] fr(input logic [7:0] a, input logic signed [11:0] r);  // a + r
-        return 8'($signed({4'd0, a}) + r);
+    // the other operand: d1's channel (even) 256 (a - f) + 128, d2's (odd) 256 a + 128
+    function automatic logic signed [18:0] pa(input logic [7:0] a, input logic [8:0] f, input bit lo);
+        return lo ? $signed({($signed({2'b0, a}) - $signed({1'b0, f})), 8'h80}) : $signed({3'b0, a, 8'h80});
+    endfunction
+    // the result (A + field) >> 8
+    function automatic logic [7:0] pr(input logic signed [18:0] A, input logic signed [36:0] p, input bit lo);
+        logic signed [20:0] t;
+        t = lo ? 21'(A) + $signed({4'd0, p[16:0]}) : 21'(A) + 21'(p >>> 17);
+        return t[15:8];
     endfunction
 
     logic [NS:1] qv;
@@ -88,43 +95,45 @@ module tsp_shade (
     logic [31:0] base4, base6, off6;
     logic [1:0]  inst4, inst6;
     logic        tex6, ua6, offs6;
-    logic [7:0]  fogf8;
+    logic [7:0]  fogf6, fogf7;
     logic        fog8, fog9;
     logic [2:0]  sf8, df8, sf9, df9, sf10, df10;
     logic        at8, at9, at10;
     logic [9:0]  pix8, pix13;
     logic        buf8, buf13;
     gpu_delay #(.W(34), .N(4))  u_d4  (.clk, .d({in_base, in_inst}), .q({base4, inst4}));
-    gpu_delay #(.W(69), .N(6))  u_d6  (.clk, .d({in_base, in_off, in_tex, in_inst, in_ua, in_offs}),
-                                       .q({base6, off6, tex6, inst6, ua6, offs6}));
-    gpu_delay #(.W(27), .N(8))  u_d8  (.clk, .d({in_fogf, in_fog, in_sf, in_df, in_at, in_pix, in_buf}),
-                                       .q({fogf8, fog8, sf8, df8, at8, pix8, buf8}));
+    gpu_delay #(.W(77), .N(6))  u_d6  (.clk, .d({in_base, in_off, in_tex, in_inst, in_ua, in_offs, in_fogf}),
+                                       .q({base6, off6, tex6, inst6, ua6, offs6, fogf6}));
+    gpu_delay #(.W(19), .N(8))  u_d8  (.clk, .d({in_fog, in_sf, in_df, in_at, in_pix, in_buf}),
+                                       .q({fog8, sf8, df8, at8, pix8, buf8}));
     gpu_delay #(.W(11), .N(13)) u_d13 (.clk, .d({in_pix, in_buf}), .q({pix13, buf13}));
     always_ff @(posedge clk) begin
-        fog9 <= fog8; sf9 <= sf8; df9 <= df8; at9 <= at8;
+        fog9 <= fog8; sf9 <= sf8; df9 <= df8; at9 <= at8; fogf7 <= fogf6;
         sf10 <= sf9; df10 <= df9; at10 <= at9;
     end
 
     // datapath registers
     logic [7:0]          s1_a [8];          // left texels by channel (0-3 top row, 4-7 bottom row)
-    logic signed [9:0]   s1_d [8];
+    logic signed [26:0]  s1_x [4];          // packed: (ch 0, 1), (ch 2, 3) of the top row, then of the bottom row
     logic [7:0]          s1_fu, s1_fv;
-    logic signed [36:0]  s2_p [4];               // pairs: (ch 0, 1), (ch 2, 3) of the top row, then of the bottom row
-    logic [7:0]          s2_a [8];
+    logic signed [36:0]  s2_p [4];
+    logic signed [18:0]  s2_A [8];
     logic [7:0]          s2_fv;
     logic [7:0]          s3_top [4];
-    logic signed [9:0]   s3_d [4];
+    logic signed [26:0]  s3_x [2];
     logic [7:0]          s3_fv;
     logic signed [36:0]  s4_p [2];
-    logic [7:0]          s4_top [4];
+    logic signed [18:0]  s4_A [4];
     logic signed [9:0]   s5_x [4], s5_y [4];      // shading operands
     logic [7:0]          s5_tex [4];
     logic signed [19:0]  s6_p [4];
     logic [7:0]          s6_tex [4];
     logic [7:0]          s7_col [4];
-    logic signed [9:0]   s8_d [3];
+    logic signed [26:0]  s8_x [2];
+    logic [8:0]          s8_f;
     logic [7:0]          s8_col [4];
     logic signed [36:0]  s9_p [2];
+    logic signed [18:0]  s9_A [3];
     logic [7:0]          s9_col [4];
     logic [7:0]          s10_src [4];
     logic [31:0]         s10_dst;
@@ -148,6 +157,7 @@ module tsp_shade (
     end endgenerate
 
     always_ff @(posedge clk) begin
+        logic [7:0] tb [4], bb [4];             // the filtered rows, for the differences along v
         if (rst) qv <= '0;
         else qv <= {qv[NS-1:1], take};
         qb[1] <= in_buf; qp[1] <= in_pix;
@@ -158,29 +168,38 @@ module tsp_shade (
             logic [7:0] a00, a10, a01, a11;
             a00 = (i == 3 && in_ita) ? 8'hFF : ch(in_t00, i); a10 = (i == 3 && in_ita) ? 8'hFF : ch(in_t10, i);
             a01 = (i == 3 && in_ita) ? 8'hFF : ch(in_t01, i); a11 = (i == 3 && in_ita) ? 8'hFF : ch(in_t11, i);
-            s1_a[i] <= a00; s1_d[i] <= dif(a10, a00);
-            s1_a[i+4] <= a01; s1_d[i+4] <= dif(a11, a01);
+            s1_a[i] <= a00; s1_a[i+4] <= a01;
+        end
+        for (int j = 0; j < 2; j++) begin
+            logic [7:0] a0, b0, a1, b1, c0, d0, c1, d1;
+            a0 = (2*j == 3 && in_ita) ? 8'hFF : ch(in_t00, 2*j);   b0 = ch(in_t10, 2*j);
+            a1 = (2*j+1 == 3 && in_ita) ? 8'hFF : ch(in_t00, 2*j+1); b1 = (2*j+1 == 3 && in_ita) ? 8'hFF : ch(in_t10, 2*j+1);
+            c0 = ch(in_t01, 2*j); d0 = ch(in_t11, 2*j);
+            c1 = (2*j+1 == 3 && in_ita) ? 8'hFF : ch(in_t01, 2*j+1); d1 = (2*j+1 == 3 && in_ita) ? 8'hFF : ch(in_t11, 2*j+1);
+            s1_x[j] <= pk(a0, b0, a1, b1);
+            s1_x[j+2] <= pk(c0, d0, c1, d1);
         end
         s1_fu <= in_fu; s1_fv <= in_fv;
         // 2: products along u
-        for (int j = 0; j < 4; j++) s2_p[j] <= pmul(s1_d[2*j], s1_d[2*j+1], s10({1'b0, s1_fu}));
-        for (int i = 0; i < 8; i++) s2_a[i] <= s1_a[i];
+        for (int j = 0; j < 4; j++) s2_p[j] <= s1_x[j] * s10({1'b0, s1_fu});
+        for (int i = 0; i < 8; i++) s2_A[i] <= pa(s1_a[i], {1'b0, s1_fu}, !i[0]);
         s2_fv <= s1_fv;
         // 3: the rows; the differences along v
         for (int i = 0; i < 4; i++) begin
             logic [7:0] top, bot;
-            top = fr(s2_a[i],   i[0] ? rhi(s2_p[i/2])     : rlo(s2_p[i/2]));
-            bot = fr(s2_a[i+4], i[0] ? rhi(s2_p[i/2 + 2]) : rlo(s2_p[i/2 + 2]));
-            s3_top[i] <= top; s3_d[i] <= dif(bot, top);
+            top = pr(s2_A[i],   s2_p[i/2],     !i[0]);
+            bot = pr(s2_A[i+4], s2_p[i/2 + 2], !i[0]);
+            s3_top[i] <= top; tb[i] = top; bb[i] = bot;
         end
+        for (int j = 0; j < 2; j++) s3_x[j] <= pk(tb[2*j], bb[2*j], tb[2*j+1], bb[2*j+1]);
         s3_fv <= s2_fv;
         // 4: products along v
-        for (int j = 0; j < 2; j++) s4_p[j] <= pmul(s3_d[2*j], s3_d[2*j+1], s10({1'b0, s3_fv}));
-        for (int i = 0; i < 4; i++) s4_top[i] <= s3_top[i];
+        for (int j = 0; j < 2; j++) s4_p[j] <= s3_x[j] * s10({1'b0, s3_fv});
+        for (int i = 0; i < 4; i++) s4_A[i] <= pa(s3_top[i], {1'b0, s3_fv}, !i[0]);
         // 5: the texel; the shading instruction's operands
         begin
             logic [7:0] tex [4], ta, bs;
-            for (int i = 0; i < 4; i++) tex[i] = fr(s4_top[i], i[0] ? rhi(s4_p[i/2]) : rlo(s4_p[i/2]));
+            for (int i = 0; i < 4; i++) tex[i] = pr(s4_A[i], s4_p[i/2], !i[0]);
             ta = tex[3];
             for (int i = 0; i < 3; i++) begin
                 bs = ch(base4, i);
@@ -210,17 +229,19 @@ module tsp_shade (
             else if (inst6 == 2'd3) s7_col[3] <= s6_p[3][15:8];
             else s7_col[3] <= s6_tex[3];
         end
-        // 8: fog operands
-        for (int i = 0; i < 3; i++) s8_d[i] <= dif(fog_col[i*8 +: 8], s7_col[i]);
+        // 8: fog operands (the factor f + f[7])
+        s8_x[0] <= pk(s7_col[0], fog_col[7:0], s7_col[1], fog_col[15:8]);
+        s8_x[1] <= pk(s7_col[2], fog_col[23:16], 8'd0, 8'd0);
+        s8_f <= {1'b0, fogf7} + fogf7[7];
         s8_col <= s7_col;
         // 9: fog products
-        s9_p[0] <= pmul(s8_d[0], s8_d[1], s10({1'b0, fogf8} + fogf8[7]));
-        s9_p[1] <= pmul(s8_d[2], 10'sd0,  s10({1'b0, fogf8} + fogf8[7]));
+        for (int j = 0; j < 2; j++) s9_p[j] <= s8_x[j] * s10(s8_f);
+        for (int i = 0; i < 3; i++) s9_A[i] <= pa(s8_col[i], s8_f, i != 1);
         s9_col <= s8_col;
         // 10: the source colour; the destination arrives
-        s10_src[0] <= fog9 ? fr(s9_col[0], rlo(s9_p[0])) : s9_col[0];
-        s10_src[1] <= fog9 ? fr(s9_col[1], rhi(s9_p[0])) : s9_col[1];
-        s10_src[2] <= fog9 ? fr(s9_col[2], rlo(s9_p[1])) : s9_col[2];
+        s10_src[0] <= fog9 ? pr(s9_A[0], s9_p[0], 1'b1) : s9_col[0];
+        s10_src[1] <= fog9 ? pr(s9_A[1], s9_p[0], 1'b0) : s9_col[1];
+        s10_src[2] <= fog9 ? pr(s9_A[2], s9_p[1], 1'b1) : s9_col[2];
         s10_src[3] <= s9_col[3];
         s10_dst <= cq[buf8_r];
         // 11: the blend factors
