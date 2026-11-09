@@ -1,0 +1,112 @@
+// dc_vram_arb: the video-memory port shared by the CPU side of the glue (c_*) and gpu_top (g_*), in the 64-bit view
+// (beat address = byte offset bits 22:3). Both sides and the external port use sh4_top's channel protocol (docs/cpu.md
+// 3.6): a read channel with one request outstanding and the data in order, a write channel of beats with bursts of four.
+//
+//   Writes   a two-entry queue drives the external write channel from registers; a burst keeps the grant until its last
+//            beat; otherwise the masters alternate (round robin per transaction).
+//   Reads    one outstanding at the external port; a read is accepted only when the write queue is empty and no write is
+//            accepted in the same clock, and no write is presented while a read request waits, so the external slave sees
+//            every access in the order the arbiter took it (each master's own order is kept). The response is registered
+//            and returned to the master that asked.
+module dc_vram_arb (
+    input  logic        clk,
+    input  logic        rst,
+    // CPU side
+    input  logic        c_rd_req,
+    input  logic [22:3] c_rd_addr,
+    input  logic        c_rd_burst,
+    output logic        c_rd_ready,
+    output logic        c_rd_valid,
+    input  logic        c_wr_req,
+    input  logic [22:3] c_wr_addr,
+    input  logic [63:0] c_wr_data,
+    input  logic [7:0]  c_wr_be,
+    input  logic        c_wr_burst,
+    input  logic        c_wr_last,
+    output logic        c_wr_ready,
+    // GPU
+    input  logic        g_rd_req,
+    input  logic [22:3] g_rd_addr,
+    input  logic        g_rd_burst,
+    output logic        g_rd_ready,
+    output logic        g_rd_valid,
+    input  logic        g_wr_req,
+    input  logic [22:3] g_wr_addr,
+    input  logic [63:0] g_wr_data,
+    input  logic [7:0]  g_wr_be,
+    input  logic        g_wr_burst,
+    input  logic        g_wr_last,
+    output logic        g_wr_ready,
+    // read data to both (valid says whose)
+    output logic [63:0] rsp_data,
+    output logic        rsp_last,
+    // external video memory
+    output logic        vram_rd_req,
+    output logic [22:3] vram_rd_addr,
+    output logic        vram_rd_burst,
+    input  logic        vram_rd_ready,
+    input  logic        vram_rd_valid,
+    input  logic [63:0] vram_rd_data,
+    input  logic        vram_rd_last,
+    output logic        vram_wr_req,
+    output logic [22:3] vram_wr_addr,
+    output logic [63:0] vram_wr_data,
+    output logic [7:0]  vram_wr_be,
+    output logic        vram_wr_burst,
+    output logic        vram_wr_last,
+    input  logic        vram_wr_ready
+);
+    // ---------------------------------------------------------------- writes
+    localparam int WE = 20 + 64 + 8 + 2;
+    logic [WE-1:0] wq [2];
+    logic          wq_w, wq_r;
+    logic [1:0]    wq_n;
+    logic          wlock, wlock_g, wpref_g;
+    logic          rq_v;
+    wire  full  = wq_n == 2'd2;
+    wire  sel_g = wlock ? wlock_g : (g_wr_req && (!c_wr_req || wpref_g));
+    wire  w_acc = !full && (sel_g ? g_wr_req : c_wr_req);
+    assign c_wr_ready = !full && !sel_g;
+    assign g_wr_ready = !full &&  sel_g;
+    wire [WE-1:0] w_in = sel_g ? {g_wr_addr, g_wr_data, g_wr_be, g_wr_burst, g_wr_last}
+                               : {c_wr_addr, c_wr_data, c_wr_be, c_wr_burst, c_wr_last};
+    wire w_in_burst = w_in[1], w_in_last = w_in[0];
+    assign {vram_wr_addr, vram_wr_data, vram_wr_be, vram_wr_burst, vram_wr_last} = wq[wq_r];
+    assign vram_wr_req = wq_n != 2'd0 && !rq_v;
+    wire  w_pop = vram_wr_req && vram_wr_ready;
+    always_ff @(posedge clk) begin
+        if (rst) begin wq_w <= 1'b0; wq_r <= 1'b0; wq_n <= '0; wlock <= 1'b0; wpref_g <= 1'b0; end
+        else begin
+            if (w_acc) begin
+                wq[wq_w] <= w_in; wq_w <= ~wq_w;
+                if (w_in_burst && !w_in_last) begin wlock <= 1'b1; wlock_g <= sel_g; end
+                if (w_in_last) begin wlock <= 1'b0; wpref_g <= ~sel_g; end
+            end
+            if (w_pop) wq_r <= ~wq_r;
+            wq_n <= wq_n + (w_acc ? 2'd1 : 2'd0) - (w_pop ? 2'd1 : 2'd0);
+        end
+    end
+
+    // ---------------------------------------------------------------- reads
+    logic        rbusy, r_g, rpref_g, rsp_v, rsp_g;
+    wire  rd_free = !rq_v && !rbusy && wq_n == 2'd0 && !w_acc;
+    wire  rsel_g  = g_rd_req && (!c_rd_req || rpref_g);
+    assign c_rd_ready = rd_free && !rsel_g;
+    assign g_rd_ready = rd_free &&  rsel_g;
+    wire  r_acc = rd_free && (c_rd_req || g_rd_req);
+    assign vram_rd_req = rq_v;
+    always_ff @(posedge clk) begin
+        rsp_v <= vram_rd_valid; rsp_data <= vram_rd_data; rsp_last <= vram_rd_last; rsp_g <= r_g;
+        if (rst) begin rq_v <= 1'b0; rbusy <= 1'b0; rpref_g <= 1'b0; rsp_v <= 1'b0; end
+        else begin
+            if (r_acc) begin
+                rq_v <= 1'b1; r_g <= rsel_g; rpref_g <= ~rsel_g;
+                vram_rd_addr <= rsel_g ? g_rd_addr : c_rd_addr; vram_rd_burst <= rsel_g ? g_rd_burst : c_rd_burst;
+            end
+            if (rq_v && vram_rd_ready) begin rq_v <= 1'b0; rbusy <= 1'b1; end
+            if (vram_rd_valid && vram_rd_last) rbusy <= 1'b0;
+        end
+    end
+    assign c_rd_valid = rsp_v && !rsp_g;
+    assign g_rd_valid = rsp_v &&  rsp_g;
+endmodule

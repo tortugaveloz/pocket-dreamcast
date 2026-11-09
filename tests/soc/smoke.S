@@ -1,0 +1,301 @@
+/* smoke.S: dc_top end to end (sim/soc/tb_soc.cpp). Linked at 0x8C010000 (main RAM, cached); the boot ROM model turns
+ * the caches on and jumps here. The testbench fills a parameter block and a list of interim ISP command packets in main
+ * RAM before reset, and checks the frame buffer in video memory against the GPU's C++ models when the program exits.
+ *   A  PVR registers (ID, a register, the palette) and SB registers read back
+ *   B  video memory: the 64-bit and 32-bit views against each other (single accesses and a cached line fill in the
+ *      32-bit view), the texture-memory direct path through a store queue in both views (SB_LMMODE0)
+ *   C  the PVR set up from the parameter block; IML6NRM = render done (TSP), IML4NRM = V-blank in; interrupts on; the
+ *      command packets sent through the store queues to the TA area (64 bytes each: SQ0 then SQ1); the handler (VBR +
+ *      0x600) acknowledges in SB_ISTNRM and counts; wait for one render done and two V-blanks
+ *   D  part of the frame buffer read back through both views into the result block (checked by the testbench)
+ * Exit: store to physical 0x1FFF0000 (0 = pass, else the number of the failed check).
+ */
+#include "sys.inc"
+#define PAR   0x8C1F0000        /* parameter block (testbench) */
+#define CMDS  0x8C200000        /* command packets, 64 bytes each */
+#define ST    0xAC1E0000        /* state and results, uncached: +0 render-done count, +4 V-blank count, +8 INTEVT seen
+                                   (bit 0 = 0x320, bit 1 = 0x360), +12 an unexpected INTEVT, +16 ISTNRM at render done,
+                                   +32 16 words read in the 64-bit view, +96 8 words read in the 32-bit view */
+#define PVR   0xA05F8000
+#define SB    0xA05F6800
+
+        .macro  WR32 addr, reg          /* store reg to a constant address (r1 clobbered) */
+        LIT32   r1,\addr
+        mov.l   \reg,@r1
+        .endm
+        .macro  RD32 addr, reg
+        LIT32   r1,\addr
+        mov.l   @r1,\reg
+        .endm
+        .macro  WRI addr, val           /* store a constant (r0, r1 clobbered) */
+        LIT32   r0,\val
+        WR32    \addr,r0
+        .endm
+        .macro  CKA addr, val, n        /* the word at addr must be val (r0-r2 clobbered) */
+        RD32    \addr,r2
+        ck32    r2,\val,\n
+        .endm
+
+/* sh4_top drops a PREF to the store queues that reaches MEM while the previous one's burst is still pending (docs/soc.md
+ * 5.1). Work-around: an uncached load before each PREF; the operand cache holds it (and replays the PREF behind it) until
+ * the store-queue burst is done. -DNO_SQ_WORKAROUND assembles the packet loop without it (reproduces the problem). */
+#ifdef NO_SQ_WORKAROUND
+#define SQWAIT
+#else
+#define SQWAIT  mov.l @r7,r1
+#endif
+
+        .text
+        .globl _start
+        .org 0
+_start: bra     start
+        nop
+        .org 0x100
+        fail    90                      /* unexpected exception */
+        .org 0x400
+        fail    91
+        .org 0x600
+/* interrupt: acknowledge everything in ISTNRM, read it back (the clear has landed before RTE), count */
+irq_h:  LIT32   r3,SB+0x100
+        mov.l   @r3,r4                  /* ISTNRM */
+        mov.l   r4,@r3
+        mov.l   @r3,r5
+        LIT32   r1,0xFF000028
+        mov.l   @r1,r2                  /* INTEVT */
+        LIT32   r6,ST
+        LIT32   r5,0x320
+        cmp/eq  r5,r2
+        bf      1f
+        mov.l   @(8,r6),r0
+        or      #1,r0
+        bra     3f
+        mov.l   r0,@(8,r6)
+1:      LIT32   r5,0x360
+        cmp/eq  r5,r2
+        bf      2f
+        mov.l   @(8,r6),r0
+        or      #2,r0
+        bra     3f
+        mov.l   r0,@(8,r6)
+2:      mov.l   r2,@(12,r6)
+3:      mov     r4,r0
+        tst     #4,r0
+        bt      4f
+        mov.l   @r6,r5
+        add     #1,r5
+        mov.l   r5,@r6
+        mov.l   r4,@(16,r6)
+4:      mov     r4,r0
+        tst     #8,r0
+        bt      5f
+        mov.l   @(4,r6),r5
+        add     #1,r5
+        mov.l   r5,@(4,r6)
+5:      rte
+        nop
+
+        .org 0x800
+start:  LIT32   r14,0xBFFF0000
+        LIT32   r15,0x8C0F0000
+        LIT32   r9,PAR
+/* ---- A: registers */
+        CKA     PVR,0x17FD11DB,1
+        mov.l   @(8,r9),r3
+        WR32    PVR+0x060,r3
+        RD32    PVR+0x060,r2
+        cmp/eq  r2,r3
+        bt      1f
+        fail    2
+1:      WRI     PVR+0x1000+28,0x12345678
+        CKA     PVR+0x1000+28,0x12345678,3
+        WRI     SB+0x130,0x00000004     /* IML6NRM */
+        CKA     SB+0x130,0x00000004,4
+        WRI     SB+0x120,0xFFFFFFFF     /* IML4NRM: 22 bits */
+        CKA     SB+0x120,0x003FFFFF,5
+        WRI     SB+0x120,0
+        CKA     SB+0x104,0,6            /* ISTEXT */
+/* ---- B: video memory views */
+        WRI     0xA5000040,0x11111111   /* 32-bit view, bank 0 */
+        WRI     0xA5400040,0x22222222   /* 32-bit view, bank 1 */
+        CKA     0xA4000080,0x11111111,7
+        CKA     0xA4000084,0x22222222,8
+        WRI     0xA4000100,0x33333333
+        CKA     0xA5000080,0x33333333,9
+        /* eight words in the 64-bit view (bank 0), read back through the cached 32-bit view: one line fill */
+        LIT32   r3,0xA4000200
+        mov     #0,r4
+1:      LIT32   r0,0x100
+        add     r4,r0
+        mov.l   r0,@r3
+        add     #8,r3
+        add     #1,r4
+        mov     #8,r0
+        cmp/eq  r0,r4
+        bf      1b
+        LIT32   r3,0x85000100
+        mov     #0,r4
+2:      mov.l   @r3+,r2
+        LIT32   r0,0x100
+        add     r4,r0
+        cmp/eq  r0,r2
+        bt      3f
+        fail    10
+3:      add     #1,r4
+        mov     #8,r0
+        cmp/eq  r0,r4
+        bf      2b
+        /* texture-memory direct path, 64-bit view: SQ0 -> 0x11000300 */
+        WRI     0xFF000038,0x10         /* QACR0: area 4 */
+        WRI     0xFF00003C,0x10         /* QACR1 */
+        LIT32   r10,0xE1000300
+        bsr     sqfill
+        mov     #0x20,r5                /* values 0x20 + i (delay slot) */
+        pref    @r10
+        LIT32   r3,0xA4000300
+        bsr     ckseq
+        mov     #0x20,r5
+        /* the same path in the 32-bit view (SB_LMMODE0 = 1): SQ0 -> 0x11000400, read through 0x05000400 */
+        WRI     SB+0x084,1
+        LIT32   r10,0xE1000400
+        bsr     sqfill
+        mov     #0x40,r5
+        pref    @r10
+        WRI     SB+0x084,0
+        LIT32   r3,0xA5000400
+        bsr     ckseq
+        mov     #0x40,r5
+        CKA     0xA4000800,0x40,12      /* 32-bit view 0x400 is byte 0x800 of the 64-bit view */
+        CKA     0xA4000808,0x41,13
+/* ---- C: render, with interrupts */
+        mov.l   @(0,r9),r3
+        WR32    PVR+0x048,r3            /* FB_W_CTRL */
+        mov.l   @(4,r9),r3
+        WR32    PVR+0x04C,r3            /* FB_W_LINESTRIDE */
+        mov.l   @(12,r9),r3
+        WR32    PVR+0x088,r3            /* ISP_BACKGND_D */
+        mov.l   @(16,r9),r3
+        WR32    PVR+0x08C,r3            /* ISP_BACKGND_T */
+        mov.l   @(20,r9),r3
+        WR32    PVR+0x7F8,r3            /* interim shading control */
+        mov.l   @(24,r9),r3
+        WR32    PVR+0x7FC,r3
+        mov.l   @(28,r9),r3
+        WR32    PVR+0x0B0,r3            /* FOG_COL_RAM */
+        mov.l   @(32,r9),r3
+        WR32    PVR+0x11C,r3            /* PT_ALPHA_REF */
+        WRI     PVR+0x0D8,0x003B0063    /* SPG_LOAD: 100 x 60 (a short frame: 24,000 clocks) */
+        WRI     PVR+0x0CC,0x0014000A    /* SPG_VBLANK_INT: in at line 10, out at 20 */
+        WRI     SB+0x100,0xFFFFFFFF     /* ISTNRM: clear */
+        WRI     SB+0x130,0x00000004     /* IML6NRM: render done (TSP) */
+        WRI     SB+0x120,0x00000008     /* IML4NRM: V-blank in */
+        LIT32   r0,0x8C010000
+        ldc     r0,vbr
+        LIT32   r0,0x40000000           /* MD = 1, BL = 0, IMASK = 0 */
+        ldc     r0,sr
+        mov.l   @(40,r9),r11            /* packets */
+        LIT32   r12,CMDS
+        LIT32   r10,0xE0000000          /* TA FIFO, polygon area */
+        mov     r10,r13
+        add     #32,r13
+        LIT32   r7,ST
+4:      mov.l   @r12+,r0
+        mov.l   r0,@(0,r10)
+        mov.l   @r12+,r0
+        mov.l   r0,@(4,r10)
+        mov.l   @r12+,r0
+        mov.l   r0,@(8,r10)
+        mov.l   @r12+,r0
+        mov.l   r0,@(12,r10)
+        mov.l   @r12+,r0
+        mov.l   r0,@(16,r10)
+        mov.l   @r12+,r0
+        mov.l   r0,@(20,r10)
+        mov.l   @r12+,r0
+        mov.l   r0,@(24,r10)
+        mov.l   @r12+,r0
+        mov.l   r0,@(28,r10)
+        mov.l   @r12+,r0
+        mov.l   r0,@(0,r13)
+        mov.l   @r12+,r0
+        mov.l   r0,@(4,r13)
+        mov.l   @r12+,r0
+        mov.l   r0,@(8,r13)
+        mov.l   @r12+,r0
+        mov.l   r0,@(12,r13)
+        mov.l   @r12+,r0
+        mov.l   r0,@(16,r13)
+        mov.l   @r12+,r0
+        mov.l   r0,@(20,r13)
+        mov.l   @r12+,r0
+        mov.l   r0,@(24,r13)
+        mov.l   @r12+,r0
+        mov.l   r0,@(28,r13)
+        SQWAIT
+        pref    @r10                    /* first 32 bytes */
+        SQWAIT
+        pref    @r13                    /* last 32 bytes: address bit 5 set, the packet ends */
+        dt      r11
+        bf      4b
+        /* wait for one render done and two V-blanks */
+        LIT32   r13,ST
+        LIT32   r3,300000
+5:      mov.l   @r13,r0
+        tst     r0,r0
+        bt      6f
+        mov.l   @(4,r13),r0
+        mov     #2,r1
+        cmp/ge  r1,r0
+        bt      7f
+6:      dt      r3
+        bf      5b
+        fail    20
+7:      LIT32   r0,0x40000000|0xF0      /* IMASK = 15 */
+        ldc     r0,sr
+        mov.l   @(8,r13),r0
+        ckI     r0,3,21                 /* both levels taken: INTEVT 0x320 and 0x360 */
+        mov.l   @(12,r13),r0
+        ckI     r0,0,22                 /* nothing else */
+        mov.l   @r13,r0
+        ckI     r0,1,23                 /* one render done */
+        mov.l   @(16,r13),r0
+        and     #7,r0
+        ckI     r0,7,24                 /* render done: video, ISP and TSP bits */
+/* ---- D: frame buffer read back */
+        mov.l   @(36,r9),r3             /* the first tile's first pixel, 64-bit view (P2) */
+        mov     r13,r4
+        add     #32,r4
+        mov     #16,r5
+8:      mov.l   @r3+,r0
+        mov.l   r0,@r4
+        add     #4,r4
+        dt      r5
+        bf      8b
+        mov.l   @(44,r9),r3             /* the same place's word in the 32-bit view (P2): 8 words from there */
+        mov     #8,r5
+9:      mov.l   @r3+,r0
+        mov.l   r0,@r4
+        add     #4,r4
+        dt      r5
+        bf      9b
+        pass
+
+/* sqfill: SQ at r10 = 8 words r5 + i ; ckseq: words at r3 (stride 4) must be r5 + i. r0, r2, r4, r6 clobbered */
+sqfill: mov     r10,r6
+        mov     #8,r4
+1:      mov.l   r5,@r6
+        add     #1,r5
+        add     #4,r6
+        dt      r4
+        bf      1b
+        rts
+        nop
+ckseq:  mov     #8,r4
+1:      mov.l   @r3+,r2
+        cmp/eq  r5,r2
+        bt      2f
+        fail    11
+2:      add     #1,r5
+        dt      r4
+        bf      1b
+        rts
+        nop
