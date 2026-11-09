@@ -251,20 +251,37 @@ package sh4_pkg;
     logic [31:0] data;
   } port_t;
 
-  // issue bundle (D -> E)
+  // decoded instruction waiting in the issue buffer (DEC -> ISS)
+  typedef struct packed {
+    logic        v;
+    logic [31:0] pc;
+    logic [15:0] ir;
+    logic        pz;        // poisoned entry (instruction fetch fault)
+    logic        ex;        // decode-time exception (u is neutralised)
+    logic [11:0] ecode;
+    logic        ds;        // delay-slot instruction
+    uop_t        u;
+    logic [4:0]  pa, pb, pr, pw0, pw1;     // physical registers (bank resolved at decode)
+    logic        pred;      // branch predicted taken
+    logic        sq;        // inside a multi-micro-op instruction
+    logic [2:0]  sqstep;
+    logic        sqlast;
+  } ibe_t;
+
+  // issue bundle (ISS -> EX)
   typedef struct packed {
     logic        v;
     uop_t        u;
     logic [31:0] pc;
-    logic        isds;     // delay-slot instruction
-    logic        last;     // last micro-op of its instruction
-    logic        exc;      // decode-time exception, u is neutralised
+    logic        isds;
+    logic        last;
+    logic        exc;
     logic [11:0] ecode;
-    logic        pred;     // branch predicted taken at D
-    logic [4:0]  pa, pb, pr, pw0, pw1;
-    logic [31:0] va, vb, vr;
+    logic        pred;
+    logic [4:0]  pw0, pw1;
+    logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass)
+    logic [2:0]  sa, sb, sr;     // forwarding selects (registered): {W port 1, W port 0, M port 0}
   } ebun_t;
-
 
   // M-stage bundle
   typedef struct packed {
@@ -281,7 +298,8 @@ package sh4_pkg;
     logic        st;           // store or maintenance operation presented at M
     logic [3:0]  st_be;
     logic [2:0]  st_op;        // 0 store, 1 OCBI, 2 PREF
-    logic        mem_int;      // address hits an on-chip control register
+    logic        mem_int;      // address hits an on-chip control register owned by the core
+    logic        creg;         // ... or one owned by the cache / store-queue block
     logic        ld;
     logic [1:0]  ld_sz;
     logic        ld_sx;

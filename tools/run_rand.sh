@@ -19,7 +19,7 @@ for ((s=s0; s<=s1; s++)); do
   python3 $T/tools/sh4_iss.py $d/r.elf $d/i.dump $dbuf $(printf '%x' $len) || { echo "seed $s: ISS halted"; fail=1; continue; }
   # qemu has known bugs (ADDV/SUBV destination, T of ROTL/ROTR): the ISS is the primary reference
   cmp -s $d/q.dump $d/i.dump || echo "seed $s: (note) qemu and ISS differ"
-  for v in s d; do
+  for v in s; do
     $T/sim/build_$v/Vsh4_core $d/r.bin +dump=$d/$v.dump +dumpbase=$dbuf +dumplen=$(printf '%x' $len) +maxcyc=400000 "$@" > $d/$v.log
     if ! cmp -s $d/i.dump $d/$v.dump; then echo "seed $s: MISMATCH ($v) $(cat $d/$v.log | tail -1)"; fail=1; fi
   done

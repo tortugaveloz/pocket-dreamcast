@@ -432,15 +432,18 @@ module sh4_decode
     s.grp = G_CO;               // sequences issue alone
     case (d.seqk)
     SQ_MACW, SQ_MACL: begin
-      // step0: tmp1 <- @Rn+ ; step1: tmp2 <- @Rm+ ; step2: MAC
-      s.is_ld = (seq_step != 3'd2); s.mulk = (seq_step == 3'd2) ? ((d.seqk == SQ_MACW) ? MU_MACW : MU_MACL) : MU_NONE;
-      s.sz = (d.seqk == SQ_MACW) ? 2'd1 : 2'd2; s.sx = 1'b1; s.am = AM_POST;
+      // 0: tmp1 <- @Rn   1: tmp2 <- @Rm (at Rn+size when Rm = Rn)   2: MAC   3: Rn += size   4: Rm += size
+      // (pointers last, so that a replayed load leaves nothing half done)
+      s.sz = (d.seqk == SQ_MACW) ? 2'd1 : 2'd2; s.sx = 1'b1; s.am = AM_REG;
       case (seq_step)
-        3'd0: begin s.use_a = 1'b1; s.ra = R(n); s.wr0 = 1'b1; s.wd0 = R(n); s.wr1 = 1'b1; s.wd1 = T1; end
-        3'd1: begin s.use_a = 1'b1; s.ra = R(m); s.wr0 = 1'b1; s.wd0 = R(m); s.wr1 = 1'b1; s.wd1 = T2; end
-        default: begin s.use_a = 1'b1; s.ra = T1; s.use_b = 1'b1; s.rb = T2; s.am = AM_REG; s.mac_rd = 1'b1; end
+        3'd0: begin s.is_ld = 1'b1; s.use_a = 1'b1; s.ra = R(n); s.wr1 = 1'b1; s.wd1 = T1; end
+        3'd1: begin s.is_ld = 1'b1; s.use_a = 1'b1; s.ra = R(m); s.wr1 = 1'b1; s.wd1 = T2;
+                    if (m == n) begin s.am = AM_DISP; s.imm = (d.seqk == SQ_MACW) ? 32'd2 : 32'd4; end end
+        3'd2: begin s.use_a = 1'b1; s.ra = T1; s.use_b = 1'b1; s.rb = T2; s.mulk = (d.seqk == SQ_MACW) ? MU_MACW : MU_MACL; s.mac_rd = 1'b1; end
+        3'd3: begin s.grp = G_EX; s.is_alu = 1'b1; s.aop = A_ADD; s.use_a = 1'b1; s.ra = R(n); s.b_imm = 1'b1; s.imm = (d.seqk == SQ_MACW) ? 32'd2 : 32'd4; s.wr0 = 1'b1; s.wd0 = R(n); end
+        default: begin s.grp = G_EX; s.is_alu = 1'b1; s.aop = A_ADD; s.use_a = 1'b1; s.ra = R(m); s.b_imm = 1'b1; s.imm = (d.seqk == SQ_MACW) ? 32'd2 : 32'd4; s.wr0 = 1'b1; s.wd0 = R(m); end
       endcase
-      seq_last = (seq_step == 3'd2);
+      seq_last = (seq_step == 3'd4);
     end
     SQ_TAS: begin
       case (seq_step)
@@ -503,13 +506,17 @@ module sh4_decode
         bm = {ir[4], ir[7:5], 1'b0};                  // DRm / XDm as source (stores, register moves)
         s.grp = G_CO; s.fp = 1'b1; seq_last = (seq_step == 3'd1);
         case (ir[3:0])
-          4'h6, 4'h8, 4'h9: begin   // loads: low address first
+          4'h6, 4'h8, 4'h9: begin   // loads: low address first; @Rm+ gets a final ADD (a replayed load must find the pointer unchanged)
             w_lo = big_endian ? bn : (bn | 5'd1);  w_hi = big_endian ? (bn | 5'd1) : bn;
-            s.fpl = 1'b1; s.fop = F_LD; s.is_ld = 1'b1; s.sz = 2'd2; s.use_a = 1'b1; s.ra = R(m);
-            s.fn = (seq_step == 3'd0) ? w_lo : w_hi;
-            if (ir[3:0] == 4'h9) begin s.am = AM_POST; s.wr0 = 1'b1; s.wd0 = R(m); end
-            else if (ir[3:0] == 4'h8) begin s.am = (seq_step == 3'd0) ? AM_REG : AM_DISP; s.imm = 32'd4; end
-            else begin s.am = AM_R0; s.use_r0 = 1'b1; s.imm = (seq_step == 3'd0) ? 32'd0 : 32'd4; end
+            seq_last = (ir[3:0] == 4'h9) ? (seq_step == 3'd2) : (seq_step == 3'd1);
+            if (ir[3:0] == 4'h9 && seq_step == 3'd2) begin
+              s.fp = 1'b0; s.grp = G_EX; s.is_alu = 1'b1; s.aop = A_ADD; s.use_a = 1'b1; s.ra = R(m); s.b_imm = 1'b1; s.imm = 32'd8; s.wr0 = 1'b1; s.wd0 = R(m);
+            end else begin
+              s.fpl = 1'b1; s.fop = F_LD; s.is_ld = 1'b1; s.sz = 2'd2; s.use_a = 1'b1; s.ra = R(m);
+              s.fn = (seq_step == 3'd0) ? w_lo : w_hi;
+              if (ir[3:0] == 4'h6) begin s.am = AM_R0; s.use_r0 = 1'b1; s.imm = (seq_step == 3'd0) ? 32'd0 : 32'd4; end
+              else begin s.am = (seq_step == 3'd0) ? AM_REG : AM_DISP; s.imm = 32'd4; end
+            end
           end
           4'h7, 4'hA, 4'hB: begin   // stores
             w_lo = big_endian ? bm : (bm | 5'd1);  w_hi = big_endian ? (bm | 5'd1) : bm;

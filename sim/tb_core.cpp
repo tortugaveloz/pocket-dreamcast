@@ -5,7 +5,7 @@
 //   +dump=<file> +dumpbase=<hex> +dumplen=<hex>   write a memory range at exit
 //   +maxcyc=<n>      cycle limit
 //   +ilat=<n>        random extra instruction latency 0..n
-//   +dwait=<pct>     percent of cycles with d_wait asserted
+//   +dwait=<pct>     loads miss in a toy 8-line cache (replayed after a few cycles of fill), lines are invalidated at dwait/4 percent per cycle, and (half of dwait) of cycles with the store path full
 //   +be              big-endian
 //   +trace           print retired-instruction trace summary every 1000 cycles
 // The program ends with a store to physical 0x1FFF0000 (data = exit code).
@@ -14,6 +14,7 @@
 #include <cstring>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <string>
 #include <vector>
 #include "Vsh4_core.h"
@@ -78,17 +79,21 @@ int main(int argc, char** argv) {
   uint64_t cyc = 0, retired = 0;
   uint32_t rd_reg = 0;
   bool done = false; uint32_t exit_code = 0;
-  uint64_t ipairs = 0;
+  uint64_t ipairs = 0, nmiss = 0;
+  bool pend_miss = false; int hold = 0; uint32_t cline[8]; for (auto& c : cline) c = 0xFFFFFFFF;
+  std::map<uint32_t,uint32_t> creg;
 
   top->clk = 0; top->rst_n = 0; top->man_rst_n = 1; top->big_endian = be;
-  top->if_ready = 1; top->if_rvalid = 0; top->d_wait = 0; top->irq_req = 0; top->nmi_req = 0; top->irq_lvl = 0; top->irq_code = 0;
+  top->if_ready = 1; top->if_rvalid = 0; top->dr_miss = 0; top->replay_hold = 0; top->dw_full = 0; top->creg_rdata = 0; top->irq_req = 0; top->nmi_req = 0; top->irq_lvl = 0; top->irq_code = 0;
   top->nmi_bl_en = 0;
   for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); }
   top->rst_n = 1;
 
   while (!done && cyc < maxcyc) {
     // ---- inputs for this cycle
-    top->d_wait = (dwait && (int)(rnd() % 100) < dwait) ? 1 : 0;
+    top->dw_full = (dwait && (int)(rnd() % 100) < dwait / 2) ? 1 : 0;
+    top->dr_miss = pend_miss; pend_miss = false;
+    top->replay_hold = hold > 0; if (hold > 0) hold--;
     bool resp = !iq.empty() && iq.front().due <= cyc;
     top->if_rvalid = resp;
     if (resp) { top->if_rdata = iq.front().data; top->if_rtag = iq.front().tag; }
@@ -102,11 +107,15 @@ int main(int argc, char** argv) {
     bool if_req = top->if_req, dr_req = top->dr_req, dw_req = top->dw_req;
     uint32_t if_addr = top->if_addr, dr_addr = top->dr_addr, dw_addr = top->dw_addr, dw_data = top->dw_data;
     uint32_t dw_be = top->dw_be, dw_op = top->dw_op; uint8_t if_tag = top->if_tag;
-    bool dwait_now = top->d_wait;
+    bool dwait_now = false;
+    bool creg_we = top->creg_we, creg_re = top->creg_re; uint32_t creg_a = top->creg_addr, creg_wd = top->creg_wdata;
+    top->creg_rdata = creg.count(creg_a) ? creg[creg_a] : 0; top->eval();
+    if (top->dr_miss) nmiss++;
     if (top->irq_ack || top->irq_ack_nmi) { top->irq_req = 0; top->nmi_req = 0; irq_cycle = 0; }
-    if (verbose) { for (int k = 0; k < 2; k++) if ((top->trc_v >> k) & 1) printf("%8llu  %08x\n", (unsigned long long)cyc, k ? top->trc_pc1 : top->trc_pc0); }
+    if (verbose && top->trc_v) printf("%8llu  %08x\n", (unsigned long long)cyc, top->trc_pc);
+    if (creg_we) creg[creg_a] = creg_wd;
+    (void)creg_re;
     retired += top->ret_n;
-    if (top->ret_n == 2) ipairs++;
     // ---- memory effects
     if (resp) iq.pop_front();
     if (if_req && top->if_ready) {
@@ -124,12 +133,19 @@ int main(int argc, char** argv) {
         else wr_be(dw_addr, dw_data, dw_be);
       }
     }
-    if (dr_req && !dwait_now) rd_reg = rd32(dr_addr);
+    if (dr_req) {
+      rd_reg = rd32(dr_addr);
+      // a small direct-mapped cache of 8 lines of 32 bytes: a miss fills the line; random invalidations (dwait%) keep it busy
+      uint32_t ln = dr_addr >> 5, ix = ln & 7;
+      // one fill at a time: a request that misses while a fill is running is rejected without evicting anything
+      if (dwait && cline[ix] != ln) { pend_miss = true; if (hold == 0) { cline[ix] = ln; hold = 1 + rnd() % 4; } }
+    }
+    if (dwait && (int)(rnd() % 100) < dwait / 4) cline[rnd() & 7] = 0xFFFFFFFF;
     top->clk = 1; top->eval();
     cyc++;
   }
-  printf("cycles=%llu retired=%llu cpi=%.3f pairs=%llu done=%d exit=%u\n", (unsigned long long)cyc, (unsigned long long)retired,
-         retired ? (double)cyc / retired : 0.0, (unsigned long long)ipairs, (int)done, exit_code);
+  printf("cycles=%llu retired=%llu cpi=%.3f misses=%llu done=%d exit=%u\n", (unsigned long long)cyc, (unsigned long long)retired,
+         retired ? (double)cyc / retired : 0.0, (unsigned long long)nmiss, (int)done, exit_code);
   if (!dumpf.empty()) {
     FILE* o = fopen(dumpf.c_str(), "wb");
     fwrite(&mem[dumpbase & (MEMSZ - 1)], 1, dumplen, o);

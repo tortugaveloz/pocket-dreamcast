@@ -14,7 +14,8 @@ for i in range(0, 16 + 3):
     x = struct.unpack_from('<I', a, off + 4 * i)[0]; y = struct.unpack_from('<I', b, off + 4 * i)[0]
     if i < 16:
         if norm(x) != norm(y): print("fr%d ref=%08x rtl=%08x" % (i, x, y)); bad += 1
-    elif x != y: print("slot%d ref=%08x rtl=%08x" % (i, x, y)); bad += 1
+    elif x != y and not (x == 0x7FFFFFFF and y == 0x80000000):   # FTRC of NaN: qemu gives 0x7FFFFFFF, the manual 0x80000000 (docs/fpu.md)
+        print("slot%d ref=%08x rtl=%08x" % (i, x, y)); bad += 1
 # the rest of the data buffer (stores through r8/r9/r10)
 for i in range(0, 4096, 4):
     if off <= i < off + 76: continue

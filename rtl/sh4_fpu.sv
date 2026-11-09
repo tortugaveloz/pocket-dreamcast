@@ -5,8 +5,6 @@
 // instructions keep running. FPSCR.PR = 1 operations convert their double operands to single, compute in single and
 // widen the result back (docs/fpu.md); FCMP on doubles compares the 64 bits exactly.
 module sh4_fpu
-  import sh4_pkg::*;
-  import sh4_fp_pkg::*;
 (
   input  logic        clk,
   input  logic        rst,
@@ -40,6 +38,8 @@ module sh4_fpu
   output logic [31:0] exc_pc,
   input  logic        exc_ack
 );
+  import sh4_pkg::*;
+  import sh4_fp_pkg::*;
   // ------------------------------------------------------------ architectural state
   logic fr, sz, pr, dn; logic [5:0] cause; logic [4:0] enable, flagr; logic [1:0] rm;
   logic [31:0] fpul;
