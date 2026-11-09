@@ -120,7 +120,7 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__2(Vsh4_top___024root* 
                                               ((vlSymsp->TOP__sh4_top__DOT__core__DOT__dec.__PVT__d[4U] 
                                                 >> 0x10U) 
                                                | (vlSymsp->TOP__sh4_top__DOT__core__DOT__dec.__PVT__d[0U] 
-                                                  & (IData)(vlSelf->sh4_top__DOT__core__DOT__fpu__DOT__sz))));
+                                                  & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__sz))));
     sh4_top__DOT__core__DOT__sx_ent[0U] = vlSelf->sh4_top__DOT__core__DOT__ib0[0U];
     sh4_top__DOT__core__DOT__sx_ent[1U] = vlSelf->sh4_top__DOT__core__DOT__ib0[1U];
     sh4_top__DOT__core__DOT__sx_ent[2U] = vlSelf->sh4_top__DOT__core__DOT__ib0[2U];

@@ -13,7 +13,8 @@
 module sh4_core
   import sh4_pkg::*;
 #(
-  parameter bit BP = 1'b1          // static prediction (BRA/BSR, backward BT/BF) at issue
+  parameter bit BP  = 1'b1,         // static prediction (BRA/BSR, backward BT/BF) at issue
+  parameter bit FPU = 1'b1          // 0: no FPU (all FPU instructions are illegal): for the area breakdown
 ) (
   input  logic        clk,
   input  logic        rst_n,
@@ -185,7 +186,7 @@ module sh4_core
     uu = d_seq ? dsu : dp;
     d_ent = '0;
     d_ent.v = 1'b1; d_ent.pc = d_pc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ds = dec_ds;
-    d_ent.ill = dp.ill | (dec_ds & dp.noslot); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
+    d_ent.ill = dp.ill | (dec_ds & dp.noslot) | (~FPU & dp.fpu); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
     d_ent.frf = mk_frf(uu, fpscr_o[19]);
     d_ent.crm = cr_rmask(uu);
     d_ent.srw = (srw_of(dp) | srw_of(uu)) & ~dp.br;       // (the delay slot of RTE must still be decoded)
@@ -226,7 +227,7 @@ module sh4_core
   // the decode of the instruction after an SR / FPSCR writer must wait for the writer to commit (bank, privilege, SZ ...)
   uop_t e_u; assign e_u = e.u;
   logic srw_pend, srw_e, srw_m;
-  assign srw_e = e.v & srw_of(e.u);
+  assign srw_e = e.v & e.ef[0];
   assign srw_m = m.v & m.srw;
   logic ib0_srw, ib1_srw;
   assign ib0_srw = ib0.v & ib0.srw;
@@ -246,18 +247,18 @@ module sh4_core
   always_comb begin
     cr_w_e = e.v ? e.cwm : 12'd0;
     cr_w_m = m.v ? m.cwm : 12'd0;
-    rte_in_flight = (e.v & e.u.br & (e.u.bk == B_RTE)) | (m.v & m.rte);
-    mulk_in_e = e.v & (e.u.mulk != MU_NONE);
-    e_ld = e.v & e.u.is_ld;
-    e_fplong = e.v & ~e.exc & (e.u.fe | e.u.fpl);
-    e_fp = e.v & ~e.exc & e.u.fp;
-    e_fcmp = e.v & ~e.exc & (e.u.fop == F_CMPEQ || e.u.fop == F_CMPGT);
+    rte_in_flight = (e.v & e.ef[1]) | (m.v & m.rte);
+    mulk_in_e = e.v & e.ef[2];
+    e_ld = e.v & e.ef[3];
+    e_fplong = e.v & e.ef[5];
+    e_fp = e.v & e.ef[6];
+    e_fcmp = e.v & e.ef[7];
     m_fplong = m.v & m.fpl;
   end
   logic mul_busy;
   logic hz_ld, hz_cr, hz_mac, hz_fp, hz_misc, blk, need_ds, stall, iss, ib_ds_ok;
   logic e_ldw;  logic [4:0] e_ldi;
-  assign e_ldw = e.v & e.u.wr1 & ~e.exc;
+  assign e_ldw = e.v & e.ef[4];
   assign e_ldi = e.pw1;
   always_comb begin
     hz_ld  = e_ldw & ((u.use_a && ib0.pa == e_ldi) | (u.use_b && ib0.pb == e_ldi) | (u.use_r0 && ib0.pr == e_ldi));
@@ -305,12 +306,24 @@ module sh4_core
     e_n.v = iss;
     e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ib0_ecode; e_n.pred = ib0.pred;
     e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop);
+    e_n.ef = {u.fop == F_CMPEQ || u.fop == F_CMPGT, u.fp, u.fe | u.fpl, u.wr1, u.is_ld, u.mulk != MU_NONE, u.br && u.bk == B_RTE, srw_of(u)};
+    e_n.ef[7:4] = e_n.ef[7:4] & {4{~ib0_ex}};
     // address generation operands are arranged here so that the load / store unit adds two registered-select values:
     // base = register / GBR / zero, index = R0 / displacement / minus size / zero, store data from R0 when asked
     e_n.va = (ib0.agb == 2'd1) ? gbr : (ib0.agb == 2'd2) ? 32'd0 : bva;
     e_n.sa = (ib0.agb != 2'd0) ? 2'b00 : fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1);
     e_n.vb = u.b_imm ? u.imm : u.sd_r0 ? bvr : bvb;
     e_n.sb = u.b_imm ? 2'b00 : u.sd_r0 ? fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1) : fsel(ib0.pb, ex_w0, e.pw0, m_p0, m_p1);
+    if (u.br) begin     // branch target = va + vb, arranged here
+      case (u.bk)
+        B_JMP, B_JSR:   begin e_n.vb = 32'd0; e_n.sb = 2'b00; end
+        B_BRAF, B_BSRF: begin e_n.vb = ib0.pc + 32'd4; e_n.sb = 2'b00; end
+        B_RTS:          begin e_n.va = pr_r; e_n.sa = 2'b00; e_n.vb = 32'd0; e_n.sb = 2'b00; end
+        B_RTE:          begin e_n.va = spc;  e_n.sa = 2'b00; e_n.vb = 32'd0; e_n.sb = 2'b00; end
+        B_TRAPA:        ;
+        default:        begin e_n.va = u.imm; e_n.sa = 2'b00; e_n.vb = 32'd0; e_n.sb = 2'b00; end
+      endcase
+    end
     case (ib0.agi)
       3'd2:    begin e_n.vr = bvr;                              e_n.sr = fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1); end
       3'd1:    begin e_n.vr = u.imm;                            e_n.sr = 2'b00; end
@@ -400,13 +413,7 @@ module sh4_core
       B_BF:    br_taken = ~t_f;
       default: br_taken = 1'b1;
     endcase
-    case (e.u.bk)
-      B_JMP, B_JSR:   br_tgt_act = opa;
-      B_RTS:          br_tgt_act = pr_r;
-      B_RTE:          br_tgt_act = spc;
-      B_BRAF, B_BSRF: br_tgt_act = opa + e.pc + 32'd4;
-      default:        br_tgt_act = e.u.imm;
-    endcase
+    br_tgt_act = opa + opb;                  // the operands were arranged at issue
     br_fall = e.pc + (e.u.dly ? 32'd4 : 32'd2);
   end
   assign br_redir = br_v & (br_jump | (br_cond & (br_taken != e.pred)));
@@ -425,12 +432,17 @@ module sh4_core
   logic [31:0] fpu_exc_pc, fpu_cw_data;
   logic [31:0] ld_val;
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
-  sh4_fpu fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
+  generate if (FPU) begin : g_fpu
+    sh4_fpu fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
                .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | miss | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
                .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack));
+  end else begin : g_nofpu
+    assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0;
+    assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
+  end endgenerate
   assign fp_sz = fpscr_o[20];
   logic fp_isds;
   always_ff @(posedge clk) if (fp_go) fp_isds <= e.isds;
@@ -455,6 +467,7 @@ module sh4_core
     m_n.v = e.v & ~e_kill & ~x_start;
     m_n.pc = e.pc; m_n.isds = e.isds; m_n.last = e.last;
     m_n.exc = e.exc | aerr_k;
+    m_n.exany = e.exc | aerr_k | e.u.trapa;
     m_n.ecode = e.exc ? e.ecode : (e.u.is_st ? EX_ADERR_W : EX_ADERR_R);
     m_n.ea = e.exc ? e.pc : ls_ea;
     m_n.trapa = e.u.trapa; m_n.tra = e.u.tra;
@@ -481,7 +494,7 @@ module sh4_core
   //  MEM
   // =====================================================================================
   logic ex_any, ok, take;
-  assign ex_any = m.exc | m.trapa;
+  assign ex_any = m.exany;
   assign take   = m.v & ex_any;
   assign ok     = m.v & ~ex_any & ~rp_v;
 

@@ -26,6 +26,12 @@ rm -rf $D; mkdir -p $D/rtl; cp ${RTL_DIR:-$T/rtl}/*.sv $D/rtl/; cp ${SDC:-$T/qua
           echo 'set_global_assignment -name OPTIMIZATION_TECHNIQUE AREA'
           echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA ON'
           echo 'set_global_assignment -name MUX_RESTRUCTURE ON' ;;
+    speed) echo 'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"'
+          echo 'set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED'
+          echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON'
+          echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON'
+          echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON'
+          echo 'set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 3.0' ;;
     *)    echo 'set_global_assignment -name OPTIMIZATION_MODE "BALANCED"' ;;
   esac
   echo 'set_global_assignment -name ALLOW_ANY_RAM_SIZE_FOR_RECOGNITION ON'

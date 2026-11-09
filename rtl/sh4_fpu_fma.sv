@@ -185,27 +185,36 @@ module sh4_fpu_fma (
     ex5 <= el5a + 10'd1 - {3'd0, lz5a[6:0]};         // biased exponent of the leading one (D bit 99 has weight 2^EL)
   end
 
+  // ---------------------------------------------------------------- R6a: mantissa, guard and sticky bits
+  logic        v6a, sp6a, rm6a, sl6a, zero6a;
+  logic [31:0] spres6a; logic [5:0] spfl6a;
+  logic [23:0] m24_6a; logic guard6a, sticky6a; logic [9:0] ex6a;
+  always_ff @(posedge clk) begin
+    v6a <= v5 & ~rst; sp6a <= sp5; spres6a <= spres5; spfl6a <= spfl5; rm6a <= rm5; sl6a <= sl5; zero6a <= zero5;
+    m24_6a <= dn5[100:77]; guard6a <= dn5[76]; sticky6a <= |dn5[75:0]; ex6a <= ex5;
+  end
+
   // ---------------------------------------------------------------- R6: round and pack
   logic [23:0] m24, mr; logic guard, sticky, up, carry;
   logic [9:0]  ex6; logic [31:0] res6; logic [5:0] fl6;
   always_comb begin
-    m24 = dn5[100:77]; guard = dn5[76]; sticky = |dn5[75:0];
-    up  = ~rm5 & guard & (sticky | m24[0]);
+    m24 = m24_6a; guard = guard6a; sticky = sticky6a;
+    up  = ~rm6a & guard & (sticky | m24[0]);
     {carry, mr} = {1'b0, m24} + {24'd0, up};
-    ex6 = carry ? ex5 + 10'd1 : ex5;
+    ex6 = carry ? ex6a + 10'd1 : ex6a;
     if (carry) mr = 24'h800000;
     fl6 = 6'd0; res6 = 32'd0;
-    if (zero5) begin res6 = 32'd0; end
-    else if ($signed(ex6) <= 0) begin res6 = {sl5, 31'd0}; fl6[FU] = 1'b1; fl6[FI] = 1'b1; end            // tiny: flushed
+    if (zero6a) begin res6 = 32'd0; end
+    else if ($signed(ex6) <= 0) begin res6 = {sl6a, 31'd0}; fl6[FU] = 1'b1; fl6[FI] = 1'b1; end            // tiny: flushed
     else if ($signed(ex6) >= 255) begin
-      res6 = rm5 ? {sl5, 31'h7F7FFFFF} : {sl5, 31'h7F800000}; fl6[FO] = 1'b1; fl6[FI] = 1'b1;
+      res6 = rm6a ? {sl6a, 31'h7F7FFFFF} : {sl6a, 31'h7F800000}; fl6[FO] = 1'b1; fl6[FI] = 1'b1;
     end else begin
-      res6 = {sl5, ex6[7:0], mr[22:0]}; fl6[FI] = guard | sticky;
+      res6 = {sl6a, ex6[7:0], mr[22:0]}; fl6[FI] = guard | sticky;
     end
   end
   always_ff @(posedge clk) begin
-    out_v <= v5 & ~rst;
-    out_res   <= sp5 ? spres5 : res6;
-    out_flags <= sp5 ? spfl5 : fl6;
+    out_v <= v6a & ~rst;
+    out_res   <= sp6a ? spres6a : res6;
+    out_flags <= sp6a ? spfl6a : fl6;
   end
 endmodule

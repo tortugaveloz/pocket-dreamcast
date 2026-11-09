@@ -289,6 +289,7 @@ package sh4_pkg;
     logic [4:0]  pw0, pw1;
     logic [11:0] cwm;            // control registers the micro-op writes
     logic [5:0]  adc;            // adder controls (adder_ctl)
+    logic [7:0]  ef;             // flags used by the issue logic: 0 srw, 1 rte, 2 mul, 3 load, 4 load writes a register, 5 long FP, 6 FP, 7 FP compare
     logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores
     logic [1:0]  sa, sb, sr;     // forwarding selects (registered): 0 register value, 1 M port 0, 2 W port 0, 3 W port 1
   } ebun_t;
@@ -309,6 +310,7 @@ package sh4_pkg;
     logic [3:0]  st_be;
     logic [2:0]  st_op;        // 0 store, 1 OCBI, 2 PREF
     logic [11:0] cwm;          // control registers written
+    logic        exany;        // exc | trapa
     logic        memop;        // a load / store / maintenance access
     logic        mem_int;      // ... whose address is one of the registers owned by the core
     logic        creg;         // ... or one owned by the cache / store-queue block (classified in EX, registered)

@@ -1,6 +1,8 @@
 // SH-4 core with its operand and instruction caches and the shared read / separate write bus. This is the unit the
 // peripherals attach to (docs/cpu.md, "system interface").
-module sh4_top (
+module sh4_top #(
+  parameter bit FPU = 1'b1
+) (
   input  logic        clk,
   input  logic        rst_n,
   input  logic        man_rst_n,
@@ -45,7 +47,7 @@ module sh4_top (
   logic        creg_we, creg_re; logic [31:0] creg_addr, creg_wdata, creg_rdata;
   logic        ccr_ice, ici_pulse;
 
-  sh4_core core (.clk, .rst_n, .man_rst_n, .big_endian,
+  sh4_core #(.FPU(FPU)) core (.clk, .rst_n, .man_rst_n, .big_endian,
     .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .dr_req, .dr_st, .dr_addr, .dr_size, .dr_mv, .dr_done, .dr_data, .dr_miss, .replay_hold,
     .dw_req, .dw_addr, .dw_data, .dw_be, .dw_op, .dw_full,

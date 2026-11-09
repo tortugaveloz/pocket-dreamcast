@@ -97,6 +97,14 @@ class alignas(VL_CACHE_LINE_BYTES) VTOP___024root final : public VerilatedModule
         CData/*0:0*/ sh4_fpu_fma__DOT__sl5;
         CData/*0:0*/ sh4_fpu_fma__DOT__zero5;
         CData/*5:0*/ sh4_fpu_fma__DOT__spfl5;
+        CData/*0:0*/ sh4_fpu_fma__DOT__v6a;
+        CData/*0:0*/ sh4_fpu_fma__DOT__sp6a;
+        CData/*0:0*/ sh4_fpu_fma__DOT__rm6a;
+        CData/*0:0*/ sh4_fpu_fma__DOT__sl6a;
+        CData/*0:0*/ sh4_fpu_fma__DOT__zero6a;
+        CData/*5:0*/ sh4_fpu_fma__DOT__spfl6a;
+        CData/*0:0*/ sh4_fpu_fma__DOT__guard6a;
+        CData/*0:0*/ sh4_fpu_fma__DOT__sticky6a;
         CData/*5:0*/ sh4_fpu_fma__DOT__fl6;
         CData/*2:0*/ __Vfunc_sh4_fpu_fma__DOT__kind__2__Vfuncout;
         CData/*0:0*/ __Vfunc_sh4_fpu_fma__DOT__kind__2__dn;
@@ -117,6 +125,7 @@ class alignas(VL_CACHE_LINE_BYTES) VTOP___024root final : public VerilatedModule
         SData/*9:0*/ sh4_fpu_fma__DOT__el4b;
         SData/*9:0*/ sh4_fpu_fma__DOT__el5a;
         SData/*9:0*/ sh4_fpu_fma__DOT__ex5;
+        SData/*9:0*/ sh4_fpu_fma__DOT__ex6a;
         VL_IN(in_a,31,0);
         VL_IN(in_b,31,0);
         VL_IN(in_c,31,0);
@@ -137,6 +146,8 @@ class alignas(VL_CACHE_LINE_BYTES) VTOP___024root final : public VerilatedModule
         IData/*31:0*/ sh4_fpu_fma__DOT__spres4;
         VlWide<4>/*100:0*/ sh4_fpu_fma__DOT__ll4;
         VlWide<4>/*100:0*/ sh4_fpu_fma__DOT__ss4;
+    };
+    struct {
         VlWide<4>/*99:0*/ sh4_fpu_fma__DOT__ssh;
         IData/*31:0*/ sh4_fpu_fma__DOT__spres4b;
         VlWide<4>/*100:0*/ sh4_fpu_fma__DOT__d4b;
@@ -144,10 +155,10 @@ class alignas(VL_CACHE_LINE_BYTES) VTOP___024root final : public VerilatedModule
         VlWide<4>/*100:0*/ sh4_fpu_fma__DOT__d5a;
         IData/*31:0*/ sh4_fpu_fma__DOT__spres5;
         VlWide<4>/*100:0*/ sh4_fpu_fma__DOT__dn5;
+        IData/*31:0*/ sh4_fpu_fma__DOT__spres6a;
+        IData/*23:0*/ sh4_fpu_fma__DOT__m24_6a;
         IData/*31:0*/ sh4_fpu_fma__DOT__res6;
         IData/*31:0*/ __Vfunc_sh4_fpu_fma__DOT__kind__2__x;
-    };
-    struct {
         IData/*22:0*/ __Vfunc_sh4_fpu_fma__DOT__kind__2__f;
         IData/*31:0*/ __VactIterCount;
         QData/*47:0*/ sh4_fpu_fma__DOT__pm2;
