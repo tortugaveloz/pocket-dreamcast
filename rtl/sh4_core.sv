@@ -136,7 +136,7 @@ module sh4_core
   assign sr_val = {1'b0, sr_md, sr_rb, sr_bl, 12'd0, sr_fd, 5'd0, sr_m, sr_q, sr_imask, 2'd0, sr_s, sr_t};
 
   // pipeline registers
-  ibe_t  ib0, ib1;
+  ibe_t  ib0;                             // issue register (one decoded micro-op)
   (* preserve *) ebun_t e;
   mbun_t m;
   port_t m_p0, m_p1, w_p0, w_p1;
@@ -167,6 +167,7 @@ module sh4_core
 
   // redirect requests, registered
   logic        rr_e_v, rr_i_v, rp_v, rp_wait, miss;
+  logic        rr_e_dly, rr_i_dly, rr_keep;   // the redirecting branch has a delay slot: it is kept
   logic [31:0] rr_e_tgt, rr_i_tgt, rp_pc, rp_ipc;  logic [2:0] rp_step;  logic rp_arm;
 
   // FPU interface
@@ -243,10 +244,9 @@ module sh4_core
   logic srw_pend, srw_e, srw_m;
   assign srw_e = e.v & e.ef[0];
   assign srw_m = m.v & m.srw;
-  logic ib0_srw, ib1_srw;
+  logic ib0_srw;
   assign ib0_srw = ib0.v & ib0.srw;
-  assign ib1_srw = ib1.v & ib1.srw;
-  assign srw_pend = ib0_srw | ib1_srw | srw_e | srw_m;
+  assign srw_pend = ib0_srw | srw_e | srw_m;
 
   // =====================================================================================
   //  ISS
@@ -270,7 +270,7 @@ module sh4_core
     m_fplong = m.v & m.fpl;
   end
   logic mul_busy;
-  logic hz_ld, hz_cr, hz_mac, hz_fp, hz_misc, blk, need_ds, stall, iss, ib_ds_ok;
+  logic hz_ld, hz_cr, hz_mac, hz_fp, hz_misc, blk, need_ds, stall, iss;
   logic e_ldw;  logic [4:0] e_ldi;
   assign e_ldw = e.v & e.ef[4];
   assign e_ldi = e.pw1;
@@ -286,11 +286,12 @@ module sh4_core
   end
   assign need_ds = u.br & u.dly & ~ib0_ex;
   logic rr_any;  assign rr_any = rr_e_v | rr_i_v | rp_v;
+  assign rr_keep = rr_e_v ? rr_e_dly : rr_i_v & rr_i_dly;
   logic irq_hold;
   assign blk = srw_e | srw_m | (ib0.ds & rte_in_flight);
-  assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~ib1.v);
+  assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~(dq_v & dec_ds));
   // after a redirect request only the pending delay slot may still issue
-  assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~ib0.ds) & ~rp_wait & ~x_start;
+  assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~(ib0.ds & rr_keep & ~rp_v)) & ~rp_wait & ~x_start;
   logic pop;  assign pop = iss;
 
   // ---- register file read (bypass from the write-back stage), forwarding selects (registered)
@@ -589,7 +590,7 @@ module sh4_core
   assign nmi_in = nmi_req_r & ~irq_ack & ~ack_d1 & ~ack_d2;
   assign lvl_ok = irq_in & (irq_lvl_r > sr_imask);
   assign irq_ok = sleep_q ? (nmi_in | lvl_ok) : ((nmi_in & (~sr_bl | nmi_bl_en_r)) | (lvl_ok & ~sr_bl));
-  assign boundary = ~ib0.ds & ~(ib0.v ? (ib0.sq & (ib0.sqstep != 3'd0)) : (dq_v & (dstep != 3'd0))) & ~rr_any & ~rp_wait;
+  assign boundary = ~ib0.ds & ~(~ib0.v & dq_v & dec_ds) & ~(ib0.v ? (ib0.sq & (ib0.sqstep != 3'd0)) : (dq_v & (dstep != 3'd0))) & ~rr_any & ~rp_wait;
   logic irq_ok_r;                                           // the acceptance condition one cycle old (the pipe is drained before it is acted on)
   always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any;
   assign irq_hold = irq_ok_r & boundary & ~x_busy;
@@ -611,7 +612,7 @@ module sh4_core
   // =====================================================================================
   logic        rh_r;                      // replay_hold, registered
   always_ff @(posedge clk) rh_r <= replay_hold;
-  logic        fe_redir, keep_ds, tgt_fault, credit, iaerr_seq, pz_seq, resp_ok, pzw, dec_take, ib_room, flush_ib;
+  logic        fe_redir, tgt_fault, credit, iaerr_seq, pz_seq, resp_ok, pzw, dec_take;
   logic [31:0] tgt_f;
   logic [2:0]  off_r, enq_n;
   logic [15:0] hw [4];
@@ -625,7 +626,6 @@ module sh4_core
     else if (rp_wait & ~rh_r) tgt_f = rp_pc;
     else begin                       tgt_f = 32'd0; fe_redir = 1'b0; end
   end
-  assign keep_ds   = ib0.v & ib0.ds & ~pop & ~x_fire & ~rp_v;       // the delay slot of a redirecting branch stays unless it leaves now
   assign tgt_fault = ~x_fire & (tgt_f[0] | (~sr_md & tgt_f[31]));
   assign credit    = (6'(qc) + {1'b0, f_infl, 2'b00} + 6'd4) <= 6'(FQ);
   assign iaerr_seq = ~sr_md & fa[28];
@@ -641,8 +641,7 @@ module sh4_core
   assign enq_n     = resp_ok ? (3'd4 - off_r) : 3'd0;
   assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
   assign pzw       = pz_pend | pz_seq;
-  assign ib_room   = (!ib0.v) | (!ib1.v);
-  assign dec_take  = dq_v & ib_room & ~srw_pend & ~fe_redir & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
+  assign dec_take  = dq_v & (~ib0.v | iss) & ~srw_pend & ~fe_redir & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
   logic dq_load;
   logic byp;
   assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
@@ -656,32 +655,20 @@ module sh4_core
   // =====================================================================================
   // issue-buffer update.  Everything is decided from registered state except 'iss' (the last select): the candidates for the
   // "issued" and "not issued" cases are formed first.
-  ibe_t ib0_n, ib1_n, ib0_y, ib1_w1, ib1_w0, ib0_x;
-  // the delay slot of a redirecting branch is kept, all of its micro-ops: in ib0, ib1 and the rest still in DQ
-  logic k0, k1, kd;
-  assign k0 = ib0.v & ib0.ds & ~x_fire & ~rp_v;
-  assign k1 = k0 & ib1.v & ib1.ds;                               // (ib1 continues the slot in ib0)
-  assign kd = dq_v & dec_ds & (dstep != 3'd0) & (ib0.v ? k0 : ~x_fire & ~rp_v);
+  // the delay slot of a redirecting delayed branch is kept, all of its micro-ops: the one in ib0 and the rest still in DQ
+  ibe_t ib0_n;
+  logic k0, kd;
+  assign k0 = ib0.v & ib0.ds & rr_keep & ~x_fire & ~rp_v;
+  assign kd = dq_v & dec_ds & rr_keep & ~x_fire & ~rp_v & (~ib0.v | k0);
   always_comb begin
-    // popped (iss with the last micro-op): ib0 <= ib1, or the instruction decoded now when ib1 is empty
-    ib0_x  = (dec_take & ~ib1.v) ? d_ent : ib1;
-    ib1_w1 = (dec_take & ib1.v) ? d_ent : '0;
-    // not popped: ib0 stays (or takes the decoded instruction when empty); the decoded one goes to ib1 behind a valid ib0
-    ib0_y  = (dec_take & ~ib0.v) ? d_ent : ib0;
-    ib1_w0 = (dec_take & ib0.v) ? d_ent : ib1;
-    // flush by a redirect
-    if (fe_redir) begin
-      ib1_w1 = '0; ib1_w0 = k1 ? ib1 : '0;
-      ib0_x  = k1 ? ib1 : '0;
-      ib0_y  = k0 ? ib0 : '0;
-    end
-    ib0_n = iss ? ib0_x : ib0_y;
-    ib1_n = iss ? ib1_w1 : ib1_w0;
+    if (fe_redir)      ib0_n = (k0 & ~iss) ? ib0 : '0;
+    else if (dec_take) ib0_n = d_ent;
+    else               ib0_n = iss ? '0 : ib0;
   end
 
   always_ff @(posedge clk) begin
     if (rst_any) begin
-      e <= '0; m <= '0; m_p0 <= '0; m_p1 <= '0; w_p0 <= '0; w_p1 <= '0; ib0 <= '0; ib1 <= '0; e_kill <= 1'b0;
+      e <= '0; m <= '0; m_p0 <= '0; m_p1 <= '0; w_p0 <= '0; w_p1 <= '0; ib0 <= '0; e_kill <= 1'b0;
       sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF;
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 32'h20 : 32'h0;
@@ -691,7 +678,7 @@ module sh4_core
       rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
-      ib0 <= ib0_n; ib1 <= ib1_n;
+      ib0 <= ib0_n;
       if (x_start) ib0.pr <= 5'd23;             // R15 is read through the R0 port for SGR (ib0 is discarded at x_fire)
       e <= (x_start | rp_v) ? '0 : e_n;
       e_kill <= br_redir & ~e.u.dly & ~x_start & ~rp_v & ~miss;
@@ -705,9 +692,9 @@ module sh4_core
 
       // ---------------------------------------------------------------- redirect requests (registered)
       rr_e_v <= br_redir & ~x_start & ~rp_v & ~miss;
-      rr_e_tgt <= re_tgt;
+      rr_e_tgt <= re_tgt; rr_e_dly <= e.u.dly;
       rr_i_v <= br_iss & ~x_start;
-      rr_i_tgt <= ri_tgt;
+      rr_i_tgt <= ri_tgt; rr_i_dly <= u.dly;
       rp_v <= miss;
       if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
       if (x_start) rp_arm <= 1'b0;
