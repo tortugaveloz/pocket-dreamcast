@@ -186,36 +186,57 @@ module sh4_core
   logic [2:0]  dec_step;  assign dec_step = dstep;
   sh4_decode dec (.ir(d_ir), .pc(d_pc), .big_endian(big_endian), .up(dp), .seq_step(dec_step), .us(dsu), .seq_last(dsl));
 
+  // multi-micro-op instruction?  (written flat from the opcode: it selects between the two decodes below, late in DEC)
+  function automatic logic seq_of(input logic [15:0] x, input logic sz);
+    case (x[15:12])
+      4'h0:    seq_of = (x[3:0] == 4'hF);                                                  // MAC.L
+      4'h4:    seq_of = (x[3:0] == 4'h2) | (x[3:0] == 4'h3) | (x[3:0] == 4'h6) | (x[3:0] == 4'h7) |  // STS.L STC.L LDS.L LDC.L
+                        (x[3:0] == 4'hB && x[7:4] == 4'h1) | (x[3:0] == 4'hC) | (x[3:0] == 4'hD) | (x[3:0] == 4'hF);  // TAS SHAD SHLD MAC.W
+      4'hC:    seq_of = (x[11:10] == 2'b11);                                               // TST.B AND.B XOR.B OR.B @(R0,GBR)
+      4'hF:    seq_of = sz & (x[3:0] >= 4'h6) & (x[3:0] <= 4'hC);                          // FMOV with SZ = 1
+      default: seq_of = 1'b0;
+    endcase
+  endfunction
   logic        d_seq, d_last;
-  assign d_seq  = (dp.seq | (dp.fmov2 & fp_sz));
+  assign d_seq  = seq_of(d_ir, fp_sz);
   assign d_last = ~d_seq | dsl;                         // the micro-op decoded now is the instruction's last
-  ibe_t        d_ent;
+  // the fields derived from a micro-op are formed for the plain decode and the sequence step in parallel, selected last
+  function automatic ibe_t mk_ent(input uop_t uu, input logic bank, input logic pr);
+    ibe_t r;
+    r = '0;
+    r.frf = mk_frf(uu, pr);
+    r.crm = cr_rmask(uu);
+    r.srw = srw_of(uu);
+    r.u = uu;
+    if (uu.am == AM_POST) begin      // @Rm+: the ALU adds the size to the base (the address adder computes the address)
+      r.u.aop = A_ADD; r.u.b_imm = 1'b1; r.u.imm = (uu.sz == 2'd0) ? 32'd1 : (uu.sz == 2'd1) ? 32'd2 : 32'd4;
+    end
+    r.pa = phys(uu.ra, bank); r.pb = phys(uu.rb, bank); r.pr = phys(6'd0, bank);
+    r.pw0 = phys(uu.wd0, bank); r.pw1 = phys(uu.wd1, bank);
+    r.agb = (uu.am == AM_GBRD || uu.am == AM_GBR0) ? 2'd1 : (uu.am == AM_ABS) ? 2'd2 : 2'd0;
+    case (uu.am)
+      AM_R0, AM_GBR0:                   r.agi = 3'd2;
+      AM_DISP, AM_GBRD, AM_ABS:         r.agi = 3'd1;
+      AM_PRE:                           r.agi = 3'd3;
+      default:                          r.agi = 3'd0;
+    endcase
+    mk_ent = r;
+  endfunction
+  ibe_t        d_ent, d_entp, d_ents;
+  assign d_entp = mk_ent(dp,  bk, fpscr_o[19]);
+  assign d_ents = mk_ent(dsu, bk, fpscr_o[19]);
   always_comb begin
-    uop_t uu;
-    uu = d_seq ? dsu : dp;
-    d_ent = '0;
+    d_ent = d_seq ? d_ents : d_entp;
+    d_ent.srw = d_ent.srw & ~dp.br;                       // (the delay slot of RTE must still be decoded)
     d_ent.v = 1'b1; d_ent.pc = d_pc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ds = dec_ds;
     d_ent.ill = dp.ill | (dec_ds & dp.noslot) | (~FPU & dp.fpu); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
-    d_ent.frf = mk_frf(uu, fpscr_o[19]);
-    d_ent.crm = cr_rmask(uu);
-    d_ent.srw = srw_of(uu) & ~dp.br;                      // (the delay slot of RTE must still be decoded)
-    d_ent.u = uu;
-    if (uu.am == AM_POST) begin      // @Rm+: the ALU adds the size to the base (the address adder computes the address)
-      d_ent.u.aop = A_ADD; d_ent.u.b_imm = 1'b1; d_ent.u.imm = (uu.sz == 2'd0) ? 32'd1 : (uu.sz == 2'd1) ? 32'd2 : 32'd4;
-    end
-    d_ent.pa = phys(uu.ra, bk); d_ent.pb = phys(uu.rb, bk); d_ent.pr = phys(6'd0, bk);
-    d_ent.pw0 = phys(uu.wd0, bk); d_ent.pw1 = phys(uu.wd1, bk);
     // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
     d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && d_ir[7] && !(&d_ir[6:1])));
     d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_last;
-    d_ent.agb = (uu.am == AM_GBRD || uu.am == AM_GBR0) ? 2'd1 : (uu.am == AM_ABS) ? 2'd2 : 2'd0;
-    case (uu.am)
-      AM_R0, AM_GBR0:                   d_ent.agi = 3'd2;
-      AM_DISP, AM_GBRD, AM_ABS:         d_ent.agi = 3'd1;
-      AM_PRE:                           d_ent.agi = 3'd3;
-      default:                          d_ent.agi = 3'd0;
-    endcase
   end
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (dq_v && d_seq != (dp.seq | (dp.fmov2 & fp_sz))) $error("seq_of disagrees with the decoder: %h", d_ir);
+`endif
 
   // the decode of the instruction after an SR / FPSCR writer must wait for the writer to commit (bank, privilege, SZ ...)
   uop_t e_u; assign e_u = e.u;
@@ -690,7 +711,8 @@ module sh4_core
       rp_v <= miss;
       if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
       if (x_start) rp_arm <= 1'b0;
-      if (miss) begin rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; rp_arm <= 1'b1; end
+      if (dr_mv) begin rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; end   // (the miss flag is late)
+      if (miss) rp_arm <= 1'b1;
       if (rp_v) rp_wait <= 1'b1;
       if (rp_wait & ~rh_r & ~rp_v) rp_wait <= 1'b0;
       if (x_start) begin rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; end
