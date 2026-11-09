@@ -83,10 +83,19 @@ module sh4_dcache (
   logic [31:0] ea_q; logic req_q, st_q;
   always_ff @(posedge clk) begin ea_q <= e_addr; req_q <= e_req; st_q <= e_st; end
 
+  // region of the access in MEM, decided from the EX address when it is registered
   logic        p2, p4, cacheable;
-  assign p2 = (ea_q[31:29] == 3'b101);
-  assign p4 = (ea_q[31:29] == 3'b111);
-  assign cacheable = ccr_oce & ~p2 & ~p4;
+  always_ff @(posedge clk) begin
+    p2 <= (e_addr[31:29] == 3'b101);
+    p4 <= (e_addr[31:29] == 3'b111);
+    cacheable <= ccr_oce & (e_addr[31:29] != 3'b101) & (e_addr[31:29] != 3'b111);
+  end
+  logic        sel_ev, sel_od, sel_ub;
+  always_ff @(posedge clk) begin
+    sel_ev <= ccr_oce & (e_addr[31:29] != 3'b101) & (e_addr[31:29] != 3'b111) & ~e_addr[2];
+    sel_od <= ccr_oce & (e_addr[31:29] != 3'b101) & (e_addr[31:29] != 3'b111) &  e_addr[2];
+    sel_ub <= (~ccr_oce | (e_addr[31:29] == 3'b101)) & (e_addr[31:29] != 3'b111);
+  end
 
   // ---------------------------------------------------------------- arrays
   typedef enum logic [2:0] {S_IDLE, S_WAIT, S_RD, S_DATA, S_INV} st_t;
@@ -154,7 +163,7 @@ module sh4_dcache (
     if (is_p4_ld)      serve = 1'b1;
     else if (cacheable) serve = tag_hit && !conflict && !busy;
     else               serve = ub_hit && !busy;
-    m_rdata = is_p4_ld ? 32'd0 : cacheable ? (ea_q[2] ? od_q : ev_q) : ub_rd;
+    m_rdata = ({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q) | ({32{sel_ub}} & ub_rd);
     m_miss  = m_mv && !serve;
   end
   assign hold = busy;
@@ -190,21 +199,35 @@ module sh4_dcache (
     sq_beat_data = {sq[{sq_sel, sq_k, 1'b1}], sq[{sq_sel, sq_k, 1'b0}]};
   end
   logic sq_active;  assign sq_active = (sq_st >= SQ_B0);
+  // the write channel is registered: a candidate beat (store-queue burst or the head of the write buffer) is loaded into the
+  // output register when it is free or being accepted
+  logic        c_v, c_burst, c_last; logic [28:0] c_addr; logic [63:0] c_data; logic [7:0] c_be;
+  logic        o_v, o_burst, o_last; logic [28:0] o_addr; logic [63:0] o_data; logic [7:0] o_be;
+  logic        load_o, take;
   always_comb begin
     rd_req   = (st == S_RD);
     rd_addr  = kind_fill ? {fill_tag, fill_idx, 5'd0} : {u_addr[28:3], 3'd0};
     rd_burst = kind_fill;
     if (sq_active) begin
-      wr_req = 1'b1; wr_addr = sq_beat_addr; wr_data = sq_beat_data; wr_be = 8'hFF; wr_burst = 1'b1; wr_last = (sq_st == SQ_B3);
+      c_v = 1'b1; c_addr = sq_beat_addr; c_data = sq_beat_data; c_be = 8'hFF; c_burst = 1'b1; c_last = (sq_st == SQ_B3);
     end else begin
-      wr_req   = (wf_n != 4'd0) && (sq_st == SQ_IDLE || sq_st == SQ_WAIT);
-      wr_addr  = {wf_head[62:37], 3'b000};
-      wr_data  = {wf_head[35:4], wf_head[35:4]};
-      wr_be    = wf_head[36] ? {wf_head[3:0], 4'h0} : {4'h0, wf_head[3:0]};
-      wr_burst = 1'b0; wr_last = 1'b1;
+      c_v     = (wf_n != 4'd0) && (sq_st == SQ_IDLE || sq_st == SQ_WAIT);
+      c_addr  = {wf_head[62:37], 3'b000};
+      c_data  = {wf_head[35:4], wf_head[35:4]};
+      c_be    = wf_head[36] ? {wf_head[3:0], 4'h0} : {4'h0, wf_head[3:0]};
+      c_burst = 1'b0; c_last = 1'b1;
     end
   end
-  assign pop = wr_req && wr_ready && !sq_active;
+  assign load_o  = ~o_v | wr_ready;
+  assign take    = c_v & load_o;
+  assign pop     = take & ~sq_active;
+  assign wr_req = o_v; assign wr_addr = o_addr; assign wr_data = o_data; assign wr_be = o_be; assign wr_burst = o_burst; assign wr_last = o_last;
+  always_ff @(posedge clk) begin
+    if (rst) o_v <= 1'b0;
+    else if (load_o) begin
+      o_v <= c_v; o_addr <= c_addr; o_data <= c_data; o_be <= c_be; o_burst <= c_burst; o_last <= c_last;
+    end
+  end
 
   // ---------------------------------------------------------------- registers
   always_ff @(posedge clk) begin
@@ -238,11 +261,11 @@ module sh4_dcache (
         SQ_IDLE: if (pref_commit && w_sq) begin
           sq_sel <= w_addr[5]; sq_dest <= {(w_addr[5] ? qacr1[4:2] : qacr0[4:2]), w_addr[25:5], 5'd0}; sq_st <= SQ_WAIT;
         end
-        SQ_WAIT: if (wf_n == 4'd0) sq_st <= SQ_B0;
-        SQ_B0: if (wr_ready) sq_st <= SQ_B1;
-        SQ_B1: if (wr_ready) sq_st <= SQ_B2;
-        SQ_B2: if (wr_ready) sq_st <= SQ_B3;
-        SQ_B3: if (wr_ready) sq_st <= SQ_IDLE;
+        SQ_WAIT: if (wf_n == 4'd0 && !o_v) sq_st <= SQ_B0;
+        SQ_B0: if (take) sq_st <= SQ_B1;
+        SQ_B1: if (take) sq_st <= SQ_B2;
+        SQ_B2: if (take) sq_st <= SQ_B3;
+        SQ_B3: if (take) sq_st <= SQ_IDLE;
         default: sq_st <= SQ_IDLE;
       endcase
       // miss machine
@@ -251,7 +274,7 @@ module sh4_dcache (
           if (start_fill) begin st <= S_WAIT; kind_fill <= 1'b1; fill_idx <= ea_q[13:5]; fill_tag <= ea_q[28:14]; end
           else if (start_unc) begin st <= S_WAIT; kind_fill <= 1'b0; u_addr <= ea_q[28:0]; end
         end
-        S_WAIT: if (wf_n == 4'd0 && sq_st == SQ_IDLE) st <= S_RD;
+        S_WAIT: if (wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v) st <= S_RD;
         S_RD:   if (rd_ready) begin st <= S_DATA; beat <= 2'd0; end
         S_DATA: if (rd_valid) begin
           if (kind_fill) begin beat <= beat + 2'd1; if (rd_last) st <= S_IDLE; end

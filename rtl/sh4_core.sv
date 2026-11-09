@@ -703,7 +703,7 @@ module sh4_core
       if (x_start) begin rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; end
 
       // ---------------------------------------------------------------- commit (MEM)
-      if (ok && !miss) begin
+      if (ok) begin                                // (a load that misses commits nothing else: only its register writes are gated by 'miss')
         if (m.t_we) sr_t <= m.t_val;
         if (m.mq_we) begin sr_m <= m.m_val; sr_q <= m.q_val; end
         if (m.clrs) sr_s <= 1'b0;

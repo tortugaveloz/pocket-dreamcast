@@ -1245,24 +1245,10 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
     sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ex6 = 0;
     IData/*31:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i;
     sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i = 0;
-    CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__a_z;
-    sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__a_z = 0;
-    CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__b_z;
-    sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__b_z = 0;
-    IData/*30:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__ma;
-    sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__ma = 0;
-    IData/*30:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__mb;
-    sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__mb = 0;
     SData/*9:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__c0;
     sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__c0 = 0;
     SData/*9:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__c1;
     sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__c1 = 0;
-    QData/*62:0*/ sh4_top__DOT__dc__DOT__wf_head;
-    sh4_top__DOT__dc__DOT__wf_head = 0;
-    IData/*28:0*/ sh4_top__DOT__dc__DOT__sq_beat_addr;
-    sh4_top__DOT__dc__DOT__sq_beat_addr = 0;
-    QData/*63:0*/ sh4_top__DOT__dc__DOT__sq_beat_data;
-    sh4_top__DOT__dc__DOT__sq_beat_data = 0;
     CData/*1:0*/ sh4_top__DOT__dc__DOT__sq_k;
     sh4_top__DOT__dc__DOT__sq_k = 0;
     IData/*19:0*/ __Vfunc_fp_ri__36__Vfuncout;
@@ -1671,8 +1657,6 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
     __Vfunc_kind__111__e = 0;
     IData/*22:0*/ __Vfunc_kind__111__f;
     __Vfunc_kind__111__f = 0;
-    CData/*2:0*/ __Vfunc_kind__112__Vfuncout;
-    __Vfunc_kind__112__Vfuncout = 0;
     IData/*31:0*/ __Vfunc_kind__112__x;
     __Vfunc_kind__112__x = 0;
     CData/*0:0*/ __Vfunc_kind__112__dn;
@@ -2085,6 +2069,14 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
     __Vdlyvval__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__ps5__v2 = 0;
     CData/*0:0*/ __Vdlyvval__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__ps5__v3;
     __Vdlyvval__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__ps5__v3 = 0;
+    CData/*2:0*/ __Vdly__sh4_top__DOT__dc__DOT__wf_r;
+    __Vdly__sh4_top__DOT__dc__DOT__wf_r = 0;
+    CData/*3:0*/ __Vdlyvdim0__sh4_top__DOT__dc__DOT__sq__v0;
+    __Vdlyvdim0__sh4_top__DOT__dc__DOT__sq__v0 = 0;
+    IData/*31:0*/ __Vdlyvval__sh4_top__DOT__dc__DOT__sq__v0;
+    __Vdlyvval__sh4_top__DOT__dc__DOT__sq__v0 = 0;
+    CData/*0:0*/ __Vdlyvset__sh4_top__DOT__dc__DOT__sq__v0;
+    __Vdlyvset__sh4_top__DOT__dc__DOT__sq__v0 = 0;
     CData/*3:0*/ __Vdly__sh4_top__DOT__dc__DOT__wf_n;
     __Vdly__sh4_top__DOT__dc__DOT__wf_n = 0;
     CData/*0:0*/ __Vdly__sh4_top__DOT__dc__DOT__ub_w;
@@ -2109,14 +2101,6 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
     __Vdlyvval__sh4_top__DOT__dc__DOT__ub_a__v0 = 0;
     CData/*0:0*/ __Vdlyvset__sh4_top__DOT__dc__DOT__ub_a__v0;
     __Vdlyvset__sh4_top__DOT__dc__DOT__ub_a__v0 = 0;
-    CData/*2:0*/ __Vdly__sh4_top__DOT__dc__DOT__wf_r;
-    __Vdly__sh4_top__DOT__dc__DOT__wf_r = 0;
-    CData/*3:0*/ __Vdlyvdim0__sh4_top__DOT__dc__DOT__sq__v0;
-    __Vdlyvdim0__sh4_top__DOT__dc__DOT__sq__v0 = 0;
-    IData/*31:0*/ __Vdlyvval__sh4_top__DOT__dc__DOT__sq__v0;
-    __Vdlyvval__sh4_top__DOT__dc__DOT__sq__v0 = 0;
-    CData/*0:0*/ __Vdlyvset__sh4_top__DOT__dc__DOT__sq__v0;
-    __Vdlyvset__sh4_top__DOT__dc__DOT__sq__v0 = 0;
     CData/*2:0*/ __Vdly__sh4_top__DOT__dc__DOT__wf_w;
     __Vdly__sh4_top__DOT__dc__DOT__wf_w = 0;
     CData/*2:0*/ __Vdlyvdim0__sh4_top__DOT__dc__DOT__wf__v0;
@@ -5289,6 +5273,37 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
                                                     >> 0x10U)))) 
                                             | ((IData)(vlSelf->sh4_top__DOT__dc__DOT__ocbi_commit) 
                                                & (IData)(vlSelf->sh4_top__DOT__dc__DOT__st_hit)));
+    vlSelf->sh4_top__DOT__dc__DOT__sel_ub = (((~ vlSelf->sh4_top__DOT__dc__DOT__ccr) 
+                                              | (5U 
+                                                 == 
+                                                 (vlSelf->sh4_top__DOT__dr_addr 
+                                                  >> 0x1dU))) 
+                                             & (7U 
+                                                != 
+                                                (vlSelf->sh4_top__DOT__dr_addr 
+                                                 >> 0x1dU)));
+    vlSelf->sh4_top__DOT__dc__DOT__sel_od = (((vlSelf->sh4_top__DOT__dc__DOT__ccr 
+                                               & (5U 
+                                                  != 
+                                                  (vlSelf->sh4_top__DOT__dr_addr 
+                                                   >> 0x1dU))) 
+                                              & (7U 
+                                                 != 
+                                                 (vlSelf->sh4_top__DOT__dr_addr 
+                                                  >> 0x1dU))) 
+                                             & (vlSelf->sh4_top__DOT__dr_addr 
+                                                >> 2U));
+    vlSelf->sh4_top__DOT__dc__DOT__sel_ev = (((vlSelf->sh4_top__DOT__dc__DOT__ccr 
+                                               & (5U 
+                                                  != 
+                                                  (vlSelf->sh4_top__DOT__dr_addr 
+                                                   >> 0x1dU))) 
+                                              & (7U 
+                                                 != 
+                                                 (vlSelf->sh4_top__DOT__dr_addr 
+                                                  >> 0x1dU))) 
+                                             & (~ (vlSelf->sh4_top__DOT__dr_addr 
+                                                   >> 2U)));
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__rm3 
         = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__rm2;
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__rm6a 
@@ -7164,7 +7179,6 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
         vlSelf->sh4_top__DOT__core__DOT__dec_ds = 0U;
         __Vdly__sh4_top__DOT__core__DOT__fpc = 0xa0000000U;
         vlSelf->sh4_top__DOT__core__DOT__fpc = __Vdly__sh4_top__DOT__core__DOT__fpc;
-        vlSelf->sh4_top__DOT__dc__DOT__ccr = 0U;
         __Vdly__sh4_top__DOT__ic__DOT__st = 0U;
         __Vdly__sh4_top__DOT__ic__DOT__a_v = 0U;
         __Vdly__sh4_top__DOT__ic__DOT__inv_cnt = 0U;
@@ -7178,14 +7192,8 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
         vlSelf->sh4_top__DOT__ic__DOT__a_v = __Vdly__sh4_top__DOT__ic__DOT__a_v;
         vlSelf->sh4_top__DOT__ic__DOT__st = __Vdly__sh4_top__DOT__ic__DOT__st;
         vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dn = 1U;
-        vlSelf->__Vdly__sh4_top__DOT__dc__DOT__st = 0U;
-        __Vdly__sh4_top__DOT__dc__DOT__wf_n = 0U;
-        vlSelf->sh4_top__DOT__dc__DOT__ub_v = 0U;
-        __Vdly__sh4_top__DOT__dc__DOT__ub_w = 0U;
-        __Vdly__sh4_top__DOT__dc__DOT__sq_st = 0U;
-        __Vdly__sh4_top__DOT__dc__DOT__kind_fill = 0U;
-        __Vdly__sh4_top__DOT__dc__DOT__beat = 0U;
-        __Vdly__sh4_top__DOT__dc__DOT__inv_cnt = 0U;
+        __Vdly__sh4_top__DOT__core__DOT__qh = 0U;
+        __Vdly__sh4_top__DOT__core__DOT__qt = 0U;
     } else {
         vlSelf->sh4_top__DOT__core__DOT__f_infl = vlSelf->sh4_top__DOT__core__DOT__f_infl_n;
         if (((IData)(vlSelf->rd_req) & (IData)(vlSelf->rd_ready))) {
@@ -7214,11 +7222,82 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
             vlSelf->sh4_top__DOT__core__DOT__ib1_n[8U];
         if (vlSelf->sh4_top__DOT__core__DOT__x_start) {
             vlSelf->sh4_top__DOT__core__DOT__f_halt = 1U;
-        } else if (vlSelf->sh4_top__DOT__core__DOT__fe_redir) {
-            vlSelf->sh4_top__DOT__core__DOT__f_halt 
-                = vlSelf->sh4_top__DOT__core__DOT__tgt_fault;
-        } else if (vlSelf->sh4_top__DOT__core__DOT__pz_seq) {
-            vlSelf->sh4_top__DOT__core__DOT__f_halt = 1U;
+            __Vdly__sh4_top__DOT__core__DOT__qt = vlSelf->sh4_top__DOT__core__DOT__qh;
+        } else {
+            if (vlSelf->sh4_top__DOT__core__DOT__fe_redir) {
+                vlSelf->sh4_top__DOT__core__DOT__f_halt 
+                    = vlSelf->sh4_top__DOT__core__DOT__tgt_fault;
+                __Vdly__sh4_top__DOT__core__DOT__qh 
+                    = vlSelf->sh4_top__DOT__core__DOT__qh;
+                __Vdly__sh4_top__DOT__core__DOT__qt 
+                    = vlSelf->sh4_top__DOT__core__DOT__qh;
+            } else {
+                if (vlSelf->sh4_top__DOT__core__DOT__pz_seq) {
+                    vlSelf->sh4_top__DOT__core__DOT__f_halt = 1U;
+                }
+                __Vdly__sh4_top__DOT__core__DOT__qh 
+                    = (0xfU & ((IData)(vlSelf->sh4_top__DOT__core__DOT__qh) 
+                               + (IData)(vlSelf->sh4_top__DOT__core__DOT__dq_load)));
+                __Vdly__sh4_top__DOT__core__DOT__qt 
+                    = (0xfU & (((IData)(vlSelf->sh4_top__DOT__core__DOT__qt) 
+                                + (IData)(vlSelf->sh4_top__DOT__core__DOT__enq_n)) 
+                               + (IData)(vlSelf->sh4_top__DOT__core__DOT__pzw)));
+            }
+            if (vlSelf->sh4_top__DOT__core__DOT__resp_ok) {
+                if ((0U >= (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag)))) {
+                    __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v0 
+                        = vlSelf->sh4_top__DOT__core__DOT__hw
+                        [0U];
+                    __Vdlyvset__sh4_top__DOT__core__DOT__q_h__v0 = 1U;
+                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v0 
+                        = (0xfU & ((IData)(vlSelf->sh4_top__DOT__core__DOT__qt) 
+                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
+                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v0 
+                        = (0xfU & ((IData)(vlSelf->sh4_top__DOT__core__DOT__qt) 
+                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
+                }
+                if ((1U >= (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag)))) {
+                    __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v1 
+                        = vlSelf->sh4_top__DOT__core__DOT__hw
+                        [1U];
+                    __Vdlyvset__sh4_top__DOT__core__DOT__q_h__v1 = 1U;
+                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v1 
+                        = (0xfU & (((IData)(1U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
+                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
+                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v1 
+                        = (0xfU & (((IData)(1U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
+                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
+                }
+                if ((2U >= (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag)))) {
+                    __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v2 
+                        = vlSelf->sh4_top__DOT__core__DOT__hw
+                        [2U];
+                    __Vdlyvset__sh4_top__DOT__core__DOT__q_h__v2 = 1U;
+                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v2 
+                        = (0xfU & (((IData)(2U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
+                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
+                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v2 
+                        = (0xfU & (((IData)(2U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
+                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
+                }
+                __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v3 
+                    = vlSelf->sh4_top__DOT__core__DOT__hw
+                    [3U];
+                __Vdlyvset__sh4_top__DOT__core__DOT__q_h__v3 = 1U;
+                __Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v3 
+                    = (0xfU & (((IData)(3U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
+                               - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
+                __Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v3 
+                    = (0xfU & (((IData)(3U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
+                               - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
+            }
+            if (vlSelf->sh4_top__DOT__core__DOT__pzw) {
+                __Vdlyvset__sh4_top__DOT__core__DOT__q_h__v4 = 1U;
+                __Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v4 
+                    = vlSelf->sh4_top__DOT__core__DOT__qt;
+                __Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v4 
+                    = vlSelf->sh4_top__DOT__core__DOT__qt;
+            }
         }
         if (((IData)(vlSelf->sh4_top__DOT__core__DOT__x_start) 
              | (IData)(vlSelf->sh4_top__DOT__core__DOT__fe_redir))) {
@@ -7241,6 +7320,16 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
             if (vlSelf->sh4_top__DOT__core__DOT__dq_load) {
                 vlSelf->sh4_top__DOT__core__DOT__dq_pc 
                     = vlSelf->sh4_top__DOT__core__DOT__fpc;
+                vlSelf->sh4_top__DOT__core__DOT__dq_ir 
+                    = ((IData)(vlSelf->sh4_top__DOT__core__DOT__byp)
+                        ? vlSelf->sh4_top__DOT__core__DOT__hw
+                       [(3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))]
+                        : vlSelf->sh4_top__DOT__core__DOT__q_h
+                       [vlSelf->sh4_top__DOT__core__DOT__qh]);
+                vlSelf->sh4_top__DOT__core__DOT__dq_pz 
+                    = ((~ (IData)(vlSelf->sh4_top__DOT__core__DOT__byp)) 
+                       & vlSelf->sh4_top__DOT__core__DOT__q_pz
+                       [vlSelf->sh4_top__DOT__core__DOT__qh]);
             }
         }
         if ((1U & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__x_start)))) {
@@ -7253,21 +7342,6 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
             }
         }
         vlSelf->sh4_top__DOT__core__DOT__fpc = __Vdly__sh4_top__DOT__core__DOT__fpc;
-        if (vlSelf->sh4_top__DOT__creg_we) {
-            if ((0xff00001cU == ((vlSelf->sh4_top__DOT__core__DOT__m[3U] 
-                                  << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[2U] 
-                                              >> 0x13U)))) {
-                vlSelf->sh4_top__DOT__dc__DOT__ccr 
-                    = (0xb3a7U & ((vlSelf->sh4_top__DOT__core__DOT__m[2U] 
-                                   << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[1U] 
-                                               >> 0x13U)));
-                if (((vlSelf->sh4_top__DOT__core__DOT__m[1U] 
-                      >> 0x16U) & (0U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__st)))) {
-                    vlSelf->__Vdly__sh4_top__DOT__dc__DOT__st = 4U;
-                    __Vdly__sh4_top__DOT__dc__DOT__inv_cnt = 0U;
-                }
-            }
-        }
         if (vlSelf->sh4_top__DOT__ici_pulse) {
             __Vdly__sh4_top__DOT__ic__DOT__ici_pend = 1U;
         }
@@ -7338,12 +7412,85 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
                 = (1U & (vlSelf->sh4_top__DOT__core__DOT__m[2U] 
                          >> 5U));
         }
+    }
+    vlSelf->sh4_top__DOT__core__DOT__qh = __Vdly__sh4_top__DOT__core__DOT__qh;
+    vlSelf->sh4_top__DOT__core__DOT__qt = __Vdly__sh4_top__DOT__core__DOT__qt;
+    if (__Vdlyvset__sh4_top__DOT__core__DOT__q_h__v0) {
+        vlSelf->sh4_top__DOT__core__DOT__q_pz[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v0] = 0U;
+        vlSelf->sh4_top__DOT__core__DOT__q_h[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v0] 
+            = __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v0;
+    }
+    if (__Vdlyvset__sh4_top__DOT__core__DOT__q_h__v1) {
+        vlSelf->sh4_top__DOT__core__DOT__q_pz[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v1] = 0U;
+        vlSelf->sh4_top__DOT__core__DOT__q_h[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v1] 
+            = __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v1;
+    }
+    if (__Vdlyvset__sh4_top__DOT__core__DOT__q_h__v2) {
+        vlSelf->sh4_top__DOT__core__DOT__q_pz[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v2] = 0U;
+        vlSelf->sh4_top__DOT__core__DOT__q_h[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v2] 
+            = __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v2;
+    }
+    if (__Vdlyvset__sh4_top__DOT__core__DOT__q_h__v3) {
+        vlSelf->sh4_top__DOT__core__DOT__q_pz[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v3] = 0U;
+        vlSelf->sh4_top__DOT__core__DOT__q_h[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v3] 
+            = __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v3;
+    }
+    if (__Vdlyvset__sh4_top__DOT__core__DOT__q_h__v4) {
+        vlSelf->sh4_top__DOT__core__DOT__q_pz[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v4] = 1U;
+        vlSelf->sh4_top__DOT__core__DOT__q_h[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v4] = 0U;
+    }
+    if (vlSelf->sh4_top__DOT__core__DOT__rst_any) {
+        vlSelf->sh4_top__DOT__core__DOT__rr_i_v = 0U;
+        vlSelf->sh4_top__DOT__core__DOT__fp_ser_act = 0U;
+        vlSelf->__Vdly__sh4_top__DOT__dc__DOT__st = 0U;
+        __Vdly__sh4_top__DOT__dc__DOT__wf_n = 0U;
+        vlSelf->sh4_top__DOT__dc__DOT__ub_v = 0U;
+        __Vdly__sh4_top__DOT__dc__DOT__ub_w = 0U;
+        __Vdly__sh4_top__DOT__dc__DOT__sq_st = 0U;
+        __Vdly__sh4_top__DOT__dc__DOT__kind_fill = 0U;
+        __Vdly__sh4_top__DOT__dc__DOT__beat = 0U;
+        __Vdly__sh4_top__DOT__dc__DOT__inv_cnt = 0U;
+    } else {
+        vlSelf->sh4_top__DOT__core__DOT__rr_i_v = (
+                                                   ((IData)(vlSelf->sh4_top__DOT__core__DOT__iss) 
+                                                    & ((vlSelf->sh4_top__DOT__core__DOT__ib0[5U] 
+                                                        >> 0xaU) 
+                                                       & ((~ (IData)(vlSelf->sh4_top__DOT__core__DOT__ib0_ex)) 
+                                                          & (vlSelf->sh4_top__DOT__core__DOT__ib0[0U] 
+                                                             >> 5U)))) 
+                                                   & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__x_start)));
+        if (vlSelf->sh4_top__DOT__core__DOT__x_start) {
+            vlSelf->sh4_top__DOT__core__DOT__rr_i_v = 0U;
+        }
+        if (((((IData)(vlSelf->sh4_top__DOT__core__DOT__iss) 
+               & (vlSelf->sh4_top__DOT__core__DOT__ib0[1U] 
+                  >> 0x15U)) & (IData)(vlSelf->sh4_top__DOT__core__DOT__fpu_ser)) 
+             & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__ib0_ex)))) {
+            vlSelf->sh4_top__DOT__core__DOT__fp_ser_act = 1U;
+        } else if ((1U & (((~ (IData)(vlSelf->sh4_top__DOT__core__DOT__fpu_busy)) 
+                           & (~ ((vlSelf->sh4_top__DOT__core__DOT__e[0xaU] 
+                                  >> 0x16U) & (vlSelf->sh4_top__DOT__core__DOT__e[3U] 
+                                               >> 0xfU)))) 
+                          & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__m_fplong))))) {
+            vlSelf->sh4_top__DOT__core__DOT__fp_ser_act = 0U;
+        }
         __Vdly__sh4_top__DOT__dc__DOT__wf_n = (0xfU 
                                                & (((IData)(vlSelf->sh4_top__DOT__dc__DOT__wf_n) 
                                                    + (IData)(vlSelf->sh4_top__DOT__dc__DOT__push)) 
                                                   - (IData)(vlSelf->sh4_top__DOT__dc__DOT__pop)));
         if (vlSelf->sh4_top__DOT__dc__DOT__st_commit) {
             vlSelf->sh4_top__DOT__dc__DOT__ub_v = 0U;
+        }
+        if (vlSelf->sh4_top__DOT__creg_we) {
+            if ((0xff00001cU == ((vlSelf->sh4_top__DOT__core__DOT__m[3U] 
+                                  << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[2U] 
+                                              >> 0x13U)))) {
+                if (((vlSelf->sh4_top__DOT__core__DOT__m[1U] 
+                      >> 0x16U) & (0U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__st)))) {
+                    vlSelf->__Vdly__sh4_top__DOT__dc__DOT__st = 4U;
+                    __Vdly__sh4_top__DOT__dc__DOT__inv_cnt = 0U;
+                }
+            }
         }
         if (vlSelf->sh4_top__DOT____Vcellinp__dc__m_last) {
             vlSelf->sh4_top__DOT__dc__DOT__ub_v = 0U;
@@ -7352,22 +7499,23 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
             if ((2U & (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))) {
                 __Vdly__sh4_top__DOT__dc__DOT__sq_st = 0U;
             } else if ((1U & (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))) {
-                if (vlSelf->wr_ready) {
+                if (vlSelf->sh4_top__DOT__dc__DOT__take) {
                     __Vdly__sh4_top__DOT__dc__DOT__sq_st = 0U;
                 }
-            } else if (vlSelf->wr_ready) {
+            } else if (vlSelf->sh4_top__DOT__dc__DOT__take) {
                 __Vdly__sh4_top__DOT__dc__DOT__sq_st = 5U;
             }
         } else if ((2U & (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))) {
             if ((1U & (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))) {
-                if (vlSelf->wr_ready) {
+                if (vlSelf->sh4_top__DOT__dc__DOT__take) {
                     __Vdly__sh4_top__DOT__dc__DOT__sq_st = 4U;
                 }
-            } else if (vlSelf->wr_ready) {
+            } else if (vlSelf->sh4_top__DOT__dc__DOT__take) {
                 __Vdly__sh4_top__DOT__dc__DOT__sq_st = 3U;
             }
         } else if ((1U & (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))) {
-            if ((0U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__wf_n))) {
+            if (((0U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__wf_n)) 
+                 & (~ (IData)(vlSelf->sh4_top__DOT__dc__DOT__o_v)))) {
                 __Vdly__sh4_top__DOT__dc__DOT__sq_st = 2U;
             }
         } else if ((((IData)(vlSelf->sh4_top__DOT__dw_req) 
@@ -7440,14 +7588,15 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
                 __Vdly__sh4_top__DOT__dc__DOT__beat = 0U;
             }
         } else if ((1U & (IData)(vlSelf->sh4_top__DOT__dc__DOT__st))) {
-            if (((0U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__wf_n)) 
-                 & (0U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)))) {
+            if ((((0U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__wf_n)) 
+                  & (0U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))) 
+                 & (~ (IData)(vlSelf->sh4_top__DOT__dc__DOT__o_v)))) {
                 vlSelf->__Vdly__sh4_top__DOT__dc__DOT__st = 2U;
             }
-        } else if (((IData)(vlSelf->sh4_top__DOT__dc__DOT____VdfgTmp_h307e29ac__0) 
-                    & ((IData)(vlSelf->sh4_top__DOT__dc__DOT__cacheable) 
-                       & ((~ (IData)(vlSelf->sh4_top__DOT__dc__DOT__tag_hit)) 
-                          & (IData)(vlSelf->sh4_top__DOT__dc__DOT____VdfgTmp_h27446147__0))))) {
+        } else if (((IData)(vlSelf->sh4_top__DOT__dc__DOT____VdfgTmp_hf5a78ebd__0) 
+                    & ((~ ((IData)(vlSelf->sh4_top__DOT__dc__DOT__tag_hit) 
+                           | (IData)(vlSelf->sh4_top__DOT__dc__DOT__conflict))) 
+                       & (IData)(vlSelf->sh4_top__DOT__dc__DOT__cacheable)))) {
             vlSelf->__Vdly__sh4_top__DOT__dc__DOT__st = 1U;
             __Vdly__sh4_top__DOT__dc__DOT__kind_fill = 1U;
             vlSelf->sh4_top__DOT__dc__DOT__fill_idx 
@@ -7456,10 +7605,9 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
             vlSelf->sh4_top__DOT__dc__DOT__fill_tag 
                 = (0x7fffU & (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
                               >> 0xeU));
-        } else if (((IData)(vlSelf->sh4_top__DOT__dc__DOT____VdfgTmp_h307e29ac__0) 
-                    & ((~ (IData)(vlSelf->sh4_top__DOT__dc__DOT__cacheable)) 
-                       & (7U != (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
-                                 >> 0x1dU))))) {
+        } else if (((~ ((IData)(vlSelf->sh4_top__DOT__dc__DOT__cacheable) 
+                        | (IData)(vlSelf->sh4_top__DOT__dc__DOT__p4))) 
+                    & (IData)(vlSelf->sh4_top__DOT__dc__DOT____VdfgTmp_hf5a78ebd__0))) {
             vlSelf->__Vdly__sh4_top__DOT__dc__DOT__st = 1U;
             __Vdly__sh4_top__DOT__dc__DOT__kind_fill = 0U;
             vlSelf->sh4_top__DOT__dc__DOT__u_addr = 
@@ -7479,259 +7627,147 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
         vlSelf->sh4_top__DOT__dc__DOT__ub_a[__Vdlyvdim0__sh4_top__DOT__dc__DOT__ub_a__v0] 
             = __Vdlyvval__sh4_top__DOT__dc__DOT__ub_a__v0;
     }
+    if ((1U & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__rst_any)))) {
+        if (((IData)(vlSelf->rd_req) & (IData)(vlSelf->rd_ready))) {
+            vlSelf->sh4_top__DOT__rd_own_i = vlSelf->sh4_top__DOT__grant_i;
+        }
+        if (vlSelf->sh4_top__DOT__dc__DOT__load_o) {
+            vlSelf->sh4_top__DOT__dc__DOT__o_last = 
+                ((2U > (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)) 
+                 || (5U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)));
+            if ((2U <= (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))) {
+                vlSelf->sh4_top__DOT__dc__DOT__o_burst = 1U;
+                vlSelf->sh4_top__DOT__dc__DOT__o_be = 0xffU;
+                vlSelf->sh4_top__DOT__dc__DOT__o_addr 
+                    = vlSelf->sh4_top__DOT__dc__DOT__sq_beat_addr;
+                vlSelf->sh4_top__DOT__dc__DOT__o_data 
+                    = vlSelf->sh4_top__DOT__dc__DOT__sq_beat_data;
+            } else {
+                vlSelf->sh4_top__DOT__dc__DOT__o_burst = 0U;
+                vlSelf->sh4_top__DOT__dc__DOT__o_be 
+                    = ((1U & (IData)((vlSelf->sh4_top__DOT__dc__DOT__wf_head 
+                                      >> 0x24U))) ? 
+                       (0xf0U & ((IData)(vlSelf->sh4_top__DOT__dc__DOT__wf_head) 
+                                 << 4U)) : (0xfU & (IData)(vlSelf->sh4_top__DOT__dc__DOT__wf_head)));
+                vlSelf->sh4_top__DOT__dc__DOT__o_addr 
+                    = (0x1ffffff8U & ((IData)((vlSelf->sh4_top__DOT__dc__DOT__wf_head 
+                                               >> 0x25U)) 
+                                      << 3U));
+                vlSelf->sh4_top__DOT__dc__DOT__o_data 
+                    = (((QData)((IData)((vlSelf->sh4_top__DOT__dc__DOT__wf_head 
+                                         >> 4U))) << 0x20U) 
+                       | (QData)((IData)((vlSelf->sh4_top__DOT__dc__DOT__wf_head 
+                                          >> 4U))));
+            }
+        }
+    }
     vlSelf->sh4_top__DOT__dc__DOT__sq_st = __Vdly__sh4_top__DOT__dc__DOT__sq_st;
     if (vlSelf->sh4_top__DOT__core__DOT__rst_any) {
-        __Vdly__sh4_top__DOT__core__DOT__qh = 0U;
-        __Vdly__sh4_top__DOT__core__DOT__qt = 0U;
-    } else {
-        if ((1U & (~ ((IData)(vlSelf->sh4_top__DOT__core__DOT__x_start) 
-                      | (IData)(vlSelf->sh4_top__DOT__core__DOT__fe_redir))))) {
-            if (vlSelf->sh4_top__DOT__core__DOT__dq_load) {
-                vlSelf->sh4_top__DOT__core__DOT__dq_ir 
-                    = ((IData)(vlSelf->sh4_top__DOT__core__DOT__byp)
-                        ? vlSelf->sh4_top__DOT__core__DOT__hw
-                       [(3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))]
-                        : vlSelf->sh4_top__DOT__core__DOT__q_h
-                       [vlSelf->sh4_top__DOT__core__DOT__qh]);
-                vlSelf->sh4_top__DOT__core__DOT__dq_pz 
-                    = ((~ (IData)(vlSelf->sh4_top__DOT__core__DOT__byp)) 
-                       & vlSelf->sh4_top__DOT__core__DOT__q_pz
-                       [vlSelf->sh4_top__DOT__core__DOT__qh]);
-            }
-        }
-        if (vlSelf->sh4_top__DOT__core__DOT__x_start) {
-            __Vdly__sh4_top__DOT__core__DOT__qt = vlSelf->sh4_top__DOT__core__DOT__qh;
-        } else {
-            if (vlSelf->sh4_top__DOT__core__DOT__fe_redir) {
-                __Vdly__sh4_top__DOT__core__DOT__qh 
-                    = vlSelf->sh4_top__DOT__core__DOT__qh;
-                __Vdly__sh4_top__DOT__core__DOT__qt 
-                    = vlSelf->sh4_top__DOT__core__DOT__qh;
-            } else {
-                __Vdly__sh4_top__DOT__core__DOT__qh 
-                    = (0xfU & ((IData)(vlSelf->sh4_top__DOT__core__DOT__qh) 
-                               + (IData)(vlSelf->sh4_top__DOT__core__DOT__dq_load)));
-                __Vdly__sh4_top__DOT__core__DOT__qt 
-                    = (0xfU & (((IData)(vlSelf->sh4_top__DOT__core__DOT__qt) 
-                                + (IData)(vlSelf->sh4_top__DOT__core__DOT__enq_n)) 
-                               + (IData)(vlSelf->sh4_top__DOT__core__DOT__pzw)));
-            }
-            if (vlSelf->sh4_top__DOT__core__DOT__resp_ok) {
-                if ((0U >= (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag)))) {
-                    __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v0 
-                        = vlSelf->sh4_top__DOT__core__DOT__hw
-                        [0U];
-                    __Vdlyvset__sh4_top__DOT__core__DOT__q_h__v0 = 1U;
-                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v0 
-                        = (0xfU & ((IData)(vlSelf->sh4_top__DOT__core__DOT__qt) 
-                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
-                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v0 
-                        = (0xfU & ((IData)(vlSelf->sh4_top__DOT__core__DOT__qt) 
-                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
-                }
-                if ((1U >= (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag)))) {
-                    __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v1 
-                        = vlSelf->sh4_top__DOT__core__DOT__hw
-                        [1U];
-                    __Vdlyvset__sh4_top__DOT__core__DOT__q_h__v1 = 1U;
-                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v1 
-                        = (0xfU & (((IData)(1U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
-                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
-                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v1 
-                        = (0xfU & (((IData)(1U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
-                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
-                }
-                if ((2U >= (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag)))) {
-                    __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v2 
-                        = vlSelf->sh4_top__DOT__core__DOT__hw
-                        [2U];
-                    __Vdlyvset__sh4_top__DOT__core__DOT__q_h__v2 = 1U;
-                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v2 
-                        = (0xfU & (((IData)(2U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
-                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
-                    __Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v2 
-                        = (0xfU & (((IData)(2U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
-                                   - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
-                }
-                __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v3 
-                    = vlSelf->sh4_top__DOT__core__DOT__hw
-                    [3U];
-                __Vdlyvset__sh4_top__DOT__core__DOT__q_h__v3 = 1U;
-                __Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v3 
-                    = (0xfU & (((IData)(3U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
-                               - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
-                __Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v3 
-                    = (0xfU & (((IData)(3U) + (IData)(vlSelf->sh4_top__DOT__core__DOT__qt)) 
-                               - (3U & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_tag))));
-            }
-            if (vlSelf->sh4_top__DOT__core__DOT__pzw) {
-                __Vdlyvset__sh4_top__DOT__core__DOT__q_h__v4 = 1U;
-                __Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v4 
-                    = vlSelf->sh4_top__DOT__core__DOT__qt;
-                __Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v4 
-                    = vlSelf->sh4_top__DOT__core__DOT__qt;
-            }
-        }
-    }
-    vlSelf->sh4_top__DOT__core__DOT__qh = __Vdly__sh4_top__DOT__core__DOT__qh;
-    vlSelf->sh4_top__DOT__core__DOT__qt = __Vdly__sh4_top__DOT__core__DOT__qt;
-    if (__Vdlyvset__sh4_top__DOT__core__DOT__q_h__v0) {
-        vlSelf->sh4_top__DOT__core__DOT__q_pz[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v0] = 0U;
-        vlSelf->sh4_top__DOT__core__DOT__q_h[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v0] 
-            = __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v0;
-    }
-    if (__Vdlyvset__sh4_top__DOT__core__DOT__q_h__v1) {
-        vlSelf->sh4_top__DOT__core__DOT__q_pz[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v1] = 0U;
-        vlSelf->sh4_top__DOT__core__DOT__q_h[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v1] 
-            = __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v1;
-    }
-    if (__Vdlyvset__sh4_top__DOT__core__DOT__q_h__v2) {
-        vlSelf->sh4_top__DOT__core__DOT__q_pz[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v2] = 0U;
-        vlSelf->sh4_top__DOT__core__DOT__q_h[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v2] 
-            = __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v2;
-    }
-    if (__Vdlyvset__sh4_top__DOT__core__DOT__q_h__v3) {
-        vlSelf->sh4_top__DOT__core__DOT__q_pz[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v3] = 0U;
-        vlSelf->sh4_top__DOT__core__DOT__q_h[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v3] 
-            = __Vdlyvval__sh4_top__DOT__core__DOT__q_h__v3;
-    }
-    if (__Vdlyvset__sh4_top__DOT__core__DOT__q_h__v4) {
-        vlSelf->sh4_top__DOT__core__DOT__q_pz[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_pz__v4] = 1U;
-        vlSelf->sh4_top__DOT__core__DOT__q_h[__Vdlyvdim0__sh4_top__DOT__core__DOT__q_h__v4] = 0U;
-    }
-    if (vlSelf->sh4_top__DOT__core__DOT__rst_any) {
-        vlSelf->sh4_top__DOT__core__DOT__rr_i_v = 0U;
-        vlSelf->sh4_top__DOT__core__DOT__fp_ser_act = 0U;
         __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 0U;
-    } else {
-        vlSelf->sh4_top__DOT__core__DOT__rr_i_v = (
-                                                   ((IData)(vlSelf->sh4_top__DOT__core__DOT__iss) 
-                                                    & ((vlSelf->sh4_top__DOT__core__DOT__ib0[5U] 
-                                                        >> 0xaU) 
-                                                       & ((~ (IData)(vlSelf->sh4_top__DOT__core__DOT__ib0_ex)) 
-                                                          & (vlSelf->sh4_top__DOT__core__DOT__ib0[0U] 
-                                                             >> 5U)))) 
-                                                   & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__x_start)));
-        if (vlSelf->sh4_top__DOT__core__DOT__x_start) {
-            vlSelf->sh4_top__DOT__core__DOT__rr_i_v = 0U;
-        }
-        if (((((IData)(vlSelf->sh4_top__DOT__core__DOT__iss) 
-               & (vlSelf->sh4_top__DOT__core__DOT__ib0[1U] 
-                  >> 0x15U)) & (IData)(vlSelf->sh4_top__DOT__core__DOT__fpu_ser)) 
-             & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__ib0_ex)))) {
-            vlSelf->sh4_top__DOT__core__DOT__fp_ser_act = 1U;
-        } else if ((1U & (((~ (IData)(vlSelf->sh4_top__DOT__core__DOT__fpu_busy)) 
-                           & (~ ((vlSelf->sh4_top__DOT__core__DOT__e[0xaU] 
-                                  >> 0x16U) & (vlSelf->sh4_top__DOT__core__DOT__e[3U] 
-                                               >> 0xfU)))) 
-                          & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__m_fplong))))) {
-            vlSelf->sh4_top__DOT__core__DOT__fp_ser_act = 0U;
-        }
-        if ((4U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
-            if ((2U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
-                __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 0U;
-            } else if ((1U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
-                __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 0U;
-            } else {
-                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_ov = 1U;
-                __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 0U;
-            }
-        } else if ((2U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
-            if ((1U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
-                if (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__spec) {
-                    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__res_o 
-                        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__res_r;
-                    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__fl_o 
-                        = (0x3fU & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__fl_r));
-                } else {
-                    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__res_o 
-                        = (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rp);
-                    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__fl_o 
-                        = (0x3fU & (IData)((vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rp 
-                                            >> 0x20U)));
-                }
-                __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 4U;
-            } else {
-                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem_nz 
-                    = (0U != vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem);
-                __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 3U;
-            }
+    } else if ((4U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
+        if ((2U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
+            __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 0U;
         } else if ((1U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
-            __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt 
-                = (0x1fU & ((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt) 
-                            - (IData)(1U)));
-            if (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sq) {
-                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rad 
-                    = (0xffffffffffffcULL & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rad 
-                                             << 2U));
-            }
-            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem 
-                = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem_n;
-            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__q 
-                = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__q_n;
-            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__root 
-                = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__root_n;
-            if ((1U == (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt))) {
-                __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 2U;
-            }
-        } else if (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_v) {
-            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sq 
-                = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_sqrt;
-            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rm_r 
-                = (1U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__rm));
-            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__s_q 
-                = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__s_r;
-            if (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sp_v) {
-                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__res_r 
-                    = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sp_res;
-                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__fl_r 
-                    = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sp_fl;
-                __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 3U;
+            __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 0U;
+        } else {
+            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_ov = 1U;
+            __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 0U;
+        }
+    } else if ((2U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
+        if ((1U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
+            if (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__spec) {
+                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__res_o 
+                    = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__res_r;
+                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__fl_o 
+                    = (0x3fU & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__fl_r));
             } else {
-                __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 1U;
-                if (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_sqrt) {
-                    __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt = 0x1aU;
-                    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem = 0U;
-                    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rad 
-                        = (0xfffffffffffffULL & ((0x800000U 
-                                                  & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_a)
-                                                  ? 
-                                                 VL_SHIFTL_QQI(52,52,32, 
-                                                               (0x800000ULL 
-                                                                | (QData)((IData)(
+                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__res_o 
+                    = (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rp);
+                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__fl_o 
+                    = (0x3fU & (IData)((vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rp 
+                                        >> 0x20U)));
+            }
+            __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 4U;
+        } else {
+            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem_nz 
+                = (0U != vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem);
+            __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 3U;
+        }
+    } else if ((1U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st))) {
+        __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt 
+            = (0x1fU & ((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt) 
+                        - (IData)(1U)));
+        if (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sq) {
+            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rad 
+                = (0xffffffffffffcULL & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rad 
+                                         << 2U));
+        }
+        vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem 
+            = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem_n;
+        vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__q 
+            = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__q_n;
+        vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__root 
+            = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__root_n;
+        if ((1U == (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt))) {
+            __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 2U;
+        }
+    } else if (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_v) {
+        vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sq 
+            = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_sqrt;
+        vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rm_r 
+            = (1U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__rm));
+        vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__s_q 
+            = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__s_r;
+        if (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sp_v) {
+            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__res_r 
+                = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sp_res;
+            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__fl_r 
+                = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sp_fl;
+            __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 3U;
+        } else {
+            __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__st = 1U;
+            if (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_sqrt) {
+                __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt = 0x1aU;
+                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem = 0U;
+                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rad 
+                    = (0xfffffffffffffULL & ((0x800000U 
+                                              & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_a)
+                                              ? VL_SHIFTL_QQI(52,52,32, 
+                                                              (0x800000ULL 
+                                                               | (QData)((IData)(
                                                                                 (0x7fffffU 
                                                                                 & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_a)))), 0x1bU)
-                                                  : 
-                                                 VL_SHIFTL_QQI(52,52,32, 
-                                                               (0x800000ULL 
-                                                                | (QData)((IData)(
+                                              : VL_SHIFTL_QQI(52,52,32, 
+                                                              (0x800000ULL 
+                                                               | (QData)((IData)(
                                                                                 (0x7fffffU 
                                                                                 & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_a)))), 0x1cU)));
-                    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__ex_r 
-                        = (0x1ffU & VL_SHIFTR_III(9,9,32, 
-                                                  (0x1ffU 
-                                                   & ((IData)(0x7fU) 
-                                                      + 
-                                                      (0xffU 
-                                                       & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_a 
-                                                          >> 0x17U)))), 1U));
-                } else {
-                    __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt = 0x1bU;
-                    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem 
-                        = (0x800000U | (0x7fffffU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_a));
-                    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__ex_r 
-                        = (0x3ffU & ((IData)(0x7fU) 
-                                     + ((0xffU & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_a 
-                                                  >> 0x17U)) 
-                                        - (0xffU & 
-                                           (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_b 
-                                            >> 0x17U)))));
-                }
-                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__q = 0U;
-                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__root = 0U;
-                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__dv 
-                    = (0x800000U | (0x7fffffU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_b));
+                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__ex_r 
+                    = (0x1ffU & VL_SHIFTR_III(9,9,32, 
+                                              (0x1ffU 
+                                               & ((IData)(0x7fU) 
+                                                  + 
+                                                  (0xffU 
+                                                   & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_a 
+                                                      >> 0x17U)))), 1U));
+            } else {
+                __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt = 0x1bU;
+                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rem 
+                    = (0x800000U | (0x7fffffU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_a));
+                vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__ex_r 
+                    = (0x3ffU & ((IData)(0x7fU) + (
+                                                   (0xffU 
+                                                    & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_a 
+                                                       >> 0x17U)) 
+                                                   - 
+                                                   (0xffU 
+                                                    & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_b 
+                                                       >> 0x17U)))));
             }
+            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__q = 0U;
+            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__root = 0U;
+            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__dv 
+                = (0x800000U | (0x7fffffU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_b));
         }
     }
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__cnt 
@@ -7764,7 +7800,7 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
         = ((0U == vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__kx1
             [3U]) | (0U == vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__ky1
                      [3U]));
-    sh4_top__DOT__dc__DOT__wf_head = vlSelf->sh4_top__DOT__dc__DOT__wf
+    vlSelf->sh4_top__DOT__dc__DOT__wf_head = vlSelf->sh4_top__DOT__dc__DOT__wf
         [vlSelf->sh4_top__DOT__dc__DOT__wf_r];
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__d3 
         = (VL_LTS_III(10, 0x78U, (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__dd))
@@ -7779,10 +7815,14 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
         = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__emax8;
     sh4_top__DOT____VdfgTmp_h54e68e0f__0 = ((IData)(vlSelf->rd_valid) 
                                             & (IData)(vlSelf->sh4_top__DOT__rd_busy));
+    vlSelf->wr_last = vlSelf->sh4_top__DOT__dc__DOT__o_last;
+    vlSelf->wr_burst = vlSelf->sh4_top__DOT__dc__DOT__o_burst;
+    vlSelf->wr_be = vlSelf->sh4_top__DOT__dc__DOT__o_be;
+    vlSelf->wr_addr = vlSelf->sh4_top__DOT__dc__DOT__o_addr;
+    vlSelf->wr_data = vlSelf->sh4_top__DOT__dc__DOT__o_data;
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl5 
+        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl5a;
     if ((1U & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__rst_any)))) {
-        if (((IData)(vlSelf->rd_req) & (IData)(vlSelf->rd_ready))) {
-            vlSelf->sh4_top__DOT__rd_own_i = vlSelf->sh4_top__DOT__grant_i;
-        }
         if (((IData)(vlSelf->sh4_top__DOT__if_req) 
              & (IData)(vlSelf->sh4_top__DOT__if_ready))) {
             vlSelf->sh4_top__DOT__ic__DOT__a_addr = vlSelf->sh4_top__DOT__if_addr;
@@ -7795,8 +7835,6 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
                                              == (0xffffU 
                                                  & (vlSelf->sh4_top__DOT__ic__DOT__a_addr 
                                                     >> 0xdU))));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl5 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl5a;
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spfl6a 
         = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spfl5;
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spres6a 
@@ -7828,16 +7866,6 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__dn5[3U] 
         = (0x1fU & __Vtemp_12[3U]);
     vlSelf->sh4_top__DOT__core__DOT__ack_d1 = vlSelf->irq_ack;
-    vlSelf->sh4_top__DOT__ic__DOT__a_cacheable = ((vlSelf->sh4_top__DOT__dc__DOT__ccr 
-                                                   >> 8U) 
-                                                  & ((5U 
-                                                      != 
-                                                      (vlSelf->sh4_top__DOT__ic__DOT__a_addr 
-                                                       >> 0x1dU)) 
-                                                     & (7U 
-                                                        != 
-                                                        (vlSelf->sh4_top__DOT__ic__DOT__a_addr 
-                                                         >> 0x1dU))));
     vlSelf->sh4_top__DOT__ic__DOT__d_wa = ((0x3fcU 
                                             & (vlSelf->sh4_top__DOT__ic__DOT__a_addr 
                                                >> 3U)) 
@@ -7993,39 +8021,45 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
                                                  | (vlSelf->sh4_top__DOT__core__DOT__m[1U] 
                                                     >> 0x13U));
     }
-    vlSelf->wr_burst = (2U <= (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st));
-    vlSelf->wr_last = ((2U > (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)) 
-                       || (5U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)));
-    vlSelf->wr_req = ((2U <= (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)) 
-                      || ((0U != (IData)(vlSelf->sh4_top__DOT__dc__DOT__wf_n)) 
-                          & ((0U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)) 
-                             | (1U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)))));
     sh4_top__DOT__dc__DOT__sq_k = ((2U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))
                                     ? 0U : ((3U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))
                                              ? 1U : 
                                             ((4U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))
                                               ? 2U : 3U)));
-    sh4_top__DOT__dc__DOT__sq_beat_addr = (0x1fffffffU 
-                                           & (vlSelf->sh4_top__DOT__dc__DOT__sq_dest 
-                                              + ((IData)(sh4_top__DOT__dc__DOT__sq_k) 
-                                                 << 3U)));
-    sh4_top__DOT__dc__DOT__sq_beat_data = (((QData)((IData)(
-                                                            vlSelf->sh4_top__DOT__dc__DOT__sq
-                                                            [
-                                                            (1U 
-                                                             | (((IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_sel) 
-                                                                 << 3U) 
-                                                                | ((IData)(sh4_top__DOT__dc__DOT__sq_k) 
-                                                                   << 1U)))])) 
-                                            << 0x20U) 
-                                           | (QData)((IData)(
-                                                             vlSelf->sh4_top__DOT__dc__DOT__sq
-                                                             [
-                                                             (((IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_sel) 
-                                                               << 3U) 
-                                                              | ((IData)(sh4_top__DOT__dc__DOT__sq_k) 
-                                                                 << 1U))])));
+    vlSelf->sh4_top__DOT__dc__DOT__sq_beat_addr = (0x1fffffffU 
+                                                   & (vlSelf->sh4_top__DOT__dc__DOT__sq_dest 
+                                                      + 
+                                                      ((IData)(sh4_top__DOT__dc__DOT__sq_k) 
+                                                       << 3U)));
+    vlSelf->sh4_top__DOT__dc__DOT__sq_beat_data = (
+                                                   ((QData)((IData)(
+                                                                    vlSelf->sh4_top__DOT__dc__DOT__sq
+                                                                    [
+                                                                    (1U 
+                                                                     | (((IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_sel) 
+                                                                         << 3U) 
+                                                                        | ((IData)(sh4_top__DOT__dc__DOT__sq_k) 
+                                                                           << 1U)))])) 
+                                                    << 0x20U) 
+                                                   | (QData)((IData)(
+                                                                     vlSelf->sh4_top__DOT__dc__DOT__sq
+                                                                     [
+                                                                     (((IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_sel) 
+                                                                       << 3U) 
+                                                                      | ((IData)(sh4_top__DOT__dc__DOT__sq_k) 
+                                                                         << 1U))])));
+    vlSelf->sh4_top__DOT__dc__DOT__p4 = (7U == (vlSelf->sh4_top__DOT__dr_addr 
+                                                >> 0x1dU));
     vlSelf->sh4_top__DOT__dc__DOT__ea_q = vlSelf->sh4_top__DOT__dr_addr;
+    vlSelf->sh4_top__DOT__dc__DOT__cacheable = ((vlSelf->sh4_top__DOT__dc__DOT__ccr 
+                                                 & (5U 
+                                                    != 
+                                                    (vlSelf->sh4_top__DOT__dr_addr 
+                                                     >> 0x1dU))) 
+                                                & (7U 
+                                                   != 
+                                                   (vlSelf->sh4_top__DOT__dr_addr 
+                                                    >> 0x1dU)));
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__cls1 
         = (((~ (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_a 
                 >> 0x1fU)) & (0x7f800000U < (0x7fffffffU 
@@ -8270,46 +8304,59 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
                 & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ds_v))) {
         vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__spec = 0U;
     }
-    if ((2U <= (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st))) {
-        vlSelf->wr_be = 0xffU;
-        vlSelf->wr_addr = sh4_top__DOT__dc__DOT__sq_beat_addr;
-        vlSelf->wr_data = sh4_top__DOT__dc__DOT__sq_beat_data;
-    } else {
-        vlSelf->wr_be = ((1U & (IData)((sh4_top__DOT__dc__DOT__wf_head 
-                                        >> 0x24U)))
-                          ? (0xf0U & ((IData)(sh4_top__DOT__dc__DOT__wf_head) 
-                                      << 4U)) : (0xfU 
-                                                 & (IData)(sh4_top__DOT__dc__DOT__wf_head)));
-        vlSelf->wr_addr = (0x1ffffff8U & ((IData)((sh4_top__DOT__dc__DOT__wf_head 
-                                                   >> 0x25U)) 
-                                          << 3U));
-        vlSelf->wr_data = (((QData)((IData)((sh4_top__DOT__dc__DOT__wf_head 
-                                             >> 4U))) 
-                            << 0x20U) | (QData)((IData)(
-                                                        (sh4_top__DOT__dc__DOT__wf_head 
-                                                         >> 4U))));
-    }
     vlSelf->sh4_top__DOT__i_rd_valid = ((IData)(sh4_top__DOT____VdfgTmp_h54e68e0f__0) 
                                         & (IData)(vlSelf->sh4_top__DOT__rd_own_i));
     vlSelf->sh4_top__DOT__d_rd_valid = ((~ (IData)(vlSelf->sh4_top__DOT__rd_own_i)) 
                                         & (IData)(sh4_top__DOT____VdfgTmp_h54e68e0f__0));
-    vlSelf->sh4_top__DOT__if_rdata = vlSelf->sh4_top__DOT__ic__DOT__data_q;
-    vlSelf->sh4_top__DOT__if_rvalid = 0U;
-    if (((((0U == (IData)(vlSelf->sh4_top__DOT__ic__DOT__st)) 
-           & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_v)) 
-          & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_cacheable)) 
-         & (IData)(vlSelf->sh4_top__DOT__ic__DOT__hit))) {
-        vlSelf->sh4_top__DOT__if_rvalid = 1U;
+    if (vlSelf->sh4_top__DOT__core__DOT__rst_any) {
+        vlSelf->sh4_top__DOT__core__DOT__ib0[0U] = 
+            Vsh4_top__ConstPool__CONST_h8599945e_0[0U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[1U] = 
+            Vsh4_top__ConstPool__CONST_h8599945e_0[1U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[2U] = 
+            Vsh4_top__ConstPool__CONST_h8599945e_0[2U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[3U] = 
+            Vsh4_top__ConstPool__CONST_h8599945e_0[3U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[4U] = 
+            Vsh4_top__ConstPool__CONST_h8599945e_0[4U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[5U] = 
+            Vsh4_top__ConstPool__CONST_h8599945e_0[5U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[6U] = 
+            Vsh4_top__ConstPool__CONST_h8599945e_0[6U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[7U] = 
+            Vsh4_top__ConstPool__CONST_h8599945e_0[7U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[8U] = 
+            Vsh4_top__ConstPool__CONST_h8599945e_0[8U];
+        vlSelf->sh4_top__DOT__dc__DOT__o_v = 0U;
+    } else {
+        vlSelf->sh4_top__DOT__core__DOT__ib0[0U] = 
+            vlSelf->sh4_top__DOT__core__DOT__ib0_n[0U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[1U] = 
+            vlSelf->sh4_top__DOT__core__DOT__ib0_n[1U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[2U] = 
+            vlSelf->sh4_top__DOT__core__DOT__ib0_n[2U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[3U] = 
+            vlSelf->sh4_top__DOT__core__DOT__ib0_n[3U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[4U] = 
+            vlSelf->sh4_top__DOT__core__DOT__ib0_n[4U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[5U] = 
+            vlSelf->sh4_top__DOT__core__DOT__ib0_n[5U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[6U] = 
+            vlSelf->sh4_top__DOT__core__DOT__ib0_n[6U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[7U] = 
+            vlSelf->sh4_top__DOT__core__DOT__ib0_n[7U];
+        vlSelf->sh4_top__DOT__core__DOT__ib0[8U] = 
+            vlSelf->sh4_top__DOT__core__DOT__ib0_n[8U];
+        if (vlSelf->sh4_top__DOT__dc__DOT__load_o) {
+            vlSelf->sh4_top__DOT__dc__DOT__o_v = vlSelf->sh4_top__DOT__dc__DOT__c_v;
+        }
     }
-    if ((4U == (IData)(vlSelf->sh4_top__DOT__ic__DOT__st))) {
-        vlSelf->sh4_top__DOT__if_rdata = ((IData)(vlSelf->sh4_top__DOT__ic__DOT__a_cacheable)
-                                           ? vlSelf->sh4_top__DOT__ic__DOT__data_q
-                                           : vlSelf->sh4_top__DOT__ic__DOT__ubuf);
-        vlSelf->sh4_top__DOT__if_rvalid = 1U;
-    }
-    vlSelf->sh4_top__DOT__dc__DOT__pop = ((IData)(vlSelf->wr_req) 
-                                          & ((2U > (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)) 
-                                             & (IData)(vlSelf->wr_ready)));
+    vlSelf->sh4_top__DOT__dc__DOT__c_v = ((2U <= (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)) 
+                                          || ((0U != (IData)(vlSelf->sh4_top__DOT__dc__DOT__wf_n)) 
+                                              & ((0U 
+                                                  == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)) 
+                                                 | (1U 
+                                                    == (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)))));
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__t_fl = 0U;
     if ((1U & (~ ((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__cls2) 
                   >> 2U)))) {
@@ -8374,126 +8421,6 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
         = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__d4b[2U];
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__d5a[3U] 
         = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__d4b[3U];
-    if (vlSelf->sh4_top__DOT__core__DOT__rst_any) {
-        vlSelf->sh4_top__DOT__dc__DOT__qacr1 = 0U;
-        vlSelf->sh4_top__DOT__dc__DOT__qacr0 = 0U;
-        vlSelf->sh4_top__DOT__core__DOT__ib0[0U] = 
-            Vsh4_top__ConstPool__CONST_h8599945e_0[0U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[1U] = 
-            Vsh4_top__ConstPool__CONST_h8599945e_0[1U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[2U] = 
-            Vsh4_top__ConstPool__CONST_h8599945e_0[2U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[3U] = 
-            Vsh4_top__ConstPool__CONST_h8599945e_0[3U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[4U] = 
-            Vsh4_top__ConstPool__CONST_h8599945e_0[4U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[5U] = 
-            Vsh4_top__ConstPool__CONST_h8599945e_0[5U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[6U] = 
-            Vsh4_top__ConstPool__CONST_h8599945e_0[6U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[7U] = 
-            Vsh4_top__ConstPool__CONST_h8599945e_0[7U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[8U] = 
-            Vsh4_top__ConstPool__CONST_h8599945e_0[8U];
-    } else {
-        if (vlSelf->sh4_top__DOT__creg_we) {
-            if ((0xff00003cU == ((vlSelf->sh4_top__DOT__core__DOT__m[3U] 
-                                  << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[2U] 
-                                              >> 0x13U)))) {
-                vlSelf->sh4_top__DOT__dc__DOT__qacr1 
-                    = ((vlSelf->sh4_top__DOT__core__DOT__m[2U] 
-                        << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[1U] 
-                                    >> 0x13U));
-            }
-            if ((0xff000038U == ((vlSelf->sh4_top__DOT__core__DOT__m[3U] 
-                                  << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[2U] 
-                                              >> 0x13U)))) {
-                vlSelf->sh4_top__DOT__dc__DOT__qacr0 
-                    = ((vlSelf->sh4_top__DOT__core__DOT__m[2U] 
-                        << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[1U] 
-                                    >> 0x13U));
-            }
-        }
-        vlSelf->sh4_top__DOT__core__DOT__ib0[0U] = 
-            vlSelf->sh4_top__DOT__core__DOT__ib0_n[0U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[1U] = 
-            vlSelf->sh4_top__DOT__core__DOT__ib0_n[1U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[2U] = 
-            vlSelf->sh4_top__DOT__core__DOT__ib0_n[2U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[3U] = 
-            vlSelf->sh4_top__DOT__core__DOT__ib0_n[3U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[4U] = 
-            vlSelf->sh4_top__DOT__core__DOT__ib0_n[4U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[5U] = 
-            vlSelf->sh4_top__DOT__core__DOT__ib0_n[5U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[6U] = 
-            vlSelf->sh4_top__DOT__core__DOT__ib0_n[6U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[7U] = 
-            vlSelf->sh4_top__DOT__core__DOT__ib0_n[7U];
-        vlSelf->sh4_top__DOT__core__DOT__ib0[8U] = 
-            vlSelf->sh4_top__DOT__core__DOT__ib0_n[8U];
-    }
-    vlSelf->sh4_top__DOT__core__DOT__hw[0U] = (0xffffU 
-                                               & ((IData)(vlSelf->big_endian)
-                                                   ? 
-                                                  ([&]() {
-                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x 
-                        = (0xffffU & (IData)(vlSelf->sh4_top__DOT__if_rdata));
-                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout 
-                        = ((0xff00U & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
-                                       << 8U)) | (0xffU 
-                                                  & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
-                                                     >> 8U)));
-                }(), (IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout))
-                                                   : (IData)(vlSelf->sh4_top__DOT__if_rdata)));
-    vlSelf->sh4_top__DOT__core__DOT__hw[1U] = (0xffffU 
-                                               & ((IData)(vlSelf->big_endian)
-                                                   ? 
-                                                  ([&]() {
-                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x 
-                        = (0xffffU & (IData)((vlSelf->sh4_top__DOT__if_rdata 
-                                              >> 0x10U)));
-                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout 
-                        = ((0xff00U & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
-                                       << 8U)) | (0xffU 
-                                                  & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
-                                                     >> 8U)));
-                }(), (IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout))
-                                                   : (IData)(
-                                                             (vlSelf->sh4_top__DOT__if_rdata 
-                                                              >> 0x10U))));
-    vlSelf->sh4_top__DOT__core__DOT__hw[2U] = (0xffffU 
-                                               & ((IData)(vlSelf->big_endian)
-                                                   ? 
-                                                  ([&]() {
-                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x 
-                        = (0xffffU & (IData)((vlSelf->sh4_top__DOT__if_rdata 
-                                              >> 0x20U)));
-                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout 
-                        = ((0xff00U & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
-                                       << 8U)) | (0xffU 
-                                                  & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
-                                                     >> 8U)));
-                }(), (IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout))
-                                                   : (IData)(
-                                                             (vlSelf->sh4_top__DOT__if_rdata 
-                                                              >> 0x20U))));
-    vlSelf->sh4_top__DOT__core__DOT__hw[3U] = (0xffffU 
-                                               & ((IData)(vlSelf->big_endian)
-                                                   ? 
-                                                  ([&]() {
-                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x 
-                        = (0xffffU & (IData)((vlSelf->sh4_top__DOT__if_rdata 
-                                              >> 0x30U)));
-                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout 
-                        = ((0xff00U & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
-                                       << 8U)) | (0xffU 
-                                                  & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
-                                                     >> 8U)));
-                }(), (IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout))
-                                                   : (IData)(
-                                                             (vlSelf->sh4_top__DOT__if_rdata 
-                                                              >> 0x30U))));
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__rm1 
         = (1U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__rm));
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__rm5a 
@@ -8520,39 +8447,6 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
            && (IData)(vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__vq));
     vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__k3 
         = vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__kq;
-    vlSelf->sh4_top__DOT__dc__DOT____VdfgTmp_h27446147__0 
-        = (1U & (~ ((IData)(vlSelf->sh4_top__DOT__dc__DOT__lst_v) 
-                    & ((IData)(vlSelf->sh4_top__DOT__dc__DOT__lst_line)
-                        ? ((0xffffffU & (vlSelf->sh4_top__DOT__dc__DOT__lst_a 
-                                         >> 5U)) == 
-                           (0xffffffU & (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
-                                         >> 5U))) : 
-                       ((0x7ffffffU & (vlSelf->sh4_top__DOT__dc__DOT__lst_a 
-                                       >> 2U)) == (0x7ffffffU 
-                                                   & (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
-                                                      >> 2U)))))));
-    vlSelf->sh4_top__DOT__dc__DOT__cacheable = (vlSelf->sh4_top__DOT__dc__DOT__ccr 
-                                                & ((7U 
-                                                    != 
-                                                    (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
-                                                     >> 0x1dU)) 
-                                                   & (5U 
-                                                      != 
-                                                      (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
-                                                       >> 0x1dU))));
-    vlSelf->sh4_top__DOT__dc__DOT____VdfgTmp_h3a196246__0 
-        = ((IData)(vlSelf->sh4_top__DOT__dc__DOT__ub_v) 
-           & (vlSelf->sh4_top__DOT__dc__DOT__ub_a[0U] 
-              == (0x7ffffffU & (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
-                                >> 2U))));
-    vlSelf->sh4_top__DOT__dc__DOT__tag_hit = (((IData)(vlSelf->sh4_top__DOT__dc__DOT__tag_q) 
-                                               >> 0xfU) 
-                                              & ((0x7fffU 
-                                                  & (IData)(vlSelf->sh4_top__DOT__dc__DOT__tag_q)) 
-                                                 == 
-                                                 (0x7fffU 
-                                                  & (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
-                                                     >> 0xeU))));
     __Vfunc_fp_ri__36__fvn = (3U & (vlSelf->sh4_top__DOT__core__DOT__ib0[1U] 
                                     >> 4U));
     __Vfunc_fp_ri__36__fm = (0x1fU & (vlSelf->sh4_top__DOT__core__DOT__ib0[1U] 
@@ -8676,17 +8570,39 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
     vlSelf->sh4_top__DOT__core__DOT____VdfgExtracted_h778379f7__0 
         = __Vfunc_adder_ctl__38__Vfuncout;
     if (vlSelf->sh4_top__DOT__core__DOT__rst_any) {
+        vlSelf->sh4_top__DOT__dc__DOT__qacr1 = 0U;
+        vlSelf->sh4_top__DOT__dc__DOT__qacr0 = 0U;
         vlSelf->sh4_top__DOT__core__DOT__f_off = 0U;
-    } else if ((1U & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__x_start)))) {
-        if (vlSelf->sh4_top__DOT__core__DOT__fe_redir) {
-            vlSelf->sh4_top__DOT__core__DOT__f_off 
-                = (((IData)(vlSelf->sh4_top__DOT__core__DOT__fe_fast) 
-                    & (IData)(vlSelf->sh4_top__DOT__if_ready))
-                    ? 0U : (3U & (vlSelf->sh4_top__DOT__core__DOT__tgt_f 
-                                  >> 1U)));
-        } else if (((IData)(vlSelf->sh4_top__DOT__if_req) 
-                    & (IData)(vlSelf->sh4_top__DOT__if_ready))) {
-            vlSelf->sh4_top__DOT__core__DOT__f_off = 0U;
+    } else {
+        if (vlSelf->sh4_top__DOT__creg_we) {
+            if ((0xff00003cU == ((vlSelf->sh4_top__DOT__core__DOT__m[3U] 
+                                  << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[2U] 
+                                              >> 0x13U)))) {
+                vlSelf->sh4_top__DOT__dc__DOT__qacr1 
+                    = ((vlSelf->sh4_top__DOT__core__DOT__m[2U] 
+                        << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[1U] 
+                                    >> 0x13U));
+            }
+            if ((0xff000038U == ((vlSelf->sh4_top__DOT__core__DOT__m[3U] 
+                                  << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[2U] 
+                                              >> 0x13U)))) {
+                vlSelf->sh4_top__DOT__dc__DOT__qacr0 
+                    = ((vlSelf->sh4_top__DOT__core__DOT__m[2U] 
+                        << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[1U] 
+                                    >> 0x13U));
+            }
+        }
+        if ((1U & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__x_start)))) {
+            if (vlSelf->sh4_top__DOT__core__DOT__fe_redir) {
+                vlSelf->sh4_top__DOT__core__DOT__f_off 
+                    = (((IData)(vlSelf->sh4_top__DOT__core__DOT__fe_fast) 
+                        & (IData)(vlSelf->sh4_top__DOT__if_ready))
+                        ? 0U : (3U & (vlSelf->sh4_top__DOT__core__DOT__tgt_f 
+                                      >> 1U)));
+            } else if (((IData)(vlSelf->sh4_top__DOT__if_req) 
+                        & (IData)(vlSelf->sh4_top__DOT__if_ready))) {
+                vlSelf->sh4_top__DOT__core__DOT__f_off = 0U;
+            }
         }
     }
     vlSelf->sh4_top__DOT__core__DOT____VdfgExtracted_h7b9ce107__0 
@@ -8780,6 +8696,41 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
                                                           & (vlSelf->__Vfunc_sh4_top__DOT__core__DOT__srw_of__39__u[0U] 
                                                              >> 0x11U)))))));
                                     }(), (IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__srw_of__39__Vfuncout)))))))));
+    vlSelf->wr_req = vlSelf->sh4_top__DOT__dc__DOT__o_v;
+    vlSelf->sh4_top__DOT__dc__DOT__load_o = (1U & (
+                                                   (~ (IData)(vlSelf->sh4_top__DOT__dc__DOT__o_v)) 
+                                                   | (IData)(vlSelf->wr_ready)));
+    vlSelf->sh4_top__DOT__dc__DOT__conflict = ((IData)(vlSelf->sh4_top__DOT__dc__DOT__lst_v) 
+                                               & ((IData)(vlSelf->sh4_top__DOT__dc__DOT__lst_line)
+                                                   ? 
+                                                  ((0xffffffU 
+                                                    & (vlSelf->sh4_top__DOT__dc__DOT__lst_a 
+                                                       >> 5U)) 
+                                                   == 
+                                                   (0xffffffU 
+                                                    & (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
+                                                       >> 5U)))
+                                                   : 
+                                                  ((0x7ffffffU 
+                                                    & (vlSelf->sh4_top__DOT__dc__DOT__lst_a 
+                                                       >> 2U)) 
+                                                   == 
+                                                   (0x7ffffffU 
+                                                    & (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
+                                                       >> 2U)))));
+    vlSelf->sh4_top__DOT__dc__DOT____VdfgTmp_h3a196246__0 
+        = ((IData)(vlSelf->sh4_top__DOT__dc__DOT__ub_v) 
+           & (vlSelf->sh4_top__DOT__dc__DOT__ub_a[0U] 
+              == (0x7ffffffU & (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
+                                >> 2U))));
+    vlSelf->sh4_top__DOT__dc__DOT__tag_hit = (((IData)(vlSelf->sh4_top__DOT__dc__DOT__tag_q) 
+                                               >> 0xfU) 
+                                              & ((0x7fffU 
+                                                  & (IData)(vlSelf->sh4_top__DOT__dc__DOT__tag_q)) 
+                                                 == 
+                                                 (0x7fffU 
+                                                  & (vlSelf->sh4_top__DOT__dc__DOT__ea_q 
+                                                     >> 0xeU))));
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__a1 
         = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_a;
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__t_res 
@@ -8818,6 +8769,8 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
         = vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__s1;
     vlSelf->sh4_top__DOT__if_ready = ((~ (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_v)) 
                                       & (0U == (IData)(vlSelf->sh4_top__DOT__ic__DOT__st)));
+    vlSelf->sh4_top__DOT__dc__DOT__take = ((IData)(vlSelf->sh4_top__DOT__dc__DOT__c_v) 
+                                           & (IData)(vlSelf->sh4_top__DOT__dc__DOT__load_o));
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__lzc = 0x36U;
     if ((1U & (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__mg8))) {
         vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__lzc = 0x35U;
@@ -9256,6 +9209,31 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
     }
     vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__kq 
         = vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__k2;
+    vlSelf->sh4_top__DOT__dc__DOT__pop = ((2U > (IData)(vlSelf->sh4_top__DOT__dc__DOT__sq_st)) 
+                                          & (IData)(vlSelf->sh4_top__DOT__dc__DOT__take));
+    if (vlSelf->sh4_top__DOT__core__DOT__rst_any) {
+        vlSelf->sh4_top__DOT__dc__DOT__ccr = 0U;
+    } else if (vlSelf->sh4_top__DOT__creg_we) {
+        if ((0xff00001cU == ((vlSelf->sh4_top__DOT__core__DOT__m[3U] 
+                              << 0xdU) | (vlSelf->sh4_top__DOT__core__DOT__m[2U] 
+                                          >> 0x13U)))) {
+            vlSelf->sh4_top__DOT__dc__DOT__ccr = (0xb3a7U 
+                                                  & ((vlSelf->sh4_top__DOT__core__DOT__m[2U] 
+                                                      << 0xdU) 
+                                                     | (vlSelf->sh4_top__DOT__core__DOT__m[1U] 
+                                                        >> 0x13U)));
+        }
+    }
+    vlSelf->sh4_top__DOT__ic__DOT__a_cacheable = ((vlSelf->sh4_top__DOT__dc__DOT__ccr 
+                                                   >> 8U) 
+                                                  & ((5U 
+                                                      != 
+                                                      (vlSelf->sh4_top__DOT__ic__DOT__a_addr 
+                                                       >> 0x1dU)) 
+                                                     & (7U 
+                                                        != 
+                                                        (vlSelf->sh4_top__DOT__ic__DOT__a_addr 
+                                                         >> 0x1dU))));
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__lzc = 0x20U;
     if ((1U & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__mag1)) {
         vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__lzc = 0x1fU;
@@ -9376,6 +9354,143 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
                  | (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__b_nan))));
     vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__s1 
         = vlSelf->sh4_top__DOT__core__DOT__sr_s;
+    vlSelf->sh4_top__DOT__if_rdata = vlSelf->sh4_top__DOT__ic__DOT__data_q;
+    vlSelf->sh4_top__DOT__if_rvalid = 0U;
+    if (((((0U == (IData)(vlSelf->sh4_top__DOT__ic__DOT__st)) 
+           & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_v)) 
+          & (IData)(vlSelf->sh4_top__DOT__ic__DOT__a_cacheable)) 
+         & (IData)(vlSelf->sh4_top__DOT__ic__DOT__hit))) {
+        vlSelf->sh4_top__DOT__if_rvalid = 1U;
+    }
+    if ((4U == (IData)(vlSelf->sh4_top__DOT__ic__DOT__st))) {
+        vlSelf->sh4_top__DOT__if_rdata = ((IData)(vlSelf->sh4_top__DOT__ic__DOT__a_cacheable)
+                                           ? vlSelf->sh4_top__DOT__ic__DOT__data_q
+                                           : vlSelf->sh4_top__DOT__ic__DOT__ubuf);
+        vlSelf->sh4_top__DOT__if_rvalid = 1U;
+    }
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__emax6 
+        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__emax5;
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl4 
+        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl3b;
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spfl4b 
+        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spfl4;
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spres4b 
+        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spres4;
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sp4b 
+        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sp4;
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__cz1 
+        = (0U == (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__kc));
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__el4 
+        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__el3b;
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__lz = 0x65U;
+    sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i = 0U;
+    while (VL_GTES_III(32, 0x64U, sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i)) {
+        if (((0x64U >= (0x7fU & sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i)) 
+             && (1U & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__d4b[
+                       (3U & (sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i 
+                              >> 5U))] >> (0x1fU & sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i))))) {
+            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__lz 
+                = (0x7fU & ((IData)(0x64U) - sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i));
+        }
+        sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i 
+            = ((IData)(1U) + sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i);
+    }
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ss4[0U] 
+        = ((0xfffffffeU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[0U]) 
+           | (1U & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[0U] 
+                    | (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__stk))));
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ss4[1U] 
+        = ((1U & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[1U]) 
+           | (0xfffffffeU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[1U]));
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ss4[2U] 
+        = ((1U & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[2U]) 
+           | (0xfffffffeU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[2U]));
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ss4[3U] 
+        = ((1U & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[3U]) 
+           | (0xeU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[3U]));
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__eff4 
+        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__eff3b;
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ll4[0U] = 0U;
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ll4[1U] 
+        = ((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__l3b) 
+           << 0x14U);
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ll4[2U] 
+        = (((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__l3b) 
+            >> 0xcU) | ((IData)((vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__l3b 
+                                 >> 0x20U)) << 0x14U));
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ll4[3U] 
+        = ((IData)((vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__l3b 
+                    >> 0x20U)) >> 0xcU);
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__rm4 
+        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__rm3b;
+    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__rm6 
+        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__rm5;
+    vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__v2 
+        = ((1U & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__rst_any))) 
+           && (IData)(vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__v1));
+    vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__k2 
+        = vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__k1;
+    vlSelf->sh4_top__DOT__core__DOT__hw[0U] = (0xffffU 
+                                               & ((IData)(vlSelf->big_endian)
+                                                   ? 
+                                                  ([&]() {
+                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x 
+                        = (0xffffU & (IData)(vlSelf->sh4_top__DOT__if_rdata));
+                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout 
+                        = ((0xff00U & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
+                                       << 8U)) | (0xffU 
+                                                  & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
+                                                     >> 8U)));
+                }(), (IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout))
+                                                   : (IData)(vlSelf->sh4_top__DOT__if_rdata)));
+    vlSelf->sh4_top__DOT__core__DOT__hw[1U] = (0xffffU 
+                                               & ((IData)(vlSelf->big_endian)
+                                                   ? 
+                                                  ([&]() {
+                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x 
+                        = (0xffffU & (IData)((vlSelf->sh4_top__DOT__if_rdata 
+                                              >> 0x10U)));
+                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout 
+                        = ((0xff00U & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
+                                       << 8U)) | (0xffU 
+                                                  & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
+                                                     >> 8U)));
+                }(), (IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout))
+                                                   : (IData)(
+                                                             (vlSelf->sh4_top__DOT__if_rdata 
+                                                              >> 0x10U))));
+    vlSelf->sh4_top__DOT__core__DOT__hw[2U] = (0xffffU 
+                                               & ((IData)(vlSelf->big_endian)
+                                                   ? 
+                                                  ([&]() {
+                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x 
+                        = (0xffffU & (IData)((vlSelf->sh4_top__DOT__if_rdata 
+                                              >> 0x20U)));
+                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout 
+                        = ((0xff00U & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
+                                       << 8U)) | (0xffU 
+                                                  & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
+                                                     >> 8U)));
+                }(), (IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout))
+                                                   : (IData)(
+                                                             (vlSelf->sh4_top__DOT__if_rdata 
+                                                              >> 0x20U))));
+    vlSelf->sh4_top__DOT__core__DOT__hw[3U] = (0xffffU 
+                                               & ((IData)(vlSelf->big_endian)
+                                                   ? 
+                                                  ([&]() {
+                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x 
+                        = (0xffffU & (IData)((vlSelf->sh4_top__DOT__if_rdata 
+                                              >> 0x30U)));
+                    vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout 
+                        = ((0xff00U & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
+                                       << 8U)) | (0xffU 
+                                                  & ((IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__x) 
+                                                     >> 8U)));
+                }(), (IData)(vlSelf->__Vfunc_sh4_top__DOT__core__DOT__bswap16__35__Vfuncout))
+                                                   : (IData)(
+                                                             (vlSelf->sh4_top__DOT__if_rdata 
+                                                              >> 0x30U))));
     if (vlSelf->sh4_top__DOT__core__DOT__rst_any) {
         vlSelf->sh4_top__DOT__core__DOT__sr_md = 1U;
         vlSelf->sh4_top__DOT__core__DOT__sr_rb = 1U;
@@ -9401,8 +9516,7 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
                         << 0x15U) | (vlSelf->sh4_top__DOT__core__DOT__m[4U] 
                                      >> 0xbU)));
         }
-        if (((IData)(vlSelf->sh4_top__DOT__core__DOT__ok) 
-             & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__miss)))) {
+        if (vlSelf->sh4_top__DOT__core__DOT__ok) {
             if ((0x10000U & vlSelf->sh4_top__DOT__core__DOT__m[0U])) {
                 vlSelf->sh4_top__DOT__core__DOT__sr_t 
                     = (1U & (vlSelf->sh4_top__DOT__core__DOT__m[0U] 
@@ -9744,68 +9858,6 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
                                                              (vlSelf->sh4_top__DOT__core__DOT__w_p1 
                                                               >> 0x20U))))));
     }
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__emax6 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__emax5;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl4 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl3b;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spfl4b 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spfl4;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spres4b 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spres4;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sp4b 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sp4;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__cz1 
-        = (0U == (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__kc));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__el4 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__el3b;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__lz = 0x65U;
-    sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i = 0U;
-    while (VL_GTES_III(32, 0x64U, sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i)) {
-        if (((0x64U >= (0x7fU & sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i)) 
-             && (1U & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__d4b[
-                       (3U & (sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i 
-                              >> 5U))] >> (0x1fU & sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i))))) {
-            vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__lz 
-                = (0x7fU & ((IData)(0x64U) - sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i));
-        }
-        sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i 
-            = ((IData)(1U) + sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__unnamedblk1__DOT__i);
-    }
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ss4[0U] 
-        = ((0xfffffffeU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[0U]) 
-           | (1U & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[0U] 
-                    | (IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__stk))));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ss4[1U] 
-        = ((1U & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[1U]) 
-           | (0xfffffffeU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[1U]));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ss4[2U] 
-        = ((1U & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[2U]) 
-           | (0xfffffffeU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[2U]));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ss4[3U] 
-        = ((1U & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[3U]) 
-           | (0xeU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ssh[3U]));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__eff4 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__eff3b;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ll4[0U] = 0U;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ll4[1U] 
-        = ((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__l3b) 
-           << 0x14U);
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ll4[2U] 
-        = (((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__l3b) 
-            >> 0xcU) | ((IData)((vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__l3b 
-                                 >> 0x20U)) << 0x14U));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ll4[3U] 
-        = ((IData)((vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__l3b 
-                    >> 0x20U)) >> 0xcU);
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__rm4 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__rm3b;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__rm6 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__rm5;
-    vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__v2 
-        = ((1U & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__rst_any))) 
-           && (IData)(vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__v1));
-    vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__k2 
-        = vlSelf->sh4_top__DOT__core__DOT__mulu__DOT__k1;
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__v4b 
         = ((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__v4) 
            & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__rst_any)));
@@ -11894,20 +11946,28 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
     __Vfunc_kind__112__e = (0xffU & (__Vfunc_kind__112__x 
                                      >> 0x17U));
     __Vfunc_kind__112__f = (0x7fffffU & __Vfunc_kind__112__x);
-    __Vfunc_kind__112__Vfuncout = ((0xffU == (IData)(__Vfunc_kind__112__e))
-                                    ? ((0U == __Vfunc_kind__112__f)
-                                        ? 2U : ((0x400000U 
-                                                 & __Vfunc_kind__112__f)
-                                                 ? 4U
-                                                 : 3U))
-                                    : ((0U == (IData)(__Vfunc_kind__112__e))
-                                        ? ((0U == __Vfunc_kind__112__f)
-                                            ? 0U : 
-                                           ((IData)(__Vfunc_kind__112__dn)
-                                             ? 0U : 5U))
-                                        : 1U));
+    vlSelf->__Vfunc_kind__112__Vfuncout = ((0xffU == (IData)(__Vfunc_kind__112__e))
+                                            ? ((0U 
+                                                == __Vfunc_kind__112__f)
+                                                ? 2U
+                                                : (
+                                                   (0x400000U 
+                                                    & __Vfunc_kind__112__f)
+                                                    ? 4U
+                                                    : 3U))
+                                            : ((0U 
+                                                == (IData)(__Vfunc_kind__112__e))
+                                                ? (
+                                                   (0U 
+                                                    == __Vfunc_kind__112__f)
+                                                    ? 0U
+                                                    : 
+                                                   ((IData)(__Vfunc_kind__112__dn)
+                                                     ? 0U
+                                                     : 5U))
+                                                : 1U));
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__ky[0U] 
-        = __Vfunc_kind__112__Vfuncout;
+        = vlSelf->__Vfunc_kind__112__Vfuncout;
     vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__y[1U] 
         = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dt_y[1U];
     __Vfunc_kind__112__dn = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dn;
@@ -11916,100 +11976,24 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
     __Vfunc_kind__112__e = (0xffU & (__Vfunc_kind__112__x 
                                      >> 0x17U));
     __Vfunc_kind__112__f = (0x7fffffU & __Vfunc_kind__112__x);
-    __Vfunc_kind__112__Vfuncout = ((0xffU == (IData)(__Vfunc_kind__112__e))
-                                    ? ((0U == __Vfunc_kind__112__f)
-                                        ? 2U : ((0x400000U 
-                                                 & __Vfunc_kind__112__f)
-                                                 ? 4U
-                                                 : 3U))
-                                    : ((0U == (IData)(__Vfunc_kind__112__e))
-                                        ? ((0U == __Vfunc_kind__112__f)
-                                            ? 0U : 
-                                           ((IData)(__Vfunc_kind__112__dn)
-                                             ? 0U : 5U))
-                                        : 1U));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__ky[1U] 
-        = __Vfunc_kind__112__Vfuncout;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__y[2U] 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dt_y[2U];
-    __Vfunc_kind__112__dn = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dn;
-    __Vfunc_kind__112__x = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__y
-        [2U];
-    __Vfunc_kind__112__e = (0xffU & (__Vfunc_kind__112__x 
-                                     >> 0x17U));
-    __Vfunc_kind__112__f = (0x7fffffU & __Vfunc_kind__112__x);
-    __Vfunc_kind__112__Vfuncout = ((0xffU == (IData)(__Vfunc_kind__112__e))
-                                    ? ((0U == __Vfunc_kind__112__f)
-                                        ? 2U : ((0x400000U 
-                                                 & __Vfunc_kind__112__f)
-                                                 ? 4U
-                                                 : 3U))
-                                    : ((0U == (IData)(__Vfunc_kind__112__e))
-                                        ? ((0U == __Vfunc_kind__112__f)
-                                            ? 0U : 
-                                           ((IData)(__Vfunc_kind__112__dn)
-                                             ? 0U : 5U))
-                                        : 1U));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__ky[2U] 
-        = __Vfunc_kind__112__Vfuncout;
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__y[3U] 
-        = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dt_y[3U];
-    __Vfunc_kind__112__dn = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dn;
-    __Vfunc_kind__112__x = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__y
-        [3U];
-    __Vfunc_kind__112__e = (0xffU & (__Vfunc_kind__112__x 
-                                     >> 0x17U));
-    __Vfunc_kind__112__f = (0x7fffffU & __Vfunc_kind__112__x);
-    __Vfunc_kind__112__Vfuncout = ((0xffU == (IData)(__Vfunc_kind__112__e))
-                                    ? ((0U == __Vfunc_kind__112__f)
-                                        ? 2U : ((0x400000U 
-                                                 & __Vfunc_kind__112__f)
-                                                 ? 4U
-                                                 : 3U))
-                                    : ((0U == (IData)(__Vfunc_kind__112__e))
-                                        ? ((0U == __Vfunc_kind__112__f)
-                                            ? 0U : 
-                                           ((IData)(__Vfunc_kind__112__dn)
-                                             ? 0U : 5U))
-                                        : 1U));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__ky[3U] 
-        = __Vfunc_kind__112__Vfuncout;
-    sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__ma 
-        = (0x7fffffffU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_a);
-    sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__mb 
-        = (0x7fffffffU & vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_b);
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__a_nan 
-        = (0x7f800000U < sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__ma);
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__b_nan 
-        = (0x7f800000U < sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__mb);
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__a_snan 
-        = ((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__a_nan) 
-           & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_a 
-              >> 0x16U));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__b_snan 
-        = ((IData)(vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__b_nan) 
-           & (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_b 
-              >> 0x16U));
-    sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__a_z 
-        = (0U == sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__ma);
-    sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__b_z 
-        = (0U == sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__mb);
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__eq 
-        = (((IData)(sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__a_z) 
-            & (IData)(sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__b_z)) 
-           | (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_a 
-              == vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_b));
-    vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__gt 
-        = (1U & (((vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_a 
-                   >> 0x1fU) != (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_b 
-                                 >> 0x1fU)) ? ((~ (vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_a 
-                                                   >> 0x1fU)) 
-                                               & (~ 
-                                                  ((IData)(sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__a_z) 
-                                                   & (IData)(sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__b_z))))
-                  : ((vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__ms_a 
-                      >> 0x1fU) ? (sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__ma 
-                                   < sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__mb)
-                      : (sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__ma 
-                         > sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__mb))));
+    vlSelf->__Vfunc_kind__112__Vfuncout = ((0xffU == (IData)(__Vfunc_kind__112__e))
+                                            ? ((0U 
+                                                == __Vfunc_kind__112__f)
+                                                ? 2U
+                                                : (
+                                                   (0x400000U 
+                                                    & __Vfunc_kind__112__f)
+                                                    ? 4U
+                                                    : 3U))
+                                            : ((0U 
+                                                == (IData)(__Vfunc_kind__112__e))
+                                                ? (
+                                                   (0U 
+                                                    == __Vfunc_kind__112__f)
+                                                    ? 0U
+                                                    : 
+                                                   ((IData)(__Vfunc_kind__112__dn)
+                                                     ? 0U
+                                                     : 5U))
+                                                : 1U));
 }
