@@ -203,7 +203,8 @@ def dot_special(xs, ys, dn):
     return None
 
 def dot_model(xs, ys, rm, dn):
-    """bit-exact model of the RTL algorithm (window of 50 bits below the largest exponent, one rounding)"""
+    """bit-exact model of the RTL algorithm (sh4_fpu_dot): the unnormalised products aligned to the largest product
+    exponent in a 52-bit window (bit 50 = the weight of bit 46 of the largest product), summed, rounded once"""
     sp = dot_special(xs, ys, dn)
     if sp: return sp
     terms = []
@@ -212,19 +213,17 @@ def dot_model(xs, ys, rm, dn):
         if cx == 'zero' or cy == 'zero': continue
         mx = (1 << 23) | (x & 0x7FFFFF); my = (1 << 23) | (y & 0x7FFFFF)
         pm = mx * my; e = ((x >> 23) & 255) + ((y >> 23) & 255) - 127
-        if pm >> 47: e += 1
-        else: pm <<= 1
         terms.append((pm, e, (x >> 31) ^ (y >> 31)))
     emax = max(t[1] for t in terms)
     tot = 0
     for pm, e, s in terms:
         sh = emax - e
-        al = 0 if sh > 50 else ((pm << 2) >> sh)
+        al = (pm << 4) >> sh
         tot += -al if s else al
     if tot == 0: return ('res', 0, 'I')
     s = 1 if tot < 0 else 0; mg = abs(tot)
     q = mg.bit_length() - 1                 # leading one position
-    ex = emax + q - 49
+    ex = emax + q - 50
     # mantissa: 24 bits from q down, guard, sticky
     if q >= 23:
         m24 = mg >> (q - 23); rest = mg & ((1 << (q - 23)) - 1); nb = q - 23
@@ -238,6 +237,46 @@ def dot_model(xs, ys, rm, dn):
     if ex <= 0: return ('res', zero(s), 'UI')
     if ex >= 255: return ('res', inf(s) if rm == 0 else (s << 31) | 0x7F7FFFFF, 'OI')
     return ('res', (s << 31) | (ex << 23) | (m24 & 0x7FFFFF), 'I')
+
+def chain_model(xs, ys, rm, dn):
+    """bit-exact model of the serial inner product on the FMA unit (FIPR_SER = 1): sum = ((p0 + p1) + p2) + p3, every
+    partial sum exact up to a 53-bit window with a sticky bit, then truncated to 48 bits; only the last one is rounded"""
+    sp = dot_special(xs, ys, dn)
+    if sp: return sp
+    acc = None                                   # (mantissa 48 bits with the leading one at bit 47, exponent, sign, zero)
+    for k in range(4):
+        x, y = xs[k], ys[k]
+        pz = cls(x, dn) == 'zero' or cls(y, dn) == 'zero'
+        sp_ = (x >> 31) ^ (y >> 31)
+        pm = ((1 << 23) | (x & 0x7FFFFF)) * ((1 << 23) | (y & 0x7FFFFF))
+        ep = ((x >> 23) & 255) + ((y >> 23) & 255) - 127
+        if pm >> 47: ep += 1
+        else: pm <<= 1
+        if acc is None: cn, ec, sc, cz = 0, 0, 0, True
+        else: cn, ec, sc, cz = acc
+        sw = pz or (not cz and (ec > ep or (ec == ep and cn > pm)))
+        if pz and cz: lo, so, el, sl = 0, 0, ec, sc
+        elif sw: lo, so, el, sl, d = cn, 0 if pz else pm, ec, sc, ec - ep
+        else: lo, so, el, sl, d = pm, 0 if cz else cn, ep, sp_, ep - ec
+        s52 = so << 4
+        if so:
+            d = min(d, 63)
+            ssh = s52 >> d; stk = 1 if s52 & ((1 << d) - 1) else 0
+            ss = ssh | stk
+        else: ss = 0
+        ll = lo << 4
+        sm = ll - ss if (sp_ ^ sc) else ll + ss
+        if sm == 0: nm, ex, z = 0, el, True
+        else:
+            lz = 53 - sm.bit_length(); nm = sm << lz; ex = el + 1 - lz; z = False
+        if k < 3: acc = (nm >> 5, ex, sl, z)
+    if z: return ('res', 0, 'I')
+    m24 = nm >> 29; guard = (nm >> 28) & 1; sticky = 1 if nm & ((1 << 28) - 1) else 0
+    if rm == 0 and guard and (sticky or (m24 & 1)): m24 += 1
+    if m24 >> 24: m24 >>= 1; ex += 1
+    if ex <= 0: return ('res', zero(sl), 'UI')
+    if ex >= 255: return ('res', inf(sl) if rm == 0 else (sl << 31) | 0x7F7FFFFF, 'OI')
+    return ('res', (sl << 31) | (ex << 23) | (m24 & 0x7FFFFF), 'I')
 
 def dot_exact_bound(xs, ys, got_bits, dn=1):
     """True when got_bits is within the SH7750 manual's maximum error of the exact inner product"""

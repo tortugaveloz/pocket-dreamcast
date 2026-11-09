@@ -13,10 +13,10 @@ slot_illegal_spc @@ sh4_core.sv @@ m.isds ? (m.pc - 32'd2) : m.pc @@ m.isds ? m.
 trapa_spc_wrong @@ sh4_core.sv @@ x_spcv <= m.trapa ? (m.pc + 32'd2) @@ x_spcv <= m.trapa ? (m.pc + 32'd4) @@ sys
 bank_select_wrong @@ sh4_core.sv @@ assign bk = sr_md & sr_rb; @@ assign bk = sr_rb; @@ sys
 imask_compare @@ sh4_core.sv @@ assign lvl_ok = irq_in & (irq_lvl_r > sr_imask); @@ assign lvl_ok = irq_in & (irq_lvl_r >= sr_imask); @@ sys
-fma_tie_to_even_dropped @@ sh4_fpu_fma.sv @@ up  = ~rm6a & guard & (sticky | m24[0]); @@ up  = ~rm6a & guard; @@ fp
+round_tie_to_even_dropped @@ sh4_fp_pkg.sv @@ up  = ~rm & guard & (sticky | m24[0]); @@ up  = ~rm & guard; @@ fp
 divsqrt_sticky_dropped @@ sh4_fpu_divsqrt.sv @@ sticky = |q[1:0] | rem_nz; @@ sticky = |q[1:0]; @@ unit
-ftrc_overflow_value @@ sh4_fpu_misc.sv @@ 3'd1: begin t_res = 32'h7FFFFFFF; @@ 3'd1: begin t_res = 32'h7FFFFFFE; @@ unit
-fcmp_gt_swapped @@ sh4_fpu_misc.sv @@ t1  <= (in_op[0] ? gt : eq) @@ t1  <= (in_op[0] ? eq : gt) @@ fp
+ftrc_overflow_value @@ sh4_fpu_misc.sv @@ begin out_res <= 32'h7FFFFFFF; @@ begin out_res <= 32'h7FFFFFFE; @@ unit
+fcmp_gt_swapped @@ sh4_fpu_misc.sv @@ t = (gt ? g : eq) @@ t = (gt ? eq : g) @@ fp
 fpu_load_data_lane @@ sh4_core.sv @@ assign ld_w = big_endian ? bswap32(raw_ld) : raw_ld; @@ assign ld_w = raw_ld ^ 32'd1; @@ fp
 dcache_ocbi_noop @@ sh4_mem.sv @@ if (ocbi_commit && st_hit) begin tag_we @@ if (1'b0) begin tag_we @@ cache
 dcache_store_hit_not_updated @@ sh4_mem.sv @@ if (st_commit && st_hit) begin dw_en_ev @@ if (1'b0) begin dw_en_ev @@ cache
@@ -25,5 +25,5 @@ icache_ici_ignored @@ sh4_mem.sv @@ if (creg_wdata[11]) ici_pulse <= 1'b1; @@ ; 
 dcache_write_allocate @@ sh4_mem.sv @@ assign start_fill = m_mv && !serve && !busy && cacheable && !tag_hit && !conflict; @@ assign start_fill = (m_mv || (st_q && req_q && 1'b1)) && !serve && !busy && cacheable && !tag_hit && !conflict; @@ cache
 dcache_no_write_through @@ sh4_mem.sv @@ assign push        = st_commit && !w_p4; @@ assign push        = st_commit && !w_p4 && !st_hit; @@ cache
 dot_exponent_tree @@ sh4_fpu_dot.sv @@ emx = (c0 >= c1) ? c0 : c1; @@ emx = (c0 >= c1) ? c1 : c0; @@ unit
-fma_swap_compare @@ sh4_fpu_fma.sv @@ (ec3a == ep3a && cn3a > pn3a) @@ (ec3a == ep3a && cn3a < pn3a) @@ unit
+fma_swap_compare @@ sh4_fpu_fma.sv @@ ((ecp == 10'sd0) & cgt) @@ ((ecp == 10'sd0) & ~cgt) @@ unit
 replay_restarts_instruction @@ sh4_core.sv @@ assign dec_step = dq_res ? dq_stp : 3'd0; @@ assign dec_step = 3'd0; @@ cache

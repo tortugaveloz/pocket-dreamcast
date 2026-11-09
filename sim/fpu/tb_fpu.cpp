@@ -29,23 +29,20 @@ int main(int argc, char** argv) {
       top->in_v = 1; top->in_sqrt = v[sent].op; top->in_rm = v[sent].rm; top->in_dn = v[sent].dn;
       top->in_a = v[sent].a; top->in_b = v[sent].b; sent++;
     } else top->in_v = 0;
+#elif defined(MISC)
+    if (sent < v.size()) {
+      top->in_v = 1; top->in_op = v[sent].op & 1; top->in_rm = v[sent].rm; top->in_a = v[sent].a; sent++;
+    } else top->in_v = 0;
 #else
     if (sent < v.size()) {
       top->in_v = 1; top->in_op = v[sent].op; top->in_rm = v[sent].rm; top->in_dn = v[sent].dn;
-      top->in_a = v[sent].a; top->in_b = v[sent].b;
-#ifndef MISC
-      top->in_c = v[sent].c;
-#endif
+      top->in_a = v[sent].a; top->in_b = v[sent].b; top->in_c = v[sent].c; top->in_chain = 0;
       sent++;
     } else top->in_v = 0;
 #endif
     top->clk = 0; top->eval(); top->clk = 1; top->eval();
     if (top->out_v) { 
-#ifdef MISC
-      fprintf(fo, "%08x %02x %x\n", top->out_res, top->out_flags, top->out_t);
-#else
       fprintf(fo, "%08x %02x\n", top->out_res, top->out_flags);
-#endif
       got++; }
   }
   fclose(fo);
