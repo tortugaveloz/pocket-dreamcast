@@ -129,7 +129,10 @@ module sh4_dcache (
   // ---------------------------------------------------------------- write buffer
   logic [2:0]  wf_w, wf_r; logic [3:0] wf_n;
   logic        push, pop;
-  assign w_full  = (wf_n >= 4'd5) | (sq_st != SQ_IDLE);
+  // w_full = (wf_n >= 5) | (sq_st != SQ_IDLE), kept as two flags registered with the state they describe (the core's issue
+  // decision uses it late in the clock)
+  logic        wf_hi, sq_nz;
+  assign w_full  = wf_hi | sq_nz;
 
   // The write buffer and the two store queues share one small RAM (MLAB, asynchronous read): 16 entries, two 32-bit halves.
   //   entries 0-7  : write buffer, lo = data, hi = {0, address[28:2], byte enables}
@@ -267,11 +270,13 @@ module sh4_dcache (
     if (rst) begin
       st <= S_IDLE; ccr <= 32'd0; qacr0 <= 32'd0; qacr1 <= 32'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
       ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0;
+      wf_hi <= 1'b0; sq_nz <= 1'b0;
     end else begin
       // write buffer
       if (push) wf_w <= wf_w + 3'd1;
       if (pop)  wf_r <= wf_r + 3'd1;
       wf_n <= wf_n + {3'd0, push} - {3'd0, pop};
+      wf_hi <= (push & ~pop) ? (wf_n >= 4'd4) : (pop & ~push) ? (wf_n >= 4'd6) : (wf_n >= 4'd5);
       // stores clear the uncached word buffer (it may hold the word being written)
       if (st_commit) ub_v <= 2'b00;
       // control registers
@@ -306,6 +311,12 @@ module sh4_dcache (
         SQ_B3: if (take) sq_st <= SQ_IDLE;
         default: sq_st <= SQ_IDLE;
       endcase
+      case (sq_st)
+        SQ_IDLE: sq_nz <= pref_commit && w_sq;
+        SQ_B3:   sq_nz <= ~take;
+        SQ_WAIT, SQ_B0, SQ_B1, SQ_B2: sq_nz <= 1'b1;
+        default: sq_nz <= 1'b0;
+      endcase
       // miss machine
       case (st)
         S_IDLE: begin
@@ -339,6 +350,9 @@ module sh4_dcache (
     rs_qa1 <= e_regpg && (e_addr[7:2] == 6'h0F);
   end
   assign creg_rdata = ({32{rs_ccr}} & ccr) | ({32{rs_qa0}} & qacr0) | ({32{rs_qa1}} & qacr1);
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst && w_full != ((wf_n >= 4'd5) | (sq_st != SQ_IDLE))) $error("w_full flags disagree with the state");
+`endif
 endmodule
 
 // Instruction cache: 8 KiB, direct mapped, 32-byte lines (256 lines). One request is handled at a time (accepted every
