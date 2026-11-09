@@ -155,11 +155,11 @@ module sh4_dcache (
   // the instruction commits, so that polling an uncached location reads it every time
   // The entries are used in program order within an instruction: ub_rp counts the uncached loads served since the instruction
   // started (it is cleared when the instruction commits or a load misses), so the data select is a register.
-  logic [1:0]  ub_v; logic [26:0] ub_a [2]; logic [31:0] ub_d [2]; logic ub_rp, ub_slot, ub_used;
+  logic [1:0]  ub_v; logic [26:0] ub_a0, ub_a1; logic [31:0] ub_d0, ub_d1; logic ub_rp, ub_slot, ub_used;
   logic        ub_hit, busy, serve, is_p4_ld;
   logic [31:0] ub_rd;
-  assign ub_hit  = ub_v[ub_rp] && (ub_a[ub_rp] == ea_q[28:2]);
-  assign ub_rd   = ub_d[ub_rp];
+  assign ub_hit  = ub_rp ? (ub_v[1] && ub_a1 == ea_q[28:2]) : (ub_v[0] && ub_a0 == ea_q[28:2]);
+  assign ub_rd   = ub_rp ? ub_d1 : ub_d0;
   assign busy    = (st != S_IDLE);
   assign is_p4_ld = p4;
   always_comb begin
@@ -291,7 +291,9 @@ module sh4_dcache (
         S_DATA: if (rd_valid) begin
           if (kind_fill) begin beat <= beat + 2'd1; if (rd_last) st <= S_IDLE; end
           else begin
-            ub_d[ub_slot] <= u_addr[2] ? rd_data[63:32] : rd_data[31:0]; ub_a[ub_slot] <= u_addr[28:2]; ub_v[ub_slot] <= 1'b1; st <= S_IDLE;
+            if (ub_slot) begin ub_d1 <= u_addr[2] ? rd_data[63:32] : rd_data[31:0]; ub_a1 <= u_addr[28:2]; end
+            else         begin ub_d0 <= u_addr[2] ? rd_data[63:32] : rd_data[31:0]; ub_a0 <= u_addr[28:2]; end
+            ub_v[ub_slot] <= 1'b1; st <= S_IDLE;
           end
         end
         S_INV: begin

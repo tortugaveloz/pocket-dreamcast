@@ -1,3 +1,52 @@
 # Verification
 
-(written at the end of the work; see the sections below once filled in)
+No simulator or reference is run against itself: every check below compares the RTL with something written
+independently from the Programming Manual, or checks a result that the manual fixes.
+
+## References
+
+* **`tools/sh4_iss.py`**: an instruction-set simulator written from the manual (integer instructions, delay slots, MAC, DIV,
+  the T/S/M/Q bits). It is the primary reference for the random integer programs.
+* **qemu-sh4 8.2.2** (user mode): a second reference for the integer programs and the primary one for the random FP programs. It
+  disagrees with the manual in several places (the ISS and a reading of the manual were used to decide):
+  `ADDV`/`SUBV` write `Rm`; `ROTL`/`ROTR` set T wrongly; `MAC.W` loads with aligned 32-bit accesses; `MAC` with `Rm == Rn` loads
+  both operands before incrementing; `FTRC` of a NaN gives `0x7FFFFFFF` (the manual: `0x80000000`; `tools/cmp_fp.py` accepts that
+  one pair). `tools/run_rand.sh` prints a note whenever qemu and the ISS differ.
+* **`binutils` (sh4)**: the decoder's legal / illegal / privileged / delay-slot map is compared with `objdump` over all 65536
+  opcodes (`sim/decode`, `tools/check_decode.py`): 0 mismatches (the two documented exceptions are SH-4A: `LDC Rm,SGR`, `FSCA`, `FSRRA`).
+* **`tools/fpu_model.py`**: exact-arithmetic (Python `Fraction`) model of the single-precision operations with the SH-4 rules
+  (flags, DN, rounding mode, qNaN `0x7FBFFFFF`, FTRC saturation, flush of tiny results). It agrees with numpy float32 on 325,000
+  results where the SH-4 and IEEE agree.
+
+## What is run
+
+| Test | Command | What it checks |
+|---|---|---|
+| decoder map | `sim/decode`, `tools/check_decode.py` | all 65536 opcodes vs binutils |
+| random integer programs | `tools/run_rand.sh a b 30 [tb options]` | `tools/gen_rand.py` programs (all integer instruction classes, delay slots, loops, calls, MAC, DIV1, T/S/M/Q, GBR addressing) vs ISS (and qemu), memory image compared; with `+dwait=` (misses in a toy cache, replays) and `+ilat=` (instruction latency) |
+| the same on core + caches | `SIM=sim/build_t/Vsh4_top tools/run_rand.sh a b 30 +cache +dwait=30 +ilat=3` | write-through, line fills, uncached accesses (without `+cache`), bus latency and gaps |
+| directed system tests | `tools/run_sys.sh tests/asm/*.S` | exceptions (illegal, slot illegal, TRAPA, address errors, fetch address error), SR/SSR/SPC/SGR/VBR, register banks, privilege, RTE, SR.BL manual reset, interrupts (levels, IMASK, NMI, wake from SLEEP), FPU exceptions, MAC, DIV1 corner cases; expected values written from the manual |
+| cache test | `tests/asm/cache1.S` | write-through, no write-allocate, stale line until OCBI/OCI, hit store update, stale instruction until ICI, store queue + PREF burst, CCR read-back |
+| random FP programs | `tools/run_fp.sh a b 60` | `tools/gen_fp.py` programs (FADD ... FTRV, FMOV in both SZ modes, FPUL/FPSCR traffic) vs qemu, NaN payloads and denormals normalised; also with waits and caches |
+| FP directed | `tools/test_fp_dir.py` | PR=1 conversions, FIPR, FTRV, SZ=1 moves, exceptions vs the model |
+| FP units | `tools/test_fpu.py fma|divsqrt|misc|dot` | 20,000 vectors each, with all flags, bit-exact against the model (the dot unit against its algorithm and against the manual's error bound) |
+
+Each of those was repeated after every restructuring step of the timing work (the list of commits in `git log` is the order);
+the totals at the final commit are in the final report of the stage.
+
+## Mutation checks
+
+`tools/mutate.sh` copies the RTL, injects one deliberate bug, rebuilds and runs the tests that should notice it
+(`tools/mutations.txt`: ALU carry / overflow / divide / shift fill, load-use hazard, W-stage load forwarding, delay-slot kill,
+load sign extension, MULS.W sign, post-increment size, replay of a delay slot, SPC of slot-illegal and TRAPA, register bank
+select, interrupt mask compare, FMA tie rounding, divide sticky bit, FTRC saturation, FCMP/GT, FP load lane, cache
+invalidate, store-hit update, CCR.OCI / ICI, write-allocate, write-through). The result is in the final report; mutants that are not
+caught are listed there with the reason.
+
+## Not verified
+
+* No test on a real Dreamcast program or on hardware; no comparison with a real SH7750/SH7091.
+* The serial dot unit variant (`PAR = 1`) is only used for an area estimate; it was not simulated.
+* Big-endian mode is not verified in the restructured core (the testbench has `+be`, but the build scripts do not produce big-endian images); the byte-lane logic is written for it and was checked in the first version only.
+* Timing is a Quartus static analysis of the CPU alone with modelled port delays; no board.
+* FP behaviour for denormal inputs with DN = 0 follows the manual's text (FPU error); not checked against hardware.

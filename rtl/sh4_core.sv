@@ -588,7 +588,9 @@ module sh4_core
   assign lvl_ok = irq_in & (irq_lvl_r > sr_imask);
   assign irq_ok = sleep_q ? (nmi_in | lvl_ok) : ((nmi_in & (~sr_bl | nmi_bl_en_r)) | (lvl_ok & ~sr_bl));
   assign boundary = ~ib0.ds & ~(ib0.v & ib0.sq & (ib0.sqstep != 3'd0)) & ~rr_any & ~rp_wait & ~(ib0.v & ib0.u.br & ib0.u.dly & 1'b0);
-  assign irq_hold = irq_ok & boundary & ~x_busy;
+  logic irq_ok_r;                                           // the acceptance condition one cycle old (the pipe is drained before it is acted on)
+  always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any;
+  assign irq_hold = irq_ok_r & boundary & ~x_busy;
   assign irq_go   = irq_hold & pipe_empty;
   assign fpx_go   = fpu_exc_v & ~x_busy & pipe_empty & ~take;
   assign fpu_exc_ack = x_start & fpx_go;
