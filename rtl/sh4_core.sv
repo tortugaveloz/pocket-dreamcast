@@ -736,12 +736,20 @@ module sh4_core
   assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
   assign dq_load   = ((qc != '0) | byp) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start;
   // the queue count for both values of the (late) response flag, selected last
-  logic dq_cond, dl0, dl1;  logic [QB:0] qc_r0, qc_r1;
-  assign dq_cond = (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start;
-  assign dl0 = (qc != '0) & dq_cond;
-  assign dl1 = ((qc != '0) | ~pzw) & dq_cond;
-  assign qc_r0 = qc - (QB+1)'(dl0) + (QB+1)'(pzw);
-  assign qc_r1 = qc - (QB+1)'(dl1) + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw);
+  // ... and for both values of 'iss' (where no redirect or exception start is acting: the branch that updates qc)
+  logic dt_base, dc_i0, dc_i1;  logic [QB:0] qc_00, qc_01, qc_10, qc_11;      // qc_<response><iss>
+  assign dt_base = dq_v & ~srw_pend & ~x_busy & ~rp_wait & ~rp_v;
+  assign dc_i0 = ~dq_v | (dt_base & ~ib0.v & d_last);
+  assign dc_i1 = ~dq_v | (dt_base & d_last);
+  assign qc_00 = qc - (QB+1)'((qc != '0) & dc_i0) + (QB+1)'(pzw);
+  assign qc_01 = qc - (QB+1)'((qc != '0) & dc_i1) + (QB+1)'(pzw);
+  assign qc_10 = qc - (QB+1)'(((qc != '0) | ~pzw) & dc_i0) + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw);
+  assign qc_11 = qc - (QB+1)'(((qc != '0) | ~pzw) & dc_i1) + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw);
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && !x_start && !fe_redir &&
+      ((resp_ok ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00)) != qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw)))
+    $error("queue count candidates disagree");
+`endif
   function automatic logic dly_of(input logic [15:0] x);      // delayed branch (flat from the opcode)
     dly_of = (x[15:12] == 4'hA) | (x[15:12] == 4'hB) | (x[15:8] == 8'h8D) | (x[15:8] == 8'h8F) |
              (x[15:12] == 4'h0 && x[7:0] == 8'h23) | (x[15:12] == 4'h0 && x[7:0] == 8'h03) |                // BRAF BSRF
@@ -918,7 +926,9 @@ module sh4_core
         end else begin
           if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
           qh <= qh + QB'(dq_load); if (dq_load) fpc <= fpc + 32'd2;
-          qc <= (if_rvalid & (f_stale == 3'd0)) ? qc_r1 : qc_r0;     // (= qc - dq_load + enq_n + pzw; x_start is handled above)
+          // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
+          qc <= (if_rvalid & (f_stale == 3'd0)) ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00);
+
           qt <= qt + QB'(enq_n) + QB'(pzw);
           if (pz_pend) pz_pend <= 1'b0;
           if (pz_seq) f_halt <= 1'b1;
