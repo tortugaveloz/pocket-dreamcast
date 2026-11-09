@@ -12,7 +12,6 @@
 // frozen), so that no signal fans out from a late input to the whole core.  See docs/cpu.md.
 module sh4_core
   import sh4_pkg::*;
-  import sh4_fp_pkg::fp_ri;
 #(
   parameter bit BP = 1'b1          // static prediction (BRA/BSR, backward BT/BF) at issue
 ) (
@@ -106,7 +105,7 @@ module sh4_core
     logic dbl;
     dbl = pr && (uu.fop == F_ADD || uu.fop == F_SUB || uu.fop == F_MUL || uu.fop == F_DIV || uu.fop == F_SQRT ||
                  uu.fop == F_CMPEQ || uu.fop == F_CMPGT || uu.fop == F_FTRC || uu.fop == F_CNVDS);
-    mk_ri = fp_ri(uu.fop == F_ST, dbl, uu.fop == F_IPR || uu.fop == F_TRV, uu.fn, uu.fm, uu.fvn);
+    mk_ri = sh4_fp_pkg::fp_ri(uu.fop == F_ST, dbl, uu.fop == F_IPR || uu.fop == F_TRV, uu.fn, uu.fm, uu.fvn);
   endfunction
   function automatic logic is_memop(input uop_t u);
     is_memop = u.is_ld | u.is_st | (u.mop != MO_NONE);
@@ -353,6 +352,9 @@ module sh4_core
   assign ls_ea   = opa + opr;
   assign ls_ptr  = opa + ls_pinc;
   assign ls_sd   = e.u.fps ? fpu_st_data : opb;
+  logic ls_core_sel, ls_creg_sel;
+  assign ls_core_sel = (ls_ea[31:8] == 24'hFF0000) && (ls_ea[7:2] == 6'h03 || ls_ea[7:2] == 6'h08 || ls_ea[7:2] == 6'h09 || ls_ea[7:2] == 6'h0A);
+  assign ls_creg_sel = ((ls_ea[31:16] == 16'hFF00) && !ls_core_sel) || (ls_ea[31:27] == 5'b11110);
   assign ls_user_viol = ~sr_md & ls_ea[31] & (ls_ea[31:26] != 6'b111000);
   assign ls_aerr = ev & is_memop(e.u) & (((e.u.is_ld | e.u.is_st) & ((e.u.sz == 2'd1 && ls_ea[0]) || (e.u.sz == 2'd2 && ls_ea[1:0] != 2'b00)))
                       | ((e.u.is_ld | e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_PREF) & ls_user_viol));
@@ -455,6 +457,8 @@ module sh4_core
     m_n.st_be = st_be_l;
     m_n.st_op = e.u.is_st ? 3'd0 : (e.u.mop == MO_OCBI ? 3'd1 : 3'd2);
     m_n.memop = is_memop(e.u);
+    m_n.mem_int = is_memop(e.u) & ls_core_sel;
+    m_n.creg    = is_memop(e.u) & ls_creg_sel;
     m_n.ld = is_memop(e.u) & e.u.is_ld;
     m_n.ld_sz = e.u.sz; m_n.ld_sx = e.u.sx;
     m_n.fpl = is_memop(e.u) & e.u.fpl; m_n.fn5 = e.u.fn;
@@ -475,10 +479,9 @@ module sh4_core
   assign ok     = m.v & ~ex_any & ~rp_v;
 
   // on-chip registers owned by the core (TEA TRA EXPEVT INTEVT); the rest goes to the cache / store-queue block
-  logic m_mem_int, m_creg, m_core_sel;
-  assign m_core_sel = (m.ea[31:8] == 24'hFF0000) && (m.ea[7:2] == 6'h03 || m.ea[7:2] == 6'h08 || m.ea[7:2] == 6'h09 || m.ea[7:2] == 6'h0A);
-  assign m_mem_int  = m.memop & m_core_sel;
-  assign m_creg     = m.memop & (((m.ea[31:16] == 16'hFF00) && !m_core_sel) || (m.ea[31:27] == 5'b11110));
+  logic m_mem_int, m_creg;
+  assign m_mem_int = m.mem_int;
+  assign m_creg    = m.creg;
   logic [31:0] int_rdata, raw_ld;
   always_comb begin
     case (m.ea[7:2])
@@ -505,7 +508,7 @@ module sh4_core
     endcase
   end
   logic [31:0] ld_w;  assign ld_w = big_endian ? bswap32(raw_ld) : raw_ld;      // FP loads are always words
-  assign miss = m.v & m.ld & ~m_mem_int & ~m_creg & dr_miss & ~ex_any & ~rp_v;
+  assign miss = m.v & m.ld & dr_miss & ~ex_any & ~rp_v;       // dr_miss must be 0 for the on-chip register space
   assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg;
   assign dw_addr = m.ea; assign dw_data = m.wdat; assign dw_be = m.st_be; assign dw_op = m.st_op;
   assign creg_we    = ok & m.st & m_creg & (m.st_op == 3'd0);

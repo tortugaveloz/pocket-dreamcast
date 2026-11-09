@@ -138,7 +138,8 @@ int main(int argc, char** argv) {
       // a small direct-mapped cache of 8 lines of 32 bytes: a miss fills the line; random invalidations (dwait%) keep it busy
       uint32_t ln = dr_addr >> 5, ix = ln & 7;
       // one fill at a time: a request that misses while a fill is running is rejected without evicting anything
-      if (dwait && cline[ix] != ln) { pend_miss = true; if (hold == 0) { cline[ix] = ln; hold = 1 + rnd() % 4; } }
+      // (never for the on-chip register space)
+      if (dwait && (dr_addr >> 29) != 7 && cline[ix] != ln) { pend_miss = true; if (hold == 0) { cline[ix] = ln; hold = 1 + rnd() % 4; } }
     }
     if (dwait && (int)(rnd() % 100) < dwait / 4) cline[rnd() & 7] = 0xFFFFFFFF;
     top->clk = 1; top->eval();

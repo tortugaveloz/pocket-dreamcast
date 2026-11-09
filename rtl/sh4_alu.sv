@@ -54,54 +54,66 @@ module sh4_alu
     sh_res   = neg ? rout : rev(rout);
   end
 
-  logic [31:0] bb;
+  // result groups are formed in parallel and selected last (the selects come from the registered opcode, early)
+  logic        sel_sum, sel_shd;
+  logic [31:0] fres;  logic ft, fm, fq;
+  logic        st_, sm_, sq_;
   always_comb begin
-    res = 32'd0; t_out = t_in; m_out = m_in; q_out = q_in; bb = b;
+    sel_sum = (op == A_ADD) | (op == A_ADDC) | (op == A_ADDV) | (op == A_SUB) | (op == A_SUBC) | (op == A_SUBV) |
+              (op == A_NEG) | (op == A_NEGC) | (op == A_DT) | (op == A_DIV1);
+    sel_shd = (op == A_SHAD) | (op == A_SHLD);
+    // flags of the adder group
+    st_ = t_in; sm_ = m_in; sq_ = q_in;
     case (op)
-      A_ADD, A_SUB, A_NEG:        res = sum[31:0];
-      A_ADDC:  begin res = sum[31:0]; t_out = sum[32]; end
-      A_SUBC, A_NEGC:  begin res = sum[31:0]; t_out = ~sum[32]; end
-      A_ADDV, A_SUBV:  begin res = sum[31:0]; t_out = ovf; end
-      A_AND:   res = a & b;
-      A_OR:    res = a | b;
-      A_XOR:   res = a ^ b;
-      A_NOT:   res = ~b;
-      A_MOV:   res = b;
-      A_EXTSB: res = {{24{b[7]}}, b[7:0]};
-      A_EXTSW: res = {{16{b[15]}}, b[15:0]};
-      A_EXTUB: res = {24'd0, b[7:0]};
-      A_EXTUW: res = {16'd0, b[15:0]};
-      A_SWAPB: res = {b[31:16], b[7:0], b[15:8]};
-      A_SWAPW: res = {b[15:0], b[31:16]};
-      A_XTRCT: res = {b[15:0], a[31:16]};
-      A_DIV0S: begin q_out = a[31]; m_out = b[31]; t_out = a[31] ^ b[31]; end
-      A_DIV0U: begin q_out = 1'b0; m_out = 1'b0; t_out = 1'b0; end
+      A_ADDC:  st_ = sum[32];
+      A_SUBC, A_NEGC:  st_ = ~sum[32];
+      A_ADDV, A_SUBV:  st_ = ovf;
+      A_DT:    st_ = (sum[31:0] == 32'd0);
       A_DIV1: begin
-        res   = sum[31:0];
         // tmp1 is the borrow (subtract) or carry (add); the new Q is tmp1 when (shifted-out MSB == M), else its inverse
-        q_out = (a[31] == m_in) ? (div_sub ? ~sum[32] : sum[32]) : (div_sub ? sum[32] : ~sum[32]);
-        m_out = m_in;
-        t_out = (q_out == m_in);
+        sq_ = (a[31] == m_in) ? (div_sub ? ~sum[32] : sum[32]) : (div_sub ? sum[32] : ~sum[32]);
+        st_ = (sq_ == m_in);
       end
-      A_DT:    begin res = sum[31:0]; t_out = (sum[31:0] == 32'd0); end
-      A_MOVT:  res = {31'd0, t_in};
-      A_SHLL:  begin res = {a[30:0], 1'b0}; t_out = a[31]; end
-      A_SHLR:  begin res = {1'b0, a[31:1]}; t_out = a[0]; end
-      A_SHAR:  begin res = {a[31], a[31:1]}; t_out = a[0]; end
-      A_ROTL:  begin res = {a[30:0], a[31]}; t_out = a[31]; end
-      A_ROTR:  begin res = {a[0], a[31:1]}; t_out = a[0]; end
-      A_ROTCL: begin res = {a[30:0], t_in}; t_out = a[31]; end
-      A_ROTCR: begin res = {t_in, a[31:1]}; t_out = a[0]; end
-      A_SHLL2: res = {a[29:0], 2'b0};
-      A_SHLR2: res = {2'b0, a[31:2]};
-      A_SHLL8: res = {a[23:0], 8'b0};
-      A_SHLR8: res = {8'b0, a[31:8]};
-      A_SHLL16:res = {a[15:0], 16'b0};
-      A_SHLR16:res = {16'b0, a[31:16]};
-      A_SHAD, A_SHLD: res = sh_res;
-      A_SHPRE: res = b[31] ? a : rev(a);
-      default: res = 32'd0;
+      default: ;
     endcase
+    // everything else
+    fres = 32'd0; ft = t_in; fm = m_in; fq = q_in;
+    case (op)
+      A_AND:   fres = a & b;
+      A_OR:    fres = a | b;
+      A_XOR:   fres = a ^ b;
+      A_NOT:   fres = ~b;
+      A_MOV:   fres = b;
+      A_EXTSB: fres = {{24{b[7]}}, b[7:0]};
+      A_EXTSW: fres = {{16{b[15]}}, b[15:0]};
+      A_EXTUB: fres = {24'd0, b[7:0]};
+      A_EXTUW: fres = {16'd0, b[15:0]};
+      A_SWAPB: fres = {b[31:16], b[7:0], b[15:8]};
+      A_SWAPW: fres = {b[15:0], b[31:16]};
+      A_XTRCT: fres = {b[15:0], a[31:16]};
+      A_DIV0S: begin fq = a[31]; fm = b[31]; ft = a[31] ^ b[31]; end
+      A_DIV0U: begin fq = 1'b0; fm = 1'b0; ft = 1'b0; end
+      A_MOVT:  fres = {31'd0, t_in};
+      A_SHLL:  begin fres = {a[30:0], 1'b0}; ft = a[31]; end
+      A_SHLR:  begin fres = {1'b0, a[31:1]}; ft = a[0]; end
+      A_SHAR:  begin fres = {a[31], a[31:1]}; ft = a[0]; end
+      A_ROTL:  begin fres = {a[30:0], a[31]}; ft = a[31]; end
+      A_ROTR:  begin fres = {a[0], a[31:1]}; ft = a[0]; end
+      A_ROTCL: begin fres = {a[30:0], t_in}; ft = a[31]; end
+      A_ROTCR: begin fres = {t_in, a[31:1]}; ft = a[0]; end
+      A_SHLL2: fres = {a[29:0], 2'b0};
+      A_SHLR2: fres = {2'b0, a[31:2]};
+      A_SHLL8: fres = {a[23:0], 8'b0};
+      A_SHLR8: fres = {8'b0, a[31:8]};
+      A_SHLL16:fres = {a[15:0], 16'b0};
+      A_SHLR16:fres = {16'b0, a[31:16]};
+      A_SHPRE: fres = b[31] ? a : rev(a);
+      default: ;
+    endcase
+    res   = sel_sum ? sum[31:0] : sel_shd ? sh_res : fres;
+    t_out = sel_sum ? st_ : ft;
+    m_out = sel_sum ? sm_ : fm;
+    q_out = sel_sum ? sq_ : fq;
   end
 endmodule
 

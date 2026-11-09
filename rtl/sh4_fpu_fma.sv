@@ -92,25 +92,32 @@ module sh4_fpu_fma (
     pm2 <= ma1 * mb1;
   end
 
-  // ---------------------------------------------------------------- R3: normalise the product, decide the order, exponent difference
+  // ---------------------------------------------------------------- R3: normalise the product
+  logic        v3a, sp3a, rm3a, cz3a, s_p3a, s_c3a;
+  logic [31:0] spres3a; logic [5:0] spfl3a;
+  logic [47:0] pn3a, cn3a; logic signed [9:0] ep3a, ec3a;
+  always_ff @(posedge clk) begin
+    v3a <= v2 & ~rst; sp3a <= sp2; spres3a <= spres2; spfl3a <= spfl2; rm3a <= rm2; cz3a <= cz2; s_p3a <= s_p2; s_c3a <= s_c2;
+    pn3a <= pm2[47] ? pm2 : {pm2[46:0], 1'b0};
+    ep3a <= $signed(ep2) + $signed({9'd0, pm2[47]});
+    cn3a <= {mc2, 24'd0};
+    ec3a <= {2'b00, ec2};
+  end
+
+  // ---------------------------------------------------------------- R3c: decide the order, exponent difference
   logic        v3, sp3, rm3, cz3, sw3;
   logic [31:0] spres3; logic [5:0] spfl3;
   logic [47:0] pn3, cn3;
   logic [9:0]  ep3, ec3; logic [6:0] d3; logic s_p3, s_c3;
-  logic [47:0] pn; logic signed [9:0] ep_n; logic [47:0] cn; logic swap; logic signed [9:0] dd; logic signed [9:0] ecx;
-  logic signed [9:0] dd_a, dd_b;
+  logic swap; logic signed [9:0] dd; logic signed [9:0] dd_a, dd_b;
   always_comb begin
-    pn   = pm2[47] ? pm2 : {pm2[46:0], 1'b0};
-    ep_n = $signed(ep2) + $signed({9'd0, pm2[47]});
-    cn   = {mc2, 24'd0};
-    ecx  = {2'b00, ec2};
-    swap = !cz2 && ((ecx > ep_n) || (ecx == ep_n && cn > pn));         // signed 10-bit exponents
-    dd_a = ecx - ep_n; dd_b = ep_n - ecx;
+    swap = !cz3a && ((ec3a > ep3a) || (ec3a == ep3a && cn3a > pn3a));         // signed 10-bit exponents
+    dd_a = ec3a - ep3a; dd_b = ep3a - ec3a;
     dd   = swap ? dd_a : dd_b;
   end
   always_ff @(posedge clk) begin
-    v3 <= v2 & ~rst; sp3 <= sp2; spres3 <= spres2; spfl3 <= spfl2; rm3 <= rm2;
-    pn3 <= pn; cn3 <= cn; ep3 <= ep_n; ec3 <= ecx; sw3 <= swap; cz3 <= cz2; s_p3 <= s_p2; s_c3 <= s_c2;
+    v3 <= v3a & ~rst; sp3 <= sp3a; spres3 <= spres3a; spfl3 <= spfl3a; rm3 <= rm3a;
+    pn3 <= pn3a; cn3 <= cn3a; ep3 <= ep3a; ec3 <= ec3a; sw3 <= swap; cz3 <= cz3a; s_p3 <= s_p3a; s_c3 <= s_c3a;
     d3  <= (dd > 10'sd120) ? 7'd120 : dd[6:0];
   end
 

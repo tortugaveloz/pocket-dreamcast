@@ -305,7 +305,9 @@ package sh4_pkg;
     logic        st;           // store or maintenance operation presented at M
     logic [3:0]  st_be;
     logic [2:0]  st_op;        // 0 store, 1 OCBI, 2 PREF
-    logic        memop;        // a load / store / maintenance access (its address is classified in MEM)
+    logic        memop;        // a load / store / maintenance access
+    logic        mem_int;      // ... whose address is one of the registers owned by the core
+    logic        creg;         // ... or one owned by the cache / store-queue block (classified in EX, registered)
     logic        ld;
     logic [1:0]  ld_sz;
     logic        ld_sx;
