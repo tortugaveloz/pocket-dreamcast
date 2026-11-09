@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
     Vtsp_texel *m = new Vtsp_texel;
     struct E { uint32_t a[4]; int nib[4], sub[4]; };
     std::vector<E> q;
-    for (int t = 0; t < n + 3; t++) {
+    for (int t = 0; t < n + 6; t++) {
         bool drive = t < n;
         int usz = I(0, 7), vsz = I(0, 7), fmt = I(0, 6), twd = I(0, 1), strd = I(0, 1), stride = I(1, 31), vq = I(0, 3) == 0;
         int ucl = I(0, 1), vcl = I(0, 1), ufl = I(0, 1), vfl = I(0, 1), base = I(0, (1 << 20) - 1), mip = I(0, 1) ? I(0, 1 << 20) : 0;
@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
     for (int t = 0; t < n; t++) {
         int fmt = I(0, 6), pf = I(0, 3), odd = I(0, 1); uint32_t t16 = rng() & 0xFFFF, p16 = rng() & 0xFFFF, pal = (uint32_t)rng();
         m->fmt = fmt; m->pal_fmt = pf; m->t16 = t16; m->p16 = p16; m->odd = odd; m->pal = pal;
-        m->clk = 0; m->eval(); m->clk = 1; m->eval();
+        m->clk = 0; m->eval(); m->clk = 1; m->eval(); m->clk = 0; m->eval(); m->clk = 1; m->eval();   // two clocks
         uint32_t e;
         if (fmt <= 2) e = w16(t16, fmt);
         else if (fmt == 3) {
