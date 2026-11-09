@@ -177,7 +177,7 @@ module sh4_core
   logic        rr_d_v, rr_d_dly, d_go, fe_dg, ib_flush, dq_keep;
   // ... and earlier still for a backward BT / BF without delay slot: predicted from the raw halfword as it is loaded into DQ
   // (a few gates and an adder), acting in the next cycle while the branch is in DQ (it stays; the fall-through is dropped)
-  logic        rr_q_v, pq, fe_qg;  logic [31:0] rr_q_tgt;  logic [15:0] ld_ir;  logic ld_pz, ld_ds;
+  logic        rr_q_v, pq, fe_qg, dq_qp;  logic [31:0] rr_q_tgt;  logic [15:0] ld_ir;  logic ld_pz, ld_ds;
   logic [31:0] rr_e_tgt, rr_id_tgt, rp_pc, rp_ipc;    // rr_id_tgt: target of the ISS or the DEC redirect (never both pending)
   logic [2:0]  rp_step;  logic rp_arm;
 
@@ -716,6 +716,13 @@ module sh4_core
   logic byp;
   assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
   assign dq_load   = ((qc != '0) | byp) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start;
+  // the queue count for both values of the (late) response flag, selected last
+  logic dq_cond, dl0, dl1;  logic [QB:0] qc_r0, qc_r1;
+  assign dq_cond = (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start;
+  assign dl0 = (qc != '0) & dq_cond;
+  assign dl1 = ((qc != '0) | ~pzw) & dq_cond;
+  assign qc_r0 = qc - (QB+1)'(dl0) + (QB+1)'(pzw);
+  assign qc_r1 = qc - (QB+1)'(dl1) + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw);
   function automatic logic dly_of(input logic [15:0] x);      // delayed branch (flat from the opcode)
     dly_of = (x[15:12] == 4'hA) | (x[15:12] == 4'hB) | (x[15:8] == 8'h8D) | (x[15:8] == 8'h8F) |
              (x[15:12] == 4'h0 && x[7:0] == 8'h23) | (x[15:12] == 4'h0 && x[7:0] == 8'h03) |                // BRAF BSRF
@@ -775,7 +782,8 @@ module sh4_core
       if (ib0.v & u.br & (u.bk == B_RTS || u.bk == B_JMP || u.bk == B_JSR)) rr_id_tgt <= ri_tgt;
       else if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
         rr_id_tgt <= d_pc + 32'd4 + ((d_ir[15:13] == 3'b101) ? {{19{d_ir[11]}}, d_ir[11:0], 1'b0} : {{23{d_ir[7]}}, d_ir[7:0], 1'b0});
-      if (dec_take & d_ent.pred & ~dec_ds & dp.dly) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
+      // (a BT / BF without slot is predicted from DQ unless it came straight from a response: then here)
+      if (dec_take & d_ent.pred & ~dec_ds & (dp.dly | ~dq_qp)) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
       else if (fe_redir | x_start) rr_d_v <= 1'b0;         // acted on, or the branch was flushed by an older redirect
       rr_q_v <= pq;
       rr_q_tgt <= fpc + 32'd4 + {{23{ld_ir[7]}}, ld_ir[7:0], 1'b0};
@@ -872,7 +880,7 @@ module sh4_core
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
       else if (dq_load) begin
         dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
-        dq_v <= 1'b1; dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc;
+        dq_v <= 1'b1; dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc; dq_qp <= pq;
       end else if (dec_take) begin
         if (d_last) dq_v <= 1'b0; else dstep <= dstep + 3'd1;
         dq_res <= 1'b0;
@@ -889,7 +897,7 @@ module sh4_core
         end else begin
           if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
           qh <= qh + QB'(dq_load); if (dq_load) fpc <= fpc + 32'd2;
-          qc <= qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw);
+          qc <= (if_rvalid & (f_stale == 3'd0)) ? qc_r1 : qc_r0;     // (= qc - dq_load + enq_n + pzw; x_start is handled above)
           qt <= qt + QB'(enq_n) + QB'(pzw);
           if (pz_pend) pz_pend <= 1'b0;
           if (pz_seq) f_halt <= 1'b1;
