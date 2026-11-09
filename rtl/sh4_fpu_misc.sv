@@ -1,4 +1,4 @@
-// FLOAT and FTRC (single precision). Three register stages:
+// FLOAT and FTRC (single precision). Four register stages (R2 is split in two):
 //   R1  FLOAT: magnitude of the integer; FTRC: classification, mantissa and shift amount
 //   R2  FLOAT: leading-zero count and normalising shift; FTRC: the right shift (truncation) and the sign
 //   R3  FLOAT: rounding and packing; FTRC: saturation; result select
@@ -40,10 +40,15 @@ module sh4_fpu_misc
     for (int i = 0; i < 32; i++) if (m1[i]) lzc = 6'(31 - i);
     tv = m1 >> sa1;
   end
+  // R2a: the leading-zero count / the truncating shift; R2b: the normalising shift / the sign (two stages for 100 MHz)
+  logic        va, opa, fsa, rma, za; logic [31:0] ma, ta; logic [5:0] lza; logic [2:0] clsa;
+  always_ff @(posedge clk) begin
+    va <= v1 & ~rst; opa <= op1; fsa <= fs1; rma <= rm1; za <= z1; lza <= lzc; clsa <= cls1; ma <= m1; ta <= tv;
+  end
   logic        v2, op2, fs2, rm2, z2; logic [31:0] r2; logic [5:0] lz2; logic [2:0] cls2;
   always_ff @(posedge clk) begin
-    v2 <= v1 & ~rst; op2 <= op1; fs2 <= fs1; rm2 <= rm1; z2 <= z1; lz2 <= lzc; cls2 <= cls1;
-    r2 <= op1 ? (fs1 ? (~tv + 32'd1) : tv) : (m1 << lzc[4:0]);
+    v2 <= va & ~rst; op2 <= opa; fs2 <= fsa; rm2 <= rma; z2 <= za; lz2 <= lza; cls2 <= clsa;
+    r2 <= opa ? (fsa ? (~ta + 32'd1) : ta) : (ma << lza[4:0]);
   end
 
   // ---------------------------------------------------------------- R3
