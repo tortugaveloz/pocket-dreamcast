@@ -398,6 +398,43 @@ package sh4_pkg;
     endcase
   endfunction
 
+  function automatic logic [11:0] cr_rmask(input uop_t u);
+    logic [11:0] mk;
+    mk = 12'd0;
+    if (u.crr) mk = mk | (12'd1 << u.cr);
+    if ((u.is_ld | u.is_st) && (u.am == AM_GBRD || u.am == AM_GBR0)) mk = mk | (12'd1 << CR_GBR);
+    if (u.br && u.bk == B_RTS) mk = mk | (12'd1 << CR_PR);
+    if (u.br && u.bk == B_RTE) mk = mk | (12'd1 << CR_SPC) | (12'd1 << CR_SSR);
+    if (u.fp && (u.fop == F_FLOAT || u.fop == F_CNVSD || u.fop == F_STS)) mk = mk | (12'd1 << CR_FPUL);
+    cr_rmask = mk;
+  endfunction
+  // the same mask written flat from the opcode and the micro-op index (checked against cr_rmask by sim/decode/tb_regidx.sv)
+  function automatic logic [11:0] crm_of(input logic [15:0] x, input logic [2:0] step);
+    logic [11:0] mk; logic [3:0] cs, cl;
+    mk = 12'd0;
+    // STC cr / STC.L cr (SR GBR VBR SSR SPC by x[6:4]) ; STS / STS.L (MACH MACL PR SGR - FPUL FPSCR ... DBR by x[7:4])
+    case (x[6:4]) 3'd0: cs = CR_SR; 3'd1: cs = CR_GBR; 3'd2: cs = CR_VBR; 3'd3: cs = CR_SSR; 3'd4: cs = CR_SPC; default: cs = 4'hF; endcase
+    case (x[7:4]) 4'h0: cl = CR_MACH; 4'h1: cl = CR_MACL; 4'h2: cl = CR_PR; 4'h3: cl = CR_SGR; 4'h5: cl = CR_FPUL; 4'h6: cl = CR_FPSCR;
+                  4'hF: cl = CR_DBR; default: cl = 4'hF; endcase
+    case (x[15:12])
+      4'h0: begin
+        if (x[3:0] == 4'h2 && !x[7] && cs != 4'hF) mk[cs] = 1'b1;
+        if (x[3:0] == 4'hA && cl != 4'hF) mk[cl] = 1'b1;
+        if (x == 16'h000B) mk[CR_PR] = 1'b1;
+        if (x == 16'h002B) begin mk[CR_SPC] = 1'b1; mk[CR_SSR] = 1'b1; end
+      end
+      4'h4: begin
+        if (x[3:0] == 4'h2 && step == 3'd0 && cl != 4'hF) mk[cl] = 1'b1;
+        if (x[3:0] == 4'h3 && step == 3'd0 && !x[7] && cs != 4'hF) mk[cs] = 1'b1;
+      end
+      4'hC: if ((x[11:8] <= 4'h2) || (x[11:8] >= 4'h4 && x[11:8] <= 4'h6) || (x[11:8] == 4'hC && step == 3'd0) ||
+                (x[11:8] >= 4'hD && (step == 3'd0 || step == 3'd2))) mk[CR_GBR] = 1'b1;
+      4'hF: if (x[3:0] == 4'hD && (x[7:4] == 4'h0 || x[7:4] == 4'h2 || x[7:4] == 4'hA)) mk[CR_FPUL] = 1'b1;
+      default: ;
+    endcase
+    crm_of = mk;
+  endfunction
+
   // Adder controls of an ALU op, decided at issue: {inv, zero, ones, div, cin[1:0]}   cin: 0 none, 1 one, 2 T, 3 not T
   function automatic logic [5:0] adder_ctl(input logic [5:0] op);
     case (op)
