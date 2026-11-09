@@ -370,7 +370,7 @@ module sh4_core
         default:        begin e_n.va = u.imm; e_n.sa = 2'b00; end
       endcase
     end
-    e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb; e_n.sqs = ib0.sqstep;
+    e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb; e_n.sqs = ib0.sqstep; e_n.sal = {4{e_n.sa}}; e_n.sbl = {4{e_n.sb}};
     begin
       logic [31:0] shb;                          // Rm with the MEM-stage result bypassed (only bits 31 and 4:0 are used)
       shb = (m_p0.en && m_p0.idx == ib0.pb) ? m_p0.data : bvb;
@@ -401,8 +401,12 @@ module sh4_core
   // =====================================================================================
   logic [31:0] opa, opb, opr, opa2, opb2;     // opa / opb: ALU and compare; opa2 / opb2: address, branch, multiplier, store data
   always_comb begin
-    case (e.sa) 2'd0: opa = e.va; 2'd1: opa = m_p0.data; 2'd2: opa = w_p0.data; default: opa = w_p1.data; endcase
-    case (e.sb) 2'd0: opb = e.vb; 2'd1: opb = m_p0.data; 2'd2: opb = w_p0.data; default: opb = w_p1.data; endcase
+    for (int k = 0; k < 4; k++) begin          // one select copy per byte lane
+      case (e.sal[2*k +: 2]) 2'd0: opa[8*k +: 8] = e.va[8*k +: 8]; 2'd1: opa[8*k +: 8] = m_p0.data[8*k +: 8];
+                             2'd2: opa[8*k +: 8] = w_p0.data[8*k +: 8]; default: opa[8*k +: 8] = w_p1.data[8*k +: 8]; endcase
+      case (e.sbl[2*k +: 2]) 2'd0: opb[8*k +: 8] = e.vb[8*k +: 8]; 2'd1: opb[8*k +: 8] = m_p0.data[8*k +: 8];
+                             2'd2: opb[8*k +: 8] = w_p0.data[8*k +: 8]; default: opb[8*k +: 8] = w_p1.data[8*k +: 8]; endcase
+    end
     case (e.sa2) 2'd0: opa2 = e.va; 2'd1: opa2 = m_p0.data; 2'd2: opa2 = w_p0.data; default: opa2 = w_p1.data; endcase
     case (e.sb2) 2'd0: opb2 = e.vb; 2'd1: opb2 = m_p0.data; 2'd2: opb2 = w_p0.data; default: opb2 = w_p1.data; endcase
     case (e.sr) 2'd0: opr = e.vr; 2'd1: opr = m_p0.data; 2'd2: opr = w_p0.data; default: opr = w_p1.data; endcase
