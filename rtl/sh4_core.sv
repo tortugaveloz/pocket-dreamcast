@@ -617,9 +617,12 @@ module sh4_core
   assign credit    = ({1'b0, qc} + {1'b0, f_infl, 2'b00} + 6'd4) <= 6'd16;
   assign iaerr_seq = ~sr_md & fa[28];
   assign pz_seq    = ~f_halt & credit & iaerr_seq & (f_infl == 3'd0);
-  assign if_req    = ~f_halt & credit & ~iaerr_seq & ~rp_wait;
-  assign if_addr   = {fa, 3'b000};
-  assign if_tag    = {1'b0, f_off};
+  // a branch redirect issues the fetch of its target in the same cycle (the fetch queue has just been flushed)
+  logic fe_fast;
+  assign fe_fast   = (rr_e_v | rr_i_v) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
+  assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_wait);
+  assign if_addr   = fe_fast ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
+  assign if_tag    = fe_fast ? {1'b0, tgt_f[2:1]} : {1'b0, f_off};
   assign resp_ok   = if_rvalid & (f_stale == 3'd0) & ~x_start;
   assign off_r     = {1'b0, if_rtag[1:0]};
   assign enq_n     = resp_ok ? (3'd4 - off_r) : 3'd0;
@@ -628,7 +631,9 @@ module sh4_core
   assign ib_room   = (!ib0.v) | (!ib1.v);
   assign dec_take  = dq_v & ib_room & ~srw_pend & ~fe_redir & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
   logic dq_load;
-  assign dq_load   = (qc != 5'd0) & (~dq_v | dec_take) & ~fe_redir & ~x_start;
+  logic byp;
+  assign byp       = resp_ok & (qc == 5'd0) & ~pzw;                       // the first halfword of a response goes straight to the output register
+  assign dq_load   = ((qc != 5'd0) | byp) & (~dq_v | dec_take) & ~fe_redir & ~x_start;
   always_comb begin
     for (int j = 0; j < 4; j++) hw[j] = big_endian ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
   end
@@ -765,20 +770,22 @@ module sh4_core
 
       // ---------------------------------------------------------------- fetch unit
       f_infl <= f_infl_n;
-      if (x_start || (fe_redir && !x_fire)) f_stale <= f_infl_n;
+      if (x_start || (fe_redir && !x_fire)) f_stale <= f_infl_n - {2'b00, (fe_fast & if_ready)};
       else if (if_rvalid && f_stale != 3'd0) f_stale <= f_stale - 3'd1;
       // DEC state
       if (x_start || fe_redir) dec_ds <= 1'b0;
       else if (dec_take) dec_ds <= dp.dly;
       if (x_start || fe_redir) dq_v <= 1'b0;
-      else if (dq_load) begin dq_v <= 1'b1; dq_ir <= q_h[qh]; dq_pz <= q_pz[qh]; dq_pc <= fpc; end
+      else if (dq_load) begin dq_v <= 1'b1; dq_ir <= byp ? hw[off_r[1:0]] : q_h[qh]; dq_pz <= byp ? 1'b0 : q_pz[qh]; dq_pc <= fpc; end
       else if (dec_take) dq_v <= 1'b0;
       if (x_start) begin
         f_halt <= 1'b1; pz_pend <= 1'b0; qc <= 5'd0; qt <= qh;
       end else begin
         if (fe_redir) begin
           f_halt <= tgt_fault; pz_pend <= tgt_fault;
-          fa <= tgt_f[31:3]; f_off <= tgt_f[2:1]; fpc <= tgt_f;
+          if (fe_fast & if_ready) begin fa <= tgt_f[31:3] + 29'd1; f_off <= 2'd0; end
+          else begin fa <= tgt_f[31:3]; f_off <= tgt_f[2:1]; end
+          fpc <= tgt_f;
           qh <= qh; qc <= 5'd0; qt <= qh;
         end else begin
           if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
