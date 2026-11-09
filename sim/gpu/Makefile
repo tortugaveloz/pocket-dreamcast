@@ -13,3 +13,8 @@ $(B)/Visp_tile: $(ISP) tb_isp.cpp
 	$(VERILATOR) $(VFLAGS) --top-module isp_tile -GL=$(L) -GAUTOSORT=$(AUTOSORT) -CFLAGS "-DLANES=$(L) -DAUTOSORT=$(AUTOSORT)" --Mdir $(B) $(ISP) tb_isp.cpp
 clean:
 	rm -rf build_*
+
+TSP = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/tsp_shade.sv
+tsp: build_tsp/Vtsp_shade
+build_tsp/Vtsp_shade: $(TSP) tb_tsp.cpp
+	$(VERILATOR) $(VFLAGS) --top-module tsp_shade --Mdir build_tsp $(TSP) tb_tsp.cpp

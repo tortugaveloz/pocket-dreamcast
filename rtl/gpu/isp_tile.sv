@@ -146,7 +146,7 @@ module isp_tile #(
     // P1: extremes, edge coefficients
     logic p1_v; logic [2:0] p1_slot; logic [2:0] p1_bias;
     logic signed [19:0] p1_x [3], p1_y [3];
-    logic signed [19:0] p1_mnx, p1_mxx, p1_mny, p1_mxy;
+    logic [2:0] p1_ltx, p1_lty;                             // x0 < x1, x0 < x2, x1 < x2 (and for y)
     logic signed [20:0] p1_a [3], p1_b [3];                 // E = a*(px - xa) + b*(py - ya)
     // P2: covered pixel range
     logic p2_v; logic [2:0] p2_slot; logic [2:0] p2_bias;
@@ -179,11 +179,16 @@ module isp_tile #(
     wire  p1_load = p0_v && !p1_v;
     assign p0_free = !p0_v && !slot_busy[wslot];
 
-    function automatic logic signed [19:0] min3(input logic signed [19:0] a, b, c);
-        logic signed [19:0] m; m = (a < b) ? a : b; return (m < c) ? m : c;
+    // the smallest / largest of three from the three comparisons (lt = {v1 < v2, v0 < v2, v0 < v1})
+    function automatic logic signed [19:0] sel_min(input logic signed [19:0] v [3], input logic [2:0] lt);
+        if (lt[0] && lt[1]) return v[0];
+        if (!lt[0] && lt[2]) return v[1];
+        return v[2];
     endfunction
-    function automatic logic signed [19:0] max3(input logic signed [19:0] a, b, c);
-        logic signed [19:0] m; m = (a > b) ? a : b; return (m > c) ? m : c;
+    function automatic logic signed [19:0] sel_max(input logic signed [19:0] v [3], input logic [2:0] lt);
+        if (!lt[0] && !lt[1]) return v[0];
+        if (lt[0] && !lt[2]) return v[1];
+        return v[2];
     endfunction
 
     wire signed [15:0] tx0 = {5'b0, tx, 5'b0};
@@ -210,8 +215,8 @@ module isp_tile #(
             end else if (p1_load) p0_v <= 1'b0;
             if (p1_load) begin
                 p1_x <= p0_x; p1_y <= p0_y; p1_slot <= p0_slot; p1_bias <= p0_bias;
-                p1_mnx <= min3(p0_x[0], p0_x[1], p0_x[2]); p1_mxx <= max3(p0_x[0], p0_x[1], p0_x[2]);
-                p1_mny <= min3(p0_y[0], p0_y[1], p0_y[2]); p1_mxy <= max3(p0_y[0], p0_y[1], p0_y[2]);
+                p1_ltx <= {p0_x[1] < p0_x[2], p0_x[0] < p0_x[2], p0_x[0] < p0_x[1]};
+                p1_lty <= {p0_y[1] < p0_y[2], p0_y[0] < p0_y[2], p0_y[0] < p0_y[1]};
                 for (int e = 0; e < 3; e++) begin
                     p1_a[e] <= 21'(p0_y[e]) - 21'(p0_y[(e + 1) % 3]);
                     p1_b[e] <= 21'(p0_x[(e + 1) % 3]) - 21'(p0_x[e]);
@@ -221,10 +226,10 @@ module isp_tile #(
             if (p2_load) begin
                 p2_x <= p1_x; p2_y <= p1_y; p2_slot <= p1_slot; p2_bias <= p1_bias; p2_a <= p1_a; p2_b <= p1_b;
                 // pixel i is sampled at 16 i + 8: covered columns are (min + 7) >> 4 .. (max - 8) >> 4
-                p2_ix0 <= 16'((21'(p1_mnx) + 21'sd7) >>> 4);
-                p2_ix1 <= 16'((21'(p1_mxx) - 21'sd8) >>> 4);
-                p2_iy0 <= 16'((21'(p1_mny) + 21'sd7) >>> 4);
-                p2_iy1 <= 16'((21'(p1_mxy) - 21'sd8) >>> 4);
+                p2_ix0 <= 16'((21'(sel_min(p1_x, p1_ltx)) + 21'sd7) >>> 4);
+                p2_ix1 <= 16'((21'(sel_max(p1_x, p1_ltx)) - 21'sd8) >>> 4);
+                p2_iy0 <= 16'((21'(sel_min(p1_y, p1_lty)) + 21'sd7) >>> 4);
+                p2_iy1 <= 16'((21'(sel_max(p1_y, p1_lty)) - 21'sd8) >>> 4);
             end
             p2_v <= p2_load || (p2_v && !p3_load);
             if (p3_load) begin
@@ -438,8 +443,9 @@ module isp_tile #(
     //      the buffers' words arrive and are registered with it for S4
     logic [39:0] dq [L];                        // depth: {stamp, z}
     logic [63:0] cq0 [L], cq1 [L];              // candidates: {stamp, z, tag}
-    logic [39:0] s4_dq [L];
-    logic [63:0] s4_cc [L], s4_cp [L];          // current set's candidate, previous pass's
+    logic [30:0] s4_zb [L];                     // the opaque depth (the background where the entry is stale)
+    logic [L-1:0] s4_ccv, s4_cpv;               // the candidates are this pass's / the previous pass's
+    logic [54:0] s4_cc [L], s4_cp [L];          // current set's candidate, previous pass's: {z, tag}
     always_ff @(posedge clk) begin
         if (rst) begin s3_v <= 1'b0; s4_v <= 1'b0; end
         else begin
@@ -452,9 +458,15 @@ module isp_tile #(
                 e = {1'b0, s2_ze} - {3'b0, s2_lz[i]};
                 s3_zn[i] <= (s2_lz[i][5] || e[8] || e == 9'd0) ? 31'd0 : {e[7:0], n[30:8]};
                 s4_z[i]  <= s3_zn[i];
-                s4_dq[i] <= dq[i];
-                s4_cc[i] <= s ? cq1[i] : cq0[i];
-                s4_cp[i] <= s ? cq0[i] : cq1[i];
+                begin
+                    logic [63:0] cc, cp;
+                    cc = s ? cq1[i] : cq0[i]; cp = s ? cq0[i] : cq1[i];
+                    s4_zb[i]  <= (dq[i][39:31] == tc) ? dq[i][30:0] : bgz;
+                    s4_ccv[i] <= cc[63:55] == ps[s];
+                    s4_cpv[i] <= cp[63:55] == ps[~s];
+                    s4_cc[i]  <= cc[54:0];
+                    s4_cp[i]  <= cp[54:0];
+                end
             end
         end
     end
@@ -480,18 +492,17 @@ module isp_tile #(
     always_comb begin
         more_c = 1'b0;
         for (int i = 0; i < L; i++) begin
-            logic [30:0] zb; logic dok, gtp, bet, cok;
-            zb  = (s4_dq[i][39:31] == tc) ? s4_dq[i][30:0] : bgz;
-            dok = s4_in[i] && zcmp(s4_cmp, s4_z[i], zb);
+            logic dok, gtp, bet, cok;
+            dok = s4_in[i] && zcmp(s4_cmp, s4_z[i], s4_zb[i]);
             // translucent: the smallest key above the previous pass's, keys (depth, tag) in increasing order
-            gtp = first || (s4_cp[i][63:55] == ps[~s] && {s4_z[i], s4_tag} > s4_cp[i][54:0]);
-            bet = (s4_cc[i][63:55] != ps[s]) || ({s4_z[i], s4_tag} < s4_cc[i][54:0]);
+            gtp = first || (s4_cpv[i] && {s4_z[i], s4_tag} > s4_cp[i]);
+            bet = !s4_ccv[i] || ({s4_z[i], s4_tag} < s4_cc[i]);
             cok = dok && gtp;
             if (kind) begin
                 we_d[i] = 1'b0;
                 we_c[i] = s4_v && cok && bet;
                 we_t[i] = s4_v && cok && bet;
-                if (s4_v && cok && (!bet || s4_cc[i][63:55] == ps[s])) more_c = 1'b1;
+                if (s4_v && cok && (!bet || s4_ccv[i])) more_c = 1'b1;
             end else begin
                 we_d[i] = s4_v && dok && !s4_zwd;
                 we_c[i] = 1'b0;
