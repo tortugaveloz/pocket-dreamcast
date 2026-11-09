@@ -229,9 +229,7 @@ module sh4_core
     r.crm = cr_rmask(uu);
     r.srw = srw_of(uu);
     r.u = uu;
-    if (uu.am == AM_POST) begin      // @Rm+: the ALU adds the size to the base (the address adder computes the address)
-      r.u.aop = A_ADD; r.u.b_imm = 1'b1; r.u.imm = (uu.sz == 2'd0) ? 32'd1 : (uu.sz == 2'd1) ? 32'd2 : 32'd4;
-    end
+    // (@Rm+: the decoder sets ALU ADD with the size as immediate: the pointer update; the address adder computes the address)
     r.pa = phys(uu.ra, bank); r.pb = phys(uu.rb, bank); r.pr = phys(6'd0, bank);
     r.pw0 = phys(uu.wd0, bank); r.pw1 = phys(uu.wd1, bank);
     r.agb = (uu.am == AM_GBRD || uu.am == AM_GBR0) ? 2'd1 : (uu.am == AM_ABS) ? 2'd2 : 2'd0;
@@ -537,6 +535,8 @@ module sh4_core
     m_n.memop = is_memop(e.u);
     m_n.mem_int = is_memop(e.u) & ls_core_sel;
     m_n.creg    = is_memop(e.u) & ls_creg_sel;
+    m_n.rsel    = {ls_creg_sel, ls_core_sel & (ls_ea[7:2] == 6'h0A), ls_core_sel & (ls_ea[7:2] == 6'h09),
+                   ls_core_sel & (ls_ea[7:2] == 6'h08), ls_core_sel & (ls_ea[7:2] == 6'h03)};
     m_n.ld = is_memop(e.u) & e.u.is_ld;
     m_n.ld_sz = e.u.sz; m_n.ld_sx = e.u.sx;
     case (e.u.sz)
@@ -575,7 +575,8 @@ module sh4_core
       6'h0A:   int_rdata = {20'd0, reg_intevt};
       default: int_rdata = 32'd0;
     endcase
-    raw_ld = m_mem_int ? int_rdata : m_creg ? creg_rdata : dr_data;
+    raw_ld = ({32{m.rsel[0]}} & reg_tea) | ({32{m.rsel[1]}} & {22'd0, reg_tra, 2'b00}) | ({32{m.rsel[2]}} & {20'd0, reg_expevt}) |
+             ({32{m.rsel[3]}} & {20'd0, reg_intevt}) | ({32{m.rsel[4]}} & creg_rdata) | ({32{~|m.rsel}} & dr_data);
     if (!BE) begin                       // little endian: AND-OR with the selects decided in EX
       logic sgn;
       sgn = |(m.lsb & {raw_ld[31], raw_ld[23], raw_ld[15], raw_ld[7]});
@@ -768,7 +769,8 @@ module sh4_core
       rr_i_dly <= u.dly;
       // (while a DEC prediction waits for its slot, its branch is in ib0: no register-indirect branch is there)
       if (ib0.v & u.br & (u.bk == B_RTS || u.bk == B_JMP || u.bk == B_JSR)) rr_id_tgt <= ri_tgt;
-      else if (dec_take & d_ent.pred & ~dec_ds) rr_id_tgt <= dp.imm;
+      else if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
+        rr_id_tgt <= d_pc + 32'd4 + ((d_ir[15:13] == 3'b101) ? {{19{d_ir[11]}}, d_ir[11:0], 1'b0} : {{23{d_ir[7]}}, d_ir[7:0], 1'b0});
       if (dec_take & d_ent.pred & ~dec_ds & dp.dly) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
       else if (fe_redir | x_start) rr_d_v <= 1'b0;         // acted on, or the branch was flushed by an older redirect
       rr_q_v <= pq;

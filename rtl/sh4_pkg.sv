@@ -321,6 +321,7 @@ package sh4_pkg;
     logic        memop;        // a load / store / maintenance access
     logic        mem_int;      // ... whose address is one of the registers owned by the core
     logic        creg;         // ... or one owned by the cache / store-queue block (classified in EX, registered)
+    logic [4:0]  rsel;         // load source, one-hot, decided in EX: TEA, TRA, EXPEVT, INTEVT, cache-block register (else the data cache)
     logic        ld;
     logic [1:0]  ld_sz;
     logic [3:0]  lb0;          // load extraction (little endian), decided in EX: the byte for bits 7:0 (one-hot)
