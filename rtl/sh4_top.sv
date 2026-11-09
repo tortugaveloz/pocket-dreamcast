@@ -2,7 +2,8 @@
 // peripherals attach to (docs/cpu.md, "system interface").
 module sh4_top #(
   parameter bit FPU = 1'b1,
-  parameter bit FIPR_SER = 1'b0     // 1: FIPR / FTRV run serially on the FMA unit (no dot-product unit)
+  parameter bit FIPR_SER = 1'b0,    // 1: FIPR / FTRV run serially on the FMA unit (no dot-product unit)
+  parameter bit OBS = 1'b1          // observation outputs (ret_n, dbg_pc, trc_*) for a testbench / debugger; 0: tied off
 ) (
   input  logic        clk,
   input  logic        rst_n,
@@ -57,7 +58,11 @@ module sh4_top #(
     .irq_req, .irq_lvl, .irq_code, .nmi_req, .nmi_bl_en, .irq_ack, .irq_ack_nmi, .sleeping,
     .ret_n(c_ret_n), .dbg_pc(c_dbg_pc), .trc_v(c_trc_v), .trc_pc(c_trc_pc));
   // observation outputs, registered (one cycle late): they only feed a testbench or a debugger
-  always_ff @(posedge clk) begin ret_n <= c_ret_n; dbg_pc <= c_dbg_pc; trc_v <= c_trc_v; trc_pc <= c_trc_pc; end
+  generate if (OBS) begin : g_obs
+    always_ff @(posedge clk) begin ret_n <= c_ret_n; dbg_pc <= c_dbg_pc; trc_v <= c_trc_v; trc_pc <= c_trc_pc; end
+  end else begin : g_noobs
+    assign ret_n = 2'd0; assign dbg_pc = 32'd0; assign trc_v = 1'b0; assign trc_pc = 32'd0;
+  end endgenerate
 
   // ---- caches
   logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid, d_rd_last; logic [28:0] d_rd_addr;
