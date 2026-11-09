@@ -316,10 +316,13 @@ module sh4_core
   endfunction
   logic ex_w0;  assign ex_w0 = e.v & e.u.wr0 & ~e.exc;
   ebun_t e_n;
+  // register-indirect targets known at issue: RTS (PR is current: the control-register hazard holds it until writers commit),
+  // JMP / JSR when the register needs no forwarding; they redirect from here like the statically predicted branches
+  logic jp_iss;
   always_comb begin
     e_n = '0;
     e_n.v = iss;
-    e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ib0_ecode; e_n.pred = ib0.pred;
+    e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ib0_ecode; e_n.pred = ib0.pred | jp_iss;
     e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop);
     e_n.ef = {u.fop == F_CMPEQ || u.fop == F_CMPGT, u.fp, u.fe | u.fpl, u.wr1, u.is_ld, u.mulk != MU_NONE, u.br && u.bk == B_RTE, srw_of(u)};
     e_n.ef[7:4] = e_n.ef[7:4] & {4{~ib0_ex}};
@@ -345,6 +348,8 @@ module sh4_core
       endcase
     end
     e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb; e_n.sqs = ib0.sqstep;
+    jp_iss = u.br & ((u.bk == B_RTS) | ((u.bk == B_JMP || u.bk == B_JSR) && fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1) == 2'b00));
+    e_n.pred = ib0.pred | jp_iss;
     begin
       logic s_sum, s_shd;
       s_sum = (u.aop == A_ADD) | (u.aop == A_ADDC) | (u.aop == A_ADDV) | (u.aop == A_SUB) | (u.aop == A_SUBC) | (u.aop == A_SUBV) |
@@ -360,8 +365,8 @@ module sh4_core
 
   // ISS-stage branch events
   logic br_iss;  logic [31:0] ri_tgt;
-  assign br_iss = iss & u.br & ~ib0_ex & ib0.pred;
-  assign ri_tgt = u.imm;
+  assign br_iss = iss & u.br & ~ib0_ex & (ib0.pred | jp_iss);
+  assign ri_tgt = (u.bk == B_RTS) ? pr_r : (u.bk == B_JMP || u.bk == B_JSR) ? bva : u.imm;
 
   // =====================================================================================
   //  EX
@@ -441,7 +446,7 @@ module sh4_core
     br_tgt_act = ls_ea;                        // the operands were arranged at issue
     br_fall = e.pc + (e.u.dly ? 32'd4 : 32'd2);
   end
-  assign br_redir = br_v & (br_jump | (br_cond & (br_taken != e.pred)));
+  assign br_redir = br_v & ((br_jump & ~e.pred) | (br_cond & (br_taken != e.pred)));
   assign re_tgt   = br_taken ? br_tgt_act : br_fall;
 
   // multiplier
