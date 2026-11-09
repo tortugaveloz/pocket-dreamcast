@@ -34,6 +34,7 @@ module sh4_dcache (
   input  logic        e_req,
   input  logic        e_st,
   input  logic [31:0] e_addr,
+  input  logic        e_regpg,       // e_addr[31:8] == FF0000 (formed fast by the core)
   // core, MEM stage: loads
   input  logic        m_mv,          // a genuine load is in MEM
   input  logic        m_done,        // ... and it completes now
@@ -329,9 +330,9 @@ module sh4_dcache (
   // register read in MEM: the selects are decoded from the EX address and registered (creg_addr is that address, registered)
   logic rs_ccr, rs_qa0, rs_qa1;
   always_ff @(posedge clk) begin
-    rs_ccr <= (e_addr[31:8] == 24'hFF0000) && (e_addr[7:2] == 6'h07);
-    rs_qa0 <= (e_addr[31:8] == 24'hFF0000) && (e_addr[7:2] == 6'h0E);
-    rs_qa1 <= (e_addr[31:8] == 24'hFF0000) && (e_addr[7:2] == 6'h0F);
+    rs_ccr <= e_regpg && (e_addr[7:2] == 6'h07);
+    rs_qa0 <= e_regpg && (e_addr[7:2] == 6'h0E);
+    rs_qa1 <= e_regpg && (e_addr[7:2] == 6'h0F);
   end
   assign creg_rdata = ({32{rs_ccr}} & ccr) | ({32{rs_qa0}} & qacr0) | ({32{rs_qa1}} & qacr1);
 endmodule

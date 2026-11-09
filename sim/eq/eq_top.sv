@@ -36,7 +36,7 @@ module eq_top
     logic wr_req; logic [28:0] wr_addr; logic [63:0] wr_data; logic [7:0] wr_be; logic wr_burst, wr_last;
   } dco_t;
   dco_t dn, dr;
-  sh4_dcache dut_d (.clk, .rst, .e_req, .e_st, .e_addr, .m_mv, .m_done, .m_last, .x_flush,
+  sh4_dcache dut_d (.clk, .rst, .e_req, .e_st, .e_addr, .e_regpg(e_addr[31:8] == 24'hFF0000), .m_mv, .m_done, .m_last, .x_flush,
     .m_rdata(dn.m_rdata), .m_miss(dn.m_miss), .hold(dn.hold),
     .w_req, .w_addr, .w_data, .w_be, .w_op, .w_full(dn.w_full),
     .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata(dn.creg_rdata), .ccr_ice(dn.ccr_ice), .ici_pulse(dn.ici_pulse),

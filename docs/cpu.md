@@ -151,8 +151,10 @@ All on the 100 MHz clock.
 * **Stores and maintenance, MEM** (committed): `dw_req, dw_addr, dw_data, dw_be[3:0], dw_op` (0 store, 1 OCBI, 2 PREF);
   `dw_full` stops stores and maintenance at issue (a few already in the pipe still arrive).
 * **On-chip registers**: TEA `0xFF00000C`, TRA `0xFF000020`, EXPEVT `0xFF000024`, INTEVT `0xFF000028` are inside the core.
-  The rest of `0xFF00xxxx` and `0xF0000000-0xF7FFFFFF` is presented as `creg_we/creg_re/creg_addr/creg_wdata/creg_rdata`
-  to the cache block (CCR, QACR0/1; cache arrays are not implemented and read 0).
+  The rest of `0xFF00xxxx` and `0xF0000000-0xF7FFFFFF` is presented as `creg_we/creg_re/creg_addr/creg_wdata`
+  to the cache block (CCR, QACR0/1; cache arrays are not implemented and read 0). The cache block returns its registers on
+  `dr_data` (and 0 for the rest of P4), so that the core only ORs its own four registers into the load data; the
+  `creg_rdata` port is kept but not used.
 * Endianness: `big_endian` (static). Little endian is the Dreamcast's mode; the caches are byte-lane agnostic.
 
 ### 3.2 Address space, no translation (`AT = 0`)

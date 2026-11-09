@@ -37,6 +37,7 @@ module sh4_core
   output logic        dr_st,          // ... and it is not a load
   output logic [31:0] dr_addr,
   output logic [1:0]  dr_size,
+  output logic        dr_regpg,       // dr_addr[31:8] == FF0000 (the on-chip register page), formed without the full carry chain
   output logic        dr_mv,          // a genuine load is in MEM (not flushed, no exception): the cache may act on a miss
   output logic        dr_done,        // ... and it completes this cycle
   output logic        dr_xflush,      // an exception or interrupt is being taken
@@ -432,9 +433,26 @@ module sh4_core
   logic [31:0] fpu_st_data;
   assign ls_ea   = opa2 + opr;
   assign ls_sd   = e.u.fps ? fpu_st_data : opb2;
-  logic ls_core_sel, ls_creg_sel;
-  assign ls_core_sel = (ls_ea[31:8] == 24'hFF0000) && (ls_ea[7:2] == 6'h03 || ls_ea[7:2] == 6'h08 || ls_ea[7:2] == 6'h09 || ls_ea[7:2] == 6'h0A);
-  assign ls_creg_sel = ((ls_ea[31:16] == 16'hFF00) && !ls_core_sel) || (ls_ea[31:27] == 5'b11110);
+  // region of the address: "slice of a + b == K" without waiting for the carry chain.  With d = x ^ y ^ K, the sum of the slice
+  // (carry in c) equals K exactly when d[0] == c and d[i+1] == majority(x[i], y[i], d[i]) = (x & y | (x ^ y) & ~K)[i].
+  function automatic logic sum_eq24(input logic [23:0] x, input logic [23:0] y, input logic c, input logic [23:0] k);
+    logic [23:0] d, g;
+    d = x ^ y ^ k; g = (x & y) | ((x ^ y) & ~k);
+    sum_eq24 = (d == {g[22:0], c});
+  endfunction
+  logic ls_core_sel, ls_creg_sel, ls_pg24, ls_pg16;  logic [8:0] ls_lo8;  logic [16:0] ls_lo16;
+  assign ls_lo8  = {1'b0, opa2[7:0]} + {1'b0, opr[7:0]};
+  assign ls_lo16 = {1'b0, opa2[15:0]} + {1'b0, opr[15:0]};
+  assign ls_pg24 = sum_eq24(opa2[31:8], opr[31:8], ls_lo8[8], 24'hFF0000);               // ls_ea[31:8]  == FF0000
+  assign ls_pg16 = sum_eq24({8'd0, opa2[31:16]}, {8'd0, opr[31:16]}, ls_lo16[16], 24'h00FF00);  // ls_ea[31:16] == FF00
+  assign ls_core_sel = ls_pg24 && (ls_ea[7:2] == 6'h03 || ls_ea[7:2] == 6'h08 || ls_ea[7:2] == 6'h09 || ls_ea[7:2] == 6'h0A);
+  // (the cache-array window F0000000-F7FFFFFF is not built: its loads read 0 and its stores are dropped, like the rest of P4)
+  assign ls_creg_sel = ls_pg16 && !ls_core_sel;
+  assign dr_regpg = ls_pg24;
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (dr_req && (ls_pg24 != (ls_ea[31:8] == 24'hFF0000) || ls_pg16 != (ls_ea[31:16] == 16'hFF00)))
+    $error("region compare: %h", ls_ea);
+`endif
   assign ls_user_viol = ~sr_md & ls_ea[31] & (ls_ea[31:26] != 6'b111000);
   assign ls_aerr = ev & is_memop(e.u) & (((e.u.is_ld | e.u.is_st) & ((e.u.sz == 2'd1 && ls_ea[0]) || (e.u.sz == 2'd2 && ls_ea[1:0] != 2'b00)))
                       | ((e.u.is_ld | e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_PREF) & ls_user_viol));

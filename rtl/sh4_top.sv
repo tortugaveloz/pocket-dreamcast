@@ -44,6 +44,7 @@ module sh4_top #(
   assign rst = ~rst_n | ~man_rst_n;
 
   logic        if_req, if_ready, if_rvalid; logic [31:0] if_addr; logic [2:0] if_tag, if_rtag; logic [63:0] if_rdata;
+  logic        dr_regpg;
   logic        dr_req, dr_st, dr_mv, dr_done, dr_xflush, dr_miss, replay_hold; logic [31:0] dr_addr, dr_data; logic [1:0] dr_size;
   logic        dw_req, dw_full; logic [31:0] dw_addr, dw_data; logic [3:0] dw_be; logic [2:0] dw_op;
   logic        creg_we, creg_re; logic [31:0] creg_addr, creg_wdata, creg_rdata;
@@ -52,7 +53,7 @@ module sh4_top #(
   logic [1:0] c_ret_n; logic [31:0] c_dbg_pc, c_trc_pc; logic c_trc_v;
   sh4_core #(.FPU(FPU), .FIPR_SER(FIPR_SER)) core (.clk, .rst_n, .man_rst_n, .big_endian,
     .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
-    .dr_req, .dr_st, .dr_addr, .dr_size, .dr_mv, .dr_done, .dr_xflush, .dr_data, .dr_miss, .replay_hold,
+    .dr_req, .dr_st, .dr_addr, .dr_size, .dr_regpg, .dr_mv, .dr_done, .dr_xflush, .dr_data, .dr_miss, .replay_hold,
     .dw_req, .dw_addr, .dw_data, .dw_be, .dw_op, .dw_full,
     .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata,
     .irq_req, .irq_lvl, .irq_code, .nmi_req, .nmi_bl_en, .irq_ack, .irq_ack_nmi, .sleeping,
@@ -68,7 +69,7 @@ module sh4_top #(
   logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid, d_rd_last; logic [28:0] d_rd_addr;
   logic i_rd_req, i_rd_burst, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
   sh4_dcache dc (.clk, .rst,
-    .e_req(dr_req), .e_st(dr_st), .e_addr(dr_addr),
+    .e_req(dr_req), .e_st(dr_st), .e_addr(dr_addr), .e_regpg(dr_regpg),
     .m_mv(dr_mv), .m_done(dr_done), .m_last(c_ret_n[0]), .x_flush(dr_xflush), .m_rdata(dr_data), .m_miss(dr_miss), .hold(replay_hold),
     .w_req(dw_req), .w_addr(dw_addr), .w_data(dw_data), .w_be(dw_be), .w_op(dw_op), .w_full(dw_full),
     .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata, .ccr_ice, .ici_pulse,
