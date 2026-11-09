@@ -14,7 +14,8 @@ module sh4_core
   import sh4_pkg::*;
 #(
   parameter bit BP  = 1'b1,         // static prediction (BRA/BSR, backward BT/BF) at issue
-  parameter bit FPU = 1'b1          // 0: no FPU (all FPU instructions are illegal): for the area breakdown
+  parameter bit FPU = 1'b1,         // 0: no FPU (all FPU instructions are illegal): for the area breakdown
+  parameter bit FIPR_SER = 1'b0     // 1: FIPR / FTRV run serially on the FMA unit (no dot-product unit)
 ) (
   input  logic        clk,
   input  logic        rst_n,
@@ -447,7 +448,7 @@ module sh4_core
   logic [31:0] ld_val;
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
   generate if (FPU) begin : g_fpu
-    sh4_fpu fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
+    sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
                .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | miss | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),

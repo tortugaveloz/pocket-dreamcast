@@ -4,8 +4,9 @@
 // One FPU computation is in flight at a time (the issue logic of the core waits for 'busy'); the integer
 // instructions keep running. FPSCR.PR = 1 operations convert their double operands to single, compute in single and
 // widen the result back (docs/fpu.md); FCMP on doubles compares the 64 bits exactly.
-module sh4_fpu
-(
+module sh4_fpu #(
+  parameter bit FIPR_SER = 1'b0     // 1: FIPR / FTRV run serially on the FMA unit (no dot-product unit)
+) (
   input  logic        clk,
   input  logic        rst,
   input  logic        flush,          // exception taken: forget a load that will never arrive
