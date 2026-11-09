@@ -29,6 +29,7 @@ SIM=$ST step tools/run_rand.sh 3001 $((3000 + R / 2)) 30 +dwait=20 +ilat=2
 SIM=$SS step tools/run_fp.sh 1 $FR 60
 SIM=$SS step tools/run_fp.sh 501 $((500 + FR / 2)) 60 +dwait=25 +ilat=3
 SIM=$ST step tools/run_fp.sh 801 $((800 + FR / 2)) 60 +cache +dwait=20 +ilat=2
+step tools/check_regidx.sh
 step python3 tools/test_fp_dir.py
 step python3 tools/test_fp_dir.py 250 2
 [ $rc = 0 ] && echo "REGRESSION PASS" || echo "REGRESSION FAIL"

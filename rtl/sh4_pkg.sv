@@ -339,6 +339,63 @@ package sh4_pkg;
   } mbun_t;
 
 
+  // ---------------------------------------------------------------- register operands, flat from the opcode
+  // The logical read operands {other-bank, temp, index} of micro-op 'step' of instruction 'x' (SZ = 'sz'), written directly
+  // from the opcode bits so that the issue register's read addresses do not wait for the full decode.  Only the value when
+  // the operand is used (use_a / use_b) is defined; sim/decode/tb_regidx.sv checks it against sh4_decode for every opcode.
+  function automatic logic [5:0] ra_of(input logic [15:0] x, input logic [2:0] step, input logic sz);
+    logic [5:0] rn, rm, t1, r0;
+    rn = {2'b00, x[11:8]}; rm = {2'b00, x[7:4]}; t1 = 6'b010000; r0 = 6'd0;
+    ra_of = rn;
+    case (x[15:12])
+      4'h0: case (x[3:0])
+              4'hC, 4'hD, 4'hE: ra_of = rm;                                         // MOV.x @(R0,Rm),Rn
+              4'hF:             ra_of = (step == 3'd1 || step == 3'd4) ? rm : (step == 3'd2) ? t1 : rn;   // MAC.L
+              default: ;
+            endcase
+      4'h4: case (x[3:0])
+              4'hF:             ra_of = (step == 3'd1 || step == 3'd4) ? rm : (step == 3'd2) ? t1 : rn;   // MAC.W
+              4'hC, 4'hD:       ra_of = (step == 3'd0) ? rn : t1;                   // SHAD / SHLD
+              4'hB:             ra_of = (x[7:4] == 4'h1 && (step == 3'd1 || step == 3'd2)) ? t1 : rn;   // TAS.B
+              4'h6, 4'h7:       ra_of = (step == 3'd0) ? rn : t1;                   // LDS.L / LDC.L
+              default: ;
+            endcase
+      4'h5:  ra_of = rm;
+      4'h6:  ra_of = rm;
+      4'h8:  ra_of = (x[11:8] == 4'h8) ? r0 : rm;                                   // CMP/EQ #imm,R0 ; MOV.B/W @(disp,Rm)
+      4'hC:  ra_of = (x[11:10] == 2'b10) ? r0 : t1;                                 // TST/AND/XOR/OR #imm,R0 ; the .B forms
+      4'hF:  case (x[3:0])
+               4'h6, 4'h8, 4'h9: ra_of = (sz && x[3:0] == 4'h6 && step != 3'd0) ? t1 : rm;
+               4'h7:             ra_of = (sz && step != 3'd0) ? t1 : rn;
+               default: ;
+             endcase
+      default: ;
+    endcase
+  endfunction
+  function automatic logic [5:0] rb_of(input logic [15:0] x, input logic [2:0] step, input logic sz);
+    logic [5:0] rn, rm, t1, t2, rbk;
+    rn = {2'b00, x[11:8]}; rm = {2'b00, x[7:4]}; t1 = 6'b010000; t2 = 6'b010001; rbk = {3'b100, x[6:4]};
+    rb_of = rm;
+    case (x[15:12])
+      4'h0: case (x[3:0])
+              4'h2:  rb_of = rbk;                                                   // STC Rm_BANK,Rn
+              4'hF:  rb_of = t2;                                                    // MAC.L (step 2)
+              default: ;
+            endcase
+      4'h4: case (x[3:0])
+              4'hE:       rb_of = rn;                                               // LDC Rm,Rn_BANK
+              4'hF:       rb_of = t2;                                               // MAC.W (step 2)
+              4'hB:       rb_of = t1;                                               // TAS.B (steps 1, 3)
+              4'h6, 4'h7, 4'h2: rb_of = t1;                                         // LDC.L Rm+,Rn_BANK ; STS.L / STC.L
+              4'h3:       rb_of = (x[7] && step == 3'd0) ? rbk : t1;                // STC.L (Rm_BANK)
+              default: ;
+            endcase
+      4'hC:  rb_of = t1;                                                            // AND.B / XOR.B / OR.B (step 2)
+      4'hF:  rb_of = 6'd0;                                                          // FMOV @(R0,Rm) / R0,@(R0,Rn) (step 0)
+      default: ;
+    endcase
+  endfunction
+
   // Adder controls of an ALU op, decided at issue: {inv, zero, ones, div, cin[1:0]}   cin: 0 none, 1 one, 2 T, 3 not T
   function automatic logic [5:0] adder_ctl(input logic [5:0] op);
     case (op)
