@@ -75,7 +75,7 @@ estimate, not a measurement).
 
 A 100 MHz core is about 2-3x slower per iteration than the real chip on these loops even with the dual-issue rules,
 mostly because of the branch penalty (a taken loop branch costs two bubbles here against none or one there), the
-load-use bubble and the pairs that the group-aligned issue cannot form. Closing the gap needs, in order of effect:
+load-use bubble and the dependent or conflicting pairs that cannot issue together. Closing the gap needs, in order of effect:
 a branch target buffer or loop buffer, a deeper but pre-decoded front end that allows dependent pairs across
 queue entries, three or four GPR write ports, and a faster clock. None of the dual-issue gain shows up in loops
 whose critical path is a load-to-use or a loop-carried add.

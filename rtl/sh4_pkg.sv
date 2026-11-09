@@ -159,6 +159,39 @@ package sh4_pkg;
   localparam logic [11:0] EX_MULTIHIT  = 12'h140;
   localparam logic [11:0] EX_NMI       = 12'h1C0;
 
+  // ---------------------------------------------------------------- FPU operations (uop.fop)
+  localparam logic [4:0] F_NONE  = 5'd0;
+  localparam logic [4:0] F_ADD   = 5'd1;
+  localparam logic [4:0] F_SUB   = 5'd2;
+  localparam logic [4:0] F_MUL   = 5'd3;
+  localparam logic [4:0] F_DIV   = 5'd4;
+  localparam logic [4:0] F_CMPEQ = 5'd5;
+  localparam logic [4:0] F_CMPGT = 5'd6;
+  localparam logic [4:0] F_FLOAT = 5'd7;
+  localparam logic [4:0] F_FTRC  = 5'd8;
+  localparam logic [4:0] F_SQRT  = 5'd9;
+  localparam logic [4:0] F_MAC   = 5'd10;
+  localparam logic [4:0] F_IPR   = 5'd11;
+  localparam logic [4:0] F_TRV   = 5'd12;
+  localparam logic [4:0] F_NEG   = 5'd13;
+  localparam logic [4:0] F_ABS   = 5'd14;
+  localparam logic [4:0] F_LDI0  = 5'd15;
+  localparam logic [4:0] F_LDI1  = 5'd16;
+  localparam logic [4:0] F_MOV   = 5'd17;   // FRm -> FRn (one word)
+  localparam logic [4:0] F_LDS   = 5'd18;   // FRm -> FPUL
+  localparam logic [4:0] F_STS   = 5'd19;   // FPUL -> FRn
+  localparam logic [4:0] F_CNVSD = 5'd20;   // FPUL (single) -> DRn
+  localparam logic [4:0] F_CNVDS = 5'd21;   // DRm -> FPUL (single)
+  localparam logic [4:0] F_RCHG  = 5'd22;
+  localparam logic [4:0] F_SCHG  = 5'd23;
+  localparam logic [4:0] F_LD    = 5'd24;   // load a word into FRn (memory data from the M stage)
+  localparam logic [4:0] F_ST    = 5'd25;   // store FRm (data read in E)
+
+  // sequence kinds for SZ=1 FMOV (two micro-ops)
+  localparam logic [3:0] SQ_FMOVLD = 4'd12;
+  localparam logic [3:0] SQ_FMOVST = 4'd13;
+  localparam logic [3:0] SQ_FMOVRR = 4'd14;
+
   // ---------------------------------------------------------------- micro-op
   typedef struct packed {
     logic        ill;        // undefined instruction
@@ -198,6 +231,15 @@ package sh4_pkg;
     // system
     logic        sleep, ldtlb, clrs, sets, trapa;
     logic [7:0]  tra;
+    // FPU
+    logic        fp;         // FPU-class: waits for the FPU, one at a time
+    logic        fe;         // starts an FPU computation (busy until it completes)
+    logic [4:0]  fop;
+    logic [4:0]  fn, fm;     // FPR operands {other-bank, index}
+    logic [1:0]  fvn, fvm;   // vector numbers (FIPR / FTRV)
+    logic        fpl;        // load into an FPR
+    logic        fps;        // store from an FPR
+    logic        fmov2;      // FMOV that expands to two micro-ops when FPSCR.SZ = 1
   } uop_t;
 
 
@@ -243,6 +285,8 @@ package sh4_pkg;
     logic        ld;
     logic [1:0]  ld_sz;
     logic        ld_sx;
+    logic        fpl;          // load into an FPR
+    logic [4:0]  fn5;
     logic        t_we, t_val, mq_we, m_val, q_val;
     logic        cw;           // control-register write
     logic [3:0]  cr;

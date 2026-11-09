@@ -2,7 +2,7 @@
 module tb_decode;
   import sh4_pkg::*;
   logic [15:0] ir; uop_t u, us; logic last;
-  sh4_decode dut(.ir(ir), .pc(32'h1000), .up(u), .seq_step(3'd0), .us(us), .seq_last(last));
+  sh4_decode dut(.ir(ir), .pc(32'h1000), .big_endian(1'b0), .up(u), .seq_step(3'd0), .us(us), .seq_last(last));
   integer i, f;
   initial begin
     f = $fopen("decode_dump.txt", "w");

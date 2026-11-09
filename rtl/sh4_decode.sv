@@ -6,6 +6,7 @@ module sh4_decode
 (
   input  logic [15:0] ir,
   input  logic [31:0] pc,          // address of this instruction
+  input  logic        big_endian,
   output uop_t        up,          // the instruction itself
   // sequence expansion: ir is the parent instruction, us the uop for step seq_step
   input  logic [2:0]  seq_step,
@@ -95,8 +96,8 @@ module sh4_decode
           4'h1: begin d.ill = 1'b0; d.cr = CR_MACL; d.mac_rd = 1'b1; end
           4'h2: begin d.ill = 1'b0; d.cr = CR_PR; end
           4'h3: begin d.ill = 1'b0; d.cr = CR_SGR; d.priv = 1'b1; end
-          4'h5: begin d.ill = 1'b0; d.cr = CR_FPUL; d.grp = G_LS; d.fpu = 1'b1; end
-          4'h6: begin d.ill = 1'b0; d.cr = CR_FPSCR; d.fpu = 1'b1; end
+          4'h5: begin d.ill = 1'b0; d.cr = CR_FPUL; d.grp = G_LS; d.fpu = 1'b1; d.fp = 1'b1; end
+          4'h6: begin d.ill = 1'b0; d.cr = CR_FPSCR; d.fpu = 1'b1; d.fp = 1'b1; end
           4'hF: begin d.ill = 1'b0; d.cr = CR_DBR; d.priv = 1'b1; end
           default: ;
         endcase
@@ -192,8 +193,8 @@ module sh4_decode
           4'h1: begin d.ill = 1'b0; d.seqk = SQ_STCL; d.cr = CR_MACL; d.mac_rd = 1'b1; end
           4'h2: begin d.ill = 1'b0; d.seqk = SQ_STCL; d.cr = CR_PR; end
           4'h3: begin d.ill = 1'b0; d.seqk = SQ_STCL; d.cr = CR_SGR; d.priv = 1'b1; end
-          4'h5: begin d.ill = 1'b0; d.seqk = SQ_STCL; d.cr = CR_FPUL; d.fpu = 1'b1; end
-          4'h6: begin d.ill = 1'b0; d.seqk = SQ_STCL; d.cr = CR_FPSCR; d.fpu = 1'b1; end
+          4'h5: begin d.ill = 1'b0; d.seqk = SQ_STCL; d.cr = CR_FPUL; d.fpu = 1'b1; d.fp = 1'b1; end
+          4'h6: begin d.ill = 1'b0; d.seqk = SQ_STCL; d.cr = CR_FPSCR; d.fpu = 1'b1; d.fp = 1'b1; end
           4'hF: begin d.ill = 1'b0; d.seqk = SQ_STCL; d.cr = CR_DBR; d.priv = 1'b1; end
           default: ;
         endcase
@@ -225,8 +226,8 @@ module sh4_decode
           4'h0: begin d.ill = 1'b0; d.seqk = SQ_LDCL; d.cr = CR_MACH; d.mac_rd = 1'b1; end
           4'h1: begin d.ill = 1'b0; d.seqk = SQ_LDCL; d.cr = CR_MACL; d.mac_rd = 1'b1; end
           4'h2: begin d.ill = 1'b0; d.seqk = SQ_LDCL; d.cr = CR_PR; end
-          4'h5: begin d.ill = 1'b0; d.seqk = SQ_LDCL; d.cr = CR_FPUL; d.fpu = 1'b1; end
-          4'h6: begin d.ill = 1'b0; d.seqk = SQ_LDCL; d.cr = CR_FPSCR; d.fpu = 1'b1; end
+          4'h5: begin d.ill = 1'b0; d.seqk = SQ_LDCL; d.cr = CR_FPUL; d.fpu = 1'b1; d.fp = 1'b1; end
+          4'h6: begin d.ill = 1'b0; d.seqk = SQ_LDCL; d.cr = CR_FPSCR; d.fpu = 1'b1; d.fp = 1'b1; end
           4'hF: begin d.ill = 1'b0; d.seqk = SQ_LDCL; d.cr = CR_DBR; d.priv = 1'b1; end
           default: ;
         endcase
@@ -258,8 +259,8 @@ module sh4_decode
           4'h0: begin d.ill = 1'b0; d.cr = CR_MACH; d.mac_rd = 1'b1; end
           4'h1: begin d.ill = 1'b0; d.cr = CR_MACL; d.mac_rd = 1'b1; end
           4'h2: begin d.ill = 1'b0; d.cr = CR_PR; end
-          4'h5: begin d.ill = 1'b0; d.cr = CR_FPUL; d.grp = G_LS; d.fpu = 1'b1; end
-          4'h6: begin d.ill = 1'b0; d.cr = CR_FPSCR; d.fpu = 1'b1; end
+          4'h5: begin d.ill = 1'b0; d.cr = CR_FPUL; d.grp = G_LS; d.fpu = 1'b1; d.fp = 1'b1; end
+          4'h6: begin d.ill = 1'b0; d.cr = CR_FPSCR; d.fpu = 1'b1; d.fp = 1'b1; end
           4'hF: begin d.ill = 1'b0; d.cr = CR_DBR; d.priv = 1'b1; end
           default: ;
         endcase
@@ -373,7 +374,53 @@ module sh4_decode
     4'hE: begin
       d.ill = 1'b0; d.grp = G_EX; d.is_alu = 1'b1; d.aop = A_MOV; d.b_imm = 1'b1; d.imm = sx8(i8); d.wr0 = 1'b1; d.wd0 = R(n);
     end
-    default: ;   // Fxxx: floating point (decoded by the FPU stage)
+    4'hF: begin
+      // ======================================================== Fxxx  floating point
+      d.fpu = 1'b1; d.fp = 1'b1; d.ill = 1'b0; d.grp = G_FE;
+      d.fn = {1'b0, n}; d.fm = {1'b0, m};
+      case (ir[3:0])
+        4'h0: begin d.fe = 1'b1; d.fop = F_ADD; end
+        4'h1: begin d.fe = 1'b1; d.fop = F_SUB; end
+        4'h2: begin d.fe = 1'b1; d.fop = F_MUL; end
+        4'h3: begin d.fe = 1'b1; d.fop = F_DIV; end
+        4'h4: begin d.fe = 1'b1; d.fop = F_CMPEQ; end
+        4'h5: begin d.fe = 1'b1; d.fop = F_CMPGT; end
+        4'h6: begin d.grp = G_LS; d.fpl = 1'b1; d.fop = F_LD; d.is_ld = 1'b1; d.sz = 2'd2; d.am = AM_R0; d.use_a = 1'b1; d.ra = R(m); d.use_r0 = 1'b1; d.fmov2 = 1'b1; end
+        4'h7: begin d.grp = G_LS; d.fps = 1'b1; d.fop = F_ST; d.is_st = 1'b1; d.sz = 2'd2; d.am = AM_R0; d.use_a = 1'b1; d.ra = R(n); d.use_r0 = 1'b1; d.fmov2 = 1'b1; end
+        4'h8: begin d.grp = G_LS; d.fpl = 1'b1; d.fop = F_LD; d.is_ld = 1'b1; d.sz = 2'd2; d.am = AM_REG; d.use_a = 1'b1; d.ra = R(m); d.fmov2 = 1'b1; end
+        4'h9: begin d.grp = G_LS; d.fpl = 1'b1; d.fop = F_LD; d.is_ld = 1'b1; d.sz = 2'd2; d.am = AM_POST; d.use_a = 1'b1; d.ra = R(m); d.wr0 = 1'b1; d.wd0 = R(m); d.fmov2 = 1'b1; end
+        4'hA: begin d.grp = G_LS; d.fps = 1'b1; d.fop = F_ST; d.is_st = 1'b1; d.sz = 2'd2; d.am = AM_REG; d.use_a = 1'b1; d.ra = R(n); d.fmov2 = 1'b1; end
+        4'hB: begin d.grp = G_LS; d.fps = 1'b1; d.fop = F_ST; d.is_st = 1'b1; d.sz = 2'd2; d.am = AM_PRE; d.use_a = 1'b1; d.ra = R(n); d.wr0 = 1'b1; d.wd0 = R(n); d.fmov2 = 1'b1; end
+        4'hC: begin d.grp = G_LS; d.fop = F_MOV; d.fmov2 = 1'b1; end
+        4'hD: begin
+          case (m)
+            4'h0: begin d.grp = G_LS; d.fop = F_STS; end                               // FSTS FPUL,FRn
+            4'h1: begin d.grp = G_LS; d.fop = F_LDS; d.fm = {1'b0, n}; end             // FLDS FRm,FPUL
+            4'h2: begin d.fe = 1'b1; d.fop = F_FLOAT; end
+            4'h3: begin d.fe = 1'b1; d.fop = F_FTRC; d.fm = {1'b0, n}; end
+            4'h4: begin d.grp = G_LS; d.fop = F_NEG; end
+            4'h5: begin d.grp = G_LS; d.fop = F_ABS; end
+            4'h6: begin d.fe = 1'b1; d.fop = F_SQRT; end
+            4'h8: begin d.grp = G_LS; d.fop = F_LDI0; end
+            4'h9: begin d.grp = G_LS; d.fop = F_LDI1; end
+            4'hA: begin if (n[0]) d.ill = 1'b1; d.fe = 1'b1; d.fop = F_CNVSD; end
+            4'hB: begin if (n[0]) d.ill = 1'b1; d.fe = 1'b1; d.fop = F_CNVDS; d.fm = {1'b0, n}; end
+            4'hE: begin d.fe = 1'b1; d.fop = F_IPR; d.fvn = ir[11:10]; d.fvm = ir[9:8]; end
+            4'hF: begin
+              if (ir[11:8] == 4'b0011)      begin d.fop = F_SCHG; end
+              else if (ir[11:8] == 4'b1011) begin d.fop = F_RCHG; end
+              else if (ir[9:8] == 2'b01)    begin d.fe = 1'b1; d.fop = F_TRV; d.fvn = ir[11:10]; end
+              else d.ill = 1'b1;                                  // FSCA, FSRRA and 0xFFFD are not in the SH7750
+            end
+            default: d.ill = 1'b1;
+          endcase
+        end
+        4'hE: begin d.fe = 1'b1; d.fop = F_MAC; end
+        default: d.ill = 1'b1;
+      endcase
+      if (d.ill) begin d.fp = 1'b0; d.fe = 1'b0; d.fpu = 1'b0; end
+    end
+    default: ;
     endcase
   end
 
@@ -448,7 +495,39 @@ module sh4_decode
       endcase
       seq_last = (seq_step == 3'd1);
     end
-    default: ;
+    default: begin
+      if (d.fmov2) begin
+        // FMOV with SZ=1: two word accesses.  base register numbers of the pair
+        logic [4:0] bn, bm, w_lo, w_hi, w0, w1;
+        bn = {ir[8], ir[11:9], 1'b0};                 // DRn / XDn as destination (loads, register moves)
+        bm = {ir[4], ir[7:5], 1'b0};                  // DRm / XDm as source (stores, register moves)
+        s.grp = G_CO; s.fp = 1'b1; seq_last = (seq_step == 3'd1);
+        case (ir[3:0])
+          4'h6, 4'h8, 4'h9: begin   // loads: low address first
+            w_lo = big_endian ? bn : (bn | 5'd1);  w_hi = big_endian ? (bn | 5'd1) : bn;
+            s.fpl = 1'b1; s.fop = F_LD; s.is_ld = 1'b1; s.sz = 2'd2; s.use_a = 1'b1; s.ra = R(m);
+            s.fn = (seq_step == 3'd0) ? w_lo : w_hi;
+            if (ir[3:0] == 4'h9) begin s.am = AM_POST; s.wr0 = 1'b1; s.wd0 = R(m); end
+            else if (ir[3:0] == 4'h8) begin s.am = (seq_step == 3'd0) ? AM_REG : AM_DISP; s.imm = 32'd4; end
+            else begin s.am = AM_R0; s.use_r0 = 1'b1; s.imm = (seq_step == 3'd0) ? 32'd0 : 32'd4; end
+          end
+          4'h7, 4'hA, 4'hB: begin   // stores
+            w_lo = big_endian ? bm : (bm | 5'd1);  w_hi = big_endian ? (bm | 5'd1) : bm;
+            s.fps = 1'b1; s.fop = F_ST; s.is_st = 1'b1; s.sz = 2'd2; s.use_a = 1'b1; s.ra = R(n);
+            if (ir[3:0] == 4'hB) begin   // @-Rn: the first access is the high address
+              s.fm = (seq_step == 3'd0) ? w_hi : w_lo; s.am = AM_PRE; s.wr0 = 1'b1; s.wd0 = R(n);
+            end else begin
+              s.fm = (seq_step == 3'd0) ? w_lo : w_hi;
+              if (ir[3:0] == 4'hA) begin s.am = (seq_step == 3'd0) ? AM_REG : AM_DISP; s.imm = 32'd4; end
+              else begin s.am = AM_R0; s.use_r0 = 1'b1; s.imm = (seq_step == 3'd0) ? 32'd0 : 32'd4; end
+            end
+          end
+          default: begin   // FMOV DRm/XDm, DRn/XDn: both words
+            s.fop = F_MOV; s.fn = bn | {4'd0, seq_step[0]}; s.fm = bm | {4'd0, seq_step[0]};
+          end
+        endcase
+      end
+    end
     endcase
   end
 

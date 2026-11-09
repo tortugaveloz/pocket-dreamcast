@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Cross-check the decoder's legal/illegal map against binutils (sh4) for all 65536 opcodes.
-usage: check_decode.py <decode_dump.txt>   (FPU opcodes 0xFxxx are excluded in stage A)"""
+usage: check_decode.py <decode_dump.txt>   """
 import subprocess, sys, os, struct, re, tempfile
 dump = {}
 for l in open(sys.argv[1]):
@@ -22,8 +22,10 @@ for l in out.splitlines():
 # LDC Rm,SGR / LDC.L @Rm+,SGR (4n3a, 4n36) exist in binutils' sh4 table but are SH-4A additions;
 # the SH7750 manual has SGR read-only, so they stay illegal here.
 SH4A_ONLY = {(n<<8)|0x4036 for n in range(16)} | {(n<<8)|0x403a for n in range(16)}
+# FSCA (1111nnn011111101) and FSRRA (1111nnnn01111101) are SH-4A additions as well
+SH4A_ONLY |= {0xF0FD | (n << 9) for n in range(8)} | {0xF07D | (n << 8) for n in range(16)}
 bad = 0
-for i in range(0xF000):
+for i in range(0x10000):
     if i in SH4A_ONLY: continue
     if i not in valid: print('no objdump line', hex(i)); bad += 1; continue
     ill = dump[i][0]

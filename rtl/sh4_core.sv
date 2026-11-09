@@ -88,10 +88,12 @@ module sh4_core
     if ((u.is_ld | u.is_st) && (u.am == AM_GBRD || u.am == AM_GBR0)) mk = mk | (12'd1 << CR_GBR);
     if (u.br && u.bk == B_RTS) mk = mk | (12'd1 << CR_PR);
     if (u.br && u.bk == B_RTE) mk = mk | (12'd1 << CR_SPC) | (12'd1 << CR_SSR);
+    if (u.fp && (u.fop == F_FLOAT || u.fop == F_CNVSD || u.fop == F_STS)) mk = mk | (12'd1 << CR_FPUL);
     cr_rmask = mk;
   endfunction
   function automatic logic srw_of(input uop_t u);
-    srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep;
+    srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
+           | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG || u.fop == F_SCHG));
   endfunction
   function automatic logic is_memop(input uop_t u);
     is_memop = u.is_ld | u.is_st | (u.mop != MO_NONE);
@@ -114,6 +116,7 @@ module sh4_core
   assign sr_val = {1'b0, sr_md, sr_rb, sr_bl, 12'd0, sr_fd, 5'd0, sr_m, sr_q, sr_imask, 2'd0, sr_s, sr_t};
 
   logic        frz, adv;
+  logic        pipe_empty;
   logic        x_start, x_fire;
   logic [31:0] x_tgt;
   logic        x_busy;
@@ -156,8 +159,8 @@ module sh4_core
 
   uop_t u0p, u0s, u1p, u1s_unused;
   logic sq_last0, sq_last1_unused;
-  sh4_decode dec0 (.ir(ir0), .pc(d_pc),         .up(u0p), .seq_step(sq_act ? sq_step : 3'd0), .us(u0s), .seq_last(sq_last0));
-  sh4_decode dec1 (.ir(ir1), .pc(d_pc + 32'd2), .up(u1p), .seq_step(3'd0),                    .us(u1s_unused), .seq_last(sq_last1_unused));
+  sh4_decode dec0 (.ir(ir0), .pc(d_pc),         .big_endian(big_endian), .up(u0p), .seq_step(sq_act ? sq_step : 3'd0), .us(u0s), .seq_last(sq_last0));
+  sh4_decode dec1 (.ir(ir1), .pc(d_pc + 32'd2), .big_endian(big_endian), .up(u1p), .seq_step(3'd0),                    .us(u1s_unused), .seq_last(sq_last1_unused));
 
   logic       isds0, isds1;
   logic       e0_ill, e0_fpu, e0_slot, e0_exc;
@@ -175,7 +178,8 @@ module sh4_core
                    (e0_ill | e0_slot) ? (isds0 ? EX_SLOTILL : EX_ILLEGAL) :
                    (isds0 ? EX_SLOTFPU : EX_FPUDIS);
 
-  assign u0_is_seq = sq_act | (u0p.seq & ~e0_exc);
+  logic fp_sz;       // FPSCR.SZ (from the FPU)
+  assign u0_is_seq = sq_act | ((u0p.seq | (u0p.fmov2 & fp_sz)) & ~e0_exc);
   assign u0 = u0_is_seq ? u0s : u0p;
 
   assign isds1  = u0.dly;
@@ -231,6 +235,21 @@ module sh4_core
 
   logic mul_busy;
   logic hz_ld0, hz_cr0, hz_mac0, hz_ld1, hz_cr1, hz_mac1, blk_sr, hz0, hz1;
+  // ---- FPU: one FP-class instruction at a time; T is busy while an FCMP is in flight
+  logic fpu_busy, fpu_tpend, fpu_ser, fp_ser_act, fp_hz0, fp_hz1;
+  logic e_fplong, m_fplong, e_fcmp, e_fp;
+  always_comb begin
+    e_fplong = 1'b0; m_fplong = 1'b0; e_fcmp = 1'b0; e_fp = 1'b0;
+    for (int k = 0; k < 2; k++) begin
+      if (e[k].v && !e[k].exc && (e[k].u.fe || e[k].u.fpl)) e_fplong = 1'b1;
+      if (e[k].v && !e[k].exc && e[k].u.fp) e_fp = 1'b1;
+      if (m[k].v && m[k].fpl) m_fplong = 1'b1;
+      if (e[k].v && !e[k].exc && (e[k].u.fop == F_CMPEQ || e[k].u.fop == F_CMPGT)) e_fcmp = 1'b1;
+    end
+  end
+  function automatic logic touches_t(input uop_t u);
+    touches_t = u.rd_t | u.wr_t | u.wr_mq | (u.crr && u.cr == CR_SR) | (u.crw && u.cr == CR_SR);
+  endfunction
   always_comb begin
     hz_ld0 = 1'b0; hz_ld1 = 1'b0;
     for (int k = 0; k < 2; k++) begin
@@ -248,6 +267,11 @@ module sh4_core
     blk_sr  = srw_e | srw_m;
     hz0 = hz_ld0 | hz_cr0 | hz_mac0;
     hz1 = hz_ld1 | hz_cr1 | hz_mac1;
+    // the FPU takes one FP-class instruction at a time; T-touching instructions wait for an FCMP; a computation
+    // that can raise an FPU exception waits for the pipe to drain (exceptions stay precise)
+    fp_hz0 = (u0.fp & (fpu_busy | e_fp | m_fplong | (u0.fe & fpu_ser & ~pipe_empty)))
+           | (touches_t(u0) & (fpu_tpend | e_fcmp));
+    fp_hz1 = (touches_t(u1) & (fpu_tpend | e_fcmp));
   end
 
   // ---- issue
@@ -260,8 +284,8 @@ module sh4_core
 
   assign need_ds0  = u0.br & u0.dly & ~e0_exc;
   assign rte_block = ds_pend & rte_in_flight;
-  assign hold      = frz | x_busy | irq_hold | sleep_q | (rst_cnt != 2'd0);
-  assign stall0    = blk_sr | rte_block | (~e0_exc & hz0) | (need_ds0 & ~v1);
+  assign hold      = frz | x_busy | irq_hold | sleep_q | (rst_cnt != 2'd0) | fp_ser_act;
+  assign stall0    = blk_sr | rte_block | (~e0_exc & (hz0 | fp_hz0)) | (need_ds0 & ~v1);
   // an E-stage redirect kills D's issue unless the head is the delay slot of the redirecting branch
   assign issue0    = v0 & ~hold & ~stall0;
 
@@ -292,7 +316,8 @@ module sh4_core
   assign need_ds1_ok = ~(u1.br & u1.dly) | v2;
 
   assign pair = DUAL & issue0 & v1 & ~pz1 & ~sq_act & ~u0p.seq & ~u1p.seq & ~ds_pend & ~e0_exc & ~e1_exc
-                & grp_ok & wc_ok & raw_ok & waw_ok & tdep_ok & crdep_ok & ~hz1 & need_ds1_ok
+                & grp_ok & wc_ok & raw_ok & waw_ok & tdep_ok & crdep_ok & ~hz1 & ~fp_hz1 & need_ds1_ok
+                & ~u1p.fp & ~(u0p.fmov2 & fp_sz) & ~((u0.fop == F_CMPEQ || u0.fop == F_CMPGT) & touches_t(u1))
                 & ~(pred0 & ~u0.dly);
 
   // ---- what leaves D
@@ -421,12 +446,13 @@ module sh4_core
   assign ls_szb  = (ls_u.sz == 2'd0) ? 32'd1 : (ls_u.sz == 2'd1) ? 32'd2 : 32'd4;
   always_comb begin
     ls_base = (ls_u.am == AM_GBRD || ls_u.am == AM_GBR0) ? gbr : (ls_u.am == AM_ABS) ? 32'd0 : (ls_slot ? fva[1] : fva[0]);
-    ls_idx  = (ls_u.am == AM_R0 || ls_u.am == AM_GBR0) ? (ls_slot ? fvr[1] : fvr[0]) :
+    ls_idx  = (ls_u.am == AM_R0) ? ((ls_slot ? fvr[1] : fvr[0]) + ls_u.imm) :
+              (ls_u.am == AM_GBR0) ? (ls_slot ? fvr[1] : fvr[0]) :
               (ls_u.am == AM_DISP || ls_u.am == AM_GBRD || ls_u.am == AM_ABS) ? ls_u.imm : 32'd0;
     if (ls_u.am == AM_PRE) ls_ea = ls_base - ls_szb;
     else                   ls_ea = ls_base + ls_idx;
     ls_ptr  = (ls_u.am == AM_PRE) ? ls_ea : (ls_base + ls_szb);
-    ls_sd   = ls_u.sd_r0 ? (ls_slot ? fvr[1] : fvr[0]) : (ls_slot ? fvb[1] : fvb[0]);
+    ls_sd   = ls_u.fps ? fpu_st_data : ls_u.sd_r0 ? (ls_slot ? fvr[1] : fvr[0]) : (ls_slot ? fvb[1] : fvb[0]);
     ls_user_viol = ~sr_md & ls_ea[31] & (ls_ea[31:26] != 6'b111000);
     ls_aerr = ls_v & (((ls_u.is_ld | ls_u.is_st) & ((ls_u.sz == 2'd1 && ls_ea[0]) || (ls_u.sz == 2'd2 && ls_ea[1:0] != 2'b00)))
                       | ((ls_u.is_ld | ls_u.is_st | ls_u.mop == MO_OCBI | ls_u.mop == MO_PREF) & ls_user_viol));
@@ -461,6 +487,8 @@ module sh4_core
           CR_MACH: cr_val[k] = mach;
           CR_MACL: cr_val[k] = macl;
           CR_PR:   cr_val[k] = pr_r;
+          CR_FPUL: cr_val[k] = fpul_o;
+          CR_FPSCR:cr_val[k] = fpscr_o;
           default: cr_val[k] = 32'd0;
         endcase
       end
@@ -517,6 +545,30 @@ module sh4_core
   assign mul_start = adv & ~x_start & (mul_kind != MU_NONE) & (mul_slot ? ev[1] : ev[0]);
   sh4_mul mulu (.clk(clk), .rst(rst_any), .start(mul_start), .kind(mul_kind), .a(mul_a), .b(mul_b), .sbit(sr_s),
                 .wr_h(mul_wr_h), .wr_l(mul_wr_l), .wdata(mul_wd), .mach(mach), .macl(macl), .busy(mul_busy));
+
+  // ---- FPU
+  logic        fp_go, fpu_st_en;
+  logic [31:0] fpu_st_data, fpul_o, fpscr_o, fpu_exc_pc, fpu_cw_data;
+  logic        fpu_ld_v; logic [4:0] fpu_ld_fn;
+  logic        fpul_wr, fpscr_wr, fpu_t_we, fpu_t_val, fpu_exc_v, fpu_exc_ack;
+  assign fp_go = ev[0] & e[0].u.fp & adv & ~x_start;
+  always_comb begin
+    fpu_ld_v = 1'b0; fpu_ld_fn = 5'd0; fpul_wr = 1'b0; fpscr_wr = 1'b0; fpu_cw_data = 32'd0;
+    for (int k = 0; k < 2; k++) begin
+      if (adv && ok[k] && m[k].fpl) begin fpu_ld_v = 1'b1; fpu_ld_fn = m[k].fn5; end
+      if (adv && ok[k] && m[k].cw && m[k].cr == CR_FPUL)  begin fpul_wr  = 1'b1; fpu_cw_data = m[k].wdat; end
+      if (adv && ok[k] && m[k].cw && m[k].cr == CR_FPSCR) begin fpscr_wr = 1'b1; fpu_cw_data = m[k].wdat; end
+    end
+  end
+  sh4_fpu fpu (.clk(clk), .rst(rst_any), .flush(x_start),
+               .go(fp_go), .g_fop(e[0].u.fop), .g_fn(e[0].u.fn), .g_fm(e[0].u.fm), .g_fvn(e[0].u.fvn), .g_fvm(e[0].u.fvm), .g_pc(e[0].pc),
+               .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_val),
+               .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
+               .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
+               .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack));
+  assign fp_sz = fpscr_o[20];
+  logic fp_isds;
+  always_ff @(posedge clk) if (fp_go) fp_isds <= e[0].isds;
 
   // ---- memory requests (read: E stage)
   logic ld_req_ok;
@@ -595,6 +647,8 @@ module sh4_core
       m_n[k].ld      = memk & u.is_ld;
       m_n[k].ld_sz   = u.sz;
       m_n[k].ld_sx   = u.sx;
+      m_n[k].fpl     = memk & u.fpl;
+      m_n[k].fn5     = u.fn;
       m_n[k].t_we    = u.wr_t;
       m_n[k].t_val   = (alu_slot == (k == 1)) & u.is_alu ? alu_t : mt_t[k];
       m_n[k].mq_we   = u.wr_mq;
@@ -720,7 +774,7 @@ module sh4_core
   logic [31:0] x_spcv, x_teav, x_offv;
   logic        x_has_tea, x_is_trapa, x_is_nmi;
   logic [7:0]  x_tra;
-  logic        pipe_empty, lvl_ok, irq_ok, irq_go, mexc;
+  logic        lvl_ok, irq_ok, irq_go, mexc, fpx_go;
   assign x_busy = (x_cnt != 2'd0);
   assign pipe_empty = ~e[0].v & ~e[1].v & ~m[0].v & ~m[1].v & ~s_p[0].en & ~s_p[1].en;
   assign lvl_ok = irq_req & (irq_lvl > sr_imask);
@@ -728,7 +782,9 @@ module sh4_core
   assign irq_hold = irq_ok & ~ds_pend & ~sq_act & ~ds_wait & ~x_busy;
   assign irq_go   = irq_hold & pipe_empty;
   assign mexc     = take0 | take1;
-  assign x_start  = adv & ~x_busy & (mexc | irq_go);
+  assign fpx_go   = fpu_exc_v & ~x_busy & pipe_empty & ~mexc;
+  assign fpu_exc_ack = x_start & fpx_go;
+  assign x_start  = adv & ~x_busy & (mexc | fpx_go | irq_go);
   assign x_fire   = (x_cnt == 2'd1) & adv;
   assign sleeping = sleep_q;
 
@@ -787,7 +843,7 @@ module sh4_core
       qh <= 4'd0; qt <= 4'd0; qc <= 5'd0;
       d_pc <= 32'hA000_0000;
       ds_pend <= 1'b0; ds_wait <= 1'b0; sq_act <= 1'b0; sq_step <= 3'd0;
-      sleep_q <= 1'b0; x_cnt <= 2'd0; rst_cnt <= 2'd0; e_kill <= 1'b0; pz_pend <= 1'b0;
+      sleep_q <= 1'b0; x_cnt <= 2'd0; rst_cnt <= 2'd0; e_kill <= 1'b0; pz_pend <= 1'b0; fp_ser_act <= 1'b0;
     end else begin
       // ------------------------------------------------------------------ E / M / S registers
       if (adv) begin
@@ -868,6 +924,10 @@ module sh4_core
           x_teav <= tea_x;
           x_offv <= 32'h100;
           x_is_nmi <= 1'b0;
+        end else if (fpx_go) begin
+          x_kind <= sr_bl ? 2'd2 : 2'd0;
+          x_code <= EX_FPU; x_is_trapa <= 1'b0; x_tra <= 8'd0; x_has_tea <= 1'b0; x_teav <= 32'd0; x_offv <= 32'h100; x_is_nmi <= 1'b0;
+          x_spcv <= fp_isds ? (fpu_exc_pc - 32'd2) : fpu_exc_pc;
         end else begin
           x_kind <= 2'd1;
           x_is_nmi <= nmi_req & (~sr_bl | nmi_bl_en);
@@ -913,6 +973,10 @@ module sh4_core
         if (fe_redir && keep_n) begin ds_wait <= 1'b1; pc_after_ds <= tgt_f; end
         else if (head_issued && ds_wait) ds_wait <= 1'b0;
       end
+
+      if (fpu_t_we) sr_t <= fpu_t_val;
+      if (issue0 && u0.fe && fpu_ser && !e0_exc) fp_ser_act <= 1'b1;
+      else if (!fpu_busy && !e_fplong && !m_fplong) fp_ser_act <= 1'b0;
 
       // d_pc
       if (x_fire)          d_pc <= x_tgt;

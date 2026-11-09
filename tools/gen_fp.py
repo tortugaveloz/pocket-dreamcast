@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""gen_fp.py <seed> <out.S> [nops] : random single-precision FP program (PR=0, DN=1) for qemu-sh4 and the RTL.
+Operands are normal floats with moderate exponents. Both runs dump FR0-FR15, FPUL, FPSCR flags and T into the data
+buffer; tools/run_fp.sh compares them (NaN patterns and denormal flushing are normalised)."""
+import random, sys, struct
+seed = int(sys.argv[1]); out = sys.argv[2]; nops = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+R = random.Random(seed)
+def rf():
+    e = R.randint(118, 136)
+    return (R.getrandbits(1) << 31) | (e << 23) | R.getrandbits(23)
+rm = R.getrandbits(1)
+fpscr = 0x00040000 | rm | (0 if True else 0)         # PR=0 SZ=0 DN=1
+L = []
+def e(s): L.append("\t" + s)
+L.append('#include "epilogue.inc"') if False else None
+L.append("\t.text\n\t.globl _start\n_start:")
+e("mov.l spi,r15")
+for r in range(0, 15):
+    if r in (8, 9, 10, 15): continue
+    e(f"mov.l i{r},r{r}")
+e("mov.l fpbase,r8")       # data region for FP values
+e("mov.l fpbase,r9")
+e("mov.l fpbase,r10")
+e("clrmac")
+e("mov.l fpscr_v,r1"); e("lds r1,fpscr")
+e("mov.l fpdat,r2")
+for i in range(16): e(f"fmov.s @r2+,fr{i}")
+e("bra Lcode"); e("nop")
+L.append("\t.align 2")
+L.append("spi: .long stack_top"); L.append("fpbase: .long buf + 2048"); L.append(f"fpscr_v: .long 0x{fpscr:08x}"); L.append("fpdat: .long fpvals")
+for r in range(0, 15):
+    if r in (8, 9, 10, 15): continue
+    L.append(f"i{r}: .long 0x{R.getrandbits(32):08x}")
+L.append("Lcode:")
+lbl = [0]
+def fr(): return f"fr{R.randrange(16)}"
+def ops():
+    c = R.random()
+    if c < 0.30:
+        return [f"{R.choice(['fadd','fsub','fmul'])} {fr()},{fr()}"]
+    if c < 0.36: return [f"fdiv {fr()},{fr()}"]
+    if c < 0.40:
+        r_ = fr(); return [f"fabs {r_}", f"fsqrt {r_}"]      # (a negative operand would give a NaN: qemu converts NaN to integer differently)
+    if c < 0.48: return [f"fmac fr0,{fr()},{fr()}"]
+    if c < 0.54: return [f"fneg {fr()}", f"fabs {fr()}"][R.randrange(2):][:1]
+    if c < 0.58: return [f"fmov {fr()},{fr()}"]
+    if c < 0.62: return [R.choice(["fldi0", "fldi1"]) + f" {fr()}"]
+    if c < 0.68: return [f"lds r{R.choice([0,1,2,3,4,5])},fpul", f"float fpul,{fr()}"]
+    if c < 0.74: return [f"ftrc {fr()},fpul", f"sts fpul,r{R.choice([0,1,2,3,4,5,6])}"]
+    if c < 0.78: return [f"flds {fr()},fpul", f"fsts fpul,{fr()}"]
+    if c < 0.86:
+        lbl[0] += 1; l = f"F{lbl[0]}"
+        return [f"{R.choice(['fcmp/eq','fcmp/gt'])} {fr()},{fr()}", f"{R.choice(['bt','bf'])} {l}", f"fadd {fr()},{fr()}", f"{l}:"]
+    if c < 0.90: return [f"fmov.s {fr()},@r9", f"fmov.s @r9,{fr()}"]
+    if c < 0.94: return [f"fmov.s {fr()},@-r10", f"fmov.s @r10+,{fr()}"]
+    if c < 0.97: return ["fschg", f"fmov dr{R.randrange(8)*2},@r9", f"fmov @r9,dr{R.randrange(8)*2}", "fschg"]
+    return [f"add #1,r{R.choice([0,1,2])}", f"mov.l r{R.choice([0,1,2])},@r8"]
+for _ in range(nops):
+    for s in ops(): (L.append(s) if s.endswith(":") else e(s))
+# dump FR0-FR15 and FPUL, T, FPSCR flags
+e("mov.l fpbase2,r8")
+e("bra Ldump"); e("nop")
+L.append("\t.align 2"); L.append("fpbase2: .long buf + 2048 - 64"); L.append("Ldump:")
+for i in range(16): e(f"fmov.s fr{i},@r8"); e("add #4,r8")
+e("sts fpul,r1"); e("mov.l r1,@r8"); e("add #4,r8")
+e("movt r1"); e("mov.l r1,@r8"); e("add #4,r8")
+e("mov.l r2,@r8")
+L.append("#include \"epilogue.inc\"")
+L.append("\t.data\n\t.align 4\nfpvals:")
+for i in range(16): L.append(f"\t.long 0x{rf():08x}")
+open(out, "w").write("\n".join(L) + "\n")

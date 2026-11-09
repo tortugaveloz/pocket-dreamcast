@@ -27,4 +27,34 @@ package sh4_fp_pkg;
     else begin res = {s, e6[7:0], mr[22:0]}; fl[FI] = guard | sticky; end
     rnd_pack = {fl, res};
   endfunction
+
+  // Double to single (FPSCR.PR = 1 operands): rounded per rm; exponent range and denormals as for singles.
+  // returns {flags[5:0], single[31:0]}
+  function automatic logic [37:0] d2s(input logic [63:0] d, input logic rm, input logic dn);
+    logic s; logic [10:0] e; logic [51:0] f; logic signed [12:0] ex; logic [37:0] rp; logic [31:0] r; logic [5:0] fl;
+    s = d[63]; e = d[62:52]; f = d[51:0];
+    fl = 6'd0; r = 32'd0;
+    if (e == 11'h7FF) begin
+      if (f == 0) r = {s, 8'hFF, 23'd0};
+      else begin r = {s, 8'hFF, f[51:29]}; if (f[51:29] == 23'd0) r[0] = 1'b1; end
+    end else if (e == 11'd0) begin
+      r = {s, 31'd0};                                   // zero or a double denormal (far below the single range)
+      if (f != 0 && !dn) fl[FE] = 1'b1;
+    end else begin
+      ex = $signed({2'b00, e}) - 13'sd896;              // e - 1023 + 127
+      if (ex >= 13'sd255) begin r = rm ? {s, 31'h7F7FFFFF} : {s, 31'h7F800000}; fl[FO] = 1'b1; fl[FI] = 1'b1; end
+      else if (ex <= 13'sd0) begin r = {s, 31'd0}; fl[FU] = 1'b1; fl[FI] = 1'b1; end
+      else begin rp = rnd_pack(s, ex[9:0], {1'b1, f[51:29]}, f[28], |f[27:0], rm); r = rp[31:0]; fl = rp[37:32]; end
+    end
+    d2s = {fl, r};
+  endfunction
+
+  // Single to double (exact): denormals are zeros
+  function automatic logic [63:0] s2d(input logic [31:0] x);
+    logic [7:0] e; logic [22:0] f; logic [10:0] ed;
+    e = x[30:23]; f = x[22:0];
+    if (e == 8'hFF) s2d = {x[31], 11'h7FF, f, 29'd0};
+    else if (e == 8'd0) s2d = {x[31], 63'd0};
+    else begin ed = {3'b000, e} + 11'd896; s2d = {x[31], ed, f, 29'd0}; end
+  endfunction
 endpackage
