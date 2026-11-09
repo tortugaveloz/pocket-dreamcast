@@ -221,12 +221,16 @@ VL_INLINE_OPT void VTOP___024root___nba_sequent__TOP__0(VTOP___024root* vlSelf) 
     if (vlSelf->rst) {
         __Vdly__sh4_fpu_divsqrt__DOT__st = 0U;
     } else if ((4U & (IData)(vlSelf->sh4_fpu_divsqrt__DOT__st))) {
-        __Vdly__sh4_fpu_divsqrt__DOT__st = 0U;
-    } else if ((2U & (IData)(vlSelf->sh4_fpu_divsqrt__DOT__st))) {
-        if ((1U & (IData)(vlSelf->sh4_fpu_divsqrt__DOT__st))) {
-            vlSelf->out_v = 1U;
+        if ((2U & (IData)(vlSelf->sh4_fpu_divsqrt__DOT__st))) {
+            __Vdly__sh4_fpu_divsqrt__DOT__st = 0U;
+        } else if ((1U & (IData)(vlSelf->sh4_fpu_divsqrt__DOT__st))) {
             __Vdly__sh4_fpu_divsqrt__DOT__st = 0U;
         } else {
+            vlSelf->out_v = 1U;
+            __Vdly__sh4_fpu_divsqrt__DOT__st = 0U;
+        }
+    } else if ((2U & (IData)(vlSelf->sh4_fpu_divsqrt__DOT__st))) {
+        if ((1U & (IData)(vlSelf->sh4_fpu_divsqrt__DOT__st))) {
             if (vlSelf->sh4_fpu_divsqrt__DOT__spec) {
                 vlSelf->sh4_fpu_divsqrt__DOT__res_o 
                     = vlSelf->sh4_fpu_divsqrt__DOT__res_r;
@@ -239,6 +243,10 @@ VL_INLINE_OPT void VTOP___024root___nba_sequent__TOP__0(VTOP___024root* vlSelf) 
                     = (0x3fU & (IData)((vlSelf->sh4_fpu_divsqrt__DOT__rp 
                                         >> 0x20U)));
             }
+            __Vdly__sh4_fpu_divsqrt__DOT__st = 4U;
+        } else {
+            vlSelf->sh4_fpu_divsqrt__DOT__rem_nz = 
+                (0U != vlSelf->sh4_fpu_divsqrt__DOT__rem);
             __Vdly__sh4_fpu_divsqrt__DOT__st = 3U;
         }
     } else if ((1U & (IData)(vlSelf->sh4_fpu_divsqrt__DOT__st))) {
@@ -253,8 +261,6 @@ VL_INLINE_OPT void VTOP___024root___nba_sequent__TOP__0(VTOP___024root* vlSelf) 
         vlSelf->sh4_fpu_divsqrt__DOT__rem = vlSelf->sh4_fpu_divsqrt__DOT__rem_n;
         vlSelf->sh4_fpu_divsqrt__DOT__q = vlSelf->sh4_fpu_divsqrt__DOT__q_n;
         vlSelf->sh4_fpu_divsqrt__DOT__root = vlSelf->sh4_fpu_divsqrt__DOT__root_n;
-        vlSelf->sh4_fpu_divsqrt__DOT__rem_nz = (0U 
-                                                != vlSelf->sh4_fpu_divsqrt__DOT__rem_n);
         if ((1U == (IData)(vlSelf->sh4_fpu_divsqrt__DOT__cnt))) {
             __Vdly__sh4_fpu_divsqrt__DOT__st = 2U;
         }
@@ -265,7 +271,7 @@ VL_INLINE_OPT void VTOP___024root___nba_sequent__TOP__0(VTOP___024root* vlSelf) 
         if (vlSelf->sh4_fpu_divsqrt__DOT__sp_v) {
             vlSelf->sh4_fpu_divsqrt__DOT__res_r = vlSelf->sh4_fpu_divsqrt__DOT__sp_res;
             vlSelf->sh4_fpu_divsqrt__DOT__fl_r = vlSelf->sh4_fpu_divsqrt__DOT__sp_fl;
-            __Vdly__sh4_fpu_divsqrt__DOT__st = 2U;
+            __Vdly__sh4_fpu_divsqrt__DOT__st = 3U;
         } else {
             __Vdly__sh4_fpu_divsqrt__DOT__st = 1U;
             if (vlSelf->in_sqrt) {

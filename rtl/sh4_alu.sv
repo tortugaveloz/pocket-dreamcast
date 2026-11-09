@@ -36,22 +36,22 @@ module sh4_alu
   end
 
   // ---- one right shifter serves SHAD / SHLD in both directions (left shift = reverse, shift, reverse)
-  logic        neg, fill, zero_amt;
-  logic [4:0]  amt;
+  logic        neg, fill;
+  logic [4:0]  amtx;
   logic [31:0] rin, rout, sh_res;
-  logic signed [32:0] sx;
+  logic signed [32:0] sx, sx1;
   function automatic logic [31:0] rev(input logic [31:0] x);
     for (int i = 0; i < 32; i++) rev[i] = x[31 - i];
   endfunction
   always_comb begin
     neg      = b[31];
-    amt      = neg ? (~b[4:0] + 5'd1) : b[4:0];
-    zero_amt = neg && (b[4:0] == 5'd0);             // a negative amount of 32 or 0 mod 32 shifts by 32
+    amtx     = neg ? ~b[4:0] : b[4:0];             // a right shift by 32 - n is a shift by 31 - n and one more bit
     fill     = (op == A_SHAD) && neg && a[31];
     rin      = a;                                  // already reversed by A_SHPRE when the shift is to the left
-    sx       = $signed({fill, rin}) >>> amt;
+    sx1      = $signed({fill, rin}) >>> amtx;
+    sx       = neg ? (sx1 >>> 1) : sx1;
     rout     = sx[31:0];
-    sh_res   = zero_amt ? {32{fill}} : (neg ? rout : rev(rout));
+    sh_res   = neg ? rout : rev(rout);
   end
 
   logic [31:0] bb;

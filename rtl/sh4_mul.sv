@@ -19,21 +19,24 @@ module sh4_mul
   output logic [31:0] macl,
   output logic        busy            // something in flight (excluding the op entering now)
 );
-  logic        v1, v2;
-  logic [3:0]  k1, k2;
+  logic        v1, v2, vq, v3;
+  logic [3:0]  k1, k2, kq, k3;
+  logic signed [65:0] prod_q;
   logic [32:0] a1, b1;
-  logic        s1, s2;
+  logic        s1, s2, sq, s3;
   logic signed [65:0] prod;
   logic signed [32:0] sa, sb;
 
-  assign busy = v1 | v2;
+  assign busy = v1 | v2 | vq | v3;
 
   // stage 1: operand select / extension
   always_ff @(posedge clk) begin
-    if (rst) begin v1 <= 1'b0; v2 <= 1'b0; end
+    if (rst) begin v1 <= 1'b0; v2 <= 1'b0; vq <= 1'b0; v3 <= 1'b0; end
     else begin
       v1 <= start;
       v2 <= v1;
+      vq <= v2;
+      v3 <= vq;
     end
     k1 <= kind; s1 <= sbit;
     case (kind)
@@ -52,26 +55,33 @@ module sh4_mul
     k2   <= k1; s2 <= s1;
   end
 
-  // stage 3: accumulate / write
-  logic signed [63:0] p64, acc, sum;
-  logic signed [64:0] sum48;
+  // stage 3: the sums (the accumulate reads MACH / MACL here; two accumulating micro-ops are never issued back to back)
+  logic signed [63:0] p64, acc, sum, sum_r, p64_r;
+  logic signed [64:0] sum48, sum48_r;
+  logic signed [32:0] w_ext_r;
   logic [31:0] n_h, n_l;
   logic        ovf;
   logic signed [31:0] w_sum;
   logic signed [32:0] w_ext;
+  always_ff @(posedge clk) begin
+    prod_q <= prod; kq <= k2; sq <= s2;
+    sum_r <= {mach, macl} + prod_q[63:0];
+    sum48_r <= $signed({{16{mach[15]}}, mach[15:0], macl}) + {prod_q[63], prod_q[63:0]};
+    w_ext_r <= $signed({macl[31], macl}) + $signed(prod_q[32:0]);
+    p64_r <= prod_q[63:0];
+    k3 <= kq; s3 <= sq;
+  end
+
+  // stage 4: select / saturate / write
   always_comb begin
-    p64 = prod[63:0];
-    acc = {mach, macl};
-    sum = acc + p64;
+    p64 = p64_r; sum = sum_r; sum48 = sum48_r; w_ext = w_ext_r;
     n_h = mach; n_l = macl; ovf = 1'b0;
-    sum48 = $signed({{16{mach[15]}}, mach[15:0], macl}) + {p64[63], p64};
-    w_ext = $signed({macl[31], macl}) + $signed(prod[32:0]);
     w_sum = w_ext[31:0];
-    case (k2)
-      MU_MULL, MU_MULSW, MU_MULUW: n_l = prod[31:0];
-      MU_DMULS, MU_DMULU:          begin n_h = prod[63:32]; n_l = prod[31:0]; end
+    case (k3)
+      MU_MULL, MU_MULSW, MU_MULUW: n_l = p64[31:0];
+      MU_DMULS, MU_DMULU:          begin n_h = p64[63:32]; n_l = p64[31:0]; end
       MU_MACW: begin
-        if (!s2) begin n_h = sum[63:32]; n_l = sum[31:0]; end
+        if (!s3) begin n_h = sum[63:32]; n_l = sum[31:0]; end
         else begin
           if (w_ext[32] != w_ext[31]) begin
             n_l = w_ext[32] ? 32'h8000_0000 : 32'h7FFF_FFFF;
@@ -80,7 +90,7 @@ module sh4_mul
         end
       end
       MU_MACL: begin
-        if (!s2) begin n_h = sum[63:32]; n_l = sum[31:0]; end
+        if (!s3) begin n_h = sum[63:32]; n_l = sum[31:0]; end
         else begin
           if (sum48 > 65'sh0000_7FFF_FFFF_FFFF) begin n_h = {mach[31:16], 16'h7FFF}; n_l = 32'hFFFF_FFFF; end
           else if (sum48 < -65'sh0000_8000_0000_0000) begin n_h = {mach[31:16], 16'h8000}; n_l = 32'h0; end
@@ -92,9 +102,9 @@ module sh4_mul
   end
 
   always_ff @(posedge clk) begin
-    if (v2) begin
-      if (k2 == MU_MULL || k2 == MU_MULSW || k2 == MU_MULUW) macl <= n_l;
-      else if (k2 != MU_NONE) begin mach <= n_h; macl <= n_l; end
+    if (v3) begin
+      if (k3 == MU_MULL || k3 == MU_MULSW || k3 == MU_MULUW) macl <= n_l;
+      else if (k3 != MU_NONE) begin mach <= n_h; macl <= n_l; end
     end
     if (start && kind == MU_CLR) begin mach <= 32'd0; macl <= 32'd0; end   // CLRMAC: only issued when !busy
     if (wr_h) mach <= wdata;

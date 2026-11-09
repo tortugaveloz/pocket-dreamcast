@@ -262,6 +262,8 @@ package sh4_pkg;
     logic        ill;       // illegal (or illegal in a delay slot) whatever the mode
     logic        priv;      // privileged: illegal in user mode
     logic        fpud;      // FPU instruction: disabled when SR.FD
+    logic [19:0] fri;       // FPR read indices of an FP-class micro-op
+    logic        srw;       // the instruction (any of its micro-ops) changes SR / FPSCR: later decode waits for it to commit
     logic [1:0]  agb;       // address generation: base 0 = register, 1 = GBR, 2 = zero
     logic [2:0]  agi;       // ... index 0 = zero, 1 = immediate, 2 = R0, 3 = minus size, 4 = plus size
     logic        ds;        // delay-slot instruction
@@ -285,7 +287,7 @@ package sh4_pkg;
     logic        pred;
     logic [4:0]  pw0, pw1;
     logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores
-    logic [2:0]  sa, sb, sr;     // forwarding selects (registered): {W port 1, W port 0, M port 0}
+    logic [1:0]  sa, sb, sr;     // forwarding selects (registered): 0 register value, 1 M port 0, 2 W port 0, 3 W port 1
   } ebun_t;
 
   // M-stage bundle

@@ -12,6 +12,7 @@
 // frozen), so that no signal fans out from a late input to the whole core.  See docs/cpu.md.
 module sh4_core
   import sh4_pkg::*;
+  import sh4_fp_pkg::fp_ri;
 #(
   parameter bit BP = 1'b1          // static prediction (BRA/BSR, backward BT/BF) at issue
 ) (
@@ -101,6 +102,12 @@ module sh4_core
     srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
            | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG || u.fop == F_SCHG));
   endfunction
+  function automatic logic [19:0] mk_ri(input uop_t uu, input logic pr);
+    logic dbl;
+    dbl = pr && (uu.fop == F_ADD || uu.fop == F_SUB || uu.fop == F_MUL || uu.fop == F_DIV || uu.fop == F_SQRT ||
+                 uu.fop == F_CMPEQ || uu.fop == F_CMPGT || uu.fop == F_FTRC || uu.fop == F_CNVDS);
+    mk_ri = fp_ri(uu.fop == F_ST, dbl, uu.fop == F_IPR || uu.fop == F_TRV, uu.fn, uu.fm, uu.fvn);
+  endfunction
   function automatic logic is_memop(input uop_t u);
     is_memop = u.is_ld | u.is_st | (u.mop != MO_NONE);
   endfunction
@@ -177,6 +184,8 @@ module sh4_core
     d_ent = '0;
     d_ent.v = 1'b1; d_ent.pc = d_pc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ds = dec_ds;
     d_ent.ill = dp.ill | (dec_ds & dp.noslot); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
+    d_ent.fri = mk_ri(uu, fpscr_o[19]);
+    d_ent.srw = (srw_of(dp) | srw_of(uu)) & ~dp.br;       // (the delay slot of RTE must still be decoded)
     d_ent.u = uu;
     d_ent.pa = phys(uu.ra, bk); d_ent.pb = phys(uu.rb, bk); d_ent.pr = phys(6'd0, bk);
     d_ent.pw0 = phys(uu.wd0, bk); d_ent.pw1 = phys(uu.wd1, bk);
@@ -199,6 +208,7 @@ module sh4_core
   always_comb begin
     sx_ent = ib0;
     sx_ent.u = sx_u; sx_ent.sqstep = ib0.sqstep + 3'd1; sx_ent.sqlast = sx_last;
+    sx_ent.fri = mk_ri(sx_u, fpscr_o[19]);
     sx_ent.pa = phys(sx_u.ra, bk); sx_ent.pb = phys(sx_u.rb, bk); sx_ent.pw0 = phys(sx_u.wd0, bk); sx_ent.pw1 = phys(sx_u.wd1, bk);
     sx_ent.agb = (sx_u.am == AM_GBRD || sx_u.am == AM_GBR0) ? 2'd1 : (sx_u.am == AM_ABS) ? 2'd2 : 2'd0;
     case (sx_u.am)
@@ -215,10 +225,8 @@ module sh4_core
   assign srw_e = e.v & srw_of(e.u);
   assign srw_m = m.v & m.srw;
   logic ib0_srw, ib1_srw;
-  assign ib0_srw = ib0.v & ((srw_of(ib0.u) & ~ib0.u.br) | (ib0.sq & srw_of(dp_par0)));   // RTE: its delay slot must still be decoded
-  uop_t dp_par0;           // parent decode of ib0 (for the sequence case): ib0.ir decoded again
-  sh4_decode decp (.ir(ib0.ir), .pc(ib0.pc), .big_endian(big_endian), .up(dp_par0), .seq_step(3'd0), .us(), .seq_last());
-  assign ib1_srw = ib1.v & srw_of(ib1.u) & ~ib1.u.br;
+  assign ib0_srw = ib0.v & ib0.srw;
+  assign ib1_srw = ib1.v & ib1.srw;
   assign srw_pend = ib0_srw | ib1_srw | srw_e | srw_m;
 
   // =====================================================================================
@@ -277,14 +285,14 @@ module sh4_core
   sh4_byp byp_r (.idx(ib0.pr), .rfv(rd_q[95:64]),  .s0(w_p0), .s1(w_p1), .q(bvr));
   assign r15_rf = rd_q[127:96];
 
-  function automatic logic [2:0] fsel(input logic [4:0] idx, input logic ex_w0, input logic [4:0] ex_i0,
+  function automatic logic [1:0] fsel(input logic [4:0] idx, input logic ex_w0, input logic [4:0] ex_i0,
                                       input port_t mp0, input port_t mp1);
     // producer in EX (result will be in M port 0), producer in MEM (result will be in W port 0/1)
     logic s_m0, s_w1, s_w0;
     s_m0 = ex_w0 && (ex_i0 == idx);
     s_w1 = mp1.en && (mp1.idx == idx);
     s_w0 = mp0.en && (mp0.idx == idx);
-    fsel = s_m0 ? 3'b001 : s_w1 ? 3'b100 : s_w0 ? 3'b010 : 3'b000;
+    fsel = s_m0 ? 2'd1 : s_w1 ? 2'd3 : s_w0 ? 2'd2 : 2'd0;
   endfunction
   logic ex_w0;  assign ex_w0 = e.v & e.u.wr0 & ~e.exc;
   ebun_t e_n;
@@ -296,14 +304,14 @@ module sh4_core
     // address generation operands are arranged here so that the load / store unit adds two registered-select values:
     // base = register / GBR / zero, index = R0 / displacement / minus size / zero, store data from R0 when asked
     e_n.va = (ib0.agb == 2'd1) ? gbr : (ib0.agb == 2'd2) ? 32'd0 : bva;
-    e_n.sa = (ib0.agb != 2'd0) ? 3'b000 : fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1);
-    e_n.vb = u.sd_r0 ? bvr : bvb;
-    e_n.sb = u.sd_r0 ? fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1) : fsel(ib0.pb, ex_w0, e.pw0, m_p0, m_p1);
+    e_n.sa = (ib0.agb != 2'd0) ? 2'b00 : fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1);
+    e_n.vb = u.b_imm ? u.imm : u.sd_r0 ? bvr : bvb;
+    e_n.sb = u.b_imm ? 2'b00 : u.sd_r0 ? fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1) : fsel(ib0.pb, ex_w0, e.pw0, m_p0, m_p1);
     case (ib0.agi)
       3'd2:    begin e_n.vr = bvr;                              e_n.sr = fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1); end
-      3'd1:    begin e_n.vr = u.imm;                            e_n.sr = 3'b000; end
-      3'd3:    begin e_n.vr = (u.sz == 2'd0) ? 32'hFFFFFFFF : (u.sz == 2'd1) ? 32'hFFFFFFFE : 32'hFFFFFFFC; e_n.sr = 3'b000; end
-      default: begin e_n.vr = 32'd0;                            e_n.sr = 3'b000; end
+      3'd1:    begin e_n.vr = u.imm;                            e_n.sr = 2'b00; end
+      3'd3:    begin e_n.vr = (u.sz == 2'd0) ? 32'hFFFFFFFF : (u.sz == 2'd1) ? 32'hFFFFFFFE : 32'hFFFFFFFC; e_n.sr = 2'b00; end
+      default: begin e_n.vr = 32'd0;                            e_n.sr = 2'b00; end
     endcase
   end
 
@@ -316,9 +324,11 @@ module sh4_core
   //  EX
   // =====================================================================================
   logic [31:0] opa, opb, opr;
-  assign opa = e.sa[0] ? m_p0.data : e.sa[2] ? w_p1.data : e.sa[1] ? w_p0.data : e.va;
-  assign opb = e.sb[0] ? m_p0.data : e.sb[2] ? w_p1.data : e.sb[1] ? w_p0.data : e.vb;
-  assign opr = e.sr[0] ? m_p0.data : e.sr[2] ? w_p1.data : e.sr[1] ? w_p0.data : e.vr;
+  always_comb begin
+    case (e.sa) 2'd0: opa = e.va; 2'd1: opa = m_p0.data; 2'd2: opa = w_p0.data; default: opa = w_p1.data; endcase
+    case (e.sb) 2'd0: opb = e.vb; 2'd1: opb = m_p0.data; 2'd2: opb = w_p0.data; default: opb = w_p1.data; endcase
+    case (e.sr) 2'd0: opr = e.vr; 2'd1: opr = m_p0.data; 2'd2: opr = w_p0.data; default: opr = w_p1.data; endcase
+  end
   wire ev = e.v & ~e_kill & ~e.exc;
 
   // T / M / Q as seen by EX (the instruction in MEM may change them)
@@ -330,7 +340,7 @@ module sh4_core
   end
 
   logic [31:0] alu_b, alu_res, mt_res;  logic alu_t, alu_m, alu_q, mt_t;
-  assign alu_b = e.u.b_imm ? e.u.imm : opb;
+  assign alu_b = opb;                       // immediates are put in the operand at issue
   sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .t_out(alu_t), .m_out(alu_m), .q_out(alu_q));
   sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t));
 
@@ -406,10 +416,10 @@ module sh4_core
   logic [4:0]  fpu_ld_fn;
   logic [31:0] fpu_exc_pc, fpu_cw_data;
   logic [31:0] ld_val;
-  assign fp_go = ev & e.u.fp & ~x_start & ~rp_v & ~miss;
+  assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
   sh4_fpu fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .i_fop(ib0.u.fop), .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_fvn(ib0.u.fvn),
-               .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_val),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | miss | rp_v), .i_ri(ib0.fri),
+               .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
                .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack));
@@ -494,6 +504,7 @@ module sh4_core
       default: ld_val = big_endian ? bswap32(raw_ld) : raw_ld;
     endcase
   end
+  logic [31:0] ld_w;  assign ld_w = big_endian ? bswap32(raw_ld) : raw_ld;      // FP loads are always words
   assign miss = m.v & m.ld & ~m_mem_int & ~m_creg & dr_miss & ~ex_any & ~rp_v;
   assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg;
   assign dw_addr = m.ea; assign dw_data = m.wdat; assign dw_be = m.st_be; assign dw_op = m.st_op;

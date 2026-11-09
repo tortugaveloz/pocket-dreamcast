@@ -57,4 +57,16 @@ package sh4_fp_pkg;
     else if (e == 8'd0) s2d = {x[31], 63'd0};
     else begin ed = {3'b000, e} + 11'd896; s2d = {x[31], ed, f, 29'd0}; end
   endfunction
+
+  // FPR read indices of an FP-class micro-op (four read ports), decided when the instruction is decoded.
+  // fop is one of the sh4_pkg F_* codes (passed as a number to keep this package independent of it).
+  function automatic logic [19:0] fp_ri(input logic is_st, input logic is_dbl, input logic is_vec,
+                                        input logic [4:0] fn, input logic [4:0] fm, input logic [1:0] fvn);
+    logic [4:0] r0, r1, r2, r3;
+    r0 = fn; r1 = fm; r2 = 5'd0; r3 = 5'd0;               // FR0 on port 2 for FMAC
+    if (is_st) r0 = fm;                                    // store data
+    if (is_dbl) begin r0 = {fn[4:1], 1'b0}; r1 = {fn[4:1], 1'b1}; r2 = {fm[4:1], 1'b0}; r3 = {fm[4:1], 1'b1}; end
+    if (is_vec) begin r0 = {1'b0, fvn, 2'd0}; r1 = {1'b0, fvn, 2'd1}; r2 = {1'b0, fvn, 2'd2}; r3 = {1'b0, fvn, 2'd3}; end
+    fp_ri = {r3, r2, r1, r0};
+  endfunction
 endpackage

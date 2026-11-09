@@ -44,7 +44,7 @@ module sh4_fpu_divsqrt
     end
   end
 
-  typedef enum logic [2:0] {IDLE, RUN, DONE, OUT} st_t;
+  typedef enum logic [2:0] {IDLE, RUN, DONE0, DONE, OUT} st_t;
   st_t st;
   logic        sq, rm_r, s_q, rem_nz;
   logic [4:0]  cnt;
@@ -109,11 +109,12 @@ module sh4_fpu_divsqrt
         end
       end
       RUN: begin
-        rem <= rem_n; q <= q_n; root <= root_n; rem_nz <= (rem_n != 28'd0);
+        rem <= rem_n; q <= q_n; root <= root_n;
         if (sq) rad <= {rad[49:0], 2'b00};
         cnt <= cnt - 5'd1;
-        if (cnt == 5'd1) st <= DONE;
+        if (cnt == 5'd1) st <= DONE0;
       end
+      DONE0: begin rem_nz <= (rem != 28'd0); st <= DONE; end
       DONE: begin                       // round and pack into registers, present the result next cycle
         res_o <= spec ? res_r : rp[31:0]; fl_o <= spec ? fl_r : rp[37:32]; st <= OUT;
       end
