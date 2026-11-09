@@ -18,6 +18,8 @@ Current versions (round 2, area reduced; all close at 100 MHz):
 | ISP (`isp_tile`) | L = 4, autosort | 2,705 (2,702-2,708) | 3,138 (3,131-3,144) | 29 | 2 | +0.220 / +0.354; +0.420 / +0.403 | +0.056 | 103.3 (102.3-104.4) | yes (both) |
 | TSP back end (`tsp_shade`) | | 712 (711-712) | 777 (772-781) | 14 | 20 | +1.932 / +1.593; +1.719 / +1.674 | +0.084 | 122.4 (120.8-124.0) | yes (both) |
 | **`gpu_top`** (the two above, registers, palette RAM, interim command decoder, tile sequencer, write-back, sync generator) | balanced | **3,665 (3,664-3,666)** | 5,199 (5,185-5,213) | **54** | **23** | +0.553 / +0.645; +0.291 / +0.223 | +0.050 | 104.4 (103.0-105.9) | **yes (both)** |
+| TSP front end, part 1: texel addressing (`tsp_texel`): four texels' addresses a clock (wrap/clamp/flip, twiddled with square blocks, stride, VQ index, palette nibbles, mip offset), 5 stages | | 1,019 (1,013-1,024) | 616 (611-621) | 0 | 2 | +1.079 / +0.968; +1.352 / +1.059 | +0.161 | 113.9 (112.1-115.6) | yes (both) |
+| TSP front end, part 1: texel decoding (`tsp_texdec`): one texel a clock (1555, 565, 4444, YUV422, palette entries), 3 stages | | 152 (152-152) | 148 (147-148) | 0 | 3 | +3.340 / +3.300; +3.675 / +3.529 | +0.162 | 154.1 (150.2-158.1) | yes (both) |
 | `gpu_top` | area-optimised synthesis (`AGGRESSIVE AREA`) | 3,400 (3,392-3,407) | 5,185 (5,158-5,212) | 54 | 23 | -1.314 / -0.979; -1.247 / -0.795 | +0.053 | 88.7 (88.4-88.9) | no |
 
 Inside `gpu_top` (balanced, seed 1, the fitter's split): ISP 2,458 ALMs, TSP back end 509 (some of its inputs are constant
@@ -29,6 +31,12 @@ write-back's row offset 1.
 `tsp_shade`, `gpu_delay`, `gpu_sdpram`): `gpu_top` closes 100 MHz on both seeds standalone (balanced synthesis), every
 built block reachable from its ports, and its end-to-end test passes (`sim/gpu`, `make gpu`, 24 seeds). Its ports are in
 docs/gpu.md 11.
+
+Round 3 (so far): the two texel blocks above are measured standalone and **not yet wired into `gpu_top`** (the texel cache
+between them, which reads video memory, is the next piece); the checkpoint for the combined fit is unchanged. Notes for their
+use: the TSP needs four texels a clock, so four decoders; their YUV conversion's constant products (3 DSP each, 12 in all)
+should then be made in logic (shift-and-add, about +60 ALMs a decoder) or the pair's U/V decoded once; the addressing's
+1,019 ALMs are four full address computations, which could share the twiddle of the top-left texel (about -400, estimate).
 
 ### Before and after (round 1 -> round 2)
 
@@ -60,7 +68,7 @@ ALMs, back to ~5 clocks a pair), L = 2 (about -900).
 | ISP additions: punch-through, modifier volumes, pre-sort | 300-550 | 0 | 0-2 | logic counted from the design of docs/gpu.md 5.6 |
 | Object-list walker, record fetch | 300-400 | 0 | 2 | |
 | TA: FIFO, parser, conversions, per-triangle setup, binning | 1,000-1,700 | 2-3 | 6-10 | one shared multiplier, sequenced |
-| TSP front end: parameter cache, attribute setup and interpolation, 1/w, texture address (wrap, mip, twiddle, VQ, palette), texture cache, texel decode | 1,800-2,800 | 8-12 | 25-35 | |
+| TSP front end, the rest: parameter cache, attribute setup and interpolation, 1/w, mip level select, texel cache with VQ codebook and palette reads, YUV pairs (the texel addressing and decoding above are measured) | 1,200-2,000 | 6-10 | 25-35 | |
 | SPG and frame-buffer read-out | 300-450 | 0 | 2-4 | |
 | Registers, palette RAM, fog table | 300-450 | 0 | 5-6 | |
 | YUV converter | 150-250 | 1-2 | 1 | |
@@ -71,8 +79,13 @@ ALMs, back to ~5 clocks a pair), L = 2 (about -900).
 | | ALMs | DSP | M10K |
 |---|---|---|---|
 | Measured: `gpu_top` (ISP L = 4 with autosort, TSP back end, registers, palette, sequencer, write-back, SPG) | 3,665 | 23 | 54 |
-| Estimated: the blocks not built (table above, less the parts of registers, SPG and write-back now built, less the interim decoder) | 3,800-6,200 | 11-17 | 35-55 |
-| **GPU, complete (estimate)** | **7,500-9,900** | **34-40** | **89-109** |
+| Measured, not yet in `gpu_top`: texel addressing + four texel decoders (YUV in logic: +240 ALMs, -12 DSP, estimate) | 1,019 + 4 x 152 (+240) = 1,867 | 2 (+12 before the YUV change) | 0 |
+| Estimated: the blocks not built (table above) | 3,200-5,400 | 9-15 | 35-55 |
+| **GPU, complete (estimate)** | **8,700-10,900** | **34-40** | **89-109** |
+
+Round 3 raised the estimate: the texel path measured about 1,900 ALMs (with four decoders) against the 600-1,000 its share
+of the TSP front end's estimate allowed. Sharing the addressing between the four texels (about -400) is the first saving to
+make there.
 
 The estimates of the blocks not built are kept from round 1; the ISP came out at about twice its first estimate, so they
 are probably optimistic.
@@ -80,6 +93,6 @@ are probably optimistic.
 Against the device (18,480 ALMs, 66 DSP, about 308 M10K; MIRLO64's practical ceiling about 17,900-18,200 ALMs): the CPU's
 intermediate fits (coordinator, round 2) are about 5,500 ALMs / 26 M10K / 4 DSP with FIPR/FTRV serial on the FMA unit, 6,490
 / 28 / 8 with the parallel dot unit; AICA, Holly's system side, the memory controllers and the APF bridge and video are
-estimated at 6,100-8,100 ALMs. With the CPU at 5,500 the console comes to about 19,100-23,500 ALMs (20,100-24,500 with
-the parallel dot unit), against a practical ceiling of about 18,000: **1,000-5,500 ALMs too many**, before the GPU's next
+estimated at 6,100-8,100 ALMs. With the CPU at 5,500 the console comes to about 20,300-24,500 ALMs (21,300-25,500 with
+the parallel dot unit), against a practical ceiling of about 18,000: **2,300-6,500 ALMs too many**, before the GPU's next
 cuts (below and docs/gpu.md 8.3). DSP blocks (about 42-54 of 66) and block RAM (about 150-175 of 308) fit.

@@ -33,9 +33,11 @@ reasoned figure that has not been built). Estimates are given with a range.
   colour buffers, write-back packing): 712 ALMs, 20 DSP, 14 M10K; **`gpu_top`** (both, with the registers, palette RAM,
   interim command input, tile sequencer, write-back to video memory and sync generator, section 11): **3,665 ALMs, 23 DSP,
   54 M10K, closes 100 MHz on both seeds** (commit `a37a01b`, the checkpoint for the combined CPU + GPU fit).
-* **Area (section 8): the complete GPU is estimated at 7,500-9,900 ALMs, 34-40 DSP, 89-109 M10K. With the CPU's current
-  5,500-6,500 and the rest of the console, about 19,100-24,500 ALMs against a practical ceiling of about 18,000: it does not
-  fit yet** (1,000-5,500 too many); section 8.3 lists where the rest can come from. DSP blocks and block RAM fit.
+* Round 3: the texel addressing (1,019 ALMs, 2 DSP) and decoding (152 ALMs, 3 DSP) of the TSP front end are built and
+  close 100 MHz standalone; not yet in `gpu_top` (section 5c).
+* **Area (section 8): the complete GPU is estimated at 8,700-10,900 ALMs, 34-40 DSP, 89-109 M10K. With the CPU's current
+  5,500-6,500 and the rest of the console, about 20,300-25,500 ALMs against a practical ceiling of about 18,000: it does not
+  fit yet** (2,300-6,500 too many); section 8.3 lists where the rest can come from. DSP blocks and block RAM fit.
 * **Bandwidth (section 7):** a typical 640 x 480 scene at 60 frames/s needs about 280 MB/s of video-memory traffic (estimate:
   texture reads are the largest and least certain term). The Pocket can give that only with both PSRAMs in synchronous burst
   mode at 100 MHz (unverified: their speed grade is unknown) or with the frame buffers moved to the SDRAM.
@@ -286,6 +288,20 @@ of the exact plane through the rounded vertices. A triangle whose 1/w changes by
 (a sliver of an almost edge-on plane, under half a pixel thick across the gradient) gets its slope clamped: its few pixels
 take a wrong depth (1.2 % of the random triangles of that test, far fewer in real scenes, where such slivers are rare).
 
+## 5c. The TSP front end, first part (`rtl/gpu/tsp_texel.sv`, round 3)
+
+`tsp_texel` turns the integer texel coordinates of a bilinear quad's top-left texel into the four texels' video-memory
+addresses, a quad a clock, in five stages: the inputs registered; wrap, clamp (TSP word bits 16/15) or flip (18/17) in each
+direction; the index (twiddled: Morton order with v in the even bits inside the smaller side's square blocks, the blocks one
+after the other; non-twiddled: row-major with the width or TEXT_CONTROL's stride); its two parts added; the byte address from
+the texture control word's base and a mip-level offset given by the caller (16-bit texels 2 bytes, 8-bit palette 1, 4-bit
+palette half a byte with the low nibble first; VQ: the index byte of the 2 x 2 block at base + 2048, with the texel's place
+in the block for the code-book read that follows). `tsp_texdec` turns one texel into ARGB8888 in three stages (1555, 565,
+4444 with the bits repeated; YUV422 from the texel and its pair; palette entries in PAL_RAM_CTRL's format; bump maps opaque
+white until they are built). Both are checked against models written from these definitions (`sim/gpu/tb_tex.cpp`,
+`make tex`: 5 x 100,000 random cases each). Not built yet: the texel cache between them (reading video memory, the VQ code
+book and the palette RAM), the parameter fetch, the attribute planes and 1/w, the mip level.
+
 ## 5b. The TSP back end as built (`rtl/gpu/tsp_shade.sv`)
 
 One pixel a clock: four texels (ARGB8888, already decoded) and the bilinear fractions, base and offset colours, the fog
@@ -442,6 +458,17 @@ Clean room. Read for behaviour and register/format names only; no code or tables
 * Public descriptions of tile-based deferred rendering (PowerVR's own papers and patents on the ISP's per-tile hidden
   surface removal): the architecture of section 2.
 * KallistiOS `kernel/arch/dreamcast/include/dc/pvr/pvr_regs.h` (BSD): the register offsets used by `gpu_top` (round 2).
+* KallistiOS `kernel/arch/dreamcast/include/dc/pvr/pvr_header.h` (BSD, round 3): the bit fields of the polygon header's
+  TSP instruction word (V size 2:0, U size 5:3, shading instruction 7:6, mipmap bias 11:8, super-sample 12, filter 14:13,
+  clamp V/U 15/16, flip V/U 17/18, ignore texture alpha 19, use alpha 20, fog clamp 21, fog 23:22, accumulation-buffer
+  selects 24/25, blend destination 28:26 and source 31:29), of the texture control word (address in 8-byte units 20:0 (24:0
+  in the header's struct), stride 25, non-twiddled 26, pixel format 29:27, VQ 30, mipmap 31; the palette selector in 26:21
+  for 4-bit and 26:25 for 8-bit textures, from `pvr.h`), and of the parameter control and ISP/TSP words (list type 26:24,
+  strip end 28, colour format 5:4, texture 3, offset 2, Gouraud 1, 16-bit UV 0; depth compare 31:29, culling 28:27, depth
+  write disable 26). `tsp_texel` and `tsp_texdec` follow them.
+* Twiddled order (v in the even bits) and the YUV422 byte layout are taken from general descriptions and KallistiOS's texture
+  conversion conventions; the YUV422 layout (U in the even texel's low byte, V in the odd one's) and the conversion's
+  coefficients are to be checked on real hardware or against the CPU-side converters games ship.
 * Not looked at: emulator sources (flycast, reicast, redream) and any Sega SDK document.
 * MIRLO64 (same author): `docs/rdp.md`, `docs/psram.md`, `docs/mips.md` for the Pocket's measured memory figures and area
   ceiling. No code taken.
