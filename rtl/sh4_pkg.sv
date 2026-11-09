@@ -262,7 +262,7 @@ package sh4_pkg;
     logic        ill;       // illegal (or illegal in a delay slot) whatever the mode
     logic        priv;      // privileged: illegal in user mode
     logic        fpud;      // FPU instruction: disabled when SR.FD
-    logic [19:0] fri;       // FPR read indices of an FP-class micro-op
+    logic [2:0]  frf;       // FPR read index selection of an FP-class micro-op: {vector, double, store}
     logic [11:0] crm;       // control registers the micro-op reads (one-hot mask)
     logic        srw;       // the instruction (any of its micro-ops) changes SR / FPSCR: later decode waits for it to commit
     logic [1:0]  agb;       // address generation: base 0 = register, 1 = GBR, 2 = zero
@@ -288,6 +288,7 @@ package sh4_pkg;
     logic        pred;
     logic [4:0]  pw0, pw1;
     logic [11:0] cwm;            // control registers the micro-op writes
+    logic [5:0]  adc;            // adder controls (adder_ctl)
     logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores
     logic [1:0]  sa, sb, sr;     // forwarding selects (registered): 0 register value, 1 M port 0, 2 W port 0, 3 W port 1
   } ebun_t;
@@ -324,4 +325,18 @@ package sh4_pkg;
     logic        srw;
   } mbun_t;
 
+
+  // Adder controls of an ALU op, decided at issue: {inv, zero, ones, div, cin[1:0]}   cin: 0 none, 1 one, 2 T, 3 not T
+  function automatic logic [5:0] adder_ctl(input logic [5:0] op);
+    case (op)
+      A_ADDC:  adder_ctl = {1'b0, 1'b0, 1'b0, 1'b0, 2'd2};
+      A_SUB, A_SUBV:  adder_ctl = {1'b1, 1'b0, 1'b0, 1'b0, 2'd1};
+      A_SUBC:  adder_ctl = {1'b1, 1'b0, 1'b0, 1'b0, 2'd3};
+      A_NEG:   adder_ctl = {1'b1, 1'b1, 1'b0, 1'b0, 2'd1};
+      A_NEGC:  adder_ctl = {1'b1, 1'b1, 1'b0, 1'b0, 2'd3};
+      A_DT:    adder_ctl = {1'b0, 1'b0, 1'b1, 1'b0, 2'd0};
+      A_DIV1:  adder_ctl = {1'b0, 1'b0, 1'b0, 1'b1, 2'd0};
+      default: adder_ctl = 6'd0;
+    endcase
+  endfunction
 endpackage

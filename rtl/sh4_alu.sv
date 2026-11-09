@@ -5,6 +5,11 @@ module sh4_alu
   input  logic [5:0]  op,
   input  logic [31:0] a,        // Rn operand
   input  logic [31:0] b,        // Rm operand or immediate
+  input  logic        c_inv,       // adder controls (see adder_ctl in sh4_pkg)
+  input  logic        c_zero,
+  input  logic        c_ones,
+  input  logic        c_div,
+  input  logic [1:0]  c_cin,
   input  logic        t_in,
   input  logic        m_in,
   input  logic        q_in,
@@ -14,23 +19,22 @@ module sh4_alu
   output logic        q_out
 );
   // ---- one adder/subtractor serves ADD ADDC ADDV SUB SUBC SUBV NEG NEGC DT DIV1
+  //      (the operand preparation is decided at issue: c_inv / c_zero / c_ones / c_cin / c_div arrive registered)
   logic [31:0] ax, bx;
   logic        cin, div_sub;
   logic [32:0] sum;
   logic        ovf;
   always_comb begin
-    ax = a; bx = b; cin = 1'b0;
     div_sub = (q_in == m_in);                       // DIV1 subtracts when the old Q equals M
-    case (op)
-      A_ADDC:  cin = t_in;
-      A_SUB, A_SUBV:  begin bx = ~b; cin = 1'b1; end
-      A_SUBC:  begin bx = ~b; cin = ~t_in; end
-      A_NEG:   begin ax = 32'd0; bx = ~b; cin = 1'b1; end
-      A_NEGC:  begin ax = 32'd0; bx = ~b; cin = ~t_in; end
-      A_DT:    begin bx = 32'hFFFF_FFFF; end
-      A_DIV1:  begin ax = {a[30:0], t_in}; bx = div_sub ? ~b : b; cin = div_sub; end
-      default: ;
+    ax = c_div ? {a[30:0], t_in} : c_zero ? 32'd0 : a;
+    bx = c_ones ? 32'hFFFF_FFFF : (c_inv | (c_div & div_sub)) ? ~b : b;
+    case (c_cin)
+      2'd0: cin = 1'b0;
+      2'd1: cin = 1'b1;
+      2'd2: cin = t_in;
+      default: cin = ~t_in;
     endcase
+    if (c_div) cin = div_sub;
     sum = {1'b0, ax} + {1'b0, bx} + {32'd0, cin};
     ovf = (ax[31] == bx[31]) && (sum[31] != ax[31]);
   end

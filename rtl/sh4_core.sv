@@ -104,11 +104,11 @@ module sh4_core
     srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
            | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG || u.fop == F_SCHG));
   endfunction
-  function automatic logic [19:0] mk_ri(input uop_t uu, input logic pr);
+  function automatic logic [2:0] mk_frf(input uop_t uu, input logic pr);
     logic dbl;
     dbl = pr && (uu.fop == F_ADD || uu.fop == F_SUB || uu.fop == F_MUL || uu.fop == F_DIV || uu.fop == F_SQRT ||
                  uu.fop == F_CMPEQ || uu.fop == F_CMPGT || uu.fop == F_FTRC || uu.fop == F_CNVDS);
-    mk_ri = sh4_fp_pkg::fp_ri(uu.fop == F_ST, dbl, uu.fop == F_IPR || uu.fop == F_TRV, uu.fn, uu.fm, uu.fvn);
+    mk_frf = {uu.fop == F_IPR || uu.fop == F_TRV, dbl, uu.fop == F_ST};
   endfunction
   function automatic logic is_memop(input uop_t u);
     is_memop = u.is_ld | u.is_st | (u.mop != MO_NONE);
@@ -186,7 +186,7 @@ module sh4_core
     d_ent = '0;
     d_ent.v = 1'b1; d_ent.pc = d_pc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ds = dec_ds;
     d_ent.ill = dp.ill | (dec_ds & dp.noslot); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
-    d_ent.fri = mk_ri(uu, fpscr_o[19]);
+    d_ent.frf = mk_frf(uu, fpscr_o[19]);
     d_ent.crm = cr_rmask(uu);
     d_ent.srw = (srw_of(dp) | srw_of(uu)) & ~dp.br;       // (the delay slot of RTE must still be decoded)
     d_ent.u = uu;
@@ -211,7 +211,7 @@ module sh4_core
   always_comb begin
     sx_ent = ib0;
     sx_ent.u = sx_u; sx_ent.sqstep = ib0.sqstep + 3'd1; sx_ent.sqlast = sx_last;
-    sx_ent.fri = mk_ri(sx_u, fpscr_o[19]);
+    sx_ent.frf = mk_frf(sx_u, fpscr_o[19]);
     sx_ent.crm = cr_rmask(sx_u);
     sx_ent.pa = phys(sx_u.ra, bk); sx_ent.pb = phys(sx_u.rb, bk); sx_ent.pw0 = phys(sx_u.wd0, bk); sx_ent.pw1 = phys(sx_u.wd1, bk);
     sx_ent.agb = (sx_u.am == AM_GBRD || sx_u.am == AM_GBR0) ? 2'd1 : (sx_u.am == AM_ABS) ? 2'd2 : 2'd0;
@@ -304,7 +304,7 @@ module sh4_core
     e_n = '0;
     e_n.v = iss;
     e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ib0_ecode; e_n.pred = ib0.pred;
-    e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u);
+    e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop);
     // address generation operands are arranged here so that the load / store unit adds two registered-select values:
     // base = register / GBR / zero, index = R0 / displacement / minus size / zero, store data from R0 when asked
     e_n.va = (ib0.agb == 2'd1) ? gbr : (ib0.agb == 2'd2) ? 32'd0 : bva;
@@ -345,7 +345,7 @@ module sh4_core
 
   logic [31:0] alu_b, alu_res, mt_res;  logic alu_t, alu_m, alu_q, mt_t;
   assign alu_b = opb;                       // immediates are put in the operand at issue
-  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .t_out(alu_t), .m_out(alu_m), .q_out(alu_q));
+  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .t_out(alu_t), .m_out(alu_m), .q_out(alu_q));
   sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t));
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)
@@ -426,7 +426,7 @@ module sh4_core
   logic [31:0] ld_val;
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
   sh4_fpu fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | miss | rp_v), .i_ri(ib0.fri),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | miss | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
@@ -620,22 +620,23 @@ module sh4_core
   // =====================================================================================
   //  sequential logic
   // =====================================================================================
-  ibe_t ib0_n, ib1_n;
+  ibe_t ib0_n, ib0_b, ib1_n;
+  logic step_eff;
   always_comb begin
-    // issue-buffer update: pop / sequence step / load from DEC
-    ib0_n = ib0; ib1_n = ib1;
-    if (iss && !ib0.sqlast) ib0_n = sx_ent;                      // next micro-op of the same instruction
-    else if (pop) begin ib0_n = ib1; ib1_n = '0; end
+    // issue-buffer update: pop / load from DEC; the next micro-op of a sequence (a deep decode) is selected last
+    ib0_b = ib0; ib1_n = ib1;
+    if (pop) begin ib0_b = ib1; ib1_n = '0; end
     if (dec_take) begin
       if (pop || !ib0.v) begin
-        if (pop && ib1.v) ib1_n = d_ent; else ib0_n = d_ent;
+        if (pop && ib1.v) ib1_n = d_ent; else ib0_b = d_ent;
       end else ib1_n = d_ent;
-      if (pop && !ib1.v) ib0_n = d_ent;
     end
     if (fe_redir) begin
       ib1_n = '0;
-      if (!keep_ds) ib0_n = '0;
+      if (!keep_ds) ib0_b = '0;
     end
+    step_eff = iss & ~ib0.sqlast & (~fe_redir | keep_ds);
+    ib0_n = step_eff ? sx_ent : ib0_b;
   end
 
   always_ff @(posedge clk) begin
