@@ -84,6 +84,36 @@ package sh4_fp_pkg;
     d2s = {fl, r};
   endfunction
 
+  // The same conversion in two halves (one register stage between): d2s_a classifies and prepares the rounding,
+  // d2s_b increments and packs.  d2s_b(d2s_a(d, rm), rm, dn) == d2s(d, rm, dn).
+  function automatic logic [39:0] d2s_a(input logic [63:0] d, input logic rm);
+    logic [10:0] e; logic [51:0] f;
+    e = d[62:52]; f = d[51:0];
+    // {s, e==7FF, f==0, e==0, e>=1151, e<=896, up, inexact, ~e[7] e[6:0], f[51:29], fnan(f[51:29]==0)}
+    d2s_a = {d[63], (e == 11'h7FF), (f == 52'd0), (e == 11'd0), (e >= 11'd1151), (e <= 11'd896),
+             ~rm & f[28] & ((|f[27:0]) | f[29]), f[28] | (|f[27:0]), ~e[7], e[6:0], f[51:29], (f[51:29] == 23'd0)};
+  endfunction
+  function automatic logic [37:0] d2s_b(input logic [39:0] p, input logic rm, input logic dn);
+    logic s, emax, fz, ez, ebig, esml, up, inx, nz23; logic [30:0] sm; logic [31:0] r; logic [5:0] fl;
+    {s, emax, fz, ez, ebig, esml, up, inx} = p[39:32];
+    nz23 = p[0];
+    fl = 6'd0; r = 32'd0;
+    if (emax) begin
+      if (fz) r = {s, 8'hFF, 23'd0};
+      else begin r = {s, 8'hFF, p[23:1]}; if (nz23) r[0] = 1'b1; end
+    end else if (ez) begin
+      r = {s, 31'd0};
+      if (!fz && !dn) fl[FE] = 1'b1;
+    end else if (ebig) begin r = rm ? {s, 31'h7F7FFFFF} : {s, 31'h7F800000}; fl[FO] = 1'b1; fl[FI] = 1'b1; end
+    else if (esml) begin r = {s, 31'd0}; fl[FU] = 1'b1; fl[FI] = 1'b1; end
+    else begin
+      sm = p[31:1] + {30'd0, up};
+      if (sm[30:23] == 8'hFF) begin r = {s, 31'h7F800000}; fl[FO] = 1'b1; fl[FI] = 1'b1; end
+      else begin r = {s, sm}; fl[FI] = inx; end
+    end
+    d2s_b = {fl, r};
+  endfunction
+
   // Single to double (exact): denormals are zeros
   function automatic logic [63:0] s2d(input logic [31:0] x);
     logic [7:0] e; logic [22:0] f; logic [10:0] ed;
