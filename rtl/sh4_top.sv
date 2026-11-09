@@ -48,20 +48,23 @@ module sh4_top #(
   logic        creg_we, creg_re; logic [31:0] creg_addr, creg_wdata, creg_rdata;
   logic        ccr_ice, ici_pulse;
 
+  logic [1:0] c_ret_n; logic [31:0] c_dbg_pc, c_trc_pc; logic c_trc_v;
   sh4_core #(.FPU(FPU), .FIPR_SER(FIPR_SER)) core (.clk, .rst_n, .man_rst_n, .big_endian,
     .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .dr_req, .dr_st, .dr_addr, .dr_size, .dr_mv, .dr_done, .dr_xflush, .dr_data, .dr_miss, .replay_hold,
     .dw_req, .dw_addr, .dw_data, .dw_be, .dw_op, .dw_full,
     .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata,
     .irq_req, .irq_lvl, .irq_code, .nmi_req, .nmi_bl_en, .irq_ack, .irq_ack_nmi, .sleeping,
-    .ret_n, .dbg_pc, .trc_v, .trc_pc);
+    .ret_n(c_ret_n), .dbg_pc(c_dbg_pc), .trc_v(c_trc_v), .trc_pc(c_trc_pc));
+  // observation outputs, registered (one cycle late): they only feed a testbench or a debugger
+  always_ff @(posedge clk) begin ret_n <= c_ret_n; dbg_pc <= c_dbg_pc; trc_v <= c_trc_v; trc_pc <= c_trc_pc; end
 
   // ---- caches
   logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid, d_rd_last; logic [28:0] d_rd_addr;
   logic i_rd_req, i_rd_burst, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
   sh4_dcache dc (.clk, .rst,
     .e_req(dr_req), .e_st(dr_st), .e_addr(dr_addr),
-    .m_mv(dr_mv), .m_done(dr_done), .m_last(ret_n[0]), .x_flush(dr_xflush), .m_rdata(dr_data), .m_miss(dr_miss), .hold(replay_hold),
+    .m_mv(dr_mv), .m_done(dr_done), .m_last(c_ret_n[0]), .x_flush(dr_xflush), .m_rdata(dr_data), .m_miss(dr_miss), .hold(replay_hold),
     .w_req(dw_req), .w_addr(dw_addr), .w_data(dw_data), .w_be(dw_be), .w_op(dw_op), .w_full(dw_full),
     .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata, .ccr_ice, .ici_pulse,
     .rd_req(d_rd_req), .rd_addr(d_rd_addr), .rd_burst(d_rd_burst), .rd_ready(d_rd_ready),

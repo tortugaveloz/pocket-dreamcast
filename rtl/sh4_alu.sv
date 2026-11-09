@@ -14,6 +14,9 @@ module sh4_alu
   input  logic        m_in,
   input  logic        q_in,
   output logic [31:0] res,
+  output logic [31:0] res_sum,     // the result groups, for a select outside (res = the one of op)
+  output logic [31:0] res_shd,
+  output logic [31:0] res_oth,
   output logic        t_out,
   output logic        m_out,
   output logic        q_out
@@ -115,6 +118,7 @@ module sh4_alu
       default: ;
     endcase
     res   = sel_sum ? sum[31:0] : sel_shd ? sh_res : fres;
+    res_sum = sum[31:0]; res_shd = sh_res; res_oth = fres;
     t_out = sel_sum ? st_ : ft;
     m_out = sel_sum ? sm_ : fm;
     q_out = sel_sum ? sq_ : fq;

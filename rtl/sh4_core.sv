@@ -291,7 +291,8 @@ module sh4_core
   assign blk = srw_e | srw_m | (ib0.ds & rte_in_flight);
   assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~(dq_v & dec_ds));
   // after a redirect request only the pending delay slot may still issue
-  assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~(ib0.ds & rr_keep & ~rp_v)) & ~rp_wait & ~x_start;
+  // (an issue in the cycle an exception starts is harmless: EX is cleared and ib0 is discarded when the exception fires)
+  assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~(ib0.ds & rr_keep & ~rp_v)) & ~rp_wait;
   logic pop;  assign pop = iss;
 
   // ---- register file read (bypass from the write-back stage), forwarding selects (registered)
@@ -344,6 +345,17 @@ module sh4_core
       endcase
     end
     e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb; e_n.sqs = ib0.sqstep;
+    begin
+      logic s_sum, s_shd;
+      s_sum = (u.aop == A_ADD) | (u.aop == A_ADDC) | (u.aop == A_ADDV) | (u.aop == A_SUB) | (u.aop == A_SUBC) | (u.aop == A_SUBV) |
+              (u.aop == A_NEG) | (u.aop == A_NEGC) | (u.aop == A_DT) | (u.aop == A_DIV1);
+      s_shd = (u.aop == A_SHAD) | (u.aop == A_SHLD);
+      if (is_memop(u))   e_n.rs = (u.am == AM_PRE) ? 6'b100000 : 6'b000001;
+      else if (u.is_alu) e_n.rs = s_sum ? 6'b000001 : s_shd ? 6'b000010 : 6'b000100;
+      else if (u.is_mt)  e_n.rs = 6'b001000;
+      else if (u.crr)    e_n.rs = 6'b010000;
+      else               e_n.rs = 6'b000000;
+    end
   end
 
   // ISS-stage branch events
@@ -372,9 +384,9 @@ module sh4_core
     if (m.v && m.mq_we) begin m_f = m.m_val; q_f = m.q_val; end
   end
 
-  logic [31:0] alu_b, alu_res, mt_res;  logic alu_t, alu_m, alu_q, mt_t;
+  logic [31:0] alu_b, alu_res, mt_res, alu_sum, alu_shd, alu_oth;  logic alu_t, alu_m, alu_q, mt_t;
   assign alu_b = opb;                       // immediates are put in the operand at issue
-  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .t_out(alu_t), .m_out(alu_m), .q_out(alu_q));
+  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .m_out(alu_m), .q_out(alu_q));
   sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t));
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)
@@ -464,11 +476,9 @@ module sh4_core
   port_t mp0_n, mp1_n;
   always_comb begin
     logic [31:0] w0d;
-    if (is_memop(e.u))   w0d = (e.u.am == AM_PRE) ? ls_ea : alu_res;     // @-Rn: the address; @Rm+: ALU base + size
-    else if (e.u.is_alu) w0d = alu_res;
-    else if (e.u.is_mt)  w0d = mt_res;
-    else if (e.u.crr)    w0d = cr_val;
-    else                 w0d = 32'd0;
+    // one-hot select decided at issue (e.rs): @-Rn writes the address, @Rm+ the ALU's base + size
+    w0d = ({32{e.rs[0]}} & alu_sum) | ({32{e.rs[1]}} & alu_shd) | ({32{e.rs[2]}} & alu_oth) |
+          ({32{e.rs[3]}} & mt_res)  | ({32{e.rs[4]}} & cr_val)  | ({32{e.rs[5]}} & ls_ea);
     mp0_n = '{en: ev & e.u.wr0, ld: 1'b0, idx: e.pw0, data: w0d};
     mp1_n = '{en: ev & e.u.wr1, ld: 1'b1, idx: e.pw1, data: 32'd0};
   end
@@ -590,7 +600,7 @@ module sh4_core
   assign nmi_in = nmi_req_r & ~irq_ack & ~ack_d1 & ~ack_d2;
   assign lvl_ok = irq_in & (irq_lvl_r > sr_imask);
   assign irq_ok = sleep_q ? (nmi_in | lvl_ok) : ((nmi_in & (~sr_bl | nmi_bl_en_r)) | (lvl_ok & ~sr_bl));
-  assign boundary = ~ib0.ds & ~(~ib0.v & dq_v & dec_ds) & ~(ib0.v ? (ib0.sq & (ib0.sqstep != 3'd0)) : (dq_v & (dstep != 3'd0))) & ~rr_any & ~rp_wait;
+  assign boundary = ~(ib0.v & ib0.ds) & ~(~ib0.v & dq_v & dec_ds) & ~(ib0.v ? (ib0.sq & (ib0.sqstep != 3'd0)) : (dq_v & (dstep != 3'd0))) & ~rr_any & ~rp_wait;
   logic irq_ok_r;                                           // the acceptance condition one cycle old (the pipe is drained before it is acted on)
   always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any;
   assign irq_hold = irq_ok_r & boundary & ~x_busy;
@@ -660,10 +670,13 @@ module sh4_core
   logic k0, kd;
   assign k0 = ib0.v & ib0.ds & rr_keep & ~x_fire & ~rp_v;
   assign kd = dq_v & dec_ds & rr_keep & ~x_fire & ~rp_v & (~ib0.v | k0);
+  logic ib0_hold;
+  assign ib0_hold = ~dec_take;                  // (an entry that leaves without a successor: its data stays, invalid)
   always_comb begin
-    if (fe_redir)      ib0_n = (k0 & ~iss) ? ib0 : '0;
-    else if (dec_take) ib0_n = d_ent;
-    else               ib0_n = iss ? '0 : ib0;
+    ib0_n = ib0_hold ? ib0 : d_ent;
+    if (fe_redir)      ib0_n.v = k0 & ~iss & ib0.v;
+    else if (dec_take) ib0_n.v = 1'b1;
+    else               ib0_n.v = ib0.v & ~iss;
   end
 
   always_ff @(posedge clk) begin
@@ -680,14 +693,13 @@ module sh4_core
       // ---------------------------------------------------------------- pipeline registers
       ib0 <= ib0_n;
       if (x_start) ib0.pr <= 5'd23;             // R15 is read through the R0 port for SGR (ib0 is discarded at x_fire)
-      e <= (x_start | rp_v) ? '0 : e_n;
+      e <= e_n; if (x_start | rp_v) e.v <= 1'b0;          // (every use of a bundle's fields is qualified by its valid bit)
       e_kill <= br_redir & ~e.u.dly & ~x_start & ~rp_v & ~miss;
       m <= m_n;
-      m_p0 <= (x_start | rp_v) ? '0 : mp0_n;
-      m_p1 <= (x_start | rp_v) ? '0 : mp1_n;
+      m_p0 <= mp0_n; m_p1 <= mp1_n;
+      if (x_start | rp_v) begin m_p0.en <= 1'b0; m_p1.en <= 1'b0; end
       w_p0 <= wn0; w_p1 <= wn1;
-      if (x_start) begin m <= '0; m_p0 <= '0; m_p1 <= '0; end
-      if (rp_v) begin m <= '0; end
+      if (x_start | rp_v) m.v <= 1'b0;
       // the bundle that was in MEM when a replay flush starts is dropped (ok = 0 through rp_v); EX is cleared above
 
       // ---------------------------------------------------------------- redirect requests (registered)
