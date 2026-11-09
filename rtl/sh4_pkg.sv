@@ -263,6 +263,7 @@ package sh4_pkg;
     logic        priv;      // privileged: illegal in user mode
     logic        fpud;      // FPU instruction: disabled when SR.FD
     logic [19:0] fri;       // FPR read indices of an FP-class micro-op
+    logic [11:0] crm;       // control registers the micro-op reads (one-hot mask)
     logic        srw;       // the instruction (any of its micro-ops) changes SR / FPSCR: later decode waits for it to commit
     logic [1:0]  agb;       // address generation: base 0 = register, 1 = GBR, 2 = zero
     logic [2:0]  agi;       // ... index 0 = zero, 1 = immediate, 2 = R0, 3 = minus size, 4 = plus size
@@ -286,6 +287,7 @@ package sh4_pkg;
     logic [11:0] ecode;
     logic        pred;
     logic [4:0]  pw0, pw1;
+    logic [11:0] cwm;            // control registers the micro-op writes
     logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores
     logic [1:0]  sa, sb, sr;     // forwarding selects (registered): 0 register value, 1 M port 0, 2 W port 0, 3 W port 1
   } ebun_t;
@@ -305,6 +307,7 @@ package sh4_pkg;
     logic        st;           // store or maintenance operation presented at M
     logic [3:0]  st_be;
     logic [2:0]  st_op;        // 0 store, 1 OCBI, 2 PREF
+    logic [11:0] cwm;          // control registers written
     logic        memop;        // a load / store / maintenance access
     logic        mem_int;      // ... whose address is one of the registers owned by the core
     logic        creg;         // ... or one owned by the cache / store-queue block (classified in EX, registered)

@@ -184,6 +184,7 @@ module sh4_core
     d_ent.v = 1'b1; d_ent.pc = d_pc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ds = dec_ds;
     d_ent.ill = dp.ill | (dec_ds & dp.noslot); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
     d_ent.fri = mk_ri(uu, fpscr_o[19]);
+    d_ent.crm = cr_rmask(uu);
     d_ent.srw = (srw_of(dp) | srw_of(uu)) & ~dp.br;       // (the delay slot of RTE must still be decoded)
     d_ent.u = uu;
     d_ent.pa = phys(uu.ra, bk); d_ent.pb = phys(uu.rb, bk); d_ent.pr = phys(6'd0, bk);
@@ -208,6 +209,7 @@ module sh4_core
     sx_ent = ib0;
     sx_ent.u = sx_u; sx_ent.sqstep = ib0.sqstep + 3'd1; sx_ent.sqlast = sx_last;
     sx_ent.fri = mk_ri(sx_u, fpscr_o[19]);
+    sx_ent.crm = cr_rmask(sx_u);
     sx_ent.pa = phys(sx_u.ra, bk); sx_ent.pb = phys(sx_u.rb, bk); sx_ent.pw0 = phys(sx_u.wd0, bk); sx_ent.pw1 = phys(sx_u.wd1, bk);
     sx_ent.agb = (sx_u.am == AM_GBRD || sx_u.am == AM_GBR0) ? 2'd1 : (sx_u.am == AM_ABS) ? 2'd2 : 2'd0;
     case (sx_u.am)
@@ -237,10 +239,10 @@ module sh4_core
   assign ib0_ecode = ib0.pz ? EX_ADERR_R : (ib0.ill | (ib0.priv & ~sr_md)) ? (ib0.ds ? EX_SLOTILL : EX_ILLEGAL) : (ib0.ds ? EX_SLOTFPU : EX_FPUDIS);
   logic [11:0] cr_w_e, cr_w_m, cr_r_u;
   logic        rte_in_flight, mulk_in_e, e_ld, e_fplong, m_fplong, e_fcmp, e_fp;
-  assign cr_r_u = cr_rmask(u);
+  assign cr_r_u = ib0.crm;
   always_comb begin
-    cr_w_e = e.v ? cr_wmask(e.u) : 12'd0;
-    cr_w_m = m.v ? ((m.cw ? (12'd1 << m.cr) : 12'd0) | (m.wpr ? (12'd1 << CR_PR) : 12'd0) | ((m.rte | m.sets | m.clrs) ? (12'd1 << CR_SR) : 12'd0)) : 12'd0;
+    cr_w_e = e.v ? e.cwm : 12'd0;
+    cr_w_m = m.v ? m.cwm : 12'd0;
     rte_in_flight = (e.v & e.u.br & (e.u.bk == B_RTE)) | (m.v & m.rte);
     mulk_in_e = e.v & (e.u.mulk != MU_NONE);
     e_ld = e.v & e.u.is_ld;
@@ -299,7 +301,7 @@ module sh4_core
     e_n = '0;
     e_n.v = iss;
     e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ib0_ecode; e_n.pred = ib0.pred;
-    e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1;
+    e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u);
     // address generation operands are arranged here so that the load / store unit adds two registered-select values:
     // base = register / GBR / zero, index = R0 / displacement / minus size / zero, store data from R0 when asked
     e_n.va = (ib0.agb == 2'd1) ? gbr : (ib0.agb == 2'd2) ? 32'd0 : bva;
@@ -456,6 +458,7 @@ module sh4_core
     m_n.st = is_memop(e.u) & (e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_PREF);
     m_n.st_be = st_be_l;
     m_n.st_op = e.u.is_st ? 3'd0 : (e.u.mop == MO_OCBI ? 3'd1 : 3'd2);
+    m_n.cwm = e.cwm;
     m_n.memop = is_memop(e.u);
     m_n.mem_int = is_memop(e.u) & ls_core_sel;
     m_n.creg    = is_memop(e.u) & ls_creg_sel;
