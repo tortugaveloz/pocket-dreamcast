@@ -109,6 +109,9 @@ and its register write has landed; integer instructions run in the shadow of an 
 | FTRV | 15 | 26 | 22 | 1 (4 busy) / 5-8 |
 | FMOV load + store of one word | 11 | 11 | 11 | 1 / 2 |
 
+With FPSCR.PR = 1 (the same loop, `fadd dr2,dr0` / `fdiv dr2,dr0`; measured once, not part of `tests/bench_fp`):
+FADD 12 cycles (before: 18), FDIV 34 (before: 38): one cycle for the operand conversion, one for the second result word.
+
 An FP operation therefore costs about 5-6x the real chip's time for a dependent chain (about 9 cycles at 100 MHz against 3-4 at
 200 MHz) and, because nothing overlaps, more than that in throughput for independent operations. This is the largest
 performance risk of the CPU: a Dreamcast game spends a large share of its time in FIPR / FTRV / FMAC / FADD sequences. What it
@@ -119,4 +122,46 @@ dependent FMA steps 4 cycles apart (the sum of a step is fed back from the norma
 
 ## Area of the options (stage B)
 
-See docs/area.md.
+See docs/area.md for the CPU configurations. The FPU itself (Quartus 25.1, balanced, seeds 1 and 2, mean (min-max);
+"before" is commit 0d4ac6a, "after" this version; `tools/entity_table.py`):
+
+`sh4_core` with the FPU (`FPU=1`, `quartus/core.sdc`):
+
+| | ALMs | Registers | DSP | M10K | worst setup slack (ns) |
+|---|---|---|---|---|---|
+| before | 7966 (7963-7969) | 7522 (7516-7527) | 8 | 5 | -0.92 (-1.06 to -0.79) |
+| `FIPR_SER = 0` | 7201 (7189-7212) | 5217 (5207-5226) | 8 | 3 | -0.49 (-0.65 to -0.34) |
+| `FIPR_SER = 1` | 6231 (6209-6253) | 4276 (4266-4286) | 4 | 1 | -0.45 (-0.51 to -0.39) |
+
+(The failing paths are in the integer core, as before: `x_cnt` / issue buffer / GPR read address, `ret_n`; no FPU path
+is below +0.2 ns.)
+
+The FPU inside those compiles, per entity (ALMs / registers, seed 1 and 2):
+
+| Entity | before | `FIPR_SER = 0` | `FIPR_SER = 1` |
+|---|---|---|---|
+| controller (`sh4_fpu` own logic) | 807, 814 / 1625, 1626 | 488, 482 / 495, 517 | 469, 460 / 354, 363 |
+| FPR file (4 read ports) | 274, 273 (2 write ports, LVT) | 86, 86 (1 write port) | 86, 86 |
+| `sh4_fpu_cmp` (FCMP, was in misc + controller) | - | 97, 98 | 108, 100 |
+| `sh4_fpu_fma` | 945, 944 / 953, 978 | 718, 710 / 513, 519 | 813, 803 / 581, 581 |
+| `sh4_fpu_dot` (4 DSP) | 1176, 1175 / 1437, 1443 | 1048, 1055 / 859, 861 | - |
+| `sh4_fpu_misc` | 347, 350 / 279, 284 | 267, 257 / 168, 159 | 267, 269 / 167, 162 |
+| `sh4_fpu_divsqrt` | 256, 257 / 261, 251 | 227, 226 / 200, 205 | 234, 237 / 214, 207 |
+| **FPU total** | **3809 (3805-3813) / 4605**, 5 DSP, 5 M10K | **2923 (2915-2931) / 2248**, 5 DSP, 3 M10K | **1968 (1957-1979) / 1315**, 1 DSP, 1 M10K |
+
+Each block compiled alone (`quartus/clk_only.sdc`, virtual pins; ALMs, worst setup slack over all corners for seed 1 / seed 2):
+
+| Block | before | after |
+|---|---|---|
+| `sh4_fpu`, `FIPR_SER = 0` | 3928 (3926-3929), +0.06 / -0.01 | 3032 (3027-3037), +0.43 / +0.61 |
+| `sh4_fpu`, `FIPR_SER = 1` | - | 2066 (2061-2071), +0.39 / +0.76 |
+| `sh4_fpu_fma` | 1033 (1032-1033), +0.78 / +0.61 | 864 (863-864), +0.61 / +0.53 |
+| `sh4_fpu_dot` | 1358 (1356-1359), +0.87 / +0.64 | 1241 (1240-1241), +0.63 / +0.65 |
+| `sh4_fpu_misc` | 427 (426-427), +2.67 / +3.22 | 300 (299-300), +1.00 / +1.11 |
+| `sh4_fpu_divsqrt` | 324 (322-325), +0.26 / +0.36 | 307 (307), +1.87 / +2.04 |
+
+Where the registers went: the controller kept seven copies of operands (qr, cm_q, qs, ys, ft, the unit operand
+registers, dt_x/dt_y: about 1100 flops); now the issue-stage read is held in E and the units start from it. The FMA's
+101-bit datapath became 53 bits (enough for one correct rounding: exact where the exponents differ by 0 or 1, guard and
+sticky bits otherwise), and every unit carried a 38-bit special result through its pipeline (Quartus put those shift
+registers into M10K blocks); now an 8-bit summary of the special operands is carried and decided at the end.
