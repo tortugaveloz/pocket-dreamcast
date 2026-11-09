@@ -250,7 +250,7 @@ module tsp_shade (
         s13_pass <= s12_pass;
     end
 
-    // ---- write-back: packing (one clock after the read)
+    // ---- write-back: packing (the packed word three clocks after the read)
     logic        wb_v1;
     logic [9:0]  wb_p1;
     logic [2:0]  wb_m1;
@@ -274,20 +274,29 @@ module tsp_shade (
         t = {1'b0, v} + ({5'd0, d} >> (bits - 4));     // 5 bits: d/2 (0..7), 6 bits: d/4, 4 bits: d
         return t[8] ? 8'hFF : t[7:0];
     endfunction
+    // the buffer's word is registered first (the RAM's output is not on the packing's path)
+    logic [31:0] wb_c2;
+    logic        wb_v2, wb_d2, wb_k2;
+    logic [9:0]  wb_p2;
+    logic [2:0]  wb_m2;
+    logic [7:0]  wb_t2;
+    always_ff @(posedge clk) begin
+        wb_c2 <= cq[wb_buf_r]; wb_v2 <= wb_v1; wb_p2 <= wb_p1; wb_m2 <= wb_m1; wb_d2 <= wb_d1; wb_k2 <= wb_k1; wb_t2 <= wb_t1;
+    end
     always_ff @(posedge clk) begin
         logic [31:0] c; logic [7:0] r, g, bl, a, r5, g5, b5, g6, a4, r4, g4, b4; logic [3:0] d;
-        c = cq[wb_buf_r]; a = c[31:24]; r = c[23:16]; g = c[15:8]; bl = c[7:0];
-        d = wb_d1 ? bayer(wb_p1[1:0], wb_p1[6:5]) : 4'd0;
+        c = wb_c2; a = c[31:24]; r = c[23:16]; g = c[15:8]; bl = c[7:0];
+        d = wb_d2 ? bayer(wb_p2[1:0], wb_p2[6:5]) : 4'd0;
         r5 = dith(r, d, 5); g5 = dith(g, d, 5); b5 = dith(bl, d, 5); g6 = dith(g, d, 6);
         a4 = dith(a, d, 4); r4 = dith(r, d, 4); g4 = dith(g, d, 4); b4 = dith(bl, d, 4);
-        wo_valid <= wb_v1; wo_pix <= wb_p1;
-        case (wb_m1)
-            3'd0: wo_data <= {16'd0, wb_k1, r5[7:3], g5[7:3], b5[7:3]};
+        wo_valid <= wb_v2; wo_pix <= wb_p2;
+        case (wb_m2)
+            3'd0: wo_data <= {16'd0, wb_k2, r5[7:3], g5[7:3], b5[7:3]};
             3'd1: wo_data <= {16'd0, r5[7:3], g6[7:2], b5[7:3]};
             3'd2: wo_data <= {16'd0, a4[7:4], r4[7:4], g4[7:4], b4[7:4]};
-            3'd3: wo_data <= {16'd0, a >= wb_t1, r5[7:3], g5[7:3], b5[7:3]};
+            3'd3: wo_data <= {16'd0, a >= wb_t2, r5[7:3], g5[7:3], b5[7:3]};
             3'd4: wo_data <= {8'd0, r, g, bl};
-            3'd5: wo_data <= {{8{wb_k1}}, r, g, bl};
+            3'd5: wo_data <= {{8{wb_k2}}, r, g, bl};
             default: wo_data <= c;
         endcase
     end
