@@ -72,7 +72,7 @@ module sh4_fpu
   sh4_fpu_misc msc (.clk, .rst, .in_v(ms_v), .in_op(ms_op), .in_a(ms_a), .in_b(ms_b), .in_rm(rm[0]), .in_dn(dn),
                     .out_v(ms_ov), .out_res(ms_res), .out_flags(ms_fl), .out_t(ms_t));
   logic        dt_v, dt_ov; logic [127:0] dt_x, dt_y; logic [31:0] dt_res; logic [5:0] dt_fl;
-  sh4_fpu_dot dot (.clk, .rst, .in_v(dt_v), .in_x(dt_x), .in_y(dt_y), .in_rm(rm[0]), .in_dn(dn),
+  sh4_fpu_dot #(.PAR(4)) dot (.clk, .rst, .in_v(dt_v), .in_x(dt_x), .in_y(dt_y), .in_rm(rm[0]), .in_dn(dn), .ready(),
                    .out_v(dt_ov), .out_res(dt_res), .out_flags(dt_fl));
 
   // ------------------------------------------------------------ sequencing state

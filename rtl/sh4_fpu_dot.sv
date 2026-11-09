@@ -5,7 +5,9 @@
 // Six register stages.
 module sh4_fpu_dot
   import sh4_fp_pkg::*;
-(
+#(
+  parameter int PAR = 4        // multipliers: 4 = one pass per issue; 1 = one multiplier used four times (issue every 4 cycles)
+) (
   input  logic        clk,
   input  logic        rst,
   input  logic        in_v,
@@ -15,7 +17,8 @@ module sh4_fpu_dot
   input  logic        in_dn,
   output logic        out_v,
   output logic [31:0] out_res,
-  output logic [5:0]  out_flags
+  output logic [5:0]  out_flags,
+  output logic        ready      // can accept a new pass (always 1 with PAR = 4)
 );
   // ---------------------------------------------------------------- D1: classify, special cases
   logic [31:0] x [4];
@@ -69,12 +72,33 @@ module sh4_fpu_dot
   // ---------------------------------------------------------------- D2: the four products
   logic        v2, sp2, rm2; logic [31:0] spres2; logic [5:0] spfl2;
   logic [47:0] pm2 [4]; logic [9:0] ep2 [4]; logic ps2 [4]; logic pz2 [4];
-  always_ff @(posedge clk) begin
-    v2 <= v1 & ~rst; sp2 <= sp1; spres2 <= spres1; spfl2 <= spfl1; rm2 <= rm1;
-    for (int i = 0; i < 4; i++) begin
-      pm2[i] <= mx1[i] * my1[i]; ep2[i] <= ep1[i]; ps2[i] <= ps1[i]; pz2[i] <= pz1[i];
+  generate if (PAR == 4) begin : g_par
+    assign ready = 1'b1;
+    always_ff @(posedge clk) begin
+      v2 <= v1 & ~rst; sp2 <= sp1; spres2 <= spres1; spfl2 <= spfl1; rm2 <= rm1;
+      for (int i = 0; i < 4; i++) begin
+        pm2[i] <= mx1[i] * my1[i]; ep2[i] <= ep1[i]; ps2[i] <= ps1[i]; pz2[i] <= pz1[i];
+      end
     end
-  end
+  end else begin : g_ser
+    // one 24x24 multiplier, four cycles per pass; the first-stage registers hold the operands meanwhile
+    logic [2:0] cnt; logic busy_s;
+    logic [47:0] pser; logic [23:0] ma_s, mb_s;
+    assign ready = ~busy_s & ~v1;
+    always_comb begin ma_s = mx1[cnt[1:0]]; mb_s = my1[cnt[1:0]]; end
+    always_ff @(posedge clk) begin
+      v2 <= 1'b0;
+      if (rst) begin busy_s <= 1'b0; cnt <= 3'd0; end
+      else if (v1 && !busy_s) begin busy_s <= 1'b1; cnt <= 3'd0; end
+      else if (busy_s) begin
+        pser <= ma_s * mb_s;
+        if (cnt >= 3'd1) pm2[cnt[1:0] - 2'd1] <= pser;
+        cnt <= cnt + 3'd1;
+        if (cnt == 3'd4) begin busy_s <= 1'b0; pm2[3] <= pser; v2 <= 1'b1; sp2 <= sp1; spres2 <= spres1; spfl2 <= spfl1; rm2 <= rm1;
+          for (int i = 0; i < 4; i++) begin ep2[i] <= ep1[i]; ps2[i] <= ps1[i]; pz2[i] <= pz1[i]; end end
+      end
+    end
+  end endgenerate
 
   // ---------------------------------------------------------------- D3: normalise, find the largest exponent
   logic        v3, sp3, rm3; logic [31:0] spres3; logic [5:0] spfl3;
