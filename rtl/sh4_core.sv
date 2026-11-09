@@ -278,6 +278,7 @@ module sh4_core
     m_fplong = m.v & m.fpl;
   end
   logic mul_busy;
+  logic ex_w0;  assign ex_w0 = e.v & e.u.wr0 & ~e.exc;
   logic hz_ld, hz_cr, hz_mac, hz_fp, hz_misc, blk, need_ds, stall, iss;
   logic e_ldw;  logic [4:0] e_ldi;
   assign e_ldw = e.v & e.ef[4];
@@ -290,7 +291,9 @@ module sh4_core
     hz_fp  = (u.fp & (fpu_busy | e_fp | m_fplong | (u.fe & fpu_ser & ~pipe_empty)))
            | (touches_t(u) & (fpu_tpend | e_fcmp));
     // irreversible starts (multiplier, FPU) and stores/maintenance when the store path is full
-    hz_misc = ((u.mulk != MU_NONE || u.fp) & e_ld) | ((u.is_st | (u.mop != MO_NONE)) & dw_full);
+    hz_misc = ((u.mulk != MU_NONE || u.fp) & e_ld) | ((u.is_st | (u.mop != MO_NONE)) & dw_full)
+            // the shift amount of SHAD / SHLD is read at issue: a load in MEM (or a producer in EX, which the sequence excludes) waits
+            | (u.is_alu & (u.aop == A_SHAD || u.aop == A_SHLD) & ((m_p1.en & (m_p1.idx == ib0.pb)) | (ex_w0 & (e.pw0 == ib0.pb))));
   end
   assign need_ds = u.br & u.dly & ~ib0_ex;
   logic rr_any;  assign rr_any = rr_e_v | rr_i_v | rp_v;
@@ -322,7 +325,6 @@ module sh4_core
     s_w0 = mp0.en && (mp0.idx == idx);
     fsel = s_m0 ? 2'd1 : s_w1 ? 2'd3 : s_w0 ? 2'd2 : 2'd0;
   endfunction
-  logic ex_w0;  assign ex_w0 = e.v & e.u.wr0 & ~e.exc;
   ebun_t e_n;
   // register-indirect targets known at issue: RTS (PR is current: the control-register hazard holds it until writers commit),
   // JMP / JSR when the register needs no forwarding; they redirect from here like the statically predicted branches
@@ -356,6 +358,11 @@ module sh4_core
       endcase
     end
     e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb; e_n.sqs = ib0.sqstep;
+    begin
+      logic [31:0] shb;                          // Rm with the MEM-stage result bypassed (only bits 31 and 4:0 are used)
+      shb = (m_p0.en && m_p0.idx == ib0.pb) ? m_p0.data : bvb;
+      e_n.shn = shb[31]; e_n.sha = shb[31] ? ~shb[4:0] : shb[4:0];
+    end
     jp_iss = u.br & ((u.bk == B_RTS) | ((u.bk == B_JMP || u.bk == B_JSR) && fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1) == 2'b00));
     e_n.pred = ib0.pred | jp_iss;
     begin
@@ -398,7 +405,7 @@ module sh4_core
 
   logic [31:0] alu_b, alu_res, mt_res, alu_sum, alu_shd, alu_oth;  logic alu_t, alu_m, alu_q, mt_t;
   assign alu_b = opb;                       // immediates are put in the operand at issue
-  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .m_out(alu_m), .q_out(alu_q));
+  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .m_out(alu_m), .q_out(alu_q));
   sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t));
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)

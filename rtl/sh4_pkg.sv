@@ -290,6 +290,8 @@ package sh4_pkg;
     logic [2:0]  sqs;            // index of the micro-op within its instruction
     logic [11:0] cwm;            // control registers the micro-op writes
     logic [5:0]  adc;            // adder controls (adder_ctl)
+    logic        shn;            // SHAD / SHLD: the amount register is negative (shift right) ...
+    logic [4:0]  sha;            // ... and the right-shift amount less one bit (decided at issue)
     logic [5:0]  rs;             // result select, one-hot: 0 adder, 1 shifter, 2 other ALU, 3 MT, 4 control register, 5 address
     logic [7:0]  ef;             // flags used by the issue logic: 0 srw, 1 rte, 2 mul, 3 load, 4 load writes a register, 5 long FP, 6 FP, 7 FP compare
     logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores

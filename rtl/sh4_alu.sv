@@ -9,6 +9,8 @@ module sh4_alu
   input  logic        c_zero,
   input  logic        c_ones,
   input  logic        c_div,
+  input  logic        sh_neg,      // SHAD / SHLD shift amount, prepared at issue: Rm < 0 ...
+  input  logic [4:0]  sh_amt,      // ... and the amount for the right shifter
   input  logic [1:0]  c_cin,
   input  logic        t_in,
   input  logic        m_in,
@@ -51,8 +53,8 @@ module sh4_alu
     for (int i = 0; i < 32; i++) rev[i] = x[31 - i];
   endfunction
   always_comb begin
-    neg      = b[31];
-    amtx     = neg ? ~b[4:0] : b[4:0];             // a right shift by 32 - n is a shift by 31 - n and one more bit
+    neg      = sh_neg;
+    amtx     = sh_amt;                             // a right shift by 32 - n is a shift by 31 - n and one more bit
     fill     = (op == A_SHAD) && neg && a[31];
     rin      = a;                                  // already reversed by A_SHPRE when the shift is to the left
     sx1      = $signed({fill, rin}) >>> amtx;
