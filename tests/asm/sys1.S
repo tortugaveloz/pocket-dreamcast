@@ -258,7 +258,9 @@ cont:   mov.l   @(ST_EXPEVT,r13),r1
         cmp/eq  r4,r1                   /* SPC = the odd target */
         bt      1f
         fail    27
-1:      /* ---- user mode */
+1:      /* ---- user mode (SR.RB = 1 in user mode must still select bank 0) */
+        mov     #77,r1
+        ldc     r1,r5_bank              /* bank 0's r5 = 77 (RB=1 now: bank 0 is the "other" bank) */
         mov.l   usr_sr,r1
         ldc     r1,ssr
         mov.l   usr_pc,r1
@@ -273,6 +275,7 @@ cont:   mov.l   @(ST_EXPEVT,r13),r1
         nop
         .align  2
 usr_code:
+        ckI     r5,77,36                /* user code runs on bank 0 whatever RB says (clobbers r0 of bank 0) */
         stc     sr,r0                   /* privileged -> illegal instruction, skipped */
         mov.l   @(ST_CNT,r13),r1
         ckI     r1,1,30
@@ -333,7 +336,7 @@ trap1_a:.long   trap1
 ae1_a:  .long   ae1
 odd_a:  .long   0x00500101
 cont_a: .long   cont
-usr_sr: .long   0x00000000              /* MD=0 */
+usr_sr: .long   0x20000000              /* MD=0, RB=1 */
 usr_pc: .long   usr_code
 priv_sr:.long   0x600000F0
 u_hi:   .long   0x80000000

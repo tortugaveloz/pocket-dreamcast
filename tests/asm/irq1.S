@@ -14,6 +14,13 @@ start:
         bf      1b                      /* long enough for the request to appear */
         mov.l   @r13,r1
         ckI     r1,0,1                  /* not taken while masked */
+        mov.l   sr_eq,r1
+        ldc     r1,sr                   /* IMASK=5: a level-5 request is not above it */
+        mov     #20,r2
+6:      dt      r2
+        bf      6b
+        mov.l   @r13,r1
+        ckI     r1,0,6
         mov.l   sr_open,r1
         ldc     r1,sr                   /* IMASK=4 < 5 */
         mov     #20,r2
@@ -45,4 +52,5 @@ st_a:   .long   st
 vbr_a:  .long   0x00400000
 sr_masked: .long 0x400000F0
 sr_open:   .long 0x40000040
+sr_eq:     .long 0x40000050
 cnt_a:  .long   1000

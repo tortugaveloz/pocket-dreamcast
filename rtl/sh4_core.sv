@@ -121,8 +121,8 @@ module sh4_core
   localparam int FQ = 16;
   logic [28:0] fa;
   logic [1:0]  f_off;
-  logic        f_epoch, f_halt, pz_pend;
-  logic [2:0]  f_infl;
+  logic        f_halt, pz_pend;
+  logic [2:0]  f_infl, f_stale, f_infl_n;     // requests in flight; responses still to be dropped after a redirect
   logic [15:0] q_h  [FQ];
   logic        q_pz [FQ];
   logic [3:0]  qh, qt;
@@ -625,7 +625,10 @@ module sh4_core
   assign ok[0] = m[0].v & ~ex_any[0];
   assign ok[1] = m[1].v & ~ex_any[1] & ~(m[0].v & ex_any[0]);
 
-  assign frz = d_wait & ((ok[0] & (m[0].ld | m[0].st) & ~m[0].mem_int) | (ok[1] & (m[1].ld | m[1].st) & ~m[1].mem_int));
+  // d_wait: the memory system cannot take the load request in E or complete the access in M this cycle
+  logic e_has_ld;
+  assign e_has_ld = (evr[0] & e[0].u.is_ld) | (evr[1] & e[1].u.is_ld);
+  assign frz = d_wait & (e_has_ld | (ok[0] & (m[0].ld | m[0].st) & ~m[0].mem_int) | (ok[1] & (m[1].ld | m[1].st) & ~m[1].mem_int));
   assign adv = ~frz;
 
   // on-chip control registers visible at 0xFF00_00xx (stage A: TEA, TRA, EXPEVT, INTEVT)
@@ -755,8 +758,9 @@ module sh4_core
   // old epoch tag and its response is dropped.
   assign if_req    = ~f_halt & credit & ~iaerr_seq;
   assign if_addr   = {fa, 3'b000};
-  assign if_tag    = {f_epoch, f_off};
-  assign resp_ok   = if_rvalid & (if_rtag[2] == f_epoch) & ~x_start;
+  assign if_tag    = {1'b0, f_off};
+  assign resp_ok   = if_rvalid & (f_stale == 3'd0) & ~x_start;
+  assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
   assign off_r     = {1'b0, if_rtag[1:0]};
   assign enq_n     = resp_ok ? (3'd4 - off_r) : 3'd0;
   assign qh_n      = qh + {2'b00, nb};
@@ -779,7 +783,7 @@ module sh4_core
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0;
       reg_expevt <= rst_n ? 32'h20 : 32'h0;
-      fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_epoch <= 1'b0; f_halt <= 1'b0; f_infl <= 3'd0;
+      fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0;
       qh <= 4'd0; qt <= 4'd0; qc <= 5'd0;
       d_pc <= 32'hA000_0000;
       ds_pend <= 1'b0; ds_wait <= 1'b0; sq_act <= 1'b0; sq_step <= 3'd0;
@@ -918,13 +922,14 @@ module sh4_core
       else                 d_pc <= d_pc + {29'd0, nb, 1'b0};
 
       // ------------------------------------------------------------------ fetch unit
-      f_infl <= f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
+      f_infl <= f_infl_n;
+      if (x_start || (fe_redir && !x_fire)) f_stale <= f_infl_n;            // everything in flight belongs to the old stream
+      else if (if_rvalid && f_stale != 3'd0) f_stale <= f_stale - 3'd1;
       if (x_start) begin
-        f_epoch <= ~f_epoch; f_halt <= 1'b1; pz_pend <= 1'b0;
+        f_halt <= 1'b1; pz_pend <= 1'b0;
         qc <= 5'd0; qt <= qh; qh <= qh;
       end else begin
         if (fe_redir) begin
-          if (!x_fire) f_epoch <= ~f_epoch;
           f_halt <= tgt_fault; pz_pend <= tgt_fault;      // a fault on the target is queued next cycle as a poisoned entry
           fa <= tgt_f[31:3]; f_off <= tgt_f[2:1];
           qh <= qh_n;

@@ -1,0 +1,16 @@
+addc_cin_dropped @@ sh4_alu.sv @@ A_ADDC:  cin = t_in; @@ A_ADDC:  cin = 1'b0; @@ rand
+subv_ovf_wrong @@ sh4_alu.sv @@ A_ADDV, A_SUBV:  begin res = sum[31:0]; t_out = ovf; end @@ A_ADDV, A_SUBV:  begin res = sum[31:0]; t_out = sum[32]; end @@ rand
+div1_q_wrong @@ sh4_alu.sv @@ q_out = (a[31] == m_in) ? @@ q_out = (a[31] != m_in) ? @@ rand
+shad_fill_wrong @@ sh4_alu.sv @@ fill     = (op == A_SHAD) && neg && a[31]; @@ fill     = 1'b0; @@ rand
+fwd_s_stage_missing @@ sh4_fwd.sv @@ if      (s1.en && s1.idx == idx) q = s1.data; @@ // removed @@ rand
+pair_raw_ignored @@ sh4_core.sv @@ raw_ok = ~r; @@ raw_ok = 1'b1; @@ rand
+pair_tdep_ignored @@ sh4_core.sv @@ tdep_ok  = ~((u0.wr_t | u0.wr_mq) & (u1.rd_t | (u1.is_alu && u1.aop == A_DIV1))); @@ tdep_ok  = 1'b1; @@ rand
+load_use_hazard_missing @@ sh4_core.sv @@ hz0 = hz_ld0 \| hz_cr0 \| hz_mac0; @@ hz0 = hz_cr0 \| hz_mac0; @@ rand
+delay_slot_killed @@ sh4_core.sv @@ assign ekill1 = re_v & ~br_slot & ~e[0].u.dly; @@ assign ekill1 = re_v & ~br_slot; @@ rand
+load_sign_ext_wrong @@ sh4_core.sv @@ ld_val = ld_sx_m ? {{24{b[7]}}, b} : {24'd0, b}; @@ ld_val = {24'd0, b}; @@ rand
+muls_w_unsigned @@ sh4_mul.sv @@ MU_MULSW, MU_MACW: begin a1 @@ MU_MACW: begin a1 @@ rand
+postinc_size_wrong @@ sh4_core.sv @@ ls_ptr  = (ls_u.am == AM_PRE) ? ls_ea : (ls_base + ls_szb); @@ ls_ptr  = (ls_u.am == AM_PRE) ? ls_ea : (ls_base + 32'd1); @@ rand
+slot_illegal_spc @@ sh4_core.sv @@ isds_x ? (pc_x - 32'd2) : pc_x @@ isds_x ? pc_x : pc_x @@ sys
+trapa_spc_wrong @@ sh4_core.sv @@ is_tr ? (pc_x + 32'd2) @@ is_tr ? (pc_x + 32'd4) @@ sys
+bank_select_wrong @@ sh4_core.sv @@ assign bk = sr_md & sr_rb; @@ assign bk = sr_rb; @@ sys
+imask_compare @@ sh4_core.sv @@ assign lvl_ok = irq_req & (irq_lvl > sr_imask); @@ assign lvl_ok = irq_req & (irq_lvl >= sr_imask); @@ sys

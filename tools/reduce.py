@@ -14,9 +14,9 @@ $SH4-gcc -x assembler-with-cpp -DQEMU -c t.S -o q.o -m4 -I. 2>/dev/null && $SH4-
 $SH4-gcc -x assembler-with-cpp -c t.S -o r.o -m4 -I. 2>/dev/null && $SH4-ld -Ttext=0x400000 -Tdata=0x500000 -e _start -static r.o -o r.elf && $SH4-objcopy -O binary r.elf r.bin || exit 9
 dbuf=$($SH4-nm r.elf | awk '/ dbuf$/{{print $1}}'); dend=$($SH4-nm r.elf | awk '/ dbuf_end$/{{print $1}}'); len=$(( 0x$dend - 0x$dbuf ))
 python3 {T}/tools/sh4_iss.py r.elf q.dump $dbuf $(printf '%x' $len) 2>/dev/null || exit 8
-{T}/sim/build_{var}/Vsh4_core r.bin +dump=r.dump +dumpbase=$dbuf +dumplen=$(printf '%x' $len) +maxcyc=100000 > r.log || exit 7
+{T}/sim/build_{var}/Vsh4_core r.bin +dump=r.dump +dumpbase=$dbuf +dumplen=$(printf '%x' $len) +maxcyc=100000 $TBOPT > r.log || exit 7
 cmp -s q.dump r.dump && exit 0 || exit 1'''], capture_output=True)
-    return r.returncode == 1
+    return r.returncode in (1, 7)
 assert mismatch(src), "does not mismatch"
 a = next(i for i, l in enumerate(src) if l.startswith('Linit:')) + 1
 changed = True
