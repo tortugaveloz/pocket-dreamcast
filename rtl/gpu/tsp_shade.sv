@@ -4,7 +4,9 @@
 //
 // One pixel a clock in, its colour written 13 clocks later. Every multiplication has a stage of its own. Products that
 // share a factor (the bilinear filter's four channels, fog's three) are made two at a time in one 27 x 10 multiplication:
-// (d2 * 2^17 + d1) * f, whose low 17 bits are d1 * f (|d1 * f| < 2^16) and the rest d2 * f. 20 DSP blocks. Arithmetic (sim/gpu/tb_tsp.cpp's model is the specification):
+// P = (d2 * 2^17 + d1) * f + 2^16 + 128 + 128 * 2^17. The low 17 bits hold d1 * f + 128 + 2^16, never negative
+// (|d1 * f| < 2^16), so the rest is exactly d2 * f + 128: the rounded ((d * f + 128) >> 8) of both are bit fields of P
+// ({~P[16], P[15:8]} and P[36:25]). 20 DSP blocks. Arithmetic (sim/gpu/tb_tsp.cpp's model is the specification):
 //   lerp(a, b, f) = a + (((b - a) * f + 128) >> 8)      bilinear: f = 0..255 (in 256ths)
 //   blend(a, b, f) = lerp(a, b, f + f[7])               decal alpha, fog: f = 255 gives exactly b
 //   mul(x, y)     = (x * (y + y[7])) >> 8               modulate, blend factors: y = 255 is exactly 1
@@ -61,10 +63,14 @@ module tsp_shade (
     function automatic logic signed [36:0] pmul(input logic signed [9:0] d1, input logic signed [9:0] d2,
                                                 input logic signed [9:0] f);
         logic signed [26:0] x; x = $signed({d2, 17'd0}) + 27'(d1);
-        return x * f;
+        return x * f + 37'sh0_0101_0080;               // 2^16 + 128 + 128 * 2^17
     endfunction
-    function automatic logic signed [19:0] plo(input logic signed [36:0] p); return 20'($signed(p[16:0])); endfunction
-    function automatic logic signed [19:0] phi(input logic signed [36:0] p); return 20'((p >>> 17) + p[16]); endfunction
+    // the two rounded results, (d * f + 128) >> 8, as bit fields
+    function automatic logic signed [11:0] rlo(input logic signed [36:0] p); return 12'($signed({~p[16], p[15:8]})); endfunction
+    function automatic logic signed [11:0] rhi(input logic signed [36:0] p); return $signed(p[36:25]); endfunction
+    function automatic logic [7:0] fr(input logic [7:0] a, input logic signed [11:0] r);  // a + r
+        return 8'($signed({4'd0, a}) + r);
+    endfunction
 
     logic [NS:1] qv;
     logic        qb  [5:1];                 // the pixel of stages 1-5 (the hazard); stages 8 and 13 from delay lines
@@ -163,8 +169,8 @@ module tsp_shade (
         // 3: the rows; the differences along v
         for (int i = 0; i < 4; i++) begin
             logic [7:0] top, bot;
-            top = fin(s2_a[i],   i[0] ? phi(s2_p[i/2])     : plo(s2_p[i/2]));
-            bot = fin(s2_a[i+4], i[0] ? phi(s2_p[i/2 + 2]) : plo(s2_p[i/2 + 2]));
+            top = fr(s2_a[i],   i[0] ? rhi(s2_p[i/2])     : rlo(s2_p[i/2]));
+            bot = fr(s2_a[i+4], i[0] ? rhi(s2_p[i/2 + 2]) : rlo(s2_p[i/2 + 2]));
             s3_top[i] <= top; s3_d[i] <= dif(bot, top);
         end
         s3_fv <= s2_fv;
@@ -174,7 +180,7 @@ module tsp_shade (
         // 5: the texel; the shading instruction's operands
         begin
             logic [7:0] tex [4], ta, bs;
-            for (int i = 0; i < 4; i++) tex[i] = fin(s4_top[i], i[0] ? phi(s4_p[i/2]) : plo(s4_p[i/2]));
+            for (int i = 0; i < 4; i++) tex[i] = fr(s4_top[i], i[0] ? rhi(s4_p[i/2]) : rlo(s4_p[i/2]));
             ta = tex[3];
             for (int i = 0; i < 3; i++) begin
                 bs = ch(base4, i);
@@ -212,9 +218,9 @@ module tsp_shade (
         s9_p[1] <= pmul(s8_d[2], 10'sd0,  s10({1'b0, fogf8} + fogf8[7]));
         s9_col <= s8_col;
         // 10: the source colour; the destination arrives
-        s10_src[0] <= fog9 ? fin(s9_col[0], plo(s9_p[0])) : s9_col[0];
-        s10_src[1] <= fog9 ? fin(s9_col[1], phi(s9_p[0])) : s9_col[1];
-        s10_src[2] <= fog9 ? fin(s9_col[2], plo(s9_p[1])) : s9_col[2];
+        s10_src[0] <= fog9 ? fr(s9_col[0], rlo(s9_p[0])) : s9_col[0];
+        s10_src[1] <= fog9 ? fr(s9_col[1], rhi(s9_p[0])) : s9_col[1];
+        s10_src[2] <= fog9 ? fr(s9_col[2], rlo(s9_p[1])) : s9_col[2];
         s10_src[3] <= s9_col[3];
         s10_dst <= cq[buf8_r];
         // 11: the blend factors
