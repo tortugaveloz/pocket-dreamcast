@@ -30,9 +30,12 @@ module sh4_core
   input  logic [2:0]  if_rtag,
 
   // data port: request in EX (virtual address), data and miss flag in MEM
-  output logic        dr_req,
+  output logic        dr_req,         // any load / store / maintenance access in EX (the cache reads its tags now)
+  output logic        dr_st,          // ... and it is not a load
   output logic [31:0] dr_addr,
   output logic [1:0]  dr_size,
+  output logic        dr_mv,          // a genuine load is in MEM (not flushed, no exception): the cache may act on a miss
+  output logic        dr_done,        // ... and it completes this cycle
   input  logic [31:0] dr_data,
   input  logic        dr_miss,        // the load in MEM did not hit: it is replayed
   input  logic        replay_hold,    // the cache is still filling: delay the re-fetch of a replayed load
@@ -368,7 +371,8 @@ module sh4_core
       default: begin st_data_l = big_endian ? bswap32(ls_sd) : ls_sd; st_be_l = 4'b1111; end
     endcase
   end
-  assign dr_req  = ev & e.u.is_ld;           // speculative: faults and on-chip registers are sorted out in MEM
+  assign dr_req  = ev & is_memop(e.u);       // speculative: faults and on-chip registers are sorted out in MEM
+  assign dr_st   = ~e.u.is_ld;
   assign dr_addr = ls_ea;
   assign dr_size = e.u.sz;
 
@@ -511,7 +515,9 @@ module sh4_core
     endcase
   end
   logic [31:0] ld_w;  assign ld_w = big_endian ? bswap32(raw_ld) : raw_ld;      // FP loads are always words
-  assign miss = m.v & m.ld & dr_miss & ~ex_any & ~rp_v;       // dr_miss must be 0 for the on-chip register space
+  assign dr_mv   = m.v & m.ld & ~ex_any & ~rp_v;
+  assign miss    = dr_mv & dr_miss;
+  assign dr_done = dr_mv & ~dr_miss;       // dr_miss must be 0 for the on-chip register space
   assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg;
   assign dw_addr = m.ea; assign dw_data = m.wdat; assign dw_be = m.st_be; assign dw_op = m.st_op;
   assign creg_we    = ok & m.st & m_creg & (m.st_op == 3'd0);
@@ -546,8 +552,17 @@ module sh4_core
   logic pe_r;
   always_ff @(posedge clk) pe_r <= ~rst_any & ~e.v & ~m.v & ~w_p0.en & ~w_p1.en & ~m_p0.en & ~m_p1.en & ~iss;
   assign pipe_empty = pe_r;
-  assign lvl_ok = irq_req & (irq_lvl > sr_imask);
-  assign irq_ok = sleep_q ? (nmi_req | lvl_ok) : ((nmi_req & (~sr_bl | nmi_bl_en)) | (lvl_ok & ~sr_bl));
+  // the interrupt inputs are registered (one cycle of latency) and masked for two cycles after an acknowledge
+  logic irq_req_r, nmi_req_r, nmi_bl_en_r, ack_d1, ack_d2; logic [3:0] irq_lvl_r; logic [11:0] irq_code_r;
+  always_ff @(posedge clk) begin
+    irq_req_r <= irq_req; nmi_req_r <= nmi_req; nmi_bl_en_r <= nmi_bl_en; irq_lvl_r <= irq_lvl; irq_code_r <= irq_code;
+    ack_d1 <= irq_ack; ack_d2 <= ack_d1;
+  end
+  logic irq_in, nmi_in;
+  assign irq_in = irq_req_r & ~irq_ack & ~ack_d1 & ~ack_d2;
+  assign nmi_in = nmi_req_r & ~irq_ack & ~ack_d1 & ~ack_d2;
+  assign lvl_ok = irq_in & (irq_lvl_r > sr_imask);
+  assign irq_ok = sleep_q ? (nmi_in | lvl_ok) : ((nmi_in & (~sr_bl | nmi_bl_en_r)) | (lvl_ok & ~sr_bl));
   assign boundary = ~ib0.ds & ~(ib0.v & ib0.sq & (ib0.sqstep != 3'd0)) & ~rr_any & ~rp_wait & ~(ib0.v & ib0.u.br & ib0.u.dly & 1'b0);
   assign irq_hold = irq_ok & boundary & ~x_busy;
   assign irq_go   = irq_hold & pipe_empty;
@@ -707,8 +722,8 @@ module sh4_core
           x_code <= EX_FPU; x_is_trapa <= 1'b0; x_tra <= 8'd0; x_has_tea <= 1'b0; x_teav <= 32'd0; x_offv <= 32'h100; x_is_nmi <= 1'b0;
           x_spcv <= fp_isds ? (fpu_exc_pc - 32'd2) : fpu_exc_pc;
         end else begin
-          x_kind <= 2'd1; x_is_nmi <= nmi_req & (~sr_bl | nmi_bl_en | sleep_q);
-          x_code <= (nmi_req & (~sr_bl | nmi_bl_en | sleep_q)) ? EX_NMI : irq_code;
+          x_kind <= 2'd1; x_is_nmi <= nmi_in & (~sr_bl | nmi_bl_en_r | sleep_q);
+          x_code <= (nmi_in & (~sr_bl | nmi_bl_en_r | sleep_q)) ? EX_NMI : irq_code_r;
           x_spcv <= spc_next; x_has_tea <= 1'b0; x_is_trapa <= 1'b0; x_tra <= 8'd0; x_teav <= 32'd0; x_offv <= 32'h600;
         end
       end else if (x_busy) x_cnt <= x_cnt - 2'd1;

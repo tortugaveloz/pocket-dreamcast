@@ -1,0 +1,93 @@
+// SH-4 core with its operand and instruction caches and the shared read / separate write bus. This is the unit the
+// peripherals attach to (docs/cpu.md, "system interface").
+module sh4_top (
+  input  logic        clk,
+  input  logic        rst_n,
+  input  logic        man_rst_n,
+  input  logic        big_endian,
+  // interrupts
+  input  logic        irq_req,
+  input  logic [3:0]  irq_lvl,
+  input  logic [11:0] irq_code,
+  input  logic        nmi_req,
+  input  logic        nmi_bl_en,
+  output logic        irq_ack,
+  output logic        irq_ack_nmi,
+  output logic        sleeping,
+  // bus read channel: one request at a time, data returned in order
+  output logic        rd_req,
+  output logic [28:0] rd_addr,
+  output logic        rd_burst,
+  input  logic        rd_ready,
+  input  logic        rd_valid,
+  input  logic [63:0] rd_data,
+  input  logic        rd_last,
+  // bus write channel
+  output logic        wr_req,
+  output logic [28:0] wr_addr,
+  output logic [63:0] wr_data,
+  output logic [7:0]  wr_be,
+  output logic        wr_burst,
+  output logic        wr_last,
+  input  logic        wr_ready,
+  // observation
+  output logic [1:0]  ret_n,
+  output logic [31:0] dbg_pc,
+  output logic        trc_v,
+  output logic [31:0] trc_pc
+);
+  logic rst;
+  assign rst = ~rst_n | ~man_rst_n;
+
+  logic        if_req, if_ready, if_rvalid; logic [31:0] if_addr; logic [2:0] if_tag, if_rtag; logic [63:0] if_rdata;
+  logic        dr_req, dr_st, dr_mv, dr_done, dr_miss, replay_hold; logic [31:0] dr_addr, dr_data; logic [1:0] dr_size;
+  logic        dw_req, dw_full; logic [31:0] dw_addr, dw_data; logic [3:0] dw_be; logic [2:0] dw_op;
+  logic        creg_we, creg_re; logic [31:0] creg_addr, creg_wdata, creg_rdata;
+  logic        ccr_ice, ici_pulse;
+
+  sh4_core core (.clk, .rst_n, .man_rst_n, .big_endian,
+    .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
+    .dr_req, .dr_st, .dr_addr, .dr_size, .dr_mv, .dr_done, .dr_data, .dr_miss, .replay_hold,
+    .dw_req, .dw_addr, .dw_data, .dw_be, .dw_op, .dw_full,
+    .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata,
+    .irq_req, .irq_lvl, .irq_code, .nmi_req, .nmi_bl_en, .irq_ack, .irq_ack_nmi, .sleeping,
+    .ret_n, .dbg_pc, .trc_v, .trc_pc);
+
+  // ---- caches
+  logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid, d_rd_last; logic [28:0] d_rd_addr;
+  logic i_rd_req, i_rd_burst, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
+  sh4_dcache dc (.clk, .rst,
+    .e_req(dr_req), .e_st(dr_st), .e_addr(dr_addr),
+    .m_mv(dr_mv), .m_done(dr_done), .m_rdata(dr_data), .m_miss(dr_miss), .hold(replay_hold),
+    .w_req(dw_req), .w_addr(dw_addr), .w_data(dw_data), .w_be(dw_be), .w_op(dw_op), .w_full(dw_full),
+    .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata, .ccr_ice, .ici_pulse,
+    .rd_req(d_rd_req), .rd_addr(d_rd_addr), .rd_burst(d_rd_burst), .rd_ready(d_rd_ready),
+    .rd_valid(d_rd_valid), .rd_data, .rd_last(d_rd_last),
+    .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready);
+  sh4_icache ic (.clk, .rst, .ice(ccr_ice), .ici(ici_pulse),
+    .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
+    .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_burst(i_rd_burst), .rd_ready(i_rd_ready),
+    .rd_valid(i_rd_valid), .rd_data, .rd_last(i_rd_last));
+
+  // ---- read arbiter: data side first; one request outstanding
+  logic rd_busy, rd_own_i;
+  logic grant_d, grant_i;
+  assign grant_d = !rd_busy && d_rd_req;
+  assign grant_i = !rd_busy && !d_rd_req && i_rd_req;
+  assign rd_req   = grant_d | grant_i;
+  assign rd_addr  = grant_d ? d_rd_addr : i_rd_addr;
+  assign rd_burst = grant_d ? d_rd_burst : i_rd_burst;
+  assign d_rd_ready = grant_d & rd_ready;
+  assign i_rd_ready = grant_i & rd_ready;
+  assign d_rd_valid = rd_valid & rd_busy & ~rd_own_i;
+  assign i_rd_valid = rd_valid & rd_busy &  rd_own_i;
+  assign d_rd_last  = rd_last;
+  assign i_rd_last  = rd_last;
+  always_ff @(posedge clk) begin
+    if (rst) rd_busy <= 1'b0;
+    else begin
+      if (rd_req && rd_ready) begin rd_busy <= 1'b1; rd_own_i <= grant_i; end
+      if (rd_valid && rd_last) rd_busy <= 1'b0;
+    end
+  end
+endmodule
