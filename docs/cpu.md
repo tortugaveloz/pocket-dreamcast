@@ -10,14 +10,15 @@ everything that decides late is registered before it acts**. It is single issue 
 
 ## 1. Pipeline
 
-`rtl/sh4_core.sv` (parameters `BP` static prediction, `FPU`), `rtl/sh4_top.sv` (core + caches).
+`rtl/sh4_core.sv` (parameters `BP` static prediction, `FPU`, `FIPR_SER`, `BE` big-endian support), `rtl/sh4_top.sv` (core +
+caches; parameter `OBS` keeps the testbench observation outputs).
 
 | Stage | Work |
 |---|---|
-| F | fetch queue: 64-bit windows (4 halfwords) from the instruction port, 16 halfword entries, address-error "poisoned" entries; a response goes straight to the DQ register when the queue is empty (bypass) |
-| DQ | output register of the queue: the halfword being decoded |
-| DEC | decode (`sh4_decode.sv`) into an issue-buffer entry (two entries): micro-op, bank-resolved register numbers, the control registers it reads, FPR read-index flags, static prediction (BRA/BSR, BT/BF with a negative displacement), expansion of multi-micro-op instructions |
-| ISS | exception flags (illegal, privileged, FPU disabled: from SR now), hazards, register read with the write-back bypass, **operand arrangement** (below), forwarding selects (registered), FPR operand read |
+| F | fetch queue: 64-bit windows (4 halfwords) from the instruction port, 8 halfword entries, address-error "poisoned" entries; a response goes straight to the DQ register when the queue is empty (bypass). A backward BT/BF without delay slot is recognised as it enters DQ (opcode bits and one adder) and redirects the fetch in the next cycle |
+| DQ | output register of the queue: the halfword being decoded. A multi-micro-op instruction stays here while its micro-ops are decoded, one per cycle (`dstep`) |
+| DEC | decode (`sh4_decode.sv`) into the issue register `ib0` (one entry): micro-op, bank-resolved register numbers, the control registers it reads, FPR read-index flags, static prediction; BRA/BSR and BT/S, BF/S with a negative displacement redirect the fetch from here (registered, acting once the delay slot is in DQ) |
+| ISS | exception flags (illegal, privileged, FPU disabled: from SR now), hazards, register read with the write-back bypass, **operand arrangement** (below), forwarding selects (registered), FPR operand read. RTS, and JMP/JSR whose register needs no forwarding, redirect from here |
 | EX | operand forwarding with the registered selects, ALU / compare / address generation / branch resolution, multiplier and FPU start |
 | MEM | data access result, exceptions, architectural commit |
 | WB | register-file write |
@@ -31,8 +32,10 @@ Real SH-4: five integer stages, two instructions per cycle. Here seven stages in
   immediate (as the second ALU operand), the store data (R0 for the `R0,@(disp,Rn)` forms) and the branch operands (target
   = va + vb: register, register + pc + 4, PR, SPC, or the decoded pc-relative target) into `va/vb/vr`. In EX only the
   forwarding mux (4:1, 2-bit registered select, two copies of the select) remains in front of one adder.
-* **Registered redirects.** A branch resolved in EX, a predicted branch at ISS, a cache replay and an exception request a
-  redirect through a register; the fetch of the target starts in the cycle the request is acted on.
+* **Registered redirects.** A branch resolved in EX, a jump known at ISS, a static prediction in DEC or DQ, a cache replay and an
+  exception request a redirect through a register; the fetch of the target starts in the cycle the request is acted on. Only
+  the delay slot of a *delayed* redirecting branch is kept (in `ib0` and the rest of its micro-ops in DQ); everything else
+  behind the branch is dropped, so a wrong-path slot is never issued (`tests/asm/wrongpath1.S`).
 * **Replay instead of freeze.** A data-cache miss does not stop the pipeline: the load is flushed with everything behind it
   and fetched again after `replay_hold` drops (the line has arrived). No signal fans out from the cache to the whole core.
   Multi-micro-op instructions are built so that a replay from the instruction's first micro-op is harmless (the loads come
@@ -40,8 +43,12 @@ Real SH-4: five integer stages, two instructions per cycle. Here seven stages in
 * **Decode-time flags.** Everything the issue logic needs about the instruction in E and M (does it read/write SR, is it an
   RTE, a multiply, an FP op, a load that writes a register ...) is a registered bit (`ef`), not a decode of the uop.
 * **Deferred exception flags.** Illegal/privileged/FPU-disabled are evaluated at ISS from the live SR, not at DEC.
-* **Issue buffer.** The candidates for "issued" and "not issued" are formed from registered state; `iss` is the last select.
-* **Pipelined units.** FPU and multiplier units are deeply pipelined (FMA 10 stages, dot 11, misc 4, MAC 4); see fpu.md.
+* **Issue register.** One decoded entry; its data is either held or loaded with the decoded entry (one select), only the valid
+  bit depends on the flush rules. A delayed branch issues when its slot is in DQ. Flushes clear only valid bits.
+* **Late selects at the end.** The DEC fields are formed for the plain decode and for the sequence step in parallel and the
+  multi-micro-op flag (a flat function of the opcode) selects last; the EX result is an AND-OR of the adder, shifter, other ALU,
+  control-register and address results with a one-hot select decided at issue; the SHAD/SHLD shift amount is prepared at issue.
+* **Pipelined units.** FPU and multiplier units are pipelined (FMA 7 stages, dot 8, FLOAT/FTRC 3, MAC 4); see fpu.md.
 
 ### 1.2 Latencies and cycle counts
 
@@ -92,16 +99,20 @@ rules were removed from the RTL (the old file is kept in git history).
 ### Multi-micro-op instructions
 
 MAC.W, MAC.L, SHAD, SHLD, TAS.B, TST.B/AND.B/OR.B/XOR.B #imm,@(R0,GBR), every LDC.L/LDS.L/STC.L/STS.L, FMOV with
-SZ=1 (and FMOV @(R0,Rm) in that mode: address first) expand in DEC into ordinary micro-ops (`sh4_decode.sv`, sequence part),
-which use two hidden register-file entries (24, 25) and flow through the normal pipeline. The loads of a sequence come
-first and the pointer updates last, so that a cache-miss replay from the first micro-op repeats only harmless work. A
-fault in a later micro-op of MAC leaves the pointer registers already incremented (the real chip is precise here).
+SZ=1 (and FMOV @(R0,Rm) in that mode: address first) expand in DEC into ordinary micro-ops (`sh4_decode.sv`, sequence part):
+the instruction stays in DQ and one micro-op per cycle is decoded into the issue register. They use two hidden register-file
+entries (24, 25) and flow through the normal pipeline. The loads of a sequence come first and the pointer updates last; a
+cache-miss replay resumes at the micro-op that missed (`dstep` is reloaded with its index), so two loads of one instruction
+that map to the same line cannot evict each other for ever. Interrupts are not taken between the micro-ops of one instruction.
+A fault in a later micro-op of MAC leaves the pointer registers already incremented (the real chip is precise here).
 
 ### Register file
 
-24 architectural registers (R0-R7 bank 0, R0-R7 bank 1, R8-R15) plus the two temporaries, `sh4_regfile.sv`: six
-asynchronous-read ports (read address registered at issue) and two write ports built from MLAB memory blocks as a live-value
-table. Bank selection (`SR.MD & SR.RB`) happens in DEC; `LDC/STC Rm_BANK` use the other bank.
+24 architectural registers (R0-R7 bank 0, R0-R7 bank 1, R8-R15) plus the two temporaries, `sh4_regfile.sv`: three
+read ports (Rm/Rn, the other operand, R0; the read address is the issue register's field, absorbed into the MLAB address
+register) and two write ports (ALU/pointer result, load data) built from MLAB memory blocks as a live-value table. SGR is
+read through the R0 port when an exception starts (the port's index is forced to R15). Bank selection (`SR.MD & SR.RB`)
+happens in DEC; `LDC/STC Rm_BANK` use the other bank.
 
 ## 2. Exceptions, interrupts, reset
 

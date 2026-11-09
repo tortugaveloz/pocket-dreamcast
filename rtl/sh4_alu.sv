@@ -20,6 +20,8 @@ module sh4_alu
   output logic [31:0] res_shd,
   output logic [31:0] res_oth,
   output logic        t_out,
+  output logic        t_sum,       // T of the adder group / of the other ops, for a select outside
+  output logic        t_oth,
   output logic        m_out,
   output logic        q_out
 );
@@ -77,7 +79,7 @@ module sh4_alu
       A_ADDC:  st_ = sum[32];
       A_SUBC, A_NEGC:  st_ = ~sum[32];
       A_ADDV, A_SUBV:  st_ = ovf;
-      A_DT:    st_ = (sum[31:0] == 32'd0);
+      A_DT:    st_ = (a == 32'd1);                 // (Rn - 1 == 0, without waiting for the adder)
       A_DIV1: begin
         // tmp1 is the borrow (subtract) or carry (add); the new Q is tmp1 when (shifted-out MSB == M), else its inverse
         sq_ = (a[31] == m_in) ? (div_sub ? ~sum[32] : sum[32]) : (div_sub ? sum[32] : ~sum[32]);
@@ -120,7 +122,7 @@ module sh4_alu
       default: ;
     endcase
     res   = sel_sum ? sum[31:0] : sel_shd ? sh_res : fres;
-    res_sum = sum[31:0]; res_shd = sh_res; res_oth = fres;
+    res_sum = sum[31:0]; res_shd = sh_res; res_oth = fres; t_sum = st_; t_oth = ft;
     t_out = sel_sum ? st_ : ft;
     m_out = sel_sum ? sm_ : fm;
     q_out = sel_sum ? sq_ : fq;

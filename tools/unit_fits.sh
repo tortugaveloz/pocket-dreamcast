@@ -8,7 +8,7 @@ export SDC=$T/quartus/clk_only.sdc
 mkdir -p $F/snap_U; rm -f $F/snap_U/*.sv; cp $T/rtl/*.sv $F/snap_U/; export RTL_DIR=$F/snap_U
 jobs=()
 for s in 1 2 3; do
-  for u in "fma:sh4_fpu_fma:" "divsqrt:sh4_fpu_divsqrt:" "misc:sh4_fpu_misc:" "dot4:sh4_fpu_dot:PAR=4" "dot1:sh4_fpu_dot:PAR=1" "dcache:sh4_dcache:" "icache:sh4_icache:" "fpu:sh4_fpu:"; do
+  for u in "fma:sh4_fpu_fma:" "divsqrt:sh4_fpu_divsqrt:" "misc:sh4_fpu_misc:" "dot:sh4_fpu_dot:" "mul:sh4_mul:" "dcache:sh4_dcache:" "icache:sh4_icache:" "fpu:sh4_fpu:FIPR_SER=0" "fpus:sh4_fpu:FIPR_SER=1"; do
     jobs+=("$s ${u}")
   done
 done

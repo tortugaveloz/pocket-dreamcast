@@ -211,7 +211,16 @@ module sh4_core
   endfunction
   logic        d_seq, d_last;
   assign d_seq  = seq_of(d_ir, fp_sz);
-  assign d_last = ~d_seq | dsl;                         // the micro-op decoded now is the instruction's last
+  // index of the last micro-op of a sequence, flat from the opcode (for an illegal opcode the value does not matter: it faults)
+  function automatic logic [2:0] seq_lastidx(input logic [15:0] x);
+    case (x[15:12])
+      4'h0:    seq_lastidx = 3'd4;                                                            // MAC.L
+      4'h4:    seq_lastidx = (x[3:0] == 4'hF) ? 3'd4 : (x[3:0] == 4'hB) ? 3'd3 : 3'd1;       // MAC.W, TAS.B, the rest
+      4'hC:    seq_lastidx = (x[9:8] == 2'b00) ? 3'd1 : 3'd2;                                 // TST.B / AND.B XOR.B OR.B
+      default: seq_lastidx = (x[3:0] == 4'h6 || x[3:0] == 4'h7 || x[3:0] == 4'h9) ? 3'd2 : 3'd1;   // FMOV, SZ = 1
+    endcase
+  endfunction
+  assign d_last = ~d_seq | (dstep == seq_lastidx(d_ir));   // the micro-op decoded now is the instruction's last
   // the fields derived from a micro-op are formed for the plain decode and the sequence step in parallel, selected last
   function automatic ibe_t mk_ent(input uop_t uu, input logic bank, input logic pr);
     ibe_t r;
@@ -248,6 +257,7 @@ module sh4_core
   end
 `ifdef VERILATOR
   always_ff @(posedge clk) if (dq_v && d_seq != (dp.seq | (dp.fmov2 & fp_sz))) $error("seq_of disagrees with the decoder: %h", d_ir);
+  always_ff @(posedge clk) if (dq_v && d_seq && !dp.ill && d_last != dsl) $error("seq_lastidx disagrees with the decoder: %h %d", d_ir, dstep);
 `endif
 
   // the decode of the instruction after an SR / FPSCR writer must wait for the writer to commit (bank, privilege, SZ ...)
@@ -373,6 +383,7 @@ module sh4_core
       s_sum = (u.aop == A_ADD) | (u.aop == A_ADDC) | (u.aop == A_ADDV) | (u.aop == A_SUB) | (u.aop == A_SUBC) | (u.aop == A_SUBV) |
               (u.aop == A_NEG) | (u.aop == A_NEGC) | (u.aop == A_DT) | (u.aop == A_DIV1);
       s_shd = (u.aop == A_SHAD) | (u.aop == A_SHLD);
+      e_n.ts = u.is_alu ? (s_sum ? 3'b001 : 3'b010) : 3'b100;
       if (is_memop(u))   e_n.rs = (u.am == AM_PRE) ? 6'b100000 : 6'b000001;
       else if (u.is_alu) e_n.rs = s_sum ? 6'b000001 : s_shd ? 6'b000010 : 6'b000100;
       else if (u.crr)    e_n.rs = 6'b010000;
@@ -406,9 +417,9 @@ module sh4_core
     if (m.v && m.mq_we) begin m_f = m.m_val; q_f = m.q_val; end
   end
 
-  logic [31:0] alu_b, alu_res, mt_res, alu_sum, alu_shd, alu_oth;  logic alu_t, alu_m, alu_q, mt_t;
+  logic [31:0] alu_b, alu_res, mt_res, alu_sum, alu_shd, alu_oth;  logic alu_tsum, alu_toth;  logic alu_t, alu_m, alu_q, mt_t;
   assign alu_b = opb;                       // immediates are put in the operand at issue
-  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .m_out(alu_m), .q_out(alu_q));
+  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .t_sum(alu_tsum), .t_oth(alu_toth), .m_out(alu_m), .q_out(alu_q));
   sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t));
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)
@@ -527,7 +538,7 @@ module sh4_core
     m_n.ld = is_memop(e.u) & e.u.is_ld;
     m_n.ld_sz = e.u.sz; m_n.ld_sx = e.u.sx;
     m_n.fpl = is_memop(e.u) & e.u.fpl; m_n.fn5 = e.u.fn;
-    m_n.t_we = e.u.wr_t; m_n.t_val = e.u.is_alu ? alu_t : mt_t;
+    m_n.t_we = e.u.wr_t; m_n.t_val = (e.ts[0] & alu_tsum) | (e.ts[1] & alu_toth) | (e.ts[2] & mt_t);
     m_n.mq_we = e.u.wr_mq; m_n.m_val = alu_m; m_n.q_val = alu_q;
     m_n.cw = e.u.crw; m_n.cr = e.u.cr;
     m_n.wpr = e.u.wpr;
@@ -704,22 +715,16 @@ module sh4_core
   // issue-buffer update.  Everything is decided from registered state except 'iss' (the last select): the candidates for the
   // "issued" and "not issued" cases are formed first.
   // the delay slot of a redirecting delayed branch is kept, all of its micro-ops: the one in ib0 and the rest still in DQ
-  ibe_t ib0_n;
   logic k0, kd;
   assign k0 = ib0.v & ib0.ds & rr_keep & ~x_fire & ~rp_v;
   assign kd = dq_v & dec_ds & rr_keep & ~x_fire & ~rp_v & (~ib0.v | k0);
-  logic ib0_hold;
-  assign ib0_hold = ~dec_take;                  // (an entry that leaves without a successor: its data stays, invalid)
-  always_comb begin
-    ib0_n = ib0_hold ? ib0 : d_ent;
-    if (dec_take)      ib0_n.v = 1'b1;
-    else if (ib_flush) ib0_n.v = k0 & ~iss & ib0.v;
-    else               ib0_n.v = ib0.v & ~iss;
-  end
+  // the data is loaded (clock enable dec_take) or held; an entry that leaves without a successor keeps its data, invalid
+  logic ib0_vn;
+  assign ib0_vn = dec_take ? 1'b1 : ib_flush ? (k0 & ~iss & ib0.v) : (ib0.v & ~iss);
 
   always_ff @(posedge clk) begin
     if (rst_any) begin
-      e <= '0; m <= '0; m_p0 <= '0; m_p1 <= '0; w_p0 <= '0; w_p1 <= '0; ib0 <= '0; e_kill <= 1'b0;
+      e.v <= 1'b0; m.v <= 1'b0; m_p0.en <= 1'b0; m_p1.en <= 1'b0; w_p0.en <= 1'b0; w_p1.en <= 1'b0; ib0.v <= 1'b0; e_kill <= 1'b0;   // (valid bits only)
       sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF;
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 12'h20 : 12'h0;
@@ -729,7 +734,8 @@ module sh4_core
       rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
-      ib0 <= ib0_n;
+      if (dec_take) ib0 <= d_ent;
+      ib0.v <= ib0_vn;
       if (x_start) ib0.pr <= 5'd23;             // R15 is read through the R0 port for SGR (ib0 is discarded at x_fire)
       e <= e_n; if (x_start | rp_v) e.v <= 1'b0;          // (every use of a bundle's fields is qualified by its valid bit)
       e_kill <= br_redir & ~e.u.dly & ~x_start & ~rp_v & ~miss;

@@ -292,7 +292,8 @@ package sh4_pkg;
     logic [5:0]  adc;            // adder controls (adder_ctl)
     logic        shn;            // SHAD / SHLD: the amount register is negative (shift right) ...
     logic [4:0]  sha;            // ... and the right-shift amount less one bit (decided at issue)
-    logic [5:0]  rs;             // result select, one-hot: 0 adder, 1 shifter, 2 other ALU, 3 MT, 4 control register, 5 address
+    logic [5:0]  rs;
+    logic [2:0]  ts;             // T select, one-hot: 0 adder group, 1 other ALU op, 2 MT compare             // result select, one-hot: 0 adder, 1 shifter, 2 other ALU, 3 MT, 4 control register, 5 address
     logic [7:0]  ef;             // flags used by the issue logic: 0 srw, 1 rte, 2 mul, 3 load, 4 load writes a register, 5 long FP, 6 FP, 7 FP compare
     logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores
     logic [1:0]  sa2, sb2;       // copies of sa / sb for the address, branch and multiplier operands (less fan-out per select)
