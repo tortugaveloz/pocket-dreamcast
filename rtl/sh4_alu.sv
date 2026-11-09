@@ -13,46 +13,55 @@ module sh4_alu
   output logic        m_out,
   output logic        q_out
 );
-  logic [32:0] sum, dif;
-  logic [31:0] sh_l;
-  logic [4:0]  amt;
-  logic        neg;
-  logic [31:0] d1a;
-  logic        q_new, add_sel;
-  logic [32:0] d1r;
-
-  // adder with carry-in used for ADD/ADDC/SUB/SUBC/NEG...
+  // ---- one adder/subtractor serves ADD ADDC ADDV SUB SUBC SUBV NEG NEGC DT DIV1
+  logic [31:0] ax, bx;
+  logic        cin, div_sub;
+  logic [32:0] sum;
+  logic        ovf;
   always_comb begin
-    sum = {1'b0, a} + {1'b0, b};
-    dif = {1'b0, a} - {1'b0, b};
-  end
-
-  // DIV1 one step
-  always_comb begin
-    q_new = a[31];
-    d1a   = {a[30:0], t_in};
-    add_sel = (q_in != m_in);                 // sub when old Q == M
-    d1r   = add_sel ? ({1'b0, d1a} + {1'b0, b}) : ({1'b0, d1a} - {1'b0, b});
-  end
-
-  // dynamic shifts
-  always_comb begin
-    neg = b[31];
-    amt = neg ? (~b[4:0] + 5'd1) : b[4:0];
-    sh_l = a << b[4:0];
-  end
-
-  always_comb begin
-    res = 32'd0; t_out = t_in; m_out = m_in; q_out = q_in;
+    ax = a; bx = b; cin = 1'b0;
+    div_sub = (q_in == m_in);                       // DIV1 subtracts when the old Q equals M
     case (op)
-      A_ADD:   res = sum[31:0];
-      A_ADDC:  begin {t_out, res} = {1'b0, a} + {1'b0, b} + {32'd0, t_in}; end
-      A_ADDV:  begin res = sum[31:0]; t_out = (a[31] == b[31]) && (res[31] != a[31]); end
-      A_SUB:   res = dif[31:0];
-      A_SUBC:  begin {t_out, res} = {1'b0, a} - {1'b0, b} - {32'd0, t_in}; end
-      A_SUBV:  begin res = dif[31:0]; t_out = (a[31] != b[31]) && (res[31] != a[31]); end
-      A_NEG:   res = 32'd0 - b;
-      A_NEGC:  begin {t_out, res} = {1'b0, 32'd0} - {1'b0, b} - {32'd0, t_in}; end
+      A_ADDC:  cin = t_in;
+      A_SUB, A_SUBV:  begin bx = ~b; cin = 1'b1; end
+      A_SUBC:  begin bx = ~b; cin = ~t_in; end
+      A_NEG:   begin ax = 32'd0; bx = ~b; cin = 1'b1; end
+      A_NEGC:  begin ax = 32'd0; bx = ~b; cin = ~t_in; end
+      A_DT:    begin bx = 32'hFFFF_FFFF; end
+      A_DIV1:  begin ax = {a[30:0], t_in}; bx = div_sub ? ~b : b; cin = div_sub; end
+      default: ;
+    endcase
+    sum = {1'b0, ax} + {1'b0, bx} + {32'd0, cin};
+    ovf = (ax[31] == bx[31]) && (sum[31] != ax[31]);
+  end
+
+  // ---- one right shifter serves SHAD / SHLD in both directions (left shift = reverse, shift, reverse)
+  logic        neg, fill, zero_amt;
+  logic [4:0]  amt;
+  logic [31:0] rin, rout, sh_res;
+  logic signed [32:0] sx;
+  function automatic logic [31:0] rev(input logic [31:0] x);
+    for (int i = 0; i < 32; i++) rev[i] = x[31 - i];
+  endfunction
+  always_comb begin
+    neg      = b[31];
+    amt      = neg ? (~b[4:0] + 5'd1) : b[4:0];
+    zero_amt = neg && (b[4:0] == 5'd0);             // a negative amount of 32 or 0 mod 32 shifts by 32
+    fill     = (op == A_SHAD) && neg && a[31];
+    rin      = neg ? a : rev(a);
+    sx       = $signed({fill, rin}) >>> amt;
+    rout     = sx[31:0];
+    sh_res   = zero_amt ? {32{fill}} : (neg ? rout : rev(rout));
+  end
+
+  logic [31:0] bb;
+  always_comb begin
+    res = 32'd0; t_out = t_in; m_out = m_in; q_out = q_in; bb = b;
+    case (op)
+      A_ADD, A_SUB, A_NEG:        res = sum[31:0];
+      A_ADDC:  begin res = sum[31:0]; t_out = sum[32]; end
+      A_SUBC, A_NEGC:  begin res = sum[31:0]; t_out = ~sum[32]; end
+      A_ADDV, A_SUBV:  begin res = sum[31:0]; t_out = ovf; end
       A_AND:   res = a & b;
       A_OR:    res = a | b;
       A_XOR:   res = a ^ b;
@@ -68,12 +77,13 @@ module sh4_alu
       A_DIV0S: begin q_out = a[31]; m_out = b[31]; t_out = a[31] ^ b[31]; end
       A_DIV0U: begin q_out = 1'b0; m_out = 1'b0; t_out = 1'b0; end
       A_DIV1: begin
-        res   = d1r[31:0];
-        q_out = (q_new == m_in) ? d1r[32] : ~d1r[32];
+        res   = sum[31:0];
+        // tmp1 is the borrow (subtract) or carry (add); the new Q is tmp1 when (shifted-out MSB == M), else its inverse
+        q_out = (a[31] == m_in) ? (div_sub ? ~sum[32] : sum[32]) : (div_sub ? sum[32] : ~sum[32]);
         m_out = m_in;
         t_out = (q_out == m_in);
       end
-      A_DT:    begin res = a - 32'd1; t_out = (res == 32'd0); end
+      A_DT:    begin res = sum[31:0]; t_out = (sum[31:0] == 32'd0); end
       A_MOVT:  res = {31'd0, t_in};
       A_SHLL:  begin res = {a[30:0], 1'b0}; t_out = a[31]; end
       A_SHLR:  begin res = {1'b0, a[31:1]}; t_out = a[0]; end
@@ -88,16 +98,7 @@ module sh4_alu
       A_SHLR8: res = {8'b0, a[31:8]};
       A_SHLL16:res = {a[15:0], 16'b0};
       A_SHLR16:res = {16'b0, a[31:16]};
-      A_SHAD: begin
-        if (!neg) res = sh_l;
-        else if (amt == 5'd0) res = {32{a[31]}};
-        else res = $signed(a) >>> amt;
-      end
-      A_SHLD: begin
-        if (!neg) res = sh_l;
-        else if (amt == 5'd0) res = 32'd0;
-        else res = a >> amt;
-      end
+      A_SHAD, A_SHLD: res = sh_res;
       default: res = 32'd0;
     endcase
   end

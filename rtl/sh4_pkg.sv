@@ -232,28 +232,23 @@ package sh4_pkg;
     logic        last;
     logic        exc;          // exception raised by this instruction (decode / address error)
     logic [11:0] ecode;
-    logic [31:0] tea;
     logic        trapa;
     logic [7:0]  tra;
+    logic [31:0] ea;           // effective address (memory operations) or the faulting PC (decode exceptions)
+    logic [31:0] wdat;         // store data, or the register value written to a control register
     logic        st;           // store or maintenance operation presented at M
-    logic [31:0] st_addr;
-    logic [31:0] st_data;
     logic [3:0]  st_be;
     logic [2:0]  st_op;        // 0 store, 1 OCBI, 2 PREF
     logic        mem_int;      // address hits an on-chip control register
     logic        ld;
     logic [1:0]  ld_sz;
     logic        ld_sx;
-    logic [31:0] ld_addr;
     logic        t_we, t_val, mq_we, m_val, q_val;
     logic        cw;           // control-register write
     logic [3:0]  cr;
-    logic [31:0] cw_data;
     logic        wpr;
-    logic [31:0] pr_val;
     logic        rte, sets, clrs, sleep, ldtlb;
     logic        srw;
-    logic [4:0]  port_sel;     // unused
   } mbun_t;
 
 endpackage

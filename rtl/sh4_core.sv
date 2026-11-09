@@ -121,7 +121,7 @@ module sh4_core
   localparam int FQ = 16;
   logic [28:0] fa;
   logic [1:0]  f_off;
-  logic        f_epoch, f_halt;
+  logic        f_epoch, f_halt, pz_pend;
   logic [2:0]  f_infl;
   logic [15:0] q_h  [FQ];
   logic        q_pz [FQ];
@@ -134,6 +134,7 @@ module sh4_core
   logic [2:0]  sq_step;
 
   ebun_t e [2];
+  logic  e_kill;          // the bundle in E was issued in the cycle of a redirect: wrong path
   mbun_t m [2];
   port_t m_p [2];
   port_t s_p [2];
@@ -262,7 +263,7 @@ module sh4_core
   assign hold      = frz | x_busy | irq_hold | sleep_q | (rst_cnt != 2'd0);
   assign stall0    = blk_sr | rte_block | (~e0_exc & hz0) | (need_ds0 & ~v1);
   // an E-stage redirect kills D's issue unless the head is the delay slot of the redirecting branch
-  assign issue0    = v0 & ~hold & ~stall0 & ~(re_v & ~ds_pend);
+  assign issue0    = v0 & ~hold & ~stall0;
 
   logic grp_ok, wc_ok, raw_ok, waw_ok, tdep_ok, crdep_ok, pred0, pred1, need_ds1_ok;
   logic [1:0] wcnt;
@@ -292,7 +293,7 @@ module sh4_core
 
   assign pair = DUAL & issue0 & v1 & ~pz1 & ~sq_act & ~u0p.seq & ~u1p.seq & ~ds_pend & ~e0_exc & ~e1_exc
                 & grp_ok & wc_ok & raw_ok & waw_ok & tdep_ok & crdep_ok & ~hz1 & need_ds1_ok
-                & ~(pred0 & ~u0.dly) & ~re_v;
+                & ~(pred0 & ~u0.dly);
 
   // ---- what leaves D
   logic head_issued;     // the head queue entry is consumed (last micro-op of the instruction)
@@ -382,8 +383,11 @@ module sh4_core
 
   logic ekill1;                 // slot 1 squashed by a mispredicted / taken branch in slot 0
   logic [1:0] ev;               // slot valid in E after kills
-  assign ev[0] = e[0].v;
-  assign ev[1] = e[1].v & ~ekill1;
+  logic [1:0] evr;
+  assign evr[0] = e[0].v & ~e_kill;
+  assign evr[1] = e[1].v & ~e_kill;
+  assign ev[0] = evr[0];
+  assign ev[1] = evr[1] & ~ekill1;
 
   // ---- ALU (EX group), shared by the two slots
   logic        alu_slot;
@@ -468,12 +472,12 @@ module sh4_core
   uop_t        br_u;
   logic [31:0] br_pc, br_tgt_act, br_fall, br_a;
   logic        br_pred;
-  assign br_slot = ~(e[0].v & e[0].u.br);
+  assign br_slot = ~(evr[0] & e[0].u.br);
   assign br_u    = br_slot ? e[1].u : e[0].u;
   assign br_pc   = br_slot ? e[1].pc : e[0].pc;
   assign br_a    = br_slot ? fva[1] : fva[0];
   assign br_pred = br_slot ? e[1].pred : e[0].pred;
-  assign br_v    = br_slot ? (e[1].v & e[1].u.br) : e[0].v;
+  assign br_v    = br_slot ? (evr[1] & e[1].u.br) : evr[0];
   assign br_jump = (br_u.bk == B_JMP) | (br_u.bk == B_JSR) | (br_u.bk == B_RTS) | (br_u.bk == B_BRAF) | (br_u.bk == B_BSRF) | (br_u.bk == B_RTE);
   always_comb begin
     case (br_u.bk)
@@ -580,19 +584,17 @@ module sh4_core
       m_n[k].last  = e[k].last;
       m_n[k].exc   = e[k].exc | aerr_k;
       m_n[k].ecode = e[k].exc ? e[k].ecode : (u.is_st ? EX_ADERR_W : EX_ADERR_R);
-      m_n[k].tea   = e[k].exc ? e[k].pc : ls_ea;
+      m_n[k].ea    = e[k].exc ? e[k].pc : ls_ea;
       m_n[k].trapa = u.trapa;
       m_n[k].tra   = u.tra;
       m_n[k].st    = memk & (u.is_st | u.mop == MO_OCBI | u.mop == MO_PREF);
-      m_n[k].st_addr = ls_ea;
-      m_n[k].st_data = st_data_l;
+      m_n[k].wdat    = u.crw ? fva[k] : st_data_l;
       m_n[k].st_be   = st_be_l;
       m_n[k].st_op   = u.is_st ? 3'd0 : (u.mop == MO_OCBI ? 3'd1 : 3'd2);
       m_n[k].mem_int = memk & ls_mem_int;
       m_n[k].ld      = memk & u.is_ld;
       m_n[k].ld_sz   = u.sz;
       m_n[k].ld_sx   = u.sx;
-      m_n[k].ld_addr = ls_ea;
       m_n[k].t_we    = u.wr_t;
       m_n[k].t_val   = (alu_slot == (k == 1)) & u.is_alu ? alu_t : mt_t[k];
       m_n[k].mq_we   = u.wr_mq;
@@ -600,9 +602,7 @@ module sh4_core
       m_n[k].q_val   = alu_q;
       m_n[k].cw      = u.crw;
       m_n[k].cr      = u.cr;
-      m_n[k].cw_data = fva[k];
       m_n[k].wpr     = u.wpr;
-      m_n[k].pr_val  = e[k].pc + 32'd4;
       m_n[k].rte     = u.br & (u.bk == B_RTE);
       m_n[k].sets    = u.sets;
       m_n[k].clrs    = u.clrs;
@@ -633,7 +633,7 @@ module sh4_core
   logic [31:0] mq_addr;
   logic        ld_slot_m;
   assign ld_slot_m = ~m[0].ld;
-  assign mq_addr   = ld_slot_m ? m[1].ld_addr : m[0].ld_addr;
+  assign mq_addr   = ld_slot_m ? m[1].ea : m[0].ea;
   always_comb begin
     case (mq_addr[7:2])
       6'h03:   int_rdata = reg_tea;        // 0xFF00000C
@@ -673,8 +673,8 @@ module sh4_core
   logic stw;
   assign stw     = ~(ok[0] & m[0].st & ~m[0].mem_int);
   assign dw_req  = (ok[0] & m[0].st & ~m[0].mem_int) | (ok[1] & m[1].st & ~m[1].mem_int);
-  assign dw_addr = stw ? m[1].st_addr : m[0].st_addr;
-  assign dw_data = stw ? m[1].st_data : m[0].st_data;
+  assign dw_addr = stw ? m[1].ea : m[0].ea;
+  assign dw_data = stw ? m[1].wdat : m[0].wdat;
   assign dw_be   = stw ? m[1].st_be   : m[0].st_be;
   assign dw_op   = stw ? m[1].st_op   : m[0].st_op;
 
@@ -695,8 +695,8 @@ module sh4_core
     mac_w = 2'b00; mul_wd = 32'd0;
     for (int k = 0; k < 2; k++)
       if (adv && ok[k] && m[k].cw) begin
-        if (m[k].cr == CR_MACH) begin mac_w[1] = 1'b1; mul_wd = m[k].cw_data; end
-        if (m[k].cr == CR_MACL) begin mac_w[0] = 1'b1; mul_wd = m[k].cw_data; end
+        if (m[k].cr == CR_MACH) begin mac_w[1] = 1'b1; mul_wd = m[k].wdat; end
+        if (m[k].cr == CR_MACL) begin mac_w[0] = 1'b1; mul_wd = m[k].wdat; end
       end
   end
   assign mul_wr_h = mac_w[1];
@@ -738,30 +738,29 @@ module sh4_core
   // =====================================================================================
   //  fetch queue control
   // =====================================================================================
-  logic        rd_only, fe_redir, keep_n, tgt_fault, credit, credit_rd, iaerr_seq, pz_seq, resp_ok;
+  logic        fe_redir, keep_n, tgt_fault, credit, iaerr_seq, pz_seq, resp_ok;
   logic [31:0] tgt_f;
   logic [3:0]  qh_n;
   logic [2:0]  off_r, enq_n;
-  logic [3:0]  wp;
+  logic        pzw;
   logic [15:0] hw [4];
-  assign rd_only   = rd_v & ~re_v & ~x_fire;
   assign fe_redir  = x_fire | re_v | rd_v;
   assign tgt_f     = x_fire ? x_tgt : re_v ? re_tgt : rd_tgt;
   assign keep_n    = x_fire ? 1'b0 : re_v ? ds_after_e : ds_after_d;
   assign tgt_fault = ~x_fire & (tgt_f[0] | (~sr_md & tgt_f[31]));
   assign credit    = ({1'b0, qc} + {1'b0, f_infl, 2'b00} + 6'd4) <= 6'd16;
-  assign credit_rd = ({1'b0, f_infl, 2'b00} + 6'd5) <= 6'd16;
   assign iaerr_seq = ~sr_md & fa[28];
-  assign pz_seq    = ~fe_redir & ~x_start & ~f_halt & credit & iaerr_seq & (f_infl == 3'd0);
-  assign if_req    = rd_only ? (credit_rd & ~tgt_fault) :
-                     (~fe_redir & ~x_start & ~f_halt & credit & ~iaerr_seq);
-  assign if_addr   = rd_only ? {rd_tgt[31:3], 3'b000} : {fa, 3'b000};
-  assign if_tag    = rd_only ? {~f_epoch, rd_tgt[2:1]} : {f_epoch, f_off};
-  assign resp_ok   = if_rvalid & (if_rtag[2] == f_epoch) & ~fe_redir & ~x_start;
+  assign pz_seq    = ~f_halt & credit & iaerr_seq & (f_infl == 3'd0);   // (a redirect in the same cycle wins in the always_ff)
+  // The request depends on registered state only; a request issued in the cycle of a redirect carries the
+  // old epoch tag and its response is dropped.
+  assign if_req    = ~f_halt & credit & ~iaerr_seq;
+  assign if_addr   = {fa, 3'b000};
+  assign if_tag    = {f_epoch, f_off};
+  assign resp_ok   = if_rvalid & (if_rtag[2] == f_epoch) & ~x_start;
   assign off_r     = {1'b0, if_rtag[1:0]};
   assign enq_n     = resp_ok ? (3'd4 - off_r) : 3'd0;
   assign qh_n      = qh + {2'b00, nb};
-  assign wp        = fe_redir ? (qh_n + {3'b000, keep_n}) : qt;
+  assign pzw       = pz_pend | pz_seq;
   always_comb begin
     for (int j = 0; j < 4; j++)
       hw[j] = big_endian ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
@@ -784,7 +783,7 @@ module sh4_core
       qh <= 4'd0; qt <= 4'd0; qc <= 5'd0;
       d_pc <= 32'hA000_0000;
       ds_pend <= 1'b0; ds_wait <= 1'b0; sq_act <= 1'b0; sq_step <= 3'd0;
-      sleep_q <= 1'b0; x_cnt <= 2'd0; rst_cnt <= 2'd0;
+      sleep_q <= 1'b0; x_cnt <= 2'd0; rst_cnt <= 2'd0; e_kill <= 1'b0; pz_pend <= 1'b0;
     end else begin
       // ------------------------------------------------------------------ E / M / S registers
       if (adv) begin
@@ -809,7 +808,7 @@ module sh4_core
             if (m[k].mq_we) begin sr_m <= m[k].m_val; sr_q <= m[k].q_val; end
             if (m[k].clrs) sr_s <= 1'b0;
             if (m[k].sets) sr_s <= 1'b1;
-            if (m[k].wpr)  pr_r <= m[k].pr_val;
+            if (m[k].wpr)  pr_r <= (m[k].pc + 32'd4);
             if (m[k].rte) begin
               sr_md <= ssr[30]; sr_rb <= ssr[29]; sr_bl <= ssr[28]; sr_fd <= ssr[15];
               sr_m <= ssr[9]; sr_q <= ssr[8]; sr_imask <= ssr[7:4]; sr_s <= ssr[1]; sr_t <= ssr[0];
@@ -817,27 +816,27 @@ module sh4_core
             if (m[k].cw) begin
               case (m[k].cr)
                 CR_SR: begin
-                  sr_md <= m[k].cw_data[30]; sr_rb <= m[k].cw_data[29]; sr_bl <= m[k].cw_data[28];
-                  sr_fd <= m[k].cw_data[15]; sr_m <= m[k].cw_data[9]; sr_q <= m[k].cw_data[8];
-                  sr_imask <= m[k].cw_data[7:4]; sr_s <= m[k].cw_data[1]; sr_t <= m[k].cw_data[0];
+                  sr_md <= m[k].wdat[30]; sr_rb <= m[k].wdat[29]; sr_bl <= m[k].wdat[28];
+                  sr_fd <= m[k].wdat[15]; sr_m <= m[k].wdat[9]; sr_q <= m[k].wdat[8];
+                  sr_imask <= m[k].wdat[7:4]; sr_s <= m[k].wdat[1]; sr_t <= m[k].wdat[0];
                 end
-                CR_GBR: gbr <= m[k].cw_data;
-                CR_VBR: vbr <= m[k].cw_data;
-                CR_SSR: ssr <= m[k].cw_data;
-                CR_SPC: spc <= m[k].cw_data;
-                CR_DBR: dbr <= m[k].cw_data;
-                CR_PR:  pr_r <= m[k].cw_data;
+                CR_GBR: gbr <= m[k].wdat;
+                CR_VBR: vbr <= m[k].wdat;
+                CR_SSR: ssr <= m[k].wdat;
+                CR_SPC: spc <= m[k].wdat;
+                CR_DBR: dbr <= m[k].wdat;
+                CR_PR:  pr_r <= m[k].wdat;
                 default: ;
               endcase
             end
             if (m[k].sleep) sleep_q <= 1'b1;
             // on-chip register writes
             if (m[k].st && m[k].mem_int) begin
-              case (m[k].st_addr[7:2])
-                6'h03: reg_tea    <= m[k].st_data;
-                6'h08: reg_tra    <= m[k].st_data;
-                6'h09: reg_expevt <= m[k].st_data;
-                6'h0A: reg_intevt <= m[k].st_data;
+              case (m[k].ea[7:2])
+                6'h03: reg_tea    <= m[k].wdat;
+                6'h08: reg_tra    <= m[k].wdat;
+                6'h09: reg_expevt <= m[k].wdat;
+                6'h0A: reg_intevt <= m[k].wdat;
                 default: ;
               endcase
             end
@@ -856,7 +855,7 @@ module sh4_core
           is_tr  = take0 ? m[0].trapa : m[1].trapa;
           tra_x  = take0 ? m[0].tra : m[1].tra;
           isds_x = take0 ? m[0].isds : m[1].isds;
-          tea_x  = take0 ? m[0].tea : m[1].tea;
+          tea_x  = take0 ? m[0].ea : m[1].ea;
           x_kind <= sr_bl ? 2'd2 : 2'd0;
           x_code <= is_tr ? EX_TRAPA : code_x;
           x_is_trapa <= is_tr; x_tra <= tra_x;
@@ -894,15 +893,19 @@ module sh4_core
       end
 
       // ------------------------------------------------------------------ decode-side state
+      if (adv) e_kill <= re_v & ~ds_pend & ~x_start;
       if (x_start || x_fire) begin
         ds_pend <= 1'b0; ds_wait <= 1'b0; sq_act <= 1'b0; sq_step <= 3'd0;
       end else begin
-        if (issue0 && u0_is_seq) begin
+        if (re_v && !ds_pend) begin
+          sq_act <= 1'b0; sq_step <= 3'd0;           // whatever D issued in this cycle is wrong path (killed in E)
+        end else if (issue0 && u0_is_seq) begin
           if (sq_last0) begin sq_act <= 1'b0; sq_step <= 3'd0; end
           else begin sq_act <= 1'b1; sq_step <= sq_act ? sq_step + 3'd1 : 3'd1; end
         end
-        if (br_dly_iss && !ds_in_group) ds_pend <= 1'b1;
-        else if (head_issued) ds_pend <= 1'b0;
+        if (re_v)                              ds_pend <= ds_after_e;
+        else if (br_dly_iss && !ds_in_group)   ds_pend <= 1'b1;
+        else if (head_issued)                  ds_pend <= 1'b0;
         if (fe_redir && keep_n) begin ds_wait <= 1'b1; pc_after_ds <= tgt_f; end
         else if (head_issued && ds_wait) ds_wait <= 1'b0;
       end
@@ -917,32 +920,33 @@ module sh4_core
       // ------------------------------------------------------------------ fetch unit
       f_infl <= f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
       if (x_start) begin
-        f_epoch <= ~f_epoch; f_halt <= 1'b1;
+        f_epoch <= ~f_epoch; f_halt <= 1'b1; pz_pend <= 1'b0;
         qc <= 5'd0; qt <= qh; qh <= qh;
       end else begin
         if (fe_redir) begin
           if (!x_fire) f_epoch <= ~f_epoch;
-          f_halt <= tgt_fault;
-          if (rd_only && !tgt_fault && if_req && if_ready) begin fa <= tgt_f[31:3] + 29'd1; f_off <= 2'd0; end
-          else begin fa <= tgt_f[31:3]; f_off <= tgt_f[2:1]; end
+          f_halt <= tgt_fault; pz_pend <= tgt_fault;      // a fault on the target is queued next cycle as a poisoned entry
+          fa <= tgt_f[31:3]; f_off <= tgt_f[2:1];
           qh <= qh_n;
-          qc <= {4'd0, keep_n} + {4'd0, tgt_fault};
-          qt <= qh_n + {3'b000, keep_n} + {3'b000, tgt_fault};
-          if (tgt_fault) begin q_h[wp] <= 16'd0; q_pz[wp] <= 1'b1; end
+          qc <= {4'd0, keep_n};
+          qt <= qh_n + {3'b000, keep_n};
         end else begin
           if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
           qh <= qh_n;
-          qc <= qc - {3'b000, nb} + {2'b00, enq_n} + {4'd0, pz_seq};
-          qt <= qt + {1'b0, enq_n} + {3'b000, pz_seq};
-          if (resp_ok) begin
-            for (int j = 0; j < 4; j++)
-              if (j >= off_r) begin
-                q_h[qt + 4'(j) - 4'(off_r)]  <= hw[j];
-                q_pz[qt + 4'(j) - 4'(off_r)] <= 1'b0;
-              end
-          end
-          if (pz_seq) begin q_h[qt] <= 16'd0; q_pz[qt] <= 1'b1; f_halt <= 1'b1; end
+          qc <= qc - {3'b000, nb} + {2'b00, enq_n} + {4'd0, pzw};
+          qt <= qt + {1'b0, enq_n} + {3'b000, pzw};
+          if (pz_pend) pz_pend <= 1'b0;
+          if (pz_seq) f_halt <= 1'b1;
         end
+        // queue writes do not depend on the redirect decision: after a redirect they land beyond the new tail
+        if (resp_ok) begin
+          for (int j = 0; j < 4; j++)
+            if (j >= off_r) begin
+              q_h[qt + 4'(j) - 4'(off_r)]  <= hw[j];
+              q_pz[qt + 4'(j) - 4'(off_r)] <= 1'b0;
+            end
+        end
+        if (pzw) begin q_h[qt] <= 16'd0; q_pz[qt] <= 1'b1; end
       end
     end
   end

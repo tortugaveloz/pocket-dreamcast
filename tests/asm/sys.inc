@@ -6,12 +6,12 @@
  */
 #define EXITA 0x1FFF0000
         .macro LIT32 reg, val
-        mov.l   9f\@,\reg
-        bra     8f\@
+        mov.l   .LLa\@,\reg
+        bra     .LLb\@
         nop
         .align  2
-9:      .long   \val
-8:
+.LLa\@: .long   \val
+.LLb\@:
         .endm
         .macro fail n
         mov     #\n,r0
@@ -28,14 +28,16 @@
         .macro ck32 reg, val, n
         LIT32   r0,\val
         cmp/eq  r0,\reg
-        bt      7f\@
+        bt      .LLc\@
         fail    \n
-7:
+
+.LLc\@:
         .endm
         .macro ckI reg, val, n
         mov     #\val,r0
         cmp/eq  r0,\reg
-        bt      7f\@
+        bt      .LLc\@
         fail    \n
-7:
+
+.LLc\@:
         .endm
