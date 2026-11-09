@@ -175,6 +175,9 @@ module sh4_core
   logic        rr_e_dly, rr_i_dly, rr_keep;   // the redirecting branch has a delay slot: it is kept
   // static prediction in DEC (BRA / BSR, BT / BF backward): the redirect acts in the next cycle, once the delay slot is in DQ
   logic        rr_d_v, rr_d_dly, d_go, fe_dg, ib_flush, dq_keep;
+  // ... and earlier still for a backward BT / BF without delay slot: predicted from the raw halfword as it is loaded into DQ
+  // (a few gates and an adder), acting in the next cycle while the branch is in DQ (it stays; the fall-through is dropped)
+  logic        rr_q_v, pq, fe_qg;  logic [31:0] rr_q_tgt;  logic [15:0] ld_ir;  logic ld_pz, ld_ds;
   logic [31:0] rr_e_tgt, rr_id_tgt, rp_pc, rp_ipc;    // rr_id_tgt: target of the ISS or the DEC redirect (never both pending)
   logic [2:0]  rp_step;  logic rp_arm;
 
@@ -653,20 +656,22 @@ module sh4_core
     else if (rr_e_v)                 tgt_f = rr_e_tgt;
     else if (rr_i_v)                 tgt_f = rr_id_tgt;
     else if (rp_wait & ~rh_r) tgt_f = rp_pc;
+    else if (rr_q_v)                 tgt_f = rr_q_tgt;
     else if (d_go)                   tgt_f = rr_id_tgt;
     else begin                       tgt_f = 32'd0; fe_redir = 1'b0; end
   end
   assign d_go     = rr_d_v & (~rr_d_dly | (dq_v & dec_ds));
-  assign fe_dg    = d_go & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_wait & ~rh_r);   // the DEC prediction acts now
-  assign ib_flush = fe_redir & ~fe_dg;                                                // (it keeps the issue register)
-  assign dq_keep  = kd | (fe_dg & rr_d_dly);                                          // the delay slot in DQ stays
+  assign fe_qg    = rr_q_v & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_wait & ~rh_r);  // the DQ prediction acts now
+  assign fe_dg    = d_go & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_wait & ~rh_r) & ~rr_q_v;   // the DEC prediction acts now
+  assign ib_flush = fe_redir & ~fe_dg & ~fe_qg;                                       // (they keep the issue register)
+  assign dq_keep  = kd | (fe_dg & rr_d_dly) | fe_qg;                                  // the delay slot / the branch in DQ stays
   assign tgt_fault = ~x_fire & (tgt_f[0] | (~sr_md & tgt_f[31]));
   assign credit    = (6'(qc) + {1'b0, f_infl, 2'b00} + 6'd4) <= 6'(FQ);
   assign iaerr_seq = ~sr_md & fa[28];
   assign pz_seq    = ~f_halt & credit & iaerr_seq & (f_infl == 3'd0);
   // a branch redirect issues the fetch of its target in the same cycle (the fetch queue has just been flushed)
   logic fe_fast;
-  assign fe_fast   = (rr_e_v | rr_i_v | fe_dg) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
+  assign fe_fast   = (rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
   assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_wait);
   assign if_addr   = fe_fast ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
   assign if_tag    = fe_fast ? {1'b0, tgt_f[2:1]} : {1'b0, f_off};
@@ -680,6 +685,15 @@ module sh4_core
   logic byp;
   assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
   assign dq_load   = ((qc != '0) | byp) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start;
+  function automatic logic dly_of(input logic [15:0] x);      // delayed branch (flat from the opcode)
+    dly_of = (x[15:12] == 4'hA) | (x[15:12] == 4'hB) | (x[15:8] == 8'h8D) | (x[15:8] == 8'h8F) |
+             (x[15:12] == 4'h0 && x[7:0] == 8'h23) | (x[15:12] == 4'h0 && x[7:0] == 8'h03) |                // BRAF BSRF
+             (x[15:12] == 4'h4 && (x[7:0] == 8'h2B || x[7:0] == 8'h0B)) | (x == 16'h000B) | (x == 16'h002B);  // JMP JSR RTS RTE
+  endfunction
+  assign ld_ir = byp ? hw[off_r[1:0]] : q_h[qh];
+  assign ld_pz = byp ? 1'b0 : q_pz[qh];
+  assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
+  assign pq = BP & dq_load & ~ld_pz & ~ld_ds & ((ld_ir[15:8] == 8'h89) | (ld_ir[15:8] == 8'h8B)) & ld_ir[7] & ~(&ld_ir[6:1]);
   always_comb begin
     for (int j = 0; j < 4; j++) hw[j] = be_m ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
   end
@@ -712,7 +726,7 @@ module sh4_core
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
       qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
-      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0;
+      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
       ib0 <= ib0_n;
@@ -734,8 +748,10 @@ module sh4_core
       // (while a DEC prediction waits for its slot, its branch is in ib0: no register-indirect branch is there)
       if (ib0.v & u.br & (u.bk == B_RTS || u.bk == B_JMP || u.bk == B_JSR)) rr_id_tgt <= ri_tgt;
       else if (dec_take & d_ent.pred & ~dec_ds) rr_id_tgt <= dp.imm;
-      if (dec_take & d_ent.pred & ~dec_ds) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
+      if (dec_take & d_ent.pred & ~dec_ds & dp.dly) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
       else if (fe_redir | x_start) rr_d_v <= 1'b0;         // acted on, or the branch was flushed by an older redirect
+      rr_q_v <= pq;
+      rr_q_tgt <= fpc + 32'd4 + {{23{ld_ir[7]}}, ld_ir[7:0], 1'b0};
       rp_v <= miss;
       if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
       if (x_start) rp_arm <= 1'b0;
@@ -829,7 +845,7 @@ module sh4_core
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
       else if (dq_load) begin
         dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
-        dq_v <= 1'b1; dq_ir <= byp ? hw[off_r[1:0]] : q_h[qh]; dq_pz <= byp ? 1'b0 : q_pz[qh]; dq_pc <= fpc;
+        dq_v <= 1'b1; dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc;
       end else if (dec_take) begin
         if (d_last) dq_v <= 1'b0; else dstep <= dstep + 3'd1;
         dq_res <= 1'b0;
