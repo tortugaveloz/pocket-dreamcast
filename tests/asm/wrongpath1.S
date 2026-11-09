@@ -69,6 +69,19 @@ _start:
         mac.l   @r10+,@r11+
         sts     macl,r1
         ckI     r1,18,7
+        /* a backward BF without slot that is the target of a redirect (it comes straight from the fetch response and is
+           predicted in DEC): its fall-through must not run while the loop is taken */
+        mov     #4,r1
+        mov     #0,r5
+7:      dt      r1
+        bra     8f
+        nop
+        .rept   5
+        nop
+        .endr
+8:      bf      7b
+        add     #1,r5
+        ckI     r5,1,40
         pass
 sub1:   rts
         mac.l   @r10+,@r11+
