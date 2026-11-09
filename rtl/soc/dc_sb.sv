@@ -75,7 +75,7 @@ module dc_sb (
             default: ;
         endcase
     endfunction
-    always_ff @(posedge clk) r_data <= {rreg(r_pg, {r_o, 1'b1}), rreg(r_pg, {r_o, 1'b0})};
+    assign r_data = {rreg(r_pg, {r_o, 1'b1}), rreg(r_pg, {r_o, 1'b0})};
 
     // IRL: a level is pending when a status bit is set under its mask; the highest one is presented
     logic [2:0] pend;

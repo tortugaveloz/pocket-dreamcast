@@ -58,8 +58,7 @@ module dc_vram_arb (
 );
     // ---------------------------------------------------------------- writes
     localparam int WE = 20 + 64 + 8 + 2;
-    logic [WE-1:0] wq [2];
-    logic          wq_w, wq_r;
+    logic [WE-1:0] wq_h, wq_s;             // the head drives the external port; the second entry waits behind it
     logic [1:0]    wq_n;
     logic          wlock, wlock_g, wpref_g;
     logic          rq_v;
@@ -71,18 +70,18 @@ module dc_vram_arb (
     wire [WE-1:0] w_in = sel_g ? {g_wr_addr, g_wr_data, g_wr_be, g_wr_burst, g_wr_last}
                                : {c_wr_addr, c_wr_data, c_wr_be, c_wr_burst, c_wr_last};
     wire w_in_burst = w_in[1], w_in_last = w_in[0];
-    assign {vram_wr_addr, vram_wr_data, vram_wr_be, vram_wr_burst, vram_wr_last} = wq[wq_r];
+    assign {vram_wr_addr, vram_wr_data, vram_wr_be, vram_wr_burst, vram_wr_last} = wq_h;
     assign vram_wr_req = wq_n != 2'd0 && !rq_v;
     wire  w_pop = vram_wr_req && vram_wr_ready;
     always_ff @(posedge clk) begin
-        if (rst) begin wq_w <= 1'b0; wq_r <= 1'b0; wq_n <= '0; wlock <= 1'b0; wpref_g <= 1'b0; end
+        if (!full) wq_s <= w_in;
+        if (w_pop || wq_n == 2'd0) wq_h <= full ? wq_s : w_in;
+        if (rst) begin wq_n <= '0; wlock <= 1'b0; wpref_g <= 1'b0; end
         else begin
             if (w_acc) begin
-                wq[wq_w] <= w_in; wq_w <= ~wq_w;
                 if (w_in_burst && !w_in_last) begin wlock <= 1'b1; wlock_g <= sel_g; end
                 if (w_in_last) begin wlock <= 1'b0; wpref_g <= ~sel_g; end
             end
-            if (w_pop) wq_r <= ~wq_r;
             wq_n <= wq_n + (w_acc ? 2'd1 : 2'd0) - (w_pop ? 2'd1 : 2'd0);
         end
     end

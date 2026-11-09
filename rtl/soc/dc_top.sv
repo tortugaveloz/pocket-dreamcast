@@ -158,40 +158,31 @@ module dc_top #(
     endfunction
 
     // ============================================================================================ write queue (2 entries)
-    // entry: target, address 28:3, data, byte enables, burst, last, TA area, TA packet end
+    // entry: target, address 28:3, data, byte enables, burst, last.  The head is a register of its own (h: every target
+    // is driven from it without a select) and the second entry waits behind it (wq_s).
     typedef struct packed {
         tgt_t        t;
         logic [28:3] a;
         logic [63:0] d;
         logic [7:0]  be;
         logic        burst, last;
-        logic [1:0]  ta_area;
-        logic        ta_last;
     } wq_t;
-    wq_t        wq [2], h;
-    logic       wq_w, wq_r;
+    wq_t        h, wq_s, w_in;
     logic [1:0] wq_n;
     logic       pop;
     logic [1:0] lmmode;
     assign wr_ready = wq_n != 2'd2;
-    assign h = wq[wq_r];
-    wire  h_v = wq_n != 2'd0;
-    wq_t  w_in;
+    wire  h_v  = wq_n != 2'd0;
+    wire  push = wr_req && wr_ready;
     always_comb begin
         w_in.t = dec(wr_addr[28:3], 1'b1, wr_burst);
         w_in.a = wr_addr[28:3]; w_in.d = wr_data; w_in.be = wr_be; w_in.burst = wr_burst; w_in.last = wr_last;
-        w_in.ta_area = wr_addr[23] ? 2'd1 : (TA_INTERIM ? 2'd3 : 2'd0);
-        // The interim ISP commands are up to 6 beats and a store-queue burst is 4: an interim packet is 64 bytes (SQ0 then
-        // SQ1) and ends with the burst whose address has bit 5 set. The YUV area ends a packet with every burst.
-        w_in.ta_last = wr_last && (wr_addr[23] || !TA_INTERIM || wr_addr[5]);
     end
     always_ff @(posedge clk) begin
-        if (rst) begin wq_w <= 1'b0; wq_r <= 1'b0; wq_n <= '0; end
-        else begin
-            if (wr_req && wr_ready) begin wq[wq_w] <= w_in; wq_w <= ~wq_w; end
-            if (pop) wq_r <= ~wq_r;
-            wq_n <= wq_n + ((wr_req && wr_ready) ? 2'd1 : 2'd0) - (pop ? 2'd1 : 2'd0);
-        end
+        if (wq_n != 2'd2) wq_s <= w_in;                       // (used only when a beat was accepted behind a full head)
+        if (pop || wq_n == 2'd0) h <= wq_n[1] ? wq_s : w_in;  // (an empty head follows the input; h_v says when it counts)
+        if (rst) wq_n <= '0;
+        else     wq_n <= wq_n + (push ? 2'd1 : 2'd0) - (pop ? 2'd1 : 2'd0);
     end
 
     // ============================================================================================ read state
@@ -200,9 +191,7 @@ module dc_top #(
     tgt_t        rs_t;
     logic [28:3] rs_a;
     logic        rs_burst, rs_v32, rs_sub, rs_subdone, rs_half;
-    logic [63:0] rs_val;
     logic [1:0]  rs_cnt;
-    logic [31:0] lo_w;
     logic        out_v, out_last;
     logic [63:0] out_d;
     assign rd_ready = rs == R_IDLE && wq_n == 2'd0 && !wr_req;
@@ -246,7 +235,11 @@ module dc_top #(
     assign ext_wr_addr  = h.a;       assign ext_wr_data = h.d; assign ext_wr_be = h.be;
     assign ext_wr_burst = h.burst;   assign ext_wr_last = h.last;
     assign ta_valid     = h_v && h.t == T_TA;
-    assign ta_data      = h.d; assign ta_area = h.ta_area; assign ta_last = h.ta_last;
+    // The interim ISP commands are up to 6 beats and a store-queue burst is 4: an interim packet is 64 bytes (SQ0 then
+    // SQ1) and ends with the burst whose address has bit 5 set. The YUV area ends a packet with every burst.
+    assign ta_data      = h.d;
+    assign ta_area      = h.a[23] ? 2'd1 : (TA_INTERIM ? 2'd3 : 2'd0);
+    assign ta_last      = h.last && (h.a[23] || !TA_INTERIM || h.a[5]);
     // 32-bit registers: the word is in the half the byte enables select; narrower writes write the whole register
     wire   h_hi   = |h.be[7:4];
     wire   [31:0] h_word = h_hi ? h.d[63:32] : h.d[31:0];
@@ -317,21 +310,18 @@ module dc_top #(
                                 else rs <= R_WAIT;
                             end
                     T_PVR:  rs <= R_PVR1;
-                    T_SB:   rs <= R_PVR2;                                   // the SB's read data is registered: one clock
-                    default: begin rs_val <= '1; rs <= R_RET; end
+                    T_SB:   begin out_d <= sb_rdata; rs <= R_RET; end
+                    default: begin out_d <= '1; rs <= R_RET; end
                 endcase
-                R_PVR1: rs <= R_PVR2;
-                R_PVR2: begin
-                    rs_val <= rs_t == T_SB ? sb_rdata : {reg_rdata, lo_w};
-                    rs <= R_RET;
-                end
+                // the values that do not come from a memory are put together in the return register itself
+                R_PVR1: begin out_d[31:0] <= reg_rdata; rs <= R_PVR2; end
+                R_PVR2: begin out_d[63:32] <= reg_rdata; rs <= R_RET; end
                 R_RET: begin
-                    out_v <= 1'b1; out_d <= rs_val; rs_cnt <= rs_cnt + 1'b1;
+                    out_v <= 1'b1; rs_cnt <= rs_cnt + 1'b1;
                     if (!rs_burst || rs_cnt == 2'd3) begin out_last <= 1'b1; rs <= R_IDLE; end
                 end
                 default: ;
             endcase
-            if (rs == R_PVR1) lo_w <= reg_rdata;
             // data from the memories
             if (rs == R_WAIT || rs == R_REQ) case (rs_t)
                 T_RAM: if (ram_rd_valid) begin
@@ -345,9 +335,9 @@ module dc_top #(
                         out_v <= 1'b1; out_d <= rsp_data; out_last <= rsp_last; if (rsp_last) rs <= R_IDLE;
                     end else begin
                         rs_half <= ~rs_half;
-                        if (!rs_half) lo_w <= v_w;
+                        if (!rs_half) out_d[31:0] <= v_w;
                         else begin
-                            out_v <= 1'b1; out_d <= {v_w, lo_w};
+                            out_v <= 1'b1; out_d[63:32] <= v_w;
                             if (rsp_last && rs_subdone) begin out_last <= 1'b1; rs <= R_IDLE; end
                         end
                         if (rsp_last) rs_subdone <= 1'b1;
