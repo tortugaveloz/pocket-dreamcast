@@ -43,6 +43,21 @@ int main(int argc, char **argv) {
     float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
     wreg(0x048, mode | dither << 3 | kbit << 15 | athr << 16);
     wreg(0x04C, stride8); wreg(0x060, sof); wreg(0x088, bgz); wreg(0x08C, bgcol);
+    // interim shading registers: half of the seeds flat (zero), the others random
+    uint32_t tctl = I(0, 1) ? 0 : ((uint32_t)rng() & 0x7FFFF), toff = (uint32_t)rng(), fogc = (uint32_t)rng() & 0xFFFFFF;
+    int aref = I(0, 255);
+    wreg(0x7F8, tctl); wreg(0x7FC, toff); wreg(0x0B0, fogc); wreg(0x11C, aref);
+    auto mkpx = [&](uint32_t col, int p, bool trans) {
+        Px x{}; uint32_t c = col & 0xFFFFFF;
+        x.t[0] = 0xFF000000u | c; x.t[1] = 0xC0000000u | (c & 0xFFFF) << 8 | c >> 16; x.t[2] = 0x40000000u | (~c & 0xFFFFFF);
+        x.t[3] = (c >> 16) << 24 | (c & 0xFF) << 16 | ((c >> 8) & 0xFF) << 8 | (c >> 16);
+        x.fu = (p % 32) << 3; x.fv = (p / 32) << 3; x.base = col; x.off = toff; x.fogf = ((c >> 16) ^ c) & 0xFF;
+        x.tex = (tctl >> 2) & 1; x.inst = tctl & 3; x.ita = (tctl >> 3) & 1; x.ua = 1; x.offs = (tctl >> 4) & 1; x.fog = (tctl >> 5) & 1;
+        x.sf = trans ? ((tctl >> 12) & 7) ^ 4 : ((tctl >> 6) & 7) ^ 1; x.df = trans ? ((tctl >> 15) & 7) ^ 5 : (tctl >> 9) & 7;
+        x.at = (tctl >> 18) & 1;
+        return x;
+    };
+    std::vector<uint32_t> cbm[2] = {std::vector<uint32_t>(1024, 0), std::vector<uint32_t>(1024, 0)};
     if (rreg(0x060) != sof) { printf("RENDER_ADDR reads %08x\n", rreg(0x060)); errors++; }
     wreg(0x1000 + 4 * 7, 0x12345678);
     if (rreg(0x1000 + 4 * 7) != 0x12345678) { printf("palette entry 7 wrong\n"); errors++; }
@@ -84,10 +99,10 @@ int main(int argc, char **argv) {
         for (int k = 0; k < nt; k++) { Rec r; if (ta(rtri(true), r)) { r.tag = ((uint32_t)k * 7919u + 13) & 0xFFFFFF; trs.push_back(r); } }
         bool last_tile = t == ntiles - 1;
         // colour buffer of the tile: opaque pass
-        std::vector<uint32_t> cb(1024);
+        std::vector<uint32_t> &cb = cbm[t & 1];
         for (int p = 0; p < 1024; p++) {
-            Px x{}; x.tex = 0; x.ua = 1; x.sf = 1; x.df = 0; x.base = 0xFF000000u | (hit[p] ? tg[p] : bgcol); bool pass;
-            cb[p] = shade(x, 0, 0, 0, pass);
+            Px x = mkpx(0xFF000000u | (hit[p] ? tg[p] : bgcol), p, false); bool pass;
+            uint32_t o = shade(x, cb[p], fogc, aref, pass); if (pass) cb[p] = o;
         }
         mk(3, trs.empty(), trs.empty() && last_tile, tx, ty, 0, 0, nullptr);
         if (!trs.empty()) {
@@ -104,8 +119,8 @@ int main(int argc, char **argv) {
                     });
                 }
                 for (int p = 0; p < 1024; p++) if (cv[p]) {
-                    Px x{}; x.tex = 0; x.ua = 1; x.sf = 4; x.df = 5; x.base = 0x80000000u | (uint32_t)(ck[p] & 0xFFFFFF); bool ps;
-                    cb[p] = shade(x, cb[p], 0, 0, ps);
+                    Px x = mkpx(0x80000000u | (uint32_t)(ck[p] & 0xFFFFFF), p, true); bool ps;
+                    uint32_t o = shade(x, cb[p], fogc, aref, ps); if (ps) cb[p] = o;
                 }
                 mk(3, !more, !more && last_tile, tx, ty, 0, 0, nullptr);
                 pv = cv; pk = ck;
@@ -147,8 +162,8 @@ int main(int argc, char **argv) {
         bad++;
     }
     if (bad) errors++;
-    printf("gpu_top seed %d: mode %d dither %d, %d tiles, %ld cycles, %d render-done, %d vblank-in: %s (%ld bytes differ)\n",
-           seed, mode, dither, ntiles, cyc, irqs, vbl, errors ? "FAIL" : "PASS", bad);
+    printf("gpu_top seed %d: shading %05x, mode %d dither %d, %d tiles, %ld cycles, %d render-done, %d vblank-in: %s (%ld bytes differ)\n",
+           seed, tctl, mode, dither, ntiles, cyc, irqs, vbl, errors ? "FAIL" : "PASS", bad);
     delete m;
     return errors ? 1 : 0;
 }

@@ -78,7 +78,7 @@ module gpu_top #(
     // Registers
     // =====================================================================================================
     logic [31:0] r_fbw_ctrl, r_fbw_mod, r_fbw_sof, r_bg_z, r_bg_cfg, r_fog_col, r_pt_ref, r_border;
-    logic [31:0] r_hpos, r_vpos, r_hblank, r_load, r_vblank;
+    logic [31:0] r_hpos, r_vpos, r_hblank, r_load, r_vblank, r_tctl, r_toff;
     logic [31:0] reg_q, pal_q;
     logic        rd_pal, rd_id, rd_rev, rd_sync;
     logic [31:0] sync_status;
@@ -91,7 +91,7 @@ module gpu_top #(
         rd_pal <= pal_sel; rd_id <= reg_addr == 11'h000; rd_rev <= reg_addr == 11'h001; rd_sync <= reg_addr == 11'h043;
         if (rst) begin
             r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_fog_col <= '0; r_pt_ref <= '0;
-            r_border <= '0; r_hpos <= '0; r_vpos <= '0; r_hblank <= '0; r_load <= '0; r_vblank <= '0;
+            r_border <= '0; r_hpos <= '0; r_vpos <= '0; r_hblank <= '0; r_load <= '0; r_vblank <= '0; r_tctl <= '0; r_toff <= '0;
         end else if (reg_we && !pal_sel) case (reg_addr[8:0])
             9'h010: r_border   <= reg_wdata;    // 0x040 BORDER_COLOR
             9'h012: r_fbw_ctrl <= reg_wdata;    // 0x048 FB_W_CTRL (pack mode 2:0, dither 3, K value 15:8, alpha threshold 23:16)
@@ -106,6 +106,8 @@ module gpu_top #(
             9'h036: r_load     <= reg_wdata;    // 0x0D8 SPG_LOAD
             9'h037: r_vblank   <= reg_wdata;    // 0x0DC SPG_VBLANK
             9'h047: r_pt_ref   <= reg_wdata;    // 0x11C PT_ALPHA_REF
+            9'h1FE: r_tctl     <= reg_wdata;    // 0x7F8 interim shading control (until the TSP front end exists)
+            9'h1FF: r_toff     <= reg_wdata;    // 0x7FC interim offset colour
             default: ;
         endcase
     end
@@ -191,6 +193,17 @@ module gpu_top #(
     logic [9:0]  pix_idx;
     logic [31:0] pix_col;
     logic        pix_trans;
+    // interim shading (until the TSP front end exists), so that every path of the TSP back end is used: four "texels"
+    // made from the colour c, the filter fractions from the pixel's place, the fog factor from c, the instruction, the
+    // blend factors and the rest from r_tctl:
+    //   [1:0] instruction [2] texture on [3] ignore texture alpha [4] offset colour on [5] fog on [18] alpha test
+    //   [8:6] opaque source factor ^ 1   [11:9] opaque destination factor   [14:12] translucent source factor ^ 4
+    //   [17:15] translucent destination factor ^ 5      (all zero: flat colour, one/zero, source alpha / inverse)
+    wire [23:0] pc  = pix_col[23:0];
+    wire [31:0] t00 = {8'hFF, pc};
+    wire [31:0] t10 = {8'hC0, pc[15:0], pc[23:16]};
+    wire [31:0] t01 = {8'h40, ~pc};
+    wire [31:0] t11 = {pc[23:16], pc[7:0], pc[15:8], pc[23:16]};
 
     wire [2:0] inflight = {2'b0, rd_v1} + {2'b0, rd_v2};
     wire can_read = sh_v && !sh_rd_done && (tw_n + inflight) < 3'd4;
@@ -256,10 +269,11 @@ module gpu_top #(
     logic [31:0] wo_data;
     tsp_shade u_tsp (
         .clk, .rst, .in_valid(tsp_in_v), .in_ready(tsp_in_ready), .in_buf(cbuf), .in_pix(pix_idx),
-        .in_t00('0), .in_t10('0), .in_t01('0), .in_t11('0), .in_fu('0), .in_fv('0),
-        .in_base(pix_col), .in_off('0), .in_fogf('0), .in_tex(1'b0), .in_inst(2'd1), .in_ita(1'b0), .in_ua(1'b1),
-        .in_offs(1'b0), .in_fog(1'b0),
-        .in_sf(pix_trans ? 3'd4 : 3'd1), .in_df(pix_trans ? 3'd5 : 3'd0), .in_at(1'b0),
+        .in_t00(t00), .in_t10(t10), .in_t01(t01), .in_t11(t11), .in_fu({pix_idx[4:0], 3'd0}), .in_fv({pix_idx[9:5], 3'd0}),
+        .in_base(pix_col), .in_off(r_toff), .in_fogf(pc[23:16] ^ pc[7:0]), .in_tex(r_tctl[2]), .in_inst(r_tctl[1:0]),
+        .in_ita(r_tctl[3]), .in_ua(1'b1), .in_offs(r_tctl[4]), .in_fog(r_tctl[5]),
+        .in_sf(pix_trans ? r_tctl[14:12] ^ 3'd4 : r_tctl[8:6] ^ 3'd1), .in_df(pix_trans ? r_tctl[17:15] ^ 3'd5 : r_tctl[11:9]),
+        .in_at(r_tctl[18]),
         .fog_col(r_fog_col[23:0]), .at_ref(r_pt_ref[7:0]),
         .wb_valid, .wb_buf(wbr_buf), .wb_pix, .wb_mode(r_fbw_ctrl[2:0] == 3'd4 ? 3'd5 : r_fbw_ctrl[2:0]),
         .wb_dither(r_fbw_ctrl[3]), .wb_athr(r_fbw_ctrl[23:16]), .wb_k(r_fbw_ctrl[15]), .wo_valid, .wo_pix, .wo_data,
@@ -323,14 +337,26 @@ module gpu_top #(
             end
         end
     end
-    // beat k of the tile: its row and its place in the row
-    wire [4:0]  bt_row   = wb32 ? bt_n[8:4] : bt_n[7:3];
-    wire [3:0]  bt_col   = wb32 ? bt_n[3:0] : {1'b0, bt_n[2:0]};
-    wire [22:0] row_base = r_fbw_sof[22:0] + 23'({wb_ty, bt_row}) * 23'({r_fbw_mod[8:0], 3'b0});
-    wire [22:0] tile_x   = wb32 ? 23'({wb_tx, 7'b0}) : 23'({wb_tx, 6'b0});
-    wire [22:0] wr_byte  = row_base + tile_x + 23'({bt_col, 3'b0});
+    // the address of the beat at the head: the tile's first row computed when the write-back starts (the first beat
+    // comes out many clocks later), then stepped: 8 bytes a beat, the line stride at the end of a row
+    wire [3:0]  bt_col = wb32 ? bt_n[3:0] : {1'b0, bt_n[2:0]};
+    wire        row_end = wb32 ? bt_col == 4'd15 : bt_col == 4'd7;
+    wire [22:0] stride  = 23'({r_fbw_mod[8:0], 3'b0});
+    logic [22:0] ty_off, row_a, wa;
+    logic        wb_s1, wb_s2;
+    always_ff @(posedge clk) begin
+        wb_s1 <= wb_start; wb_s2 <= wb_s1;
+        if (wb_s1) ty_off <= 23'({wb_ty, 5'd0}) * stride;
+        if (wb_s2) begin
+            row_a <= r_fbw_sof[22:0] + ty_off + (wb32 ? 23'({wb_tx, 7'b0}) : 23'({wb_tx, 6'b0}));
+            wa    <= r_fbw_sof[22:0] + ty_off + (wb32 ? 23'({wb_tx, 7'b0}) : 23'({wb_tx, 6'b0}));
+        end else if (pop) begin
+            if (row_end) begin row_a <= row_a + stride; wa <= row_a + stride; end
+            else wa <= wa + 23'd8;
+        end
+    end
     assign vm_wr_req   = bq_avail != 0;
-    assign vm_wr_addr  = wr_byte[22:3];
+    assign vm_wr_addr  = wa[22:3];
     assign vm_wr_data  = bq_q;
     assign vm_wr_be    = 8'hFF;
     assign vm_wr_burst = 1'b1;
