@@ -127,7 +127,7 @@ module tsp_texel (
     end
 endmodule
 
-// tsp_texdec: one texel to ARGB8888 (two clocks). t16: the texel's 16-bit word; p16: the other texel of its 32-bit pair
+// tsp_texdec: one texel to ARGB8888 (three clocks). t16: the texel's 16-bit word; p16: the other texel of its 32-bit pair
 // (YUV422: the even texel carries U in its low byte, the odd one V; Y in the high byte -- to be checked on hardware);
 // odd: the texel is the pair's odd one; pal: its palette entry (palette formats), in PAL_RAM_CTRL's format.
 module tsp_texdec (
@@ -153,21 +153,31 @@ module tsp_texdec (
     logic        o_r;
     logic [31:0] pal_r;
     always_ff @(posedge clk) begin f_r <= fmt; pf_r <= pal_fmt; t_r <= t16; p_r <= p16; o_r <= odd; pal_r <= pal; end
+    // YUV: the products a stage of their own
+    logic signed [17:0] pr, pgu, pgv, pb;
+    logic [7:0]  y_s;
+    logic [2:0]  f_s;
+    logic [31:0] o_s;                           // the other formats' result, a stage early
     always_ff @(posedge clk) begin
+        logic signed [8:0] uu, vv;
+        uu = $signed({1'b0, o_r ? p_r[7:0] : t_r[7:0]}) - 9'sd128;
+        vv = $signed({1'b0, o_r ? t_r[7:0] : p_r[7:0]}) - 9'sd128;
+        pr <= 18'(vv) * 18'sd359; pgu <= 18'(uu) * 18'sd88; pgv <= 18'(vv) * 18'sd183; pb <= 18'(uu) * 18'sd454;
+        y_s <= t_r[15:8]; f_s <= f_r;
         case (f_r)
-            3'd0, 3'd1, 3'd2: argb <= w16(t_r, f_r[1:0]);
-            3'd3: begin
-                logic signed [8:0] uu, vv; logic signed [10:0] y, r, g, b;
-                y  = $signed({3'd0, t_r[15:8]});
-                uu = $signed({1'b0, o_r ? p_r[7:0] : t_r[7:0]}) - 9'sd128;
-                vv = $signed({1'b0, o_r ? t_r[7:0] : p_r[7:0]}) - 9'sd128;
-                r = y + 11'((18'(vv) * 18'sd359) >>> 8);
-                g = y - 11'((18'(uu) * 18'sd88 + 18'(vv) * 18'sd183) >>> 8);
-                b = y + 11'((18'(uu) * 18'sd454) >>> 8);
-                argb <= {8'hFF, clamp8(r), clamp8(g), clamp8(b)};
-            end
-            3'd5, 3'd6: argb <= pf_r == 2'd3 ? pal_r : w16(pal_r[15:0], pf_r);
-            default: argb <= 32'hFFFF_FFFF;                 // bump map: deferred
+            3'd0, 3'd1, 3'd2: o_s <= w16(t_r, f_r[1:0]);
+            3'd5, 3'd6: o_s <= pf_r == 2'd3 ? pal_r : w16(pal_r[15:0], pf_r);
+            default: o_s <= 32'hFFFF_FFFF;              // bump map: deferred
         endcase
+    end
+    always_ff @(posedge clk) begin
+        if (f_s == 3'd3) begin
+            logic signed [10:0] y, r, g, b;
+            y = $signed({3'd0, y_s});
+            r = y + 11'(pr >>> 8);
+            g = y - 11'((pgu + pgv) >>> 8);
+            b = y + 11'(pb >>> 8);
+            argb <= {8'hFF, clamp8(r), clamp8(g), clamp8(b)};
+        end else argb <= o_s;
     end
 endmodule

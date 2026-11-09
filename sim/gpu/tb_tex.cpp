@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
     for (int t = 0; t < n; t++) {
         int fmt = I(0, 6), pf = I(0, 3), odd = I(0, 1); uint32_t t16 = rng() & 0xFFFF, p16 = rng() & 0xFFFF, pal = (uint32_t)rng();
         m->fmt = fmt; m->pal_fmt = pf; m->t16 = t16; m->p16 = p16; m->odd = odd; m->pal = pal;
-        m->clk = 0; m->eval(); m->clk = 1; m->eval(); m->clk = 0; m->eval(); m->clk = 1; m->eval();   // two clocks
+        for (int c = 0; c < 3; c++) { m->clk = 0; m->eval(); m->clk = 1; m->eval(); }   // three clocks
         uint32_t e;
         if (fmt <= 2) e = w16(t16, fmt);
         else if (fmt == 3) {
