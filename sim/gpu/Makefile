@@ -1,0 +1,15 @@
+# Verilator builds of the GPU block testbenches.
+#   make isp L=4 AUTOSORT=1     -> build_isp_L4_A1/Visp_tile
+VERILATOR ?= $(HOME)/local/usr/bin/verilator
+export VERILATOR_ROOT ?= $(HOME)/local/usr/share/verilator
+L ?= 4
+AUTOSORT ?= 1
+VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2
+ISP = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/isp_tile.sv
+B = build_isp_L$(L)_A$(AUTOSORT)
+
+isp: $(B)/Visp_tile
+$(B)/Visp_tile: $(ISP) tb_isp.cpp
+	$(VERILATOR) $(VFLAGS) --top-module isp_tile -GL=$(L) -GAUTOSORT=$(AUTOSORT) -CFLAGS "-DLANES=$(L) -DAUTOSORT=$(AUTOSORT)" --Mdir $(B) $(ISP) tb_isp.cpp
+clean:
+	rm -rf build_*
