@@ -222,7 +222,10 @@ the line is read again. Uncached fetch (P2, `ICE = 0`): one 64-bit bus read per 
 
 `E0000000-E3FFFFFF`: word stores go to `SQ0` (`addr[5] = 0`) / `SQ1` (`addr[5] = 1`), 8 words each. `PREF` with such an address
 waits for the write buffer, then sends a 32-byte burst (four 64-bit write beats with `wr_burst`) to the physical address
-`{QACRn[4:2], addr[25:5], 5'b0}`; `dw_full` stays high until it is done.
+`{QACRn[4:2], addr[25:5], 5'b0}`; `dw_full` stays high until it is done. `dw_full` only holds instructions at issue: a PREF to
+a store queue, or a store into the queue being sent, that is already past issue when a burst starts (back-to-back PREF of SQ0
+and SQ1, as KallistiOS' `sq_cpy` does) is replayed from MEM like a cache miss and runs after the burst (`tests/asm/sq2.S`).
+Stores into the other queue proceed.
 
 ### 3.6 System bus interface (`sh4_top`)
 
