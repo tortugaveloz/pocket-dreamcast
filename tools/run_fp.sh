@@ -12,7 +12,7 @@ for ((s=s0; s<=s1; s++)); do
   dbuf=$($SH4-nm $d/r.elf | awk '/ dbuf$/{print $1}'); dend=$($SH4-nm $d/r.elf | awk '/ dbuf_end$/{print $1}'); len=$(( 0x$dend - 0x$dbuf ))
   timeout 20 $QEMU $d/q.elf > $d/q.dump 2>/dev/null
   for v in s; do
-    $T/sim/build_$v/Vsh4_core $d/r.bin +dump=$d/$v.dump +dumpbase=$dbuf +dumplen=$(printf '%x' $len) +maxcyc=200000 "$@" > $d/$v.log
+    ${SIM:-$T/sim/build_s/Vsh4_core} $d/r.bin +dump=$d/$v.dump +dumpbase=$dbuf +dumplen=$(printf '%x' $len) +maxcyc=200000 "$@" > $d/$v.log
     if ! python3 $T/tools/cmp_fp.py $d/q.dump $d/$v.dump $dbuf $dend > $d/$v.diff; then echo "seed $s: MISMATCH ($v) $(tail -1 $d/$v.log)"; head -3 $d/$v.diff; fail=1; fi
   done
 done

@@ -17,7 +17,7 @@ python3 $T/tools/sh4_iss.py $d/r.elf $d/i.dump $dbuf $(printf '%x' $len) || echo
 cmp -s $d/q.dump $d/i.dump || echo "$n: (note) qemu and ISS differ"
 rc=0
 for v in s; do
-  $T/sim/build_$v/Vsh4_core $d/r.bin +dump=$d/$v.dump +dumpbase=$dbuf +dumplen=$(printf '%x' $len) +maxcyc=${MAXCYC:-400000} "$@" > $d/$v.log
+  ${SIM:-$T/sim/build_s/Vsh4_core} $d/r.bin +dump=$d/$v.dump +dumpbase=$dbuf +dumplen=$(printf '%x' $len) +maxcyc=${MAXCYC:-400000} "$@" > $d/$v.log
   if cmp -s $d/i.dump $d/$v.dump; then echo "$n ($v): ok  $(tail -1 $d/$v.log)"; else echo "$n ($v): MISMATCH"; python3 $T/tools/cmp_dump.py $d/i.dump $d/$v.dump | head -12; rc=1; fi
 done
 exit $rc

@@ -37,6 +37,7 @@ module sh4_dcache (
   // core, MEM stage: loads
   input  logic        m_mv,          // a genuine load is in MEM
   input  logic        m_done,        // ... and it completes now
+  input  logic        m_last,        // the last micro-op of an instruction commits now (uncached words are forgotten)
   output logic [31:0] m_rdata,
   output logic        m_miss,
   output logic        hold,
@@ -140,16 +141,20 @@ module sh4_dcache (
   assign conflict = lst_v && (lst_line ? (lst_a[28:5] == ea_q[28:5]) : (lst_a[28:2] == ea_q[28:2]));
 
   // ---------------------------------------------------------------- loads
-  logic        ub_v; logic [26:0] ub_a; logic [31:0] ub_d;
+  // uncached words fetched for a load that is being replayed: two entries (an instruction can load twice), forgotten when
+  // the instruction commits, so that polling an uncached location reads it every time
+  logic [1:0]  ub_v; logic [26:0] ub_a [2]; logic [31:0] ub_d [2]; logic ub_w;
   logic        ub_hit, busy, serve, is_p4_ld;
-  assign ub_hit  = ub_v && (ub_a == ea_q[28:2]);
+  logic [31:0] ub_rd;
+  assign ub_hit  = (ub_v[0] && ub_a[0] == ea_q[28:2]) || (ub_v[1] && ub_a[1] == ea_q[28:2]);
+  assign ub_rd   = (ub_v[0] && ub_a[0] == ea_q[28:2]) ? ub_d[0] : ub_d[1];
   assign busy    = (st != S_IDLE);
   assign is_p4_ld = p4;
   always_comb begin
     if (is_p4_ld)      serve = 1'b1;
     else if (cacheable) serve = tag_hit && !conflict && !busy;
     else               serve = ub_hit && !busy;
-    m_rdata = is_p4_ld ? 32'd0 : cacheable ? (ea_q[2] ? od_q : ev_q) : ub_d;
+    m_rdata = is_p4_ld ? 32'd0 : cacheable ? (ea_q[2] ? od_q : ev_q) : ub_rd;
     m_miss  = m_mv && !serve;
   end
   assign hold = busy;
@@ -206,7 +211,7 @@ module sh4_dcache (
     ici_pulse <= 1'b0;
     if (rst) begin
       st <= S_IDLE; ccr <= 32'd0; qacr0 <= 32'd0; qacr1 <= 32'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
-      ub_v <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0; inv_cnt <= 9'd0;
+      ub_v <= 2'b00; ub_w <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0; inv_cnt <= 9'd0;
     end else begin
       // write buffer
       if (push) wf[wf_w] <= {w_addr[28:2], w_data, w_be};
@@ -214,7 +219,7 @@ module sh4_dcache (
       if (pop)  wf_r <= wf_r + 3'd1;
       wf_n <= wf_n + {3'd0, push} - {3'd0, pop};
       // stores clear the uncached word buffer (it may hold the word being written)
-      if (st_commit) ub_v <= 1'b0;
+      if (st_commit) ub_v <= 2'b00;
       // store queue data
       if (st_commit && w_sq) sq[w_addr[5:2]] <= w_data;
       // control registers
@@ -227,8 +232,7 @@ module sh4_dcache (
         if (creg_addr == 32'hFF000038) qacr0 <= creg_wdata;
         if (creg_addr == 32'hFF00003C) qacr1 <= creg_wdata;
       end
-      // consume the uncached word
-      if (m_done && ub_hit && !cacheable && !p4) ub_v <= 1'b0;
+      if (m_last) ub_v <= 2'b00;
       // store-queue burst
       case (sq_st)
         SQ_IDLE: if (pref_commit && w_sq) begin
@@ -251,7 +255,9 @@ module sh4_dcache (
         S_RD:   if (rd_ready) begin st <= S_DATA; beat <= 2'd0; end
         S_DATA: if (rd_valid) begin
           if (kind_fill) begin beat <= beat + 2'd1; if (rd_last) st <= S_IDLE; end
-          else begin ub_d <= u_addr[2] ? rd_data[63:32] : rd_data[31:0]; ub_a <= u_addr[28:2]; ub_v <= 1'b1; st <= S_IDLE; end
+          else begin
+            ub_d[ub_w] <= u_addr[2] ? rd_data[63:32] : rd_data[31:0]; ub_a[ub_w] <= u_addr[28:2]; ub_v[ub_w] <= 1'b1; ub_w <= ~ub_w; st <= S_IDLE;
+          end
         end
         S_INV: begin
           inv_cnt <= inv_cnt + 9'd1;

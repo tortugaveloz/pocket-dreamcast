@@ -58,7 +58,7 @@ module sh4_top (
   logic i_rd_req, i_rd_burst, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
   sh4_dcache dc (.clk, .rst,
     .e_req(dr_req), .e_st(dr_st), .e_addr(dr_addr),
-    .m_mv(dr_mv), .m_done(dr_done), .m_rdata(dr_data), .m_miss(dr_miss), .hold(replay_hold),
+    .m_mv(dr_mv), .m_done(dr_done), .m_last(ret_n[0]), .m_rdata(dr_data), .m_miss(dr_miss), .hold(replay_hold),
     .w_req(dw_req), .w_addr(dw_addr), .w_data(dw_data), .w_be(dw_be), .w_op(dw_op), .w_full(dw_full),
     .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata, .ccr_ice, .ici_pulse,
     .rd_req(d_rd_req), .rd_addr(d_rd_addr), .rd_burst(d_rd_burst), .rd_ready(d_rd_ready),
