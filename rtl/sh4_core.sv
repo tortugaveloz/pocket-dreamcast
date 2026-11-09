@@ -200,6 +200,9 @@ module sh4_core
     d_ent.crm = cr_rmask(uu);
     d_ent.srw = srw_of(uu) & ~dp.br;                      // (the delay slot of RTE must still be decoded)
     d_ent.u = uu;
+    if (uu.am == AM_POST) begin      // @Rm+: the ALU adds the size to the base (the address adder computes the address)
+      d_ent.u.aop = A_ADD; d_ent.u.b_imm = 1'b1; d_ent.u.imm = (uu.sz == 2'd0) ? 32'd1 : (uu.sz == 2'd1) ? 32'd2 : 32'd4;
+    end
     d_ent.pa = phys(uu.ra, bk); d_ent.pb = phys(uu.rb, bk); d_ent.pr = phys(6'd0, bk);
     d_ent.pw0 = phys(uu.wd0, bk); d_ent.pw1 = phys(uu.wd1, bk);
     // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
@@ -303,22 +306,21 @@ module sh4_core
     e_n.sa = (ib0.agb != 2'd0) ? 2'b00 : fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1);
     e_n.vb = u.b_imm ? u.imm : u.sd_r0 ? bvr : bvb;
     e_n.sb = u.b_imm ? 2'b00 : u.sd_r0 ? fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1) : fsel(ib0.pb, ex_w0, e.pw0, m_p0, m_p1);
-    if (u.br) begin     // branch target = va + vb, arranged here
-      case (u.bk)
-        B_JMP, B_JSR:   begin e_n.vb = 32'd0; e_n.sb = 2'b00; end
-        B_BRAF, B_BSRF: begin e_n.vb = ib0.pc + 32'd4; e_n.sb = 2'b00; end
-        B_RTS:          begin e_n.va = pr_r; e_n.sa = 2'b00; e_n.vb = 32'd0; e_n.sb = 2'b00; end
-        B_RTE:          begin e_n.va = spc;  e_n.sa = 2'b00; e_n.vb = 32'd0; e_n.sb = 2'b00; end
-        B_TRAPA:        ;
-        default:        begin e_n.va = u.imm; e_n.sa = 2'b00; e_n.vb = 32'd0; e_n.sb = 2'b00; end
-      endcase
-    end
     case (ib0.agi)
       3'd2:    begin e_n.vr = bvr;                              e_n.sr = fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1); end
       3'd1:    begin e_n.vr = u.imm;                            e_n.sr = 2'b00; end
       3'd3:    begin e_n.vr = (u.sz == 2'd0) ? 32'hFFFFFFFF : (u.sz == 2'd1) ? 32'hFFFFFFFE : 32'hFFFFFFFC; e_n.sr = 2'b00; end
       default: begin e_n.vr = 32'd0;                            e_n.sr = 2'b00; end
     endcase
+    if (u.br) begin     // branch target = va + vr (the address adder), arranged here
+      e_n.vr = (u.bk == B_BRAF || u.bk == B_BSRF) ? ib0.pc + 32'd4 : 32'd0; e_n.sr = 2'b00;
+      case (u.bk)
+        B_JMP, B_JSR, B_BRAF, B_BSRF, B_TRAPA: ;
+        B_RTS:          begin e_n.va = pr_r; e_n.sa = 2'b00; end
+        B_RTE:          begin e_n.va = spc;  e_n.sa = 2'b00; end
+        default:        begin e_n.va = u.imm; e_n.sa = 2'b00; end
+      endcase
+    end
     e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb; e_n.sqs = ib0.sqstep;
   end
 
@@ -354,13 +356,10 @@ module sh4_core
   sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t));
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)
-  logic [31:0] ls_ea, ls_ptr, ls_sd, ls_szb, ls_pinc;
+  logic [31:0] ls_ea, ls_sd;
   logic        ls_aerr, ls_user_viol;
   logic [31:0] fpu_st_data;
-  assign ls_szb  = (e.u.sz == 2'd0) ? 32'd1 : (e.u.sz == 2'd1) ? 32'd2 : 32'd4;
-  assign ls_pinc = (e.u.am == AM_PRE) ? (32'd0 - ls_szb) : ls_szb;
   assign ls_ea   = opa2 + opr;
-  assign ls_ptr  = opa2 + ls_pinc;
   assign ls_sd   = e.u.fps ? fpu_st_data : opb2;
   logic ls_core_sel, ls_creg_sel;
   assign ls_core_sel = (ls_ea[31:8] == 24'hFF0000) && (ls_ea[7:2] == 6'h03 || ls_ea[7:2] == 6'h08 || ls_ea[7:2] == 6'h09 || ls_ea[7:2] == 6'h0A);
@@ -405,7 +404,7 @@ module sh4_core
       B_BF:    br_taken = ~t_f;
       default: br_taken = 1'b1;
     endcase
-    br_tgt_act = opa2 + opb2;                  // the operands were arranged at issue
+    br_tgt_act = ls_ea;                        // the operands were arranged at issue
     br_fall = e.pc + (e.u.dly ? 32'd4 : 32'd2);
   end
   assign br_redir = br_v & (br_jump | (br_cond & (br_taken != e.pred)));
@@ -443,7 +442,7 @@ module sh4_core
   port_t mp0_n, mp1_n;
   always_comb begin
     logic [31:0] w0d;
-    if (is_memop(e.u))   w0d = ls_ptr;
+    if (is_memop(e.u))   w0d = (e.u.am == AM_PRE) ? ls_ea : alu_res;     // @-Rn: the address; @Rm+: ALU base + size
     else if (e.u.is_alu) w0d = alu_res;
     else if (e.u.is_mt)  w0d = mt_res;
     else if (e.u.crr)    w0d = cr_val;
