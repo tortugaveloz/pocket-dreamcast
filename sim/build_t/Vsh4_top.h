@@ -62,6 +62,7 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top VL_NOT_FINAL : public VerilatedModel
     // Otherwise the application code can consider these internals.
     Vsh4_top_sh4_decode* const __PVT__sh4_top__DOT__core__DOT__dec;
     Vsh4_top_sh4_decode* const __PVT__sh4_top__DOT__core__DOT__decs;
+    Vsh4_top_sh4_decode* const __PVT__sh4_top__DOT__core__DOT__decs2;
 
     // Root instance pointer to allow access to model internals,
     // including inlined /* verilator public_flat_* */ items.

@@ -29,6 +29,7 @@ VM_CLASSES_FAST += \
 	Vsh4_top___024root__DepSet_h3bb31917__0 \
 	Vsh4_top_sh4_decode__DepSet_had32afd3__0 \
 	Vsh4_top_sh4_decode__DepSet_had32afd3__1 \
+	Vsh4_top_sh4_decode__DepSet_had32afd3__2 \
 
 # Generated module classes, non-fast-path, compile with low/medium optimization
 VM_CLASSES_SLOW += \

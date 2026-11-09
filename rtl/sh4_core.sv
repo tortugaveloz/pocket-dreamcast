@@ -205,24 +205,30 @@ module sh4_core
     endcase
   end
 
-  // next micro-op of the sequence in ib0
-  uop_t sx_u;  logic sx_last;
-  sh4_decode decs (.ir(ib0.ir), .pc(ib0.pc), .big_endian(big_endian), .up(), .seq_step(ib0.sqstep + 3'd1), .us(sx_u), .seq_last(sx_last));
-  ibe_t sx_ent;
-  always_comb begin
-    sx_ent = ib0;
-    sx_ent.u = sx_u; sx_ent.sqstep = ib0.sqstep + 3'd1; sx_ent.sqlast = sx_last;
-    sx_ent.frf = mk_frf(sx_u, fpscr_o[19]);
-    sx_ent.crm = cr_rmask(sx_u);
-    sx_ent.pa = phys(sx_u.ra, bk); sx_ent.pb = phys(sx_u.rb, bk); sx_ent.pw0 = phys(sx_u.wd0, bk); sx_ent.pw1 = phys(sx_u.wd1, bk);
-    sx_ent.agb = (sx_u.am == AM_GBRD || sx_u.am == AM_GBR0) ? 2'd1 : (sx_u.am == AM_ABS) ? 2'd2 : 2'd0;
-    case (sx_u.am)
-      AM_R0, AM_GBR0:                   sx_ent.agi = 3'd2;
-      AM_DISP, AM_GBRD, AM_ABS:         sx_ent.agi = 3'd1;
-      AM_PRE:                           sx_ent.agi = 3'd3;
-      default:                          sx_ent.agi = 3'd0;
+  // next micro-op of the sequence in ib0 (S1) and the one after it (S2); the register nx holds the next one, so that the
+  // decode of a sequence step is not in the issue path.  It is valid when ib0 has not been reloaded in the previous cycle.
+  function automatic ibe_t mk_step(input ibe_t base, input uop_t su, input logic sl, input logic [2:0] stp, input logic bank, input logic pr);
+    ibe_t r;
+    r = base;
+    r.u = su; r.sqstep = stp; r.sqlast = sl;
+    r.frf = mk_frf(su, pr);
+    r.crm = cr_rmask(su);
+    r.pa = phys(su.ra, bank); r.pb = phys(su.rb, bank); r.pw0 = phys(su.wd0, bank); r.pw1 = phys(su.wd1, bank);
+    r.agb = (su.am == AM_GBRD || su.am == AM_GBR0) ? 2'd1 : (su.am == AM_ABS) ? 2'd2 : 2'd0;
+    case (su.am)
+      AM_R0, AM_GBR0:                   r.agi = 3'd2;
+      AM_DISP, AM_GBRD, AM_ABS:         r.agi = 3'd1;
+      AM_PRE:                           r.agi = 3'd3;
+      default:                          r.agi = 3'd0;
     endcase
-  end
+    mk_step = r;
+  endfunction
+  uop_t sx_u, sx2_u;  logic sx_last, sx2_last;
+  sh4_decode decs  (.ir(ib0.ir), .pc(ib0.pc), .big_endian(big_endian), .up(), .seq_step(ib0.sqstep + 3'd1), .us(sx_u),  .seq_last(sx_last));
+  sh4_decode decs2 (.ir(ib0.ir), .pc(ib0.pc), .big_endian(big_endian), .up(), .seq_step(ib0.sqstep + 3'd2), .us(sx2_u), .seq_last(sx2_last));
+  ibe_t sx_ent, sx2_ent, nx;  logic nx_ok;
+  assign sx_ent  = mk_step(ib0, sx_u,  sx_last,  ib0.sqstep + 3'd1, bk, fpscr_o[19]);
+  assign sx2_ent = mk_step(ib0, sx2_u, sx2_last, ib0.sqstep + 3'd2, bk, fpscr_o[19]);
 
   // the decode of the instruction after an SR / FPSCR writer must wait for the writer to commit (bank, privilege, SZ ...)
   uop_t e_u; assign e_u = e.u;
@@ -276,7 +282,7 @@ module sh4_core
   assign blk = srw_e | srw_m | (ib0.ds & rte_in_flight);
   assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~ib1.v);
   // after a redirect request only the pending delay slot may still issue
-  assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~ib0.ds) & ~rp_wait & ~x_start;
+  assign iss = ib0.v & (ib0.sqlast | nx_ok) & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~ib0.ds) & ~rp_wait & ~x_start;
   logic pop;  assign pop = iss & ib0.sqlast;
 
   // ---- register file read (bypass from the write-back stage), forwarding selects (registered)
@@ -662,15 +668,15 @@ module sh4_core
       ib0_y  = k0 ? ib0 : '0;
     end
     // issued: pop (last micro-op) or step to the next micro-op
-    ib0_z = ib0.sqlast ? ib0_x : sx_ent;
-    if (fe_redir) ib0_z = ib0.sqlast ? '0 : (k0 ? sx_ent : '0);
+    ib0_z = ib0.sqlast ? ib0_x : nx;
+    if (fe_redir) ib0_z = ib0.sqlast ? '0 : (k0 ? nx : '0);
     ib0_n = iss ? ib0_z : ib0_y;
     ib1_n = (iss & ib0.sqlast) ? ib1_w1 : ib1_w0;
   end
 
   always_ff @(posedge clk) begin
     if (rst_any) begin
-      e <= '0; m <= '0; m_p0 <= '0; m_p1 <= '0; w_p0 <= '0; w_p1 <= '0; ib0 <= '0; ib1 <= '0; e_kill <= 1'b0;
+      nx_ok <= 1'b0; e <= '0; m <= '0; m_p0 <= '0; m_p1 <= '0; w_p0 <= '0; w_p1 <= '0; ib0 <= '0; ib1 <= '0; e_kill <= 1'b0;
       sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF;
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 32'h20 : 32'h0;
@@ -681,6 +687,8 @@ module sh4_core
     end else begin
       // ---------------------------------------------------------------- pipeline registers
       ib0 <= ib0_n; ib1 <= ib1_n;
+      nx <= (iss & ~ib0.sqlast) ? sx2_ent : sx_ent;
+      nx_ok <= (iss & ~ib0.sqlast) | ~((iss & ib0.sqlast) | (~ib0.v & dec_take) | (fe_redir & ~k0));
       e <= (x_start | rp_v) ? '0 : e_n;
       e_kill <= br_redir & ~e.u.dly & ~x_start & ~rp_v & ~miss;
       m <= m_n;

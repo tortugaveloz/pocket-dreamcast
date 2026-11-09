@@ -26,6 +26,7 @@ VL_ATTR_COLD void Vsh4_top___024root___eval_triggers__stl(Vsh4_top___024root* vl
 VL_ATTR_COLD void Vsh4_top___024root___stl_sequent__TOP__0(Vsh4_top___024root* vlSelf);
 void Vsh4_top_sh4_decode___nba_sequent__TOP__sh4_top__DOT__core__DOT__dec__0(Vsh4_top_sh4_decode* vlSelf);
 void Vsh4_top_sh4_decode___nba_sequent__TOP__sh4_top__DOT__core__DOT__decs__0(Vsh4_top_sh4_decode* vlSelf);
+void Vsh4_top_sh4_decode___nba_sequent__TOP__sh4_top__DOT__core__DOT__decs2__0(Vsh4_top_sh4_decode* vlSelf);
 void Vsh4_top___024root___nba_sequent__TOP__2(Vsh4_top___024root* vlSelf);
 
 VL_ATTR_COLD void Vsh4_top___024root___eval_stl(Vsh4_top___024root* vlSelf) {
@@ -37,6 +38,7 @@ VL_ATTR_COLD void Vsh4_top___024root___eval_stl(Vsh4_top___024root* vlSelf) {
         Vsh4_top___024root___stl_sequent__TOP__0(vlSelf);
         Vsh4_top_sh4_decode___nba_sequent__TOP__sh4_top__DOT__core__DOT__dec__0((&vlSymsp->TOP__sh4_top__DOT__core__DOT__dec));
         Vsh4_top_sh4_decode___nba_sequent__TOP__sh4_top__DOT__core__DOT__decs__0((&vlSymsp->TOP__sh4_top__DOT__core__DOT__decs));
+        Vsh4_top_sh4_decode___nba_sequent__TOP__sh4_top__DOT__core__DOT__decs2__0((&vlSymsp->TOP__sh4_top__DOT__core__DOT__decs2));
         Vsh4_top___024root___nba_sequent__TOP__2(vlSelf);
     }
 }

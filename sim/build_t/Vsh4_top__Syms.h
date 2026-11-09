@@ -29,6 +29,7 @@ class alignas(VL_CACHE_LINE_BYTES)Vsh4_top__Syms final : public VerilatedSyms {
     Vsh4_top___024root             TOP;
     Vsh4_top_sh4_decode            TOP__sh4_top__DOT__core__DOT__dec;
     Vsh4_top_sh4_decode            TOP__sh4_top__DOT__core__DOT__decs;
+    Vsh4_top_sh4_decode            TOP__sh4_top__DOT__core__DOT__decs2;
 
     // CONSTRUCTORS
     Vsh4_top__Syms(VerilatedContext* contextp, const char* namep, Vsh4_top* modelp);

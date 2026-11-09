@@ -41,6 +41,7 @@ Vsh4_top::Vsh4_top(VerilatedContext* _vcontextp__, const char* _vcname__)
     , wr_data{vlSymsp->TOP.wr_data}
     , __PVT__sh4_top__DOT__core__DOT__dec{vlSymsp->TOP.__PVT__sh4_top__DOT__core__DOT__dec}
     , __PVT__sh4_top__DOT__core__DOT__decs{vlSymsp->TOP.__PVT__sh4_top__DOT__core__DOT__decs}
+    , __PVT__sh4_top__DOT__core__DOT__decs2{vlSymsp->TOP.__PVT__sh4_top__DOT__core__DOT__decs2}
     , rootp{&(vlSymsp->TOP)}
 {
     // Register model with the context
