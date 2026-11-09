@@ -291,6 +291,7 @@ package sh4_pkg;
     logic [5:0]  adc;            // adder controls (adder_ctl)
     logic [7:0]  ef;             // flags used by the issue logic: 0 srw, 1 rte, 2 mul, 3 load, 4 load writes a register, 5 long FP, 6 FP, 7 FP compare
     logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores
+    logic [1:0]  sa2, sb2;       // copies of sa / sb for the address, branch and multiplier operands (less fan-out per select)
     logic [1:0]  sa, sb, sr;     // forwarding selects (registered): 0 register value, 1 M port 0, 2 W port 0, 3 W port 1
   } ebun_t;
 

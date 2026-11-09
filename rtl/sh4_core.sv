@@ -135,7 +135,7 @@ module sh4_core
 
   // pipeline registers
   ibe_t  ib0, ib1;
-  ebun_t e;
+  (* preserve *) ebun_t e;
   mbun_t m;
   port_t m_p0, m_p1, w_p0, w_p1;
   logic  e_kill;                          // the bundle in EX was issued behind a mispredicted non-delayed branch
@@ -330,6 +330,7 @@ module sh4_core
       3'd3:    begin e_n.vr = (u.sz == 2'd0) ? 32'hFFFFFFFF : (u.sz == 2'd1) ? 32'hFFFFFFFE : 32'hFFFFFFFC; e_n.sr = 2'b00; end
       default: begin e_n.vr = 32'd0;                            e_n.sr = 2'b00; end
     endcase
+    e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb;
   end
 
   // ISS-stage branch events
@@ -340,10 +341,12 @@ module sh4_core
   // =====================================================================================
   //  EX
   // =====================================================================================
-  logic [31:0] opa, opb, opr;
+  logic [31:0] opa, opb, opr, opa2, opb2;     // opa / opb: ALU and compare; opa2 / opb2: address, branch, multiplier, store data
   always_comb begin
     case (e.sa) 2'd0: opa = e.va; 2'd1: opa = m_p0.data; 2'd2: opa = w_p0.data; default: opa = w_p1.data; endcase
     case (e.sb) 2'd0: opb = e.vb; 2'd1: opb = m_p0.data; 2'd2: opb = w_p0.data; default: opb = w_p1.data; endcase
+    case (e.sa2) 2'd0: opa2 = e.va; 2'd1: opa2 = m_p0.data; 2'd2: opa2 = w_p0.data; default: opa2 = w_p1.data; endcase
+    case (e.sb2) 2'd0: opb2 = e.vb; 2'd1: opb2 = m_p0.data; 2'd2: opb2 = w_p0.data; default: opb2 = w_p1.data; endcase
     case (e.sr) 2'd0: opr = e.vr; 2'd1: opr = m_p0.data; 2'd2: opr = w_p0.data; default: opr = w_p1.data; endcase
   end
   wire ev = e.v & ~e_kill & ~e.exc;
@@ -367,9 +370,9 @@ module sh4_core
   logic [31:0] fpu_st_data;
   assign ls_szb  = (e.u.sz == 2'd0) ? 32'd1 : (e.u.sz == 2'd1) ? 32'd2 : 32'd4;
   assign ls_pinc = (e.u.am == AM_PRE) ? (32'd0 - ls_szb) : ls_szb;
-  assign ls_ea   = opa + opr;
-  assign ls_ptr  = opa + ls_pinc;
-  assign ls_sd   = e.u.fps ? fpu_st_data : opb;
+  assign ls_ea   = opa2 + opr;
+  assign ls_ptr  = opa2 + ls_pinc;
+  assign ls_sd   = e.u.fps ? fpu_st_data : opb2;
   logic ls_core_sel, ls_creg_sel;
   assign ls_core_sel = (ls_ea[31:8] == 24'hFF0000) && (ls_ea[7:2] == 6'h03 || ls_ea[7:2] == 6'h08 || ls_ea[7:2] == 6'h09 || ls_ea[7:2] == 6'h0A);
   assign ls_creg_sel = ((ls_ea[31:16] == 16'hFF00) && !ls_core_sel) || (ls_ea[31:27] == 5'b11110);
@@ -413,7 +416,7 @@ module sh4_core
       B_BF:    br_taken = ~t_f;
       default: br_taken = 1'b1;
     endcase
-    br_tgt_act = opa + opb;                  // the operands were arranged at issue
+    br_tgt_act = opa2 + opb2;                  // the operands were arranged at issue
     br_fall = e.pc + (e.u.dly ? 32'd4 : 32'd2);
   end
   assign br_redir = br_v & (br_jump | (br_cond & (br_taken != e.pred)));
@@ -423,7 +426,7 @@ module sh4_core
   logic        mul_start, mul_wr_h, mul_wr_l;
   logic [31:0] mul_wd;
   assign mul_start = ev & (e.u.mulk != MU_NONE) & ~x_start & ~rp_v & ~miss;   // an instruction younger than a missing load must not start anything
-  sh4_mul mulu (.clk(clk), .rst(rst_any), .start(mul_start), .kind(e.u.mulk), .a(opa), .b(opb), .sbit(sr_s),
+  sh4_mul mulu (.clk(clk), .rst(rst_any), .start(mul_start), .kind(e.u.mulk), .a(opa2), .b(opb2), .sbit(sr_s),
                 .wr_h(mul_wr_h), .wr_l(mul_wr_l), .wdata(mul_wd), .mach(mach), .macl(macl), .busy(mul_busy));
 
   // FPU
@@ -471,7 +474,7 @@ module sh4_core
     m_n.ecode = e.exc ? e.ecode : (e.u.is_st ? EX_ADERR_W : EX_ADERR_R);
     m_n.ea = e.exc ? e.pc : ls_ea;
     m_n.trapa = e.u.trapa; m_n.tra = e.u.tra;
-    m_n.wdat = e.u.crw ? opa : st_data_l;
+    m_n.wdat = e.u.crw ? opa2 : st_data_l;
     m_n.st = is_memop(e.u) & (e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_PREF);
     m_n.st_be = st_be_l;
     m_n.st_op = e.u.is_st ? 3'd0 : (e.u.mop == MO_OCBI ? 3'd1 : 3'd2);
