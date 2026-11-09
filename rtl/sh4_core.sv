@@ -641,23 +641,29 @@ module sh4_core
   // =====================================================================================
   //  sequential logic
   // =====================================================================================
-  ibe_t ib0_n, ib0_b, ib1_n;
-  logic step_eff;
+  // issue-buffer update.  Everything is decided from registered state except 'iss' (the last select): the candidates for the
+  // "issued" and "not issued" cases are formed first.
+  ibe_t ib0_n, ib1_n, ib0_z, ib0_y, ib1_w1, ib1_w0, ib0_x;
+  logic k0;
+  assign k0 = ib0.v & ib0.ds & ~x_fire & ~rp_v;           // the delay slot of a redirecting branch is kept
   always_comb begin
-    // issue-buffer update: pop / load from DEC; the next micro-op of a sequence (a deep decode) is selected last
-    ib0_b = ib0; ib1_n = ib1;
-    if (pop) begin ib0_b = ib1; ib1_n = '0; end
-    if (dec_take) begin
-      if (pop || !ib0.v) begin
-        if (pop && ib1.v) ib1_n = d_ent; else ib0_b = d_ent;
-      end else ib1_n = d_ent;
-    end
+    // popped (iss with the last micro-op): ib0 <= ib1, or the instruction decoded now when ib1 is empty
+    ib0_x  = (dec_take & ~ib1.v) ? d_ent : ib1;
+    ib1_w1 = (dec_take & ib1.v) ? d_ent : '0;
+    // not popped: ib0 stays (or takes the decoded instruction when empty); the decoded one goes to ib1 behind a valid ib0
+    ib0_y  = (dec_take & ~ib0.v) ? d_ent : ib0;
+    ib1_w0 = (dec_take & ib0.v) ? d_ent : ib1;
+    // flush by a redirect
     if (fe_redir) begin
-      ib1_n = '0;
-      if (!keep_ds) ib0_b = '0;
+      ib1_w1 = '0; ib1_w0 = '0;
+      ib0_x  = '0;
+      ib0_y  = k0 ? ib0 : '0;
     end
-    step_eff = iss & ~ib0.sqlast & (~fe_redir | keep_ds);
-    ib0_n = step_eff ? sx_ent : ib0_b;
+    // issued: pop (last micro-op) or step to the next micro-op
+    ib0_z = ib0.sqlast ? ib0_x : sx_ent;
+    if (fe_redir) ib0_z = ib0.sqlast ? '0 : (k0 ? sx_ent : '0);
+    ib0_n = iss ? ib0_z : ib0_y;
+    ib1_n = (iss & ib0.sqlast) ? ib1_w1 : ib1_w0;
   end
 
   always_ff @(posedge clk) begin
