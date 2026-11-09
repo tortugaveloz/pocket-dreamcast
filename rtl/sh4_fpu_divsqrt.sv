@@ -44,9 +44,9 @@ module sh4_fpu_divsqrt
     end
   end
 
-  typedef enum logic [1:0] {IDLE, RUN, DONE} st_t;
+  typedef enum logic [2:0] {IDLE, RUN, DONE, OUT} st_t;
   st_t st;
-  logic        sq, rm_r, s_q;
+  logic        sq, rm_r, s_q, rem_nz;
   logic [4:0]  cnt;
   logic [27:0] rem;
   logic [26:0] q;
@@ -78,15 +78,15 @@ module sh4_fpu_divsqrt
   logic        guard, sticky; logic [23:0] m24; logic signed [9:0] ex_f;
   always_comb begin
     if (!sq) begin
-      if (q[26]) begin m24 = q[26:3]; guard = q[2]; sticky = |q[1:0] | (rem != 0); ex_f = ex_r; end
-      else       begin m24 = q[25:2]; guard = q[1]; sticky = q[0]    | (rem != 0); ex_f = ex_r - 10'sd1; end
+      if (q[26]) begin m24 = q[26:3]; guard = q[2]; sticky = |q[1:0] | rem_nz; ex_f = ex_r; end
+      else       begin m24 = q[25:2]; guard = q[1]; sticky = q[0]    | rem_nz; ex_f = ex_r - 10'sd1; end
     end else begin
-      m24 = root[25:2]; guard = root[1]; sticky = root[0] | (rem != 0); ex_f = ex_r;
+      m24 = root[25:2]; guard = root[1]; sticky = root[0] | rem_nz; ex_f = ex_r;
     end
     rp = rnd_pack(s_q, ex_f, m24, guard, sticky, rm_r);
   end
 
-  logic [31:0] res_r; logic [5:0] fl_r;
+  logic [31:0] res_r, res_o; logic [5:0] fl_r, fl_o;
   always_ff @(posedge clk) begin
     out_v <= 1'b0;
     if (rst) st <= IDLE;
@@ -109,12 +109,15 @@ module sh4_fpu_divsqrt
         end
       end
       RUN: begin
-        rem <= rem_n; q <= q_n; root <= root_n;
+        rem <= rem_n; q <= q_n; root <= root_n; rem_nz <= (rem_n != 28'd0);
         if (sq) rad <= {rad[49:0], 2'b00};
         cnt <= cnt - 5'd1;
         if (cnt == 5'd1) st <= DONE;
       end
-      DONE: begin
+      DONE: begin                       // round and pack into registers, present the result next cycle
+        res_o <= spec ? res_r : rp[31:0]; fl_o <= spec ? fl_r : rp[37:32]; st <= OUT;
+      end
+      OUT: begin
         out_v <= 1'b1; st <= IDLE;
       end
       default: st <= IDLE;
@@ -126,6 +129,6 @@ module sh4_fpu_divsqrt
     if (st == IDLE && in_v && sp_v) spec <= 1'b1;
     else if (st == IDLE && in_v) spec <= 1'b0;
   end
-  assign out_res   = spec ? res_r : rp[31:0];
-  assign out_flags = spec ? fl_r  : rp[37:32];
+  assign out_res   = res_o;
+  assign out_flags = fl_o;
 endmodule

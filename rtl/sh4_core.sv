@@ -525,7 +525,10 @@ module sh4_core
   logic        lvl_ok, irq_ok, irq_go, fpx_go;
   logic        boundary;
   assign x_busy = (x_cnt != 2'd0);
-  assign pipe_empty = ~e.v & ~m.v & ~w_p0.en & ~w_p1.en & ~m_p0.en & ~m_p1.en;
+  // 'the pipeline is empty', conservatively and registered: true one cycle after it was empty and nothing was issued
+  logic pe_r;
+  always_ff @(posedge clk) pe_r <= ~rst_any & ~e.v & ~m.v & ~w_p0.en & ~w_p1.en & ~m_p0.en & ~m_p1.en & ~iss;
+  assign pipe_empty = pe_r;
   assign lvl_ok = irq_req & (irq_lvl > sr_imask);
   assign irq_ok = sleep_q ? (nmi_req | lvl_ok) : ((nmi_req & (~sr_bl | nmi_bl_en)) | (lvl_ok & ~sr_bl));
   assign boundary = ~ib0.ds & ~(ib0.v & ib0.sq & (ib0.sqstep != 3'd0)) & ~rr_any & ~rp_wait & ~(ib0.v & ib0.u.br & ib0.u.dly & 1'b0);

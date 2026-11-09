@@ -31,6 +31,7 @@ class alignas(VL_CACHE_LINE_BYTES) VTOP VL_NOT_FINAL : public VerilatedModel {
     VL_IN8(&in_dn,0,0);
     VL_OUT8(&out_v,0,0);
     VL_OUT8(&out_flags,5,0);
+    VL_OUT8(&ready,0,0);
     VL_INW(&in_x,127,0,4);
     VL_INW(&in_y,127,0,4);
     VL_OUT(&out_res,31,0);

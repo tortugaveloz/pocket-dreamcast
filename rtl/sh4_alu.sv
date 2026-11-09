@@ -48,7 +48,7 @@ module sh4_alu
     amt      = neg ? (~b[4:0] + 5'd1) : b[4:0];
     zero_amt = neg && (b[4:0] == 5'd0);             // a negative amount of 32 or 0 mod 32 shifts by 32
     fill     = (op == A_SHAD) && neg && a[31];
-    rin      = neg ? a : rev(a);
+    rin      = a;                                  // already reversed by A_SHPRE when the shift is to the left
     sx       = $signed({fill, rin}) >>> amt;
     rout     = sx[31:0];
     sh_res   = zero_amt ? {32{fill}} : (neg ? rout : rev(rout));
@@ -99,6 +99,7 @@ module sh4_alu
       A_SHLL16:res = {a[15:0], 16'b0};
       A_SHLR16:res = {16'b0, a[31:16]};
       A_SHAD, A_SHLD: res = sh_res;
+      A_SHPRE: res = b[31] ? a : rev(a);
       default: res = 32'd0;
     endcase
   end

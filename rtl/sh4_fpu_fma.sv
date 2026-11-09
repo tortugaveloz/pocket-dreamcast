@@ -1,8 +1,9 @@
 // Single-precision fused multiply-add pipeline for FADD, FSUB, FMUL and FMAC (one rounding).
 //   FADD/FSUB: P = FRm * 1.0 (sign flipped for FSUB), C = FRn;  FMUL: P = FRn * FRm, no C;  FMAC: P = FR0 * FRm, C = FRn.
-// Six register stages from the operands to the result:
-//   R1 unpack and special cases   R2 24x24 product (DSP)   R3 product normalised, operands ordered
-//   R4 alignment and add/subtract R5 normalisation        R6 rounding and packing
+// Nine register stages from the operands to the result:
+//   R1 unpack and special cases   R2 24x24 product (DSP)   R3 product normalised, order and exponent difference
+//   R3b operands ordered          R4 alignment             R4b add / subtract
+//   R5a leading zeros             R5 normalisation         R6 rounding and packing
 // Denormals: DN=1 reads them as zero; DN=0 raises the FPU error (E) and writes nothing. Results below 2^-126 are
 // flushed to zero (U and I). Flags: {E,V,Z,O,U,I}.
 module sh4_fpu_fma (
@@ -91,64 +92,90 @@ module sh4_fpu_fma (
     pm2 <= ma1 * mb1;
   end
 
-  // ---------------------------------------------------------------- R3: normalise the product, order the operands
-  logic        v3, sp3, rm3, eff3, sl3;
+  // ---------------------------------------------------------------- R3: normalise the product, decide the order, exponent difference
+  logic        v3, sp3, rm3, cz3, sw3;
   logic [31:0] spres3; logic [5:0] spfl3;
-  logic [47:0] l3, s3;
-  logic [9:0]  el3; logic [6:0] d3;
+  logic [47:0] pn3, cn3;
+  logic [9:0]  ep3, ec3; logic [6:0] d3; logic s_p3, s_c3;
   logic [47:0] pn; logic signed [9:0] ep_n; logic [47:0] cn; logic swap; logic signed [9:0] dd; logic signed [9:0] ecx;
+  logic signed [9:0] dd_a, dd_b;
   always_comb begin
     pn   = pm2[47] ? pm2 : {pm2[46:0], 1'b0};
     ep_n = $signed(ep2) + $signed({9'd0, pm2[47]});
     cn   = {mc2, 24'd0};
     ecx  = {2'b00, ec2};
     swap = !cz2 && ((ecx > ep_n) || (ecx == ep_n && cn > pn));         // signed 10-bit exponents
-    dd   = swap ? (ecx - ep_n) : (ep_n - ecx);
+    dd_a = ecx - ep_n; dd_b = ep_n - ecx;
+    dd   = swap ? dd_a : dd_b;
   end
   always_ff @(posedge clk) begin
     v3 <= v2 & ~rst; sp3 <= sp2; spres3 <= spres2; spfl3 <= spfl2; rm3 <= rm2;
-    l3  <= swap ? cn : pn;
-    s3  <= cz2 ? 48'd0 : (swap ? pn : cn);
-    el3 <= swap ? ecx : ep_n;
+    pn3 <= pn; cn3 <= cn; ep3 <= ep_n; ec3 <= ecx; sw3 <= swap; cz3 <= cz2; s_p3 <= s_p2; s_c3 <= s_c2;
     d3  <= (dd > 10'sd120) ? 7'd120 : dd[6:0];
-    sl3 <= swap ? s_c2 : s_p2;
-    eff3 <= s_p2 ^ s_c2;
   end
 
-  // ---------------------------------------------------------------- R4: align and add
-  logic        v4, sp4, rm4, sl4;
+  // ---------------------------------------------------------------- R3b: order the operands
+  logic        v3b, sp3b, rm3b, eff3b, sl3b;
+  logic [31:0] spres3b; logic [5:0] spfl3b;
+  logic [47:0] l3b, s3b; logic [9:0] el3b; logic [6:0] d3b;
+  always_ff @(posedge clk) begin
+    v3b <= v3 & ~rst; sp3b <= sp3; spres3b <= spres3; spfl3b <= spfl3; rm3b <= rm3;
+    l3b  <= sw3 ? cn3 : pn3;
+    s3b  <= cz3 ? 48'd0 : (sw3 ? pn3 : cn3);
+    el3b <= sw3 ? ec3 : ep3;
+    d3b  <= d3;
+    sl3b <= sw3 ? s_c3 : s_p3;
+    eff3b <= s_p3 ^ s_c3;
+  end
+
+  // ---------------------------------------------------------------- R4: align the smaller operand
+  logic        v4, sp4, rm4, sl4, eff4;
   logic [31:0] spres4; logic [5:0] spfl4;
-  logic [100:0] d4; logic [9:0] el4;
+  logic [100:0] ll4, ss4; logic [9:0] el4;
   logic [99:0] s100, ssh; logic [99:0] lost_mask; logic stk;
-  logic [100:0] ll, ss;
   always_comb begin
-    s100 = {s3, 52'd0};
-    ssh  = s100 >> d3;
-    lost_mask = ~({100{1'b1}} << d3);            // the d3 low bits are shifted out
+    s100 = {s3b, 52'd0};
+    ssh  = s100 >> d3b;
+    lost_mask = ~({100{1'b1}} << d3b);            // the d3b low bits are shifted out
     stk  = |(s100 & lost_mask);
-    ll   = {1'b0, l3, 52'd0};
-    ss   = {1'b0, ssh[99:1], ssh[0] | stk};
   end
   always_ff @(posedge clk) begin
-    v4 <= v3 & ~rst; sp4 <= sp3; spres4 <= spres3; spfl4 <= spfl3; rm4 <= rm3; sl4 <= sl3;
-    el4 <= el3;
-    d4 <= eff3 ? (ll - ss) : (ll + ss);
+    v4 <= v3b & ~rst; sp4 <= sp3b; spres4 <= spres3b; spfl4 <= spfl3b; rm4 <= rm3b; sl4 <= sl3b; eff4 <= eff3b;
+    el4 <= el3b;
+    ll4 <= {1'b0, l3b, 52'd0};
+    ss4 <= {1'b0, ssh[99:1], ssh[0] | stk};
   end
 
-  // ---------------------------------------------------------------- R5: normalise
-  logic        v5, sp5, rm5, sl5, zero5;
-  logic [31:0] spres5; logic [5:0] spfl5;
-  logic [100:0] dn5; logic [9:0] ex5;
+  // ---------------------------------------------------------------- R4b: add / subtract
+  logic        v4b, sp4b, rm4b, sl4b;
+  logic [31:0] spres4b; logic [5:0] spfl4b;
+  logic [100:0] d4b; logic [9:0] el4b;
+  always_ff @(posedge clk) begin
+    v4b <= v4 & ~rst; sp4b <= sp4; spres4b <= spres4; spfl4b <= spfl4; rm4b <= rm4; sl4b <= sl4; el4b <= el4;
+    d4b <= eff4 ? (ll4 - ss4) : (ll4 + ss4);
+  end
+
+  // ---------------------------------------------------------------- R5: leading zeros, then normalise
+  logic        v5a, sp5a, rm5a, sl5a;
+  logic [31:0] spres5a; logic [5:0] spfl5a;
+  logic [100:0] d5a; logic [9:0] el5a; logic [6:0] lz5a;
   logic [6:0]  lz;
   always_comb begin
     lz = 7'd101;
-    for (int i = 0; i <= 100; i++) if (d4[i]) lz = 7'(100 - i);
+    for (int i = 0; i <= 100; i++) if (d4b[i]) lz = 7'(100 - i);
   end
   always_ff @(posedge clk) begin
-    v5 <= v4 & ~rst; sp5 <= sp4; spres5 <= spres4; spfl5 <= spfl4; rm5 <= rm4; sl5 <= sl4;
-    zero5 <= (d4 == 101'd0);
-    dn5 <= d4 << lz;
-    ex5 <= el4 + 10'd1 - {3'd0, lz};         // biased exponent of the leading one (D bit 99 has weight 2^EL)
+    v5a <= v4b & ~rst; sp5a <= sp4b; spres5a <= spres4b; spfl5a <= spfl4b; rm5a <= rm4b; sl5a <= sl4b;
+    d5a <= d4b; el5a <= el4b; lz5a <= lz;
+  end
+  logic        v5, sp5, rm5, sl5, zero5;
+  logic [31:0] spres5; logic [5:0] spfl5;
+  logic [100:0] dn5; logic [9:0] ex5;
+  always_ff @(posedge clk) begin
+    v5 <= v5a & ~rst; sp5 <= sp5a; spres5 <= spres5a; spfl5 <= spfl5a; rm5 <= rm5a; sl5 <= sl5a;
+    zero5 <= (d5a == 101'd0);
+    dn5 <= d5a << lz5a;
+    ex5 <= el5a + 10'd1 - {3'd0, lz5a[6:0]};         // biased exponent of the leading one (D bit 99 has weight 2^EL)
   end
 
   // ---------------------------------------------------------------- R6: round and pack

@@ -16,6 +16,7 @@ VTOP::VTOP(VerilatedContext* _vcontextp__, const char* _vcname__)
     , in_dn{vlSymsp->TOP.in_dn}
     , out_v{vlSymsp->TOP.out_v}
     , out_flags{vlSymsp->TOP.out_flags}
+    , ready{vlSymsp->TOP.ready}
     , in_x{vlSymsp->TOP.in_x}
     , in_y{vlSymsp->TOP.in_y}
     , out_res{vlSymsp->TOP.out_res}

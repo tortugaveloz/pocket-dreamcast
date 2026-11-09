@@ -53,6 +53,7 @@ package sh4_pkg;
   localparam logic [5:0] A_SHLR16= 6'd38;
   localparam logic [5:0] A_SHAD  = 6'd39;
   localparam logic [5:0] A_SHLD  = 6'd40;
+  localparam logic [5:0] A_SHPRE = 6'd41;   // first half of SHAD / SHLD: the operand reversed unless the shift is to the right
 
   // MT-unit ops (compare / move class), share the aop field
   localparam logic [5:0] M_NOP   = 6'd0;
@@ -188,6 +189,7 @@ package sh4_pkg;
   localparam logic [4:0] F_ST    = 5'd25;   // store FRm (data read in E)
 
   // sequence kinds for SZ=1 FMOV (two micro-ops)
+  localparam logic [3:0] SQ_SHD  = 4'd15;   // SHAD / SHLD in two micro-ops (A_SHPRE, then the shift)
   localparam logic [3:0] SQ_FMOVLD = 4'd12;
   localparam logic [3:0] SQ_FMOVST = 4'd13;
   localparam logic [3:0] SQ_FMOVRR = 4'd14;

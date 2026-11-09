@@ -46,7 +46,7 @@ VL_ATTR_COLD void VTOP___024root___eval_settle(VTOP___024root* vlSelf) {
 #ifdef VL_DEBUG
             VTOP___024root___dump_triggers__stl(vlSelf);
 #endif
-            VL_FATAL_MT("../../rtl/sh4_fpu_fma.sv", 8, "", "Settle region did not converge.");
+            VL_FATAL_MT("../../rtl/sh4_fpu_fma.sv", 9, "", "Settle region did not converge.");
         }
         __VstlIterCount = ((IData)(1U) + __VstlIterCount);
         __VstlContinue = 0U;
@@ -81,14 +81,14 @@ VL_ATTR_COLD void VTOP___024root___stl_sequent__TOP__0(VTOP___024root* vlSelf) {
     sh4_fpu_fma__DOT__ka = 0;
     CData/*2:0*/ sh4_fpu_fma__DOT__kb;
     sh4_fpu_fma__DOT__kb = 0;
+    SData/*9:0*/ sh4_fpu_fma__DOT__dd_a;
+    sh4_fpu_fma__DOT__dd_a = 0;
+    SData/*9:0*/ sh4_fpu_fma__DOT__dd_b;
+    sh4_fpu_fma__DOT__dd_b = 0;
     VlWide<4>/*99:0*/ sh4_fpu_fma__DOT__s100;
     VL_ZERO_W(100, sh4_fpu_fma__DOT__s100);
-    VlWide<4>/*99:0*/ sh4_fpu_fma__DOT__ssh;
-    VL_ZERO_W(100, sh4_fpu_fma__DOT__ssh);
     VlWide<4>/*99:0*/ sh4_fpu_fma__DOT__lost_mask;
     VL_ZERO_W(100, sh4_fpu_fma__DOT__lost_mask);
-    CData/*0:0*/ sh4_fpu_fma__DOT__stk;
-    sh4_fpu_fma__DOT__stk = 0;
     IData/*23:0*/ sh4_fpu_fma__DOT__m24;
     sh4_fpu_fma__DOT__m24 = 0;
     IData/*23:0*/ sh4_fpu_fma__DOT__mr;
@@ -133,7 +133,7 @@ VL_ATTR_COLD void VTOP___024root___stl_sequent__TOP__0(VTOP___024root* vlSelf) {
     sh4_fpu_fma__DOT__unnamedblk1__DOT__i = 0U;
     while (VL_GTES_III(32, 0x64U, sh4_fpu_fma__DOT__unnamedblk1__DOT__i)) {
         if (((0x64U >= (0x7fU & sh4_fpu_fma__DOT__unnamedblk1__DOT__i)) 
-             && (1U & (vlSelf->sh4_fpu_fma__DOT__d4[
+             && (1U & (vlSelf->sh4_fpu_fma__DOT__d4b[
                        (3U & (sh4_fpu_fma__DOT__unnamedblk1__DOT__i 
                               >> 5U))] >> (0x1fU & sh4_fpu_fma__DOT__unnamedblk1__DOT__i))))) {
             vlSelf->sh4_fpu_fma__DOT__lz = (0x7fU & 
@@ -144,50 +144,38 @@ VL_ATTR_COLD void VTOP___024root___stl_sequent__TOP__0(VTOP___024root* vlSelf) {
                                                  + sh4_fpu_fma__DOT__unnamedblk1__DOT__i);
     }
     sh4_fpu_fma__DOT__s100[0U] = 0U;
-    sh4_fpu_fma__DOT__s100[1U] = ((IData)(vlSelf->sh4_fpu_fma__DOT__s3) 
+    sh4_fpu_fma__DOT__s100[1U] = ((IData)(vlSelf->sh4_fpu_fma__DOT__s3b) 
                                   << 0x14U);
-    sh4_fpu_fma__DOT__s100[2U] = (((IData)(vlSelf->sh4_fpu_fma__DOT__s3) 
+    sh4_fpu_fma__DOT__s100[2U] = (((IData)(vlSelf->sh4_fpu_fma__DOT__s3b) 
                                    >> 0xcU) | ((IData)(
-                                                       (vlSelf->sh4_fpu_fma__DOT__s3 
+                                                       (vlSelf->sh4_fpu_fma__DOT__s3b 
                                                         >> 0x20U)) 
                                                << 0x14U));
-    sh4_fpu_fma__DOT__s100[3U] = ((IData)((vlSelf->sh4_fpu_fma__DOT__s3 
+    sh4_fpu_fma__DOT__s100[3U] = ((IData)((vlSelf->sh4_fpu_fma__DOT__s3b 
                                            >> 0x20U)) 
                                   >> 0xcU);
-    VL_SHIFTR_WWI(100,100,7, __Vtemp_3, sh4_fpu_fma__DOT__s100, (IData)(vlSelf->sh4_fpu_fma__DOT__d3));
-    sh4_fpu_fma__DOT__ssh[0U] = __Vtemp_3[0U];
-    sh4_fpu_fma__DOT__ssh[1U] = __Vtemp_3[1U];
-    sh4_fpu_fma__DOT__ssh[2U] = __Vtemp_3[2U];
-    sh4_fpu_fma__DOT__ssh[3U] = (0xfU & __Vtemp_3[3U]);
+    VL_SHIFTR_WWI(100,100,7, __Vtemp_3, sh4_fpu_fma__DOT__s100, (IData)(vlSelf->sh4_fpu_fma__DOT__d3b));
+    vlSelf->sh4_fpu_fma__DOT__ssh[0U] = __Vtemp_3[0U];
+    vlSelf->sh4_fpu_fma__DOT__ssh[1U] = __Vtemp_3[1U];
+    vlSelf->sh4_fpu_fma__DOT__ssh[2U] = __Vtemp_3[2U];
+    vlSelf->sh4_fpu_fma__DOT__ssh[3U] = (0xfU & __Vtemp_3[3U]);
     __Vtemp_5[0U] = 0xffffffffU;
     __Vtemp_5[1U] = 0xffffffffU;
     __Vtemp_5[2U] = 0xffffffffU;
     __Vtemp_5[3U] = 0xfU;
-    VL_SHIFTL_WWI(100,100,7, __Vtemp_6, __Vtemp_5, (IData)(vlSelf->sh4_fpu_fma__DOT__d3));
+    VL_SHIFTL_WWI(100,100,7, __Vtemp_6, __Vtemp_5, (IData)(vlSelf->sh4_fpu_fma__DOT__d3b));
     sh4_fpu_fma__DOT__lost_mask[0U] = (~ __Vtemp_6[0U]);
     sh4_fpu_fma__DOT__lost_mask[1U] = (~ __Vtemp_6[1U]);
     sh4_fpu_fma__DOT__lost_mask[2U] = (~ __Vtemp_6[2U]);
     sh4_fpu_fma__DOT__lost_mask[3U] = (0xfU & (~ __Vtemp_6[3U]));
-    sh4_fpu_fma__DOT__stk = (0U != ((((sh4_fpu_fma__DOT__s100[0U] 
-                                       & sh4_fpu_fma__DOT__lost_mask[0U]) 
-                                      | (sh4_fpu_fma__DOT__s100[1U] 
-                                         & sh4_fpu_fma__DOT__lost_mask[1U])) 
-                                     | (sh4_fpu_fma__DOT__s100[2U] 
-                                        & sh4_fpu_fma__DOT__lost_mask[2U])) 
-                                    | (sh4_fpu_fma__DOT__s100[3U] 
-                                       & sh4_fpu_fma__DOT__lost_mask[3U])));
-    vlSelf->sh4_fpu_fma__DOT__ss[0U] = ((0xfffffffeU 
-                                         & sh4_fpu_fma__DOT__ssh[0U]) 
-                                        | (1U & (sh4_fpu_fma__DOT__ssh[0U] 
-                                                 | (IData)(sh4_fpu_fma__DOT__stk))));
-    vlSelf->sh4_fpu_fma__DOT__ss[1U] = ((1U & sh4_fpu_fma__DOT__ssh[1U]) 
-                                        | (0xfffffffeU 
-                                           & sh4_fpu_fma__DOT__ssh[1U]));
-    vlSelf->sh4_fpu_fma__DOT__ss[2U] = ((1U & sh4_fpu_fma__DOT__ssh[2U]) 
-                                        | (0xfffffffeU 
-                                           & sh4_fpu_fma__DOT__ssh[2U]));
-    vlSelf->sh4_fpu_fma__DOT__ss[3U] = ((1U & sh4_fpu_fma__DOT__ssh[3U]) 
-                                        | (0xeU & sh4_fpu_fma__DOT__ssh[3U]));
+    vlSelf->sh4_fpu_fma__DOT__stk = (0U != ((((sh4_fpu_fma__DOT__s100[0U] 
+                                               & sh4_fpu_fma__DOT__lost_mask[0U]) 
+                                              | (sh4_fpu_fma__DOT__s100[1U] 
+                                                 & sh4_fpu_fma__DOT__lost_mask[1U])) 
+                                             | (sh4_fpu_fma__DOT__s100[2U] 
+                                                & sh4_fpu_fma__DOT__lost_mask[2U])) 
+                                            | (sh4_fpu_fma__DOT__s100[3U] 
+                                               & sh4_fpu_fma__DOT__lost_mask[3U])));
     vlSelf->sh4_fpu_fma__DOT__pn = ((1U & (IData)((vlSelf->sh4_fpu_fma__DOT__pm2 
                                                    >> 0x2fU)))
                                      ? vlSelf->sh4_fpu_fma__DOT__pm2
@@ -208,11 +196,13 @@ VL_ATTR_COLD void VTOP___024root___stl_sequent__TOP__0(VTOP___024root* vlSelf) {
                                              == (IData)(vlSelf->sh4_fpu_fma__DOT__ep_n)) 
                                             & (vlSelf->sh4_fpu_fma__DOT__cn 
                                                > vlSelf->sh4_fpu_fma__DOT__pn))));
-    vlSelf->sh4_fpu_fma__DOT__dd = (0x3ffU & ((IData)(vlSelf->sh4_fpu_fma__DOT__swap)
-                                               ? ((IData)(vlSelf->sh4_fpu_fma__DOT__ecx) 
-                                                  - (IData)(vlSelf->sh4_fpu_fma__DOT__ep_n))
-                                               : ((IData)(vlSelf->sh4_fpu_fma__DOT__ep_n) 
-                                                  - (IData)(vlSelf->sh4_fpu_fma__DOT__ecx))));
+    sh4_fpu_fma__DOT__dd_a = (0x3ffU & ((IData)(vlSelf->sh4_fpu_fma__DOT__ecx) 
+                                        - (IData)(vlSelf->sh4_fpu_fma__DOT__ep_n)));
+    sh4_fpu_fma__DOT__dd_b = (0x3ffU & ((IData)(vlSelf->sh4_fpu_fma__DOT__ep_n) 
+                                        - (IData)(vlSelf->sh4_fpu_fma__DOT__ecx)));
+    vlSelf->sh4_fpu_fma__DOT__dd = ((IData)(vlSelf->sh4_fpu_fma__DOT__swap)
+                                     ? (IData)(sh4_fpu_fma__DOT__dd_a)
+                                     : (IData)(sh4_fpu_fma__DOT__dd_b));
     sh4_fpu_fma__DOT__m24 = (0xffffffU & ((vlSelf->sh4_fpu_fma__DOT__dn5[3U] 
                                            << 0x13U) 
                                           | (vlSelf->sh4_fpu_fma__DOT__dn5[2U] 
@@ -568,29 +558,64 @@ VL_ATTR_COLD void VTOP___024root___ctor_var_reset(VTOP___024root* vlSelf) {
     vlSelf->sh4_fpu_fma__DOT__v3 = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__sp3 = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__rm3 = VL_RAND_RESET_I(1);
-    vlSelf->sh4_fpu_fma__DOT__eff3 = VL_RAND_RESET_I(1);
-    vlSelf->sh4_fpu_fma__DOT__sl3 = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__cz3 = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__sw3 = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__spres3 = VL_RAND_RESET_I(32);
     vlSelf->sh4_fpu_fma__DOT__spfl3 = VL_RAND_RESET_I(6);
-    vlSelf->sh4_fpu_fma__DOT__l3 = VL_RAND_RESET_Q(48);
-    vlSelf->sh4_fpu_fma__DOT__s3 = VL_RAND_RESET_Q(48);
-    vlSelf->sh4_fpu_fma__DOT__el3 = VL_RAND_RESET_I(10);
+    vlSelf->sh4_fpu_fma__DOT__pn3 = VL_RAND_RESET_Q(48);
+    vlSelf->sh4_fpu_fma__DOT__cn3 = VL_RAND_RESET_Q(48);
+    vlSelf->sh4_fpu_fma__DOT__ep3 = VL_RAND_RESET_I(10);
+    vlSelf->sh4_fpu_fma__DOT__ec3 = VL_RAND_RESET_I(10);
     vlSelf->sh4_fpu_fma__DOT__d3 = VL_RAND_RESET_I(7);
+    vlSelf->sh4_fpu_fma__DOT__s_p3 = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__s_c3 = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__pn = VL_RAND_RESET_Q(48);
     vlSelf->sh4_fpu_fma__DOT__ep_n = VL_RAND_RESET_I(10);
     vlSelf->sh4_fpu_fma__DOT__cn = VL_RAND_RESET_Q(48);
     vlSelf->sh4_fpu_fma__DOT__swap = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__dd = VL_RAND_RESET_I(10);
     vlSelf->sh4_fpu_fma__DOT__ecx = VL_RAND_RESET_I(10);
+    vlSelf->sh4_fpu_fma__DOT__v3b = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__sp3b = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__rm3b = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__eff3b = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__sl3b = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__spres3b = VL_RAND_RESET_I(32);
+    vlSelf->sh4_fpu_fma__DOT__spfl3b = VL_RAND_RESET_I(6);
+    vlSelf->sh4_fpu_fma__DOT__l3b = VL_RAND_RESET_Q(48);
+    vlSelf->sh4_fpu_fma__DOT__s3b = VL_RAND_RESET_Q(48);
+    vlSelf->sh4_fpu_fma__DOT__el3b = VL_RAND_RESET_I(10);
+    vlSelf->sh4_fpu_fma__DOT__d3b = VL_RAND_RESET_I(7);
     vlSelf->sh4_fpu_fma__DOT__v4 = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__sp4 = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__rm4 = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__sl4 = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__eff4 = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__spres4 = VL_RAND_RESET_I(32);
     vlSelf->sh4_fpu_fma__DOT__spfl4 = VL_RAND_RESET_I(6);
-    VL_RAND_RESET_W(101, vlSelf->sh4_fpu_fma__DOT__d4);
+    VL_RAND_RESET_W(101, vlSelf->sh4_fpu_fma__DOT__ll4);
+    VL_RAND_RESET_W(101, vlSelf->sh4_fpu_fma__DOT__ss4);
     vlSelf->sh4_fpu_fma__DOT__el4 = VL_RAND_RESET_I(10);
-    VL_RAND_RESET_W(101, vlSelf->sh4_fpu_fma__DOT__ss);
+    VL_RAND_RESET_W(100, vlSelf->sh4_fpu_fma__DOT__ssh);
+    vlSelf->sh4_fpu_fma__DOT__stk = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__v4b = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__sp4b = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__rm4b = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__sl4b = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__spres4b = VL_RAND_RESET_I(32);
+    vlSelf->sh4_fpu_fma__DOT__spfl4b = VL_RAND_RESET_I(6);
+    VL_RAND_RESET_W(101, vlSelf->sh4_fpu_fma__DOT__d4b);
+    vlSelf->sh4_fpu_fma__DOT__el4b = VL_RAND_RESET_I(10);
+    vlSelf->sh4_fpu_fma__DOT__v5a = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__sp5a = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__rm5a = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__sl5a = VL_RAND_RESET_I(1);
+    vlSelf->sh4_fpu_fma__DOT__spres5a = VL_RAND_RESET_I(32);
+    vlSelf->sh4_fpu_fma__DOT__spfl5a = VL_RAND_RESET_I(6);
+    VL_RAND_RESET_W(101, vlSelf->sh4_fpu_fma__DOT__d5a);
+    vlSelf->sh4_fpu_fma__DOT__el5a = VL_RAND_RESET_I(10);
+    vlSelf->sh4_fpu_fma__DOT__lz5a = VL_RAND_RESET_I(7);
+    vlSelf->sh4_fpu_fma__DOT__lz = VL_RAND_RESET_I(7);
     vlSelf->sh4_fpu_fma__DOT__v5 = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__sp5 = VL_RAND_RESET_I(1);
     vlSelf->sh4_fpu_fma__DOT__rm5 = VL_RAND_RESET_I(1);
@@ -600,7 +625,6 @@ VL_ATTR_COLD void VTOP___024root___ctor_var_reset(VTOP___024root* vlSelf) {
     vlSelf->sh4_fpu_fma__DOT__spfl5 = VL_RAND_RESET_I(6);
     VL_RAND_RESET_W(101, vlSelf->sh4_fpu_fma__DOT__dn5);
     vlSelf->sh4_fpu_fma__DOT__ex5 = VL_RAND_RESET_I(10);
-    vlSelf->sh4_fpu_fma__DOT__lz = VL_RAND_RESET_I(7);
     vlSelf->sh4_fpu_fma__DOT__res6 = VL_RAND_RESET_I(32);
     vlSelf->sh4_fpu_fma__DOT__fl6 = VL_RAND_RESET_I(6);
     vlSelf->__Vfunc_sh4_fpu_fma__DOT__kind__2__Vfuncout = VL_RAND_RESET_I(3);

@@ -273,8 +273,7 @@ module sh4_decode
           default: ;
         endcase
       end
-      4'hC: begin d.ill = 1'b0; d.grp = G_EX; d.is_alu = 1'b1; d.aop = A_SHAD; d.use_a = 1'b1; d.ra = R(n); d.use_b = 1'b1; d.rb = R(m); d.wr0 = 1'b1; d.wd0 = R(n); end
-      4'hD: begin d.ill = 1'b0; d.grp = G_EX; d.is_alu = 1'b1; d.aop = A_SHLD; d.use_a = 1'b1; d.ra = R(n); d.use_b = 1'b1; d.rb = R(m); d.wr0 = 1'b1; d.wd0 = R(n); end
+      4'hC, 4'hD: begin d.ill = 1'b0; d.grp = G_CO; d.seq = 1'b1; d.seqk = SQ_SHD; end
       4'hE: begin  // LDC Rm,x
         d.grp = G_CO; d.priv = 1'b1; d.crw = 1'b1; d.use_a = 1'b1; d.ra = R(n);
         if (ir[7]) begin d.ill = 1'b0; d.crw = 1'b0; d.cr = 4'hF; d.is_alu = 1'b1; d.aop = A_MOV; d.use_a = 1'b0; d.use_b = 1'b1; d.rb = R(n); d.wr0 = 1'b1; d.wd0 = RB(ir[6:4]); end
@@ -444,6 +443,12 @@ module sh4_decode
         default: begin s.grp = G_EX; s.is_alu = 1'b1; s.aop = A_ADD; s.use_a = 1'b1; s.ra = R(m); s.b_imm = 1'b1; s.imm = (d.seqk == SQ_MACW) ? 32'd2 : 32'd4; s.wr0 = 1'b1; s.wd0 = R(m); end
       endcase
       seq_last = (seq_step == 3'd4);
+    end
+    SQ_SHD: begin    // 0: T1 <- operand prepared for the right shifter   1: Rn <- shift
+      s.grp = G_EX; s.is_alu = 1'b1; s.use_b = 1'b1; s.rb = R(m); s.use_a = 1'b1; s.wr0 = 1'b1;
+      if (seq_step == 3'd0) begin s.aop = A_SHPRE; s.ra = R(n); s.wd0 = T1; end
+      else begin s.aop = ir[0] ? A_SHLD : A_SHAD; s.ra = T1; s.wd0 = R(n); end
+      seq_last = (seq_step == 3'd1);
     end
     SQ_TAS: begin
       case (seq_step)
