@@ -325,15 +325,14 @@ module sh4_dcache (
     end
   end
 
-  always_comb begin
-    case (creg_addr[7:2])
-      6'h07:   creg_rdata = ccr;
-      6'h0E:   creg_rdata = qacr0;
-      6'h0F:   creg_rdata = qacr1;
-      default: creg_rdata = 32'd0;
-    endcase
-    if (creg_addr[31:8] != 24'hFF0000) creg_rdata = 32'd0;
+  // register read in MEM: the selects are decoded from the EX address and registered (creg_addr is that address, registered)
+  logic rs_ccr, rs_qa0, rs_qa1;
+  always_ff @(posedge clk) begin
+    rs_ccr <= (e_addr[31:8] == 24'hFF0000) && (e_addr[7:2] == 6'h07);
+    rs_qa0 <= (e_addr[31:8] == 24'hFF0000) && (e_addr[7:2] == 6'h0E);
+    rs_qa1 <= (e_addr[31:8] == 24'hFF0000) && (e_addr[7:2] == 6'h0F);
   end
+  assign creg_rdata = ({32{rs_ccr}} & ccr) | ({32{rs_qa0}} & qacr0) | ({32{rs_qa1}} & qacr1);
 endmodule
 
 // Instruction cache: 8 KiB, direct mapped, 32-byte lines (256 lines). One request is handled at a time (accepted every

@@ -323,6 +323,10 @@ package sh4_pkg;
     logic        creg;         // ... or one owned by the cache / store-queue block (classified in EX, registered)
     logic        ld;
     logic [1:0]  ld_sz;
+    logic [3:0]  lb0;          // load extraction (little endian), decided in EX: the byte for bits 7:0 (one-hot)
+    logic [1:0]  lb1;          // ... bits 15:8 from byte 1 / byte 3 (neither: extension)
+    logic        lhi;          // ... bits 31:16 from bytes 3:2 (else extension)
+    logic [3:0]  lsb;          // ... the byte whose bit 7 is the sign (zero: zero extension)
     logic        ld_sx;
     logic        fpl;          // load into an FPR
     logic [4:0]  fn5;

@@ -537,6 +537,12 @@ module sh4_core
     m_n.creg    = is_memop(e.u) & ls_creg_sel;
     m_n.ld = is_memop(e.u) & e.u.is_ld;
     m_n.ld_sz = e.u.sz; m_n.ld_sx = e.u.sx;
+    case (e.u.sz)
+      2'd0:    begin m_n.lb0 = 4'b0001 << ls_ea[1:0]; m_n.lb1 = 2'b00; m_n.lhi = 1'b0; m_n.lsb = e.u.sx ? (4'b0001 << ls_ea[1:0]) : 4'b0000; end
+      2'd1:    begin m_n.lb0 = ls_ea[1] ? 4'b0100 : 4'b0001; m_n.lb1 = ls_ea[1] ? 2'b10 : 2'b01; m_n.lhi = 1'b0;
+                     m_n.lsb = e.u.sx ? (ls_ea[1] ? 4'b1000 : 4'b0010) : 4'b0000; end
+      default: begin m_n.lb0 = 4'b0001; m_n.lb1 = 2'b01; m_n.lhi = 1'b1; m_n.lsb = 4'b0000; end
+    endcase
     m_n.fpl = is_memop(e.u) & e.u.fpl; m_n.fn5 = e.u.fn;
     m_n.t_we = e.u.wr_t; m_n.t_val = (e.ts[0] & alu_tsum) | (e.ts[1] & alu_toth) | (e.ts[2] & mt_t);
     m_n.mq_we = e.u.wr_mq; m_n.m_val = alu_m; m_n.q_val = alu_q;
@@ -568,6 +574,13 @@ module sh4_core
       default: int_rdata = 32'd0;
     endcase
     raw_ld = m_mem_int ? int_rdata : m_creg ? creg_rdata : dr_data;
+    if (!BE) begin                       // little endian: AND-OR with the selects decided in EX
+      logic sgn;
+      sgn = |(m.lsb & {raw_ld[31], raw_ld[23], raw_ld[15], raw_ld[7]});
+      ld_val[7:0]   = ({8{m.lb0[0]}} & raw_ld[7:0]) | ({8{m.lb0[1]}} & raw_ld[15:8]) | ({8{m.lb0[2]}} & raw_ld[23:16]) | ({8{m.lb0[3]}} & raw_ld[31:24]);
+      ld_val[15:8]  = m.lb1[0] ? raw_ld[15:8] : m.lb1[1] ? raw_ld[31:24] : {8{sgn}};
+      ld_val[31:16] = m.lhi ? raw_ld[31:16] : {16{sgn}};
+    end else
     case (m.ld_sz)
       2'd0: begin
         logic [7:0] b;
