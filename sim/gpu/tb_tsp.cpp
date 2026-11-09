@@ -1,4 +1,5 @@
 // tb_tsp.cpp : tsp_shade against a C++ model (the arithmetic of the header of rtl/gpu/tsp_shade.sv).
+// lerp8 needs >> to be arithmetic on negative ints (gcc, clang).
 //   Vtsp_shade +seed=N +n=N
 #include "Vtsp_shade.h"
 #include "verilated.h"
@@ -11,9 +12,9 @@
 static vluint64_t main_time = 0;
 double sc_time_stamp() { return main_time; }
 
-static int lerp8(int a, int b, int f) { return ((a << 8) + (b - a) * f + 128) >> 8 & 0xFF; }
+static int lerp8(int a, int b, int f) { return (a + (((b - a) * f + 128) >> 8)) & 0xFF; }
 static int mul8(int x, int y) { return (x * (y + (y >> 7))) >> 8; }
-static int mix8(int a, int b, int f) { int t = mul8(a, 255 - f) + mul8(b, f); return t > 255 ? 255 : t; }
+static int blend8(int a, int b, int f) { return (a + (((b - a) * (f + (f >> 7)) + 128) >> 8)) & 0xFF; }
 static int C(uint32_t c, int i) { return (c >> (i * 8)) & 0xFF; }
 struct Px { int buf, pix; uint32_t t[4]; int fu, fv; uint32_t base, off; int fogf, tex, inst, ita, ua, offs, fog, sf, df, at; };
 
@@ -27,12 +28,12 @@ static uint32_t shade(const Px &p, uint32_t dst, uint32_t fogc, int aref, bool &
     int ta = C(tex, 3), col[4];
     for (int i = 0; i < 3; i++) {
         int tt = C(tex, i), bs = C(p.base, i);
-        col[i] = !p.tex ? bs : p.inst == 0 ? tt : p.inst == 2 ? mix8(bs, tt, ta) : mul8(tt, bs);
+        col[i] = !p.tex ? bs : p.inst == 0 ? tt : p.inst == 2 ? blend8(bs, tt, ta) : mul8(tt, bs);
     }
     col[3] = !p.tex ? C(p.base, 3) : (p.inst <= 1) ? ta : p.inst == 2 ? C(p.base, 3) : mul8(ta, C(p.base, 3));
     for (int i = 0; i < 3; i++) { int sum = col[i] + (p.offs ? C(p.off, i) : 0); col[i] = sum > 255 ? 255 : sum; }
     if (!p.ua) col[3] = 255;
-    if (p.fog) for (int i = 0; i < 3; i++) col[i] = mix8(col[i], C(fogc, i), p.fogf);
+    if (p.fog) for (int i = 0; i < 3; i++) col[i] = blend8(col[i], C(fogc, i), p.fogf);
     int sa = col[3], da = C(dst, 3); uint32_t out = 0;
     for (int i = 0; i < 4; i++) {
         int s = col[i], d = C(dst, i), fs, fd;

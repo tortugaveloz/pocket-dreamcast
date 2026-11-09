@@ -2,11 +2,13 @@
 // the offset colour, fog, the alpha test, blending into the tile colour buffer (32 x 32 ARGB8888, two buffers), and the
 // write-back's packing of a finished buffer into the frame buffer's pixel format.
 //
-// One pixel a clock in, results eight clocks later. Arithmetic (the model in sim/gpu/tb_tsp.cpp is the specification):
-//   lerp(a, b, f) = (256 a + (b - a) f + 128) >> 8                       (f: 0..255 = 0..255/256)
-//   mul(x, y)     = (x * (y + y[7])) >> 8                                 (y = 255 is exactly 1)
-//   mix(a, b, f)  = min(255, mul(a, 255 - f) + mul(b, f))                 (decal alpha, fog: f = 255 is exactly b)
-// A pixel that is already in the pipeline holds the input back (a translucent layer of the same pixel right after it).
+// One pixel a clock in, its colour written 13 clocks later. Every multiplication has a stage of its own, with operands of
+// at most 10 x 10 bits signed (two to a DSP block). Arithmetic (sim/gpu/tb_tsp.cpp's model is the specification):
+//   lerp(a, b, f) = a + (((b - a) * f + 128) >> 8)      bilinear: f = 0..255 (in 256ths)
+//   blend(a, b, f) = lerp(a, b, f + f[7])               decal alpha, fog: f = 255 gives exactly b
+//   mul(x, y)     = (x * (y + y[7])) >> 8               modulate, blend factors: y = 255 is exactly 1
+// The colour buffer is read at the end of stage 8 and written at the end of stage 13: a pixel in stages 1-5 holds the
+// input back (a translucent layer of the same pixel right behind it).
 module tsp_shade (
     input  logic        clk,
     input  logic        rst,
@@ -43,149 +45,185 @@ module tsp_shade (
     output logic [31:0] wo_data,                // packed, in the low 16, 24 or 32 bits
     output logic        idle
 );
-    function automatic logic [7:0] lerp8(input logic [7:0] a, input logic [7:0] b, input logic [7:0] f);
-        logic signed [17:0] t;
-        t = $signed({1'b0, a, 8'd0}) + ($signed({1'b0, b}) - $signed({1'b0, a})) * $signed({1'b0, f}) + 18'sd128;
-        return t[15:8];
-    endfunction
-    function automatic logic [7:0] mul8(input logic [7:0] x, input logic [7:0] y);
-        logic [16:0] t;
-        t = x * ({1'b0, y} + y[7]);
-        return t[15:8];
-    endfunction
-    function automatic logic [7:0] mix8(input logic [7:0] a, input logic [7:0] b, input logic [7:0] f);
-        logic [8:0] t;
-        t = {1'b0, mul8(a, ~f)} + {1'b0, mul8(b, f)};
-        return t[8] ? 8'hFF : t[7:0];
-    endfunction
+    localparam int NS = 13;
     function automatic logic [7:0] ch(input logic [31:0] c, input int i); return c[i*8 +: 8]; endfunction
+    function automatic logic signed [9:0] s10(input logic [8:0] v); return $signed({1'b0, v}); endfunction
+    function automatic logic signed [9:0] dif(input logic [7:0] b, input logic [7:0] a);   // b - a, -255..255
+        return $signed({2'b0, b}) - $signed({2'b0, a});
+    endfunction
+    function automatic logic [7:0] fin(input logic [7:0] a, input logic signed [19:0] p);   // a + ((p + 128) >> 8)
+        logic signed [19:0] t; t = (p + 20'sd128) >>> 8;
+        return 8'(t + $signed({12'd0, a}));
+    endfunction
+    function automatic logic [7:0] sat(input logic [8:0] v); return v[8] ? 8'hFF : v[7:0]; endfunction
 
-    // ---- pipeline registers (Q1..Q8)
-    typedef struct packed {
-        logic        buf_;
-        logic [9:0]  pix;
-        logic [31:0] base, off;
-        logic [7:0]  fogf;
-        logic        tex;
-        logic [1:0]  inst;
-        logic        ua, offs, fog;
-        logic [2:0]  sf, df;
-        logic        at;
-    } ctl_t;
-    logic [8:1]  qv;
-    ctl_t        qc [8:1];
-    logic [31:0] q1_t00, q1_t10, q1_t01, q1_t11;
-    logic [7:0]  q1_fu, q1_fv;
-    logic [31:0] q2_top, q2_bot;
-    logic [7:0]  q2_fv;
-    logic [31:0] q3_tex, q4_col, q5_col, q6_src, q6_dst, q7_src, q7_dst;
-    logic        q7_pass, q8_pass;
-    logic [31:0] q8_out;
+    logic [NS:1] qv;
+    logic        qb  [NS:1];
+    logic [9:0]  qp  [NS:1];
 
-    // a pixel already in the pipeline holds the input back
     logic hit;
     always_comb begin
         hit = 1'b0;
-        for (int s = 1; s <= 8; s++) if (qv[s] && qc[s].pix == in_pix && qc[s].buf_ == in_buf) hit = 1'b1;
+        for (int s = 1; s <= 5; s++) if (qv[s] && qp[s] == in_pix && qb[s] == in_buf) hit = 1'b1;
     end
     assign in_ready = !hit;
     wire take = in_valid && in_ready;
 
-    // ---- colour buffers: read at the end of stage 4's cycle (the data registered with stage 6), written at the end of
-    //      stage 8's; the write-back reads the other buffer
+    // control carried as far as it is needed
+    logic [31:0] c_base [1:6];
+    logic [31:0] c_off  [1:7];
+    logic [7:0]  c_fogf [1:8];
+    logic        c_tex  [1:7];
+    logic [1:0]  c_inst [1:7];
+    logic        c_ua   [1:7];
+    logic        c_offs [1:7];
+    logic        c_fog  [1:10];
+    logic [2:0]  c_sf   [1:12], c_df [1:12];
+    logic        c_at   [1:12];
+
+    // datapath registers
+    logic [7:0]          s1_a [8];          // left texels by channel (0-3 top row, 4-7 bottom row)
+    logic signed [9:0]   s1_d [8];
+    logic [7:0]          s1_fu, s1_fv;
+    logic signed [19:0]  s2_p [8];
+    logic [7:0]          s2_a [8];
+    logic [7:0]          s2_fv;
+    logic [7:0]          s3_top [4];
+    logic signed [9:0]   s3_d [4];
+    logic [7:0]          s3_fv;
+    logic signed [19:0]  s4_p [4];
+    logic [7:0]          s4_top [4];
+    logic signed [9:0]   s5_x [4], s5_y [4];      // shading operands
+    logic [7:0]          s5_tex [4];
+    logic signed [19:0]  s6_p [4];
+    logic [7:0]          s6_tex [4];
+    logic [7:0]          s7_col [4];
+    logic signed [9:0]   s8_d [3];
+    logic [7:0]          s8_col [4];
+    logic signed [19:0]  s9_p [3];
+    logic [7:0]          s9_col [4];
+    logic [7:0]          s10_src [4];
+    logic [31:0]         s10_dst;
+    logic signed [9:0]   s11_s [4], s11_fs [4], s11_d [4], s11_fd [4];
+    logic                s11_pass;
+    logic signed [19:0]  s12_ps [4], s12_pd [4];
+    logic                s12_pass, s13_pass;
+    logic [31:0]         s13_out;
+
+    // ---- colour buffers: read at the end of stage 8 (registered with stage 10), written at the end of stage 13's
     logic [31:0] cq [2];
-    logic [9:0]  wb_pix_r;
     logic        wb_buf_r;
     genvar b;
     generate for (b = 0; b < 2; b++) begin : cbuf
-        wire wr_here = qv[8] && q8_pass && qc[8].buf_ == b;
+        wire wr_here = qv[NS] && s13_pass && qb[NS] == b;
         wire rd_wb   = wb_valid && wb_buf == b;
-        gpu_sdpram #(.W(32), .D(1024)) u_c (.clk, .we(wr_here), .wa(qc[8].pix), .wd(q8_out),
-                                            .ra(rd_wb ? wb_pix : qc[4].pix), .q(cq[b]));
+        gpu_sdpram #(.W(32), .D(1024)) u_c (.clk, .we(wr_here), .wa(qp[NS]), .wd(s13_out),
+                                            .ra(rd_wb ? wb_pix : qp[8]), .q(cq[b]));
     end endgenerate
 
     always_ff @(posedge clk) begin
         if (rst) qv <= '0;
-        else qv <= {qv[7:1], take};
-        // Q1: the inputs
-        qc[1].buf_ <= in_buf; qc[1].pix <= in_pix; qc[1].base <= in_base; qc[1].off <= in_off; qc[1].fogf <= in_fogf;
-        qc[1].tex <= in_tex; qc[1].inst <= in_inst; qc[1].ua <= in_ua; qc[1].offs <= in_offs; qc[1].fog <= in_fog;
-        qc[1].sf <= in_sf; qc[1].df <= in_df; qc[1].at <= in_at;
-        q1_t00 <= in_ita ? {8'hFF, in_t00[23:0]} : in_t00;
-        q1_t10 <= in_ita ? {8'hFF, in_t10[23:0]} : in_t10;
-        q1_t01 <= in_ita ? {8'hFF, in_t01[23:0]} : in_t01;
-        q1_t11 <= in_ita ? {8'hFF, in_t11[23:0]} : in_t11;
-        q1_fu <= in_fu; q1_fv <= in_fv;
-        for (int s = 2; s <= 8; s++) qc[s] <= qc[s-1];
-        // Q2: filter in u
+        else qv <= {qv[NS-1:1], take};
+        qb[1] <= in_buf; qp[1] <= in_pix;
+        for (int s = 2; s <= NS; s++) begin qb[s] <= qb[s-1]; qp[s] <= qp[s-1]; end
+        c_base[1] <= in_base; c_off[1] <= in_off; c_fogf[1] <= in_fogf; c_tex[1] <= in_tex; c_inst[1] <= in_inst;
+        c_ua[1] <= in_ua; c_offs[1] <= in_offs; c_fog[1] <= in_fog; c_sf[1] <= in_sf; c_df[1] <= in_df; c_at[1] <= in_at;
+        for (int s = 2; s <= 6; s++) c_base[s] <= c_base[s-1];
+        for (int s = 2; s <= 7; s++) begin
+            c_off[s] <= c_off[s-1]; c_tex[s] <= c_tex[s-1]; c_inst[s] <= c_inst[s-1]; c_ua[s] <= c_ua[s-1]; c_offs[s] <= c_offs[s-1];
+        end
+        for (int s = 2; s <= 8; s++) c_fogf[s] <= c_fogf[s-1];
+        for (int s = 2; s <= 10; s++) c_fog[s] <= c_fog[s-1];
+        for (int s = 2; s <= 12; s++) begin c_sf[s] <= c_sf[s-1]; c_df[s] <= c_df[s-1]; c_at[s] <= c_at[s-1]; end
+
+        // 1: the differences along u
         for (int i = 0; i < 4; i++) begin
-            q2_top[i*8 +: 8] <= lerp8(ch(q1_t00, i), ch(q1_t10, i), q1_fu);
-            q2_bot[i*8 +: 8] <= lerp8(ch(q1_t01, i), ch(q1_t11, i), q1_fu);
+            logic [7:0] a00, a10, a01, a11;
+            a00 = (i == 3 && in_ita) ? 8'hFF : ch(in_t00, i); a10 = (i == 3 && in_ita) ? 8'hFF : ch(in_t10, i);
+            a01 = (i == 3 && in_ita) ? 8'hFF : ch(in_t01, i); a11 = (i == 3 && in_ita) ? 8'hFF : ch(in_t11, i);
+            s1_a[i] <= a00; s1_d[i] <= dif(a10, a00);
+            s1_a[i+4] <= a01; s1_d[i+4] <= dif(a11, a01);
         end
-        q2_fv <= q1_fv;
-        // Q3: filter in v
-        for (int i = 0; i < 4; i++) q3_tex[i*8 +: 8] <= lerp8(ch(q2_top, i), ch(q2_bot, i), q2_fv);
-        // Q4: the shading instruction
+        s1_fu <= in_fu; s1_fv <= in_fv;
+        // 2: products along u
+        for (int i = 0; i < 8; i++) begin s2_p[i] <= s1_d[i] * s10({1'b0, s1_fu}); s2_a[i] <= s1_a[i]; end
+        s2_fv <= s1_fv;
+        // 3: the rows; the differences along v
+        for (int i = 0; i < 4; i++) begin
+            logic [7:0] top, bot; top = fin(s2_a[i], s2_p[i]); bot = fin(s2_a[i+4], s2_p[i+4]);
+            s3_top[i] <= top; s3_d[i] <= dif(bot, top);
+        end
+        s3_fv <= s2_fv;
+        // 4: products along v
+        for (int i = 0; i < 4; i++) begin s4_p[i] <= s3_d[i] * s10({1'b0, s3_fv}); s4_top[i] <= s3_top[i]; end
+        // 5: the texel; the shading instruction's operands
         begin
-            ctl_t c; logic [7:0] ta; c = qc[3]; ta = q3_tex[31:24];
+            logic [7:0] tex [4], ta, bs;
+            for (int i = 0; i < 4; i++) tex[i] = fin(s4_top[i], s4_p[i]);
+            ta = tex[3];
             for (int i = 0; i < 3; i++) begin
-                logic [7:0] t, bs; t = ch(q3_tex, i); bs = ch(c.base, i);
-                if (!c.tex) q4_col[i*8 +: 8] <= bs;
-                else case (c.inst)
-                    2'd0: q4_col[i*8 +: 8] <= t;
-                    2'd2: q4_col[i*8 +: 8] <= mix8(bs, t, ta);
-                    default: q4_col[i*8 +: 8] <= mul8(t, bs);
+                bs = ch(c_base[4], i);
+                if (c_inst[4] == 2'd2) begin s5_x[i] <= dif(tex[i], bs); s5_y[i] <= s10({1'b0, ta} + ta[7]); end
+                else begin s5_x[i] <= s10({1'b0, tex[i]}); s5_y[i] <= s10({1'b0, bs} + bs[7]); end
+            end
+            s5_x[3] <= s10({1'b0, ta}); s5_y[3] <= s10({1'b0, c_base[4][31:24]} + c_base[4][31]);
+            for (int i = 0; i < 4; i++) s5_tex[i] <= tex[i];
+        end
+        // 6: products of the instruction
+        for (int i = 0; i < 4; i++) begin s6_p[i] <= s5_x[i] * s5_y[i]; s6_tex[i] <= s5_tex[i]; end
+        // 7: the instruction's colour, the offset colour, alpha
+        begin
+            logic [7:0] c [4];
+            for (int i = 0; i < 3; i++) begin
+                logic [7:0] bs; bs = ch(c_base[6], i);
+                if (!c_tex[6]) c[i] = bs;
+                else case (c_inst[6])
+                    2'd0: c[i] = s6_tex[i];
+                    2'd2: c[i] = fin(bs, s6_p[i]);
+                    default: c[i] = s6_p[i][15:8];
                 endcase
+                s7_col[i] <= sat({1'b0, c[i]} + (c_offs[6] ? {1'b0, ch(c_off[6], i)} : 9'd0));
             end
-            if (!c.tex) q4_col[31:24] <= c.base[31:24];
-            else case (c.inst)
-                2'd0, 2'd1: q4_col[31:24] <= ta;
-                2'd2: q4_col[31:24] <= c.base[31:24];
-                default: q4_col[31:24] <= mul8(ta, c.base[31:24]);
-            endcase
+            if (!c_ua[6]) s7_col[3] <= 8'hFF;
+            else if (!c_tex[6] || c_inst[6] == 2'd2) s7_col[3] <= c_base[6][31:24];
+            else if (c_inst[6] == 2'd3) s7_col[3] <= s6_p[3][15:8];
+            else s7_col[3] <= s6_tex[3];
         end
-        // Q5: offset colour (saturating), alpha off
+        // 8: fog operands
+        for (int i = 0; i < 3; i++) s8_d[i] <= dif(fog_col[i*8 +: 8], s7_col[i]);
+        s8_col <= s7_col;
+        // 9: fog products
+        for (int i = 0; i < 3; i++) s9_p[i] <= s8_d[i] * s10({1'b0, c_fogf[8]} + c_fogf[8][7]);
+        s9_col <= s8_col;
+        // 10: the source colour; the destination arrives
+        for (int i = 0; i < 3; i++) s10_src[i] <= c_fog[9] ? fin(s9_col[i], s9_p[i]) : s9_col[i];
+        s10_src[3] <= s9_col[3];
+        s10_dst <= cq[qb[9]];
+        // 11: the blend factors
         begin
-            ctl_t c; c = qc[4];
-            for (int i = 0; i < 3; i++) begin
-                logic [8:0] sum; sum = {1'b0, ch(q4_col, i)} + (c.offs ? {1'b0, ch(c.off, i)} : 9'd0);
-                q5_col[i*8 +: 8] <= sum[8] ? 8'hFF : sum[7:0];
-            end
-            q5_col[31:24] <= c.ua ? q4_col[31:24] : 8'hFF;
-        end
-        // Q6: fog; the destination arrives
-        begin
-            ctl_t c; c = qc[5];
-            for (int i = 0; i < 3; i++)
-                q6_src[i*8 +: 8] <= c.fog ? mix8(ch(q5_col, i), fog_col[i*8 +: 8], c.fogf) : ch(q5_col, i);
-            q6_src[31:24] <= q5_col[31:24];
-            q6_dst <= cq[qc[5].buf_];
-        end
-        // Q7: the factors applied
-        begin
-            ctl_t c; logic [7:0] sa, da; c = qc[6]; sa = q6_src[31:24]; da = q6_dst[31:24];
+            logic [7:0] sa, da; sa = s10_src[3]; da = s10_dst[31:24];
             for (int i = 0; i < 4; i++) begin
                 logic [7:0] s, d, fs, fd;
-                s = ch(q6_src, i); d = ch(q6_dst, i);
-                case (c.sf)
+                s = s10_src[i]; d = ch(s10_dst, i);
+                case (c_sf[10])
                     3'd0: fs = 8'd0;   3'd1: fs = 8'hFF;  3'd2: fs = d;   3'd3: fs = ~d;
                     3'd4: fs = sa;     3'd5: fs = ~sa;    3'd6: fs = da;  default: fs = ~da;
                 endcase
-                case (c.df)
+                case (c_df[10])
                     3'd0: fd = 8'd0;   3'd1: fd = 8'hFF;  3'd2: fd = s;   3'd3: fd = ~s;
                     3'd4: fd = sa;     3'd5: fd = ~sa;    3'd6: fd = da;  default: fd = ~da;
                 endcase
-                q7_src[i*8 +: 8] <= mul8(s, fs);
-                q7_dst[i*8 +: 8] <= mul8(d, fd);
+                s11_s[i] <= s10({1'b0, s}); s11_fs[i] <= s10({1'b0, fs} + fs[7]);
+                s11_d[i] <= s10({1'b0, d}); s11_fd[i] <= s10({1'b0, fd} + fd[7]);
             end
-            q7_pass <= !c.at || sa >= at_ref;
+            s11_pass <= !c_at[10] || sa >= at_ref;
         end
-        // Q8: the sum, saturated; written at the end of this cycle
-        for (int i = 0; i < 4; i++) begin
-            logic [8:0] sum; sum = {1'b0, ch(q7_src, i)} + {1'b0, ch(q7_dst, i)};
-            q8_out[i*8 +: 8] <= sum[8] ? 8'hFF : sum[7:0];
-        end
-        q8_pass <= q7_pass;
+        // 12: blend products
+        for (int i = 0; i < 4; i++) begin s12_ps[i] <= s11_s[i] * s11_fs[i]; s12_pd[i] <= s11_d[i] * s11_fd[i]; end
+        s12_pass <= s11_pass;
+        // 13: the sum, saturated; written at the end of the next cycle
+        for (int i = 0; i < 4; i++) s13_out[i*8 +: 8] <= sat({1'b0, s12_ps[i][15:8]} + {1'b0, s12_pd[i][15:8]});
+        s13_pass <= s12_pass;
     end
 
     // ---- write-back: packing (one clock after the read)
@@ -198,7 +236,7 @@ module tsp_shade (
         wb_v1 <= wb_valid && !rst; wb_p1 <= wb_pix; wb_m1 <= wb_mode; wb_d1 <= wb_dither; wb_k1 <= wb_k; wb_t1 <= wb_athr;
         wb_buf_r <= wb_buf;
     end
-    // 4 x 4 ordered dither, added before truncation to 5, 6 or 4 bits (the amounts are in eighths of the dropped LSB)
+    // 4 x 4 ordered dither, added before truncation to 5, 6 or 4 bits (in sixteenths of the 4-bit LSB)
     function automatic logic [3:0] bayer(input logic [1:0] x, input logic [1:0] y);
         case ({y, x})
             4'd0: return 4'd0;   4'd1: return 4'd8;   4'd2: return 4'd2;   4'd3: return 4'd10;

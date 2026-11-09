@@ -127,10 +127,10 @@ static uint64_t bits(uint64_t w, int lo, int n) { return (w >> lo) & ((1ull << n
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    int seed = 1, ntiles = 40, ntris = 60, nttris = 30, lat = 1, mesh = 0; double fsize = 0; long pairs = 0, frags = 0;
+    int seed = 1, ntiles = 40, ntris = 60, nttris = 30, lat = 1, mesh = 0; double fsize = 0; long pairs = 0, frags = 0; int sparse = 0;
     for (int i = 1; i < argc; i++) {
         sscanf(argv[i], "+seed=%d", &seed); sscanf(argv[i], "+tiles=%d", &ntiles); sscanf(argv[i], "+tris=%d", &ntris);
-        sscanf(argv[i], "+ttris=%d", &nttris); sscanf(argv[i], "+lat=%d", &lat); sscanf(argv[i], "+size=%lf", &fsize);
+        sscanf(argv[i], "+ttris=%d", &nttris); sscanf(argv[i], "+lat=%d", &lat); sscanf(argv[i], "+size=%lf", &fsize); sscanf(argv[i], "+sparse=%d", &sparse);
         if (!strcmp(argv[i], "+mesh")) mesh = 1;
     }
     std::mt19937_64 rng(seed);
@@ -212,11 +212,13 @@ int main(int argc, char **argv) {
         int tx = I(0, 19), ty = I(0, 14);
         float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
         double ox = tx * 32, oy = ty * 32;
+        double flatz[2] = {std::pow(10.0, U(-3, 0.3)), std::pow(10.0, U(-3, 0.3))};
         auto rtri = [&](bool trans) {
             FTri f; double sz = fsize > 0 ? fsize : std::pow(2.0, U(0, I(0, 9) < 7 ? 5 : 10));
             double cx = ox + U(-8, 40), cy = oy + U(-8, 40);
             for (int i = 0; i < 3; i++) { f.x[i] = cx + U(-sz, sz); f.y[i] = cy + U(-sz, sz); f.z[i] = std::pow(10.0, U(-3, 0.3)); }
             if (I(0, 3) == 0) f.z[1] = f.z[2] = f.z[0];
+            if (I(0, 3) == 0) f.z[0] = f.z[1] = f.z[2] = flatz[I(0, 1)];     // coplanar with others: equal depths
             f.tag = (uint32_t)I(0, 0xFFFFFF); f.cmp = trans ? (I(0, 4) ? 6 : I(0, 7)) : (I(0, 3) ? 6 : I(0, 7)); f.zwd = I(0, 7) == 0;
             return f;
         };
@@ -225,8 +227,10 @@ int main(int argc, char **argv) {
         std::vector<uint32_t> zb(1024, bgz), tg(1024, 0); std::vector<uint8_t> hit(1024, 0);
         cmds.push_back({1, 0, 0, 0, 0, 0, {}});
         int n = I(0, ntris);
+        bool skip = sparse && t % sparse != 0;     // +sparse=N: only every N-th tile has triangles (stale buffer entries)
         for (int k = 0; k < n; k++) {
             Rec r; if (!ta(rtri(false), r)) continue;
+            if (skip) continue;
             if (getenv("ONLY") && (t != atoi(getenv("ONLYTILE")) || k < atoi(getenv("ONLY")) || k > atoi(getenv("ONLYTO"))) ) continue;
             cmds.push_back({2, 0, 0, 0, 0, 0, r}); ntri_total++;
             if (getenv("DBGTAG") && r.tag == strtoul(getenv("DBGTAG"), 0, 16)) { TSet q = tsetup(r, tx, ty); printf("dbgtag: pass %d tri %d empty %d box %d-%d %d-%d\n", npass, k, q.empty, q.seg0, q.seg1, q.by0, q.by1); }
@@ -240,7 +244,7 @@ int main(int argc, char **argv) {
         expect.push_back({false, false, tg, hit}); npass++;
         if (!AUTOSORT) continue;
         // translucent passes
-        std::vector<Rec> trs; int nt = I(0, nttris);
+        std::vector<Rec> trs; int nt = I(0, nttris); if (skip) nt = 0;
         for (int k = 0; k < nt; k++) { Rec r; if (ta(rtri(true), r)) { r.tag = (uint32_t)k * 7919u & 0xFFFFFF; trs.push_back(r); } }
         if (trs.empty()) continue;
         std::vector<uint8_t> pv(1024, 0); std::vector<uint64_t> pk(1024, 0);
