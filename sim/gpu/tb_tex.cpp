@@ -42,9 +42,9 @@ int main(int argc, char **argv) {
     std::vector<E> q;
     for (int t = 0; t < n + 6; t++) {
         bool drive = t < n;
-        int usz = I(0, 7), vsz = I(0, 7), fmt = I(0, 6), twd = I(0, 1), strd = I(0, 1), stride = I(1, 31), vq = I(0, 3) == 0;
+        int usz = I(0, 10), vsz = I(0, 10), fmt = I(0, 6), twd = I(0, 1), strd = I(0, 1), stride = I(1, 31), vq = I(0, 3) == 0;
         int ucl = I(0, 1), vcl = I(0, 1), ufl = I(0, 1), vfl = I(0, 1), base = I(0, (1 << 20) - 1), mip = I(0, 1) ? I(0, 1 << 20) : 0;
-        int W = 8 << usz, H = 8 << vsz, u = I(-2 * W - 3, 2 * W + 3), v = I(-2 * H - 3, 2 * H + 3);
+        int W = 1 << usz, H = 1 << vsz, u = I(-2 * W - 3, 2 * W + 3), v = I(-2 * H - 3, 2 * H + 3);
         if (vq) twd = 1;
         if (fmt >= 5) twd = 1;
         m->in_valid = drive; m->in_u = u & 0xFFFF; m->in_v = v & 0xFFFF; m->in_usz = usz; m->in_vsz = vsz;
@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
                 int uu = fold(u + (k & 1), W, ucl, ufl), vv = fold(v + (k >> 1), H, vcl, vfl);
                 uint32_t b8 = (uint32_t)base * 8 + mip, idx, a;
                 e.sub[k] = 0; e.nib[k] = 0;
-                if (vq) { idx = twid(uu / 2, vv / 2, W / 2, H / 2); a = b8 + 2048 + idx; e.sub[k] = (uu & 1) << 1 | (vv & 1); }
+                if (vq) { idx = twid(uu / 2, vv / 2, W > 1 ? W / 2 : 1, H > 1 ? H / 2 : 1); a = b8 + 2048 + idx; e.sub[k] = (uu & 1) << 1 | (vv & 1); }
                 else {
                     idx = twd ? twid(uu, vv, W, H) : (uint32_t)vv * (strd ? stride * 32 : W) + uu;
                     a = fmt == 6 ? b8 + idx : fmt == 5 ? b8 + idx / 2 : b8 + 2 * idx;

@@ -1,0 +1,16 @@
+# GPU mutations (tools/gpu_mutate.sh): name @@ file @@ old @@ new @@ make target @@ test command
+tc_tag_compare @@ tsp_tcache.sv @@ h1 = tg_q[k][25] && tg_q[k][24:13] == a2[k][22:11]; @@ h1 = tg_q[k][25]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_rewind @@ tsp_tcache.sv @@ else if (sq2)  rd <= e2; @@ else if (sq2)  rd <= e3; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_pal_conflict @@ tsp_tcache.sv @@ sq4 = v4 && pq4 && pal_acc; @@ sq4 = 1'b0; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_oldest_fill @@ tsp_tcache.sv @@ end else if (sq2 && !v3 && !v4 && !v5) begin @@ end else if (sq2) begin @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
+tc_nibble @@ tsp_tcache.sv @@ nb = n3[k] ? by[7:4] : by[3:0]; @@ nb = n3[k] ? by[3:0] : by[7:4]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_cb_bank @@ tsp_tcache.sv @@ t16[k] = cd_q[s5[k]]; @@ t16[k] = cd_q[k]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_cb_entry @@ tsp_tcache.sv @@ w4[k] <= 32'(cb3 + 20'(by)); @@ w4[k] <= 32'(cb3 + 20'(by) + 1'b1); @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_cb_tag @@ tsp_tcache.sv @@ if (q5 && !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8])) sq5 = v5; @@ if (1'b0) sq5 = v5; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_yuv_pair @@ tsp_tcache.sv @@ p16[k] = o5[k] ? w5[k][15:0] : w5[k][31:16]; @@ p16[k] = w5[k][15:0]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_payload @@ tsp_tcache.sv @@ assign p_ra = e7[5:0]; @@ assign p_ra = e6[5:0]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tx_mask @@ tsp_texel.sv @@ msk = 11'((12'(1) << m) - 1'b1); @@ msk = 11'((12'(1) << m)); @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tx_nibble @@ tsp_texel.sv @@ (g2[k >> 1][0] | f2[k & 1][0]) @@ g2[k >> 1][0] @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tx_vq_size0 @@ tsp_texel.sv @@ lu = vq1 ? (usz1 == 0 ? 4'd0 : usz1 - 1'b1) : usz1; @@ lu = vq1 ? usz1 - 1'b1 : usz1; @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tx_row_scale @@ tsp_texel.sv @@ else if (fmt2 == 3'd5)   begin a3[j] <= base2 + 23'(g2[j] >> 1); @@ else if (fmt2 == 3'd5)   begin a3[j] <= base2 + 23'(g2[j]); @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+td_yuv_logic @@ tsp_texel.sv @@ pgv <= (v <<< 7) + (v <<< 5) + (v <<< 4) + (v <<< 3) - v; @@ pgv <= (v <<< 7) + (v <<< 5) + (v <<< 4) + (v <<< 3); @@ tex @@ ./build_texdec/Vtsp_texdec +seed=1

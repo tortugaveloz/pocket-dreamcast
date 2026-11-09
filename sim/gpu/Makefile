@@ -27,5 +27,11 @@ build_gpu/Vgpu_top: $(GPU) tb_gpu.cpp isp_model.h tsp_model.h
 tex: build_texel/Vtsp_texel build_texdec/Vtsp_texdec
 build_texel/Vtsp_texel: ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
 	$(VERILATOR) $(VFLAGS) --top-module tsp_texel -CFLAGS -DTEXEL --Mdir build_texel ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
+YUV ?= 1
 build_texdec/Vtsp_texdec: ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
-	$(VERILATOR) $(VFLAGS) --top-module tsp_texdec -CFLAGS -DTEXDEC --Mdir build_texdec ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
+	$(VERILATOR) $(VFLAGS) --top-module tsp_texdec -GYUV=$(YUV) -CFLAGS -DTEXDEC --Mdir build_texdec ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
+
+TC = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_tdpram.sv ../../rtl/gpu/tsp_texel.sv ../../rtl/gpu/tsp_tcache.sv
+tcache: build_tcache/Vtsp_tcache
+build_tcache/Vtsp_tcache: $(TC) tb_tcache.cpp
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module tsp_tcache -GPW=32 --Mdir build_tcache $(TC) tb_tcache.cpp
