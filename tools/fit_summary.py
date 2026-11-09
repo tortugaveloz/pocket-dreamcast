@@ -19,9 +19,9 @@ mlab = None
 sta = open(f'{d}/out/p.sta.rpt', errors='replace').read() if os.path.exists(f'{d}/out/p.sta.rpt') else ''
 slack = {}
 for corner in ('Slow 1100mV 85C Model', 'Slow 1100mV 0C Model'):
-    m = re.search(re.escape(corner) + r' Setup Summary.*?;\s*clk\s*;\s*([-\d.]+)\s*;', sta, re.S)
+    m = re.search(r';\s*' + re.escape(corner) + r' Setup Summary.*?;\s*clk\s*;\s*([-\d.]+)\s*;', sta, re.S)
     slack[corner] = float(m.group(1)) if m else None
-    m = re.search(re.escape(corner) + r' Fmax Summary.*?;\s*([\d.]+) MHz\s*;\s*([\d.]+) MHz', sta, re.S)
+    m = re.search(r';\s*' + re.escape(corner) + r' Fmax Summary.*?;\s*([\d.]+) MHz\s*;\s*([\d.]+) MHz', sta, re.S)
     slack[corner + ' fmax'] = float(m.group(1)) if m else None
 rec = dict(tag=tag, seed=int(seed), alms=alm, regs=regs, mem_bits=mem_bits, m10k=m10k, dsp=dsp, slack=slack)
 json.dump(rec, open(f'{d}/summary.json', 'w'))
