@@ -55,18 +55,21 @@ Real SH-4: five integer stages, two instructions per cycle. Here seven stages in
 Measured on the RTL with an ideal memory (`tools/bench.sh`, steady-state cycles per loop iteration); "SH-4" is the estimate
 of `tools/sh4_timing.py` from the Table 8.3 latencies and Table 8.2 pairing for a 200 MHz chip:
 
-| kernel (instructions per iteration) | here, cycles at 100 MHz | SH-4 estimate, cycles at 200 MHz | time ratio |
-|---|---|---|---|
-| memcpy, 2 words per iteration (7) | 10 | 6 | 3.3x slower |
-| memcpy1, 1 word (5) | 9 | 4 | 4.5x |
-| sumload, 2 loads + adds (6) | 9 | 6 | 3.0x |
-| multiply loop (7) | 16 | 13 | 2.5x |
-| `mac.l` loop (3) | 11 | not estimated | (MAC.L is a 5 micro-op sequence here) |
-| calls: BSR / RTS pairs (9) | 20 | not estimated | |
+| kernel (instructions per iteration) | first version (5 stages, not 100 MHz) | start of the 100 MHz rework | now | SH-4 estimate, cycles at 200 MHz | time ratio now |
+|---|---|---|---|---|---|
+| memcpy, 2 words per iteration (7) | 8 | 10 | 8 | 6 | 2.7x slower |
+| memcpy1, 1 word (5) | 8 | 9 | 7 | 4 | 3.5x |
+| sumload, 2 loads + adds (6) | 8 | 9 | 7 | 6 | 2.3x |
+| multiply loop (7) | 13 | 16 | 14 | 13 | 2.2x |
+| `mac.l` loop (3) | 8 | 12 | 9 | not estimated | (MAC.L is a 5 micro-op sequence here) |
+| calls: JSR / RTS of a leaf (9) | 15 | 20 | 15 | not estimated | |
 
-(The ratio is the time ratio: cycles here x 10 ns over cycles there x 5 ns.) The causes, in order of weight: a taken branch
-costs 3 bubbles after its delay slot (the SH-4: 1-2); a load has a 2-cycle use latency like the SH-4 but there is one
-issue slot; JMP/JSR/RTS are resolved in EX and cost 5; MAC and FDIV are long.
+(The ratio is the time ratio: cycles here x 10 ns over cycles there x 5 ns.) What brought the cycles back: static prediction
+redirects from DEC (BRA, BSR, BT/S, BF/S) or as the halfword enters DQ (BT, BF without slot) instead of from ISS; RTS, and JMP/JSR
+whose register needs no forwarding, redirect from ISS instead of EX; a delayed branch issues as soon as its slot is in DQ (the
+first version waited for the slot to be decoded); one issue register instead of a two-entry buffer.
+
+The penalties below are read off the pipeline (they add up to the kernel counts above; they were not measured one by one):
 
 | | Real SH-4 (Table 8.3) | Here |
 |---|---|---|
@@ -74,11 +77,13 @@ issue slot; JMP/JSR/RTS are resolved in EX and cost 5; MAC and FDIV are long.
 | MOV Rm,Rn | 0 | 1 |
 | load to use | 2 | 2 (one bubble) |
 | CMP, then BT/BF | 1 | 1 |
-| taken predicted branch (BRA/BSR/backward BT/BF) | 2 | 3 bubbles after the delay slot (decoded, issued, fetched, bypassed) |
-| JMP/JSR/RTS/BRAF/BSRF | 3 | resolved in EX: about 5 bubbles (the calls kernel) |
+| BRA / BSR / BT/S / BF/S (backward) taken, predicted in DEC | 2 | the target issues 2 cycles after the delay slot (1 bubble) |
+| BT / BF backward, no slot, predicted as it enters DQ | 2 | 2 bubbles (3 when the branch came straight from a fetch response: predicted in DEC) |
+| RTS, JMP/JSR without forwarding (redirect at ISS) | 3 | 2 bubbles after the delay slot |
+| mispredicted BT/BF, BRAF/BSRF, RTE, JMP/JSR with a forwarded register (EX) | 3 | 3-4 bubbles |
 | MUL.L ... to STS MACL | 4 | 5-6 (multiplier is a 4-stage pipeline on DSP blocks, then the register write) |
 | SHAD/SHLD | 1 | 2 (two micro-ops) |
-| LDC/STC SR, SPC ... | 1-4 | blocks decode until the write has committed |
+| LDC/STC SR, SPC ... | 1-4 | blocks decode until the write has committed; STC SR also waits for T/M/Q writers in EX/MEM |
 | TAS.B, AND.B/OR.B/XOR.B/TST.B @(R0,GBR) | 4-5 | sequences of 4 / 3 / 2 micro-ops |
 
 ### 1.3 Single or dual issue
@@ -217,7 +222,10 @@ the line is read again. Uncached fetch (P2, `ICE = 0`): one 64-bit bus read per 
 
 `E0000000-E3FFFFFF`: word stores go to `SQ0` (`addr[5] = 0`) / `SQ1` (`addr[5] = 1`), 8 words each. `PREF` with such an address
 waits for the write buffer, then sends a 32-byte burst (four 64-bit write beats with `wr_burst`) to the physical address
-`{QACRn[4:2], addr[25:5], 5'b0}`; `dw_full` stays high until it is done.
+`{QACRn[4:2], addr[25:5], 5'b0}`; `dw_full` stays high until it is done. `dw_full` only holds instructions at issue: a PREF to
+a store queue, or a store into the queue being sent, that is already past issue when a burst starts (back-to-back PREF of SQ0
+and SQ1, as KallistiOS' `sq_cpy` does) is replayed from MEM like a cache miss and runs after the burst (`tests/asm/sq2.S`).
+Stores into the other queue proceed.
 
 ### 3.6 System bus interface (`sh4_top`)
 

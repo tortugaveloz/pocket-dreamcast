@@ -29,6 +29,7 @@ independently from the Programming Manual, or checks a result that the manual fi
 | wrong path / delay slots | `tests/asm/wrongpath1.S` | a delayed branch and its slot behind a mispredicted BF (never executed), multi-micro-op delay slots (MAC.L) behind BRA/BSR/RTS, at four alignments |
 | flat register decode | `tools/check_regidx.sh` (`sim/decode/tb_regidx.sv`) | the issue register's read addresses (`sh4_pkg::ra_of / rb_of`) against the decoder for every legal opcode, every micro-op, both SZ values |
 | cache / multiplier equivalence | `tools/eq_check.sh` (`sim/eq`) | the caches and the multiplier in lockstep with the copies of a git revision on random inputs (used for the area work on those blocks) |
+| store queues back to back | `tests/asm/sq2.S` | PREF SQ0 and PREF SQ1 in consecutive instructions, a store into SQ0 behind its PREF, a second PREF of SQ0 |
 | cache test | `tests/asm/cache1.S` | write-through, no write-allocate, stale line until OCBI/OCI, hit store update, stale instruction until ICI, store queue + PREF burst, CCR read-back |
 | random FP programs | `tools/run_fp.sh a b 60` | `tools/gen_fp.py` programs (FADD ... FTRV, FMOV in both SZ modes, FPUL/FPSCR traffic) vs qemu, NaN payloads and denormals normalised; also with waits and caches |
 | FP directed | `tools/test_fp_dir.py` | PR=1 conversions, FIPR, FTRV, SZ=1 moves, exceptions vs the model |
@@ -44,8 +45,13 @@ the totals at the final commit are in the final report of the stage.
 (`tools/mutations.txt`: ALU carry / overflow / divide / shift fill, load-use hazard, W-stage load forwarding, delay-slot kill,
 load sign extension, MULS.W sign, post-increment size, replay of a delay slot, SPC of slot-illegal and TRAPA, register bank
 select, interrupt mask compare, FMA tie rounding, divide sticky bit, FTRC saturation, FCMP/GT, FP load lane, cache
-invalidate, store-hit update, CCR.OCI / ICI, write-allocate, write-through). The result is in the final report; mutants that are not
-caught are listed there with the reason.
+invalidate, store-hit update, CCR.OCI / ICI, write-allocate, write-through; and for the issue logic of this version: the delay-slot
+keep rules, JMP/JSR redirect at issue with a forwarded register, the fall-through of a DEC-predicted branch, the SHAD amount bypass,
+the replay resume step, the store-queue conflict replay). Last run (commit 80ad0d2, 36 mutants): 33 caught. Not caught:
+`slot_keep_any_branch` and `dq_pred_in_slot` are equivalent mutants (the issue register cannot hold a kept slot of a non-delayed
+branch when DQ holds one; a branch predicted in a delay slot is slot-illegal and flushed by the exception);
+`dec_pred_keeps_fallthrough` was listed with the random test, which does not produce the case: `tests/asm/wrongpath1.S` (last
+block) catches it and the mutant now runs the system tests. `sq_conflict_ignored` was added afterwards; `tests/asm/sq2.S` catches it.
 
 ## Not verified
 

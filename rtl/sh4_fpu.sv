@@ -131,9 +131,10 @@ module sh4_fpu #(
   assign lau = (start & ~dbl) | (st == S_CVT);
 
   // ------------------------------------------------------------ operand conversion (PR = 1)
-  logic [37:0] cvn, cvm; logic [5:0] cvcf;
-  assign cvn = d2s({qr[0], qr[1]}, rm[0], dn);
-  assign cvm = d2s({qr[2], qr[3]}, rm[0], dn);
+  // the conversion in two halves: classification at the start (into cpa / cpb), rounding and packing in S_CVA (into qr)
+  logic [37:0] cvn, cvm; logic [5:0] cvcf; logic [39:0] cpa, cpb;
+  assign cvn = d2s_b(cpa, rm[0], dn);
+  assign cvm = d2s_b(cpb, rm[0], dn);
   always_comb begin
     cvcf = cvn[37:32] | cvm[37:32];
     if (c_fop == F_SQRT) cvcf = cvn[37:32];
@@ -141,11 +142,10 @@ module sh4_fpu #(
   end
   // the converted operands are registered (cv) and copied into qr one cycle later (S_CVA): the conversion is not in a loop
   // through qr and the FPR read
-  logic [31:0] cv0, cv1;
   always_ff @(posedge clk) begin
     if (!go) for (int i = 0; i < 4; i++) qr[i] <= q[i];
-    if (start & dbl) begin cv0 <= cvn[31:0]; cv1 <= cvm[31:0]; end
-    if (st == S_CVA) begin qr[0] <= cv0; qr[1] <= cv1; end
+    if (start & dbl) begin cpa <= d2s_a({qr[0], qr[1]}, rm[0]); cpb <= d2s_a({qr[2], qr[3]}, rm[0]); end
+    if (st == S_CVA) begin qr[0] <= cvn[31:0]; qr[1] <= cvm[31:0]; end
   end
 
   // ------------------------------------------------------------ units
@@ -296,9 +296,10 @@ module sh4_fpu #(
         enable <= cw_data[11:7]; flagr <= cw_data[6:2]; rm <= cw_data[1:0];
         ser_q <= ~cw_data[18] | (|cw_data[11:7]);
       end
+      if (st == S_CVA) c_cf <= cvcf;                 // the conversion flags (PR = 1)
       // ---- start
       if (start) begin
-        c_pr <= pr; c_cf <= dbl ? cvcf : 6'd0;
+        c_pr <= pr; c_cf <= 6'd0;
         vgot <= 3'd0; facc <= 6'd0; wr_on <= ~ser_q;
         case (c_fop)
           F_RCHG: fr <= ~fr;

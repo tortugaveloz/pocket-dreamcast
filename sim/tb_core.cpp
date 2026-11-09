@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
   std::map<uint32_t,uint32_t> creg;
 
   top->clk = 0; top->rst_n = 0; top->man_rst_n = 1; top->big_endian = be;
-  top->if_ready = 1; top->if_rvalid = 0; top->dr_miss = 0; top->replay_hold = 0; top->dw_full = 0; top->creg_rdata = 0; top->irq_req = 0; top->nmi_req = 0; top->irq_lvl = 0; top->irq_code = 0;
+  top->if_ready = 1; top->if_rvalid = 0; top->dr_miss = 0; top->replay_hold = 0; top->dw_full = 0; top->dw_sqbusy = 0; top->dw_sqsel = 0; top->creg_rdata = 0; top->irq_req = 0; top->nmi_req = 0; top->irq_lvl = 0; top->irq_code = 0;
   top->nmi_bl_en = 0;
   for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); }
   top->rst_n = 1;

@@ -50,6 +50,8 @@ module sh4_dcache (
   input  logic [3:0]  w_be,
   input  logic [2:0]  w_op,          // 0 store, 1 OCBI, 2 PREF
   output logic        w_full,
+  output logic        sq_busy,       // a store-queue burst is pending or running (registered) ...
+  output logic        sq_bsel,       // ... and which queue it sends (0: SQ0, 1: SQ1)
   // on-chip registers (CCR, QACR0/1)
   input  logic        creg_we,
   input  logic        creg_re,
@@ -193,7 +195,9 @@ module sh4_dcache (
     m_rdata = ({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q) | ({32{sel_ub}} & ub_rd) | creg_rdata;
     m_miss  = m_mv && !serve;
   end
-  assign hold = busy;
+  assign hold = busy | (sq_st != SQ_IDLE);   // (a store-queue access replayed by the core waits for the burst too)
+  assign sq_busy = (sq_st != SQ_IDLE);
+  assign sq_bsel = sq_sel;
 
   logic start_fill, start_unc;
   assign start_fill = m_mv && !serve && !busy && cacheable && !tag_hit && !conflict;

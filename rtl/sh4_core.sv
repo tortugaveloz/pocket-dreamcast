@@ -51,6 +51,8 @@ module sh4_core
   output logic [3:0]  dw_be,
   output logic [2:0]  dw_op,          // 0 store, 1 OCBI, 2 PREF
   input  logic        dw_full,        // store path almost full: stores and maintenance wait at issue
+  input  logic        dw_sqbusy,      // a store-queue burst is pending or running: a PREF to a store queue, or a store into the
+  input  logic        dw_sqsel,       //   queue being sent (dw_sqsel), that reaches MEM now is replayed (it passed issue earlier)
   // on-chip register / array window owned by the cache and store-queue blocks
   output logic        creg_we,
   output logic        creg_re,
@@ -393,7 +395,20 @@ module sh4_core
       s_sum = (u.aop == A_ADD) | (u.aop == A_ADDC) | (u.aop == A_ADDV) | (u.aop == A_SUB) | (u.aop == A_SUBC) | (u.aop == A_SUBV) |
               (u.aop == A_NEG) | (u.aop == A_NEGC) | (u.aop == A_DT) | (u.aop == A_DIV1);
       s_shd = (u.aop == A_SHAD) | (u.aop == A_SHLD);
-      e_n.ts = u.is_alu ? (s_sum ? 3'b001 : 3'b010) : 3'b100;
+      e_n.ts = 16'd0;
+      if (u.is_alu) case (u.aop)
+        A_ADDC:          e_n.ts[0] = 1'b1;
+        A_SUBC, A_NEGC:  e_n.ts[1] = 1'b1;
+        A_ADDV, A_SUBV:  e_n.ts[2] = 1'b1;
+        A_DT:            e_n.ts[3] = 1'b1;
+        A_DIV1:          e_n.ts[4] = 1'b1;
+        default:         e_n.ts[5] = 1'b1;
+      endcase
+      else case (u.aop)
+        M_EQ:  e_n.ts[6] = 1'b1;   M_HS:  e_n.ts[7] = 1'b1;   M_GE:  e_n.ts[8] = 1'b1;   M_HI:  e_n.ts[9] = 1'b1;
+        M_GT:  e_n.ts[10] = 1'b1;  M_PZ:  e_n.ts[11] = 1'b1;  M_PL:  e_n.ts[12] = 1'b1;  M_STR: e_n.ts[13] = 1'b1;
+        M_TST: e_n.ts[14] = 1'b1;  M_SETT: e_n.ts[15] = 1'b1; default: ;
+      endcase
       if (is_memop(u))   e_n.rs = 6'b000001;                     // @Rm+ / @-Rn: the pointer from the adder
       else if (u.is_alu) e_n.rs = s_sum ? 6'b000001 : s_shd ? 6'b000010 : 6'b000100;
       else if (u.crr)    e_n.rs = 6'b000100;                     // the control register, moved by the ALU
@@ -431,10 +446,11 @@ module sh4_core
     if (m.v && m.mq_we) begin m_f = m.m_val; q_f = m.q_val; end
   end
 
-  logic [31:0] alu_b, alu_res, mt_res, alu_sum, alu_shd, alu_oth;  logic alu_tsum, alu_toth;  logic alu_t, alu_m, alu_q, mt_t;
+  logic [31:0] alu_b, alu_res, mt_res, alu_sum, alu_shd, alu_oth;  logic alu_tsum, alu_toth, a_tc, a_tv, a_tdt, a_td1;
+  logic c_eq, c_ltu, c_lts, c_pz, c_pl, c_str, c_tst;  logic alu_t, alu_m, alu_q, mt_t;
   assign alu_b = opb;                       // immediates are put in the operand at issue
-  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .t_sum(alu_tsum), .t_oth(alu_toth), .m_out(alu_m), .q_out(alu_q));
-  sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t));
+  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .t_sum(alu_tsum), .t_oth(alu_toth), .t_c(a_tc), .t_v(a_tv), .t_dt(a_tdt), .t_d1(a_td1), .m_out(alu_m), .q_out(alu_q));
+  sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t), .c_eq, .c_ltu, .c_lts, .c_pz, .c_pl, .c_str, .c_tst);
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)
   logic [31:0] ls_ea, ls_sd;
@@ -569,7 +585,10 @@ module sh4_core
       default: begin m_n.lb0 = 4'b0001; m_n.lb1 = 2'b01; m_n.lhi = 1'b1; m_n.lsb = 4'b0000; end
     endcase
     m_n.fpl = is_memop(e.u) & e.u.fpl; m_n.fn5 = e.u.fn;
-    m_n.t_we = e.u.wr_t; m_n.t_val = (e.ts[0] & alu_tsum) | (e.ts[1] & alu_toth) | (e.ts[2] & mt_t);
+    m_n.t_we = e.u.wr_t;
+    m_n.t_val = (e.ts[0] & a_tc) | (e.ts[1] & ~a_tc) | (e.ts[2] & a_tv) | (e.ts[3] & a_tdt) | (e.ts[4] & a_td1) | (e.ts[5] & alu_toth) |
+                (e.ts[6] & c_eq) | (e.ts[7] & ~c_ltu) | (e.ts[8] & ~c_lts) | (e.ts[9] & ~c_ltu & ~c_eq) | (e.ts[10] & ~c_lts & ~c_eq) |
+                (e.ts[11] & c_pz) | (e.ts[12] & c_pl) | (e.ts[13] & c_str) | (e.ts[14] & c_tst) | e.ts[15];
     m_n.mq_we = e.u.wr_mq; m_n.m_val = alu_m; m_n.q_val = alu_q;
     m_n.cw = e.u.crw; m_n.cr = e.u.cr;
     m_n.wpr = e.u.wpr;
@@ -626,9 +645,13 @@ module sh4_core
   logic [31:0] ld_w;  assign ld_w = be_m ? bswap32(raw_ld) : raw_ld;      // FP loads are always words
   assign dr_xflush = x_start;
   assign dr_mv   = m.v & m.ld & ~ex_any & ~rp_v;
-  assign miss    = dr_mv & dr_miss;
+  // store-queue conflict: such an access already passed issue when the burst started (dw_full is checked at issue only)
+  logic sq_conf;
+  assign sq_conf = m.v & m.st & ~ex_any & ~rp_v & (m.ea[31:26] == 6'b111000) & dw_sqbusy &
+                   ((m.st_op == 3'd2) | ((m.st_op == 3'd0) & (m.ea[5] == dw_sqsel)));
+  assign miss    = (dr_mv & dr_miss) | sq_conf;
   assign dr_done = dr_mv & ~dr_miss;       // dr_miss must be 0 for the on-chip register space
-  assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg;
+  assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg & ~sq_conf;
   assign dw_addr = m.ea; assign dw_data = m.wdat; assign dw_be = m.st_be; assign dw_op = m.st_op;
   assign creg_we    = ok & m.st & m_creg & (m.st_op == 3'd0);
   assign creg_re    = ok & m.ld & m_creg;
@@ -823,7 +846,7 @@ module sh4_core
       rp_v <= miss;
       if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
       if (x_start) rp_arm <= 1'b0;
-      if (dr_mv) begin rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; end   // (the miss flag is late)
+      if (dr_mv | (m.v & m.st & ~ex_any & ~rp_v)) begin rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; end   // (the miss flag is late)
       if (miss) rp_arm <= 1'b1;
       if (rp_v) rp_wait <= 1'b1;
       if (rp_wait & ~rh_r & ~rp_v) rp_wait <= 1'b0;
