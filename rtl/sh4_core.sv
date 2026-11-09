@@ -143,15 +143,16 @@ module sh4_core
   logic  e_kill;                          // the bundle in EX was issued behind a mispredicted non-delayed branch
 
   // fetch queue
-  localparam int FQ = 16;
+  localparam int FQ = 8;                  // halfword entries (two 64-bit windows)
+  localparam int QB = $clog2(FQ);
   logic [28:0] fa;
   logic [1:0]  f_off;
   logic        f_halt, pz_pend;
   logic [2:0]  f_infl, f_stale, f_infl_n;
   logic [15:0] q_h  [FQ];
   logic        q_pz [FQ];
-  logic [3:0]  qh, qt;
-  logic [4:0]  qc;
+  logic [QB-1:0] qh, qt;
+  logic [QB:0]   qc;
   logic [31:0] fpc;                       // address of the queue's head entry
   // output register of the queue: the instruction being decoded
   logic        dq_v, dq_pz;  logic [15:0] dq_ir;  logic [31:0] dq_pc;
@@ -180,12 +181,14 @@ module sh4_core
   uop_t dp, dsu;  logic dsl;
   // a replayed instruction resumes at the micro-op that missed (its earlier micro-ops committed): otherwise two loads of one
   // instruction that map to the same cache line would evict each other for ever
-  logic        dq_res; logic [2:0] dq_stp;
-  logic [2:0]  dec_step;  assign dec_step = dq_res ? dq_stp : 3'd0;
+  // A multi-micro-op instruction stays in the DQ register while its micro-ops are decoded one per cycle (dstep counts them).
+  logic        dq_res; logic [2:0] dstep;
+  logic [2:0]  dec_step;  assign dec_step = dstep;
   sh4_decode dec (.ir(d_ir), .pc(d_pc), .big_endian(big_endian), .up(dp), .seq_step(dec_step), .us(dsu), .seq_last(dsl));
 
-  logic        d_seq;
+  logic        d_seq, d_last;
   assign d_seq  = (dp.seq | (dp.fmov2 & fp_sz));
+  assign d_last = ~d_seq | dsl;                         // the micro-op decoded now is the instruction's last
   ibe_t        d_ent;
   always_comb begin
     uop_t uu;
@@ -195,13 +198,13 @@ module sh4_core
     d_ent.ill = dp.ill | (dec_ds & dp.noslot) | (~FPU & dp.fpu); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
     d_ent.frf = mk_frf(uu, fpscr_o[19]);
     d_ent.crm = cr_rmask(uu);
-    d_ent.srw = (srw_of(dp) | srw_of(uu)) & ~dp.br;       // (the delay slot of RTE must still be decoded)
+    d_ent.srw = srw_of(uu) & ~dp.br;                      // (the delay slot of RTE must still be decoded)
     d_ent.u = uu;
     d_ent.pa = phys(uu.ra, bk); d_ent.pb = phys(uu.rb, bk); d_ent.pr = phys(6'd0, bk);
     d_ent.pw0 = phys(uu.wd0, bk); d_ent.pw1 = phys(uu.wd1, bk);
     // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
     d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && d_ir[7] && !(&d_ir[6:1])));
-    d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_seq ? dsl : 1'b1;
+    d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_last;
     d_ent.agb = (uu.am == AM_GBRD || uu.am == AM_GBR0) ? 2'd1 : (uu.am == AM_ABS) ? 2'd2 : 2'd0;
     case (uu.am)
       AM_R0, AM_GBR0:                   d_ent.agi = 3'd2;
@@ -210,31 +213,6 @@ module sh4_core
       default:                          d_ent.agi = 3'd0;
     endcase
   end
-
-  // next micro-op of the sequence in ib0 (S1) and the one after it (S2); the register nx holds the next one, so that the
-  // decode of a sequence step is not in the issue path.  It is valid when ib0 has not been reloaded in the previous cycle.
-  function automatic ibe_t mk_step(input ibe_t base, input uop_t su, input logic sl, input logic [2:0] stp, input logic bank, input logic pr);
-    ibe_t r;
-    r = base;
-    r.u = su; r.sqstep = stp; r.sqlast = sl;
-    r.frf = mk_frf(su, pr);
-    r.crm = cr_rmask(su);
-    r.pa = phys(su.ra, bank); r.pb = phys(su.rb, bank); r.pw0 = phys(su.wd0, bank); r.pw1 = phys(su.wd1, bank);
-    r.agb = (su.am == AM_GBRD || su.am == AM_GBR0) ? 2'd1 : (su.am == AM_ABS) ? 2'd2 : 2'd0;
-    case (su.am)
-      AM_R0, AM_GBR0:                   r.agi = 3'd2;
-      AM_DISP, AM_GBRD, AM_ABS:         r.agi = 3'd1;
-      AM_PRE:                           r.agi = 3'd3;
-      default:                          r.agi = 3'd0;
-    endcase
-    mk_step = r;
-  endfunction
-  uop_t sx_u, sx2_u;  logic sx_last, sx2_last;
-  sh4_decode decs  (.ir(ib0.ir), .pc(ib0.pc), .big_endian(big_endian), .up(), .seq_step(ib0.sqstep + 3'd1), .us(sx_u),  .seq_last(sx_last));
-  sh4_decode decs2 (.ir(ib0.ir), .pc(ib0.pc), .big_endian(big_endian), .up(), .seq_step(ib0.sqstep + 3'd2), .us(sx2_u), .seq_last(sx2_last));
-  ibe_t sx_ent, sx2_ent, nx;  logic nx_ok;
-  assign sx_ent  = mk_step(ib0, sx_u,  sx_last,  ib0.sqstep + 3'd1, bk, fpscr_o[19]);
-  assign sx2_ent = mk_step(ib0, sx2_u, sx2_last, ib0.sqstep + 3'd2, bk, fpscr_o[19]);
 
   // the decode of the instruction after an SR / FPSCR writer must wait for the writer to commit (bank, privilege, SZ ...)
   uop_t e_u; assign e_u = e.u;
@@ -288,19 +266,18 @@ module sh4_core
   assign blk = srw_e | srw_m | (ib0.ds & rte_in_flight);
   assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~ib1.v);
   // after a redirect request only the pending delay slot may still issue
-  assign iss = ib0.v & (ib0.sqlast | nx_ok) & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~ib0.ds) & ~rp_wait & ~x_start;
-  logic pop;  assign pop = iss & ib0.sqlast;
+  assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~ib0.ds) & ~rp_wait & ~x_start;
+  logic pop;  assign pop = iss;
 
   // ---- register file read (bypass from the write-back stage), forwarding selects (registered)
-  logic [19:0]  rd_idx;  logic [127:0] rd_q;
-  logic [31:0]  bva, bvb, bvr, r15_rf;
-  assign rd_idx = {5'd23, ib0.pr, ib0.pb, ib0.pa};
-  sh4_regfile #(.NR(4)) rf (.clk(clk), .rd_idx(rd_idx), .rd_data(rd_q),
+  logic [14:0]  rd_idx;  logic [95:0] rd_q;
+  logic [31:0]  bva, bvb, bvr;
+  assign rd_idx = {ib0.pr, ib0.pb, ib0.pa};     // (during an exception the R0 port reads R15 for SGR: see x_start)
+  sh4_regfile #(.NR(3)) rf (.clk(clk), .rd_idx(rd_idx), .rd_data(rd_q),
     .we0(w_p0.en), .wi0(w_p0.idx), .wd0(w_p0.data), .we1(w_p1.en), .wi1(w_p1.idx), .wd1(w_p1.data));
   sh4_byp byp_a (.idx(ib0.pa), .rfv(rd_q[31:0]),   .s0(w_p0), .s1(w_p1), .q(bva));
   sh4_byp byp_b (.idx(ib0.pb), .rfv(rd_q[63:32]),  .s0(w_p0), .s1(w_p1), .q(bvb));
   sh4_byp byp_r (.idx(ib0.pr), .rfv(rd_q[95:64]),  .s0(w_p0), .s1(w_p1), .q(bvr));
-  assign r15_rf = rd_q[127:96];
 
   function automatic logic [1:0] fsel(input logic [4:0] idx, input logic ex_w0, input logic [4:0] ex_i0,
                                       input port_t mp0, input port_t mp1);
@@ -592,7 +569,7 @@ module sh4_core
   assign nmi_in = nmi_req_r & ~irq_ack & ~ack_d1 & ~ack_d2;
   assign lvl_ok = irq_in & (irq_lvl_r > sr_imask);
   assign irq_ok = sleep_q ? (nmi_in | lvl_ok) : ((nmi_in & (~sr_bl | nmi_bl_en_r)) | (lvl_ok & ~sr_bl));
-  assign boundary = ~ib0.ds & ~(ib0.v & ib0.sq & (ib0.sqstep != 3'd0)) & ~rr_any & ~rp_wait & ~(ib0.v & ib0.u.br & ib0.u.dly & 1'b0);
+  assign boundary = ~ib0.ds & ~(ib0.v ? (ib0.sq & (ib0.sqstep != 3'd0)) : (dq_v & (dstep != 3'd0))) & ~rr_any & ~rp_wait;
   logic irq_ok_r;                                           // the acceptance condition one cycle old (the pipe is drained before it is acted on)
   always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any;
   assign irq_hold = irq_ok_r & boundary & ~x_busy;
@@ -616,7 +593,6 @@ module sh4_core
   always_ff @(posedge clk) rh_r <= replay_hold;
   logic        fe_redir, keep_ds, tgt_fault, credit, iaerr_seq, pz_seq, resp_ok, pzw, dec_take, ib_room, flush_ib;
   logic [31:0] tgt_f;
-  logic [3:0]  qh_n;
   logic [2:0]  off_r, enq_n;
   logic [15:0] hw [4];
   always_comb begin
@@ -631,7 +607,7 @@ module sh4_core
   end
   assign keep_ds   = ib0.v & ib0.ds & ~pop & ~x_fire & ~rp_v;       // the delay slot of a redirecting branch stays unless it leaves now
   assign tgt_fault = ~x_fire & (tgt_f[0] | (~sr_md & tgt_f[31]));
-  assign credit    = ({1'b0, qc} + {1'b0, f_infl, 2'b00} + 6'd4) <= 6'd16;
+  assign credit    = (6'(qc) + {1'b0, f_infl, 2'b00} + 6'd4) <= 6'(FQ);
   assign iaerr_seq = ~sr_md & fa[28];
   assign pz_seq    = ~f_halt & credit & iaerr_seq & (f_infl == 3'd0);
   // a branch redirect issues the fetch of its target in the same cycle (the fetch queue has just been flushed)
@@ -649,8 +625,8 @@ module sh4_core
   assign dec_take  = dq_v & ib_room & ~srw_pend & ~fe_redir & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
   logic dq_load;
   logic byp;
-  assign byp       = resp_ok & (qc == 5'd0) & ~pzw;                       // the first halfword of a response goes straight to the output register
-  assign dq_load   = ((qc != 5'd0) | byp) & (~dq_v | dec_take) & ~fe_redir & ~x_start;
+  assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
+  assign dq_load   = ((qc != '0) | byp) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start;
   always_comb begin
     for (int j = 0; j < 4; j++) hw[j] = big_endian ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
   end
@@ -660,9 +636,12 @@ module sh4_core
   // =====================================================================================
   // issue-buffer update.  Everything is decided from registered state except 'iss' (the last select): the candidates for the
   // "issued" and "not issued" cases are formed first.
-  ibe_t ib0_n, ib1_n, ib0_z, ib0_y, ib1_w1, ib1_w0, ib0_x;
-  logic k0;
-  assign k0 = ib0.v & ib0.ds & ~x_fire & ~rp_v;           // the delay slot of a redirecting branch is kept
+  ibe_t ib0_n, ib1_n, ib0_y, ib1_w1, ib1_w0, ib0_x;
+  // the delay slot of a redirecting branch is kept, all of its micro-ops: in ib0, ib1 and the rest still in DQ
+  logic k0, k1, kd;
+  assign k0 = ib0.v & ib0.ds & ~x_fire & ~rp_v;
+  assign k1 = k0 & ib1.v & ib1.ds;                               // (ib1 continues the slot in ib0)
+  assign kd = dq_v & dec_ds & (dstep != 3'd0) & (ib0.v ? k0 : ~x_fire & ~rp_v);
   always_comb begin
     // popped (iss with the last micro-op): ib0 <= ib1, or the instruction decoded now when ib1 is empty
     ib0_x  = (dec_take & ~ib1.v) ? d_ent : ib1;
@@ -672,32 +651,28 @@ module sh4_core
     ib1_w0 = (dec_take & ib0.v) ? d_ent : ib1;
     // flush by a redirect
     if (fe_redir) begin
-      ib1_w1 = '0; ib1_w0 = '0;
-      ib0_x  = '0;
+      ib1_w1 = '0; ib1_w0 = k1 ? ib1 : '0;
+      ib0_x  = k1 ? ib1 : '0;
       ib0_y  = k0 ? ib0 : '0;
     end
-    // issued: pop (last micro-op) or step to the next micro-op
-    ib0_z = ib0.sqlast ? ib0_x : nx;
-    if (fe_redir) ib0_z = ib0.sqlast ? '0 : (k0 ? nx : '0);
-    ib0_n = iss ? ib0_z : ib0_y;
-    ib1_n = (iss & ib0.sqlast) ? ib1_w1 : ib1_w0;
+    ib0_n = iss ? ib0_x : ib0_y;
+    ib1_n = iss ? ib1_w1 : ib1_w0;
   end
 
   always_ff @(posedge clk) begin
     if (rst_any) begin
-      nx_ok <= 1'b0; e <= '0; m <= '0; m_p0 <= '0; m_p1 <= '0; w_p0 <= '0; w_p1 <= '0; ib0 <= '0; ib1 <= '0; e_kill <= 1'b0;
+      e <= '0; m <= '0; m_p0 <= '0; m_p1 <= '0; w_p0 <= '0; w_p1 <= '0; ib0 <= '0; ib1 <= '0; e_kill <= 1'b0;
       sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF;
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 32'h20 : 32'h0;
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
-      qh <= 4'd0; qt <= 4'd0; qc <= 5'd0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
+      qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
-      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0;
+      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
       ib0 <= ib0_n; ib1 <= ib1_n;
-      nx <= (iss & ~ib0.sqlast) ? sx2_ent : sx_ent;
-      nx_ok <= (iss & ~ib0.sqlast) | ~((iss & ib0.sqlast) | (~ib0.v & dec_take) | (fe_redir & ~k0));
+      if (x_start) ib0.pr <= 5'd23;             // R15 is read through the R0 port for SGR (ib0 is discarded at x_fire)
       e <= (x_start | rp_v) ? '0 : e_n;
       e_kill <= br_redir & ~e.u.dly & ~x_start & ~rp_v & ~miss;
       m <= m_n;
@@ -779,7 +754,7 @@ module sh4_core
       if (x_fire) begin
         case (x_kind)
           2'd0, 2'd1: begin
-            spc <= x_spcv; ssr <= sr_val; sgr <= r15_rf;
+            spc <= x_spcv; ssr <= sr_val; sgr <= bvr;
             if (x_kind == 2'd0) reg_expevt <= {20'd0, x_code}; else reg_intevt <= {20'd0, x_code};
             if (x_has_tea) reg_tea <= x_teav;
             if (x_is_trapa) reg_tra <= {22'd0, x_tra, 2'b00};
@@ -800,33 +775,38 @@ module sh4_core
       if (x_start || (fe_redir && !x_fire)) f_stale <= f_infl_n - {2'b00, (fe_fast & if_ready)};
       else if (if_rvalid && f_stale != 3'd0) f_stale <= f_stale - 3'd1;
       // DEC state
-      if (x_start || fe_redir) dec_ds <= 1'b0;
-      else if (dec_take) dec_ds <= dp.dly;
-      if (x_start || fe_redir) dq_v <= 1'b0;
-      else if (dq_load) begin dq_res <= rp_arm & (fpc == rp_ipc); dq_stp <= rp_step; dq_v <= 1'b1; dq_ir <= byp ? hw[off_r[1:0]] : q_h[qh]; dq_pz <= byp ? 1'b0 : q_pz[qh]; dq_pc <= fpc; end
-      else if (dec_take) dq_v <= 1'b0;
+      if (x_start || (fe_redir && !kd)) dec_ds <= 1'b0;
+      else if (dec_take && d_last) dec_ds <= dp.dly;
+      if (x_start || (fe_redir && !kd)) dq_v <= 1'b0;
+      else if (dq_load) begin
+        dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
+        dq_v <= 1'b1; dq_ir <= byp ? hw[off_r[1:0]] : q_h[qh]; dq_pz <= byp ? 1'b0 : q_pz[qh]; dq_pc <= fpc;
+      end else if (dec_take) begin
+        if (d_last) dq_v <= 1'b0; else dstep <= dstep + 3'd1;
+        dq_res <= 1'b0;
+      end
       if (x_start) begin
-        f_halt <= 1'b1; pz_pend <= 1'b0; qc <= 5'd0; qt <= qh;
+        f_halt <= 1'b1; pz_pend <= 1'b0; qc <= '0; qt <= qh;
       end else begin
         if (fe_redir) begin
           f_halt <= tgt_fault; pz_pend <= tgt_fault;
           if (fe_fast & if_ready) begin fa <= tgt_f[31:3] + 29'd1; f_off <= 2'd0; end
           else begin fa <= tgt_f[31:3]; f_off <= tgt_f[2:1]; end
           fpc <= tgt_f;
-          qh <= qh; qc <= 5'd0; qt <= qh;
+          qh <= qh; qc <= '0; qt <= qh;
         end else begin
           if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
-          qh <= qh + {3'b000, dq_load}; if (dq_load) fpc <= fpc + 32'd2;
-          qc <= qc - {4'd0, dq_load} + {2'b00, enq_n} + {4'd0, pzw};
-          qt <= qt + {1'b0, enq_n} + {3'b000, pzw};
+          qh <= qh + QB'(dq_load); if (dq_load) fpc <= fpc + 32'd2;
+          qc <= qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw);
+          qt <= qt + QB'(enq_n) + QB'(pzw);
           if (pz_pend) pz_pend <= 1'b0;
           if (pz_seq) f_halt <= 1'b1;
         end
         if (resp_ok) begin
           for (int j = 0; j < 4; j++)
             if (j >= off_r) begin
-              q_h[qt + 4'(j) - 4'(off_r)]  <= hw[j];
-              q_pz[qt + 4'(j) - 4'(off_r)] <= 1'b0;
+              q_h[qt + QB'(j) - QB'(off_r)]  <= hw[j];
+              q_pz[qt + QB'(j) - QB'(off_r)] <= 1'b0;
             end
         end
         if (pzw) begin q_h[qt] <= 16'd0; q_pz[qt] <= 1'b1; end
