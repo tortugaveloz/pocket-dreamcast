@@ -6,6 +6,6 @@ T=$(cd "$(dirname "$0")/.." && pwd)
 cd $T
 SDC=$T/quartus/core.sdc tools/fit_batch.sh F sh4_core "FPU=0" nofpu 3
 SDC=$T/quartus/core.sdc tools/fit_batch.sh F sh4_core "FPU=1" fpu 3
-SDC=$T/quartus/top.sdc  MODES=area tools/fit_batch.sh T sh4_top "" t5 3
+SDC=$T/quartus/top.sdc  tools/fit_batch.sh T sh4_top "" t6 3
 SDC=$T/quartus/top.sdc  tools/fit_batch.sh T sh4_top "FPU=0" nofpu 3
-SDC=$T/quartus/top.sdc  MODES=speed tools/fit_batch.sh T sh4_top "" t5 3
+SDC=$T/quartus/top.sdc  MODES=speed tools/fit_batch.sh T sh4_top "" t6 3
