@@ -13,11 +13,12 @@
 //   Video           pixel enable (a pixel every four clocks), syncs, display enable, RGB888.
 //
 // Inside: the registers, the interim command decoder, the ISP (isp_tile), a tile sequencer that reads each finished
-// pass's tags and shades them flat (until the TSP front end is built: the colour is the tag's low 24 bits, opaque, or
-// with alpha 0x80 blended source-alpha over the tile for a translucent layer; the background is BGPLANE_CFG's low 24
-// bits), the TSP back end (tsp_shade), the write-back of each finished tile to RENDER_ADDR with RENDER_MODULO in the
-// format of FB_CFG_2 (888 packed is written as 0888), and the sync generator (the picture is the border colour until
-// the frame-buffer read-out is built).
+// pass's tags and 1/w and offers them a pixel a clock to the TSP front end (tsp_front: the polygon's parameters read from
+// video memory by its tag, interpolation, mip level, texel cache and decoders; pixels without a tag in the opaque pass
+// take ISP_BACKGND_T's low 24 bits until the background plane is built), the TSP back end (tsp_shade), the write-back of
+// each finished tile to FB_W_SOF1 with FB_W_LINESTRIDE in the format of FB_W_CTRL (888 packed is written as 0888), and
+// the sync generator (the picture is the border colour until the frame-buffer read-out is built).
+// A tag is the address of the triangle's parameter record in 32-byte units (docs/gpu.md 5d).
 //
 // Interim ISP command (ta_area 3), bits of the burst's beats {beat5 .. beat0}:
 //   [1:0] op (0 TILE, 1 PASS, 2 TRI, 3 END)  [2] END: last pass of the tile  [3] END: last tile of the render
@@ -26,7 +27,8 @@
 //   [210:179] z0  [244:211] dzx  [278:245] dzy  [302:279] tag  [305:303] compare mode  [306] depth write disable
 module gpu_top #(
     parameter int L        = 4,
-    parameter bit AUTOSORT = 1'b1
+    parameter bit AUTOSORT = 1'b1,
+    parameter int YUV      = 1                  // the texel decoders' YUV conversion: 1 logic, 0 DSP blocks
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -78,20 +80,22 @@ module gpu_top #(
     // Registers
     // =====================================================================================================
     logic [31:0] r_fbw_ctrl, r_fbw_mod, r_fbw_sof, r_bg_z, r_bg_cfg, r_fog_col, r_pt_ref, r_border;
-    logic [31:0] r_hpos, r_vpos, r_hblank, r_load, r_vblank, r_tctl, r_toff;
+    logic [31:0] r_hpos, r_vpos, r_hblank, r_load, r_vblank;
+    logic [4:0]  r_txctl;
+    logic [1:0]  r_palctl;
     logic [31:0] reg_q, pal_q;
     logic        rd_pal, rd_id, rd_rev, rd_sync;
     logic [31:0] sync_status;
     wire  pal_sel = reg_addr[10];
     gpu_sdpram #(.W(32), .D(512))  u_regram (.clk, .we(reg_we && !pal_sel), .wa(reg_addr[8:0]), .wd(reg_wdata),
                                              .ra(reg_addr[8:0]), .q(reg_q));
-    gpu_sdpram #(.W(32), .D(1024)) u_pal    (.clk, .we(reg_we && pal_sel), .wa(reg_addr[9:0]), .wd(reg_wdata),
-                                             .ra(reg_addr[9:0]), .q(pal_q));
+    // the palette RAM is in the TSP front end (tsp_front, ports pal_*)
     always_ff @(posedge clk) begin
         rd_pal <= pal_sel; rd_id <= reg_addr == 11'h000; rd_rev <= reg_addr == 11'h001; rd_sync <= reg_addr == 11'h043;
         if (rst) begin
             r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_fog_col <= '0; r_pt_ref <= '0;
-            r_border <= '0; r_hpos <= '0; r_vpos <= '0; r_hblank <= '0; r_load <= '0; r_vblank <= '0; r_tctl <= '0; r_toff <= '0;
+            r_border <= '0; r_hpos <= '0; r_vpos <= '0; r_hblank <= '0; r_load <= '0; r_vblank <= '0; r_txctl <= '0;
+            r_palctl <= '0;
         end else if (reg_we && !pal_sel) case (reg_addr[8:0])
             9'h010: r_border   <= reg_wdata;    // 0x040 BORDER_COLOR
             9'h012: r_fbw_ctrl <= reg_wdata;    // 0x048 FB_W_CTRL (pack mode 2:0, dither 3, K value 15:8, alpha threshold 23:16)
@@ -105,9 +109,9 @@ module gpu_top #(
             9'h035: r_hblank   <= reg_wdata;    // 0x0D4 SPG_HBLANK
             9'h036: r_load     <= reg_wdata;    // 0x0D8 SPG_LOAD
             9'h037: r_vblank   <= reg_wdata;    // 0x0DC SPG_VBLANK
+            9'h039: r_txctl    <= reg_wdata[4:0];   // 0x0E4 TEXT_CONTROL (stride)
+            9'h042: r_palctl   <= reg_wdata[1:0];   // 0x108 PAL_RAM_CTRL
             9'h047: r_pt_ref   <= reg_wdata;    // 0x11C PT_ALPHA_REF
-            9'h1FE: r_tctl     <= reg_wdata;    // 0x7F8 interim shading control (until the TSP front end exists)
-            9'h1FF: r_toff     <= reg_wdata;    // 0x7FC interim offset colour
             default: ;
         endcase
     end
@@ -152,6 +156,7 @@ module gpu_top #(
     logic [AW-1:0] tsp_addr;
     logic [L*24-1:0] tsp_tag;
     logic [L-1:0] tsp_hit;
+    logic [L*31-1:0] tsp_z;
     isp_tile #(.L(L), .AUTOSORT(AUTOSORT)) u_isp (
         .clk, .rst, .in_valid(cmd_v), .in_ready(isp_ready), .in_op(cw[1:0]), .in_tx(cw[9:4]), .in_ty(cw[14:10]),
         .in_bgz(cw[47:17]), .in_trans(cw[15]), .in_first(cw[16]),
@@ -159,11 +164,13 @@ module gpu_top #(
         .in_bias(cw[170:168]), .in_ze(cw[178:171]), .in_z0(cw[210:179]), .in_dzx(cw[244:211]), .in_dzy(cw[278:245]),
         .in_tag(cw[302:279]), .in_cmp(cw[305:303]), .in_zwd(cw[306]),
         .done_valid, .done_set, .done_trans, .done_more,
-        .tsp_set, .tsp_addr, .tsp_tag, .tsp_hit, .tsp_release, .tsp_release_set, .idle(isp_idle));
+        .tsp_set, .tsp_addr, .tsp_tag, .tsp_hit, .tsp_z, .tsp_release, .tsp_release_set, .idle(isp_idle));
 
     // =====================================================================================================
-    // Tile sequencer: each finished pass's tags, L pixels a read, shaded one pixel a clock
+    // Tile sequencer: each finished pass's tags and 1/w, L pixels a read, to the TSP one pixel a clock
     // =====================================================================================================
+    localparam int QD = (L <= 2) ? 4 : 2;       // words read ahead (the read takes two clocks, a word L clocks)
+    localparam int QB = $clog2(QD);
     // passes waiting to be shaded (at most two: the ISP has two tag sets)
     logic        pq_v [2];
     logic        pq_set [2], pq_trans [2];
@@ -176,49 +183,49 @@ module gpu_top #(
     logic        sh_rd_done;
     logic        rd_v1, rd_v2;                  // reads in flight (two clocks)
     logic [AW-1:0] rd_a1, rd_a2;
-    // tag words read, waiting to be shaded (4 entries)
-    logic [L*24-1:0] tw_tag [4];
-    logic [L-1:0]  tw_hit [4];
-    logic [AW-1:0] tw_a [4];
-    logic [2:0]  tw_n;
-    logic [1:0]  tw_w, tw_r;
+    // tag words read, waiting to be offered
+    logic [L*24-1:0] tw_tag [QD];
+    logic [L*31-1:0] tw_z [QD];
+    logic [L-1:0]  tw_hit [QD];
+    logic [AW-1:0] tw_a [QD];
+    logic [QB:0]   tw_n;
+    logic [QB-1:0] tw_w, tw_r;
     logic [LG-1:0] lane;
     logic        cbuf;                          // the colour buffer of the tile being shaded
-    logic        tsp_in_v, tsp_in_ready, tsp_idle;
+    logic        fe_v, fe_ready, fe_idle, tsp_idle, tsp_in_ready;
     logic        tile_end;                      // the tile's last pass is out: write it back when the TSP is empty
     logic        wbr_v;                         // the write-back is reading a buffer
     logic        wb_busy [2];
     logic        wb_start, wb_sel, wbr_buf;
     logic [12:0] wb_end;
-    logic [9:0]  pix_idx;
-    logic [31:0] pix_col;
-    logic        pix_trans;
-    // interim shading (until the TSP front end exists), so that every path of the TSP back end is used: four "texels"
-    // made from the colour c, the filter fractions from the pixel's place, the fog factor from c, the instruction, the
-    // blend factors and the rest from r_tctl:
-    //   [1:0] instruction [2] texture on [3] ignore texture alpha [4] offset colour on [5] fog on [18] alpha test
-    //   [8:6] opaque source factor ^ 1   [11:9] opaque destination factor   [14:12] translucent source factor ^ 4
-    //   [17:15] translucent destination factor ^ 5      (all zero: flat colour, one/zero, source alpha / inverse)
-    wire [23:0] pc  = pix_col[23:0];
-    wire [31:0] t00 = {8'hFF, pc};
-    wire [31:0] t10 = {8'hC0, pc[15:0], pc[23:16]};
-    wire [31:0] t01 = {8'h40, ~pc};
-    wire [31:0] t11 = {pc[23:16], pc[7:0], pc[15:8], pc[23:16]};
+    logic [23:0] fe_tag;
+    logic [30:0] fe_z;
+    logic [9:0]  fe_pix;
+    logic [5:0]  fe_tx;
+    logic [4:0]  fe_ty;
+    logic        fe_bg;
+    logic [L*31-1:0] tsp_zw;
 
     wire [2:0] inflight = {2'b0, rd_v1} + {2'b0, rd_v2};
-    wire can_read = sh_v && !sh_rd_done && (tw_n + inflight) < 3'd4;
-    wire pix_go   = tw_n != 0 && (!tsp_in_v || tsp_in_ready);
+    wire can_read = sh_v && !sh_rd_done && (3'(tw_n) + inflight) < 3'(QD);
+    wire pix_go   = tw_n != 0 && (!fe_v || fe_ready);
     wire tw_pop   = pix_go && lane == LG'(L - 1);
     assign tsp_set  = sh_set;
     assign tsp_addr = sh_addr;
     wire  [23:0] lane_tag = tw_tag[tw_r][lane*24 +: 24];
+    wire  [30:0] lane_z   = tw_z[tw_r][lane*31 +: 31];
     wire         lane_hit = tw_hit[tw_r][lane];
+    // a translucent pass starts on an empty TSP (a pixel of the previous layer still in flight would be blended after it)
+    // the first pass of a render starts on an idle front end, which then forgets the previous render's parameters and texels
+    logic        new_r, render_end;
+    wire pass_ok = (!pq_trans[pq_r] || (!fe_v && fe_idle && tsp_idle)) && (!new_r || (!fe_v && fe_idle));
 
     always_ff @(posedge clk) begin
-        tsp_release <= 1'b0; wb_start <= 1'b0;
+        tsp_release <= 1'b0; wb_start <= 1'b0; render_end <= 1'b0;
         if (rst) begin
+            new_r <= 1'b1;
             pq_v[0] <= 1'b0; pq_v[1] <= 1'b0; pq_r <= 1'b0; sh_v <= 1'b0; endq_r <= '0; tw_n <= '0; tw_w <= '0; tw_r <= '0;
-            lane <= '0; cbuf <= 1'b0; rd_v1 <= 1'b0; rd_v2 <= 1'b0; tile_end <= 1'b0; tsp_in_v <= 1'b0; rel_sent <= 1'b0;
+            lane <= '0; cbuf <= 1'b0; rd_v1 <= 1'b0; rd_v2 <= 1'b0; tile_end <= 1'b0; fe_v <= 1'b0; rel_sent <= 1'b0;
         end else begin
             if (done_valid) begin
                 logic wsel; wsel = pq_v[pq_r] ? ~pq_r : pq_r;
@@ -226,17 +233,21 @@ module gpu_top #(
                 endq_r <= endq_r + 1'b1;
             end
             // the oldest pass starts when nothing is read; a new tile waits for its colour buffer's write-back
-            if (!sh_v && pq_v[pq_r] && !tile_end && !wb_start && !wb_busy[cbuf]) begin
+            if (!sh_v && pq_v[pq_r] && !tile_end && !wb_start && !wb_busy[cbuf] && pass_ok) begin
                 sh_v <= 1'b1; sh_set <= pq_set[pq_r]; sh_trans <= pq_trans[pq_r]; sh_end <= pq_end[pq_r];
                 sh_addr <= '0; sh_rd_done <= 1'b0; rel_sent <= 1'b0; pq_v[pq_r] <= 1'b0; pq_r <= ~pq_r;
+                if (new_r) begin new_r <= 1'b0; render_end <= 1'b1; end
             end
             rd_v1 <= can_read; rd_a1 <= sh_addr; rd_v2 <= rd_v1; rd_a2 <= rd_a1;
             if (can_read) begin
                 sh_addr <= sh_addr + 1'b1;
                 if (sh_addr == AW'((1024 / L) - 1)) sh_rd_done <= 1'b1;
             end
-            if (rd_v2) begin tw_tag[tw_w] <= tsp_tag; tw_hit[tw_w] <= tsp_hit; tw_a[tw_w] <= rd_a2; tw_w <= tw_w + 1'b1; end
-            tw_n <= tw_n + (rd_v2 ? 3'd1 : 3'd0) - (tw_pop ? 3'd1 : 3'd0);
+            if (rd_v2) begin
+                tw_tag[tw_w] <= tsp_tag; tw_z[tw_w] <= tsp_zw; tw_hit[tw_w] <= tsp_hit; tw_a[tw_w] <= rd_a2;
+                tw_w <= tw_w + 1'b1;
+            end
+            tw_n <= tw_n + (rd_v2 ? 1'b1 : 1'b0) - (tw_pop ? 1'b1 : 1'b0);
             if (tw_pop) tw_r <= tw_r + 1'b1;
             if (pix_go) lane <= lane + 1'b1;
             // all of the set read: it goes back to the ISP; all of its pixels offered: the pass is over
@@ -247,37 +258,62 @@ module gpu_top #(
                 sh_v <= 1'b0;
                 if (sh_end[11]) tile_end <= 1'b1;
             end
-            if (tile_end && !tsp_in_v && tsp_idle && !wbr_v && !wb_start) begin
+            if (tile_end && !fe_v && fe_idle && tsp_idle && !wbr_v && !wb_start) begin
                 tile_end <= 1'b0; wb_start <= 1'b1; wb_end <= sh_end; wb_sel <= cbuf; cbuf <= ~cbuf;
+                if (sh_end[12]) new_r <= 1'b1;
             end
-            // the pixel offered to the TSP back end (opaque: every pixel, the background where there is no tag;
-            // translucent: the layer's pixels only)
-            if (!tsp_in_v || tsp_in_ready) begin
-                tsp_in_v  <= tw_n != 0 && (!sh_trans || lane_hit);
-                pix_idx   <= {tw_a[tw_r][AW-1 -: 5], tw_a[tw_r][AW-6:0], lane};
-                pix_col   <= sh_trans ? {8'h80, lane_tag} : {8'hFF, lane_hit ? lane_tag : r_bg_cfg[23:0]};
-                pix_trans <= sh_trans;
+            // the pixel offered to the TSP (opaque: every pixel, the background where there is no tag; translucent: the
+            // layer's pixels only)
+            if (!fe_v || fe_ready) begin
+                fe_v   <= tw_n != 0 && (!sh_trans || lane_hit);
+                fe_pix <= {tw_a[tw_r][AW-1 -: 5], tw_a[tw_r][AW-6:0], lane};
+                fe_tag <= lane_tag; fe_z <= lane_z; fe_bg <= !lane_hit;
+                fe_tx  <= sh_end[10:5]; fe_ty <= sh_end[4:0];
             end
         end
     end
 
     // =====================================================================================================
-    // TSP back end
+    // TSP: front end (parameters, interpolation, texels) and back end (shading, blending, colour buffers)
     // =====================================================================================================
+    logic        f_valid, f_buf, f_tex, f_ita, f_ua, f_offs, f_fog;
+    logic [9:0]  f_pix;
+    logic [31:0] f_t [4];
+    logic [7:0]  f_fu, f_fv, f_fogf;
+    logic [31:0] f_base, f_off;
+    logic [1:0]  f_inst;
+    logic [2:0]  f_sf, f_df;
+    tsp_front #(.YUV(YUV)) u_front (
+        .clk, .rst, .inval(render_end), .in_valid(fe_v), .in_ready(fe_ready), .in_tag(fe_tag), .in_z(fe_z), .in_pix(fe_pix),
+        .in_tx(fe_tx), .in_ty(fe_ty), .in_buf(cbuf), .in_bg(fe_bg),
+        .bg_col(r_bg_cfg), .stride(r_txctl), .pal_fmt(r_palctl),
+        .pal_we(reg_we && pal_sel), .pal_re(reg_re && pal_sel), .pal_a(reg_addr[9:0]), .pal_wd(reg_wdata), .pal_q,
+        .vm_req(vm_rd_req), .vm_addr(vm_rd_addr), .vm_burst(vm_rd_burst), .vm_ready(vm_rd_ready), .vm_valid(vm_rd_valid),
+        .vm_data(vm_rd_data), .vm_last(vm_rd_last),
+        .out_valid(f_valid), .out_buf(f_buf), .out_pix(f_pix), .out_t(f_t), .out_fu(f_fu), .out_fv(f_fv),
+        .out_base(f_base), .out_off(f_off), .out_fogf(f_fogf), .out_tex(f_tex), .out_inst(f_inst), .out_ita(f_ita),
+        .out_ua(f_ua), .out_offs(f_offs), .out_fog(f_fog), .out_sf(f_sf), .out_df(f_df), .idle(fe_idle));
+    assign tsp_zw = tsp_z;
     logic        wb_valid, wo_valid;
     logic [9:0]  wb_pix, wo_pix;
     logic [31:0] wo_data;
+    // the sequencer starts a layer only on an empty TSP, so tsp_shade never holds its input back (in_ready is 1)
     tsp_shade u_tsp (
-        .clk, .rst, .in_valid(tsp_in_v), .in_ready(tsp_in_ready), .in_buf(cbuf), .in_pix(pix_idx),
-        .in_t00(t00), .in_t10(t10), .in_t01(t01), .in_t11(t11), .in_fu({pix_idx[4:0], 3'd0}), .in_fv({pix_idx[9:5], 3'd0}),
-        .in_base(pix_col), .in_off(r_toff), .in_fogf(pc[23:16] ^ pc[7:0]), .in_tex(r_tctl[2]), .in_inst(r_tctl[1:0]),
-        .in_ita(r_tctl[3]), .in_ua(1'b1), .in_offs(r_tctl[4]), .in_fog(r_tctl[5]),
-        .in_sf(pix_trans ? r_tctl[14:12] ^ 3'd4 : r_tctl[8:6] ^ 3'd1), .in_df(pix_trans ? r_tctl[17:15] ^ 3'd5 : r_tctl[11:9]),
-        .in_at(r_tctl[18]),
+        .clk, .rst, .in_valid(f_valid), .in_ready(tsp_in_ready), .in_buf(f_buf), .in_pix(f_pix),
+        .in_t00(f_t[0]), .in_t10(f_t[1]), .in_t01(f_t[2]), .in_t11(f_t[3]), .in_fu(f_fu), .in_fv(f_fv),
+        .in_base(f_base), .in_off(f_off), .in_fogf(f_fogf), .in_tex(f_tex), .in_inst(f_inst),
+        .in_ita(f_ita), .in_ua(f_ua), .in_offs(f_offs), .in_fog(f_fog), .in_sf(f_sf), .in_df(f_df), .in_at(1'b0),
         .fog_col(r_fog_col[23:0]), .at_ref(r_pt_ref[7:0]),
         .wb_valid, .wb_buf(wbr_buf), .wb_pix, .wb_mode(r_fbw_ctrl[2:0] == 3'd4 ? 3'd5 : r_fbw_ctrl[2:0]),
         .wb_dither(r_fbw_ctrl[3]), .wb_athr(r_fbw_ctrl[23:16]), .wb_k(r_fbw_ctrl[15]), .wo_valid, .wo_pix, .wo_data,
         .idle(tsp_idle));
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst && f_valid && !tsp_in_ready) $error("gpu_top: tsp_shade held a pixel back");
+`endif
+`ifdef TRACE
+    always_ff @(posedge clk) if (f_valid) $display("TSP buf %0d pix %0d base %08x off %08x tex %0d inst %0d ita %0d ua %0d offs %0d fog %0d sf %0d df %0d fogf %02x fu %0d fv %0d t %08x %08x %08x %08x",
+        f_buf, f_pix, f_base, f_off, f_tex, f_inst, f_ita, f_ua, f_offs, f_fog, f_sf, f_df, f_fogf, f_fu, f_fv, f_t[0], f_t[1], f_t[2], f_t[3]);
+`endif
 
     // =====================================================================================================
     // Write-back: a finished tile, a pixel a clock, packed into 64-bit beats (four 16-bit or two 32-bit pixels), in a
@@ -362,8 +398,6 @@ module gpu_top #(
     assign vm_wr_burst = 1'b1;
     assign vm_wr_last  = bt_n[1:0] == 2'd3;
 
-    // nothing is read from video memory until the object-list walker and the TSP front end are built
-    assign vm_rd_req = 1'b0; assign vm_rd_addr = '0; assign vm_rd_burst = 1'b0;
     assign irq_list_end = '0;
 
     // =====================================================================================================

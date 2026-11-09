@@ -33,6 +33,7 @@ module tsp_tcache #(
 ) (
     input  logic        clk,
     input  logic        rst,
+    input  logic        inval,                  // forget every line and code-book entry (256 clocks; memory changed)
     // ---- quads
     input  logic        in_valid,
     output logic        in_ready,
@@ -276,7 +277,8 @@ module tsp_tcache #(
     // =================================================================================================
     // Fill engine
     // =================================================================================================
-    typedef enum logic [2:0] {F_IDLE, F_MREQ, F_MDAT, F_CREQ, F_CDAT} fst_t;
+    typedef enum logic [2:0] {F_IDLE, F_MREQ, F_MDAT, F_CREQ, F_CDAT, F_SWEEP} fst_t;
+    logic [7:0]  swc;
     fst_t        fs;
     logic [3:0]  mm;                            // main: texels whose line is still to be filled
     logic [17:0] ml [4];                        // their lines (address bits 22:5)
@@ -314,7 +316,8 @@ module tsp_tcache #(
                         if (hit2[j] && a2[j][10:5] == a2[k][10:5]) begin av[k] <= 1'b1; avw[k] <= way2[j]; end
                 end
                 fkc <= first(cbm5); fk <= first(mm2);
-                if (sq5) begin fs <= F_CREQ; busy <= 1'b1; end
+                if (inval) begin fs <= F_SWEEP; busy <= 1'b1; swc <= '0; end
+                else if (sq5) begin fs <= F_CREQ; busy <= 1'b1; end
                 // only for the oldest quad not yet committed: a fill for a younger one could evict a line of an
                 // older quad still in K3-K5 whose own miss would then never be served (it just retries meanwhile)
                 else if (sq2 && !v3 && !v4 && !v5) begin fs <= F_MREQ; busy <= 1'b1; end
@@ -352,11 +355,17 @@ module tsp_tcache #(
                 cm <= m; fkc <= first(m);
                 if (m == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_CREQ;
             end
+            F_SWEEP: begin
+                tg_we <= 1'b1; tg_wa <= swc[5:0]; tg_wd <= '0;
+                cb_we <= 1'b1; cb_wa <= swc; cb_wt <= '0; cb_wd <= '0;
+                swc <= swc + 1'b1;
+                if (swc == 8'd255) begin fs <= F_IDLE; busy <= 1'b0; end
+            end
             default: fs <= F_IDLE;
         endcase
     end
 `ifdef TRACE
     always_ff @(posedge clk) if (!rst && (v2 || v5 || fs != F_IDLE)) $display("%0t v1%b v2%b v5%b sq%b%b%b rd%0d wr%0d e2 %0d fs%0d mm%b cm%b a2 %06x tq %07x tq1 %07x hit %b%b%b%b", $time, v1, v2, v5, sq2, sq4, sq5, rd, wr, e2, fs, mm, cm, a2[0], tg_q[0], tg_q[1], hit2[0], hit2[1], hit2[2], hit2[3]);
 `endif
-    assign idle = wr == fr && !busy && !{v1, v2, v3, v4, v5, v6, v7, v8};
+    assign idle = wr == fr && !busy && fs == F_IDLE && !{v1, v2, v3, v4, v5, v6, v7, v8};
 endmodule

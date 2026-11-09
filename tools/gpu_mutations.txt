@@ -27,3 +27,8 @@ fr_bil_bias @@ tsp_front.sv @@ uq = bil ? ul - 26'sd128 : ul; @@ uq = bil ? ul -
 fr_victim_inuse @@ tsp_front.sv @@ if (!inuse[rr]) begin victim <= rr; @@ if (1'b1) begin victim <= rr; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=20000
 fr_uv_term @@ tsp_front.sv @@ pu2 <= $signed({1'b0, b2_7}) * dU2_7; @@ pu2 <= $signed({1'b0, b2_7}) * dU1_7; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 isp_tag_z @@ isp_tile.sv @@ wd_t[i] = {ps[s], s4_z[i], s4_tag}; @@ wd_t[i] = {ps[s], s4_zb[i], s4_tag}; @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
+gt_pass_drain @@ gpu_top.sv @@ wire pass_ok = (!pq_trans[pq_r] || (!fe_v && fe_idle && tsp_idle)) @@ wire pass_ok = (1'b1) @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s || exit 1; done
+gt_fe_bg @@ gpu_top.sv @@ fe_bg <= !lane_hit; @@ fe_bg <= 1'b0; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
+gt_lane_z @@ gpu_top.sv @@ wire  [30:0] lane_z   = tw_z[tw_r][lane*31 +: 31]; @@ wire  [30:0] lane_z   = tw_z[tw_r][30:0]; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
+gt_tile_x @@ gpu_top.sv @@ fe_tx  <= sh_end[10:5]; @@ fe_tx  <= sh_end[9:4]; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
+gt_inval @@ gpu_top.sv @@ if (new_r) begin new_r <= 1'b0; render_end <= 1'b1; end @@ if (new_r) begin new_r <= 1'b0; end @@ gpu @@ ./build_gpu/Vgpu_top +seed=1

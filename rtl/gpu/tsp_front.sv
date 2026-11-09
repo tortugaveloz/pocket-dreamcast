@@ -33,7 +33,7 @@
 //             3 + T(k), 4-bit 3 + (T(k) + 1) / 2, VQ (index bytes) 0 for 1 x 1, else 1 + T(k - 1)   -- unconfirmed
 //   fog       vertex fog (TSP fog mode 1): the factor is the offset colour's alpha; table fog not built (no fog)
 // Pipeline: stage 1 holds the pixel and looks its tag up in an 8-entry parameter cache (a miss holds the input while the
-// record is read; the victim is a slot no pixel in stages 2-13 uses); after it the pipeline never stops: stage 14 writes
+// record is read; the victim is a slot no pixel in stages 2-15 uses); after it the pipeline never stops: stage 15 writes
 // the quad into the texel cache's FIFO (in_ready is its credit, SLACK quads of margin), whose output is the pixel.
 // Every beat of the record has its own small RAM, read at the stage that needs it.
 module tsp_front #(
@@ -41,7 +41,7 @@ module tsp_front #(
 ) (
     input  logic        clk,
     input  logic        rst,
-    input  logic        inval,                  // a new render: forget the cached parameters
+    input  logic        inval,                  // a new render: forget the cached parameters and texels (front end idle)
     // ---- pixels
     input  logic        in_valid,
     output logic        in_ready,
@@ -151,18 +151,18 @@ module tsp_front #(
     always_ff @(posedge clk) rq <= rtab[z1[22:14]];
 
     // per-stage valid, slot and background flag (stages 2..14)
-    logic [14:2] vs, bgs;
-    logic [2:0]  sl [14:2];
+    logic [15:2] vs, bgs;
+    logic [2:0]  sl [15:2];
     always_ff @(posedge clk) begin
         if (rst) vs <= '0;
-        else vs <= {vs[13:2], adv1};
-        bgs <= {bgs[13:2], bg1};
+        else vs <= {vs[14:2], adv1};
+        bgs <= {bgs[14:2], bg1};
         sl[2] <= slot1;
-        for (int s = 3; s <= 14; s++) sl[s] <= sl[s-1];
+        for (int s = 3; s <= 15; s++) sl[s] <= sl[s-1];
     end
     // the pixel's place and buffer, stage 1 -> 14 (block-RAM delay line)
     logic [11:0] pinfo14;
-    gpu_delay #(.W(12), .N(13)) u_dpix (.clk, .d({bg1, buf1, pix1}), .q(pinfo14));
+    gpu_delay #(.W(12), .N(14)) u_dpix (.clk, .d({bg1, buf1, pix1}), .q(pinfo14));
 
     // =================================================================================================
     // Stages 2-6: planes, reciprocal, barycentrics
@@ -210,21 +210,33 @@ module tsp_front #(
     always_ff @(posedge clk) begin
         Q1 <= S1 * $signed({1'b0, r5}); Q2 <= S2 * $signed({1'b0, r5}); sh6 <= sh5;
     end
-    assign ra_456 = sl[5];
-    // stage 6: b = Q >> sh, clamped to [0, 2^20]
-    function automatic logic [20:0] bsh(input logic signed [46:0] q, input logic signed [9:0] s);
-        logic [46:0] t;
-        if (q <= 0) return 21'd0;
-        if (s < 0) return 21'h100000;
-        if (s > 10'sd46) return 21'd0;
-        t = 47'(q) >> s[5:0];
-        return (t > 47'h100000) ? 21'h100000 : 21'(t);
+    // stage 6: b = Q >> sh, clamped to [0, 2^20], in two steps: by sh & ~7 (the bits above the result's 28 kept as one
+    // flag: they make it saturate), then by sh & 7
+    logic [27:0] qa1, qa2;
+    logic        big1, big2, zero1, zero2, satl;
+    logic [2:0]  shf;
+    always_ff @(posedge clk) begin
+        logic [46:0] t1, t2;
+        t1 = 47'(Q1) >> {sh6[5:3], 3'b0}; t2 = 47'(Q2) >> {sh6[5:3], 3'b0};
+        qa1 <= t1[27:0]; qa2 <= t2[27:0]; big1 <= |t1[46:28]; big2 <= |t2[46:28];
+        zero1 <= Q1 <= 0 || sh6 > 10'sd46; zero2 <= Q2 <= 0 || sh6 > 10'sd46;
+        satl <= sh6 < 0; shf <= sh6[2:0];
+    end
+    assign ra_456 = sl[6];
+    function automatic logic [20:0] bfin(input logic [27:0] q, input logic big, input logic zero, input logic sat,
+                                         input logic [2:0] s);
+        logic [27:0] t;
+        if (zero) return 21'd0;
+        if (sat || big) return 21'h100000;
+        t = q >> s;
+        return (t > 28'h100000) ? 21'h100000 : 21'(t);
     endfunction
+    // stage 7: the barycentrics; the U, V differences arrive
     logic [20:0] b1_7, b2_7;
     logic signed [24:0] dU1_7, dU2_7, dV1_7, dV2_7, U0_7, V0_7, U0_8, V0_8;
     logic signed [11:0] K7, K8;
     always_ff @(posedge clk) begin
-        b1_7 <= bsh(Q1, sh6); b2_7 <= bsh(Q2, sh6);
+        b1_7 <= bfin(qa1, big1, zero1, satl, shf); b2_7 <= bfin(qa2, big2, zero2, satl, shf);
         U0_7 <= bq[4][24:0]; dU1_7 <= bq[4][49:25]; K7 <= bq[4][61:50];
         dU2_7 <= bq[5][24:0]; V0_7 <= bq[5][49:25]; dV1_7 <= bq[6][24:0]; dV2_7 <= bq[6][49:25];
     end
@@ -242,11 +254,11 @@ module tsp_front #(
         c1_8 <= a; c2_8 <= (b > 9'd256 - a) ? 9'd256 - a : b;
         U0_8 <= U0_7; V0_8 <= V0_7; K8 <= K7;
     end
-    assign ra_0 = sl[7];
+    assign ra_0 = sl[8];
     // log2 w in 1/16 from the pixel's float, carried from stage 2
     logic [7:0]  e8;
     logic [3:0]  fh8;
-    gpu_delay #(.W(12), .N(6)) u_dlw (.clk, .d({e2, f2[22:19]}), .q({e8, fh8}));
+    gpu_delay #(.W(12), .N(7)) u_dlw (.clk, .d({e2, f2[22:19]}), .q({e8, fh8}));
     function automatic logic signed [6:0] dadj(input logic [3:0] d);
         case (d)
             4'd1: return -7'sd32;  4'd2: return -7'sd16; 4'd3: return -7'sd7;  4'd5: return 7'sd5;
@@ -312,7 +324,7 @@ module tsp_front #(
     logic [22:0] tx_a [4];
     logic        tx_n [4];
     logic [1:0]  tx_s [4];
-    tsp_texel u_texel (.clk, .in_valid(vs[9]), .in_u(ti_u), .in_v(ti_v), .in_usz(ti_usz), .in_vsz(ti_vsz),
+    tsp_texel u_texel (.clk, .in_valid(vs[10]), .in_u(ti_u), .in_v(ti_v), .in_usz(ti_usz), .in_vsz(ti_vsz),
         .in_uclamp(tsp9[16]), .in_vclamp(tsp9[15]), .in_uflip(tsp9[18]), .in_vflip(tsp9[17]), .in_fmt(ti_fmt),
         .in_twid(ti_twid), .in_strd(ti_strd), .in_stride(stride), .in_vq(ti_vq), .in_base(tex9[20:0]), .in_mip(ti_mip),
         .out_valid(tx_v), .out_addr(tx_a), .out_nib(tx_n), .out_sub(tx_s));
@@ -328,8 +340,8 @@ module tsp_front #(
     // =================================================================================================
     // Stages 12-14: colours (one multiplication a channel), flags; into the texel cache at stage 14
     // =================================================================================================
-    assign ra_8b = sl[11];
-    assign ra_7  = sl[13];
+    assign ra_8b = sl[12];
+    assign ra_7  = sl[14];
     logic [8:0]  c1_12, c2_12;
     gpu_delay #(.W(18), .N(4)) u_dcw (.clk, .d({c1_8, c2_8}), .q({c1_12, c2_12}));
     logic [26:0] ca [8], cb_;
@@ -378,7 +390,7 @@ module tsp_front #(
     logic [22:3] tvm_addr;
     logic        tc_idle;
     tsp_tcache #(.PW(PW), .YUV(YUV), .SLACK(20)) u_tc (
-        .clk, .rst, .in_valid(vs[14]), .in_ready(tc_ready), .in_addr(tx_a), .in_nib(tx_n), .in_sub(tx_s), .in_fmt(fmt14),
+        .clk, .rst, .inval, .in_valid(vs[15]), .in_ready(tc_ready), .in_addr(tx_a), .in_nib(tx_n), .in_sub(tx_s), .in_fmt(fmt14),
         .in_vq(vq14), .in_cbase(cb14), .in_palsel(ps14), .in_none(bg14 || !fl14[12]), .in_pay(pay), .pal_fmt,
         .pal_we, .pal_re, .pal_a, .pal_wd, .pal_q,
         .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
@@ -398,7 +410,7 @@ module tsp_front #(
     logic [NS-1:0] inuse;
     always_comb begin
         inuse = '0;
-        for (int s = 2; s <= 14; s++) if (vs[s] && !bgs[s]) inuse[sl[s]] = 1'b1;
+        for (int s = 2; s <= 15; s++) if (vs[s] && !bgs[s]) inuse[sl[s]] = 1'b1;
     end
     // channel owner: 0 none, 1 parameters, 2 texel cache
     logic [1:0]  own;
@@ -436,4 +448,11 @@ module tsp_front #(
         end
     end
     assign idle = !v1 && vs == '0 && tc_idle && ps == P_IDLE;
+`ifdef TRACE
+    always_ff @(posedge clk) begin
+        if (adv1) $display("FE1 tag %0d slot %0d bg %0d buf %0d pix %0d sv %b", tag1, slot1, bg1, buf1, pix1, sv);
+        if (ps == P_DATA && vm_valid && own == 2'd1 && vm_last && pb == 2'd2) $display("FEFILL slot %0d tag %0d", victim, tag1);
+        if (inval) $display("FEINVAL");
+    end
+`endif
 endmodule

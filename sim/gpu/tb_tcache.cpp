@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
     int pf = I(0, 3);
     Vtsp_tcache *m = new Vtsp_tcache;
     auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
-    m->rst = 1; m->in_valid = 0; m->pal_we = 0; m->pal_re = 0; m->vm_ready = 0; m->vm_valid = 0; m->pal_fmt = pf;
+    m->rst = 1; m->inval = 0; m->in_valid = 0; m->pal_we = 0; m->pal_re = 0; m->vm_ready = 0; m->vm_valid = 0; m->pal_fmt = pf;
     tick(); tick(); m->rst = 0;
     for (int i = 0; i < 1024; i++) { m->pal_we = 1; m->pal_a = i; m->pal_wd = pal[i]; tick(); }
     m->pal_we = 0;
