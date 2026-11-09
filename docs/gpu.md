@@ -369,12 +369,12 @@ PSRAMs' maximum synchronous clock.**
 ### 8.2 Against the device
 
 GPU total (gpu-area.md): 8,300-10,900 ALMs, 37-43 DSP, 91-110 M10K, of which 3,733 ALMs, 26 DSP and 48 M10K are measured.
-The chip-level estimate: CPU 6,000-7,000 (being reduced from 8,300),
+The chip-level estimate: CPU about 8,300 today (being reduced; 6,000-7,000 is the target),
 AICA (ARM7 1,500-2,000, 64 channels 1,000-1,500, DSP 800-1,000), Holly's system side (bus, DMA, interrupts, GD-ROM, Maple)
 1,000-1,500, memory controllers (SDRAM + synchronous PSRAM: MIRLO64 measured +389 ALMs for the synchronous PSRAM controller
 over the asynchronous one) 800-1,100, APF bridge and video output about 1,000. MIRLO64 shows the practical ceiling: a full
 design at 17,900-18,200 ALMs (97-98 %) closes timing on few seeds, and at 1,850 LABs the fitter fails by LAB count before the
-ALM count.
+ALM count. With the GPU estimate above the console comes to 22,700-27,300 ALMs (gpu-area.md, "Total").
 
 ### 8.3 Where the area can come from after the first version
 
@@ -382,7 +382,6 @@ Measured or estimated savings, in order of least harm (none is applied in the fi
 
 0. The ISP's registers (4,261 flip-flops, 1,161 ALMs of registers only): vertices kept in the slot RAM, narrower walker
    values, the candidates' compares a stage earlier, one record buffer instead of two: about 400-500 ALMs (estimate).
-
 1. ISP at L = 2 (the triangle setup's rate dominates small triangles anyway; large triangles and many translucent layers slow
    down). Saving: 897 ALMs (measured).
 2. TSP: palette and YUV bilinear at half rate, fog table only (no per-pixel fog), offset colour without its own
