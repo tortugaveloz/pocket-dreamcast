@@ -9,12 +9,17 @@ ISP = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/isp_tile.sv
 B = build_isp_L$(L)_A$(AUTOSORT)
 
 isp: $(B)/Visp_tile
-$(B)/Visp_tile: $(ISP) tb_isp.cpp
+$(B)/Visp_tile: $(ISP) tb_isp.cpp isp_model.h
 	$(VERILATOR) $(VFLAGS) --top-module isp_tile -GL=$(L) -GAUTOSORT=$(AUTOSORT) -CFLAGS "-DLANES=$(L) -DAUTOSORT=$(AUTOSORT)" --Mdir $(B) $(ISP) tb_isp.cpp
 clean:
 	rm -rf build_*
 
 TSP = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_delay.sv ../../rtl/gpu/tsp_shade.sv
 tsp: build_tsp/Vtsp_shade
-build_tsp/Vtsp_shade: $(TSP) tb_tsp.cpp
+build_tsp/Vtsp_shade: $(TSP) tb_tsp.cpp tsp_model.h
 	$(VERILATOR) $(VFLAGS) --top-module tsp_shade --Mdir build_tsp $(TSP) tb_tsp.cpp
+
+GPU = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_delay.sv ../../rtl/gpu/isp_tile.sv ../../rtl/gpu/tsp_shade.sv ../../rtl/gpu/gpu_top.sv
+gpu: build_gpu/Vgpu_top
+build_gpu/Vgpu_top: $(GPU) tb_gpu.cpp isp_model.h tsp_model.h
+	$(VERILATOR) $(VFLAGS) --top-module gpu_top --Mdir build_gpu $(GPU) tb_gpu.cpp
