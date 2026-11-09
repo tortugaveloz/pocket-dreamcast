@@ -502,7 +502,9 @@ module sh4_core
   // multiplier
   logic        mul_start, mul_wr_h, mul_wr_l;
   logic [31:0] mul_wd;
-  assign mul_start = ev & (e.u.mulk != MU_NONE) & ~x_start & ~rp_v & ~miss;   // an instruction younger than a missing load must not start anything
+  // (no load can be in MEM behind a multiply or FP operation in EX: they do not issue while a load is in EX, hz_misc; so a miss
+  // never cancels them, only an exception or a replay flush)
+  assign mul_start = ev & (e.u.mulk != MU_NONE) & ~x_start & ~rp_v;
   sh4_mul mulu (.clk(clk), .rst(rst_any), .start(mul_start), .kind(e.u.mulk), .a(opa2), .b(opb2), .sbit(sr_s),
                 .wr_h(mul_wr_h), .wr_l(mul_wr_l), .wdata(mul_wd), .mach(mach), .macl(macl), .busy(mul_busy));
 
@@ -514,7 +516,7 @@ module sh4_core
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
   generate if (FPU) begin : g_fpu
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | miss | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
@@ -758,7 +760,9 @@ module sh4_core
   assign ld_ir = byp ? hw[off_r[1:0]] : q_h[qh];
   assign ld_pz = byp ? 1'b0 : q_pz[qh];
   assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
-  assign pq = BP & dq_load & ~ld_pz & ~ld_ds & ((ld_ir[15:8] == 8'h89) | (ld_ir[15:8] == 8'h8B)) & ld_ir[7] & ~(&ld_ir[6:1]);
+  // (from the queue only: a halfword that comes straight from a response is predicted in DEC)
+  assign pq = BP & (qc != '0) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start & ~q_pz[qh] & ~ld_ds &
+              ((q_h[qh][15:8] == 8'h89) | (q_h[qh][15:8] == 8'h8B)) & q_h[qh][7] & ~(&q_h[qh][6:1]);
   always_comb begin
     for (int j = 0; j < 4; j++) hw[j] = be_m ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
   end
@@ -814,8 +818,9 @@ module sh4_core
       else if (fe_redir | x_start) rr_d_v <= 1'b0;         // acted on, or the branch was flushed by an older redirect
       rr_q_v <= pq;
       // (two adders: the queue head and the bypassed response, the late response flag selects last)
-      rr_q_tgt <= byp ? fpc + 32'd4 + {{23{hw[off_r[1:0]][7]}}, hw[off_r[1:0]][7:0], 1'b0}
-                      : fpc + 32'd4 + {{23{q_h[qh][7]}}, q_h[qh][7:0], 1'b0};
+      rr_q_tgt <= fpc + 32'd4 + {{23{q_h[qh][7]}}, q_h[qh][7:0], 1'b0};
+      // marks the instruction in DQ as predicted here (cleared when it leaves DQ)
+      dq_qp <= pq | (dq_qp & ~(dec_take & d_last) & ~(fe_redir & ~dq_keep) & ~x_start);
       rp_v <= miss;
       if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
       if (x_start) rp_arm <= 1'b0;
@@ -909,7 +914,7 @@ module sh4_core
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
       else if (dq_load) begin
         dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
-        dq_v <= 1'b1; dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc; dq_qp <= pq;
+        dq_v <= 1'b1; dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc;
       end else if (dec_take) begin
         if (d_last) dq_v <= 1'b0; else dstep <= dstep + 3'd1;
         dq_res <= 1'b0;
@@ -929,7 +934,7 @@ module sh4_core
           // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
           qc <= (if_rvalid & (f_stale == 3'd0)) ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00);
 
-          qt <= qt + QB'(enq_n) + QB'(pzw);
+          qt <= (if_rvalid & (f_stale == 3'd0)) ? qt + QB'(3'd4 - off_r) + QB'(pzw) : qt + QB'(pzw);
           if (pz_pend) pz_pend <= 1'b0;
           if (pz_seq) f_halt <= 1'b1;
         end
