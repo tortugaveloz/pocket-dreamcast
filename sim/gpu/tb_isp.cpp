@@ -84,7 +84,7 @@ static TSet tsetup(const Rec &r, int tx, int ty) {
         s.A16[e] = a * 16; s.B16[e] = b * 16;
     }
     int64_t zs = (int64_t)r.dzx * (sx - r.x[0]) + (int64_t)r.dzy * (sy - r.y[0]) + ((int64_t)r.z0 << 4);
-    s.Z = sat(zs >> 4, 0xFFFFFFFFFFLL, -0x10000000000LL);
+    s.Z = zs >> 4;                 // the RTL keeps it modulo 2^35 (exact for covered pixels)
     return s;
 }
 static uint32_t to_float(uint64_t z, int ze) {
@@ -109,7 +109,7 @@ template <class F> static void raster(const Rec &r, int tx, int ty, F f) {
             bool in = true;
             for (int e = 0; e < 3; e++) if (s.E[e] + ci * s.A16[e] + cj * s.B16[e] < 0) in = false;
             if (!in) continue;
-            int64_t z = s.Z + ci * r.dzx + cj * r.dzy;
+            int64_t z = sext(s.Z + ci * r.dzx + cj * r.dzy, 35);
             uint64_t zc = z < 0 ? 0 : z > 0xFFFFFFFFLL ? 0xFFFFFFFFull : (uint64_t)z;
             f(j * 32 + i, to_float(zc, r.ze));
         }
