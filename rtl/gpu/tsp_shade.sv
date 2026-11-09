@@ -2,8 +2,9 @@
 // the offset colour, fog, the alpha test, blending into the tile colour buffer (32 x 32 ARGB8888, two buffers), and the
 // write-back's packing of a finished buffer into the frame buffer's pixel format.
 //
-// One pixel a clock in, its colour written 13 clocks later. Every multiplication has a stage of its own, with operands of
-// at most 10 x 10 bits signed (two to a DSP block). Arithmetic (sim/gpu/tb_tsp.cpp's model is the specification):
+// One pixel a clock in, its colour written 13 clocks later. Every multiplication has a stage of its own. Products that
+// share a factor (the bilinear filter's four channels, fog's three) are made two at a time in one 27 x 10 multiplication:
+// (d2 * 2^17 + d1) * f, whose low 17 bits are d1 * f (|d1 * f| < 2^16) and the rest d2 * f. 20 DSP blocks. Arithmetic (sim/gpu/tb_tsp.cpp's model is the specification):
 //   lerp(a, b, f) = a + (((b - a) * f + 128) >> 8)      bilinear: f = 0..255 (in 256ths)
 //   blend(a, b, f) = lerp(a, b, f + f[7])               decal alpha, fog: f = 255 gives exactly b
 //   mul(x, y)     = (x * (y + y[7])) >> 8               modulate, blend factors: y = 255 is exactly 1
@@ -56,6 +57,14 @@ module tsp_shade (
         return 8'(t + $signed({12'd0, a}));
     endfunction
     function automatic logic [7:0] sat(input logic [8:0] v); return v[8] ? 8'hFF : v[7:0]; endfunction
+    // two products d1 * f and d2 * f from one multiplication (see the header)
+    function automatic logic signed [36:0] pmul(input logic signed [9:0] d1, input logic signed [9:0] d2,
+                                                input logic signed [9:0] f);
+        logic signed [26:0] x; x = $signed({d2, 17'd0}) + 27'(d1);
+        return x * f;
+    endfunction
+    function automatic logic signed [19:0] plo(input logic signed [36:0] p); return 20'($signed(p[16:0])); endfunction
+    function automatic logic signed [19:0] phi(input logic signed [36:0] p); return 20'((p >>> 17) + p[16]); endfunction
 
     logic [NS:1] qv;
     logic        qb  [NS:1];
@@ -85,13 +94,13 @@ module tsp_shade (
     logic [7:0]          s1_a [8];          // left texels by channel (0-3 top row, 4-7 bottom row)
     logic signed [9:0]   s1_d [8];
     logic [7:0]          s1_fu, s1_fv;
-    logic signed [19:0]  s2_p [8];
+    logic signed [36:0]  s2_p [4];               // pairs: (ch 0, 1), (ch 2, 3) of the top row, then of the bottom row
     logic [7:0]          s2_a [8];
     logic [7:0]          s2_fv;
     logic [7:0]          s3_top [4];
     logic signed [9:0]   s3_d [4];
     logic [7:0]          s3_fv;
-    logic signed [19:0]  s4_p [4];
+    logic signed [36:0]  s4_p [2];
     logic [7:0]          s4_top [4];
     logic signed [9:0]   s5_x [4], s5_y [4];      // shading operands
     logic [7:0]          s5_tex [4];
@@ -100,7 +109,7 @@ module tsp_shade (
     logic [7:0]          s7_col [4];
     logic signed [9:0]   s8_d [3];
     logic [7:0]          s8_col [4];
-    logic signed [19:0]  s9_p [3];
+    logic signed [36:0]  s9_p [2];
     logic [7:0]          s9_col [4];
     logic [7:0]          s10_src [4];
     logic [31:0]         s10_dst;
@@ -146,20 +155,24 @@ module tsp_shade (
         end
         s1_fu <= in_fu; s1_fv <= in_fv;
         // 2: products along u
-        for (int i = 0; i < 8; i++) begin s2_p[i] <= s1_d[i] * s10({1'b0, s1_fu}); s2_a[i] <= s1_a[i]; end
+        for (int j = 0; j < 4; j++) s2_p[j] <= pmul(s1_d[2*j], s1_d[2*j+1], s10({1'b0, s1_fu}));
+        for (int i = 0; i < 8; i++) s2_a[i] <= s1_a[i];
         s2_fv <= s1_fv;
         // 3: the rows; the differences along v
         for (int i = 0; i < 4; i++) begin
-            logic [7:0] top, bot; top = fin(s2_a[i], s2_p[i]); bot = fin(s2_a[i+4], s2_p[i+4]);
+            logic [7:0] top, bot;
+            top = fin(s2_a[i],   i[0] ? phi(s2_p[i/2])     : plo(s2_p[i/2]));
+            bot = fin(s2_a[i+4], i[0] ? phi(s2_p[i/2 + 2]) : plo(s2_p[i/2 + 2]));
             s3_top[i] <= top; s3_d[i] <= dif(bot, top);
         end
         s3_fv <= s2_fv;
         // 4: products along v
-        for (int i = 0; i < 4; i++) begin s4_p[i] <= s3_d[i] * s10({1'b0, s3_fv}); s4_top[i] <= s3_top[i]; end
+        for (int j = 0; j < 2; j++) s4_p[j] <= pmul(s3_d[2*j], s3_d[2*j+1], s10({1'b0, s3_fv}));
+        for (int i = 0; i < 4; i++) s4_top[i] <= s3_top[i];
         // 5: the texel; the shading instruction's operands
         begin
             logic [7:0] tex [4], ta, bs;
-            for (int i = 0; i < 4; i++) tex[i] = fin(s4_top[i], s4_p[i]);
+            for (int i = 0; i < 4; i++) tex[i] = fin(s4_top[i], i[0] ? phi(s4_p[i/2]) : plo(s4_p[i/2]));
             ta = tex[3];
             for (int i = 0; i < 3; i++) begin
                 bs = ch(c_base[4], i);
@@ -193,10 +206,13 @@ module tsp_shade (
         for (int i = 0; i < 3; i++) s8_d[i] <= dif(fog_col[i*8 +: 8], s7_col[i]);
         s8_col <= s7_col;
         // 9: fog products
-        for (int i = 0; i < 3; i++) s9_p[i] <= s8_d[i] * s10({1'b0, c_fogf[8]} + c_fogf[8][7]);
+        s9_p[0] <= pmul(s8_d[0], s8_d[1], s10({1'b0, c_fogf[8]} + c_fogf[8][7]));
+        s9_p[1] <= pmul(s8_d[2], 10'sd0,  s10({1'b0, c_fogf[8]} + c_fogf[8][7]));
         s9_col <= s8_col;
         // 10: the source colour; the destination arrives
-        for (int i = 0; i < 3; i++) s10_src[i] <= c_fog[9] ? fin(s9_col[i], s9_p[i]) : s9_col[i];
+        s10_src[0] <= c_fog[9] ? fin(s9_col[0], plo(s9_p[0])) : s9_col[0];
+        s10_src[1] <= c_fog[9] ? fin(s9_col[1], phi(s9_p[0])) : s9_col[1];
+        s10_src[2] <= c_fog[9] ? fin(s9_col[2], plo(s9_p[1])) : s9_col[2];
         s10_src[3] <= s9_col[3];
         s10_dst <= cq[qb[9]];
         // 11: the blend factors
