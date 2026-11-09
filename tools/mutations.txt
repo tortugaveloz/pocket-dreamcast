@@ -27,3 +27,9 @@ dcache_no_write_through @@ sh4_mem.sv @@ assign push        = st_commit && !w_p4
 dot_exponent_tree @@ sh4_fpu_dot.sv @@ emx = (c0 >= c1) ? c0 : c1; @@ emx = (c0 >= c1) ? c1 : c0; @@ unit
 fma_swap_compare @@ sh4_fpu_fma.sv @@ (ec3a == ep3a && cn3a > pn3a) @@ (ec3a == ep3a && cn3a < pn3a) @@ unit
 replay_restarts_instruction @@ sh4_core.sv @@ assign dec_step = dq_res ? dq_stp : 3'd0; @@ assign dec_step = 3'd0; @@ cache
+slot_keep_any_branch @@ sh4_core.sv @@ assign kd = dq_v & dec_ds & rr_keep & @@ assign kd = dq_v & dec_ds & @@ sys
+slot_keep_k0_any @@ sh4_core.sv @@ assign k0 = ib0.v & ib0.ds & rr_keep & @@ assign k0 = ib0.v & ib0.ds & @@ sys
+jmp_iss_ignores_fwd @@ sh4_core.sv @@ && fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1) == 2'b00)); @@ )); @@ rand
+dec_pred_keeps_fallthrough @@ sh4_core.sv @@ assign dq_keep  = kd | (fe_dg & rr_d_dly); @@ assign dq_keep  = kd | fe_dg; @@ rand
+shift_amount_no_mem_bypass @@ sh4_core.sv @@ shb = (m_p0.en && m_p0.idx == ib0.pb) ? m_p0.data : bvb; @@ shb = bvb; @@ rand
+seq_slot_dropped @@ sh4_core.sv @@ assign kd = dq_v & dec_ds & rr_keep & ~x_fire & ~rp_v & (~ib0.v | k0); @@ assign kd = 1'b0; @@ sys

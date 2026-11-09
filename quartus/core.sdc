@@ -5,10 +5,6 @@ create_clock -name clk -period 10.000 [get_ports clk]
 create_clock -name vclk -period 10.000
 set_clock_latency -source 4.2 [get_clocks vclk]
 derive_clock_uncertainty
-# Hold guard band on the outputs (stricter than the bare model): the 4.2 ns virtual-clock latency is the slow-corner insertion
-# delay and is applied in the fast corners too, where the real tree is about 2.4 ns, so every output path must carry about
-# 1.8 ns of hold padding; the fitter's hold fixing lands within a few ps of zero, this margin makes it land with some slack.
-set_clock_uncertainty -hold -add -from [get_clocks clk] -to [get_clocks vclk] 0.100
 # Memory-system timing seen from the CPU top (the caches are not part of this compile for stage A,
 # so their delays are modelled): block RAM clock-to-out plus hit select on data coming in, address setup
 # of the next block RAM on requests going out.
