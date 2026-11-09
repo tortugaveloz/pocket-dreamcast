@@ -28,17 +28,18 @@ reasoned figure that has not been built). Estimates are given with a range.
   **Deferred** (rare in games; each one the user's decision, section 3): bump mapping, trilinear filtering (bilinear on the
   nearest mip level until then), anisotropic filtering, the secondary accumulation buffer, the frame-buffer scaler
   (super-sampling, flicker filter), the 16 x 16 tile mode.
-* **Built and measured** (gpu-area.md, round 4): **`gpu_top`** (section 11) = the ISP (setup, 4 pixels a clock, depth test,
+* **Built and measured** (gpu-area.md, round 4): **`gpu_top`** (section 11) = the object-list walker (STARTRENDER, region
+  array, object lists; section 5e), the ISP (setup, 4 pixels a clock, depth test,
   autosort, tag sets that now also carry each fragment's 1/w), the **TSP front end** (parameter cache, perspective-correct
   barycentrics, U/V and Gouraud colours, per-pixel mip level, texel addressing, a 4 KB 2-way texel cache with a VQ
   code-book cache and a four-port palette, four texel decoders; sections 5c, 5d), the TSP back end (filter, shading
   instruction, offset, fog, alpha test, blending, colour buffers, packing), registers, tile sequencer, write-back and sync
-  generator: **6,849 ALMs, 44 DSP, 120 M10K, closes 100 MHz** (seed 2 in every corner; seed 1 setup positive, hold
-  -0.003 ns). Commit `e64b9bc`, the checkpoint for the combined CPU + GPU fit. It still takes the interim ISP commands on
-  the TA port (no object-list walker or TA yet); the tag is the address of the triangle's TSP record.
-* **Area (section 8): the complete GPU is estimated at 9,300-11,000 ALMs, 47-51 DSP, 132-140 M10K. With the CPU's current
-  5,500-6,500 and the rest of the console, about 20,900-25,600 ALMs against a practical ceiling of about 18,000: it does not
-  fit yet** (2,900-7,600 too many); section 8.3 lists where the rest can come from. DSP blocks are tight (54-64 of 66),
+  generator: **7,255 ALMs, 44 DSP, 120 M10K, closes 100 MHz on both seeds**. Commit `231ec50`, the checkpoint for the
+  combined CPU + GPU fit. There is no TA yet: the object lists and records are written by the testbench (or interim ISP
+  commands come through the TA port); the tag is the address of the triangle's TSP record.
+* **Area (section 8): the complete GPU is estimated at 9,500-11,100 ALMs, 47-51 DSP, 130-138 M10K. With the CPU's current
+  5,500-6,500 and the rest of the console, about 21,100-25,700 ALMs against a practical ceiling of about 18,000: it does not
+  fit yet** (3,100-7,700 too many); section 8.3 lists where the rest can come from. DSP blocks are tight (54-64 of 66),
   block RAM fits.
 * **Bandwidth (section 7):** a typical 640 x 480 scene at 60 frames/s needs about 280 MB/s of video-memory traffic (estimate:
   texture reads are the largest and least certain term). The Pocket can give that only with both PSRAMs in synchronous burst
@@ -283,7 +284,7 @@ deterministic).
 * **Modifier volumes**: a 2-bit counter per pixel in the tag word (spare bits), toggled by each volume triangle in front of
   the opaque depth; include/exclude at the volume's last polygon. Estimate +150-250 ALMs.
 * **Pre-sort translucency**: one pass, a fragment stream (pixel, tag) to the TSP in submission order. Estimate +50-100 ALMs.
-* The **object-list walker** (region array, OPB chains, records) that feeds the command stream: estimate 300-400 ALMs.
+* The object-list walker: built in round 4 (section 5e).
 
 ### 5.7 Precision
 
@@ -373,6 +374,36 @@ two planes, the U/V and colour data of the three vertices (`tsp_front.sv`'s head
   triangle. `make front`: `tb_front` (random triangles, every texture format, VQ, palettes, mipmaps, stride, clamp/flip,
   point/bilinear; pixels in runs; random memory latency): 6 seeds x 20,000 pixels pass.
 
+## 5e. The object-list walker (`rtl/gpu/gpu_olw.sv`, round 4)
+
+A write to STARTRENDER (`0x014`) walks the region array at REGION_BASE (`0x02C`) and drives the ISP with the same
+commands the interim decoder produces (which still works while the walker is idle):
+
+* **Region array** (PowerVR2 format, written by the CPU; KallistiOS `pvr_buffers.c`): per tile a control word -- tile x
+  7:2, y 13:8, pre-sort 29, last 31 -- then the list pointers opaque, opaque modifier volume, translucent, translucent
+  modifier volume and (type 2, FPU_PARAM_CFG `0x07C` bit 21) punch-through; bit 31 set means empty, 23:2 the list's word
+  address. Read as four single beats from the entry's 8-byte-aligned start. **Not honoured yet**: z-keep (bit 30: the
+  depth is always cleared), bit 28 (KallistiOS's leading dummy tile sets it; the tile is written back), pre-sort (autosort
+  is used), the modifier-volume and punch-through lists (not walked).
+* Per tile: TILE (background depth from ISP_BACKGND_D), the opaque pass (always: the background needs it), then, if the
+  translucent list is not empty, one walk of it per autosort layer: the walker waits for the ISP's end of the layer and
+  walks again while the ISP says more layers exist. A translucent END is marked "last" and `gpu_top` clears that flag when
+  the ISP reports more layers (so the write-back starts after the last layer).
+* **Object lists** (private, written by the TA): 32-bit entries read in 32-byte blocks from any word: `[31:30]` 00 a
+  triangle whose 128-byte block is at `[15:0] * 128`, 10 a link to the word address `[22:2]`, 11 the end. The block holds
+  the ISP record (32 bytes: the interim command's fields from x0 to dzy in its order, then the compare mode and the
+  depth-write disable) and the TSP record 32 bytes on, so the tag is `[15:0] * 4 + 1`. The record's four beats go
+  straight into the command buffer (no second copy).
+* Rate: a triangle costs one burst read (the memory's latency, about 10-20 clocks) and is not prefetched: slower than the
+  ISP's 9-17 clocks a triangle-tile pair for small triangles. Measured in `tb_gpu` (30 tiles, untextured, 3 seeds): the
+  render takes 1-2 % more clocks than with interim commands, because the TSP's 1,024 pixels a pass dominate; scenes with
+  many small triangles will feel it more. Prefetching the next
+  record during the ISP's setup is the obvious next step; translucent records are read again for every layer (an
+  on-chip copy per tile would remove that, section 7).
+* `tb_gpu +walker=1`: the testbench writes ISP records, object lists (blocks of 64 bytes, random links, a random first
+  word) and a region array of type 1 or 2, then writes STARTRENDER: 24 seeds and a 60-tile run pass with the same
+  expected frames as the interim mode.
+
 ## 5b. The TSP back end as built (`rtl/gpu/tsp_shade.sv`)
 
 One pixel a clock: four texels (ARGB8888, already decoded) and the bilinear fractions, base and offset colours, the fog
@@ -453,9 +484,9 @@ PSRAMs' maximum synchronous clock.**
 | ISP (setup, L = 4, autosort, buffers, 1/w in the tag sets) | 2,849 (2,518 in `gpu_top`) | 2 | 36 | **measured**, closes 100 MHz |
 | TSP front end (parameter cache, interpolation, mip level, texel addressing, texel cache, four decoders) | 3,319 (3,019 in `gpu_top`) | 21 | 62 | **measured**, closes 100 MHz |
 | TSP back end (filter, instruction, offset, fog, alpha test, blend, colour buffers, packing) | 712 (522 in `gpu_top`) | 20 | 14 | **measured**, closes 100 MHz |
-| `gpu_top`: the three above with registers, interim command input, sequencer, write-back, SPG | 6,849 | 44 | 120 | **measured**, closes 100 MHz |
+| Object-list walker (region array, object lists, ISP records) | 325 (406 with its wiring in `gpu_top`) | 0 | 0 | **measured**, closes 100 MHz |
+| `gpu_top`: the above with registers, interim command input, sequencer, write-back, SPG | 7,255 | 44 | 120 | **measured**, closes 100 MHz |
 | ISP additions: punch-through, modifier volumes, pre-sort | 300-550 | 0 | 0-2 | estimate |
-| Object-list walker, record fetch (replacing the interim command decoder) | 200-300 | 0 | 2 | estimate |
 | TA (FIFO, parser, conversions, per-triangle setup of the ISP and TSP records, binning) | 1,200-2,000 | 2-4 | 6-10 | estimate |
 | TSP remainder: table fog, background plane, punch-through path | 150-300 | 0-1 | 1 | estimate |
 | SPG and frame-buffer read-out | 300-450 | 0 | 2-4 | estimate |
@@ -464,13 +495,13 @@ PSRAMs' maximum synchronous clock.**
 
 ### 8.2 Against the device
 
-GPU total (gpu-area.md): 9,300-11,000 ALMs, 47-51 DSP, 132-140 M10K, of which 6,849 ALMs, 44 DSP and 120 M10K are measured
+GPU total (gpu-area.md): 9,500-11,100 ALMs, 47-51 DSP, 130-138 M10K, of which 7,255 ALMs, 44 DSP and 120 M10K are measured
 (`gpu_top`). The chip-level estimate: CPU 5,500 (FIPR/FTRV serial on the FMA unit) to 6,490 (parallel dot unit), intermediate fits,
 AICA (ARM7 1,500-2,000, 64 channels 1,000-1,500, DSP 800-1,000), Holly's system side (bus, DMA, interrupts, GD-ROM, Maple)
 1,000-1,500, memory controllers (SDRAM + synchronous PSRAM: MIRLO64 measured +389 ALMs for the synchronous PSRAM controller
 over the asynchronous one) 800-1,100, APF bridge and video output about 1,000. MIRLO64 shows the practical ceiling: a full
 design at 17,900-18,200 ALMs (97-98 %) closes timing on few seeds, and at 1,850 LABs the fitter fails by LAB count before the
-ALM count. With the GPU estimate above the console comes to 20,900-25,600 ALMs (gpu-area.md, "Total").
+ALM count. With the GPU estimate above the console comes to 21,100-25,700 ALMs (gpu-area.md, "Total").
 
 ### 8.3 Where the area can come from after the first version
 
@@ -574,9 +605,10 @@ The GPU as one block for the combined CPU + GPU design: plain synchronous ports 
 
 | Port | Signals | Protocol |
 |---|---|---|
-| Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM (now inside the TSP front end; a register access to it while a palette texture is being looked up replays that quad). Used by the hardware: FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T (the background colour until the background plane exists), FOG_COL_RAM, TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
-| TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Until the TA is built, a burst on area 3 is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. |
-| Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB 64-bit view; one request at a time, `vm_rd_last` on its last beat. Used by the TSP front end (round 4): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
+| Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM (now inside the TSP front end; a register access to it while a palette texture is being looked up replays that quad). Used by the hardware: STARTRENDER (0x014, a write starts the object-list walker), REGION_BASE (0x02C), FPU_PARAM_CFG
+(0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T (the background colour until the background plane exists), FOG_COL_RAM, TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
+| TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Until the TA is built, a burst on area 3 is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. `ta_ready` is low while the object-list walker renders (round 4). |
+| Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB 64-bit view; one request at a time, `vm_rd_last` on its last beat. Shared (round 4) by the object-list walker (region entries as single beats, list blocks and ISP records as bursts) and the TSP front end (first): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
 | Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order. |
 | Interrupts | `irq_render_done, irq_list_end[4:0], irq_vblank_in, irq_vblank_out, irq_hblank` | one-clock pulses; the list ends are zero until the TA exists. |
 | Video | `vid_ce, vid_hs, vid_vs, vid_de, vid_rgb[23:0]` | a pixel every four clocks (25 MHz); line and frame lengths from SPG_LOAD (800 x 525 when zero), blanking from SPG_HBLANK / SPG_VBLANK; the picture is the border colour until the frame-buffer read-out is built. |

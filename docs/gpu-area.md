@@ -15,7 +15,9 @@ Current versions (round 4; all close at 100 MHz by the criterion above):
 
 | Block | Configuration | ALMs | Registers | M10K | DSP | Setup slack 85 C / 0 C (ns), s1; s2 | Hold, worst (ns) | Fmax 85 C (MHz) | Closes |
 |---|---|---|---|---|---|---|---|---|---|
-| **`gpu_top`** (ISP, TSP front end, TSP back end, registers, sequencer, write-back, sync generator) | balanced, YUV in logic | **6,849 (6,848-6,850)** | 8,950 (8,931-8,969) | **120** | **44** | +0.358 / +0.433; +0.716 / +0.498 | s1 -0.003, s2 +0.042 | 105.7 (103.7-107.7) | **yes (s2)** |
+| **`gpu_top`** (ISP, object-list walker, TSP front end, TSP back end, registers, sequencer, write-back, sync generator) | balanced, YUV in logic | **7,255 (7,248-7,261)** | 9,525 (9,504-9,546) | **120** | **44** | +0.134 / +0.265; +0.394 / +0.453 | +0.016 | 102.7 (101.4-104.1) | **yes (both)** |
+| `gpu_top` before the walker (commit `e64b9bc`) | balanced, YUV in logic | 6,849 (6,848-6,850) | 8,950 (8,931-8,969) | 120 | 44 | +0.358 / +0.433; +0.716 / +0.498 | s1 -0.003, s2 +0.042 | 105.7 (103.7-107.7) | yes (s2) |
+| Object-list walker (`gpu_olw`) | | 325 (324-325) | 514 (512-516) | 0 | 0 | +3.291 / +3.613; +3.403 / +3.683 | +0.161 | 180.4 | yes (both) |
 | ISP (`isp_tile`): 1/w in the tag sets, stage control in flip-flops | L = 4, autosort | 2,849 (2,848-2,850) | 3,452 (3,446-3,457) | 36 | 2 | -0.427 / -0.307; +0.712 / +0.704 | +0.147 | 101.8 (95.9-107.7) | yes (s2) |
 | TSP front end (`tsp_front`): parameter cache, barycentrics, U/V, colours, mip level, texel addressing, texel cache, four decoders | YUV in logic | 3,319 (3,314-3,324) | 3,426 (3,395-3,456) | 62 | 21 | +0.381 / +0.368; +0.607 / +0.280 | +0.055 | 105.2 (104.0-106.5) | yes (both) |
 | Texel cache (`tsp_tcache`) with its four decoders | YUV in logic, 112-bit payload | 1,720 (1,716-1,723) | 1,810 (1,799-1,821) | 33 | 0 | +1.067 / +0.988; +0.774 / +0.651 | +0.129 | 110.2 (108.4-111.9) | yes (both) |
@@ -26,18 +28,22 @@ Current versions (round 4; all close at 100 MHz by the criterion above):
 | Texel decoder | YUV = 2: no YUV | 111 | 135 (134-136) | 0 | 0 | +5.381 / +5.447; +5.508 / +5.547 | +0.175 | 265.2 | yes |
 | TSP back end (`tsp_shade`) | (round 2) | 712 (711-712) | 777 (772-781) | 14 | 20 | +1.932 / +1.593; +1.719 / +1.674 | +0.084 | 122.4 (120.8-124.0) | yes (both) |
 
-Inside `gpu_top` (seed 2, the fitter's split): ISP 2,518 ALMs; TSP front end 3,019 (texel cache 1,447 of which the four
-decoders about 700, texel addressing 692, parameters and interpolation 876); TSP back end 522; the rest 791 (registers,
-interim command decoder, tile sequencer with its tag/1-w queue, write-back, sync generator). DSP blocks: ISP 2, back end
+Inside `gpu_top` (seed 2, the fitter's split): ISP 2,550 ALMs; TSP front end 2,997 (texel cache about 1,450 of which the
+four decoders about 700, texel addressing about 690, parameters and interpolation 861); TSP back end 522; object-list
+walker 184; the rest 995 (registers, the interim command decoder's buffer now also written by the walker and the muxes in
+front of the ISP, the read-channel arbiter, tile sequencer with its tag/1-w queue, write-back, sync generator). Adding the
+walker cost 406 ALMs in `gpu_top` (7,255 against 6,849): its own 184 and about 200 around it. DSP blocks: ISP 2, back end
 20, front end 21 (texel addressing's row multiply 2, the barycentric planes 4, the reciprocal 1, b = S r 2, U and V 4,
 colours 8), write-back 1. M10K: ISP 36, front end 62 (texel cache 33, parameter cache 21, reciprocal table and delay
 lines 8), back end 14, the rest 8.
 
-**Checkpoint for the combined CPU + GPU fit: commit `e64b9bc` on branch `gpu`** (`rtl/gpu/gpu_top.sv` with `isp_tile`,
-`tsp_front`, `tsp_tcache`, `tsp_texel` (and `tsp_texdec`), `tsp_shade`, `gpu_delay`, `gpu_sdpram`, `gpu_tdpram`):
-`gpu_top` closes 100 MHz standalone (seed 2: no negative setup or hold slack in any corner; seed 1: setup positive, hold
--0.003 ns), its end-to-end test passes (`sim/gpu`, `make gpu`, 24 seeds and a 60-tile run). Its ports are in docs/gpu.md
-11 (unchanged but for the parameter `YUV`; the read channel is now used). The previous checkpoint was `a37a01b`.
+**Latest checkpoint for the combined CPU + GPU fit: commit `231ec50` on branch `gpu`** (`rtl/gpu/gpu_top.sv` with
+`gpu_olw`, `isp_tile`, `tsp_front`, `tsp_tcache`, `tsp_texel` (and `tsp_texdec`), `tsp_shade`, `gpu_delay`, `gpu_sdpram`,
+`gpu_tdpram`): `gpu_top` closes 100 MHz standalone on both seeds (no negative setup or hold slack in any corner), its
+end-to-end test passes in both modes (`sim/gpu`, `make gpu`; interim commands and `+walker=1`: 24 seeds each and 60-tile
+runs). Its ports are in docs/gpu.md 11 (unchanged but for the parameter `YUV`; the read channel is now used; new
+registers STARTRENDER, REGION_BASE, FPU_PARAM_CFG). Earlier checkpoints: `e64b9bc` (round 4 without the walker), `a37a01b`
+(round 2).
 
 ### Round 4: what each change cost or saved
 
@@ -48,6 +54,7 @@ lines 8), back end 14, the rest 8.
 | YUV: no conversion in the decoders (YUV = 2) | 4 x 111 instead of 4 x 220: -436 | | YUV textures need another converter: see below |
 | ISP: 1/w in the tag sets | registers of the output | +7 M10K | nothing; it removes the 1/w plane from the TSP (2 DSP and its normaliser) |
 | ISP: the S1-S4 control in flip-flops (the combined fit's worst path started in its shift-register RAM) | 2,705 -> 2,849 with the above (+144) | | area only; seed 2 +0.712 ns |
+| Object-list walker in `gpu_top` | +406 (6,849 -> 7,255; 184 its own) | | the command buffer's partial writes, the ISP's input muxes, the read arbiter |
 | Texel cache: fill details loaded every clock, no enable from the tag compare | +46 (1,674 -> 1,720, with the 112-bit payload) | | timing: -0.337 -> +1.067 ns |
 | Front end: the barycentric's 47-bit shift in two stages | -5 | one more stage | timing: -0.829 -> +0.607 ns |
 
@@ -93,7 +100,6 @@ ALMs, back to ~5 clocks a pair), L = 2 (about -900).
 | Block | ALMs | DSP | M10K | Basis |
 |---|---|---|---|---|
 | ISP additions: punch-through (the TSP's alpha test answering the ISP), modifier volumes, pre-sort | 300-550 | 0 | 0-2 | logic counted from the design of docs/gpu.md 5.6 |
-| Object-list walker (region array, object lists, ISP records), replacing the interim command decoder | 200-300 net | 0 | 2 | 300-400, less the decoder's 384-bit buffer |
 | TA: FIFO, parser, conversions, per-triangle setup (ISP record and the TSP record of 5d: planes, U/V, colours, K), binning | 1,200-2,000 | 2-4 | 6-10 | one shared multiplier, sequenced; the TSP record needs more setup than round 1 assumed |
 | TSP remainder: table fog (density product, 128-entry table, interpolation), background plane, punch-through path | 150-300 | 0-1 | 1 | |
 | SPG and frame-buffer read-out | 300-450 | 0 | 2-4 | |
@@ -104,12 +110,14 @@ ALMs, back to ~5 clocks a pair), L = 2 (about -900).
 
 | | ALMs | DSP | M10K |
 |---|---|---|---|
-| Measured: `gpu_top` (ISP L = 4 with autosort, TSP front end and back end, registers, palette, sequencer, write-back, SPG) | 6,849 | 44 | 120 |
-| Estimated: the blocks not built (table above) | 2,450-4,150 | 3-7 | 12-20 |
-| **GPU, complete (estimate)** | **9,300-11,000** | **47-51** | **132-140** |
+| Measured: `gpu_top` (ISP L = 4 with autosort, object-list walker, TSP front end and back end, registers, palette, sequencer, write-back, SPG) | 7,255 | 44 | 120 |
+| Estimated: the blocks not built (table above) | 2,250-3,850 | 3-7 | 10-18 |
+| **GPU, complete (estimate)** | **9,500-11,100** | **47-51** | **130-138** |
 
 Round 4 measured the TSP front end at 3,019 ALMs inside `gpu_top` (3,319 standalone), against round 1's 1,800-2,800 for
-it: the texel cache with its four decoders is about half of it. The estimate moves from 8,700-10,900 to 9,300-11,000; DSP
+it: the texel cache with its four decoders is about half of it. The walker measured 406 ALMs in `gpu_top` against 300-400
+estimated. The estimate moves from 8,700-10,900 to 9,500-11,100 (the interim decoder's buffer, about 100, goes with the
+TA); DSP
 blocks rise to 47-51 (the front end's 21: perspective-correct colours take 8 of them, U/V 4).
 
 Against the device (18,480 ALMs, 66 DSP, about 308 M10K; MIRLO64's practical ceiling about 17,900-18,200 ALMs): the CPU's
