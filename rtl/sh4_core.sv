@@ -168,6 +168,8 @@ module sh4_core
   // redirect requests, registered
   logic        rr_e_v, rr_i_v, rp_v, rp_wait, miss;
   logic        rr_e_dly, rr_i_dly, rr_keep;   // the redirecting branch has a delay slot: it is kept
+  // static prediction in DEC (BRA / BSR, BT / BF backward): the redirect acts in the next cycle, once the delay slot is in DQ
+  logic        rr_d_v, rr_d_dly, d_go, fe_dg, ib_flush, dq_keep;  logic [31:0] rr_d_tgt;
   logic [31:0] rr_e_tgt, rr_i_tgt, rp_pc, rp_ipc;  logic [2:0] rp_step;  logic rp_arm;
 
   // FPU interface
@@ -365,7 +367,7 @@ module sh4_core
 
   // ISS-stage branch events
   logic br_iss;  logic [31:0] ri_tgt;
-  assign br_iss = iss & u.br & ~ib0_ex & (ib0.pred | jp_iss);
+  assign br_iss = iss & u.br & ~ib0_ex & jp_iss;              // (the static predictions redirect from DEC)
   assign ri_tgt = (u.bk == B_RTS) ? pr_r : (u.bk == B_JMP || u.bk == B_JSR) ? bva : u.imm;
 
   // =====================================================================================
@@ -639,15 +641,20 @@ module sh4_core
     else if (rr_e_v)                 tgt_f = rr_e_tgt;
     else if (rr_i_v)                 tgt_f = rr_i_tgt;
     else if (rp_wait & ~rh_r) tgt_f = rp_pc;
+    else if (d_go)                   tgt_f = rr_d_tgt;
     else begin                       tgt_f = 32'd0; fe_redir = 1'b0; end
   end
+  assign d_go     = rr_d_v & (~rr_d_dly | (dq_v & dec_ds));
+  assign fe_dg    = d_go & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_wait & ~rh_r);   // the DEC prediction acts now
+  assign ib_flush = fe_redir & ~fe_dg;                                                // (it keeps the issue register)
+  assign dq_keep  = kd | (fe_dg & rr_d_dly);                                          // the delay slot in DQ stays
   assign tgt_fault = ~x_fire & (tgt_f[0] | (~sr_md & tgt_f[31]));
   assign credit    = (6'(qc) + {1'b0, f_infl, 2'b00} + 6'd4) <= 6'(FQ);
   assign iaerr_seq = ~sr_md & fa[28];
   assign pz_seq    = ~f_halt & credit & iaerr_seq & (f_infl == 3'd0);
   // a branch redirect issues the fetch of its target in the same cycle (the fetch queue has just been flushed)
   logic fe_fast;
-  assign fe_fast   = (rr_e_v | rr_i_v) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
+  assign fe_fast   = (rr_e_v | rr_i_v | fe_dg) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
   assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_wait);
   assign if_addr   = fe_fast ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
   assign if_tag    = fe_fast ? {1'b0, tgt_f[2:1]} : {1'b0, f_off};
@@ -656,7 +663,7 @@ module sh4_core
   assign enq_n     = resp_ok ? (3'd4 - off_r) : 3'd0;
   assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
   assign pzw       = pz_pend | pz_seq;
-  assign dec_take  = dq_v & (~ib0.v | iss) & ~srw_pend & ~fe_redir & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
+  assign dec_take  = dq_v & (~ib0.v | iss) & ~srw_pend & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
   logic dq_load;
   logic byp;
   assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
@@ -679,8 +686,8 @@ module sh4_core
   assign ib0_hold = ~dec_take;                  // (an entry that leaves without a successor: its data stays, invalid)
   always_comb begin
     ib0_n = ib0_hold ? ib0 : d_ent;
-    if (fe_redir)      ib0_n.v = k0 & ~iss & ib0.v;
-    else if (dec_take) ib0_n.v = 1'b1;
+    if (dec_take)      ib0_n.v = 1'b1;
+    else if (ib_flush) ib0_n.v = k0 & ~iss & ib0.v;
     else               ib0_n.v = ib0.v & ~iss;
   end
 
@@ -693,7 +700,7 @@ module sh4_core
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
       qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
-      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0;
+      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
       ib0 <= ib0_n;
@@ -712,6 +719,8 @@ module sh4_core
       rr_e_tgt <= re_tgt; rr_e_dly <= e.u.dly;
       rr_i_v <= br_iss & ~x_start;
       rr_i_tgt <= ri_tgt; rr_i_dly <= u.dly;
+      if (dec_take & d_ent.pred & ~dec_ds) begin rr_d_v <= 1'b1; rr_d_tgt <= dp.imm; rr_d_dly <= dp.dly; end
+      else if (fe_redir | x_start) rr_d_v <= 1'b0;         // acted on, or the branch was flushed by an older redirect
       rp_v <= miss;
       if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
       if (x_start) rp_arm <= 1'b0;
@@ -800,9 +809,9 @@ module sh4_core
       if (x_start || (fe_redir && !x_fire)) f_stale <= f_infl_n - {2'b00, (fe_fast & if_ready)};
       else if (if_rvalid && f_stale != 3'd0) f_stale <= f_stale - 3'd1;
       // DEC state
-      if (x_start || (fe_redir && !kd)) dec_ds <= 1'b0;
+      if (x_start || (fe_redir && !dq_keep)) dec_ds <= 1'b0;
       else if (dec_take && d_last) dec_ds <= dp.dly;
-      if (x_start || (fe_redir && !kd)) dq_v <= 1'b0;
+      if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
       else if (dq_load) begin
         dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
         dq_v <= 1'b1; dq_ir <= byp ? hw[off_r[1:0]] : q_h[qh]; dq_pz <= byp ? 1'b0 : q_pz[qh]; dq_pc <= fpc;
