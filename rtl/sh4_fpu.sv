@@ -17,7 +17,12 @@ module sh4_fpu
   input  logic [1:0]  g_fvn,
   input  logic [1:0]  g_fvm,
   input  logic [31:0] g_pc,
-  output logic [31:0] st_data,        // FPR[g_fm]: the data an FP store in E sends
+  // the FP-class micro-op in the issue stage: its operands are read from the FPRs now and registered
+  input  logic [4:0]  i_fop,
+  input  logic [4:0]  i_fn,
+  input  logic [4:0]  i_fm,
+  input  logic [1:0]  i_fvn,
+  output logic [31:0] st_data,        // FPR[fm] read at issue: the data an FP store in E sends
   // FP load data (M stage commit)
   input  logic        ld_v,
   input  logic [4:0]  ld_fn,
@@ -76,49 +81,60 @@ module sh4_fpu
                    .out_v(dt_ov), .out_res(dt_res), .out_flags(dt_fl));
 
   // ------------------------------------------------------------ sequencing state
-  typedef enum logic [3:0] {S_IDLE, S_FMA, S_DS, S_MS, S_FIN, S_IPR, S_TRV, S_DOTW, S_WB1, S_WB2} st_t;
+  typedef enum logic [3:0] {S_IDLE, S_PRE, S_FMA, S_DS, S_MS, S_FIN, S_IPR, S_IPX, S_TRV, S_DOTW, S_WB1, S_WB2} st_t;
   st_t st;
   logic [4:0]  c_fop; logic [4:0] c_fn; logic c_pr; logic [31:0] c_pc; logic [5:0] c_cf;
-  logic [1:0]  c_fvn; logic [1:0] c_fvm_r; logic [1:0] row; logic [2:0] got;
+  logic [1:0]  c_fvn; logic [1:0] c_fvm_r; logic [2:0] row; logic [2:0] got;
+  logic        ph;                       // S_PRE: operands converted, launch next cycle
+  logic [31:0] qr [4];                   // FPR read data, registered every cycle
+  logic [31:0] qs [4];                   // ... the operands of the operation being started
+  logic [31:0] opn_r, opm_r; logic [5:0] opcf_r;
   logic [31:0] ys [4];
   logic [31:0] ft [4];
   logic [5:0]  facc;
   logic [31:0] f_res; logic [5:0] f_fl; logic f_t;      // result of an immediate-with-flags operation (S_FIN)
   logic        ldpend;
-  assign busy  = (st != S_IDLE) | ldpend;
+  assign busy  = (st != S_IDLE) | ldpend | we0 | we1;   // a register write is still landing
   assign tpend = (st != S_IDLE) && (c_fop == F_CMPEQ || c_fop == F_CMPGT);
 
-  // operand index selection
+  // read-index selection: an instruction in the issue stage reads its operands (registered into qr); the sequencer's own
+  // reads (second vector of FIPR, matrix rows of FTRV) take over while it is busy
   logic [4:0] fn_e, fn_o, fm_e, fm_o;
-  assign fn_e = {g_fn[4:1], 1'b0}; assign fn_o = {g_fn[4:1], 1'b1};
-  assign fm_e = {g_fm[4:1], 1'b0}; assign fm_o = {g_fm[4:1], 1'b1};
-  logic dbl_op;
-  assign dbl_op = pr && (g_fop == F_ADD || g_fop == F_SUB || g_fop == F_MUL || g_fop == F_DIV || g_fop == F_SQRT ||
-                         g_fop == F_CMPEQ || g_fop == F_CMPGT || g_fop == F_FTRC || g_fop == F_CNVDS);
+  assign fn_e = {i_fn[4:1], 1'b0}; assign fn_o = {i_fn[4:1], 1'b1};
+  assign fm_e = {i_fm[4:1], 1'b0}; assign fm_o = {i_fm[4:1], 1'b1};
+  function automatic logic is_dbl(input logic p, input logic [4:0] op);
+    is_dbl = p && (op == F_ADD || op == F_SUB || op == F_MUL || op == F_DIV || op == F_SQRT ||
+                   op == F_CMPEQ || op == F_CMPGT || op == F_FTRC || op == F_CNVDS);
+  endfunction
+  logic i_dbl;  assign i_dbl = is_dbl(pr, i_fop);
   always_comb begin
-    ri[0] = g_fn; ri[1] = g_fm; ri[2] = 5'd0; ri[3] = 5'd0;                 // FR0 on port 2 for FMAC
-    if (g_fop == F_ST) ri[0] = g_fm;                                          // store data
-    if (dbl_op) begin ri[0] = fn_e; ri[1] = fn_o; ri[2] = fm_e; ri[3] = fm_o; end
-    if (st == S_IDLE && (g_fop == F_IPR || g_fop == F_TRV)) begin             // the 'y' vector FVn
-      for (int i = 0; i < 4; i++) ri[i] = {1'b0, g_fvn, 2'(i)};
+    ri[0] = i_fn; ri[1] = i_fm; ri[2] = 5'd0; ri[3] = 5'd0;                  // FR0 on port 2 for FMAC
+    if (i_fop == F_ST) ri[0] = i_fm;                                          // store data
+    if (i_dbl) begin ri[0] = fn_e; ri[1] = fn_o; ri[2] = fm_e; ri[3] = fm_o; end
+    if (i_fop == F_IPR || i_fop == F_TRV) begin                               // the vector FVn
+      for (int i = 0; i < 4; i++) ri[i] = {1'b0, i_fvn, 2'(i)};
     end
-    if (st == S_IPR) for (int i = 0; i < 4; i++) ri[i] = {1'b0, c_fvm_r, 2'(i)};             // FIPR: the 'x' vector FVm
-    if (st == S_TRV) for (int i = 0; i < 4; i++) ri[i] = {1'b1, 2'(i), row};                 // XMTRX row: XF[row + 4i]
+    if (st == S_IPR) for (int i = 0; i < 4; i++) ri[i] = {1'b0, c_fvm_r, 2'(i)};             // FIPR: the vector FVm
+    if (st == S_TRV) for (int i = 0; i < 4; i++) ri[i] = {1'b1, 2'(i), row[1:0]};            // XMTRX row: XF[row + 4i]
   end
-  assign st_data = q0;
+  always_ff @(posedge clk) begin qr[0] <= q0; qr[1] <= q1; qr[2] <= q2; qr[3] <= q3; end
+  assign st_data = qr[0];
 
-  // converted operands for PR = 1 (double -> single)
+  // converted operands for PR = 1 (double -> single), from the operands held at the start of the operation
+  logic c_dbl;  assign c_dbl = is_dbl(c_pr, c_fop);
   logic [63:0] dn_v, dm_v; logic [37:0] cvn, cvm;
-  assign dn_v = {q0, q1}; assign dm_v = {q2, q3};
+  assign dn_v = {qs[0], qs[1]}; assign dm_v = {qs[2], qs[3]};
   assign cvn = d2s(dn_v, rm[0], dn);
   assign cvm = d2s(dm_v, rm[0], dn);
-  logic [31:0] opn, opm, opfr0; logic [5:0] opcf;
+  logic [31:0] ln, lm; logic [5:0] lcf;                                       // operands of the launch
+  assign ln  = ph ? opn_r : qs[0];
+  assign lm  = ph ? opm_r : qs[1];
+  assign lcf = ph ? opcf_r : 6'd0;
+  logic [5:0] cvcf;                                                           // flags of the conversions
   always_comb begin
-    if (dbl_op) begin opn = cvn[31:0]; opm = cvm[31:0]; opcf = cvn[37:32] | cvm[37:32]; end
-    else        begin opn = q0;         opm = q1;         opcf = 6'd0; end
-    opfr0 = q2;
-    if (g_fop == F_SQRT || g_fop == F_CMPEQ || g_fop == F_CMPGT) opcf = dbl_op ? ((g_fop == F_SQRT) ? cvn[37:32] : (cvn[37:32] | cvm[37:32])) : 6'd0;
-    if (g_fop == F_FTRC || g_fop == F_CNVDS) begin opm = dbl_op ? cvm[31:0] : q1; opcf = dbl_op ? cvm[37:32] : 6'd0; end
+    cvcf = cvn[37:32] | cvm[37:32];
+    if (c_fop == F_SQRT) cvcf = cvn[37:32];
+    if (c_fop == F_FTRC || c_fop == F_CNVDS) cvcf = cvm[37:32];
   end
 
   // exact 64-bit compare of two doubles (FCMP with PR = 1)
@@ -160,7 +176,7 @@ module sh4_fpu
     if (exc_ack) exc_v <= 1'b0;
     if (rst) begin
       fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01;
-      st <= S_IDLE; ldpend <= 1'b0; exc_v <= 1'b0; got <= 3'd0; row <= 2'd0;
+      st <= S_IDLE; ldpend <= 1'b0; exc_v <= 1'b0; got <= 3'd0; row <= 3'd0; ph <= 1'b0;
     end else begin
       // ---- control register writes
       if (fpul_wr)  fpul <= cw_data;
@@ -175,37 +191,49 @@ module sh4_fpu
       case (st)
       // ---------------------------------------------------------------- start
       S_IDLE: if (go) begin
-        c_fop <= g_fop; c_fn <= g_fn; c_pr <= pr; c_pc <= g_pc; c_cf <= opcf; c_fvn <= g_fvn; c_fvm_r <= g_fvm; got <= 3'd0; row <= 2'd0; facc <= 6'd0;
+        c_fop <= g_fop; c_fn <= g_fn; c_pr <= pr; c_pc <= g_pc; c_cf <= 6'd0; c_fvn <= g_fvn; c_fvm_r <= g_fvm; got <= 3'd0; row <= 3'd0; facc <= 6'd0; ph <= 1'b0;
+        for (int i = 0; i < 4; i++) qs[i] <= qr[i];
         case (g_fop)
-          F_ADD, F_SUB, F_MUL: begin fma_v <= 1'b1; fma_op <= (g_fop == F_ADD) ? 2'd0 : (g_fop == F_SUB) ? 2'd1 : 2'd2;
-                                     fma_a <= opn; fma_b <= opm; fma_c <= 32'd0; st <= S_FMA; end
-          F_MAC:  begin fma_v <= 1'b1; fma_op <= 2'd3; fma_a <= opfr0; fma_b <= q1; fma_c <= q0; st <= S_FMA; end
-          F_DIV:  begin ds_v <= 1'b1; ds_sqrt <= 1'b0; ds_a <= opn; ds_b <= opm; st <= S_DS; end
-          F_SQRT: begin ds_v <= 1'b1; ds_sqrt <= 1'b1; ds_a <= opn; ds_b <= 32'd0; st <= S_DS; end
-          F_FLOAT: begin ms_v <= 1'b1; ms_op <= 2'd0; ms_a <= fpul; ms_b <= 32'd0; st <= S_MS; end
-          F_FTRC:  begin ms_v <= 1'b1; ms_op <= 2'd1; ms_a <= opm; ms_b <= 32'd0; st <= S_MS; end
-          F_CMPEQ, F_CMPGT: begin
-            if (pr) begin
-              f_fl <= 6'd0; f_fl[FV] <= dc_snan; f_t <= ~dc_nan & ((g_fop == F_CMPEQ) ? dc_eq : dc_gt); f_res <= 32'd0; st <= S_FIN;
-            end else begin ms_v <= 1'b1; ms_op <= (g_fop == F_CMPEQ) ? 2'd2 : 2'd3; ms_a <= q0; ms_b <= q1; st <= S_MS; end
-          end
-          F_IPR, F_TRV: begin for (int i = 0; i < 4; i++) ys[i] <= (i == 0) ? q0 : (i == 1) ? q1 : (i == 2) ? q2 : q3;
-                              st <= (g_fop == F_IPR) ? S_IPR : S_TRV; end
-          F_CNVDS: begin f_res <= opm; f_fl <= cvm[37:32]; f_t <= 1'b0; st <= S_FIN; end            // DRm -> FPUL
-          F_CNVSD: begin f_res <= fpul; f_fl <= 6'd0; f_t <= 1'b0; st <= S_FIN; end                   // FPUL -> DRn
+          F_ADD, F_SUB, F_MUL, F_MAC, F_DIV, F_SQRT, F_FLOAT, F_FTRC, F_CMPEQ, F_CMPGT, F_CNVDS, F_CNVSD: st <= S_PRE;
+          F_IPR: begin for (int i = 0; i < 4; i++) ys[i] <= qr[i]; st <= S_IPR; end
+          F_TRV: begin for (int i = 0; i < 4; i++) ys[i] <= qr[i]; st <= S_TRV; end
           // ---- immediate, no flags
-          F_MOV:  begin we0 <= 1'b1; wi0 <= phys(g_fn, fr); wd0 <= q1; end
-          F_NEG:  begin we0 <= 1'b1; wi0 <= phys(g_fn, fr); wd0 <= {~q0[31], q0[30:0]}; end
-          F_ABS:  begin we0 <= 1'b1; wi0 <= phys(g_fn, fr); wd0 <= {1'b0, q0[30:0]}; end
+          F_MOV:  begin we0 <= 1'b1; wi0 <= phys(g_fn, fr); wd0 <= qr[1]; end
+          F_NEG:  begin we0 <= 1'b1; wi0 <= phys(g_fn, fr); wd0 <= {~qr[0][31], qr[0][30:0]}; end
+          F_ABS:  begin we0 <= 1'b1; wi0 <= phys(g_fn, fr); wd0 <= {1'b0, qr[0][30:0]}; end
           F_LDI0: begin we0 <= 1'b1; wi0 <= phys(g_fn, fr); wd0 <= 32'd0; end
           F_LDI1: begin we0 <= 1'b1; wi0 <= phys(g_fn, fr); wd0 <= 32'h3F800000; end
           F_STS:  begin we0 <= 1'b1; wi0 <= phys(g_fn, fr); wd0 <= fpul; end
-          F_LDS:  fpul <= q1;
+          F_LDS:  fpul <= qr[1];
           F_RCHG: fr <= ~fr;
           F_SCHG: sz <= ~sz;
           F_LD:   ldpend <= 1'b1;
           default: ;
         endcase
+      end
+      // ---------------------------------------------------------------- operand conversion and launch
+      S_PRE: begin
+        if (c_dbl && !ph) begin opn_r <= cvn[31:0]; opm_r <= cvm[31:0]; opcf_r <= cvcf; ph <= 1'b1; end
+        else begin
+          c_cf <= lcf;
+          case (c_fop)
+            F_ADD, F_SUB, F_MUL: begin fma_v <= 1'b1; fma_op <= (c_fop == F_ADD) ? 2'd0 : (c_fop == F_SUB) ? 2'd1 : 2'd2;
+                                       fma_a <= ln; fma_b <= lm; fma_c <= 32'd0; st <= S_FMA; end
+            F_MAC:  begin fma_v <= 1'b1; fma_op <= 2'd3; fma_a <= qs[2]; fma_b <= qs[1]; fma_c <= qs[0]; st <= S_FMA; end
+            F_DIV:  begin ds_v <= 1'b1; ds_sqrt <= 1'b0; ds_a <= ln; ds_b <= lm; st <= S_DS; end
+            F_SQRT: begin ds_v <= 1'b1; ds_sqrt <= 1'b1; ds_a <= ln; ds_b <= 32'd0; st <= S_DS; end
+            F_FLOAT: begin ms_v <= 1'b1; ms_op <= 2'd0; ms_a <= fpul; ms_b <= 32'd0; st <= S_MS; end
+            F_FTRC:  begin ms_v <= 1'b1; ms_op <= 2'd1; ms_a <= lm; ms_b <= 32'd0; st <= S_MS; end
+            F_CMPEQ, F_CMPGT: begin
+              if (c_pr) begin
+                f_fl <= 6'd0; f_fl[FV] <= dc_snan; f_t <= ~dc_nan & ((c_fop == F_CMPEQ) ? dc_eq : dc_gt); f_res <= 32'd0; st <= S_FIN;
+              end else begin ms_v <= 1'b1; ms_op <= (c_fop == F_CMPEQ) ? 2'd2 : 2'd3; ms_a <= qs[0]; ms_b <= qs[1]; st <= S_MS; end
+            end
+            F_CNVDS: begin f_res <= lm; f_fl <= lcf; f_t <= 1'b0; st <= S_FIN; end            // DRm -> FPUL
+            F_CNVSD: begin f_res <= fpul; f_fl <= 6'd0; f_t <= 1'b0; st <= S_FIN; end           // FPUL -> DRn
+            default: st <= S_IDLE;
+          endcase
+        end
       end
       // ---------------------------------------------------------------- single-result units
       S_FMA, S_DS, S_MS, S_FIN: if (done_v) begin
@@ -229,11 +257,12 @@ module sh4_fpu
         end
       end
       // ---------------------------------------------------------------- FIPR / FTRV
-      S_IPR: begin dt_v <= 1'b1; dt_x <= {q3, q2, q1, q0}; dt_y <= {ys[3], ys[2], ys[1], ys[0]}; st <= S_DOTW; end
-      S_TRV: begin
-        dt_v <= 1'b1; dt_x <= {q3, q2, q1, q0}; dt_y <= {ys[3], ys[2], ys[1], ys[0]};
-        row <= row + 2'd1;
-        if (row == 2'd3) st <= S_DOTW;
+      S_IPR: st <= S_IPX;                                          // FVm is being read
+      S_IPX: begin dt_v <= 1'b1; dt_x <= {qr[3], qr[2], qr[1], qr[0]}; dt_y <= {ys[3], ys[2], ys[1], ys[0]}; st <= S_DOTW; end
+      S_TRV: begin                                                  // row k is read in cycle k and issued in cycle k + 1
+        if (row != 3'd0) begin dt_v <= 1'b1; dt_x <= {qr[3], qr[2], qr[1], qr[0]}; dt_y <= {ys[3], ys[2], ys[1], ys[0]}; end
+        row <= row + 3'd1;
+        if (row == 3'd4) st <= S_DOTW;
       end
       S_DOTW: begin
         if (dt_ov) begin
