@@ -67,8 +67,8 @@ module tsp_shade (
     function automatic logic signed [19:0] phi(input logic signed [36:0] p); return 20'((p >>> 17) + p[16]); endfunction
 
     logic [NS:1] qv;
-    logic        qb  [NS:1];
-    logic [9:0]  qp  [NS:1];
+    logic        qb  [5:1];                 // the pixel of stages 1-5 (the hazard); stages 8 and 13 from delay lines
+    logic [9:0]  qp  [5:1];
 
     logic hit;
     always_comb begin
@@ -78,17 +78,26 @@ module tsp_shade (
     assign in_ready = !hit;
     wire take = in_valid && in_ready;
 
-    // control carried as far as it is needed
-    logic [31:0] c_base [1:6];
-    logic [31:0] c_off  [1:7];
-    logic [7:0]  c_fogf [1:8];
-    logic        c_tex  [1:7];
-    logic [1:0]  c_inst [1:7];
-    logic        c_ua   [1:7];
-    logic        c_offs [1:7];
-    logic        c_fog  [1:10];
-    logic [2:0]  c_sf   [1:12], c_df [1:12];
-    logic        c_at   [1:12];
+    // control carried as far as it is needed, in delay lines (block RAM): the value of input field X at stage k is X_k
+    logic [31:0] base4, base6, off6;
+    logic [1:0]  inst4, inst6;
+    logic        tex6, ua6, offs6;
+    logic [7:0]  fogf8;
+    logic        fog8, fog9;
+    logic [2:0]  sf8, df8, sf9, df9, sf10, df10;
+    logic        at8, at9, at10;
+    logic [9:0]  pix8, pix13;
+    logic        buf8, buf13;
+    gpu_delay #(.W(34), .N(4))  u_d4  (.clk, .d({in_base, in_inst}), .q({base4, inst4}));
+    gpu_delay #(.W(69), .N(6))  u_d6  (.clk, .d({in_base, in_off, in_tex, in_inst, in_ua, in_offs}),
+                                       .q({base6, off6, tex6, inst6, ua6, offs6}));
+    gpu_delay #(.W(27), .N(8))  u_d8  (.clk, .d({in_fogf, in_fog, in_sf, in_df, in_at, in_pix, in_buf}),
+                                       .q({fogf8, fog8, sf8, df8, at8, pix8, buf8}));
+    gpu_delay #(.W(11), .N(13)) u_d13 (.clk, .d({in_pix, in_buf}), .q({pix13, buf13}));
+    always_ff @(posedge clk) begin
+        fog9 <= fog8; sf9 <= sf8; df9 <= df8; at9 <= at8;
+        sf10 <= sf9; df10 <= df9; at10 <= at9;
+    end
 
     // datapath registers
     logic [7:0]          s1_a [8];          // left texels by channel (0-3 top row, 4-7 bottom row)
@@ -121,29 +130,22 @@ module tsp_shade (
 
     // ---- colour buffers: read at the end of stage 8 (registered with stage 10), written at the end of stage 13's
     logic [31:0] cq [2];
+    logic        buf8_r;                     // the buffer of the word read at the end of stage 8
+    always_ff @(posedge clk) buf8_r <= buf8;
     logic        wb_buf_r;
     genvar b;
     generate for (b = 0; b < 2; b++) begin : cbuf
-        wire wr_here = qv[NS] && s13_pass && qb[NS] == b;
+        wire wr_here = qv[NS] && s13_pass && buf13 == b;
         wire rd_wb   = wb_valid && wb_buf == b;
-        gpu_sdpram #(.W(32), .D(1024)) u_c (.clk, .we(wr_here), .wa(qp[NS]), .wd(s13_out),
-                                            .ra(rd_wb ? wb_pix : qp[8]), .q(cq[b]));
+        gpu_sdpram #(.W(32), .D(1024)) u_c (.clk, .we(wr_here), .wa(pix13), .wd(s13_out),
+                                            .ra(rd_wb ? wb_pix : pix8), .q(cq[b]));
     end endgenerate
 
     always_ff @(posedge clk) begin
         if (rst) qv <= '0;
         else qv <= {qv[NS-1:1], take};
         qb[1] <= in_buf; qp[1] <= in_pix;
-        for (int s = 2; s <= NS; s++) begin qb[s] <= qb[s-1]; qp[s] <= qp[s-1]; end
-        c_base[1] <= in_base; c_off[1] <= in_off; c_fogf[1] <= in_fogf; c_tex[1] <= in_tex; c_inst[1] <= in_inst;
-        c_ua[1] <= in_ua; c_offs[1] <= in_offs; c_fog[1] <= in_fog; c_sf[1] <= in_sf; c_df[1] <= in_df; c_at[1] <= in_at;
-        for (int s = 2; s <= 6; s++) c_base[s] <= c_base[s-1];
-        for (int s = 2; s <= 7; s++) begin
-            c_off[s] <= c_off[s-1]; c_tex[s] <= c_tex[s-1]; c_inst[s] <= c_inst[s-1]; c_ua[s] <= c_ua[s-1]; c_offs[s] <= c_offs[s-1];
-        end
-        for (int s = 2; s <= 8; s++) c_fogf[s] <= c_fogf[s-1];
-        for (int s = 2; s <= 10; s++) c_fog[s] <= c_fog[s-1];
-        for (int s = 2; s <= 12; s++) begin c_sf[s] <= c_sf[s-1]; c_df[s] <= c_df[s-1]; c_at[s] <= c_at[s-1]; end
+        for (int s = 2; s <= 5; s++) begin qb[s] <= qb[s-1]; qp[s] <= qp[s-1]; end
 
         // 1: the differences along u
         for (int i = 0; i < 4; i++) begin
@@ -175,11 +177,11 @@ module tsp_shade (
             for (int i = 0; i < 4; i++) tex[i] = fin(s4_top[i], i[0] ? phi(s4_p[i/2]) : plo(s4_p[i/2]));
             ta = tex[3];
             for (int i = 0; i < 3; i++) begin
-                bs = ch(c_base[4], i);
-                if (c_inst[4] == 2'd2) begin s5_x[i] <= dif(tex[i], bs); s5_y[i] <= s10({1'b0, ta} + ta[7]); end
+                bs = ch(base4, i);
+                if (inst4 == 2'd2) begin s5_x[i] <= dif(tex[i], bs); s5_y[i] <= s10({1'b0, ta} + ta[7]); end
                 else begin s5_x[i] <= s10({1'b0, tex[i]}); s5_y[i] <= s10({1'b0, bs} + bs[7]); end
             end
-            s5_x[3] <= s10({1'b0, ta}); s5_y[3] <= s10({1'b0, c_base[4][31:24]} + c_base[4][31]);
+            s5_x[3] <= s10({1'b0, ta}); s5_y[3] <= s10({1'b0, base4[31:24]} + base4[31]);
             for (int i = 0; i < 4; i++) s5_tex[i] <= tex[i];
         end
         // 6: products of the instruction
@@ -188,51 +190,51 @@ module tsp_shade (
         begin
             logic [7:0] c [4];
             for (int i = 0; i < 3; i++) begin
-                logic [7:0] bs; bs = ch(c_base[6], i);
-                if (!c_tex[6]) c[i] = bs;
-                else case (c_inst[6])
+                logic [7:0] bs; bs = ch(base6, i);
+                if (!tex6) c[i] = bs;
+                else case (inst6)
                     2'd0: c[i] = s6_tex[i];
                     2'd2: c[i] = fin(bs, s6_p[i]);
                     default: c[i] = s6_p[i][15:8];
                 endcase
-                s7_col[i] <= sat({1'b0, c[i]} + (c_offs[6] ? {1'b0, ch(c_off[6], i)} : 9'd0));
+                s7_col[i] <= sat({1'b0, c[i]} + (offs6 ? {1'b0, ch(off6, i)} : 9'd0));
             end
-            if (!c_ua[6]) s7_col[3] <= 8'hFF;
-            else if (!c_tex[6] || c_inst[6] == 2'd2) s7_col[3] <= c_base[6][31:24];
-            else if (c_inst[6] == 2'd3) s7_col[3] <= s6_p[3][15:8];
+            if (!ua6) s7_col[3] <= 8'hFF;
+            else if (!tex6 || inst6 == 2'd2) s7_col[3] <= base6[31:24];
+            else if (inst6 == 2'd3) s7_col[3] <= s6_p[3][15:8];
             else s7_col[3] <= s6_tex[3];
         end
         // 8: fog operands
         for (int i = 0; i < 3; i++) s8_d[i] <= dif(fog_col[i*8 +: 8], s7_col[i]);
         s8_col <= s7_col;
         // 9: fog products
-        s9_p[0] <= pmul(s8_d[0], s8_d[1], s10({1'b0, c_fogf[8]} + c_fogf[8][7]));
-        s9_p[1] <= pmul(s8_d[2], 10'sd0,  s10({1'b0, c_fogf[8]} + c_fogf[8][7]));
+        s9_p[0] <= pmul(s8_d[0], s8_d[1], s10({1'b0, fogf8} + fogf8[7]));
+        s9_p[1] <= pmul(s8_d[2], 10'sd0,  s10({1'b0, fogf8} + fogf8[7]));
         s9_col <= s8_col;
         // 10: the source colour; the destination arrives
-        s10_src[0] <= c_fog[9] ? fin(s9_col[0], plo(s9_p[0])) : s9_col[0];
-        s10_src[1] <= c_fog[9] ? fin(s9_col[1], phi(s9_p[0])) : s9_col[1];
-        s10_src[2] <= c_fog[9] ? fin(s9_col[2], plo(s9_p[1])) : s9_col[2];
+        s10_src[0] <= fog9 ? fin(s9_col[0], plo(s9_p[0])) : s9_col[0];
+        s10_src[1] <= fog9 ? fin(s9_col[1], phi(s9_p[0])) : s9_col[1];
+        s10_src[2] <= fog9 ? fin(s9_col[2], plo(s9_p[1])) : s9_col[2];
         s10_src[3] <= s9_col[3];
-        s10_dst <= cq[qb[9]];
+        s10_dst <= cq[buf8_r];
         // 11: the blend factors
         begin
             logic [7:0] sa, da; sa = s10_src[3]; da = s10_dst[31:24];
             for (int i = 0; i < 4; i++) begin
                 logic [7:0] s, d, fs, fd;
                 s = s10_src[i]; d = ch(s10_dst, i);
-                case (c_sf[10])
+                case (sf10)
                     3'd0: fs = 8'd0;   3'd1: fs = 8'hFF;  3'd2: fs = d;   3'd3: fs = ~d;
                     3'd4: fs = sa;     3'd5: fs = ~sa;    3'd6: fs = da;  default: fs = ~da;
                 endcase
-                case (c_df[10])
+                case (df10)
                     3'd0: fd = 8'd0;   3'd1: fd = 8'hFF;  3'd2: fd = s;   3'd3: fd = ~s;
                     3'd4: fd = sa;     3'd5: fd = ~sa;    3'd6: fd = da;  default: fd = ~da;
                 endcase
                 s11_s[i] <= s10({1'b0, s}); s11_fs[i] <= s10({1'b0, fs} + fs[7]);
                 s11_d[i] <= s10({1'b0, d}); s11_fd[i] <= s10({1'b0, fd} + fd[7]);
             end
-            s11_pass <= !c_at[10] || sa >= at_ref;
+            s11_pass <= !at10 || sa >= at_ref;
         end
         // 12: blend products
         for (int i = 0; i < 4; i++) begin s12_ps[i] <= s11_s[i] * s11_fs[i]; s12_pd[i] <= s11_d[i] * s11_fd[i]; end

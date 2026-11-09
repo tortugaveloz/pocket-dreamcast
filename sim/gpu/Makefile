@@ -14,7 +14,7 @@ $(B)/Visp_tile: $(ISP) tb_isp.cpp
 clean:
 	rm -rf build_*
 
-TSP = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/tsp_shade.sv
+TSP = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_delay.sv ../../rtl/gpu/tsp_shade.sv
 tsp: build_tsp/Vtsp_shade
 build_tsp/Vtsp_shade: $(TSP) tb_tsp.cpp
 	$(VERILATOR) $(VFLAGS) --top-module tsp_shade --Mdir build_tsp $(TSP) tb_tsp.cpp
