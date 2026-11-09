@@ -75,7 +75,7 @@ module sh4_fpu #(
   end endgenerate
 
   // ------------------------------------------------------------ sequencing state
-  typedef enum logic [2:0] {S_IDLE, S_CVT, S_FMA, S_DS, S_MS, S_WR2, S_VEC} st_t;
+  typedef enum logic [2:0] {S_IDLE, S_CVT, S_FMA, S_DS, S_MS, S_WR2, S_VEC, S_CVA} st_t;
   st_t st, st_n;
   logic [4:0]  c_fop, c_fn; logic [1:0] c_fvn, c_fvm; logic [31:0] c_pc;     // the micro-op (captured in E)
   logic        c_pr; logic [5:0] c_cf;                                         // PR at the start; conversion flags
@@ -139,9 +139,13 @@ module sh4_fpu #(
     if (c_fop == F_SQRT) cvcf = cvn[37:32];
     if (c_fop == F_FTRC || c_fop == F_CNVDS) cvcf = cvm[37:32];
   end
+  // the converted operands are registered (cv) and copied into qr one cycle later (S_CVA): the conversion is not in a loop
+  // through qr and the FPR read
+  logic [31:0] cv0, cv1;
   always_ff @(posedge clk) begin
     if (!go) for (int i = 0; i < 4; i++) qr[i] <= q[i];
-    if (start & dbl) begin qr[0] <= cvn[31:0]; qr[1] <= cvm[31:0]; end
+    if (start & dbl) begin cv0 <= cvn[31:0]; cv1 <= cvm[31:0]; end
+    if (st == S_CVA) begin qr[0] <= cv0; qr[1] <= cv1; end
   end
 
   // ------------------------------------------------------------ units
@@ -248,13 +252,13 @@ module sh4_fpu #(
     case (st)
       S_IDLE: if (start) begin
         if (c_fop == F_CNVSD)           st_n = S_WR2;
-        else if (dbl && c_fop != F_CNVDS) st_n = S_CVT;
-        else if (dbl)                   st_n = S_CVT;
+        else if (dbl)                   st_n = S_CVA;
         else if (op_fma)                st_n = S_FMA;
         else if (op_ds)                 st_n = S_DS;
         else if (op_ms)                 st_n = S_MS;
         else if (op_vec)                st_n = S_VEC;
       end
+      S_CVA: st_n = S_CVT;
       S_CVT: st_n = op_fma ? S_FMA : op_ds ? S_DS : op_ms ? S_MS : S_IDLE;
       S_FMA, S_DS, S_MS: if (du_v) st_n = (!du_ex && c_pr && res_fpr) ? S_WR2 : S_IDLE;
       S_WR2: st_n = S_IDLE;

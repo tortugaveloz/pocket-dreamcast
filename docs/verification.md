@@ -26,12 +26,16 @@ independently from the Programming Manual, or checks a result that the manual fi
 | random integer programs | `tools/run_rand.sh a b 30 [tb options]` | `tools/gen_rand.py` programs (all integer instruction classes, delay slots, loops, calls, MAC, DIV1, T/S/M/Q, GBR addressing) vs ISS (and qemu), memory image compared; with `+dwait=` (misses in a toy cache, replays) and `+ilat=` (instruction latency) |
 | the same on core + caches | `SIM=sim/build_t/Vsh4_top tools/run_rand.sh a b 30 +cache +dwait=30 +ilat=3` | write-through, line fills, uncached accesses (without `+cache`), bus latency and gaps |
 | directed system tests | `tools/run_sys.sh tests/asm/*.S` | exceptions (illegal, slot illegal, TRAPA, address errors, fetch address error), SR/SSR/SPC/SGR/VBR, register banks, privilege, RTE, SR.BL manual reset, interrupts (levels, IMASK, NMI, wake from SLEEP), FPU exceptions, MAC, DIV1 corner cases; expected values written from the manual |
+| wrong path / delay slots | `tests/asm/wrongpath1.S` | a delayed branch and its slot behind a mispredicted BF (never executed), multi-micro-op delay slots (MAC.L) behind BRA/BSR/RTS, at four alignments |
+| flat register decode | `tools/check_regidx.sh` (`sim/decode/tb_regidx.sv`) | the issue register's read addresses (`sh4_pkg::ra_of / rb_of`) against the decoder for every legal opcode, every micro-op, both SZ values |
+| cache / multiplier equivalence | `tools/eq_check.sh` (`sim/eq`) | the caches and the multiplier in lockstep with the copies of a git revision on random inputs (used for the area work on those blocks) |
 | cache test | `tests/asm/cache1.S` | write-through, no write-allocate, stale line until OCBI/OCI, hit store update, stale instruction until ICI, store queue + PREF burst, CCR read-back |
 | random FP programs | `tools/run_fp.sh a b 60` | `tools/gen_fp.py` programs (FADD ... FTRV, FMOV in both SZ modes, FPUL/FPSCR traffic) vs qemu, NaN payloads and denormals normalised; also with waits and caches |
 | FP directed | `tools/test_fp_dir.py` | PR=1 conversions, FIPR, FTRV, SZ=1 moves, exceptions vs the model |
-| FP units | `tools/test_fpu.py fma|divsqrt|misc|dot` | 20,000 vectors each, with all flags, bit-exact against the model (the dot unit against its algorithm and against the manual's error bound) |
+| FP units | `tools/test_fpu.py fma|divsqrt|misc|cmp|dot|chain` | 20,000 vectors each, with all flags, bit-exact against the model (the dot unit against its algorithm and against the manual's error bound) |
 
-Each of those was repeated after every restructuring step of the timing work (the list of commits in `git log` is the order);
+`tools/regress.sh` runs all of the simulation checks above (`quick` with fewer seeds); `FIPR_SER=1 tools/regress.sh` does the
+same on the build with FIPR / FTRV on the FMA unit. Each of those was repeated after every restructuring step of the timing work (the list of commits in `git log` is the order);
 the totals at the final commit are in the final report of the stage.
 
 ## Mutation checks
@@ -46,7 +50,7 @@ caught are listed there with the reason.
 ## Not verified
 
 * No test on a real Dreamcast program or on hardware; no comparison with a real SH7750/SH7091.
-* The serial dot unit variant (`PAR = 1`) is only used for an area estimate; it was not simulated.
-* Big-endian mode is not verified in the restructured core (the testbench has `+be`, but the build scripts do not produce big-endian images); the byte-lane logic is written for it and was checked in the first version only.
+* Big-endian mode is only built with the parameter `BE = 1` (default 0: little endian, as the Dreamcast) and is not verified in the
+  restructured core (the testbench has `+be`, but the build scripts do not produce big-endian images).
 * Timing is a Quartus static analysis of the CPU alone with modelled port delays; no board.
 * FP behaviour for denormal inputs with DN = 0 follows the manual's text (FPU error); not checked against hardware.
