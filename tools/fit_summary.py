@@ -32,6 +32,15 @@ for kind in ('Setup', 'Hold'):
             vals.append(float(mm.group(2)))
     worst[kind.lower()] = min(vals) if vals else None
 slack['worst_setup'] = worst['setup']; slack['worst_hold'] = worst['hold']
-rec = dict(tag=tag, seed=int(seed), alms=alm, regs=regs, mem_bits=mem_bits, m10k=m10k, dsp=dsp, slack=slack)
+# hold slack in all four corners (worst over clocks)
+hold = {}
+for corner in ('Slow 1100mV 85C Model', 'Slow 1100mV 0C Model', 'Fast 1100mV 85C Model', 'Fast 1100mV 0C Model'):
+    m = re.search(r';\s*' + re.escape(corner) + r' Hold Summary\s*;(.*?)\n\n', sta, re.S)
+    v = [float(x) for x in re.findall(r';\s*\S+\s*;\s*(-?\d+\.\d+)\s*;', m.group(1))] if m else []
+    hold[corner] = min(v) if v else None
+    m = re.search(r';\s*' + re.escape(corner) + r' Setup Summary\s*;(.*?)\n\n', sta, re.S)
+    v = [float(x) for x in re.findall(r';\s*\S+\s*;\s*(-?\d+\.\d+)\s*;', m.group(1))] if m else []
+    slack['setup ' + corner] = min(v) if v else None
+rec = dict(tag=tag, seed=int(seed), alms=alm, regs=regs, mem_bits=mem_bits, m10k=m10k, dsp=dsp, slack=slack, hold=hold)
 json.dump(rec, open(f'{d}/summary.json', 'w'))
 print(f"{tag} s{seed}: ALMs {alm} regs {regs} M10K {m10k} membits {mem_bits} DSP {dsp} setup85 {slack['Slow 1100mV 85C Model']} setup0 {slack['Slow 1100mV 0C Model']} fmax85 {slack['Slow 1100mV 85C Model fmax']} worst setup {worst['setup']} hold {worst['hold']}")

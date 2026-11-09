@@ -38,7 +38,8 @@ tests/asm/  assembly tests (directed, self-checking system tests, random-test ep
 tests/bench kernels used for the CPI figures (bench_fp: FPU kernels)
 tools/      assembler wrapper, random program generators, ISS, FP model, qemu/ISS/RTL comparison, mutation checks, Quartus flow
 quartus/    constraints for the standalone compiles (core.sdc, top.sdc, clk_only.sdc)
-docs/       cpu.md, fpu.md, area.md, verification.md
+docs/       cpu.md, fpu.md, area.md, verification.md; gpu.md and gpu-area.md (the PowerVR2: design, measured blocks)
+rtl/gpu/    the PowerVR2's blocks built so far (isp_tile.sv, tsp_shade.sv); sim/gpu their Verilator tests (tb_isp, tb_tsp)
 parked/     the unfinished MMU draft (not part of the build)
 ```
 
@@ -68,6 +69,7 @@ SDC=$PWD/quartus/top.sdc tools/fit_batch.sh T sh4_top "" t1 3     # core + cache
 tools/fit_table.py T_t1                                           # mean and range over seeds
 tools/entity_table.py <fit dir>                                   # area per block
 tools/sta_ends.sh <fit dir>                                       # worst slack per endpoint group
+tools/gpu_fits.sh isp_tile "L=4 AUTOSORT=1" isp_L4A1             # a GPU block (rtl/gpu, quartus/gpu.sdc), seeds 1-2
 ```
 
 ## Prior art looked at

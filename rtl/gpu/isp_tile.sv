@@ -1,0 +1,512 @@
+// isp_tile: the ISP of the PowerVR2 for one 32 x 32 tile -- per-tile triangle setup, a rasteriser of L pixels a clock,
+// the depth test and the tag buffers handed to the TSP. docs/gpu.md, section 5.
+//
+// Input: a stream of commands (in order, valid/ready):
+//   TILE  tile coordinates and the background depth: starts a tile (the depth buffer reads as the background from now on)
+//   PASS  starts a pass: opaque (depth test, depth and tag written) or translucent (one autosort layer, AUTOSORT = 1)
+//   TRI   one triangle in the TA's private format (below)
+//   END   ends the pass: once the pipeline is empty, done_* pulses and the pass's tag set belongs to the TSP until
+//         tsp_release
+// Triangle record (written by the TA, docs/gpu.md 4.3): vertices x,y in 1/16 pixel (signed 20 bits), ordered so that the
+// edge functions are >= 0 inside; bias[e] = 1 excludes the pixels exactly on edge e (top-left rule decided by the TA);
+// depth (1/w) as a block-fixed plane: ze = the exponent field of the largest vertex depth, z0 = vertex 0's depth as a
+// 24.8 fixed-point number in units of 2^(ze-127-23), dzx / dzy its change per pixel in units of 2^-8 of those
+// (34 bits signed: up to twice the largest depth a pixel; a steeper triangle is under a pixel wide in that direction).
+//
+// The depth buffer holds IEEE-754 single-precision 1/w without the sign (31 bits), compared as integers.
+// Clearing is free: every entry carries a stamp (the tile's number in the depth buffer, the pass's number in the tag and
+// candidate buffers); an entry with another stamp reads as cleared. When a stamp counter wraps (every 511 tiles or
+// passes) the buffer concerned is swept once (1024 / L cycles).
+module isp_tile #(
+    parameter int L        = 4,                 // pixels a clock: 2, 4 or 8
+    parameter bit AUTOSORT = 1'b1,              // translucent autosort passes (candidate buffers)
+    parameter int AW       = $clog2(1024 / L)   // address bits of a lane's bank
+) (
+    input  logic        clk,
+    input  logic        rst,
+    // ---- commands
+    input  logic        in_valid,
+    output logic        in_ready,
+    input  logic [1:0]  in_op,                  // 0 TILE, 1 PASS, 2 TRI, 3 END
+    input  logic [5:0]  in_tx,                  // TILE: tile column (0-39), row (0-31), background depth
+    input  logic [4:0]  in_ty,
+    input  logic [30:0] in_bgz,
+    input  logic        in_trans,               // PASS: translucent layer pass
+    input  logic        in_first,               //       first translucent pass of the tile
+    input  logic [19:0] in_x0, in_y0, in_x1, in_y1, in_x2, in_y2,   // TRI (signed)
+    input  logic [2:0]  in_bias,
+    input  logic [7:0]  in_ze,
+    input  logic [31:0] in_z0,
+    input  logic [33:0] in_dzx, in_dzy,         // signed
+    input  logic [23:0] in_tag,
+    input  logic [2:0]  in_cmp,
+    input  logic        in_zwd,
+    // ---- end of a pass
+    output logic        done_valid,
+    output logic        done_set,
+    output logic        done_trans,
+    output logic        done_more,              // translucent: at least one more layer exists in this tile
+    // ---- the TSP's reads of a finished pass (the data two clocks after the address)
+    input  logic        tsp_set,
+    input  logic [AW-1:0] tsp_addr,             // {row, segment}: L pixels
+    output logic [L*24-1:0] tsp_tag,
+    output logic [L-1:0] tsp_hit,               // the pixel has a tag from this pass (else: background / no layer)
+    input  logic        tsp_release,
+    input  logic        tsp_release_set,
+    output logic        idle
+);
+    localparam int LG = $clog2(L);
+    localparam int D  = 1024 / L;
+    localparam int SW = 5 - LG;                 // segment index bits
+    localparam int EW = 35;                     // edge and depth arithmetic in the lanes (depth modulo 2^35)
+
+    localparam logic [1:0] OP_TILE = 2'd0, OP_PASS = 2'd1, OP_TRI = 2'd2, OP_END = 2'd3;
+
+    // =====================================================================================================
+    // Control
+    // =====================================================================================================
+    logic [5:0]  tx;
+    logic [4:0]  ty;
+    logic [30:0] bgz;
+    logic [8:0]  tc;                            // tile stamp, 1..511 (0: never valid)
+    logic [8:0]  ps [2];                        // pass stamp of each tag / candidate set
+    logic        s;                             // the set of the current pass
+    logic        kind;                          // 1: translucent pass
+    logic        first;
+    logic        more;
+    logic [1:0]  set_busy;                      // the TSP owns the set
+    logic        sweeping;
+    logic [AW-1:0] sw_cnt;
+    logic        sw_depth;                      // which buffers the sweep clears
+    logic [1:0]  sw_set;
+    logic        pipe_idle;
+    logic        p0_free;
+
+    always_comb begin
+        case (in_op)
+            OP_TILE: in_ready = !sweeping && pipe_idle;
+            OP_PASS: in_ready = !sweeping && pipe_idle && !set_busy[~s];
+            OP_TRI:  in_ready = !sweeping && p0_free;
+            default: in_ready = !sweeping && pipe_idle;
+        endcase
+    end
+    wire acc = in_valid && in_ready;
+
+    always_ff @(posedge clk) begin
+        done_valid <= 1'b0;
+        if (tsp_release) set_busy[tsp_release_set] <= 1'b0;
+        if (rst) begin
+            tc <= '0; ps[0] <= '0; ps[1] <= '0; s <= 1'b1; kind <= 1'b0; first <= 1'b0; set_busy <= '0;
+            sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b1; sw_set <= 2'b11;
+            tx <= '0; ty <= '0; bgz <= '0; done_set <= 1'b0; done_trans <= 1'b0; done_more <= 1'b0;
+        end else begin
+            if (sweeping) begin
+                sw_cnt <= sw_cnt + 1'b1;
+                if (sw_cnt == AW'(D - 1)) sweeping <= 1'b0;
+            end
+            if (acc) case (in_op)
+                OP_TILE: begin
+                    tx <= in_tx; ty <= in_ty; bgz <= in_bgz;
+                    if (tc == 9'd511) begin
+                        tc <= 9'd1; sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b1; sw_set <= 2'b00;
+                    end else tc <= tc + 1'b1;
+                end
+                OP_PASS: begin
+                    s <= ~s; kind <= in_trans && AUTOSORT; first <= in_first;
+                    if (ps[~s] == 9'd511) begin
+                        ps[~s] <= 9'd1; sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b0;
+                        sw_set <= s ? 2'b01 : 2'b10;
+                    end else ps[~s] <= ps[~s] + 1'b1;
+                end
+                OP_END: begin
+                    done_valid <= 1'b1; done_set <= s; done_trans <= kind; done_more <= more;
+                    set_busy[s] <= 1'b1;
+                end
+                default: ;
+            endcase
+        end
+    end
+
+    // =====================================================================================================
+    // Per-tile triangle setup, one triangle at a time on the registers that took the command (P0):
+    //   c0  the three comparisons of x and of y           c1  the covered pixel range (min + 7) >> 4 .. (max - 8) >> 4
+    //   c2  clamped to the tile, segment-aligned           then five sums of two products, one a clock, on two
+    //   multipliers of 21 x 22 bits: the three edges (a = ya - yb, b = xb - xa, at the box's first sample), then the
+    //   depth plane's low and high halves (dzx, dzy split at bit 17). A triangle every 9 clocks at most; the walker's
+    //   input (RO) is built in place and the next triangle's products start when the walker has taken it.
+    // =====================================================================================================
+    localparam int MW = 8 + 32 + 34 + 34 + 24 + 3 + 1;     // ze, z0, dzx, dzy, tag, cmp, zwd
+    logic p0_v;
+    logic signed [19:0] p0_x [3], p0_y [3];
+    logic [2:0]  p0_bias;
+    logic [MW-1:0] p0_meta;
+    wire tri_acc = acc && in_op == OP_TRI;
+    wire [31:0] mi_z0  = p0_meta[MW-9 -: 32];
+    wire [33:0] mi_dzx = p0_meta[MW-41 -: 34];
+    wire [33:0] mi_dzy = p0_meta[MW-75 -: 34];
+
+    logic [1:0]  cst;                           // 0: comparisons, 1: range, 2: clamp, 3: products
+    logic [2:0]  ltx, lty;                      // {v1 < v2, v0 < v2, v0 < v1}
+    logic signed [15:0] ix0, ix1, iy0, iy1;
+    logic [SW-1:0] bseg0, bseg1;
+    logic [4:0]  bby0, bby1;
+    logic [15:0] bsx, bsy;
+    logic        issuing;
+    logic [2:0]  k;                             // 0-2 edges, 3 depth low half, 4 depth high half
+    logic        ro_v, ro_busy, ro_take;
+    assign p0_free = !p0_v;
+
+    function automatic logic signed [19:0] sel_min(input logic signed [19:0] v [3], input logic [2:0] lt);
+        if (lt[0] && lt[1]) return v[0];
+        if (!lt[0] && lt[2]) return v[1];
+        return v[2];
+    endfunction
+    function automatic logic signed [19:0] sel_max(input logic signed [19:0] v [3], input logic [2:0] lt);
+        if (!lt[0] && !lt[1]) return v[0];
+        if (lt[0] && !lt[2]) return v[1];
+        return v[2];
+    endfunction
+
+    wire signed [15:0] tx0 = {5'b0, tx, 5'b0};
+    wire signed [15:0] ty0 = {6'b0, ty, 5'b0};
+    logic signed [15:0] c_x0, c_x1, c_y0, c_y1;
+    always_comb begin
+        c_x0 = (ix0 > tx0) ? ix0 : tx0;
+        c_x1 = (ix1 < tx0 + 16'sd31) ? ix1 : tx0 + 16'sd31;
+        c_y0 = (iy0 > ty0) ? iy0 : ty0;
+        c_y1 = (iy1 < ty0 + 16'sd31) ? iy1 : ty0 + 16'sd31;
+    end
+    wire c_empty = (c_x0 > c_x1) || (c_y0 > c_y1);
+    wire start   = p0_v && cst == 2'd3 && !issuing && !ro_busy;    // the products begin
+    wire p0_done = issuing && k == 3'd4;
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            p0_v <= 1'b0; cst <= '0; issuing <= 1'b0; k <= '0;
+        end else begin
+            if (tri_acc) begin
+                p0_v <= 1'b1; cst <= 2'd0; p0_bias <= in_bias;
+                p0_x[0] <= in_x0; p0_y[0] <= in_y0; p0_x[1] <= in_x1; p0_y[1] <= in_y1; p0_x[2] <= in_x2; p0_y[2] <= in_y2;
+                p0_meta <= {in_ze, in_z0, in_dzx, in_dzy, in_tag, in_cmp, in_zwd};
+            end else if (p0_v) case (cst)
+                2'd0: begin
+                    ltx <= {p0_x[1] < p0_x[2], p0_x[0] < p0_x[2], p0_x[0] < p0_x[1]};
+                    lty <= {p0_y[1] < p0_y[2], p0_y[0] < p0_y[2], p0_y[0] < p0_y[1]};
+                    cst <= 2'd1;
+                end
+                2'd1: begin
+                    ix0 <= 16'((21'(sel_min(p0_x, ltx)) + 21'sd7) >>> 4);
+                    ix1 <= 16'((21'(sel_max(p0_x, ltx)) - 21'sd8) >>> 4);
+                    iy0 <= 16'((21'(sel_min(p0_y, lty)) + 21'sd7) >>> 4);
+                    iy1 <= 16'((21'(sel_max(p0_y, lty)) - 21'sd8) >>> 4);
+                    cst <= 2'd2;
+                end
+                2'd2: begin
+                    bseg0 <= c_x0[4:LG]; bseg1 <= c_x1[4:LG]; bby0 <= c_y0[4:0]; bby1 <= c_y1[4:0];
+                    bsx <= {c_x0[11:LG], LG'(0), 4'd8};          // first sample of the box, segment-aligned
+                    bsy <= {c_y0[11:0], 4'd8};
+                    if (c_empty) p0_v <= 1'b0; else cst <= 2'd3;
+                end
+                default: ;
+            endcase
+            if (start) begin issuing <= 1'b1; k <= 3'd1; end
+            else if (issuing) begin
+                k <= k + 1'b1;
+                if (k == 3'd4) begin issuing <= 1'b0; p0_v <= 1'b0; end
+            end
+        end
+    end
+
+    // ---- the products
+    logic signed [20:0] m0_a1, m0_a2;
+    logic signed [21:0] m0_b1, m0_b2;
+    logic signed [37:0] m0_add, m1_add;         // edge: -bias; depth low half: z0 << 4
+    logic        m0_v, m1_v, m2_v;
+    logic [2:0]  m0_k, m1_k, m2_k;
+    logic signed [20:0] m1_ea, m1_eb, m2_ea, m2_eb;
+    logic signed [42:0] m1_p1, m1_p2;
+    logic signed [44:0] m2_s;
+    logic signed [44:0] zlo;                    // the depth's low-half sum, waiting for the high half
+
+    logic signed [EW-1:0] ro_e [3], ro_z;
+    logic signed [20:0] ro_ea [3], ro_eb [3];
+    logic [SW-1:0] ro_seg0, ro_seg1;
+    logic [4:0]  ro_by0, ro_by1;
+    logic [MW-1:0] ro_meta;
+
+    // an edge value beyond +-2^33 has the same sign over the whole tile (a step is under 2^25)
+    function automatic logic signed [EW-1:0] sat_e(input logic signed [44:0] v);
+        if (v > 45'sh1_FFFF_FFFF) return EW'(35'sh1_FFFF_FFFF);
+        if (v < -45'sh2_0000_0000) return EW'(-35'sh2_0000_0000);
+        return EW'(v);
+    endfunction
+
+    always_ff @(posedge clk) begin
+        if (rst) begin m0_v <= 1'b0; m1_v <= 1'b0; m2_v <= 1'b0; ro_v <= 1'b0; ro_busy <= 1'b0; end
+        else begin
+            m0_v <= start || issuing;
+            m0_k <= start ? 3'd0 : k;
+            begin
+                logic [2:0] kk; logic signed [21:0] dx0, dy0;
+                kk = start ? 3'd0 : k;
+                dx0 = 22'($signed({1'b0, bsx})) - 22'(p0_x[0]);
+                dy0 = 22'($signed({1'b0, bsy})) - 22'(p0_y[0]);
+                case (kk)
+                    3'd3: begin   // depth, low halves (unsigned 17 bits)
+                        m0_a1 <= $signed({4'd0, mi_dzx[16:0]}); m0_b1 <= dx0;
+                        m0_a2 <= $signed({4'd0, mi_dzy[16:0]}); m0_b2 <= dy0;
+                        m0_add <= $signed({2'b0, mi_z0, 4'b0});
+                    end
+                    3'd4: begin   // depth, high halves (signed 17 bits)
+                        m0_a1 <= 21'($signed(mi_dzx[33:17])); m0_b1 <= dx0;
+                        m0_a2 <= 21'($signed(mi_dzy[33:17])); m0_b2 <= dy0;
+                        m0_add <= '0;
+                    end
+                    default: begin
+                        logic [1:0] e1; e1 = (kk == 3'd2) ? 2'd0 : 2'(kk + 1);
+                        m0_a1 <= 21'(p0_y[kk[1:0]]) - 21'(p0_y[e1]);
+                        m0_a2 <= 21'(p0_x[e1]) - 21'(p0_x[kk[1:0]]);
+                        m0_b1 <= 22'($signed({1'b0, bsx})) - 22'(p0_x[kk[1:0]]);
+                        m0_b2 <= 22'($signed({1'b0, bsy})) - 22'(p0_y[kk[1:0]]);
+                        m0_add <= p0_bias[kk[1:0]] ? -38'sd1 : 38'sd0;
+                    end
+                endcase
+            end
+            m1_v <= m0_v; m1_k <= m0_k; m1_add <= m0_add; m1_ea <= m0_a1; m1_eb <= m0_a2;
+            m1_p1 <= m0_a1 * m0_b1;
+            m1_p2 <= m0_a2 * m0_b2;
+            m2_v <= m1_v; m2_k <= m1_k; m2_ea <= m1_ea; m2_eb <= m1_eb;
+            m2_s <= 45'(m1_p1) + 45'(m1_p2) + 45'(m1_add);
+            if (start) begin
+                ro_busy <= 1'b1;
+                ro_seg0 <= bseg0; ro_seg1 <= bseg1; ro_by0 <= bby0; ro_by1 <= bby1; ro_meta <= p0_meta;
+            end
+            if (m2_v) case (m2_k)
+                3'd3: zlo <= m2_s;
+                3'd4: begin
+                    // the depth at the box's first sample, modulo 2^35: exact for the covered pixels, whose depths
+                    // are within [0, 2^32]; the lanes' arithmetic is modulo 2^35 too
+                    logic signed [63:0] zs;
+                    zs = 64'(zlo) + (64'(m2_s) <<< 17);
+                    ro_z <= EW'(zs >>> 4);
+                    ro_v <= 1'b1;
+                end
+                default: begin
+                    ro_e[m2_k[1:0]] <= sat_e(m2_s);
+                    ro_ea[m2_k[1:0]] <= m2_ea; ro_eb[m2_k[1:0]] <= m2_eb;
+                end
+            endcase
+            if (ro_take) begin ro_v <= 1'b0; ro_busy <= 1'b0; end
+        end
+    end
+
+    // =====================================================================================================
+    // Rasteriser: walks the box a segment of L pixels a clock, left to right on even rows of the box and right to
+    // left on odd ones (no row-start values to keep)
+    // =====================================================================================================
+    logic w_v, w_dir;
+    logic [4:0] w_y, w_y1;
+    logic [SW-1:0] w_seg, w_seg0, w_seg1;
+    logic signed [EW-1:0] w_e [3], w_z;
+    logic signed [24:0] w_edx [3], w_edy [3];
+    logic signed [33:0] w_dzx, w_dzy;
+    logic [7:0]  w_ze;
+    logic [23:0] w_tag;
+    logic [2:0]  w_cmp;
+    logic        w_zwd;
+
+    logic s1_v, s2_v, s3_v, s4_v;
+    logic [AW-1:0] s1_a, s2_a, s3_a, s4_a;
+    logic [L-1:0] s1_in, s2_in, s3_in, s4_in;
+    logic [31:0] s1_z [L], s2_z [L];
+    logic [5:0]  s2_lz [L];
+    logic [30:0] s3_zn [L], s4_z [L];
+    logic [7:0]  s1_ze, s2_ze;
+    logic [23:0] s1_tag, s2_tag, s3_tag, s4_tag;
+    logic [2:0]  s1_cmp, s2_cmp, s3_cmp, s4_cmp;
+    logic        s1_zwd, s2_zwd, s3_zwd, s4_zwd;
+
+    wire [AW-1:0] w_a = {w_y, w_seg};
+    // the buffers are read at the end of S2 and written at the end of S4: a segment waits while one of the two ahead of
+    // it is to the same word
+    wire hazard = (s1_v && s1_a == w_a) || (s2_v && s2_a == w_a);
+    wire w_adv  = w_v && !hazard;
+    wire w_rowend = w_dir ? (w_seg == w_seg0) : (w_seg == w_seg1);
+    wire w_last = w_rowend && (w_y == w_y1);
+    assign ro_take = ro_v && (!w_v || (w_adv && w_last));
+
+    always_ff @(posedge clk) begin
+        if (rst) w_v <= 1'b0;
+        else if (ro_take) begin
+            w_v <= 1'b1; w_dir <= 1'b0;
+            w_y <= ro_by0; w_y1 <= ro_by1; w_seg <= ro_seg0; w_seg0 <= ro_seg0; w_seg1 <= ro_seg1;
+            w_e <= ro_e; w_z <= ro_z;
+            for (int e = 0; e < 3; e++) begin w_edx[e] <= {ro_ea[e], 4'b0}; w_edy[e] <= {ro_eb[e], 4'b0}; end
+            {w_ze, w_dzx, w_dzy, w_tag, w_cmp, w_zwd} <= {ro_meta[MW-1 -: 8], ro_meta[MW-41 -: 34], ro_meta[MW-75 -: 34],
+                                                          ro_meta[27:4], ro_meta[3:1], ro_meta[0]};
+        end else if (w_adv) begin
+            if (w_last) w_v <= 1'b0;
+            else if (w_rowend) begin
+                w_y <= w_y + 1'b1; w_dir <= ~w_dir;
+                for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] + EW'(w_edy[e]);
+                w_z <= w_z + EW'(w_dzy);
+            end else if (w_dir) begin
+                w_seg <= w_seg - 1'b1;
+                for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] - (EW'(w_edx[e]) <<< LG);
+                w_z <= w_z - (EW'(w_dzx) <<< LG);
+            end else begin
+                w_seg <= w_seg + 1'b1;
+                for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] + (EW'(w_edx[e]) <<< LG);
+                w_z <= w_z + (EW'(w_dzx) <<< LG);
+            end
+        end
+    end
+
+    // ---- S1: the lanes' edge signs and depth
+    always_ff @(posedge clk) begin
+        if (rst) s1_v <= 1'b0;
+        else begin
+            s1_v <= w_adv;
+            s1_a <= w_a; s1_ze <= w_ze; s1_tag <= w_tag; s1_cmp <= w_cmp; s1_zwd <= w_zwd;
+            for (int i = 0; i < L; i++) begin
+                logic signed [EW-1:0] e0, e1, e2, z;
+                e0 = w_e[0] + EW'(w_edx[0]) * i;
+                e1 = w_e[1] + EW'(w_edx[1]) * i;
+                e2 = w_e[2] + EW'(w_edx[2]) * i;
+                z  = w_z + EW'(w_dzx) * i;
+                s1_in[i] <= !e0[EW-1] && !e1[EW-1] && !e2[EW-1];
+                s1_z[i]  <= z[EW-1] ? 32'd0 : (|z[EW-2:32]) ? 32'hFFFF_FFFF : z[31:0];
+            end
+        end
+    end
+
+    // ---- S2: leading zeros of each lane's depth; the buffers' read address is taken at the end of this cycle
+    always_ff @(posedge clk) begin
+        if (rst) s2_v <= 1'b0;
+        else begin
+            s2_v <= s1_v;
+            s2_a <= s1_a; s2_in <= s1_in; s2_ze <= s1_ze; s2_tag <= s1_tag; s2_cmp <= s1_cmp; s2_zwd <= s1_zwd;
+            for (int i = 0; i < L; i++) begin
+                logic [5:0] lz;
+                lz = 6'd32;
+                for (int b = 0; b < 32; b++) if (s1_z[i][b]) lz = 6'(31 - b);
+                s2_lz[i] <= lz;
+                s2_z[i]  <= s1_z[i];
+            end
+        end
+    end
+
+    // ---- S3: the depth as a float (exponent ze - lz, 23 bits of mantissa, computed from S2's registers);
+    //      the buffers' words arrive and are registered with it for S4
+    logic [39:0] dq [L];                        // depth: {stamp, z}
+    logic [63:0] cq0 [L], cq1 [L];              // candidates: {stamp, z, tag}
+    logic [30:0] s4_zb [L];                     // the opaque depth (the background where the entry is stale)
+    logic [L-1:0] s4_ccv, s4_cpv;               // the candidates are this pass's / the previous pass's
+    logic [54:0] s4_cc [L], s4_cp [L];          // current set's candidate, previous pass's: {z, tag}
+    always_ff @(posedge clk) begin
+        if (rst) begin s3_v <= 1'b0; s4_v <= 1'b0; end
+        else begin
+            s3_v <= s2_v; s4_v <= s3_v;
+            s3_a <= s2_a; s3_in <= s2_in; s3_tag <= s2_tag; s3_cmp <= s2_cmp; s3_zwd <= s2_zwd;
+            s4_a <= s3_a; s4_in <= s3_in; s4_tag <= s3_tag; s4_cmp <= s3_cmp; s4_zwd <= s3_zwd;
+            for (int i = 0; i < L; i++) begin
+                logic [31:0] n; logic [8:0] e;
+                n = s2_z[i] << s2_lz[i][4:0];
+                e = {1'b0, s2_ze} - {3'b0, s2_lz[i]};
+                s3_zn[i] <= (s2_lz[i][5] || e[8] || e == 9'd0) ? 31'd0 : {e[7:0], n[30:8]};
+                s4_z[i]  <= s3_zn[i];
+                begin
+                    logic [63:0] cc, cp;
+                    cc = s ? cq1[i] : cq0[i]; cp = s ? cq0[i] : cq1[i];
+                    s4_zb[i]  <= (dq[i][39:31] == tc) ? dq[i][30:0] : bgz;
+                    s4_ccv[i] <= cc[63:55] == ps[s];
+                    s4_cpv[i] <= cp[63:55] == ps[~s];
+                    s4_cc[i]  <= cc[54:0];
+                    s4_cp[i]  <= cp[54:0];
+                end
+            end
+        end
+    end
+
+    // ---- S4: the tests; the buffers are written at the end of this cycle
+    function automatic logic zcmp(input logic [2:0] m, input logic [30:0] a, input logic [30:0] b);
+        case (m)
+            3'd0: return 1'b0;
+            3'd1: return a <  b;
+            3'd2: return a == b;
+            3'd3: return a <= b;
+            3'd4: return a >  b;
+            3'd5: return a != b;
+            3'd6: return a >= b;
+            default: return 1'b1;
+        endcase
+    endfunction
+
+    logic [L-1:0] we_d, we_t, we_c;
+    logic [39:0] wd_d [L], wd_t [L];
+    logic [63:0] wd_c [L];
+    logic more_c;
+    always_comb begin
+        more_c = 1'b0;
+        for (int i = 0; i < L; i++) begin
+            logic dok, gtp, bet, cok;
+            dok = s4_in[i] && zcmp(s4_cmp, s4_z[i], s4_zb[i]);
+            // translucent: the smallest key above the previous pass's, keys (depth, tag) in increasing order
+            gtp = first || (s4_cpv[i] && {s4_z[i], s4_tag} > s4_cp[i]);
+            bet = !s4_ccv[i] || ({s4_z[i], s4_tag} < s4_cc[i]);
+            cok = dok && gtp;
+            if (kind) begin
+                we_d[i] = 1'b0;
+                we_c[i] = s4_v && cok && bet;
+                we_t[i] = s4_v && cok && bet;
+                if (s4_v && cok && (!bet || s4_ccv[i])) more_c = 1'b1;
+            end else begin
+                we_d[i] = s4_v && dok && !s4_zwd;
+                we_c[i] = 1'b0;
+                we_t[i] = s4_v && dok;
+            end
+            wd_d[i] = {tc, s4_z[i]};
+            wd_t[i] = {7'd0, ps[s], s4_tag};
+            wd_c[i] = {ps[s], s4_z[i], s4_tag};
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (rst) more <= 1'b0;
+        else if (acc && in_op == OP_PASS) more <= 1'b0;
+        else if (more_c) more <= 1'b1;
+    end
+
+    // ---- the buffers: one bank per lane. The TSP's reads come out two clocks after the address.
+    logic [39:0] tq0 [L], tq1 [L];
+    logic tsp_set_r;
+    always_ff @(posedge clk) tsp_set_r <= tsp_set;
+
+    genvar i;
+    generate for (i = 0; i < L; i++) begin : bank
+        wire [AW-1:0] wa = sweeping ? sw_cnt : s4_a;
+        gpu_sdpram #(.W(40), .D(D)) u_depth (.clk, .we(sweeping ? sw_depth : we_d[i]), .wa, .wd(sweeping ? 40'd0 : wd_d[i]),
+                                             .ra(s2_a), .q(dq[i]));
+        gpu_sdpram #(.W(40), .D(D)) u_tag0 (.clk, .we(sweeping ? sw_set[0] : (we_t[i] && !s)), .wa,
+                                            .wd(sweeping ? 40'd0 : wd_t[i]), .ra(tsp_addr), .q(tq0[i]));
+        gpu_sdpram #(.W(40), .D(D)) u_tag1 (.clk, .we(sweeping ? sw_set[1] : (we_t[i] && s)), .wa,
+                                            .wd(sweeping ? 40'd0 : wd_t[i]), .ra(tsp_addr), .q(tq1[i]));
+        if (AUTOSORT) begin : g_cand
+            gpu_sdpram #(.W(64), .D(D)) u_cand0 (.clk, .we(sweeping ? sw_set[0] : (we_c[i] && !s)), .wa,
+                                                 .wd(sweeping ? 64'd0 : wd_c[i]), .ra(s2_a), .q(cq0[i]));
+            gpu_sdpram #(.W(64), .D(D)) u_cand1 (.clk, .we(sweeping ? sw_set[1] : (we_c[i] && s)), .wa,
+                                                 .wd(sweeping ? 64'd0 : wd_c[i]), .ra(s2_a), .q(cq1[i]));
+        end else begin : g_nocand
+            assign cq0[i] = '0;
+            assign cq1[i] = '0;
+        end
+        always_ff @(posedge clk) begin
+            logic [39:0] tq;
+            tq = tsp_set_r ? tq1[i] : tq0[i];
+            tsp_tag[i*24 +: 24] <= tq[23:0];
+            tsp_hit[i] <= tq[32:24] == ps[tsp_set_r];
+        end
+    end endgenerate
+
+    assign pipe_idle = !p0_v && !issuing && !m0_v && !m1_v && !m2_v && !ro_busy && !w_v && !s1_v && !s2_v && !s3_v && !s4_v;
+    assign idle = pipe_idle && !sweeping;
+endmodule
