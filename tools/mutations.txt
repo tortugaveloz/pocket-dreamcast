@@ -30,7 +30,8 @@ replay_restarts_instruction @@ sh4_core.sv @@ dstep <= (rp_arm & (fpc == rp_ipc)
 slot_keep_any_branch @@ sh4_core.sv @@ assign kd = dq_v & dec_ds & rr_keep & @@ assign kd = dq_v & dec_ds & @@ sys
 slot_keep_k0_any @@ sh4_core.sv @@ assign k0 = ib0.v & ib0.ds & rr_keep & @@ assign k0 = ib0.v & ib0.ds & @@ sys
 jmp_iss_ignores_fwd @@ sh4_core.sv @@ && fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1) == 2'b00)); @@ )); @@ rand
-dec_pred_keeps_fallthrough @@ sh4_core.sv @@ assign dq_keep  = kd | (fe_dg & rr_d_dly) | fe_qg; @@ assign dq_keep  = kd | fe_dg | fe_qg; @@ rand
+dec_pred_keeps_fallthrough @@ sh4_core.sv @@ assign dq_keep  = kd | (fe_dg & rr_d_dly) | fe_qg; @@ assign dq_keep  = kd | fe_dg | fe_qg; @@ sys
 dq_pred_in_slot @@ sh4_core.sv @@ & ~fe_redir & ~x_start & ~q_pz[qh] & ~ld_ds & @@ & ~fe_redir & ~x_start & ~q_pz[qh] & @@ sys
 shift_amount_no_mem_bypass @@ sh4_core.sv @@ shb = (m_p0.en && m_p0.idx == ib0.pb) ? m_p0.data : bvb; @@ shb = bvb; @@ rand
 seq_slot_dropped @@ sh4_core.sv @@ assign kd = dq_v & dec_ds & rr_keep & ~x_fire & ~rp_v & (~ib0.v | k0); @@ assign kd = 1'b0; @@ sys
+sq_conflict_ignored @@ sh4_core.sv @@ assign miss    = (dr_mv & dr_miss) | sq_conf; @@ assign miss    = dr_mv & dr_miss; @@ cache

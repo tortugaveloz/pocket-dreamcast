@@ -51,6 +51,8 @@ module sh4_core
   output logic [3:0]  dw_be,
   output logic [2:0]  dw_op,          // 0 store, 1 OCBI, 2 PREF
   input  logic        dw_full,        // store path almost full: stores and maintenance wait at issue
+  input  logic        dw_sqbusy,      // a store-queue burst is pending or running: a PREF to a store queue, or a store into the
+  input  logic        dw_sqsel,       //   queue being sent (dw_sqsel), that reaches MEM now is replayed (it passed issue earlier)
   // on-chip register / array window owned by the cache and store-queue blocks
   output logic        creg_we,
   output logic        creg_re,
@@ -643,9 +645,13 @@ module sh4_core
   logic [31:0] ld_w;  assign ld_w = be_m ? bswap32(raw_ld) : raw_ld;      // FP loads are always words
   assign dr_xflush = x_start;
   assign dr_mv   = m.v & m.ld & ~ex_any & ~rp_v;
-  assign miss    = dr_mv & dr_miss;
+  // store-queue conflict: such an access already passed issue when the burst started (dw_full is checked at issue only)
+  logic sq_conf;
+  assign sq_conf = m.v & m.st & ~ex_any & ~rp_v & (m.ea[31:26] == 6'b111000) & dw_sqbusy &
+                   ((m.st_op == 3'd2) | ((m.st_op == 3'd0) & (m.ea[5] == dw_sqsel)));
+  assign miss    = (dr_mv & dr_miss) | sq_conf;
   assign dr_done = dr_mv & ~dr_miss;       // dr_miss must be 0 for the on-chip register space
-  assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg;
+  assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg & ~sq_conf;
   assign dw_addr = m.ea; assign dw_data = m.wdat; assign dw_be = m.st_be; assign dw_op = m.st_op;
   assign creg_we    = ok & m.st & m_creg & (m.st_op == 3'd0);
   assign creg_re    = ok & m.ld & m_creg;
@@ -840,7 +846,7 @@ module sh4_core
       rp_v <= miss;
       if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
       if (x_start) rp_arm <= 1'b0;
-      if (dr_mv) begin rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; end   // (the miss flag is late)
+      if (dr_mv | (m.v & m.st & ~ex_any & ~rp_v)) begin rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; end   // (the miss flag is late)
       if (miss) rp_arm <= 1'b1;
       if (rp_v) rp_wait <= 1'b1;
       if (rp_wait & ~rh_r & ~rp_v) rp_wait <= 1'b0;

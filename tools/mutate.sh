@@ -31,7 +31,7 @@ PY
   case $test in
     rand)  out=$(cd $T && tools/run_rand.sh 1 40 20 +dwait=30 +ilat=2 2>&1 | grep -c "MISMATCH") ;;
     fp)    out=$(cd $T && tools/run_fp.sh 1 30 60 2>&1 | grep -c "MISMATCH") ;;
-    cache) out=$(cd $T && tools/run_sys.sh tests/asm/cache1.S tests/asm/cache2.S 2>&1 | grep -c "FAIL") ;;
+    cache) out=$(cd $T && tools/run_sys.sh $(grep -l "TBARGS: +cache" tests/asm/*.S) 2>&1 | grep -c "FAIL") ;;
     unit)  out=$(cd $T && FPU_SIM_ROOT=$d python3 tools/test_fpu.py $unit 20000 2>&1 | grep -c "MISMATCH") ;;
     *)     out=$(cd $T && tools/run_sys.sh $(grep -L 'TBARGS: +cache' tests/asm/*.S) 2>&1 | grep -c FAIL) ;;
   esac
