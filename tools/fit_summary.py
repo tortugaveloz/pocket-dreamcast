@@ -23,6 +23,15 @@ for corner in ('Slow 1100mV 85C Model', 'Slow 1100mV 0C Model'):
     slack[corner] = float(m.group(1)) if m else None
     m = re.search(r';\s*' + re.escape(corner) + r' Fmax Summary.*?;\s*([\d.]+) MHz\s*;\s*([\d.]+) MHz', sta, re.S)
     slack[corner + ' fmax'] = float(m.group(1)) if m else None
+# worst setup and hold slack over every corner and clock (the closure criterion: no negative value anywhere)
+worst = {}
+for kind in ('Setup', 'Hold'):
+    vals = []
+    for m in re.finditer(r';\s*((?:Slow|Fast) 1100mV \w+ Model) ' + kind + r' Summary\s*;\s*\n(.*?)\n\n', sta, re.S):
+        for mm in re.finditer(r'^;\s*(\w+)\s*;\s*([-\d.]+)\s*;', m.group(2), re.M):
+            vals.append(float(mm.group(2)))
+    worst[kind.lower()] = min(vals) if vals else None
+slack['worst_setup'] = worst['setup']; slack['worst_hold'] = worst['hold']
 rec = dict(tag=tag, seed=int(seed), alms=alm, regs=regs, mem_bits=mem_bits, m10k=m10k, dsp=dsp, slack=slack)
 json.dump(rec, open(f'{d}/summary.json', 'w'))
-print(f"{tag} s{seed}: ALMs {alm} regs {regs} M10K {m10k} membits {mem_bits} DSP {dsp} setup85 {slack['Slow 1100mV 85C Model']} setup0 {slack['Slow 1100mV 0C Model']} fmax85 {slack['Slow 1100mV 85C Model fmax']}")
+print(f"{tag} s{seed}: ALMs {alm} regs {regs} M10K {m10k} membits {mem_bits} DSP {dsp} setup85 {slack['Slow 1100mV 85C Model']} setup0 {slack['Slow 1100mV 0C Model']} fmax85 {slack['Slow 1100mV 85C Model fmax']} worst setup {worst['setup']} hold {worst['hold']}")

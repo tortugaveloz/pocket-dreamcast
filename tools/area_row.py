@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """area_row.py <fit tag prefix>... : markdown table rows (mean (min-max) over the seeds found) for docs/area.md.
-   columns: ALMs | ALUTs | registers | M10K | memory bits | DSP | setup slack 85 C | setup slack 0 C | Fmax 85 C"""
+   columns: ALMs | ALUTs | registers | M10K | memory bits | DSP | setup slack 85 C | setup slack 0 C | Fmax 85 C | worst setup (all corners) | worst hold | seeds closing"""
 import glob, json, os, re, statistics, sys
 root = os.environ.get('FITROOT', '/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fit')
 def alut(d):
@@ -23,5 +23,6 @@ for tag in sys.argv[1:]:
     if not rows: print(tag, 'no data'); continue
     g = lambda k: [r[k] for r in rows]
     sl = lambda k: [r['slack'][k] for r in rows]
-    print('| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (tag, fmt(g('alms')), fmt(g('alut')), fmt(g('regs')), fmt(g('m10k')), fmt(g('mem_bits')), fmt(g('dsp')),
-          fmt(sl('Slow 1100mV 85C Model'), 2), fmt(sl('Slow 1100mV 0C Model'), 2), fmt(sl('Slow 1100mV 85C Model fmax'), 1)))
+    print('| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (tag, fmt(g('alms')), fmt(g('alut')), fmt(g('regs')), fmt(g('m10k')), fmt(g('mem_bits')), fmt(g('dsp')),
+          fmt(sl('Slow 1100mV 85C Model'), 2), fmt(sl('Slow 1100mV 0C Model'), 2), fmt(sl('Slow 1100mV 85C Model fmax'), 1), fmt([r['slack'].get('worst_setup') for r in rows], 2), fmt([r['slack'].get('worst_hold') for r in rows], 3),
+          '%d/%d' % (sum(1 for r in rows if (r['slack'].get('worst_setup') if r['slack'].get('worst_setup') is not None else -1) >= 0 and (r['slack'].get('worst_hold') if r['slack'].get('worst_hold') is not None else -1) >= 0), len(rows))))

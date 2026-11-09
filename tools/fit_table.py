@@ -10,8 +10,10 @@ def ms(v):
     v = [x for x in v if x is not None]
     if not v: return 'n/a'
     return f"{statistics.mean(v):.0f} ({min(v):.0f}-{max(v):.0f})" if max(v) > 100 else f"{statistics.mean(v):.2f} ({min(v):.2f}-{max(v):.2f})"
-print(f"{'config':34s} {'n':>2s} {'ALMs':>20s} {'regs':>20s} {'M10K':>9s} {'membits':>16s} {'DSP':>5s} {'setup85':>18s} {'setup0':>18s} {'fmax85':>14s}")
+print(f"{'config':34s} {'n':>2s} {'ALMs':>20s} {'regs':>20s} {'M10K':>9s} {'membits':>16s} {'DSP':>5s} {'setup85':>18s} {'setup0':>18s} {'fmax85':>14s} {'worst setup':>18s} {'worst hold':>18s} closes")
 for g, rs in groups.items():
     print(f"{g:34s} {len(rs):2d} {ms([r['alms'] for r in rs]):>20s} {ms([r['regs'] for r in rs]):>20s} {ms([r['m10k'] for r in rs]):>9s} "
           f"{ms([r['mem_bits'] for r in rs]):>16s} {ms([r['dsp'] for r in rs]):>5s} "
-          f"{ms([r['slack']['Slow 1100mV 85C Model'] for r in rs]):>18s} {ms([r['slack']['Slow 1100mV 0C Model'] for r in rs]):>18s} {ms([r['slack']['Slow 1100mV 85C Model fmax'] for r in rs]):>14s}")
+          f"{ms([r['slack']['Slow 1100mV 85C Model'] for r in rs]):>18s} {ms([r['slack']['Slow 1100mV 0C Model'] for r in rs]):>18s} {ms([r['slack']['Slow 1100mV 85C Model fmax'] for r in rs]):>14s} "
+          f"{ms([r['slack'].get('worst_setup') for r in rs]):>18s} {ms([r['slack'].get('worst_hold') for r in rs]):>18s} "
+          f"{sum(1 for r in rs if (r['slack'].get('worst_setup') or -1) >= 0 and (r['slack'].get('worst_hold') or -1) >= 0)}/{len(rs)}")
