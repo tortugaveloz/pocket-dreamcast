@@ -68,7 +68,8 @@ module sh4_mul
   always_ff @(posedge clk) begin
     prod_q <= prod; kq <= k2; sq <= s2;
     sum_r <= {mach, macl} + prod_q[63:0];
-    sum48_r <= $signed({{16{mach[15]}}, mach[15:0], macl}) + {prod_q[63], prod_q[63:0]};
+    // (both operands signed: an unsigned concatenation here made the sum unsigned and zero-extended a negative accumulator)
+    sum48_r <= $signed({{16{mach[15]}}, mach[15:0], macl}) + $signed({prod_q[63], prod_q[63:0]});
     w_ext_r <= $signed({macl[31], macl}) + $signed(prod_q[32:0]);
     p64_r <= prod_q[63:0];
     k3 <= kq; s3 <= sq;
