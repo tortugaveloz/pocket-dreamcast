@@ -359,7 +359,6 @@ module sh4_core
       s_shd = (u.aop == A_SHAD) | (u.aop == A_SHLD);
       if (is_memop(u))   e_n.rs = (u.am == AM_PRE) ? 6'b100000 : 6'b000001;
       else if (u.is_alu) e_n.rs = s_sum ? 6'b000001 : s_shd ? 6'b000010 : 6'b000100;
-      else if (u.is_mt)  e_n.rs = 6'b001000;
       else if (u.crr)    e_n.rs = 6'b010000;
       else               e_n.rs = 6'b000000;
     end
@@ -485,7 +484,7 @@ module sh4_core
     logic [31:0] w0d;
     // one-hot select decided at issue (e.rs): @-Rn writes the address, @Rm+ the ALU's base + size
     w0d = ({32{e.rs[0]}} & alu_sum) | ({32{e.rs[1]}} & alu_shd) | ({32{e.rs[2]}} & alu_oth) |
-          ({32{e.rs[3]}} & mt_res)  | ({32{e.rs[4]}} & cr_val)  | ({32{e.rs[5]}} & ls_ea);
+          ({32{e.rs[4]}} & cr_val)  | ({32{e.rs[5]}} & ls_ea);          // (MT ops write only T; MOV Rm,Rn is an ALU move)
     mp0_n = '{en: ev & e.u.wr0, ld: 1'b0, idx: e.pw0, data: w0d};
     mp1_n = '{en: ev & e.u.wr1, ld: 1'b1, idx: e.pw1, data: 32'd0};
   end

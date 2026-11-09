@@ -300,7 +300,7 @@ module sh4_decode
       case (ir[3:0])
       4'h0,4'h1,4'h2: begin d.ill = 1'b0; d.grp = G_LS; d.is_ld = 1'b1; d.sx = 1'b1; d.sz = ir[1:0]; d.am = AM_REG;
                               d.use_a = 1'b1; d.ra = R(m); d.wr1 = 1'b1; d.wd1 = R(n); end
-      4'h3: begin d.ill = 1'b0; d.grp = G_MT; d.is_mt = 1'b1; d.aop = M_MOV; d.use_b = 1'b1; d.rb = R(m); d.wr0 = 1'b1; d.wd0 = R(n); end
+      4'h3: begin d.ill = 1'b0; d.grp = G_MT; d.is_alu = 1'b1; d.aop = A_MOV; d.use_b = 1'b1; d.rb = R(m); d.wr0 = 1'b1; d.wd0 = R(n); end
       4'h4,4'h5,4'h6: begin d.ill = 1'b0; d.grp = G_LS; d.is_ld = 1'b1; d.sx = 1'b1; d.sz = ir[1:0]; d.am = AM_POST;
                               d.use_a = 1'b1; d.ra = R(m); d.wr0 = 1'b1; d.wd0 = R(m); d.wr1 = 1'b1; d.wd1 = R(n); end
       4'h7: begin d.ill = 1'b0; d.grp = G_EX; d.is_alu = 1'b1; d.aop = A_NOT;   d.use_b = 1'b1; d.rb = R(m); d.wr0 = 1'b1; d.wd0 = R(n); end
