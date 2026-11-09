@@ -286,7 +286,11 @@ module sh4_fpu #(
     end else begin
       st <= st_n; ldpend <= ldpend_n;
       // ---- control register writes
+      // FPUL: the selects are formed from registered state with as few terms as possible (start: one AND of registers)
       if (fpul_wr)  fpul <= cw_data;
+      if (start & ((c_fop == F_LDS) | ((c_fop == F_CNVDS) & ~dbl))) fpul <= qr[1];
+      if (du_v & ~du_ex & (c_fop == F_FTRC)) fpul <= du_res;
+      if ((st == S_CVT) & (c_fop == F_CNVDS) & ~(c_cf[FE] | (|(c_cf[4:0] & enable)))) fpul <= qr[1];
       if (fpscr_wr) begin
         fr <= cw_data[21]; sz <= cw_data[20]; pr <= cw_data[19]; dn <= cw_data[18]; cause <= cw_data[17:12];
         enable <= cw_data[11:7]; flagr <= cw_data[6:2]; rm <= cw_data[1:0];
@@ -297,7 +301,6 @@ module sh4_fpu #(
         c_pr <= pr; c_cf <= dbl ? cvcf : 6'd0;
         vgot <= 3'd0; facc <= 6'd0; wr_on <= ~ser_q;
         case (c_fop)
-          F_LDS:  fpul <= qr[1];
           F_RCHG: fr <= ~fr;
           F_SCHG: sz <= ~sz;
           F_CNVSD: lo3 <= wfpul[31:29];
@@ -309,7 +312,6 @@ module sh4_fpu #(
         cause <= dfl; flagr <= flagr | dfl[4:0];
         if (cur_ex) exc_v <= 1'b1;
         else begin
-          if (c_fop == F_FTRC || c_fop == F_CNVDS) fpul <= dres;
           if (op_cmp) begin t_we <= 1'b1; t_val <= cmp_tr; end
           lo3 <= wide[31:29];
         end
