@@ -57,9 +57,15 @@ module sh4_fpu_dot
   logic signed [9:0] c0, c1, emx; logic signed [9:0] eq1 [4];
   always_comb begin
     for (int i = 0; i < 4; i++) eq1[i] = pz1[i] ? -10'sd512 : $signed(ep1[i]);
-    c0 = (eq1[0] >= eq1[1]) ? eq1[0] : eq1[1];
-    c1 = (eq1[2] >= eq1[3]) ? eq1[2] : eq1[3];
-    emx = (c0 >= c1) ? c0 : c1;
+    // all six comparisons at once, then a one-hot select (ties: the lower index)
+    begin
+      logic g01, g02, g03, g12, g13, g23; logic [3:0] w;
+      g01 = eq1[0] >= eq1[1]; g02 = eq1[0] >= eq1[2]; g03 = eq1[0] >= eq1[3];
+      g12 = eq1[1] >= eq1[2]; g13 = eq1[1] >= eq1[3]; g23 = eq1[2] >= eq1[3];
+      w[0] = g01 & g02 & g03; w[1] = ~g01 & g12 & g13; w[2] = ~g02 & ~g12 & g23; w[3] = ~g03 & ~g13 & ~g23;
+      emx = ({10{w[0]}} & eq1[0]) | ({10{w[1]}} & eq1[1]) | ({10{w[2]}} & eq1[2]) | ({10{w[3]}} & eq1[3]);
+      c0 = '0; c1 = '0;
+    end
   end
   logic        v2, rm2; logic [7:0] in2; logic signed [9:0] emax2;
   logic [47:0] pm2 [4]; logic signed [9:0] ep2 [4]; logic ps2 [4]; logic pz2 [4];
