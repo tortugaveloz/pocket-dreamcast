@@ -141,6 +141,8 @@ module sh4_core
   logic [3:0]  qh, qt;
   logic [4:0]  qc;
   logic [31:0] fpc;                       // address of the queue's head entry
+  // output register of the queue: the instruction being decoded
+  logic        dq_v, dq_pz;  logic [15:0] dq_ir;  logic [31:0] dq_pc;
   logic        dec_ds;                    // the next decoded instruction is a delay slot
 
   // exception sequencing
@@ -161,30 +163,33 @@ module sh4_core
   // =====================================================================================
   //  DEC: queue head -> decoded issue-buffer entry
   // =====================================================================================
-  logic [15:0] d_ir;   logic d_pz;
-  assign d_ir = q_h[qh];
-  assign d_pz = q_pz[qh];
+  logic [15:0] d_ir;   logic d_pz;  logic [31:0] d_pc;
+  assign d_ir = dq_ir;  assign d_pz = dq_pz;  assign d_pc = dq_pc;
   uop_t dp, dsu;  logic dsl;
-  sh4_decode dec (.ir(d_ir), .pc(fpc), .big_endian(big_endian), .up(dp), .seq_step(3'd0), .us(dsu), .seq_last(dsl));
+  sh4_decode dec (.ir(d_ir), .pc(d_pc), .big_endian(big_endian), .up(dp), .seq_step(3'd0), .us(dsu), .seq_last(dsl));
 
-  logic        d_ex, d_ill;  logic [11:0] d_code;  logic d_seq;
-  assign d_ill  = dp.ill | (dp.priv & ~sr_md);
-  assign d_ex   = d_pz | d_ill | (dp.fpu & sr_fd) | (dec_ds & dp.noslot);
-  assign d_code = d_pz ? EX_ADERR_R :
-                  (d_ill | (dec_ds & dp.noslot)) ? (dec_ds ? EX_SLOTILL : EX_ILLEGAL) :
-                  (dec_ds ? EX_SLOTFPU : EX_FPUDIS);
-  assign d_seq  = (dp.seq | (dp.fmov2 & fp_sz)) & ~d_ex;
+  logic        d_seq;
+  assign d_seq  = (dp.seq | (dp.fmov2 & fp_sz));
   ibe_t        d_ent;
   always_comb begin
     uop_t uu;
-    uu = d_ex ? '0 : (d_seq ? dsu : dp);
+    uu = d_seq ? dsu : dp;
     d_ent = '0;
-    d_ent.v = 1'b1; d_ent.pc = fpc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ex = d_ex; d_ent.ecode = d_code; d_ent.ds = dec_ds;
+    d_ent.v = 1'b1; d_ent.pc = d_pc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ds = dec_ds;
+    d_ent.ill = dp.ill | (dec_ds & dp.noslot); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
     d_ent.u = uu;
     d_ent.pa = phys(uu.ra, bk); d_ent.pb = phys(uu.rb, bk); d_ent.pr = phys(6'd0, bk);
     d_ent.pw0 = phys(uu.wd0, bk); d_ent.pw1 = phys(uu.wd1, bk);
-    d_ent.pred = BP & dp.br & ~d_ex & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && (dp.imm < fpc)));
+    // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
+    d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && d_ir[7] && !(&d_ir[6:1])));
     d_ent.sq = d_seq; d_ent.sqstep = 3'd0; d_ent.sqlast = d_seq ? dsl : 1'b1;
+    d_ent.agb = (uu.am == AM_GBRD || uu.am == AM_GBR0) ? 2'd1 : (uu.am == AM_ABS) ? 2'd2 : 2'd0;
+    case (uu.am)
+      AM_R0, AM_GBR0:                   d_ent.agi = 3'd2;
+      AM_DISP, AM_GBRD, AM_ABS:         d_ent.agi = 3'd1;
+      AM_PRE:                           d_ent.agi = 3'd3;
+      default:                          d_ent.agi = 3'd0;
+    endcase
   end
 
   // next micro-op of the sequence in ib0
@@ -195,6 +200,13 @@ module sh4_core
     sx_ent = ib0;
     sx_ent.u = sx_u; sx_ent.sqstep = ib0.sqstep + 3'd1; sx_ent.sqlast = sx_last;
     sx_ent.pa = phys(sx_u.ra, bk); sx_ent.pb = phys(sx_u.rb, bk); sx_ent.pw0 = phys(sx_u.wd0, bk); sx_ent.pw1 = phys(sx_u.wd1, bk);
+    sx_ent.agb = (sx_u.am == AM_GBRD || sx_u.am == AM_GBR0) ? 2'd1 : (sx_u.am == AM_ABS) ? 2'd2 : 2'd0;
+    case (sx_u.am)
+      AM_R0, AM_GBR0:                   sx_ent.agi = 3'd2;
+      AM_DISP, AM_GBRD, AM_ABS:         sx_ent.agi = 3'd1;
+      AM_PRE:                           sx_ent.agi = 3'd3;
+      default:                          sx_ent.agi = 3'd0;
+    endcase
   end
 
   // the decode of the instruction after an SR / FPSCR writer must wait for the writer to commit (bank, privilege, SZ ...)
@@ -213,6 +225,9 @@ module sh4_core
   //  ISS
   // =====================================================================================
   uop_t u;  assign u = ib0.u;
+  logic ib0_ex;  logic [11:0] ib0_ecode;
+  assign ib0_ex    = ib0.pz | ib0.ill | (ib0.priv & ~sr_md) | (ib0.fpud & sr_fd);
+  assign ib0_ecode = ib0.pz ? EX_ADERR_R : (ib0.ill | (ib0.priv & ~sr_md)) ? (ib0.ds ? EX_SLOTILL : EX_ILLEGAL) : (ib0.ds ? EX_SLOTFPU : EX_FPUDIS);
   logic [11:0] cr_w_e, cr_w_m, cr_r_u;
   logic        rte_in_flight, mulk_in_e, e_ld, e_fplong, m_fplong, e_fcmp, e_fp;
   assign cr_r_u = cr_rmask(u);
@@ -242,11 +257,11 @@ module sh4_core
     // irreversible starts (multiplier, FPU) and stores/maintenance when the store path is full
     hz_misc = ((u.mulk != MU_NONE || u.fp) & e_ld) | ((u.is_st | (u.mop != MO_NONE)) & dw_full);
   end
-  assign need_ds = u.br & u.dly & ~ib0.ex;
+  assign need_ds = u.br & u.dly & ~ib0_ex;
   logic rr_any;  assign rr_any = rr_e_v | rr_i_v | rp_v;
   logic irq_hold;
   assign blk = srw_e | srw_m | (ib0.ds & rte_in_flight);
-  assign stall = blk | (~ib0.ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~ib1.v);
+  assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~ib1.v);
   // after a redirect request only the pending delay slot may still issue
   assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~ib0.ds) & ~rp_wait & ~x_start;
   logic pop;  assign pop = iss & ib0.sqlast;
@@ -276,17 +291,25 @@ module sh4_core
   always_comb begin
     e_n = '0;
     e_n.v = iss;
-    e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0.ex; e_n.ecode = ib0.ecode; e_n.pred = ib0.pred;
+    e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ib0_ecode; e_n.pred = ib0.pred;
     e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1;
-    e_n.va = bva; e_n.vb = bvb; e_n.vr = bvr;
-    e_n.sa = fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1);
-    e_n.sb = fsel(ib0.pb, ex_w0, e.pw0, m_p0, m_p1);
-    e_n.sr = fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1);
+    // address generation operands are arranged here so that the load / store unit adds two registered-select values:
+    // base = register / GBR / zero, index = R0 / displacement / minus size / zero, store data from R0 when asked
+    e_n.va = (ib0.agb == 2'd1) ? gbr : (ib0.agb == 2'd2) ? 32'd0 : bva;
+    e_n.sa = (ib0.agb != 2'd0) ? 3'b000 : fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1);
+    e_n.vb = u.sd_r0 ? bvr : bvb;
+    e_n.sb = u.sd_r0 ? fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1) : fsel(ib0.pb, ex_w0, e.pw0, m_p0, m_p1);
+    case (ib0.agi)
+      3'd2:    begin e_n.vr = bvr;                              e_n.sr = fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1); end
+      3'd1:    begin e_n.vr = u.imm;                            e_n.sr = 3'b000; end
+      3'd3:    begin e_n.vr = (u.sz == 2'd0) ? 32'hFFFFFFFF : (u.sz == 2'd1) ? 32'hFFFFFFFE : 32'hFFFFFFFC; e_n.sr = 3'b000; end
+      default: begin e_n.vr = 32'd0;                            e_n.sr = 3'b000; end
+    endcase
   end
 
   // ISS-stage branch events
   logic br_iss;  logic [31:0] ri_tgt;
-  assign br_iss = iss & u.br & ~ib0.ex & ib0.pred;
+  assign br_iss = iss & u.br & ~ib0_ex & ib0.pred;
   assign ri_tgt = u.imm;
 
   // =====================================================================================
@@ -296,7 +319,7 @@ module sh4_core
   assign opa = e.sa[0] ? m_p0.data : e.sa[2] ? w_p1.data : e.sa[1] ? w_p0.data : e.va;
   assign opb = e.sb[0] ? m_p0.data : e.sb[2] ? w_p1.data : e.sb[1] ? w_p0.data : e.vb;
   assign opr = e.sr[0] ? m_p0.data : e.sr[2] ? w_p1.data : e.sr[1] ? w_p0.data : e.vr;
-  wire ev = e.v & ~e_kill;
+  wire ev = e.v & ~e_kill & ~e.exc;
 
   // T / M / Q as seen by EX (the instruction in MEM may change them)
   logic t_f, m_f, q_f;
@@ -311,27 +334,18 @@ module sh4_core
   sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .t_out(alu_t), .m_out(alu_m), .q_out(alu_q));
   sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t));
 
-  // address generation
-  logic [31:0] ls_base, ls_idx, ls_ea, ls_ptr, ls_sd, ls_szb;
-  logic        ls_aerr, ls_user_viol, ls_core_reg, ls_creg, ls_int;
+  // address generation: one adder, registered operand selects (the arrangement is made at issue)
+  logic [31:0] ls_ea, ls_ptr, ls_sd, ls_szb, ls_pinc;
+  logic        ls_aerr, ls_user_viol;
   logic [31:0] fpu_st_data;
-  assign ls_szb = (e.u.sz == 2'd0) ? 32'd1 : (e.u.sz == 2'd1) ? 32'd2 : 32'd4;
-  always_comb begin
-    ls_base = (e.u.am == AM_GBRD || e.u.am == AM_GBR0) ? gbr : (e.u.am == AM_ABS) ? 32'd0 : opa;
-    ls_idx  = (e.u.am == AM_R0) ? (opr + e.u.imm) :
-              (e.u.am == AM_GBR0) ? opr :
-              (e.u.am == AM_DISP || e.u.am == AM_GBRD || e.u.am == AM_ABS) ? e.u.imm : 32'd0;
-    if (e.u.am == AM_PRE) ls_ea = ls_base - ls_szb;
-    else                  ls_ea = ls_base + ls_idx;
-    ls_ptr  = (e.u.am == AM_PRE) ? ls_ea : (ls_base + ls_szb);
-    ls_sd   = e.u.fps ? fpu_st_data : e.u.sd_r0 ? opr : opb;
-    ls_user_viol = ~sr_md & ls_ea[31] & (ls_ea[31:26] != 6'b111000);
-    ls_aerr = ev & is_memop(e.u) & (((e.u.is_ld | e.u.is_st) & ((e.u.sz == 2'd1 && ls_ea[0]) || (e.u.sz == 2'd2 && ls_ea[1:0] != 2'b00)))
+  assign ls_szb  = (e.u.sz == 2'd0) ? 32'd1 : (e.u.sz == 2'd1) ? 32'd2 : 32'd4;
+  assign ls_pinc = (e.u.am == AM_PRE) ? (32'd0 - ls_szb) : ls_szb;
+  assign ls_ea   = opa + opr;
+  assign ls_ptr  = opa + ls_pinc;
+  assign ls_sd   = e.u.fps ? fpu_st_data : opb;
+  assign ls_user_viol = ~sr_md & ls_ea[31] & (ls_ea[31:26] != 6'b111000);
+  assign ls_aerr = ev & is_memop(e.u) & (((e.u.is_ld | e.u.is_st) & ((e.u.sz == 2'd1 && ls_ea[0]) || (e.u.sz == 2'd2 && ls_ea[1:0] != 2'b00)))
                       | ((e.u.is_ld | e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_PREF) & ls_user_viol));
-    ls_core_reg = (ls_ea[31:8] == 24'hFF0000) && (ls_ea[7:2] == 6'h03 || ls_ea[7:2] == 6'h08 || ls_ea[7:2] == 6'h09 || ls_ea[7:2] == 6'h0A);
-    ls_creg = ((ls_ea[31:16] == 16'hFF00) && !ls_core_reg) || (ls_ea[31:27] == 5'b11110);
-    ls_int  = ls_core_reg | ls_creg;
-  end
   logic [31:0] st_data_l;  logic [3:0] st_be_l;
   always_comb begin
     case (e.u.sz)
@@ -340,7 +354,7 @@ module sh4_core
       default: begin st_data_l = big_endian ? bswap32(ls_sd) : ls_sd; st_be_l = 4'b1111; end
     endcase
   end
-  assign dr_req  = ev & e.u.is_ld & ~ls_aerr & ~ls_int & ~x_start;
+  assign dr_req  = ev & e.u.is_ld;           // speculative: faults and on-chip registers are sorted out in MEM
   assign dr_addr = ls_ea;
   assign dr_size = e.u.sz;
 
@@ -420,7 +434,7 @@ module sh4_core
   always_comb begin
     aerr_k = ls_aerr;
     m_n = '0;
-    m_n.v = ev & ~x_start;
+    m_n.v = e.v & ~e_kill & ~x_start;
     m_n.pc = e.pc; m_n.isds = e.isds; m_n.last = e.last;
     m_n.exc = e.exc | aerr_k;
     m_n.ecode = e.exc ? e.ecode : (e.u.is_st ? EX_ADERR_W : EX_ADERR_R);
@@ -430,8 +444,7 @@ module sh4_core
     m_n.st = is_memop(e.u) & (e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_PREF);
     m_n.st_be = st_be_l;
     m_n.st_op = e.u.is_st ? 3'd0 : (e.u.mop == MO_OCBI ? 3'd1 : 3'd2);
-    m_n.mem_int = is_memop(e.u) & ls_core_reg;
-    m_n.creg = is_memop(e.u) & ls_creg;
+    m_n.memop = is_memop(e.u);
     m_n.ld = is_memop(e.u) & e.u.is_ld;
     m_n.ld_sz = e.u.sz; m_n.ld_sx = e.u.sx;
     m_n.fpl = is_memop(e.u) & e.u.fpl; m_n.fn5 = e.u.fn;
@@ -452,6 +465,10 @@ module sh4_core
   assign ok     = m.v & ~ex_any & ~rp_v;
 
   // on-chip registers owned by the core (TEA TRA EXPEVT INTEVT); the rest goes to the cache / store-queue block
+  logic m_mem_int, m_creg, m_core_sel;
+  assign m_core_sel = (m.ea[31:8] == 24'hFF0000) && (m.ea[7:2] == 6'h03 || m.ea[7:2] == 6'h08 || m.ea[7:2] == 6'h09 || m.ea[7:2] == 6'h0A);
+  assign m_mem_int  = m.memop & m_core_sel;
+  assign m_creg     = m.memop & (((m.ea[31:16] == 16'hFF00) && !m_core_sel) || (m.ea[31:27] == 5'b11110));
   logic [31:0] int_rdata, raw_ld;
   always_comb begin
     case (m.ea[7:2])
@@ -461,7 +478,7 @@ module sh4_core
       6'h0A:   int_rdata = reg_intevt;
       default: int_rdata = 32'd0;
     endcase
-    raw_ld = m.mem_int ? int_rdata : m.creg ? creg_rdata : dr_data;
+    raw_ld = m_mem_int ? int_rdata : m_creg ? creg_rdata : dr_data;
     case (m.ld_sz)
       2'd0: begin
         logic [7:0] b;
@@ -477,11 +494,11 @@ module sh4_core
       default: ld_val = big_endian ? bswap32(raw_ld) : raw_ld;
     endcase
   end
-  assign miss = m.v & m.ld & ~m.mem_int & ~m.creg & dr_miss & ~ex_any & ~rp_v;
-  assign dw_req  = ok & m.st & ~m.mem_int & ~m.creg;
+  assign miss = m.v & m.ld & ~m_mem_int & ~m_creg & dr_miss & ~ex_any & ~rp_v;
+  assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg;
   assign dw_addr = m.ea; assign dw_data = m.wdat; assign dw_be = m.st_be; assign dw_op = m.st_op;
-  assign creg_we    = ok & m.st & m.creg & (m.st_op == 3'd0);
-  assign creg_re    = ok & m.ld & m.creg;
+  assign creg_we    = ok & m.st & m_creg & (m.st_op == 3'd0);
+  assign creg_re    = ok & m.ld & m_creg;
   assign creg_addr  = m.ea;
   assign creg_wdata = m.wdat;
 
@@ -498,7 +515,7 @@ module sh4_core
   assign ret_n  = (ok & ~miss & m.last) ? 2'd1 : 2'd0;
   assign trc_v  = ok & ~miss;
   assign trc_pc = m.pc;
-  assign dbg_pc = ib0.v ? ib0.pc : fpc;
+  assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
 
   // =====================================================================================
   //  exceptions, interrupts, reset sequence
@@ -524,7 +541,7 @@ module sh4_core
   assign x_tgt = x_vec;
   assign irq_ack     = x_fire & (x_kind == 2'd1);
   assign irq_ack_nmi = x_fire & (x_kind == 2'd1) & x_is_nmi;
-  logic [31:0] spc_next;  assign spc_next = ib0.v ? ib0.pc : fpc;
+  logic [31:0] spc_next;  assign spc_next = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
 
   // =====================================================================================
   //  fetch queue control
@@ -558,7 +575,9 @@ module sh4_core
   assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
   assign pzw       = pz_pend | pz_seq;
   assign ib_room   = (!ib0.v) | (!ib1.v);
-  assign dec_take  = (qc != 5'd0) & ib_room & ~srw_pend & ~fe_redir & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
+  assign dec_take  = dq_v & ib_room & ~srw_pend & ~fe_redir & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
+  logic dq_load;
+  assign dq_load   = (qc != 5'd0) & (~dq_v | dec_take) & ~fe_redir & ~x_start;
   always_comb begin
     for (int j = 0; j < 4; j++) hw[j] = big_endian ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
   end
@@ -591,7 +610,7 @@ module sh4_core
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 32'h20 : 32'h0;
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
-      qh <= 4'd0; qt <= 4'd0; qc <= 5'd0; fpc <= 32'hA000_0000; dec_ds <= 1'b0;
+      qh <= 4'd0; qt <= 4'd0; qc <= 5'd0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
       rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0;
     end else begin
@@ -641,7 +660,7 @@ module sh4_core
           endcase
         end
         if (m.sleep) sleep_q <= 1'b1;
-        if (m.st && m.mem_int) begin
+        if (m.st && m_mem_int) begin
           case (m.ea[7:2])
             6'h03: reg_tea    <= m.wdat;
             6'h08: reg_tra    <= m.wdat;
@@ -689,7 +708,7 @@ module sh4_core
       end
 
       // FP serialisation
-      if (iss && u.fe && fpu_ser && !ib0.ex) fp_ser_act <= 1'b1;
+      if (iss && u.fe && fpu_ser && !ib0_ex) fp_ser_act <= 1'b1;
       else if (!fpu_busy && !e_fplong && !m_fplong) fp_ser_act <= 1'b0;
 
       // ---------------------------------------------------------------- fetch unit
@@ -697,8 +716,11 @@ module sh4_core
       if (x_start || (fe_redir && !x_fire)) f_stale <= f_infl_n;
       else if (if_rvalid && f_stale != 3'd0) f_stale <= f_stale - 3'd1;
       // DEC state
-      if (x_start || fe_redir) dec_ds <= (keep_ds && !x_start) ? 1'b0 : 1'b0;
-      else if (dec_take) dec_ds <= dp.dly & ~d_ex & ~d_seq | (dp.dly & ~d_ex & d_seq);
+      if (x_start || fe_redir) dec_ds <= 1'b0;
+      else if (dec_take) dec_ds <= dp.dly;
+      if (x_start || fe_redir) dq_v <= 1'b0;
+      else if (dq_load) begin dq_v <= 1'b1; dq_ir <= q_h[qh]; dq_pz <= q_pz[qh]; dq_pc <= fpc; end
+      else if (dec_take) dq_v <= 1'b0;
       if (x_start) begin
         f_halt <= 1'b1; pz_pend <= 1'b0; qc <= 5'd0; qt <= qh;
       end else begin
@@ -708,8 +730,8 @@ module sh4_core
           qh <= qh; qc <= 5'd0; qt <= qh;
         end else begin
           if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
-          qh <= qh + {3'b000, dec_take}; if (dec_take) fpc <= fpc + 32'd2;
-          qc <= qc - {4'd0, dec_take} + {2'b00, enq_n} + {4'd0, pzw};
+          qh <= qh + {3'b000, dq_load}; if (dq_load) fpc <= fpc + 32'd2;
+          qc <= qc - {4'd0, dq_load} + {2'b00, enq_n} + {4'd0, pzw};
           qt <= qt + {1'b0, enq_n} + {3'b000, pzw};
           if (pz_pend) pz_pend <= 1'b0;
           if (pz_seq) f_halt <= 1'b1;

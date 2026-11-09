@@ -29,6 +29,7 @@ rm -rf $D; mkdir -p $D/rtl; cp ${RTL_DIR:-$T/rtl}/*.sv $D/rtl/; cp ${SDC:-$T/qua
     *)    echo 'set_global_assignment -name OPTIMIZATION_MODE "BALANCED"' ;;
   esac
   echo 'set_global_assignment -name ALLOW_ANY_RAM_SIZE_FOR_RECOGNITION ON'
+  echo "set_global_assignment -name FITTER_EFFORT \"${EFFORT:-STANDARD FIT}\""
 } > p.qsf
 echo 'PROJECT_REVISION = "p"' > p.qpf
 Q=$QUARTUS_BIN

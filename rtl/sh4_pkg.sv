@@ -257,8 +257,11 @@ package sh4_pkg;
     logic [31:0] pc;
     logic [15:0] ir;
     logic        pz;        // poisoned entry (instruction fetch fault)
-    logic        ex;        // decode-time exception (u is neutralised)
-    logic [11:0] ecode;
+    logic        ill;       // illegal (or illegal in a delay slot) whatever the mode
+    logic        priv;      // privileged: illegal in user mode
+    logic        fpud;      // FPU instruction: disabled when SR.FD
+    logic [1:0]  agb;       // address generation: base 0 = register, 1 = GBR, 2 = zero
+    logic [2:0]  agi;       // ... index 0 = zero, 1 = immediate, 2 = R0, 3 = minus size, 4 = plus size
     logic        ds;        // delay-slot instruction
     uop_t        u;
     logic [4:0]  pa, pb, pr, pw0, pw1;     // physical registers (bank resolved at decode)
@@ -279,7 +282,7 @@ package sh4_pkg;
     logic [11:0] ecode;
     logic        pred;
     logic [4:0]  pw0, pw1;
-    logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass)
+    logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores
     logic [2:0]  sa, sb, sr;     // forwarding selects (registered): {W port 1, W port 0, M port 0}
   } ebun_t;
 
@@ -298,8 +301,7 @@ package sh4_pkg;
     logic        st;           // store or maintenance operation presented at M
     logic [3:0]  st_be;
     logic [2:0]  st_op;        // 0 store, 1 OCBI, 2 PREF
-    logic        mem_int;      // address hits an on-chip control register owned by the core
-    logic        creg;         // ... or one owned by the cache / store-queue block
+    logic        memop;        // a load / store / maintenance access (its address is classified in MEM)
     logic        ld;
     logic [1:0]  ld_sz;
     logic        ld_sx;

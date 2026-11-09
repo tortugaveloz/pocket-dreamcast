@@ -508,25 +508,35 @@ module sh4_decode
         case (ir[3:0])
           4'h6, 4'h8, 4'h9: begin   // loads: low address first; @Rm+ gets a final ADD (a replayed load must find the pointer unchanged)
             w_lo = big_endian ? bn : (bn | 5'd1);  w_hi = big_endian ? (bn | 5'd1) : bn;
-            seq_last = (ir[3:0] == 4'h9) ? (seq_step == 3'd2) : (seq_step == 3'd1);
+            seq_last = (ir[3:0] == 4'h9 || ir[3:0] == 4'h6) ? (seq_step == 3'd2) : (seq_step == 3'd1);
             if (ir[3:0] == 4'h9 && seq_step == 3'd2) begin
               s.fp = 1'b0; s.grp = G_EX; s.is_alu = 1'b1; s.aop = A_ADD; s.use_a = 1'b1; s.ra = R(m); s.b_imm = 1'b1; s.imm = 32'd8; s.wr0 = 1'b1; s.wd0 = R(m);
+            end else if (ir[3:0] == 4'h6 && seq_step == 3'd0) begin   // @(R0,Rm): the address first (one adder in the load/store unit)
+              s.fp = 1'b0; s.grp = G_EX; s.is_alu = 1'b1; s.aop = A_ADD; s.use_a = 1'b1; s.ra = R(m); s.use_b = 1'b1; s.rb = R(0); s.wr0 = 1'b1; s.wd0 = T1;
             end else begin
               s.fpl = 1'b1; s.fop = F_LD; s.is_ld = 1'b1; s.sz = 2'd2; s.use_a = 1'b1; s.ra = R(m);
-              s.fn = (seq_step == 3'd0) ? w_lo : w_hi;
-              if (ir[3:0] == 4'h6) begin s.am = AM_R0; s.use_r0 = 1'b1; s.imm = (seq_step == 3'd0) ? 32'd0 : 32'd4; end
-              else begin s.am = (seq_step == 3'd0) ? AM_REG : AM_DISP; s.imm = 32'd4; end
+              if (ir[3:0] == 4'h6) begin
+                s.ra = T1; s.fn = (seq_step == 3'd1) ? w_lo : w_hi; s.am = (seq_step == 3'd1) ? AM_REG : AM_DISP; s.imm = 32'd4;
+              end else begin
+                s.fn = (seq_step == 3'd0) ? w_lo : w_hi;
+                s.am = (seq_step == 3'd0) ? AM_REG : AM_DISP; s.imm = 32'd4;
+              end
             end
           end
           4'h7, 4'hA, 4'hB: begin   // stores
             w_lo = big_endian ? bm : (bm | 5'd1);  w_hi = big_endian ? (bm | 5'd1) : bm;
-            s.fps = 1'b1; s.fop = F_ST; s.is_st = 1'b1; s.sz = 2'd2; s.use_a = 1'b1; s.ra = R(n);
-            if (ir[3:0] == 4'hB) begin   // @-Rn: the first access is the high address
-              s.fm = (seq_step == 3'd0) ? w_hi : w_lo; s.am = AM_PRE; s.wr0 = 1'b1; s.wd0 = R(n);
+            seq_last = (ir[3:0] == 4'h7) ? (seq_step == 3'd2) : (seq_step == 3'd1);
+            if (ir[3:0] == 4'h7 && seq_step == 3'd0) begin
+              s.fp = 1'b0; s.grp = G_EX; s.is_alu = 1'b1; s.aop = A_ADD; s.use_a = 1'b1; s.ra = R(n); s.use_b = 1'b1; s.rb = R(0); s.wr0 = 1'b1; s.wd0 = T1;
             end else begin
-              s.fm = (seq_step == 3'd0) ? w_lo : w_hi;
-              if (ir[3:0] == 4'hA) begin s.am = (seq_step == 3'd0) ? AM_REG : AM_DISP; s.imm = 32'd4; end
-              else begin s.am = AM_R0; s.use_r0 = 1'b1; s.imm = (seq_step == 3'd0) ? 32'd0 : 32'd4; end
+              s.fps = 1'b1; s.fop = F_ST; s.is_st = 1'b1; s.sz = 2'd2; s.use_a = 1'b1; s.ra = R(n);
+              if (ir[3:0] == 4'hB) begin   // @-Rn: the first access is the high address
+                s.fm = (seq_step == 3'd0) ? w_hi : w_lo; s.am = AM_PRE; s.wr0 = 1'b1; s.wd0 = R(n);
+              end else if (ir[3:0] == 4'hA) begin
+                s.fm = (seq_step == 3'd0) ? w_lo : w_hi; s.am = (seq_step == 3'd0) ? AM_REG : AM_DISP; s.imm = 32'd4;
+              end else begin
+                s.ra = T1; s.fm = (seq_step == 3'd1) ? w_lo : w_hi; s.am = (seq_step == 3'd1) ? AM_REG : AM_DISP; s.imm = 32'd4;
+              end
             end
           end
           default: begin   // FMOV DRm/XDm, DRn/XDn: both words
