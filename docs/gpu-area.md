@@ -11,37 +11,47 @@ Everything in this file is **measured** unless the row says *estimate*.
 
 ## Blocks built
 
-| Block | Configuration | ALMs | Registers | M10K | DSP | Setup slack 85 C / 0 C (ns) | Hold, worst corner (ns) | Fmax 85 C (MHz) | Closes |
+Current versions (round 2, area reduced; all close at 100 MHz):
+
+| Block | Configuration | ALMs | Registers | M10K | DSP | Setup slack 85 C / 0 C (ns), s1; s2 | Hold, worst (ns) | Fmax 85 C (MHz) | Closes |
 |---|---|---|---|---|---|---|---|---|---|
-| ISP (`isp_tile`) | L = 4, autosort | 2,985 (2,977-2,992) | 4,261 (4,252-4,269) | 35 | 6 | s1 +0.117 / +0.046, s2 -0.484 / -0.212 | +0.125 | 98.3 (95.4-101.2) | **yes** (seed 1) |
-| ISP | L = 4, no autosort | 2,316 (2,301-2,330) | 3,727 (3,707-3,746) | 19 | 6 | s1 +0.434 / +0.468, s2 +0.816 / +0.842 | +0.053 | 106.7 (104.5-108.9) | yes (both) |
-| ISP | L = 2, autosort | 2,088 (2,077-2,099) | 3,636 (3,628-3,643) | 35 | 6 | s1 +0.393 / +0.429, s2 +0.544 / +0.599 | +0.063 | 104.9 (104.1-105.8) | yes (both) |
-| ISP | L = 8, autosort (previous version) | 5,031 (one seed) | 5,799 | 63 | 6 | -3.39 | | 74.7 | no |
-| TSP back end (`tsp_shade`) | filter, instruction, offset, fog, alpha test, blend, 2 colour buffers, write-back packing | 748 (747-749) | 1,003 (1,001-1,005) | 13 | 20 | s1 +1.367 / +1.090, s2 +1.472 / +1.120 | +0.074 | 116.5 (115.8-117.3) | yes (both) |
+| ISP (`isp_tile`) | L = 4, autosort | 2,705 (2,702-2,708) | 3,138 (3,131-3,144) | 29 | 2 | +0.220 / +0.354; +0.420 / +0.403 | +0.056 | 103.3 (102.3-104.4) | yes (both) |
+| TSP back end (`tsp_shade`) | | 712 (711-712) | 777 (772-781) | 14 | 20 | +1.932 / +1.593; +1.719 / +1.674 | +0.084 | 122.4 (120.8-124.0) | yes (both) |
+| **`gpu_top`** (the two above, registers, palette RAM, interim command decoder, tile sequencer, write-back, sync generator) | balanced | **3,665 (3,664-3,666)** | 5,199 (5,185-5,213) | **54** | **23** | +0.553 / +0.645; +0.291 / +0.223 | +0.050 | 104.4 (103.0-105.9) | **yes (both)** |
+| `gpu_top` | area-optimised synthesis (`AGGRESSIVE AREA`) | 3,400 (3,392-3,407) | 5,185 (5,158-5,212) | 54 | 23 | -1.314 / -0.979; -1.247 / -0.795 | +0.053 | 88.7 (88.4-88.9) | no |
 
-History of the ISP (L = 4, autosort), same flow: first version 3,503 (3,501-3,505) ALMs, 71 MHz (read-during-write bypass
-logic around the buffers, a combinational ready chain, the float conversion in one stage); second 3,030 (3,029-3,032), 85-89
-MHz; third (above) closes. The first TSP back end (each 8-bit product inferred separately, two products a stage) took 36 DSP
-blocks and ran at 75 MHz (651 ALMs); with a stage per multiplication it closed with 27 DSP blocks (686 ALMs: Quartus gives
-every inferred multiplication its own DSP block, also in the two-per-block modes); with the products that share a factor
-made two at a time in one 27 x 10 multiplication, 20 (above).
+Inside `gpu_top` (balanced, seed 1, the fitter's split): ISP 2,458 ALMs, TSP back end 509 (some of its inputs are constant
+there), the rest 697 (the registers' copies the hardware reads, the interim command decoder's 384-bit burst buffer, the tile
+sequencer, the write-back with its address stepping and beat queue, the sync generator). The DSP blocks: ISP 2, TSP 20, the
+write-back's row offset 1.
 
-Autosort costs 669 ALMs, 534 registers and 16 M10K at L = 4 (2,985 against 2,316). L = 2 saves 897 ALMs against L = 4
-(the four lanes' depth conversion and compare are about 225 ALMs a lane); its cost in speed is in docs/gpu.md 4.4.
+**Checkpoint for the combined CPU + GPU fit: commit `a37a01b` on branch `gpu`** (`rtl/gpu/gpu_top.sv` with `isp_tile`,
+`tsp_shade`, `gpu_delay`, `gpu_sdpram`): `gpu_top` closes 100 MHz on both seeds standalone (balanced synthesis), every
+built block reachable from its ports, and its end-to-end test passes (`sim/gpu`, `make gpu`, 24 seeds). Its ports are in
+docs/gpu.md 11.
 
-### Where the ISP's ALMs go (seed 1, L = 4, autosort)
+### Before and after (round 1 -> round 2)
 
-The block is one entity (the buffers are its only sub-blocks), so the split is from the fitter's summary and the RTL:
-2,977 ALMs, of which 1,161 hold registers only, 1,595 logic only, 766 both. The 4,265 registers are about: the setup pipeline
-P0-P4 with its copies of the vertices (about 1,100), the products and the record buffers RB/RO (about 900), the walker (about
-400), the four lanes' stages S1-S4 with the buffers' words for the autosort compare (about 1,500), control (about 300).
-DSP: 6 (the two 34 x 22 products of the setup). M10K: 35 (per lane: depth 1, two tag sets 2, two candidate sets 4; the
-per-triangle fields 6).
+| Block | ALMs | Registers | M10K | DSP | Slack 85 C, best seed (ns) | What the saving cost |
+|---|---|---|---|---|---|---|
+| ISP, L = 4, autosort | 2,985 -> **2,705** (-280, -9 %) | 4,261 -> 3,138 (-26 %) | 35 -> 29 | 6 -> **2** | +0.117 -> +0.420 | Setup sequenced on the command's registers instead of a five-stage pipeline: a triangle-tile pair costs at least ~9 clocks instead of ~5 (measured, 60 tiles of tiny triangles: 14.2 instead of 7.0 clocks a pair of 1-4 pixels; 13 pixels and larger unchanged: 18.5 / 17.2, 42.5 / 42.3, 171 / 171). Depth kept modulo 2^35 (exact for covered pixels: no precision lost; the model checks it). Depth products in two 17-bit halves: no precision lost. |
+| TSP back end | 748 -> **712** (-36) | 1,003 -> 777 | 13 -> 14 | 20 -> 20 | +1.472 -> +1.932 | Control fields in delay lines in block RAM; the packed lerps with nothing around the multipliers (the operand by concatenation, the rounding and the bias folded into the other operand a stage ahead). Nothing lost: bit-exact with the round-1 model. |
 
-Where it can be cut later (not done: the first version favours function and timing): keep the vertices in the slot RAM
-instead of the P stages (about -150 ALMs), narrow the walker's 42-bit edge values to the 34 bits a tile needs (about -60),
-compare the candidates' keys in S3 and carry only the results (about -150), share one record buffer instead of RB + RO
-(about -100), L = 2 (row above).
+Round 1's other measurements (same flow): ISP L = 4 without autosort 2,316 ALMs / 19 M10K; L = 2 with autosort 2,088 ALMs
+(both close); L = 8 with autosort 5,031 ALMs, 75 MHz (first version). Autosort costs about 670 ALMs and 16 M10K; L = 2 saves
+about 900 ALMs (those differences were measured on round 1's version and are expected to be a little smaller now).
+History: the ISP's first version was 3,503 ALMs at 71 MHz (read-during-write bypass logic around the buffers, a combinational
+ready chain, the float conversion in one stage); the TSP back end's first version took 36 DSP blocks at 75 MHz (two
+products a stage), 27 with a stage per product, 20 with products that share a factor made two at a time in one
+multiplication (Quartus gives every inferred multiplication its own DSP block, even in its two-per-block modes).
+
+### Where the ISP's ALMs are now (L = 4, autosort)
+
+About 3,140 registers: the four lanes' stages S1-S4 with the buffer words for the autosort compares (about 1,500), the
+walker and the record buffer (about 800), the command registers P0 and the products (about 450), control (about 300).
+Next cuts (estimates): compare the candidates' keys as soon as the buffer words arrive and carry only the results (about
+-150 ALMs; needs the float conversion a stage earlier), let the next triangle's setup start during the products (about +40
+ALMs, back to ~5 clocks a pair), L = 2 (about -900).
 
 ## Blocks not built yet (estimates)
 
@@ -60,15 +70,16 @@ compare the candidates' keys in S3 and carry only the results (about -150), shar
 
 | | ALMs | DSP | M10K |
 |---|---|---|---|
-| Measured: ISP (L = 4, autosort) + TSP back end | 3,733 | 26 | 48 |
-| Estimated: the blocks not built (table above) | 4,550-7,150 | 11-17 | 43-62 |
-| **GPU, first complete version (estimate)** | **8,300-10,900** | **37-43** | **91-110** |
+| Measured: `gpu_top` (ISP L = 4 with autosort, TSP back end, registers, palette, sequencer, write-back, SPG) | 3,665 | 23 | 54 |
+| Estimated: the blocks not built (table above, less the parts of registers, SPG and write-back now built, less the interim decoder) | 3,800-6,200 | 11-17 | 35-55 |
+| **GPU, complete (estimate)** | **7,500-9,900** | **34-40** | **89-109** |
 
-The ISP came out at about twice what docs/gpu.md first assumed for it (1,000-1,500): the estimates of the blocks not
-built are kept as they were, so the total's range is likely optimistic in the same way for the TSP front end and the TA.
+The estimates of the blocks not built are kept from round 1; the ISP came out at about twice its first estimate, so they
+are probably optimistic.
 
-Against the device (18,480 ALMs, 66 DSP, about 308 M10K): the CPU is about 8,300 ALMs, 8 DSP, 32 M10K today; AICA, Holly's
-system side, the memory controllers and the APF bridge and video are estimated at 6,100-8,100 ALMs (docs/gpu.md 8.2). With
-this GPU the whole console is estimated at 22,700-27,300 ALMs: **it does not fit as built today**; it needs 4,000-9,000 ALMs
-less in all. DSP blocks (about 50-57 of 66) and M10K (about 150-180 of 308) fit. The area work after the first version is
-listed in docs/gpu.md 8.3.
+Against the device (18,480 ALMs, 66 DSP, about 308 M10K; MIRLO64's practical ceiling about 17,900-18,200 ALMs): the CPU's
+intermediate fits (coordinator, round 2) are about 5,500 ALMs / 26 M10K / 4 DSP with FIPR/FTRV serial on the FMA unit, 6,490
+/ 28 / 8 with the parallel dot unit; AICA, Holly's system side, the memory controllers and the APF bridge and video are
+estimated at 6,100-8,100 ALMs. With the CPU at 5,500 the console comes to about 19,100-23,500 ALMs (20,100-24,500 with
+the parallel dot unit), against a practical ceiling of about 18,000: **1,000-5,500 ALMs too many**, before the GPU's next
+cuts (below and docs/gpu.md 8.3). DSP blocks (about 42-54 of 66) and block RAM (about 150-175 of 308) fit.

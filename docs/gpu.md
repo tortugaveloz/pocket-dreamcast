@@ -2,8 +2,8 @@
 
 Design document for the Dreamcast's graphics processor on the Analogue Pocket's Cyclone V (5CEBA4F23C8: 18,480 ALMs, 66 DSP
 blocks, about 308 M10K). Decisions taken by the user: **the GPU runs at 100 MHz, its original clock, on the single 100 MHz
-system clock** shared with the SH-4; **a complete, working first version comes first** and its area is reduced afterwards
-(the 4,000-6,000 ALM target first given is not a constraint of this version; area is measured and reported). Measured area per block: [gpu-area.md](gpu-area.md). Sources and what was read: section 10.
+system clock** shared with the SH-4; a complete, working version is the goal, **with area a first-class goal** (round 2:
+"optimiza la GPU"), and the GPU is to be fitted together with the CPU (`gpu_top`, section 11). Measured area per block: [gpu-area.md](gpu-area.md). Sources and what was read: section 10.
 
 Everything below is labelled either **measured** (RTL simulated, or a Quartus fit of this repository) or **estimated** (a
 reasoned figure that has not been built). Estimates are given with a range.
@@ -28,12 +28,14 @@ reasoned figure that has not been built). Estimates are given with a range.
   **Deferred** (rare in games; each one the user's decision, section 3): bump mapping, trilinear filtering (bilinear on the
   nearest mip level until then), anisotropic filtering, the secondary accumulation buffer, the frame-buffer scaler
   (super-sampling, flicker filter), the 16 x 16 tile mode.
-* **Built and measured** (gpu-area.md): the ISP (setup, 4 pixels a clock, depth test, autosort, tag buffers): 2,985 ALMs, 6
-  DSP, 35 M10K, **closes 100 MHz**; the TSP back end (bilinear filter, shading instruction, offset, fog, alpha test, blending,
-  colour buffers, write-back packing): 748 ALMs, 20 DSP, 13 M10K, closes 100 MHz (116 MHz).
-* **Area (section 8): the complete GPU is estimated at 8,300-10,900 ALMs, 37-43 DSP, 91-110 M10K. With the CPU as it is today
-  and the rest of the console, the estimate is 22,700-27,300 ALMs against 18,480: the first complete version will not fit**
-  and needs 4,000-9,000 ALMs less in all; section 8.3 lists where. DSP blocks and block RAM fit.
+* **Built and measured** (gpu-area.md, round 2): the ISP (setup, 4 pixels a clock, depth test, autosort, tag buffers):
+  2,705 ALMs, 2 DSP, 29 M10K; the TSP back end (bilinear filter, shading instruction, offset, fog, alpha test, blending,
+  colour buffers, write-back packing): 712 ALMs, 20 DSP, 14 M10K; **`gpu_top`** (both, with the registers, palette RAM,
+  interim command input, tile sequencer, write-back to video memory and sync generator, section 11): **3,665 ALMs, 23 DSP,
+  54 M10K, closes 100 MHz on both seeds** (commit `a37a01b`, the checkpoint for the combined CPU + GPU fit).
+* **Area (section 8): the complete GPU is estimated at 7,500-9,900 ALMs, 34-40 DSP, 89-109 M10K. With the CPU's current
+  5,500-6,500 and the rest of the console, about 19,100-24,500 ALMs against a practical ceiling of about 18,000: it does not
+  fit yet** (1,000-5,500 too many); section 8.3 lists where the rest can come from. DSP blocks and block RAM fit.
 * **Bandwidth (section 7):** a typical 640 x 480 scene at 60 frames/s needs about 280 MB/s of video-memory traffic (estimate:
   texture reads are the largest and least certain term). The Pocket can give that only with both PSRAMs in synchronous burst
   mode at 100 MHz (unverified: their speed grade is unknown) or with the frame buffers moved to the SDRAM.
@@ -228,15 +230,18 @@ reads that set (`tsp_set`, `tsp_addr`: L pixels a read, one clock of latency: ta
 
 ### 5.2 Per-tile setup
 
-Pipeline P0-P4 (a stage moves on when the next is empty: the flow control is registered, a triangle every two clocks at
-most): the triangle's box (covered pixel columns `(min + 7) >> 4 .. (max - 8) >> 4`, pixel centres at
+Sequenced on the registers that took the command (P0), one triangle at a time: c0 the three comparisons of x and of y,
+c1 the covered pixel range, c2 the clamp to the tile, then five sums of two products, one a clock, on two 21 x 22 multipliers
+(2 DSP blocks): the three edges, then the depth plane's low and high halves (dzx, dzy split at bit 17). The record for the
+walker (RO) is built in place; the next triangle's products start when the walker has taken it, so a triangle-tile pair
+costs at least about 9 clocks (the first version's five-stage pipeline: about 5; it cost 280 ALMs, 1,100 registers and 4 DSP
+blocks more). The box: (covered pixel columns `(min + 7) >> 4 .. (max - 8) >> 4`, pixel centres at
 16 i + 8 sixteenths), clamped to the tile and aligned to L; the edge coefficients (a = y_a - y_b, b = x_b - x_a); the
 differences from the box's first sample to the vertices. Then four sums of two products (three edges, depth), one a clock
-on two multipliers (34 x 22 bits), with the bias (top-left rule) and z0 as a third addend, saturated: an edge value beyond
-+-2^33 has one sign over the whole tile; the depth at the box's corner fits +-2^40. A new triangle every 4-6 clocks.
-Empty pairs (box outside the tile) are dropped there. The triangle's depth plane, tag and modes are written into a small
-RAM when the command is taken (8 slots, a slot busy until its triangle is dropped or reaches the walker's input); the
-stages carry the slot number.
+with the bias (top-left rule) and z0 as a third addend. An edge value is saturated to +-2^33 (beyond that it has one
+sign over the whole tile); the depth is kept **modulo 2^35**, here and in the lanes: the depth of a covered pixel is within
+[0, 2^32], so modular arithmetic gives it exactly, and the lanes need 35 bits instead of 42. Empty pairs (box outside the
+tile) are dropped at c2.
 
 ### 5.3 Rasteriser
 
@@ -294,7 +299,10 @@ clock and packs it: 0555 (K bit), 565, 4444, 1555 (alpha threshold), 888, 0888, 
 (`f + f[7]`). The PowerVR2's own rounding is not documented; this is the specification of this design (the model in
 `sim/gpu/tb_tsp.cpp`). The colour buffer is read 5 stages before it is written; a pixel still in those stages holds the
 input back. Products that share a factor (filter, fog) are made two at a time in one multiplication, because Quartus gives
-every inferred multiplication its own DSP block: 20 DSP blocks (27 without).
+every inferred multiplication its own DSP block: 20 DSP blocks (27 without). The control fields each stage needs (base
+and offset colours, modes, the pixel's address for the colour buffer's read and write) travel in delay lines in block RAM
+(`gpu_delay`: a 16-entry circular buffer read N - 1 entries behind the write; the pipeline never stops, so it is exactly N
+registers): 200 registers fewer, one more M10K, 15 ALMs fewer.
 
 ## 6. Memory map (video memory, 8 MiB)
 
@@ -355,8 +363,9 @@ PSRAMs' maximum synchronous clock.**
 
 | Block | ALMs | DSP | M10K | Status |
 |---|---|---|---|---|
-| ISP (setup, L = 4, autosort, buffers) | 2,985 | 6 | 35 | **measured**, closes 100 MHz |
-| TSP back end (filter, instruction, offset, fog, alpha test, blend, colour buffers, packing) | 748 | 20 | 13 | **measured**, closes 100 MHz |
+| ISP (setup, L = 4, autosort, buffers) | 2,705 | 2 | 29 | **measured**, closes 100 MHz |
+| TSP back end (filter, instruction, offset, fog, alpha test, blend, colour buffers, packing) | 712 | 20 | 14 | **measured**, closes 100 MHz |
+| `gpu_top`: the two above with registers, palette, interim command input, sequencer, write-back, SPG | 3,665 | 23 | 54 | **measured**, closes 100 MHz |
 | ISP additions: punch-through, modifier volumes, pre-sort | 300-550 | 0 | 0-2 | estimate |
 | Object-list walker, record fetch | 300-400 | 0 | 2 | estimate |
 | TA (FIFO, parser, conversions, per-triangle setup, binning) | 1,000-1,700 | 2-3 | 6-10 | estimate |
@@ -368,20 +377,21 @@ PSRAMs' maximum synchronous clock.**
 
 ### 8.2 Against the device
 
-GPU total (gpu-area.md): 8,300-10,900 ALMs, 37-43 DSP, 91-110 M10K, of which 3,733 ALMs, 26 DSP and 48 M10K are measured.
-The chip-level estimate: CPU about 8,300 today (being reduced; 6,000-7,000 is the target),
+GPU total (gpu-area.md): 7,500-9,900 ALMs, 34-40 DSP, 89-109 M10K, of which 3,665 ALMs, 23 DSP and 54 M10K are measured
+(`gpu_top`). The chip-level estimate: CPU 5,500 (FIPR/FTRV serial on the FMA unit) to 6,490 (parallel dot unit), intermediate fits,
 AICA (ARM7 1,500-2,000, 64 channels 1,000-1,500, DSP 800-1,000), Holly's system side (bus, DMA, interrupts, GD-ROM, Maple)
 1,000-1,500, memory controllers (SDRAM + synchronous PSRAM: MIRLO64 measured +389 ALMs for the synchronous PSRAM controller
 over the asynchronous one) 800-1,100, APF bridge and video output about 1,000. MIRLO64 shows the practical ceiling: a full
 design at 17,900-18,200 ALMs (97-98 %) closes timing on few seeds, and at 1,850 LABs the fitter fails by LAB count before the
-ALM count. With the GPU estimate above the console comes to 22,700-27,300 ALMs (gpu-area.md, "Total").
+ALM count. With the GPU estimate above the console comes to 19,100-24,500 ALMs (gpu-area.md, "Total").
 
 ### 8.3 Where the area can come from after the first version
 
 Measured or estimated savings, in order of least harm (none is applied in the first version):
 
-0. The ISP's registers (4,261 flip-flops, 1,161 ALMs of registers only): vertices kept in the slot RAM, narrower walker
-   values, the candidates' compares a stage earlier, one record buffer instead of two: about 400-500 ALMs (estimate).
+0. Done in round 2: the ISP's setup sequenced and narrowed (-280 ALMs, -4 DSP), the TSP back end's control in delay lines
+   and its packed lerps (-36 ALMs). Next: the candidates' compares a stage earlier in the ISP (about -150), the interim
+   command decoder's 384-bit buffer goes when the TA arrives (about -100).
 1. ISP at L = 2 (the triangle setup's rate dominates small triangles anyway; large triangles and many translucent layers slow
    down). Saving: 897 ALMs (measured).
 2. TSP: palette and YUV bilinear at half rate, fog table only (no per-pixel fog), offset colour without its own
@@ -431,6 +441,29 @@ Clean room. Read for behaviour and register/format names only; no code or tables
   memory; to be re-read against them before the TA and TSP are written).
 * Public descriptions of tile-based deferred rendering (PowerVR's own papers and patents on the ISP's per-tile hidden
   surface removal): the architecture of section 2.
+* KallistiOS `kernel/arch/dreamcast/include/dc/pvr/pvr_regs.h` (BSD): the register offsets used by `gpu_top` (round 2).
 * Not looked at: emulator sources (flycast, reicast, redream) and any Sega SDK document.
 * MIRLO64 (same author): `docs/rdp.md`, `docs/psram.md`, `docs/mips.md` for the Pocket's measured memory figures and area
   ceiling. No code taken.
+
+## 11. `gpu_top` (`rtl/gpu/gpu_top.sv`)
+
+The GPU as one block for the combined CPU + GPU design: plain synchronous ports on the 100 MHz clock.
+
+| Port | Signals | Protocol |
+|---|---|---|
+| Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM. The offsets follow KallistiOS's `pvr_regs.h`. |
+| TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Until the TA is built, a burst on area 3 is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. |
+| Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB 64-bit view. Unused until the object-list walker and the TSP front end exist. |
+| Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order. |
+| Interrupts | `irq_render_done, irq_list_end[4:0], irq_vblank_in, irq_vblank_out, irq_hblank` | one-clock pulses; the list ends are zero until the TA exists. |
+| Video | `vid_ce, vid_hs, vid_vs, vid_de, vid_rgb[23:0]` | a pixel every four clocks (25 MHz); line and frame lengths from SPG_LOAD (800 x 525 when zero), blanking from SPG_HBLANK / SPG_VBLANK; the picture is the border colour until the frame-buffer read-out is built. |
+
+Inside, besides the ISP and the TSP back end: the register RAM (512 words) and the palette RAM, the interim command decoder,
+a tile sequencer (it reads each finished pass's tags, L pixels a read, and offers them to the TSP back end one a clock,
+**shaded flat until the TSP front end is built**: the colour is the tag's low 24 bits, opaque, or alpha 0x80 blended
+source-alpha over the tile for a translucent layer; pixels without a tag in the opaque pass take ISP_BACKGND_T's low 24 bits),
+the write-back (each finished tile packed by FB_W_CTRL into 64-bit beats, a 16-beat queue in block RAM, bursts of four to
+FB_W_SOF1 with FB_W_LINESTRIDE; the 888-packed format is written as 0888 until the write-back handles 3-byte pixels), and the
+sync generator. `sim/gpu/tb_gpu.cpp` runs it end to end against the models (random tiles of opaque and translucent triangles,
+every pack mode, dither, random stalls of the video memory): 20 seeds pass.
