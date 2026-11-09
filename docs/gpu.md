@@ -28,16 +28,18 @@ reasoned figure that has not been built). Estimates are given with a range.
   **Deferred** (rare in games; each one the user's decision, section 3): bump mapping, trilinear filtering (bilinear on the
   nearest mip level until then), anisotropic filtering, the secondary accumulation buffer, the frame-buffer scaler
   (super-sampling, flicker filter), the 16 x 16 tile mode.
-* **Built and measured** (gpu-area.md, round 2): the ISP (setup, 4 pixels a clock, depth test, autosort, tag buffers):
-  2,705 ALMs, 2 DSP, 29 M10K; the TSP back end (bilinear filter, shading instruction, offset, fog, alpha test, blending,
-  colour buffers, write-back packing): 712 ALMs, 20 DSP, 14 M10K; **`gpu_top`** (both, with the registers, palette RAM,
-  interim command input, tile sequencer, write-back to video memory and sync generator, section 11): **3,665 ALMs, 23 DSP,
-  54 M10K, closes 100 MHz on both seeds** (commit `a37a01b`, the checkpoint for the combined CPU + GPU fit).
-* Round 3: the texel addressing (1,019 ALMs, 2 DSP) and decoding (152 ALMs, 3 DSP) of the TSP front end are built and
-  close 100 MHz standalone; not yet in `gpu_top` (section 5c).
-* **Area (section 8): the complete GPU is estimated at 8,700-10,900 ALMs, 34-40 DSP, 89-109 M10K. With the CPU's current
-  5,500-6,500 and the rest of the console, about 20,300-25,500 ALMs against a practical ceiling of about 18,000: it does not
-  fit yet** (2,300-6,500 too many); section 8.3 lists where the rest can come from. DSP blocks and block RAM fit.
+* **Built and measured** (gpu-area.md, round 4): **`gpu_top`** (section 11) = the ISP (setup, 4 pixels a clock, depth test,
+  autosort, tag sets that now also carry each fragment's 1/w), the **TSP front end** (parameter cache, perspective-correct
+  barycentrics, U/V and Gouraud colours, per-pixel mip level, texel addressing, a 4 KB 2-way texel cache with a VQ
+  code-book cache and a four-port palette, four texel decoders; sections 5c, 5d), the TSP back end (filter, shading
+  instruction, offset, fog, alpha test, blending, colour buffers, packing), registers, tile sequencer, write-back and sync
+  generator: **6,849 ALMs, 44 DSP, 120 M10K, closes 100 MHz** (seed 2 in every corner; seed 1 setup positive, hold
+  -0.003 ns). Commit `e64b9bc`, the checkpoint for the combined CPU + GPU fit. It still takes the interim ISP commands on
+  the TA port (no object-list walker or TA yet); the tag is the address of the triangle's TSP record.
+* **Area (section 8): the complete GPU is estimated at 9,300-11,000 ALMs, 47-51 DSP, 132-140 M10K. With the CPU's current
+  5,500-6,500 and the rest of the console, about 20,900-25,600 ALMs against a practical ceiling of about 18,000: it does not
+  fit yet** (2,900-7,600 too many); section 8.3 lists where the rest can come from. DSP blocks are tight (54-64 of 66),
+  block RAM fits.
 * **Bandwidth (section 7):** a typical 640 x 480 scene at 60 frames/s needs about 280 MB/s of video-memory traffic (estimate:
   texture reads are the largest and least certain term). The Pocket can give that only with both PSRAMs in synchronous burst
   mode at 100 MHz (unverified: their speed grade is unknown) or with the frame buffers moved to the SDRAM.
@@ -216,9 +218,12 @@ Per pixel: tag -> parameter (a small cache by tag: neighbouring pixels share the
 1/W and 8 colour channels (incremental, the pixels come in tile order), one reciprocal (table + one Newton step, 2 DSP),
 U and V (2 DSP), texture address (wrap/clamp/flip, mip level, twiddle = bit interleave, VQ index and codebook, palette),
 a four-bank texture cache (the 2 x 2 texels of a bilinear sample from four banks by the parity of u and v: a twiddled 2 x 2
-block is one 8-byte word), texel decode, bilinear filter, shading instruction, fog, blending into the tile colour buffer. The back end from the filter on is built (section 5b: 748 ALMs, 20 DSP, 13 M10K); the
-front end (parameter cache to texel decode) is estimated at 1,800-2,800 ALMs, 8-12 DSP, 25-35 M10K. Its rate depends on the
-texture cache: a miss fetches a 32-byte line (8 words of the 32-bit PSRAM pair: about 15 clocks at the measured burst efficiency).
+block is one 8-byte word), texel decode, bilinear filter, shading instruction, fog, blending into the tile colour buffer.
+As built (round 4, sections 5c, 5d, 5b): the per-pixel 1/w comes from the ISP with the tag, so the TSP evaluates only two
+planes (perspective-correct barycentrics) instead of 1/w and 10 attribute planes; the texel cache holds whole 64-bit words
+in two true-dual-port copies (four reads a clock for every texture layout) rather than four banks by texel parity. Front
+end 3,019 ALMs, 21 DSP, 62 M10K inside `gpu_top`; back end 522 ALMs, 20 DSP, 14 M10K. Its rate depends on the texture
+cache: a missing 32-byte line costs the memory's latency (four beats) and about 10 clocks of replay.
 
 ## 5. The ISP as built (`rtl/gpu/isp_tile.sv`)
 
@@ -288,19 +293,85 @@ of the exact plane through the rounded vertices. A triangle whose 1/w changes by
 (a sliver of an almost edge-on plane, under half a pixel thick across the gradient) gets its slope clamped: its few pixels
 take a wrong depth (1.2 % of the random triangles of that test, far fewer in real scenes, where such slivers are rare).
 
-## 5c. The TSP front end, first part (`rtl/gpu/tsp_texel.sv`, round 3)
+## 5c. The TSP front end, texels (`rtl/gpu/tsp_texel.sv`, `rtl/gpu/tsp_tcache.sv`, rounds 3-4)
 
-`tsp_texel` turns the integer texel coordinates of a bilinear quad's top-left texel into the four texels' video-memory
-addresses, a quad a clock, in five stages: the inputs registered; wrap, clamp (TSP word bits 16/15) or flip (18/17) in each
-direction; the index (twiddled: Morton order with v in the even bits inside the smaller side's square blocks, the blocks one
-after the other; non-twiddled: row-major with the width or TEXT_CONTROL's stride); its two parts added; the byte address from
-the texture control word's base and a mip-level offset given by the caller (16-bit texels 2 bytes, 8-bit palette 1, 4-bit
-palette half a byte with the low nibble first; VQ: the index byte of the 2 x 2 block at base + 2048, with the texel's place
-in the block for the code-book read that follows). `tsp_texdec` turns one texel into ARGB8888 in three stages (1555, 565,
-4444 with the bits repeated; YUV422 from the texel and its pair; palette entries in PAL_RAM_CTRL's format; bump maps opaque
-white until they are built). Both are checked against models written from these definitions (`sim/gpu/tb_tex.cpp`,
-`make tex`: 5 x 100,000 random cases each). Not built yet: the texel cache between them (reading video memory, the VQ code
-book and the palette RAM), the parameter fetch, the attribute planes and 1/w, the mip level.
+**Addressing** (`tsp_texel`): the integer texel coordinates of a bilinear quad's top-left texel -> the four texels'
+video-memory addresses, a quad a clock, five stages: the inputs registered; wrap, clamp (TSP word bits 16/15) or flip
+(18/17) in each direction; the index; the rows' addresses; the byte addresses. Sizes are log2, 1 to 1024 texels (mip
+levels below 8 x 8 included). The index is a sum **F(u) + G(v)** of a part that depends on the column only and one that
+depends on the row only: twiddled (Morton order, v in the even bits, inside square blocks of the smaller side, the blocks
+one after the other along the longer side) the Morton bits of u with the blocks along u, and the Morton bits of v with the
+blocks along v, which have no bit in common; row-major u and v times the width or TEXT_CONTROL's stride. The four texels
+therefore need two F and two G (no index adders), and the addresses are (base + G(v_j)) + F(u_i): two adds for the rows,
+four for the texels (round 4: 757 ALMs, was 1,019 with four full computations). Byte address: 16-bit texels 2 bytes,
+8-bit palette 1, 4-bit palette half a byte (low nibble first), VQ the index byte of the 2 x 2 block at base + 2048, the
+code word at base + 8 * index + 2 * (the texel's place in the block).
+
+**Decoding** (`tsp_texdec`, one texel a clock, three stages): 1555, 565, 4444 with the bits repeated; YUV422 from the
+texel and its pair (the even texel carries U in its low byte, the odd one V; Y in the high byte; R = Y + 1.402 V',
+G = Y - 0.344 U' - 0.714 V', B = Y + 1.772 U' in 1/256 steps -- layout and coefficients **unconfirmed**); palette entries
+in PAL_RAM_CTRL's format; bump maps opaque white (deferred). The YUV products: parameter `YUV` = 0 in DSP blocks (3 a
+decoder), 1 as shifts and adds (bit-exact, the choice in `gpu_top`), 2 none.
+
+**Texel cache** (`tsp_tcache`): four texel addresses a clock in, four ARGB8888 texels a clock out, in order, with the
+pixel's other data (payload) alongside. Quads wait in a FIFO in block RAM (64 entries; `in_ready` is a credit: the
+producer may push SLACK more after it falls). The lookup pipeline never stops: a quad that cannot complete is squashed with
+every younger quad and the FIFO's read pointer goes back to it (replay).
+
+* K1 the main tags (4 KB, **2-way**, 64 sets of 32-byte lines; per set a round-robin bit and two tags); K2 hit or miss, data
+  read (two copies of the data in true-dual-port RAM: four reads a clock); K3 the texel's 32-bit pair, its index byte or
+  nibble, or the VQ code-book entry's address (base + index, in 8-byte units); K4 the palette (two copies, true dual
+  port: four reads a clock; the register port shares the A ports, so a register access in the same clock squashes a
+  palette quad) and the code book read; K5 code-book hit or miss and the decoders' inputs (commit); K8 out.
+* Two ways because a quad may need two lines of one set (a row-major texture whose rows wrap): with one way one line would
+  evict the other forever. **Contract**: a quad's four texels lie in at most two distinct lines of any set; quads made by
+  `tsp_texel` do (twiddled: two distinct lines of a quad never share a set; row-major: one line a row).
+* Code book (VQ): 256 entries of 8 bytes indexed by the entry's address (so one code book's 256 entries never collide);
+  the entry's four texels in four banks by place, which a quad's four texels read at distinct places or at the same
+  address. A miss reads one 8-byte entry.
+* Fill engine: reads the missing lines (bursts of four beats) or entries (single beats) through the video-memory read
+  channel, **only for the oldest quad not yet committed** (a fill for a younger one could evict a line of an older quad
+  still in K3-K5 whose own miss would then never be served: a livelock the test found), so the oldest always progresses;
+  the replacement way is not the one another texel of the quad hits on. `inval` sweeps the tags (256 clocks) at a render's
+  start.
+* Throughput: one quad a clock on hits (measured, `tb_tcache`); a missing line costs the memory's latency plus about 10
+  clocks of replay.
+
+## 5d. The TSP front end, parameters and interpolation (`rtl/gpu/tsp_front.sv`, round 4)
+
+Per pixel the tile sequencer gives the tag, the fragment's 1/w (the ISP now keeps it in the tag sets: 31 bits more per
+pixel, 8 M10K) and the pixel's place. **The tag is the address of the triangle's parameter record in 32-byte units**; the
+record (written by the TA, private format, 12 beats = 96 bytes, three bursts) holds the TSP instruction and texture words,
+two planes, the U/V and colour data of the three vertices (`tsp_front.sv`'s header has the layout).
+
+* **Parameter cache**: 8 records, tags in registers (fully associative), each beat of the record in its own small RAM read
+  at the pipeline stage that needs it (no wide pipeline registers; 21 M10K). A miss holds the input while the record is
+  read (three bursts); the victim is a slot no pixel in flight uses.
+* **Perspective-correct barycentrics** from the ISP's 1/w (no 1/w plane in the TSP): two planes P_k = lambda_k W_k (the
+  screen-space barycentric of vertex k times its 1/w, k = 1, 2) as 27-bit coefficients with a per-triangle exponent sP,
+  evaluated at dx = X - Xr, dy = Y - Yr (the triangle's reference pixel) modulo 2^27 (exact for covered pixels, as the
+  ISP's depth); r = 1/mantissa of 1/w from a 512-entry table with linear interpolation (Q1.18, about 18 bits); then
+  b_k = (S_k r) >> (e - sP - 129) in Q0.20 clamped to [0, 1] (the shift in two stages, by 8 then by 1, for timing).
+* **U, V** = U0 + ((b1 dU1 + b2 dU2) >> 20) in 1/256 texel of level 0 (25-bit vertex data: +-32768 texels; the TA moves
+  U0 into [0, 2 size) for wrap and flip). **Colours** (base and offset, 8 channels) perspective-correct from the same
+  weights at 8 bits: c = clamp(c0 + ((d1 c1 + d2 c2 + 128) >> 8)), each channel one multiplication
+  {d2 + 256, 0, d1 + 256} x {c1, 0, c2} whose middle field is d1' c1 + d2' c2 (8 DSP blocks for 8 channels).
+* **Mip level** per pixel: for a planar triangle the texel step per pixel is a triangle constant times w^2, so
+  level = clamp((K + 2 log2(w) + Dadjust + 8) >> 4, 0, log2 size) with K from the TA (log2 of the step at the centroid
+  less 2 log2 w there, in 1/16), log2 w from the float (the mantissa's log taken as linear) and the TSP word's mipmap
+  D-adjust as log2(D/4). Bilinear on that level (trilinear deferred). The PowerVR2's own LOD computation is not
+  documented; this is this design's.
+* **Mip level offsets** (level of side 2^k, T(k) = (4^k - 1) / 3 texels before it, the smallest level first): 16-bit
+  6 + 2 T(k) bytes, 8-bit 3 + T(k), 4-bit 3 + (T(k) + 1) / 2, VQ index bytes 0 for 1 x 1, else 1 + T(k - 1).
+  **Unconfirmed** (from memory of public descriptions; one function in `tsp_front.sv` to change).
+* **Fog**: vertex fog (fog mode 1: the factor is the offset colour's alpha). Table fog is **not built yet** (no fog).
+  Punch-through's alpha test is not connected yet (section 5.6).
+* Background pixels (opaque pass, no tag) take ISP_BACKGND_T's colour (the background plane is not built).
+* Pipeline: 15 stages to the texel cache, which writes them into its FIFO; out of it one pixel a clock to `tsp_shade`.
+  A translucent layer starts only on an empty TSP (the sequencer waits), so `tsp_shade` never holds a pixel back.
+* The C++ model (`sim/gpu/front_model.h`) is the specification, including a TA-side builder of the record from a float
+  triangle. `make front`: `tb_front` (random triangles, every texture format, VQ, palettes, mipmaps, stride, clamp/flip,
+  point/bilinear; pixels in runs; random memory latency): 6 seeds x 20,000 pixels pass.
 
 ## 5b. The TSP back end as built (`rtl/gpu/tsp_shade.sv`)
 
@@ -379,35 +450,39 @@ PSRAMs' maximum synchronous clock.**
 
 | Block | ALMs | DSP | M10K | Status |
 |---|---|---|---|---|
-| ISP (setup, L = 4, autosort, buffers) | 2,705 | 2 | 29 | **measured**, closes 100 MHz |
-| TSP back end (filter, instruction, offset, fog, alpha test, blend, colour buffers, packing) | 712 | 20 | 14 | **measured**, closes 100 MHz |
-| `gpu_top`: the two above with registers, palette, interim command input, sequencer, write-back, SPG | 3,665 | 23 | 54 | **measured**, closes 100 MHz |
+| ISP (setup, L = 4, autosort, buffers, 1/w in the tag sets) | 2,849 (2,518 in `gpu_top`) | 2 | 36 | **measured**, closes 100 MHz |
+| TSP front end (parameter cache, interpolation, mip level, texel addressing, texel cache, four decoders) | 3,319 (3,019 in `gpu_top`) | 21 | 62 | **measured**, closes 100 MHz |
+| TSP back end (filter, instruction, offset, fog, alpha test, blend, colour buffers, packing) | 712 (522 in `gpu_top`) | 20 | 14 | **measured**, closes 100 MHz |
+| `gpu_top`: the three above with registers, interim command input, sequencer, write-back, SPG | 6,849 | 44 | 120 | **measured**, closes 100 MHz |
 | ISP additions: punch-through, modifier volumes, pre-sort | 300-550 | 0 | 0-2 | estimate |
-| Object-list walker, record fetch | 300-400 | 0 | 2 | estimate |
-| TA (FIFO, parser, conversions, per-triangle setup, binning) | 1,000-1,700 | 2-3 | 6-10 | estimate |
-| TSP front end (parameter cache, attributes, 1/w, texture address, cache, texel decode) | 1,800-2,800 | 8-12 | 25-35 | estimate |
+| Object-list walker, record fetch (replacing the interim command decoder) | 200-300 | 0 | 2 | estimate |
+| TA (FIFO, parser, conversions, per-triangle setup of the ISP and TSP records, binning) | 1,200-2,000 | 2-4 | 6-10 | estimate |
+| TSP remainder: table fog, background plane, punch-through path | 150-300 | 0-1 | 1 | estimate |
 | SPG and frame-buffer read-out | 300-450 | 0 | 2-4 | estimate |
-| Registers, palette RAM, fog table | 300-450 | 0 | 5-6 | estimate |
-| YUV converter | 150-250 | 1-2 | 1 | estimate |
-| Write-back address generator, video-memory ports and arbitration | 400-550 | 0 | 2 | estimate |
+| YUV converter (YUV420 input) | 150-250 | 1-2 | 1 | estimate |
+| Video-memory ports and arbitration | 150-300 | 0 | 0 | estimate |
 
 ### 8.2 Against the device
 
-GPU total (gpu-area.md): 7,500-9,900 ALMs, 34-40 DSP, 89-109 M10K, of which 3,665 ALMs, 23 DSP and 54 M10K are measured
+GPU total (gpu-area.md): 9,300-11,000 ALMs, 47-51 DSP, 132-140 M10K, of which 6,849 ALMs, 44 DSP and 120 M10K are measured
 (`gpu_top`). The chip-level estimate: CPU 5,500 (FIPR/FTRV serial on the FMA unit) to 6,490 (parallel dot unit), intermediate fits,
 AICA (ARM7 1,500-2,000, 64 channels 1,000-1,500, DSP 800-1,000), Holly's system side (bus, DMA, interrupts, GD-ROM, Maple)
 1,000-1,500, memory controllers (SDRAM + synchronous PSRAM: MIRLO64 measured +389 ALMs for the synchronous PSRAM controller
 over the asynchronous one) 800-1,100, APF bridge and video output about 1,000. MIRLO64 shows the practical ceiling: a full
 design at 17,900-18,200 ALMs (97-98 %) closes timing on few seeds, and at 1,850 LABs the fitter fails by LAB count before the
-ALM count. With the GPU estimate above the console comes to 19,100-24,500 ALMs (gpu-area.md, "Total").
+ALM count. With the GPU estimate above the console comes to 20,900-25,600 ALMs (gpu-area.md, "Total").
 
 ### 8.3 Where the area can come from after the first version
 
 Measured or estimated savings, in order of least harm (none is applied in the first version):
 
 0. Done in round 2: the ISP's setup sequenced and narrowed (-280 ALMs, -4 DSP), the TSP back end's control in delay lines
-   and its packed lerps (-36 ALMs). Next: the candidates' compares a stage earlier in the ISP (about -150), the interim
-   command decoder's 384-bit buffer goes when the TA arrives (about -100).
+   and its packed lerps (-36 ALMs). Round 4: the texel addressing's shared twiddle (-262). Next: the candidates' compares a
+   stage earlier in the ISP (about -150), the interim command decoder's 384-bit buffer goes when the TA arrives (about
+   -100), YUV converted once per pixel after the filter instead of in four decoders (about -280, gpu-area.md).
+0b. DSP blocks, if the console runs short: offset colour flat per polygon (-4 DSP, about -40 ALMs; specular highlights
+   lose their Gouraud gradient), Gouraud colours without perspective correction (no saving: they would still need
+   weights), YUV in DSP blocks (the opposite trade: -267 ALMs, +12 DSP).
 1. ISP at L = 2 (the triangle setup's rate dominates small triangles anyway; large triangles and many translucent layers slow
    down). Saving: 897 ALMs (measured).
 2. TSP: palette and YUV bilinear at half rate, fog table only (no per-pixel fog), offset colour without its own
@@ -438,7 +513,21 @@ Triangles sometimes share a constant depth, so the equal-depth cases of the comp
 blend factors, fog, offset, alpha test, a third of them on 8 pixels so that layers of one pixel follow each other closely),
 then both colour buffers read back in all seven packing formats with and without dither: 5 seeds pass.
 
-Deliberate bugs (mutations) the tests must catch, checked by hand: the hazard window shortened (ISP and TSP), a compare
+`sim/gpu/tb_tex.cpp` (`make tex`), `tb_tcache.cpp` (`make tcache`), `tb_front.cpp` (`make front`): the texel addressing
+and decoding, the texel cache (random textures and quads, pairs of lines of one set, VQ, palettes with register accesses
+in between, random memory latency; 6 seeds x 20,000 quads; one quad a clock once warm), the front end (6 seeds x 20,000
+pixels) against `front_model.h`. `tb_gpu.cpp` (`make gpu`) runs `gpu_top` end to end: the testbench plays the TA (each
+triangle's ISP command and TSP record from one float triangle with random u, v, colours, TSP and texture words; textures
+in video memory), the expected frame from the ISP model's tags and 1/w through the front-end and back-end models: 24
+seeds and a 60-tile run pass. Not yet exercised end to end: two renders in a row (the caches' invalidation).
+
+Round 4's mutations are scripted: `tools/gpu_mutate.sh` with `tools/gpu_mutations.txt` (texel cache 11, texel blocks 5,
+front end 12, ISP 1, `gpu_top` 5): all caught but two in `gpu_top` -- dropping the wait for an empty TSP before a
+translucent layer (the hazard needs a texel-cache miss on the previous layer's last pixel when the next layer starts
+with the same pixel; the testbench never produced it, and the simulation's check that `tsp_shade` never holds a pixel
+back would report it) and the caches' invalidation at a render's start (one render per test). Three mutants were
+equivalent and replaced (a square block's "along" rule, a shift whose difference is truncated away). Earlier rounds'
+deliberate bugs, checked by hand: the hazard window shortened (ISP and TSP), a compare
 mode's equality, the autosort key order, the "more layers" rule, the top-left bias, a slot freed early, the leading-zero
 count, the stamp wrap without its sweep (depth and tag), a blend factor, the alpha test's equality, the colour buffer read a
 stage late, the multiplication's 255 = 1 correction: all caught. (Wrapping a stamp earlier than 511 is not a bug: it only
@@ -469,6 +558,12 @@ Clean room. Read for behaviour and register/format names only; no code or tables
 * Twiddled order (v in the even bits) and the YUV422 byte layout are taken from general descriptions and KallistiOS's texture
   conversion conventions; the YUV422 layout (U in the even texel's low byte, V in the odd one's) and the conversion's
   coefficients are to be checked on real hardware or against the CPU-side converters games ship.
+* Round 4 (TSP front end): the record, plane, reciprocal, LOD and colour arithmetic are this design's own (no PowerVR2
+  document describes its internals). The mipmap D-adjust field (TSP word 11:8) taken as a factor D/4 on the texel step,
+  and the mip levels stored smallest first after a few bytes of padding (6 bytes for 16-bit textures, 3 for 8-bit and
+  4-bit, 1 index byte for VQ) are from memory of public descriptions (KallistiOS's texture conventions and the dcemulation
+  wiki) and **unconfirmed**. Vertex fog's factor as the offset colour's alpha: KallistiOS `pvr.h` (fog modes) and general
+  descriptions; unconfirmed in detail.
 * Not looked at: emulator sources (flycast, reicast, redream) and any Sega SDK document.
 * MIRLO64 (same author): `docs/rdp.md`, `docs/psram.md`, `docs/mips.md` for the Pocket's measured memory figures and area
   ceiling. No code taken.
@@ -479,18 +574,24 @@ The GPU as one block for the combined CPU + GPU design: plain synchronous ports 
 
 | Port | Signals | Protocol |
 |---|---|---|
-| Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM. The offsets follow KallistiOS's `pvr_regs.h`. |
+| Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM (now inside the TSP front end; a register access to it while a palette texture is being looked up replays that quad). Used by the hardware: FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T (the background colour until the background plane exists), FOG_COL_RAM, TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
 | TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Until the TA is built, a burst on area 3 is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. |
-| Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB 64-bit view. Unused until the object-list walker and the TSP front end exist. |
+| Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB 64-bit view; one request at a time, `vm_rd_last` on its last beat. Used by the TSP front end (round 4): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
 | Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order. |
 | Interrupts | `irq_render_done, irq_list_end[4:0], irq_vblank_in, irq_vblank_out, irq_hblank` | one-clock pulses; the list ends are zero until the TA exists. |
 | Video | `vid_ce, vid_hs, vid_vs, vid_de, vid_rgb[23:0]` | a pixel every four clocks (25 MHz); line and frame lengths from SPG_LOAD (800 x 525 when zero), blanking from SPG_HBLANK / SPG_VBLANK; the picture is the border colour until the frame-buffer read-out is built. |
 
-Inside, besides the ISP and the TSP back end: the register RAM (512 words) and the palette RAM, the interim command decoder,
-a tile sequencer (it reads each finished pass's tags, L pixels a read, and offers them to the TSP back end one a clock,
-**shaded flat until the TSP front end is built**: the colour is the tag's low 24 bits, opaque, or alpha 0x80 blended
-source-alpha over the tile for a translucent layer; pixels without a tag in the opaque pass take ISP_BACKGND_T's low 24 bits),
+Parameters: `L` (ISP pixels a clock, 4), `AUTOSORT` (1), `YUV` (round 4: the texel decoders' YUV conversion, 1 logic, 0 DSP
+blocks). The tag of an interim TRI command is the address of the triangle's TSP record in 32-byte units (section 5d): the
+testbench (and later the TA) writes the record to video memory.
+
+Inside, besides the ISP and the TSP back end: the register RAM (512 words), the interim command decoder, a tile sequencer
+(it reads each finished pass's tags and 1/w, L pixels a read, and offers them to the TSP front end one a clock; pixels
+without a tag in the opaque pass take ISP_BACKGND_T's low 24 bits; a translucent layer starts only once the TSP is empty,
+and a render's first pass starts on an idle front end, which then forgets the previous render's parameters and texels),
+the TSP front end (`tsp_front`, sections 5c and 5d, with the palette RAM),
 the write-back (each finished tile packed by FB_W_CTRL into 64-bit beats, a 16-beat queue in block RAM, bursts of four to
 FB_W_SOF1 with FB_W_LINESTRIDE; the 888-packed format is written as 0888 until the write-back handles 3-byte pixels), and the
-sync generator. `sim/gpu/tb_gpu.cpp` runs it end to end against the models (random tiles of opaque and translucent triangles,
-every pack mode, dither, random stalls of the video memory): 20 seeds pass.
+sync generator. `sim/gpu/tb_gpu.cpp` runs it end to end against the models (random tiles of opaque and translucent
+triangles with their TSP records and textures, every pack mode, dither, random latency and stalls of the video memory): 24
+seeds pass.
