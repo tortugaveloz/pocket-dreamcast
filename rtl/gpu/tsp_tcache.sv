@@ -43,6 +43,7 @@ module tsp_tcache #(
     input  logic        in_vq,
     input  logic [19:0] in_cbase,               // the texture's base in 8-byte units (VQ: the code book)
     input  logic [5:0]  in_palsel,              // texture control word bits 26:21
+    input  logic        in_none,                // no texture: no look-up (the texels are don't-care), kept in order
     input  logic [PW-1:0] in_pay,
     input  logic [1:0]  pal_fmt,
     // ---- palette register port (read data one clock after pal_re)
@@ -65,7 +66,7 @@ module tsp_tcache #(
     output logic [PW-1:0] out_pay,
     output logic        idle
 );
-    localparam int QW = 4 * 23 + 4 + 8 + 3 + 1 + 20 + 6;    // the FIFO's lookup fields
+    localparam int QW = 4 * 23 + 4 + 8 + 3 + 1 + 20 + 6 + 1;    // the FIFO's lookup fields
     localparam int FD = 64;                                 // FIFO depth
 
     // =================================================================================================
@@ -74,7 +75,7 @@ module tsp_tcache #(
     logic [6:0] wr, rd, fr;
     logic [QW-1:0] fq_d, fq_q;
     always_comb begin
-        fq_d = {in_palsel, in_cbase, in_vq, in_fmt, in_sub[3], in_sub[2], in_sub[1], in_sub[0],
+        fq_d = {in_none, in_palsel, in_cbase, in_vq, in_fmt, in_sub[3], in_sub[2], in_sub[1], in_sub[0],
                 in_nib[3], in_nib[2], in_nib[1], in_nib[0], in_addr[3], in_addr[2], in_addr[1], in_addr[0]};
     end
     logic [5:0] p_ra;
@@ -178,8 +179,9 @@ module tsp_tcache #(
     logic        q1;
     logic [19:0] cb1;
     logic [5:0]  ps1;
+    logic        x1, x2, x3, x4, x5;            // no texture
     always_comb begin
-        {ps1, cb1, q1, f1, s1[3], s1[2], s1[1], s1[0], n1[3], n1[2], n1[1], n1[0], a1[3], a1[2], a1[1], a1[0]} = fq_q;
+        {x1, ps1, cb1, q1, f1, s1[3], s1[2], s1[1], s1[0], n1[3], n1[2], n1[1], n1[0], a1[3], a1[2], a1[1], a1[0]} = fq_q;
         for (int k = 0; k < 4; k++) tg_ra[k] = a1[k][10:5];
     end
     logic [22:0] a2 [4];
@@ -189,7 +191,7 @@ module tsp_tcache #(
     logic        q2;
     logic [19:0] cb2;
     logic [5:0]  ps2;
-    always_ff @(posedge clk) begin a2 <= a1; n2 <= n1; s2 <= s1; f2 <= f1; q2 <= q1; cb2 <= cb1; ps2 <= ps1; end
+    always_ff @(posedge clk) begin a2 <= a1; n2 <= n1; s2 <= s1; f2 <= f1; q2 <= q1; cb2 <= cb1; ps2 <= ps1; x2 <= x1; end
 
     // ---- K2: main hit / miss; data read
     logic        hit2 [4], way2 [4];
@@ -201,7 +203,7 @@ module tsp_tcache #(
             h1 = tg_q[k][25] && tg_q[k][24:13] == a2[k][22:11];
             hit2[k] = h0 || h1; way2[k] = h1;
             dt_ra[k] = {h1, a2[k][10:5], a2[k][4:3]};
-            if (!(h0 || h1)) sq2 = v2;
+            if (!(h0 || h1) && !x2) sq2 = v2;
         end
     end
     logic [2:0]  lo3 [4];
@@ -213,7 +215,7 @@ module tsp_tcache #(
     logic [5:0]  ps3;
     always_ff @(posedge clk) begin
         for (int k = 0; k < 4; k++) lo3[k] <= a2[k][2:0];
-        n3 <= n2; s3 <= s2; f3 <= f2; q3 <= q2; cb3 <= cb2; ps3 <= ps2;
+        n3 <= n2; s3 <= s2; f3 <= f2; q3 <= q2 && !x2; cb3 <= cb2; ps3 <= ps2; x3 <= x2;
     end
 
     // ---- K3: select from the words
@@ -234,7 +236,7 @@ module tsp_tcache #(
             else                 w4[k] <= h;
             o4[k] <= lo3[k][1];
         end
-        s4 <= s3; f4 <= f3; q4 <= q3; pq4 <= !q3 && (f3 == 3'd5 || f3 == 3'd6);
+        s4 <= s3; f4 <= f3; q4 <= q3; pq4 <= !x3 && !q3 && (f3 == 3'd5 || f3 == 3'd6);
     end
 
     // ---- K4: palette and code-book reads
@@ -280,7 +282,11 @@ module tsp_tcache #(
     logic [17:0] ml [4];                        // their lines (address bits 22:5)
     logic [26:0] mw [4];                        // their sets' tag words
     logic        av [4], avw [4];               // another texel of the quad hits in the same set, on way avw
-    logic [1:0]  fk;                            // the texel being served
+    logic [1:0]  fk, fkc;                       // the texel being served (main, code book)
+    logic [3:0]  mm2, cbm5;                     // the misses at K2 and K5
+    always_comb for (int k = 0; k < 4; k++) begin
+        mm2[k] = !hit2[k]; cbm5[k] = !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8]);
+    end
     logic        fway;
     logic [1:0]  beat;
     logic [3:0]  cm;                            // code book: texels whose entry is still to be read
@@ -292,34 +298,26 @@ module tsp_tcache #(
     always_comb begin
         vm_req   = fs == F_MREQ || fs == F_CREQ;
         vm_burst = fs == F_MREQ;
-        vm_addr  = fs == F_MREQ ? {ml[fk], 2'b00} : ce[fk];
+        vm_addr  = fs == F_MREQ ? {ml[fk], 2'b00} : ce[fkc];
     end
     always_ff @(posedge clk) begin
         tg_we <= 1'b0; dt_we <= 1'b0; cb_we <= 1'b0;
         if (rst) begin fs <= F_IDLE; busy <= 1'b0; end
         else case (fs)
             F_IDLE: begin
-                // a miss: capture what to fill (the code book's first: its quad is the older one)
-                if (sq5) begin
-                    logic [3:0] m;
-                    for (int k = 0; k < 4; k++) begin
-                        m[k] = !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8]); ce[k] <= w5[k][19:0];
-                    end
-                    cm <= m; fk <= first(m);
-                    fs <= F_CREQ; busy <= 1'b1;
-                end else if (sq2 && !v3 && !v4 && !v5) begin
-                    // only for the oldest quad not yet committed: a fill for a younger one could evict a line of an
-                    // older quad still in K3-K5 whose own miss would then never be served (it just retries meanwhile)
-                    logic [3:0] m;
-                    for (int k = 0; k < 4; k++) begin
-                        m[k] = !hit2[k]; ml[k] <= a2[k][22:5]; mw[k] <= tg_q[k];
-                        av[k] <= 1'b0; avw[k] <= 1'b0;
-                        for (int j = 0; j < 4; j++)
-                            if (hit2[j] && a2[j][10:5] == a2[k][10:5]) begin av[k] <= 1'b1; avw[k] <= way2[j]; end
-                    end
-                    mm <= m; fk <= first(m);
-                    fs <= F_MREQ; busy <= 1'b1;
+                // the misses' details are loaded every clock (no enable from the tag compare); a miss starts the fill
+                for (int k = 0; k < 4; k++) begin
+                    ce[k] <= w5[k][19:0]; cm[k] <= !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8]);
+                    ml[k] <= a2[k][22:5]; mw[k] <= tg_q[k]; mm[k] <= !hit2[k];
+                    av[k] <= 1'b0; avw[k] <= 1'b0;
+                    for (int j = 0; j < 4; j++)
+                        if (hit2[j] && a2[j][10:5] == a2[k][10:5]) begin av[k] <= 1'b1; avw[k] <= way2[j]; end
                 end
+                fkc <= first(cbm5); fk <= first(mm2);
+                if (sq5) begin fs <= F_CREQ; busy <= 1'b1; end
+                // only for the oldest quad not yet committed: a fill for a younger one could evict a line of an
+                // older quad still in K3-K5 whose own miss would then never be served (it just retries meanwhile)
+                else if (sq2 && !v3 && !v4 && !v5) begin fs <= F_MREQ; busy <= 1'b1; end
             end
             F_MREQ: begin
                 // the way: not the one another texel of the quad hits on; else an invalid one, else the round-robin bit's
@@ -348,10 +346,10 @@ module tsp_tcache #(
             F_CREQ: if (vm_ready) fs <= F_CDAT;
             F_CDAT: if (vm_valid) begin
                 logic [3:0] m;
-                cb_we <= 1'b1; cb_wa <= ce[fk][7:0]; cb_wt <= {1'b1, ce[fk][19:8]}; cb_wd <= vm_data;
+                cb_we <= 1'b1; cb_wa <= ce[fkc][7:0]; cb_wt <= {1'b1, ce[fkc][19:8]}; cb_wd <= vm_data;
                 m = cm;
-                for (int j = 0; j < 4; j++) if (ce[j] == ce[fk]) m[j] = 1'b0;
-                cm <= m; fk <= first(m);
+                for (int j = 0; j < 4; j++) if (ce[j] == ce[fkc]) m[j] = 1'b0;
+                cm <= m; fkc <= first(m);
                 if (m == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_CREQ;
             end
             default: fs <= F_IDLE;

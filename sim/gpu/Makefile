@@ -35,3 +35,8 @@ TC = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_tdpram.sv ../../rtl/gpu/tsp_t
 tcache: build_tcache/Vtsp_tcache
 build_tcache/Vtsp_tcache: $(TC) tb_tcache.cpp
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module tsp_tcache -GPW=32 --Mdir build_tcache $(TC) tb_tcache.cpp
+
+FR = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_tdpram.sv ../../rtl/gpu/gpu_delay.sv ../../rtl/gpu/tsp_texel.sv ../../rtl/gpu/tsp_tcache.sv ../../rtl/gpu/tsp_front.sv
+front: build_front/Vtsp_front
+build_front/Vtsp_front: $(FR) tb_front.cpp front_model.h
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module tsp_front --Mdir build_front $(FR) tb_front.cpp

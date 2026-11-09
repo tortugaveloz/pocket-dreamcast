@@ -30,7 +30,7 @@ static uint32_t decode(int fmt, int pf, uint32_t t16, uint32_t p16, int odd, uin
     if (fmt >= 5) return pf == 3 ? pal : w16(pal & 0xFFFF, pf);
     return 0xFFFFFFFFu;
 }
-struct Q { uint32_t a[4]; int nib[4], sub[4], fmt, vq, palsel; uint32_t cbase, id; };
+struct Q { uint32_t a[4]; int nib[4], sub[4], fmt, vq, palsel; uint32_t cbase, id; int none = 0; };
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
@@ -77,6 +77,7 @@ int main(int argc, char **argv) {
             if (q.fmt <= 4 && !q.vq) a &= ~1u;
             q.a[k] = a; q.nib[k] = I(0, 1); q.sub[k] = 0;
         }
+        q.none = I(0, 15) == 0;
         if (q.vq) { int s0 = I(0, 3); for (int k = 0; k < 4; k++) q.sub[k] = s0 ^ ((k & 1) << 1) ^ (k >> 1); }
         qs.push_back(q);
         if (I(0, 9) == 0) { Q r = qs[I(0, (int)qs.size() - 1)]; r.id = ++i; if (i < n) qs.push_back(r); }   // repeats
@@ -128,7 +129,7 @@ int main(int argc, char **argv) {
         if (push) {
             const Q &q = qs[qi];
             for (int k = 0; k < 4; k++) { m->in_addr[k] = q.a[k]; m->in_nib[k] = q.nib[k]; m->in_sub[k] = q.sub[k]; }
-            m->in_fmt = q.fmt; m->in_vq = q.vq; m->in_cbase = q.cbase; m->in_palsel = q.palsel; m->in_pay = q.id;
+            m->in_fmt = q.fmt; m->in_vq = q.vq; m->in_cbase = q.cbase; m->in_palsel = q.palsel; m->in_pay = q.id; m->in_none = q.none;
         }
         // palette register port: reads checked, writes of the same value
         m->pal_we = 0; m->pal_re = 0;
@@ -142,7 +143,7 @@ int main(int argc, char **argv) {
         if (m->out_valid) {
             const Q &q = qs[got];
             if ((uint32_t)m->out_pay != q.id) { if (errs < 8) printf("quad %zu: payload %u expected %u\n", got, (uint32_t)m->out_pay, q.id); errs++; }
-            for (int k = 0; k < 4; k++) {
+            for (int k = 0; k < 4 && !q.none; k++) {
                 uint32_t e = expect(q, k);
                 if (m->out_argb[k] != e) {
                     if (errs < 8) printf("quad %zu texel %d (fmt %d vq %d addr %06x): %08x expected %08x\n", got, k, q.fmt, q.vq, q.a[k], m->out_argb[k], e);
@@ -170,7 +171,7 @@ int main(int argc, char **argv) {
         while (got < want && cyc - c0 < 100000) {
             bool push = m->in_ready && qi < want; m->in_valid = push;
             if (push) { const Q &q = qs[qi]; for (int k = 0; k < 4; k++) { m->in_addr[k] = q.a[k]; m->in_nib[k] = q.nib[k]; m->in_sub[k] = q.sub[k]; }
-                        m->in_fmt = q.fmt; m->in_vq = q.vq; m->in_cbase = q.cbase; m->in_palsel = q.palsel; m->in_pay = q.id; }
+                        m->in_fmt = q.fmt; m->in_vq = q.vq; m->in_cbase = q.cbase; m->in_palsel = q.palsel; m->in_pay = q.id; m->in_none = 0; }
             m->pal_we = 0; m->pal_re = 0; mem_in(); m->eval(); mem_req(); bool beat = m->vm_valid;
             if (m->vm_req) warm_miss++;
             if (m->out_valid) { const Q &q = qs[got]; for (int k = 0; k < 4; k++) if (m->out_argb[k] != expect(q, k)) errs++; got++; hot_out++; if (hot_out == 64) c64 = cyc; }

@@ -1,0 +1,439 @@
+// tsp_front: the TSP's front end (docs/gpu.md 5d): for every pixel the tile sequencer offers (tag, 1/w, place), the
+// polygon's parameters, perspective-correct interpolation, the mip level, the texel addressing (tsp_texel) and the texel
+// cache with its decoders (tsp_tcache); out: one pixel a clock with everything tsp_shade takes.
+//
+// Parameters of a triangle (private format written by the TA; 12 beats of 64 bits at tag[17:0] * 32 bytes, three bursts):
+//   beat 0   [31:0] TSP instruction word        [63:32] texture control word
+//   beat 1   [26:0] C1   [53:27] A1   [63:54] Xr[9:0]
+//   beat 2   [26:0] B1   [53:27] C2   [63:54] Yr[9:0]
+//   beat 3   [26:0] A2   [53:27] B2   [61:54] sP   [62] Xr[10]   [63] Yr[10]
+//   beat 4   [24:0] U0   [49:25] dU1  [61:50] K    [62] texture   [63] offset colour
+//   beat 5   [24:0] dU2  [49:25] V0
+//   beat 6   [24:0] dV1  [49:25] dV2
+//   beat 7   [31:0] base colour of vertex 0 (ARGB8888)   [63:32] offset colour of vertex 0
+//   beat 8   [35:0] base d1 (four 9-bit signed differences vertex 1 - vertex 0, B G R A from bit 0)
+//            [37:36] instruction [38] ignore texture alpha [39] use alpha [41:40] fog mode [44:42] blend destination
+//            [47:45] blend source [48] texture [49] offset colour       (copies of the TSP word's fields)
+//   beat 9   [35:0] base d2 (vertex 2 - vertex 0)     beat 10  [35:0] offset d1     beat 11  [35:0] offset d2
+// Arithmetic (the model in sim/gpu/front_model.h is the specification):
+//   X, Y      the pixel (tile * 32 + place); dx = X - Xr, dy = Y - Yr (12 bits signed)
+//   S_k       (C_k + A_k dx + B_k dy) mod 2^27, signed: the plane P_k = lambda_k * W_k (the screen-space barycentric of
+//             vertex k times its 1/w) is S_k * 2^sP
+//   r         1 / mantissa of the pixel's 1/w (the ISP's float: e, f): T0[f>>14] - ((T1[f>>14] * (f & 0x3FFF)) >> 14),
+//             T0[i] = round(2^27 / (512 + i)) (Q1.18), T1[i] = T0[i] - T0[i+1]
+//   b_k       perspective-correct barycentric in Q0.20: (S_k * r) >> (e - sP - 129), clamped to [0, 2^20]
+//             (b_k = P_k / W because W = 2^(e-127) / (r / 2^18))
+//   U, V      U0 + ((b1 dU1 + b2 dU2) >> 20), in 1/256 texel of level 0
+//   colours   c1 = b1 >> 12, c2 = min(b2 >> 12, 256 - c1); channel = clamp(c0 + ((d1 c1 + d2 c2 + 128) >> 8), 0, 255),
+//             each channel one multiplication {d1 + 256, 0, d2 + 256} * {c2, 0, c1}: the middle field is d1'c1 + d2'c2
+//   level     mipmapped: clamp((K + 2 L + DADJ[D] + 8) >> 4, 0, log2 size) with L = 16 (127 - e) - f[22:19] (log2 w
+//             in 1/16, the mantissa's log taken as linear) and DADJ the TSP word's mipmap D-adjust as log2(D / 4) in 1/16
+//   texel     UL = U >> level; bilinear: (UL - 128) >> 8 and its low 8 bits as the fraction; point: UL >> 8, fraction 0
+//   mip level byte offsets (level of side 2^k, T(k) = (4^k - 1) / 3 texels before it): 16-bit 6 + 2 T(k), 8-bit
+//             3 + T(k), 4-bit 3 + (T(k) + 1) / 2, VQ (index bytes) 0 for 1 x 1, else 1 + T(k - 1)   -- unconfirmed
+//   fog       vertex fog (TSP fog mode 1): the factor is the offset colour's alpha; table fog not built (no fog)
+// Pipeline: stage 1 holds the pixel and looks its tag up in an 8-entry parameter cache (a miss holds the input while the
+// record is read; the victim is a slot no pixel in stages 2-13 uses); after it the pipeline never stops: stage 14 writes
+// the quad into the texel cache's FIFO (in_ready is its credit, SLACK quads of margin), whose output is the pixel.
+// Every beat of the record has its own small RAM, read at the stage that needs it.
+module tsp_front #(
+    parameter int YUV = 1
+) (
+    input  logic        clk,
+    input  logic        rst,
+    input  logic        inval,                  // a new render: forget the cached parameters
+    // ---- pixels
+    input  logic        in_valid,
+    output logic        in_ready,
+    input  logic [23:0] in_tag,
+    input  logic [30:0] in_z,                   // 1/w as the ISP stores it (float without the sign)
+    input  logic [9:0]  in_pix,                 // {row, column} in the tile
+    input  logic [5:0]  in_tx,
+    input  logic [4:0]  in_ty,
+    input  logic        in_buf,
+    input  logic        in_bg,                  // no polygon: the background colour
+    // ---- registers
+    input  logic [31:0] bg_col,
+    input  logic [4:0]  stride,                 // TEXT_CONTROL
+    input  logic [1:0]  pal_fmt,                // PAL_RAM_CTRL
+    input  logic        pal_we,
+    input  logic        pal_re,
+    input  logic [9:0]  pal_a,
+    input  logic [31:0] pal_wd,
+    output logic [31:0] pal_q,
+    // ---- video memory, read
+    output logic        vm_req,
+    output logic [22:3] vm_addr,
+    output logic        vm_burst,
+    input  logic        vm_ready,
+    input  logic        vm_valid,
+    input  logic [63:0] vm_data,
+    input  logic        vm_last,
+    // ---- to tsp_shade
+    output logic        out_valid,
+    output logic        out_buf,
+    output logic [9:0]  out_pix,
+    output logic [31:0] out_t [4],
+    output logic [7:0]  out_fu, out_fv,
+    output logic [31:0] out_base, out_off,
+    output logic [7:0]  out_fogf,
+    output logic        out_tex,
+    output logic [1:0]  out_inst,
+    output logic        out_ita, out_ua, out_offs, out_fog,
+    output logic [2:0]  out_sf, out_df,
+    output logic        idle
+);
+    localparam int NS = 8;                      // parameter-cache slots
+    localparam int PW = 112;                    // payload through the texel cache
+
+    // =================================================================================================
+    // Parameter cache: tags in registers, the beats in RAMs
+    // =================================================================================================
+    logic [23:0] stag [NS];
+    logic [NS-1:0] sv;
+    logic        bw_we;
+    logic [3:0]  bw_beat;
+    logic [2:0]  bw_slot;
+    logic [63:0] bw_d;
+    logic [2:0]  ra_123, ra_456, ra_0, ra_8b, ra_7;
+    logic [63:0] bq [12];
+    genvar g;
+    generate for (g = 0; g < 12; g++) begin : beat
+        localparam int BWID = (g == 5 || g == 6) ? 50 : (g >= 9) ? 36 : (g == 8) ? 50 : 64;
+        logic [2:0] ra;
+        logic [BWID-1:0] q;
+        assign ra = (g >= 1 && g <= 3) ? ra_123 : (g >= 4 && g <= 6) ? ra_456 : (g == 0) ? ra_0 : (g == 7) ? ra_7 : ra_8b;
+        gpu_sdpram_m #(.W(BWID), .D(8)) u_b (.clk, .we(bw_we && bw_beat == 4'(g)), .wa(bw_slot), .wd(bw_d[BWID-1:0]),
+                                             .ra, .q);
+        assign bq[g] = 64'(q);
+    end endgenerate
+
+    // the reciprocal's table (Q1.18 and its slope per segment)
+    (* ramstyle = "M10K" *) logic [28:0] rtab [512];
+    initial begin
+        for (int i = 0; i < 512; i++) begin
+            longint t0, t1;
+            t0 = ((64'd1 << 28) / (512 + i) + 1) >> 1;
+            t1 = ((64'd1 << 28) / (513 + i) + 1) >> 1;
+            rtab[i] = {10'(t0 - t1), 19'(t0)};
+        end
+    end
+    logic [28:0] rq;
+
+    // =================================================================================================
+    // Stage 1: the pixel; the parameter look-up
+    // =================================================================================================
+    logic        v1, bg1, buf1;
+    logic [23:0] tag1;
+    logic [30:0] z1;
+    logic [9:0]  pix1;
+    logic [5:0]  tx1;
+    logic [4:0]  ty1;
+    logic [NS-1:0] hv;
+    logic [2:0]  slot1;
+    logic        hit1, credit;
+    always_comb begin
+        hv = '0; slot1 = '0;
+        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == tag1) begin hv[i] = 1'b1; slot1 = 3'(i); end
+        hit1 = |hv;
+    end
+    wire adv1 = v1 && (bg1 || hit1);
+    assign in_ready = (!v1 || adv1) && credit;
+    always_ff @(posedge clk) begin
+        if (rst) v1 <= 1'b0;
+        else if (in_valid && in_ready) v1 <= 1'b1;
+        else if (adv1) v1 <= 1'b0;
+        if (in_valid && in_ready) begin
+            tag1 <= in_tag; z1 <= in_z; pix1 <= in_pix; tx1 <= in_tx; ty1 <= in_ty; buf1 <= in_buf; bg1 <= in_bg;
+        end
+    end
+    assign ra_123 = slot1;
+    always_ff @(posedge clk) rq <= rtab[z1[22:14]];
+
+    // per-stage valid, slot and background flag (stages 2..14)
+    logic [14:2] vs, bgs;
+    logic [2:0]  sl [14:2];
+    always_ff @(posedge clk) begin
+        if (rst) vs <= '0;
+        else vs <= {vs[13:2], adv1};
+        bgs <= {bgs[13:2], bg1};
+        sl[2] <= slot1;
+        for (int s = 3; s <= 14; s++) sl[s] <= sl[s-1];
+    end
+    // the pixel's place and buffer, stage 1 -> 14 (block-RAM delay line)
+    logic [11:0] pinfo14;
+    gpu_delay #(.W(12), .N(13)) u_dpix (.clk, .d({bg1, buf1, pix1}), .q(pinfo14));
+
+    // =================================================================================================
+    // Stages 2-6: planes, reciprocal, barycentrics
+    // =================================================================================================
+    logic [10:0] X2, Y2;
+    logic [7:0]  e2;
+    logic [22:0] f2;
+    always_ff @(posedge clk) begin X2 <= {tx1, pix1[4:0]}; Y2 <= {ty1, pix1[9:5]}; e2 <= z1[30:23]; f2 <= z1[22:0]; end
+    // stage 2: the record's planes arrive
+    logic signed [26:0] mA1, mB1, mA2, mB2, C1_3, C2_3, C1_4, C2_4;
+    logic signed [11:0] mdx, mdy;
+    logic [9:0]  mt1;
+    logic [13:0] md;
+    logic [18:0] T0_3, T0_4;
+    logic signed [9:0] sh3, sh4, sh5, sh6;
+    always_ff @(posedge clk) begin
+        logic [10:0] xr, yr; logic signed [7:0] sp;
+        xr = {bq[3][62], bq[1][63:54]}; yr = {bq[3][63], bq[2][63:54]}; sp = bq[3][61:54];
+        mA1 <= bq[1][53:27]; mB1 <= bq[2][26:0]; mA2 <= bq[3][26:0]; mB2 <= bq[3][53:27];
+        C1_3 <= bq[1][26:0]; C2_3 <= bq[2][53:27];
+        mdx <= $signed({1'b0, X2}) - $signed({1'b0, xr});
+        mdy <= $signed({1'b0, Y2}) - $signed({1'b0, yr});
+        mt1 <= rq[28:19]; md <= f2[13:0]; T0_3 <= rq[18:0];
+        sh3 <= $signed({2'b0, e2}) - 10'(sp) - 10'sd129;
+    end
+    // stage 3: products
+    logic signed [38:0] pA1, pB1, pA2, pB2;
+    logic [23:0] pr;
+    always_ff @(posedge clk) begin
+        pA1 <= mA1 * mdx; pB1 <= mB1 * mdy; pA2 <= mA2 * mdx; pB2 <= mB2 * mdy;
+        pr <= mt1 * md;
+        C1_4 <= C1_3; C2_4 <= C2_3; T0_4 <= T0_3; sh4 <= sh3;
+    end
+    // stage 4: the planes' values modulo 2^27, the reciprocal
+    logic signed [26:0] S1, S2;
+    logic [18:0] r5;
+    always_ff @(posedge clk) begin
+        S1 <= 27'(C1_4 + 27'(pA1) + 27'(pB1));
+        S2 <= 27'(C2_4 + 27'(pA2) + 27'(pB2));
+        r5 <= T0_4 - 19'(pr >> 14);
+        sh5 <= sh4;
+    end
+    // stage 5: S * r
+    logic signed [46:0] Q1, Q2;
+    always_ff @(posedge clk) begin
+        Q1 <= S1 * $signed({1'b0, r5}); Q2 <= S2 * $signed({1'b0, r5}); sh6 <= sh5;
+    end
+    assign ra_456 = sl[5];
+    // stage 6: b = Q >> sh, clamped to [0, 2^20]
+    function automatic logic [20:0] bsh(input logic signed [46:0] q, input logic signed [9:0] s);
+        logic [46:0] t;
+        if (q <= 0) return 21'd0;
+        if (s < 0) return 21'h100000;
+        if (s > 10'sd46) return 21'd0;
+        t = 47'(q) >> s[5:0];
+        return (t > 47'h100000) ? 21'h100000 : 21'(t);
+    endfunction
+    logic [20:0] b1_7, b2_7;
+    logic signed [24:0] dU1_7, dU2_7, dV1_7, dV2_7, U0_7, V0_7, U0_8, V0_8;
+    logic signed [11:0] K7, K8;
+    always_ff @(posedge clk) begin
+        b1_7 <= bsh(Q1, sh6); b2_7 <= bsh(Q2, sh6);
+        U0_7 <= bq[4][24:0]; dU1_7 <= bq[4][49:25]; K7 <= bq[4][61:50];
+        dU2_7 <= bq[5][24:0]; V0_7 <= bq[5][49:25]; dV1_7 <= bq[6][24:0]; dV2_7 <= bq[6][49:25];
+    end
+
+    // =================================================================================================
+    // Stages 7-8: U, V; colour weights; the mip level
+    // =================================================================================================
+    logic signed [46:0] pu1, pu2, pv1, pv2;
+    logic [8:0]  c1_8, c2_8;
+    always_ff @(posedge clk) begin
+        logic [8:0] a, b;
+        pu1 <= $signed({1'b0, b1_7}) * dU1_7; pu2 <= $signed({1'b0, b2_7}) * dU2_7;
+        pv1 <= $signed({1'b0, b1_7}) * dV1_7; pv2 <= $signed({1'b0, b2_7}) * dV2_7;
+        a = 9'(b1_7 >> 12); b = 9'(b2_7 >> 12);
+        c1_8 <= a; c2_8 <= (b > 9'd256 - a) ? 9'd256 - a : b;
+        U0_8 <= U0_7; V0_8 <= V0_7; K8 <= K7;
+    end
+    assign ra_0 = sl[7];
+    // log2 w in 1/16 from the pixel's float, carried from stage 2
+    logic [7:0]  e8;
+    logic [3:0]  fh8;
+    gpu_delay #(.W(12), .N(6)) u_dlw (.clk, .d({e2, f2[22:19]}), .q({e8, fh8}));
+    function automatic logic signed [6:0] dadj(input logic [3:0] d);
+        case (d)
+            4'd1: return -7'sd32;  4'd2: return -7'sd16; 4'd3: return -7'sd7;  4'd5: return 7'sd5;
+            4'd6: return 7'sd9;    4'd7: return 7'sd13;  4'd8: return 7'sd16;  4'd9: return 7'sd19;
+            4'd10: return 7'sd21;  4'd11: return 7'sd23; 4'd12: return 7'sd25; 4'd13: return 7'sd27;
+            4'd14: return 7'sd29;  4'd15: return 7'sd31; default: return 7'sd0;
+        endcase
+    endfunction
+    // stage 8: U, V, the level; the texture words arrive
+    logic signed [25:0] U9, V9;
+    logic [3:0]  lvl9;
+    logic [31:0] tsp9, tex9;
+    always_ff @(posedge clk) begin
+        logic signed [47:0] su, sv_; logic signed [15:0] l2w, lod; logic [3:0] usz;
+        su = 48'(pu1) + 48'(pu2); sv_ = 48'(pv1) + 48'(pv2);
+        U9 <= 26'(U0_8) + 26'(su >>> 20); V9 <= 26'(V0_8) + 26'(sv_ >>> 20);
+        l2w = $signed(16'd16) * ($signed(16'd127) - $signed({8'd0, e8})) - $signed({12'd0, fh8});
+        lod = 16'(K8) + (l2w <<< 1) + 16'(dadj(bq[0][11:8])) + 16'sd8;
+        usz = {1'b0, bq[0][5:3]} + 4'd3;
+        if (!bq[0][63] || lod < 0) lvl9 <= 4'd0;              // texture control bit 31: mipmapped
+        else if ((lod >>> 4) > 16'(usz)) lvl9 <= usz;
+        else lvl9 <= 4'(lod >>> 4);
+        tsp9 <= bq[0][31:0]; tex9 <= bq[0][63:32];
+    end
+
+    // =================================================================================================
+    // Stage 9: texel coordinates, sizes, mip offset -> tsp_texel (stages 10-13)
+    // =================================================================================================
+    function automatic logic [15:0] sat16(input logic signed [25:0] x);
+        return (x > 26'sd32767) ? 16'h7FFF : (x < -26'sd32768) ? 16'h8000 : 16'(x);
+    endfunction
+    function automatic logic [22:0] tri4(input logic [3:0] k);      // (4^k - 1) / 3
+        return 23'(22'h155555 & ((22'd1 << (2 * k)) - 1'b1));
+    endfunction
+    logic [15:0] ti_u, ti_v;
+    logic [7:0]  ti_fu, ti_fv;
+    logic [3:0]  ti_usz, ti_vsz;
+    logic [22:0] ti_mip;
+    logic        ti_twid, ti_strd, ti_vq;
+    logic [2:0]  ti_fmt;
+    always_comb begin
+        logic signed [25:0] ul, vl, uq, vq; logic [3:0] usz, vsz, k; logic [22:0] t;
+        logic bil;
+        ul = U9 >>> lvl9; vl = V9 >>> lvl9;
+        bil = tsp9[14:13] != 2'd0;
+        uq = bil ? ul - 26'sd128 : ul; vq = bil ? vl - 26'sd128 : vl;
+        ti_u = sat16(uq >>> 8); ti_v = sat16(vq >>> 8);
+        ti_fu = bil ? uq[7:0] : 8'd0; ti_fv = bil ? vq[7:0] : 8'd0;
+        usz = {1'b0, tsp9[5:3]} + 4'd3; vsz = {1'b0, tsp9[2:0]} + 4'd3;
+        if (tex9[31]) vsz = usz;                            // mipmapped textures are square
+        ti_usz = usz - lvl9; ti_vsz = vsz - lvl9;
+        ti_fmt = tex9[29:27]; ti_vq = tex9[30];
+        ti_twid = ti_vq || ti_fmt >= 3'd5 || !tex9[26];
+        ti_strd = !ti_twid && tex9[25];
+        k = usz - lvl9; t = tri4(k);
+        if (!tex9[31]) ti_mip = '0;
+        else if (ti_vq) ti_mip = (k == 0) ? 23'd0 : 23'd1 + tri4(k - 1'b1);
+        else if (ti_fmt == 3'd5) ti_mip = 23'd3 + ((t + 1'b1) >> 1);
+        else if (ti_fmt == 3'd6) ti_mip = 23'd3 + t;
+        else ti_mip = 23'd6 + {t[21:0], 1'b0};
+    end
+    logic        tx_v;
+    logic [22:0] tx_a [4];
+    logic        tx_n [4];
+    logic [1:0]  tx_s [4];
+    tsp_texel u_texel (.clk, .in_valid(vs[9]), .in_u(ti_u), .in_v(ti_v), .in_usz(ti_usz), .in_vsz(ti_vsz),
+        .in_uclamp(tsp9[16]), .in_vclamp(tsp9[15]), .in_uflip(tsp9[18]), .in_vflip(tsp9[17]), .in_fmt(ti_fmt),
+        .in_twid(ti_twid), .in_strd(ti_strd), .in_stride(stride), .in_vq(ti_vq), .in_base(tex9[20:0]), .in_mip(ti_mip),
+        .out_valid(tx_v), .out_addr(tx_a), .out_nib(tx_n), .out_sub(tx_s));
+    // the quad's texture fields and fractions, stage 9 -> 14
+    logic [7:0]  fu14, fv14;
+    logic [2:0]  fmt14;
+    logic        vq14;
+    logic [19:0] cb14;
+    logic [5:0]  ps14;
+    gpu_delay #(.W(46), .N(5)) u_dtex (.clk, .d({ti_fu, ti_fv, ti_fmt, ti_vq, tex9[19:0], tex9[26:21]}),
+                                       .q({fu14, fv14, fmt14, vq14, cb14, ps14}));
+
+    // =================================================================================================
+    // Stages 12-14: colours (one multiplication a channel), flags; into the texel cache at stage 14
+    // =================================================================================================
+    assign ra_8b = sl[11];
+    assign ra_7  = sl[13];
+    logic [8:0]  c1_12, c2_12;
+    gpu_delay #(.W(18), .N(4)) u_dcw (.clk, .d({c1_8, c2_8}), .q({c1_12, c2_12}));
+    logic [26:0] ca [8], cb_;
+    logic [8:0]  csum13;
+    logic [13:0] fl13, fl14;
+    always_ff @(posedge clk) begin
+        for (int j = 0; j < 4; j++) begin
+            ca[j]   <= {9'({bq[9][9*j +: 9]} + 9'd256), 9'd0, 9'({bq[8][9*j +: 9]} + 9'd256)};
+            ca[4+j] <= {9'({bq[11][9*j +: 9]} + 9'd256), 9'd0, 9'({bq[10][9*j +: 9]} + 9'd256)};
+        end
+        cb_ <= {c1_12, 9'd0, c2_12};
+        csum13 <= c1_12 + c2_12;
+        fl13 <= bq[8][49:36];
+    end
+    logic [53:0] cp [8];
+    logic [8:0]  csum14;
+    always_ff @(posedge clk) begin
+        for (int j = 0; j < 8; j++) cp[j] <= ca[j] * cb_;
+        csum14 <= csum13; fl14 <= fl13;
+    end
+    logic [31:0] base14, off14;
+    always_comb begin
+        for (int j = 0; j < 8; j++) begin
+            logic signed [19:0] val; logic signed [11:0] c;
+            val = $signed({2'b0, cp[j][35:18]}) - $signed({3'b0, csum14, 8'd0});
+            c = $signed({4'd0, j < 4 ? bq[7][8*j +: 8] : bq[7][32 + 8*(j-4) +: 8]}) + 12'((val + 20'sd128) >>> 8);
+            if (j < 4) base14[8*j +: 8] = c < 0 ? 8'd0 : c > 255 ? 8'hFF : 8'(c);
+            else       off14[8*(j-4) +: 8] = c < 0 ? 8'd0 : c > 255 ? 8'hFF : 8'(c);
+        end
+    end
+    // the payload: {pix, buf, fu, fv, base, off, fogf, tex, inst, ita, ua, offs, fog, sf, df}
+    logic [PW-1:0] pay;
+    logic        bg14;
+    always_comb begin
+        logic tex, offs, fog;
+        bg14 = pinfo14[11];
+        tex = fl14[12] && !bg14; offs = fl14[13] && !bg14; fog = fl14[5:4] == 2'd1 && !bg14;
+        pay = {pinfo14[9:0], pinfo14[10], fu14, fv14,
+               bg14 ? {8'hFF, bg_col[23:0]} : base14, bg14 ? 32'd0 : off14, off14[31:24],
+               tex, fl14[1:0], fl14[2], bg14 || fl14[3], offs, fog,
+               bg14 ? 3'd1 : fl14[11:9], bg14 ? 3'd0 : fl14[8:6]};
+    end
+    logic [PW-1:0] opay;
+    logic        tc_ready;
+    logic        tvm_req, tvm_burst, tvm_ready, tvm_valid;
+    logic [22:3] tvm_addr;
+    logic        tc_idle;
+    tsp_tcache #(.PW(PW), .YUV(YUV), .SLACK(20)) u_tc (
+        .clk, .rst, .in_valid(vs[14]), .in_ready(tc_ready), .in_addr(tx_a), .in_nib(tx_n), .in_sub(tx_s), .in_fmt(fmt14),
+        .in_vq(vq14), .in_cbase(cb14), .in_palsel(ps14), .in_none(bg14 || !fl14[12]), .in_pay(pay), .pal_fmt,
+        .pal_we, .pal_re, .pal_a, .pal_wd, .pal_q,
+        .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
+        .vm_data, .vm_last, .out_valid, .out_argb(out_t), .out_pay(opay), .idle(tc_idle));
+    assign credit = tc_ready;
+    assign {out_pix, out_buf, out_fu, out_fv, out_base, out_off, out_fogf, out_tex, out_inst, out_ita, out_ua, out_offs,
+            out_fog, out_sf, out_df} = opay;
+
+    // =================================================================================================
+    // Parameter fetch, and the video-memory read channel shared with the texel cache
+    // =================================================================================================
+    typedef enum logic [1:0] {P_IDLE, P_REQ, P_DATA} pst_t;
+    pst_t        ps;
+    logic [1:0]  pb;                            // burst of the record
+    logic [1:0]  pcnt;
+    logic [2:0]  rr, victim;
+    logic [NS-1:0] inuse;
+    always_comb begin
+        inuse = '0;
+        for (int s = 2; s <= 14; s++) if (vs[s] && !bgs[s]) inuse[sl[s]] = 1'b1;
+    end
+    // channel owner: 0 none, 1 parameters, 2 texel cache
+    logic [1:0]  own;
+    wire         p_req = ps == P_REQ;
+    wire         grant_p = own == 2'd0 && p_req;
+    wire         grant_t = own == 2'd0 && !p_req && tvm_req;
+    assign vm_req   = grant_p || grant_t;
+    assign vm_addr  = grant_p ? {tag1[17:0], 2'b00} + 20'({pb, 2'b00}) : tvm_addr;
+    assign vm_burst = grant_p ? 1'b1 : tvm_burst;
+    assign tvm_ready = grant_t && vm_ready;
+    assign tvm_valid = own == 2'd2 && vm_valid;
+    always_ff @(posedge clk) begin
+        bw_we <= 1'b0;
+        if (rst) begin own <= '0; ps <= P_IDLE; sv <= '0; rr <= '0; end
+        else begin
+            if (vm_req && vm_ready) own <= grant_p ? 2'd1 : 2'd2;
+            else if (vm_valid && vm_last) own <= 2'd0;
+            if (inval) sv <= '0;
+            case (ps)
+                P_IDLE: if (v1 && !bg1 && !hit1) begin
+                    rr <= rr + 1'b1;
+                    if (!inuse[rr]) begin victim <= rr; sv[rr] <= 1'b0; pb <= '0; ps <= P_REQ; end
+                end
+                P_REQ: if (vm_ready && own == 2'd0) begin pcnt <= '0; ps <= P_DATA; end
+                P_DATA: if (vm_valid && own == 2'd1) begin
+                    bw_we <= 1'b1; bw_beat <= {pb, pcnt}; bw_slot <= victim; bw_d <= vm_data;
+                    pcnt <= pcnt + 1'b1;
+                    if (vm_last) begin
+                        if (pb == 2'd2) begin ps <= P_IDLE; stag[victim] <= tag1; sv[victim] <= 1'b1; end
+                        else begin pb <= pb + 1'b1; ps <= P_REQ; end
+                    end
+                end
+                default: ps <= P_IDLE;
+            endcase
+        end
+    end
+    assign idle = !v1 && vs == '0 && tc_idle && ps == P_IDLE;
+endmodule

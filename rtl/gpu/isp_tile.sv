@@ -51,6 +51,7 @@ module isp_tile #(
     input  logic [AW-1:0] tsp_addr,             // {row, segment}: L pixels
     output logic [L*24-1:0] tsp_tag,
     output logic [L-1:0] tsp_hit,               // the pixel has a tag from this pass (else: background / no layer)
+    output logic [L*31-1:0] tsp_z,              // the fragment's depth (1/w as a float without the sign), for the TSP
     input  logic        tsp_release,
     input  logic        tsp_release_set,
     output logic        idle
@@ -316,15 +317,17 @@ module isp_tile #(
     logic        w_zwd;
 
     logic s1_v, s2_v, s3_v, s4_v;
-    logic [AW-1:0] s1_a, s2_a, s3_a, s4_a;
-    logic [L-1:0] s1_in, s2_in, s3_in, s4_in;
+    // the stages' control in flip-flops: as a shift register in block RAM its output was the worst path of the combined
+    // CPU + GPU fit (into the buffers' address and data ports)
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [AW-1:0] s1_a, s2_a, s3_a, s4_a;
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [L-1:0] s1_in, s2_in, s3_in, s4_in;
     logic [31:0] s1_z [L], s2_z [L];
     logic [5:0]  s2_lz [L];
     logic [30:0] s3_zn [L], s4_z [L];
     logic [7:0]  s1_ze, s2_ze;
-    logic [23:0] s1_tag, s2_tag, s3_tag, s4_tag;
-    logic [2:0]  s1_cmp, s2_cmp, s3_cmp, s4_cmp;
-    logic        s1_zwd, s2_zwd, s3_zwd, s4_zwd;
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [23:0] s1_tag, s2_tag, s3_tag, s4_tag;
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [2:0]  s1_cmp, s2_cmp, s3_cmp, s4_cmp;
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic        s1_zwd, s2_zwd, s3_zwd, s4_zwd;
 
     wire [AW-1:0] w_a = {w_y, w_seg};
     // the buffers are read at the end of S2 and written at the end of S4: a segment waits while one of the two ahead of
@@ -443,7 +446,8 @@ module isp_tile #(
     endfunction
 
     logic [L-1:0] we_d, we_t, we_c;
-    logic [39:0] wd_d [L], wd_t [L];
+    logic [39:0] wd_d [L];
+    logic [63:0] wd_t [L];
     logic [63:0] wd_c [L];
     logic more_c;
     always_comb begin
@@ -466,7 +470,7 @@ module isp_tile #(
                 we_t[i] = s4_v && dok;
             end
             wd_d[i] = {tc, s4_z[i]};
-            wd_t[i] = {7'd0, ps[s], s4_tag};
+            wd_t[i] = {ps[s], s4_z[i], s4_tag};
             wd_c[i] = {ps[s], s4_z[i], s4_tag};
         end
     end
@@ -477,7 +481,7 @@ module isp_tile #(
     end
 
     // ---- the buffers: one bank per lane. The TSP's reads come out two clocks after the address.
-    logic [39:0] tq0 [L], tq1 [L];
+    logic [63:0] tq0 [L], tq1 [L];
     logic tsp_set_r;
     always_ff @(posedge clk) tsp_set_r <= tsp_set;
 
@@ -486,10 +490,10 @@ module isp_tile #(
         wire [AW-1:0] wa = sweeping ? sw_cnt : s4_a;
         gpu_sdpram #(.W(40), .D(D)) u_depth (.clk, .we(sweeping ? sw_depth : we_d[i]), .wa, .wd(sweeping ? 40'd0 : wd_d[i]),
                                              .ra(s2_a), .q(dq[i]));
-        gpu_sdpram #(.W(40), .D(D)) u_tag0 (.clk, .we(sweeping ? sw_set[0] : (we_t[i] && !s)), .wa,
-                                            .wd(sweeping ? 40'd0 : wd_t[i]), .ra(tsp_addr), .q(tq0[i]));
-        gpu_sdpram #(.W(40), .D(D)) u_tag1 (.clk, .we(sweeping ? sw_set[1] : (we_t[i] && s)), .wa,
-                                            .wd(sweeping ? 40'd0 : wd_t[i]), .ra(tsp_addr), .q(tq1[i]));
+        gpu_sdpram #(.W(64), .D(D)) u_tag0 (.clk, .we(sweeping ? sw_set[0] : (we_t[i] && !s)), .wa,
+                                            .wd(sweeping ? 64'd0 : wd_t[i]), .ra(tsp_addr), .q(tq0[i]));
+        gpu_sdpram #(.W(64), .D(D)) u_tag1 (.clk, .we(sweeping ? sw_set[1] : (we_t[i] && s)), .wa,
+                                            .wd(sweeping ? 64'd0 : wd_t[i]), .ra(tsp_addr), .q(tq1[i]));
         if (AUTOSORT) begin : g_cand
             gpu_sdpram #(.W(64), .D(D)) u_cand0 (.clk, .we(sweeping ? sw_set[0] : (we_c[i] && !s)), .wa,
                                                  .wd(sweeping ? 64'd0 : wd_c[i]), .ra(s2_a), .q(cq0[i]));
@@ -500,10 +504,11 @@ module isp_tile #(
             assign cq1[i] = '0;
         end
         always_ff @(posedge clk) begin
-            logic [39:0] tq;
+            logic [63:0] tq;
             tq = tsp_set_r ? tq1[i] : tq0[i];
             tsp_tag[i*24 +: 24] <= tq[23:0];
-            tsp_hit[i] <= tq[32:24] == ps[tsp_set_r];
+            tsp_z[i*31 +: 31] <= tq[54:24];
+            tsp_hit[i] <= tq[63:55] == ps[tsp_set_r];
         end
     end endgenerate
 
