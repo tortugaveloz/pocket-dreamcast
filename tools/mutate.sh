@@ -33,7 +33,7 @@ PY
     fp)    out=$(cd $T && tools/run_fp.sh 1 30 60 2>&1 | grep -c "MISMATCH") ;;
     cache) out=$(cd $T && tools/run_sys.sh tests/asm/cache1.S tests/asm/cache2.S 2>&1 | grep -c "FAIL") ;;
     unit)  out=$(cd $T && FPU_SIM_ROOT=$d python3 tools/test_fpu.py $unit 20000 2>&1 | grep -c "MISMATCH") ;;
-    *)     out=$(cd $T && tools/run_sys.sh tests/asm/sys1.S tests/asm/irq1.S tests/asm/irq2.S tests/asm/irq3.S tests/asm/bank2.S tests/asm/fpe1.S 2>&1 | grep -c FAIL) ;;
+    *)     out=$(cd $T && tools/run_sys.sh $(grep -L 'TBARGS: +cache' tests/asm/*.S) 2>&1 | grep -c FAIL) ;;
   esac
   unset SIM WORK
   if [ "$out" -gt 0 ]; then echo "$name: CAUGHT ($out failing runs)"; caught=$((caught+1)); else echo "$name: NOT CAUGHT"; fi
