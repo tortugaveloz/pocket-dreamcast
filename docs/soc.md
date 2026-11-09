@@ -184,12 +184,10 @@ SQ0 bursts reached the TA, the GPU never saw a complete command and no render-do
 reproduces it). The same window also lets a store to the store queue **being transferred** reach `bq` while its burst is
 read (lines ~164-165), which would corrupt the burst's data.
 
-Work-around in the test (no RTL change here): an uncached load before each PREF (`SQWAIT` in smoke.S); the cache holds the
-load until the burst is done (`S_WAIT` waits for `sq_st == SQ_IDLE`) and the PREF behind it is replayed.
-
-Suggested fix, for the CPU's branch: treat a PREF to the store-queue area (and a store to the SQ that is being sent) like a
-load miss when `sq_st != SQ_IDLE`: raise `dr_miss` at MEM so that the core replays it once `replay_hold` drops, or keep one
-pending PREF (`sq_sel`, `sq_dest`) in a register and start it when the burst ends.
+**Fixed** in the CPU's branch (main `7f5e31f`, merged here in `a0366ef`): a PREF to a store queue, or a store into the queue
+being sent, that reaches MEM while a burst is pending is replayed like a cache miss; `tests/asm/sq2.S` covers it. The smoke
+test now sends its packets with the real back-to-back sequence; `-DSQ_WORKAROUND` assembles the old work-around (an
+uncached load before each PREF).
 
 ### 5.2 GPU: the interim command does not fit one store-queue burst
 
@@ -288,6 +286,20 @@ in gpu.sdc).
 
 `tools/soc_check.sh full`: CPU regression FIPR_SER = 0 **PASS**, FIPR_SER = 1 **PASS**; GPU tests (tb_isp L = 4 with
 autosort, tb_tsp, tb_gpu; 10 seeds each) **PASS**; dc_top smoke test (10 seeds x 20 tiles x both builds) **PASS**.
+
+### 6.6 Re-fit with the final CPU (main `97c16e9`, merge `a0366ef`; GPU unchanged)
+
+| Config | seed | ALMs | DSP | M10K | worst setup | worst hold | closes |
+|---|---|---|---|---|---|---|---|
+| dc_top FIPR_SER=1 | 1 | 9,667 | 27 | 79 | +0.041 | +0.065 | yes |
+| dc_top FIPR_SER=1 | 2 | 9,686 | 27 | 79 | +0.325 | +0.101 | yes |
+| dc_top FIPR_SER=0 | 1 | 10,629 | 31 | 82 | -0.015 | +0.079 | no |
+| dc_top FIPR_SER=0 | 2 | 10,631 | 31 | 82 | -0.119 | +0.093 | no |
+
+The failing paths of FIPR_SER=0 are inside the CPU's issue stage (slow 85 C): `ib0.pa[2] -> rr_id_tgt[26]` (-0.119, seed 2) and
+`dq_ir[14] -> sh4_regfile g_rd[0] rdaddr_reg[2]` (-0.015, seed 1); the same CPU closes on 3/3 seeds standalone (+0.2 to +0.6).
+The tightest path of FIPR_SER=1 is the GPU's (`isp_tile` `s1_in` delay line, inferred as a RAM, to the tag RAMs' ports,
++0.041). `tools/soc_check.sh full` passes on this tree with the work-around of 5.1 removed.
 
 ## 7. Headroom for the rest of the console
 

@@ -36,13 +36,12 @@
         ck32    r2,\val,\n
         .endm
 
-/* sh4_top drops a PREF to the store queues that reaches MEM while the previous one's burst is still pending (docs/soc.md
- * 5.1). Work-around: an uncached load before each PREF; the operand cache holds it (and replays the PREF behind it) until
- * the store-queue burst is done. -DNO_SQ_WORKAROUND assembles the packet loop without it (reproduces the problem). */
-#ifdef NO_SQ_WORKAROUND
-#define SQWAIT
-#else
+/* Back-to-back PREFs to the two store queues (as KallistiOS's sq_cpy does) were lost by sh4_top before main 7f5e31f (docs/soc.md
+ * 5.1). -DSQ_WORKAROUND puts the old uncached load before each PREF; the default is the real sequence. */
+#ifdef SQ_WORKAROUND
 #define SQWAIT  mov.l @r7,r1
+#else
+#define SQWAIT
 #endif
 
         .text
