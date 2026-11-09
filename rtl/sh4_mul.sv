@@ -20,10 +20,10 @@ module sh4_mul
   output logic        busy            // something in flight (excluding the op entering now)
 );
   logic        v1, v2, vq, v3;
-  logic [3:0]  k1, k2, kq, k3;
+  logic [3:0]  k1, k2, kq;
   logic [63:0] prod, prod_q;
   logic [32:0] a1, b1;
-  logic        s1, s2, sq, s3;
+  logic        s1, s2, sq;
 
   logic clr_q;
   always_ff @(posedge clk) clr_q <= start && kind == MU_CLR && !rst;
@@ -75,8 +75,6 @@ module sh4_mul
   logic        az_q, aw_q, al_q;               // addend: zero / MAC.W with S / MAC.L with S
   logic [63:0] addend;
   logic signed [63:0] sum_r;
-  logic [31:0] n_h, n_l;
-  logic        ovf_w, ovf_l;
   always_comb begin
     addend[31:0]  = az_q ? 32'd0 : macl;
     addend[32]    = az_q ? 1'b0 : aw_q ? macl[31] : mach[0];
@@ -89,38 +87,41 @@ module sh4_mul
     aw_q <= (k2 == MU_MACW) && s2;
     al_q <= (k2 == MU_MACL) && s2;
     sum_r <= addend + prod_q;
-    k3 <= kq; s3 <= sq;
   end
 
-  // stage 4: select / saturate / write
-  assign ovf_w = sum_r[32] != sum_r[31];
-  assign ovf_l = !((&sum_r[63:47]) || !(|sum_r[63:47]));
+  // stage 4: saturate / write. What each operation writes is decoded in stage 3 (registers beside sum_r):
+  //   wl3: MACL <- sum[31:0] or its saturation (all but CLRMAC)        hf3: MACH <- sum[63:32] (DMUL*, MAC* with S = 0)
+  //   hm3: MACH[15:0] <- sum[47:32] or the 48-bit saturation (MAC.L, S = 1)   sw3: MAC.W with S = 1 (MACH[0] set on overflow)
+  logic        wl3, hf3, hm3, sw3;
+  logic        ovf_w, ovf_l, sat;
+  logic [31:0] macl_d; logic [15:0] mach_d;
+  always_ff @(posedge clk) begin
+    wl3 <= (kq == MU_MULL) || (kq == MU_MULSW) || (kq == MU_MULUW) || (kq == MU_DMULS) || (kq == MU_DMULU) ||
+           (kq == MU_MACW) || (kq == MU_MACL);
+    hf3 <= (kq == MU_DMULS) || (kq == MU_DMULU) || (((kq == MU_MACW) || (kq == MU_MACL)) && !sq);
+    hm3 <= (kq == MU_MACL) && sq;
+    sw3 <= (kq == MU_MACW) && sq;
+  end
+  assign ovf_w = sw3 && (sum_r[32] != sum_r[31]);
+  assign ovf_l = hm3 && !((&sum_r[63:47]) || !(|sum_r[63:47]));
+  assign sat   = ovf_w || ovf_l;
   always_comb begin
-    n_h = mach; n_l = macl;
-    case (k3)
-      MU_MULL, MU_MULSW, MU_MULUW: n_l = sum_r[31:0];
-      MU_DMULS, MU_DMULU:          begin n_h = sum_r[63:32]; n_l = sum_r[31:0]; end
-      MU_MACW: begin
-        if (!s3) begin n_h = sum_r[63:32]; n_l = sum_r[31:0]; end
-        else if (ovf_w) begin n_l = sum_r[32] ? 32'h8000_0000 : 32'h7FFF_FFFF; n_h = {mach[31:1], 1'b1}; end
-        else n_l = sum_r[31:0];
-      end
-      MU_MACL: begin
-        if (!s3) begin n_h = sum_r[63:32]; n_l = sum_r[31:0]; end
-        else if (ovf_l) begin n_h = {mach[31:16], sum_r[63] ? 16'h8000 : 16'h7FFF}; n_l = sum_r[63] ? 32'h0 : 32'hFFFF_FFFF; end
-        else begin n_h = {mach[31:16], sum_r[47:32]}; n_l = sum_r[31:0]; end
-      end
-      default: ;
-    endcase
+    // 32-bit limits 7FFFFFFF / 80000000 by the sign of the 33-bit sum, 48-bit limits 00007FFF_FFFFFFFF / FFFF8000_00000000
+    macl_d = sat ? (ovf_w ? {sum_r[32], {31{!sum_r[32]}}} : {32{!sum_r[63]}}) : sum_r[31:0];
+    mach_d = ovf_l ? {sum_r[63], {15{!sum_r[63]}}} : sum_r[47:32];
   end
 
   always_ff @(posedge clk) begin
-    if (v3) begin
-      if (k3 == MU_MULL || k3 == MU_MULSW || k3 == MU_MULUW) macl <= n_l;
-      else if (k3 != MU_NONE) begin mach <= n_h; macl <= n_l; end
-    end
-    if (clr_q) begin mach <= 32'd0; macl <= 32'd0; end      // CLRMAC, one cycle after its start (the unit is busy meanwhile)
-    if (wr_h) mach <= wdata;
+    // priority: LDS > CLRMAC (one cycle after its start; the unit is busy meanwhile) > the result of the operation in stage 4
     if (wr_l) macl <= wdata;
+    else if (clr_q) macl <= 32'd0;
+    else if (v3 && wl3) macl <= macl_d;
+    if (wr_h) mach <= wdata;
+    else if (clr_q) mach <= 32'd0;
+    else if (v3) begin
+      if (hf3) mach[31:16] <= sum_r[63:48];
+      if (hf3 || hm3) mach[15:0] <= mach_d;
+      else if (ovf_w) mach[0] <= 1'b1;
+    end
   end
 endmodule

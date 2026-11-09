@@ -102,8 +102,9 @@ module sh4_dcache (
   typedef enum logic [2:0] {S_IDLE, S_WAIT, S_RD, S_DATA, S_INV} st_t;
   st_t st;
   logic        kind_fill;                   // the running miss is a line fill (else an uncached word)
-  logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word)
-  logic [8:0]  fill_idx; logic [14:0] fill_tag; logic [1:0] beat; logic [8:0] inv_cnt;
+  logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
+                                            // CCR.OCI sweep (no miss then) bits 13:5 count the lines
+  logic [8:0]  fill_idx; logic [14:0] fill_tag; logic [1:0] beat;
   assign fill_idx = ms_a[13:5]; assign fill_tag = ms_a[28:14];
 
   logic [15:0] tag_q;
@@ -197,19 +198,22 @@ module sh4_dcache (
   assign start_unc  = m_mv && !serve && !busy && !cacheable && !is_p4_ld;
 
   // ---------------------------------------------------------------- RAM write ports
+  // The tag written by an invalidation (OCBI, the OCI sweep) is not looked at: only its valid bit (0) matters.
+  logic fill_w;
+  assign fill_w = (st == S_DATA) && kind_fill;
   always_comb begin
-    tag_we = 1'b0; tag_wa = fill_idx; tag_wd = 16'd0;
+    tag_we = 1'b0; tag_wa = (fill_w || st == S_INV) ? ms_a[13:5] : w_addr[13:5]; tag_wd = {fill_w, fill_tag};
     dw_en_ev = 1'b0; dw_en_od = 1'b0; dw_wa = {w_addr[13:5], w_addr[4:3]};
     dw_wd_ev = w_data; dw_wd_od = w_data; dw_be_ev = w_be; dw_be_od = w_be;
-    if (st == S_DATA && kind_fill) begin
+    if (fill_w) begin
       dw_wa = {fill_idx, beat}; dw_wd_ev = rd_data[31:0]; dw_wd_od = rd_data[63:32]; dw_be_ev = 4'hF; dw_be_od = 4'hF;
       dw_en_ev = rd_valid; dw_en_od = rd_valid;
-      if (rd_valid && rd_last) begin tag_we = 1'b1; tag_wa = fill_idx; tag_wd = {1'b1, fill_tag}; end
+      tag_we = rd_valid && rd_last;
     end else if (st == S_INV) begin
-      tag_we = 1'b1; tag_wa = inv_cnt; tag_wd = 16'd0;
+      tag_we = 1'b1;
     end else begin
       if (st_commit && st_hit) begin dw_en_ev = ~w_addr[2]; dw_en_od = w_addr[2]; end
-      if (ocbi_commit && st_hit) begin tag_we = 1'b1; tag_wa = w_addr[13:5]; tag_wd = 16'd0; end
+      if (ocbi_commit && st_hit) tag_we = 1'b1;
     end
   end
 
@@ -256,7 +260,7 @@ module sh4_dcache (
     ici_pulse <= 1'b0;
     if (rst) begin
       st <= S_IDLE; ccr <= 32'd0; qacr0 <= 32'd0; qacr1 <= 32'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
-      ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0; inv_cnt <= 9'd0;
+      ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0;
     end else begin
       // write buffer
       if (push) wf_w <= wf_w + 3'd1;
@@ -268,7 +272,7 @@ module sh4_dcache (
       if (creg_we) begin
         if (creg_addr == 32'hFF00001C) begin
           ccr <= creg_wdata & 32'h0000B3A7;               // OCI and ICI are commands, not stored
-          if (creg_wdata[3] && st == S_IDLE) begin st <= S_INV; inv_cnt <= 9'd0; end
+          if (creg_wdata[3] && st == S_IDLE) begin st <= S_INV; ms_a[13:5] <= 9'd0; end
           if (creg_wdata[11]) ici_pulse <= 1'b1;
         end
         if (creg_addr == 32'hFF000038) qacr0 <= creg_wdata;
@@ -313,8 +317,8 @@ module sh4_dcache (
           end
         end
         S_INV: begin
-          inv_cnt <= inv_cnt + 9'd1;
-          if (inv_cnt == 9'd511) st <= S_IDLE;
+          ms_a[13:5] <= ms_a[13:5] + 9'd1;
+          if (ms_a[13:5] == 9'd511) st <= S_IDLE;
         end
         default: st <= S_IDLE;
       endcase
@@ -385,7 +389,7 @@ module sh4_icache (
       d_we = 1'b1;
       if (rd_last) tag_we = 1'b1;
     end
-    if (st == S_INV) begin tag_we = 1'b1; tag_wa = inv_cnt; tag_wd = 17'd0; end
+    if (st == S_INV) begin tag_we = 1'b1; tag_wa = inv_cnt; tag_wd[16] = 1'b0; end    // (the tag of an invalid line is not looked at)
     rd_req   = (st == S_RD);
     rd_addr  = a_fill ? {a_addr[28:5], 5'd0} : {a_addr[28:3], 3'd0};
     rd_burst = a_fill;
