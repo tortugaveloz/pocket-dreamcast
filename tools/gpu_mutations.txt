@@ -32,3 +32,9 @@ gt_fe_bg @@ gpu_top.sv @@ fe_bg <= !lane_hit; @@ fe_bg <= 1'b0; @@ gpu @@ ./buil
 gt_lane_z @@ gpu_top.sv @@ wire  [30:0] lane_z   = tw_z[tw_r][lane*31 +: 31]; @@ wire  [30:0] lane_z   = tw_z[tw_r][30:0]; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
 gt_tile_x @@ gpu_top.sv @@ fe_tx  <= sh_end[10:5]; @@ fe_tx  <= sh_end[9:4]; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
 gt_inval @@ gpu_top.sv @@ if (new_r) begin new_r <= 1'b0; render_end <= 1'b1; end @@ if (new_r) begin new_r <= 1'b0; end @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
+olw_link @@ gpu_olw.sv @@ else if (e[31:30] == 2'b10) begin lp <= e[22:2]; @@ else if (e[31:30] == 2'b10) begin lp <= e[22:2] + 1'b1; @@ gpu @@ for s in 1 2 3; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
+olw_more @@ gpu_olw.sv @@ if (more_r) begin first_l <= 1'b0; st <= W_PASS; end @@ if (1'b0) begin first_l <= 1'b0; st <= W_PASS; end @@ gpu @@ for s in 1 2 3; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
+olw_start_word @@ gpu_olw.sv @@ W_LREQ: if (vm_ready) begin bc <= '0; li <= lp[4:2]; @@ W_LREQ: if (vm_ready) begin bc <= '0; li <= 3'd0; @@ gpu @@ for s in 1 2 3; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
+olw_more_mask @@ gpu_top.sv @@ pq_end[wsel] <= endq[endq_r] & ~((done_trans && done_more) ? 13'h1800 : 13'h0); @@ pq_end[wsel] <= endq[endq_r]; @@ gpu @@ for s in 1 2 3; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
+olw_rec_beat @@ gpu_top.sv @@ cb[3'(w_rec_k) + 3'd1][47:0] <= w_rec_d[63:16]; @@ cb[w_rec_k + 1'b1][47:0] <= w_rec_d[63:16]; @@ gpu @@ for s in 1 2 3; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
+olw_type2 @@ gpu_olw.sv @@ else begin\n                        rp <= rp + (type2 ? 23'd24 : 23'd20); @@ else begin\n                        rp <= rp + 23'd24; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done

@@ -83,6 +83,8 @@ module gpu_top #(
     logic [31:0] r_hpos, r_vpos, r_hblank, r_load, r_vblank;
     logic [4:0]  r_txctl;
     logic [1:0]  r_palctl;
+    logic [22:0] r_region;
+    logic        r_rtype2, start_render;
     logic [31:0] reg_q, pal_q;
     logic        rd_pal, rd_id, rd_rev, rd_sync;
     logic [31:0] sync_status;
@@ -91,11 +93,12 @@ module gpu_top #(
                                              .ra(reg_addr[8:0]), .q(reg_q));
     // the palette RAM is in the TSP front end (tsp_front, ports pal_*)
     always_ff @(posedge clk) begin
+        start_render <= reg_we && !pal_sel && reg_addr[8:0] == 9'h005;      // 0x014 STARTRENDER
         rd_pal <= pal_sel; rd_id <= reg_addr == 11'h000; rd_rev <= reg_addr == 11'h001; rd_sync <= reg_addr == 11'h043;
         if (rst) begin
             r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_fog_col <= '0; r_pt_ref <= '0;
             r_border <= '0; r_hpos <= '0; r_vpos <= '0; r_hblank <= '0; r_load <= '0; r_vblank <= '0; r_txctl <= '0;
-            r_palctl <= '0;
+            r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0;
         end else if (reg_we && !pal_sel) case (reg_addr[8:0])
             9'h010: r_border   <= reg_wdata;    // 0x040 BORDER_COLOR
             9'h012: r_fbw_ctrl <= reg_wdata;    // 0x048 FB_W_CTRL (pack mode 2:0, dither 3, K value 15:8, alpha threshold 23:16)
@@ -109,6 +112,8 @@ module gpu_top #(
             9'h035: r_hblank   <= reg_wdata;    // 0x0D4 SPG_HBLANK
             9'h036: r_load     <= reg_wdata;    // 0x0D8 SPG_LOAD
             9'h037: r_vblank   <= reg_wdata;    // 0x0DC SPG_VBLANK
+            9'h00B: r_region   <= reg_wdata[22:0];  // 0x02C REGION_BASE
+            9'h01F: r_rtype2   <= reg_wdata[21];    // 0x07C FPU_PARAM_CFG: region array type 2
             9'h039: r_txctl    <= reg_wdata[4:0];   // 0x0E4 TEXT_CONTROL (stride)
             9'h042: r_palctl   <= reg_wdata[1:0];   // 0x108 PAL_RAM_CTRL
             9'h047: r_pt_ref   <= reg_wdata;    // 0x11C PT_ALPHA_REF
@@ -118,7 +123,8 @@ module gpu_top #(
     assign reg_rdata = rd_pal ? pal_q : rd_id ? 32'h17FD11DB : rd_rev ? 32'h0000_0011 : rd_sync ? sync_status : reg_q;
 
     // =====================================================================================================
-    // Interim command decoder: a burst on area 3 becomes one ISP command
+    // Commands for the ISP: the object-list walker (STARTRENDER), or the interim decoder (a burst on area 3 is one
+    // command) while the walker is idle. Both use the 384-bit buffer: the walker writes its records' beats into it.
     // =====================================================================================================
     logic [63:0] cb [6];
     logic [2:0]  cbn;
@@ -127,8 +133,32 @@ module gpu_top #(
     logic [4:0]  cur_ty;
     logic        isp_ready;
     wire  [383:0] cw = {cb[5], cb[4], cb[3], cb[2], cb[1], cb[0]};
-    assign ta_ready = !cmd_v;
-    // what an END says about its pass, in pass order: {frame last, tile last, tile x, tile y}
+    logic        w_busy, w_rec_we, w_cmd_v, w_trans, w_first, w_tl, w_fl, w_zwd;
+    logic [1:0]  w_rec_k, w_op;
+    logic [63:0] w_rec_d;
+    logic [5:0]  w_tx;
+    logic [4:0]  w_ty;
+    logic [23:0] w_tag;
+    logic [2:0]  w_cmp;
+    logic        w_vm_req, w_vm_burst, w_vm_ready, w_vm_valid;
+    logic [22:3] w_vm_addr;
+    logic        done_valid, done_set, done_trans, done_more, isp_idle;
+    gpu_olw u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .type2(r_rtype2), .busy(w_busy),
+        .vm_req(w_vm_req), .vm_addr(w_vm_addr), .vm_burst(w_vm_burst), .vm_ready(w_vm_ready), .vm_valid(w_vm_valid),
+        .vm_data(vm_rd_data), .vm_last(vm_rd_last),
+        .rec_we(w_rec_we), .rec_k(w_rec_k), .rec_d(w_rec_d), .cmd_v(w_cmd_v), .cmd_take(!cmd_v && isp_ready),
+        .cmd_op(w_op), .cmd_tx(w_tx), .cmd_ty(w_ty), .cmd_trans(w_trans), .cmd_first(w_first), .cmd_tl(w_tl), .cmd_fl(w_fl),
+        .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .done_valid, .done_more);
+    assign ta_ready = !cmd_v && !w_busy;
+    wire        i_v     = cmd_v || w_cmd_v;
+    wire        i_w     = !cmd_v;               // the command comes from the walker
+    wire [1:0]  i_op    = i_w ? w_op : cw[1:0];
+    wire [5:0]  i_tx    = i_w ? w_tx : cw[9:4];
+    wire [4:0]  i_ty    = i_w ? w_ty : cw[14:10];
+    wire        i_tl    = i_w ? w_tl : cw[2];
+    wire        i_fl    = i_w ? w_fl : cw[3];
+    // what an END says about its pass, in pass order: {render last, tile last, tile x, tile y} (a translucent pass's
+    // "last" flags hold unless the ISP finds more layers)
     logic [12:0] endq [4];
     logic [1:0]  endq_w, endq_r;
     always_ff @(posedge clk) begin
@@ -140,10 +170,11 @@ module gpu_top #(
                 else cbn <= cbn + 1'b1;
                 if (cbn == 3'd0) for (int j = 1; j < 6; j++) cb[j] <= '0;
             end
-            if (cmd_v && isp_ready) begin
+            if (w_rec_we) begin cb[w_rec_k][63:48] <= w_rec_d[15:0]; cb[3'(w_rec_k) + 3'd1][47:0] <= w_rec_d[63:16]; end
+            if (i_v && isp_ready) begin
                 cmd_v <= 1'b0;
-                if (cw[1:0] == 2'd0) begin cur_tx <= cw[9:4]; cur_ty <= cw[14:10]; end
-                if (cw[1:0] == 2'd3) begin endq[endq_w] <= {cw[3], cw[2], cur_tx, cur_ty}; endq_w <= endq_w + 1'b1; end
+                if (i_op == 2'd0) begin cur_tx <= i_tx; cur_ty <= i_ty; end
+                if (i_op == 2'd3) begin endq[endq_w] <= {i_fl, i_tl, cur_tx, cur_ty}; endq_w <= endq_w + 1'b1; end
             end
         end
     end
@@ -151,18 +182,17 @@ module gpu_top #(
     // =====================================================================================================
     // ISP
     // =====================================================================================================
-    logic        done_valid, done_set, done_trans, done_more, isp_idle;
     logic        tsp_set, tsp_release, tsp_release_set;
     logic [AW-1:0] tsp_addr;
     logic [L*24-1:0] tsp_tag;
     logic [L-1:0] tsp_hit;
     logic [L*31-1:0] tsp_z;
     isp_tile #(.L(L), .AUTOSORT(AUTOSORT)) u_isp (
-        .clk, .rst, .in_valid(cmd_v), .in_ready(isp_ready), .in_op(cw[1:0]), .in_tx(cw[9:4]), .in_ty(cw[14:10]),
-        .in_bgz(cw[47:17]), .in_trans(cw[15]), .in_first(cw[16]),
+        .clk, .rst, .in_valid(i_v), .in_ready(isp_ready), .in_op(i_op), .in_tx(i_tx), .in_ty(i_ty),
+        .in_bgz(i_w ? r_bg_z[30:0] : cw[47:17]), .in_trans(i_w ? w_trans : cw[15]), .in_first(i_w ? w_first : cw[16]),
         .in_x0(cw[67:48]), .in_y0(cw[87:68]), .in_x1(cw[107:88]), .in_y1(cw[127:108]), .in_x2(cw[147:128]), .in_y2(cw[167:148]),
         .in_bias(cw[170:168]), .in_ze(cw[178:171]), .in_z0(cw[210:179]), .in_dzx(cw[244:211]), .in_dzy(cw[278:245]),
-        .in_tag(cw[302:279]), .in_cmp(cw[305:303]), .in_zwd(cw[306]),
+        .in_tag(i_w ? w_tag : cw[302:279]), .in_cmp(i_w ? w_cmp : cw[305:303]), .in_zwd(i_w ? w_zwd : cw[306]),
         .done_valid, .done_set, .done_trans, .done_more,
         .tsp_set, .tsp_addr, .tsp_tag, .tsp_hit, .tsp_z, .tsp_release, .tsp_release_set, .idle(isp_idle));
 
@@ -229,7 +259,8 @@ module gpu_top #(
         end else begin
             if (done_valid) begin
                 logic wsel; wsel = pq_v[pq_r] ? ~pq_r : pq_r;
-                pq_v[wsel] <= 1'b1; pq_set[wsel] <= done_set; pq_trans[wsel] <= done_trans; pq_end[wsel] <= endq[endq_r];
+                pq_v[wsel] <= 1'b1; pq_set[wsel] <= done_set; pq_trans[wsel] <= done_trans;
+                pq_end[wsel] <= endq[endq_r] & ~((done_trans && done_more) ? 13'h1800 : 13'h0);
                 endq_r <= endq_r + 1'b1;
             end
             // the oldest pass starts when nothing is read; a new tile waits for its colour buffer's write-back
@@ -283,12 +314,30 @@ module gpu_top #(
     logic [31:0] f_base, f_off;
     logic [1:0]  f_inst;
     logic [2:0]  f_sf, f_df;
+    logic        f_vm_req, f_vm_burst, f_vm_ready, f_vm_valid;
+    logic [22:3] f_vm_addr;
+    // the read channel: one request at a time, the TSP front end first; the beats go to the request's owner
+    logic [1:0]  rd_own;                        // 0 none, 1 front end, 2 walker
+    wire         g_f = rd_own == 2'd0 && f_vm_req;
+    wire         g_w = rd_own == 2'd0 && !f_vm_req && w_vm_req;
+    assign vm_rd_req   = g_f || g_w;
+    assign vm_rd_addr  = g_f ? f_vm_addr : w_vm_addr;
+    assign vm_rd_burst = g_f ? f_vm_burst : w_vm_burst;
+    assign f_vm_ready  = g_f && vm_rd_ready;
+    assign w_vm_ready  = g_w && vm_rd_ready;
+    assign f_vm_valid  = rd_own == 2'd1 && vm_rd_valid;
+    assign w_vm_valid  = rd_own == 2'd2 && vm_rd_valid;
+    always_ff @(posedge clk) begin
+        if (rst) rd_own <= '0;
+        else if (vm_rd_req && vm_rd_ready) rd_own <= g_f ? 2'd1 : 2'd2;
+        else if (vm_rd_valid && vm_rd_last) rd_own <= '0;
+    end
     tsp_front #(.YUV(YUV)) u_front (
         .clk, .rst, .inval(render_end), .in_valid(fe_v), .in_ready(fe_ready), .in_tag(fe_tag), .in_z(fe_z), .in_pix(fe_pix),
         .in_tx(fe_tx), .in_ty(fe_ty), .in_buf(cbuf), .in_bg(fe_bg),
         .bg_col(r_bg_cfg), .stride(r_txctl), .pal_fmt(r_palctl),
         .pal_we(reg_we && pal_sel), .pal_re(reg_re && pal_sel), .pal_a(reg_addr[9:0]), .pal_wd(reg_wdata), .pal_q,
-        .vm_req(vm_rd_req), .vm_addr(vm_rd_addr), .vm_burst(vm_rd_burst), .vm_ready(vm_rd_ready), .vm_valid(vm_rd_valid),
+        .vm_req(f_vm_req), .vm_addr(f_vm_addr), .vm_burst(f_vm_burst), .vm_ready(f_vm_ready), .vm_valid(f_vm_valid),
         .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .out_valid(f_valid), .out_buf(f_buf), .out_pix(f_pix), .out_t(f_t), .out_fu(f_fu), .out_fv(f_fv),
         .out_base(f_base), .out_off(f_off), .out_fogf(f_fogf), .out_tex(f_tex), .out_inst(f_inst), .out_ita(f_ita),
@@ -311,6 +360,13 @@ module gpu_top #(
     always_ff @(posedge clk) if (!rst && f_valid && !tsp_in_ready) $error("gpu_top: tsp_shade held a pixel back");
 `endif
 `ifdef TRACE
+    always_ff @(posedge clk) if (i_v && isp_ready) begin
+        $write("CMD op %0d tx %0d ty %0d", i_op, i_tx, i_ty);
+        if (i_op == 2'd1) $write(" tr %0d fi %0d", i_w ? w_trans : cw[15], i_w ? w_first : cw[16]);
+        if (i_op == 2'd3) $write(" tl %0d fl %0d", i_tl, i_fl);
+        if (i_op == 2'd2) $write(" tag %0d x0 %05x dzy %09x cmp %0d zwd %0d", i_w ? w_tag : cw[302:279], cw[67:48], cw[278:245], i_w ? w_cmp : cw[305:303], i_w ? w_zwd : cw[306]);
+        $display("");
+    end
     always_ff @(posedge clk) if (f_valid) $display("TSP buf %0d pix %0d base %08x off %08x tex %0d inst %0d ita %0d ua %0d offs %0d fog %0d sf %0d df %0d fogf %02x fu %0d fv %0d t %08x %08x %08x %08x",
         f_buf, f_pix, f_base, f_off, f_tex, f_inst, f_ita, f_ua, f_offs, f_fog, f_sf, f_df, f_fogf, f_fu, f_fv, f_t[0], f_t[1], f_t[2], f_t[3]);
 `endif

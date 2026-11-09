@@ -2,7 +2,7 @@
 # gpu_mutate.sh [mutations-file] : inject a deliberate bug into a copy of rtl/gpu, rebuild the named sim/gpu target and
 # check that its test notices. Each line of tools/gpu_mutations.txt:
 #   name @@ file @@ old text @@ new text @@ make target @@ test command (run in the copy's sim/gpu; FAIL or a non-zero
-#   exit status counts as caught)
+#   exit status counts as caught); \n in the texts is a line break
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
 W=${MUTROOT:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/gpumut}
@@ -16,6 +16,7 @@ while IFS= read -r line; do
   python3 - "$d/rtl/gpu/$file" "$old" "$new" <<'PY' || { echo "$name: pattern not found"; continue; }
 import sys
 p, old, new = sys.argv[1:4]
+old = old.replace('\\n', '\n'); new = new.replace('\\n', '\n')
 s = open(p).read()
 if old not in s: sys.exit(1)
 open(p, 'w').write(s.replace(old, new, 1))

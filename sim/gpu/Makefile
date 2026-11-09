@@ -19,7 +19,7 @@ tsp: build_tsp/Vtsp_shade
 build_tsp/Vtsp_shade: $(TSP) tb_tsp.cpp tsp_model.h
 	$(VERILATOR) $(VFLAGS) --top-module tsp_shade --Mdir build_tsp $(TSP) tb_tsp.cpp
 
-GPU = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_tdpram.sv ../../rtl/gpu/gpu_delay.sv ../../rtl/gpu/isp_tile.sv ../../rtl/gpu/tsp_shade.sv ../../rtl/gpu/tsp_texel.sv ../../rtl/gpu/tsp_tcache.sv ../../rtl/gpu/tsp_front.sv ../../rtl/gpu/gpu_top.sv
+GPU = ../../rtl/gpu/gpu_olw.sv ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_tdpram.sv ../../rtl/gpu/gpu_delay.sv ../../rtl/gpu/isp_tile.sv ../../rtl/gpu/tsp_shade.sv ../../rtl/gpu/tsp_texel.sv ../../rtl/gpu/tsp_tcache.sv ../../rtl/gpu/tsp_front.sv ../../rtl/gpu/gpu_top.sv
 gpu: build_gpu/Vgpu_top
 build_gpu/Vgpu_top: $(GPU) tb_gpu.cpp isp_model.h tsp_model.h front_model.h
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top --Mdir build_gpu $(GPU) tb_gpu.cpp

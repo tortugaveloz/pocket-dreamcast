@@ -25,8 +25,10 @@ static void put(std::vector<uint64_t> &w, int lo, int n, uint64_t v) {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    int seed = 1, ntiles = 12;
-    for (int i = 1; i < argc; i++) { sscanf(argv[i], "+seed=%d", &seed); sscanf(argv[i], "+tiles=%d", &ntiles); }
+    int seed = 1, ntiles = 12, walker = 0;
+    for (int i = 1; i < argc; i++) { sscanf(argv[i], "+seed=%d", &seed); sscanf(argv[i], "+tiles=%d", &ntiles); sscanf(argv[i], "+walker=%d", &walker); }
+    // +walker=1: the testbench writes ISP records, object lists and the region array to video memory and starts the
+    // render with STARTRENDER (the object-list walker); else it sends interim ISP commands on the TA port
     std::mt19937_64 rng(seed);
     auto U = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
     auto I = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
@@ -64,7 +66,7 @@ int main(int argc, char **argv) {
     };
     // the TSP side of a triangle: its record (tag = address / 32), the float triangle it came from
     std::vector<fm::TRec> recs(1 << 15);
-    int next_tag = 1, nrec = 0;
+    int next_tag = 1, nrec = 0, next_blk = 1;
     auto mkrec = [&](const FTri &f) {
         fm::FVert v[3];
         for (int i = 0; i < 3; i++) {
@@ -79,6 +81,7 @@ int main(int argc, char **argv) {
         uint32_t tex = (uint32_t)((0x400000 + 8 * I(0, 0x100000 / 8)) / 8) | (uint32_t)fmt << 27 | (uint32_t)vq << 30 | (uint32_t)mipm << 31;
         if (fmt >= 5) tex |= (uint32_t)I(0, 63) << 21; else tex |= (uint32_t)scan << 26 | (uint32_t)(scan && I(0, 1)) << 25;
         int tag = next_tag; next_tag += 3 + I(0, 2); nrec++;         // a record is 96 bytes: three tags
+        if (walker) { tag = next_blk * 4 + 1; next_blk++; }         // a 128-byte block: ISP record, then the TSP record
         fm::ta_tsp(v, tsp, tex, getenv("NOTEX") ? 0 : I(0, 5) != 0, I(0, 1), recs[tag]);
         uint64_t b[12]; fm::pack(recs[tag], b);
         for (int i = 0; i < 12; i++) for (int k = 0; k < 8; k++) vram[tag * 32 + i * 8 + k] = (uint8_t)(b[i] >> (8 * k));
@@ -103,11 +106,23 @@ int main(int argc, char **argv) {
         cmds.push_back(c);
     };
     int nrender = 0;
+    struct TW { int tx, ty; std::vector<uint32_t> o, t; };
+    std::vector<TW> tiles_w;
+    // ISP record (private, 32 bytes at the block): the interim command's fields from x0 to dzy, compare mode, z-write
+    auto isp_rec = [&](const Rec &r) {
+        std::vector<uint64_t> w(4, 0);
+        for (int i = 0; i < 3; i++) { put(w, 40 * i, 20, r.x[i] & 0xFFFFF); put(w, 40 * i + 20, 20, r.y[i] & 0xFFFFF); }
+        put(w, 120, 3, r.bias[0] | r.bias[1] << 1 | r.bias[2] << 2); put(w, 123, 8, r.ze); put(w, 131, 32, r.z0);
+        put(w, 163, 34, r.dzx & 0x3FFFFFFFFull); put(w, 197, 34, r.dzy & 0x3FFFFFFFFull); put(w, 231, 3, r.cmp); put(w, 234, 1, r.zwd);
+        uint32_t a = (r.tag - 1) / 4 * 128;
+        for (int b = 0; b < 32; b++) vram[a + b] = (uint8_t)(w[b / 8] >> (8 * (b % 8)));
+    };
     std::vector<std::pair<uint32_t, uint8_t>> fb_bytes;
     struct PI { int tile, pix, tag; uint32_t col; };
     std::map<uint32_t, PI> pinfo;
     for (int t = 0; t < ntiles; t++) {
         int tx = I(0, 19), ty = I(0, 14);
+        std::vector<uint32_t> olist, tlist;
         double ox = tx * 32, oy = ty * 32;
         auto rtri = [&](bool trans) {
             FTri f; double sz = std::pow(2.0, U(0, I(0, 9) < 7 ? 5 : 9)), cx = ox + U(-8, 40), cy = oy + U(-8, 40);
@@ -122,11 +137,12 @@ int main(int argc, char **argv) {
         int n = I(0, 30);
         for (int k = 0; k < n; k++) {
             Rec r; if (!ta(rtri(false), r)) continue;
+            if (walker) { isp_rec(r); olist.push_back((r.tag - 1) / 4); }
             mk(2, 0, 0, tx, ty, 0, 0, &r);
             raster(r, tx, ty, [&](int p, uint32_t z) { if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; zf[p] = z; hit[p] = 1; } });
         }
         std::vector<Rec> trs; int nt = I(0, 12); if (getenv("NOTRANS")) nt = 0;
-        for (int k = 0; k < nt; k++) { Rec r; if (ta(rtri(true), r)) trs.push_back(r); }
+        for (int k = 0; k < nt; k++) { Rec r; if (ta(rtri(true), r)) { trs.push_back(r); if (walker) { isp_rec(r); tlist.push_back((r.tag - 1) / 4); } } }
         bool last_tile = t == ntiles - 1;
         // colour buffer of the tile: opaque pass
         std::vector<uint32_t> &cb = cbm[t & 1];
@@ -171,6 +187,45 @@ int main(int argc, char **argv) {
             pinfo[a] = {t, p, hit[p] ? (int)tg[p] : -1, cb[p]};
         }
         nrender += last_tile;
+        if (walker) tiles_w.push_back({tx, ty, olist, tlist});
+    }
+    if (walker) {
+        // object lists at 0x300000 (blocks of eight entries, links, a random start inside the first block), region array
+        uint32_t lp = 0x300000, ra = 0x0F0000 + 4 * I(0, 15);
+        int type2 = I(0, 1);
+        auto w32 = [&](uint32_t a, uint32_t v) { for (int b = 0; b < 4; b++) vram[a + b] = (uint8_t)(v >> (8 * b)); };
+        // a list in blocks of 64 bytes: entries from a random word of the block, a link to a new block when the block
+        // is full or at random
+        auto mklist = [&](const std::vector<uint32_t> &l) {
+            if (l.empty()) return 0x80000000u;
+            uint32_t start = lp + 4 * I(0, 7), a = start, end = lp + 64; lp += 64;
+            for (size_t i = 0; i < l.size(); i++) {
+                if (a + 8 > end || I(0, 5) == 0) { uint32_t nb = lp + 4 * I(0, 7); w32(a, 0x80000000u | nb); a = nb; end = lp + 64; lp += 64; }
+                w32(a, l[i]); a += 4;
+            }
+            w32(a, 0xC0000000u);
+            return start;
+        };
+        uint32_t base = ra;
+        for (size_t t = 0; t < tiles_w.size(); t++) {
+            const TW &w = tiles_w[t];
+            w32(ra, (uint32_t)w.ty << 8 | (uint32_t)w.tx << 2 | (t + 1 == tiles_w.size() ? 0x80000000u : 0));
+            w32(ra + 4, mklist(w.o)); w32(ra + 8, 0x80000000u); w32(ra + 12, mklist(w.t)); w32(ra + 16, 0x80000000u);
+            if (type2) w32(ra + 20, 0x80000000u);
+            ra += type2 ? 24 : 20;
+        }
+        if (getenv("DUMPCMD")) for (auto &c : cmds) {
+            std::vector<uint64_t> b = c.beats; b.resize(6, 0);
+            auto g = [&](int lo, int n) { uint64_t v = 0; for (int i = 0; i < n; i++) v |= ((b[(lo + i) >> 6] >> ((lo + i) & 63)) & 1ull) << i; return v; };
+            int op = (int)g(0, 2);
+            printf("CMD op %d tx %d ty %d", op, (int)g(4, 6), (int)g(10, 5));
+            if (op == 1) printf(" tr %d fi %d", (int)g(15, 1), (int)g(16, 1));
+            if (op == 3) printf(" tl %d fl %d", (int)g(2, 1), (int)g(3, 1));
+            if (op == 2) printf(" tag %d x0 %05llx dzy %09llx cmp %d zwd %d", (int)g(279, 24), (unsigned long long)g(48, 20), (unsigned long long)g(245, 34), (int)g(303, 3), (int)g(306, 1));
+            printf("\n");
+        }
+        cmds.clear();
+        wreg(0x02C, base); wreg(0x07C, type2 ? 0x0027df77u : 0); wreg(0x014, 0xFFFFFFFFu);
     }
     // run: commands in (with a junk burst on the polygon area now and then), video memory writes taken at random
     expect = vram;                              // records, textures; the frame buffer is written below
