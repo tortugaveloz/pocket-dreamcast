@@ -23,3 +23,9 @@ GPU = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_delay.sv ../../rtl/gpu/isp_t
 gpu: build_gpu/Vgpu_top
 build_gpu/Vgpu_top: $(GPU) tb_gpu.cpp isp_model.h tsp_model.h
 	$(VERILATOR) $(VFLAGS) --top-module gpu_top --Mdir build_gpu $(GPU) tb_gpu.cpp
+
+tex: build_texel/Vtsp_texel build_texdec/Vtsp_texdec
+build_texel/Vtsp_texel: ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
+	$(VERILATOR) $(VFLAGS) --top-module tsp_texel -CFLAGS -DTEXEL --Mdir build_texel ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
+build_texdec/Vtsp_texdec: ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
+	$(VERILATOR) $(VFLAGS) --top-module tsp_texdec -CFLAGS -DTEXDEC --Mdir build_texdec ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
