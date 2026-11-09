@@ -1,0 +1,371 @@
+// tsp_tcache: the TSP's texel cache (docs/gpu.md 5c). Between the texel addressing (tsp_texel) and the shading (tsp_shade):
+// a bilinear quad's four texel addresses a clock in, the four texels as ARGB8888 a clock out, in order, with an opaque
+// payload carried alongside.
+//
+//   Quads wait in a FIFO (block RAM; in_ready is registered: at least SLACK entries free, so a producer may still push the
+//   quads already in its own pipeline). The lookup pipeline never stops: a quad that cannot complete is squashed together
+//   with every younger quad, the FIFO's read pointer goes back to it, and it is looked up again once the cause is gone.
+//     K0  issue (FIFO read)
+//     K1  the four texels' sets -> main tag RAM
+//     K2  hit / miss in the main cache (4 KB, 2-way, 32-byte lines, 64 sets; a miss squashes) -> data RAM
+//     K3  the 64-bit words: the texel's 32-bit pair, or its index byte / nibble; VQ: the code-book entry's address
+//     K4  palette RAM read (4bpp: PALSEL*16 + nibble, 8bpp: PALSEL[5:4]*256 + byte); code-book tags and data read; a
+//         register access to the palette in this clock squashes a palette quad (the port is shared)
+//     K5  code-book hit / miss (a miss squashes); the texel words to the four decoders (commit: nothing is squashed later)
+//     K8  ARGB8888 out, with the payload (read from its FIFO RAM at K7)
+//   A fill engine reads the missing lines (only for the oldest quad not yet committed: the oldest always progresses) (bursts of four beats) or code-book entries (single beats, eight bytes) of the
+//   squashed quad through the video-memory read channel; the quad is retried after it.
+//   Main cache: two copies of the data (true dual port: four reads a clock); per set {round-robin bit, two tags}. Two ways
+//   because a quad may need two lines of one set (a row-major texture whose rows wrap): with one way it would evict one
+//   for the other forever. Code book (VQ): 256 entries of 8 bytes indexed by the entry's address in 8-byte units
+//   (codebook base + index), so the 256 entries of one code book never collide; the entry's four texels in four banks
+//   (the texel's place in the 2 x 2 block), which the four texels of a quad always read at distinct places or at the same
+//   address. Palette (1024 x 32, PAL_RAM_CTRL's format): two copies, true dual port; the register port writes both
+//   (and reads copy 0) through their A ports.
+//   Contract: the four texels of a quad lie in at most two distinct lines of any one set. Quads made by tsp_texel do
+//   (twiddled textures: two distinct lines of a quad never share a set; row-major: one line a row in a set); a quad that
+//   needed three would never complete.
+//   VQ textures read code words as 16-bit texels (YUV422 code books are not supported: the texel is its own pair).
+module tsp_tcache #(
+    parameter int PW    = 64,                   // payload bits
+    parameter int YUV   = 1,                    // tsp_texdec's YUV option
+    parameter int SLACK = 32                    // quads a producer may push after in_ready falls
+) (
+    input  logic        clk,
+    input  logic        rst,
+    input  logic        inval,                  // forget every line and code-book entry (256 clocks; memory changed)
+    // ---- quads
+    input  logic        in_valid,
+    output logic        in_ready,
+    input  logic [22:0] in_addr [4],            // byte addresses (VQ: of the index byte)
+    input  logic        in_nib  [4],
+    input  logic [1:0]  in_sub  [4],
+    input  logic [2:0]  in_fmt,
+    input  logic        in_vq,
+    input  logic [19:0] in_cbase,               // the texture's base in 8-byte units (VQ: the code book)
+    input  logic [5:0]  in_palsel,              // texture control word bits 26:21
+    input  logic        in_none,                // no texture: no look-up (the texels are don't-care), kept in order
+    input  logic [PW-1:0] in_pay,
+    input  logic [1:0]  pal_fmt,
+    // ---- palette register port (read data one clock after pal_re)
+    input  logic        pal_we,
+    input  logic        pal_re,
+    input  logic [9:0]  pal_a,
+    input  logic [31:0] pal_wd,
+    output logic [31:0] pal_q,
+    // ---- video memory, read
+    output logic        vm_req,
+    output logic [22:3] vm_addr,
+    output logic        vm_burst,
+    input  logic        vm_ready,
+    input  logic        vm_valid,
+    input  logic [63:0] vm_data,
+    input  logic        vm_last,
+    // ---- texels
+    output logic        out_valid,
+    output logic [31:0] out_argb [4],
+    output logic [PW-1:0] out_pay,
+    output logic        idle
+);
+    localparam int QW = 4 * 23 + 4 + 8 + 3 + 1 + 20 + 6 + 1;    // the FIFO's lookup fields
+    localparam int FD = 64;                                 // FIFO depth
+
+    // =================================================================================================
+    // FIFO: lookup fields and payload in block RAM; wr / rd (issue) / fr (free) pointers, one wrap bit
+    // =================================================================================================
+    logic [6:0] wr, rd, fr;
+    logic [QW-1:0] fq_d, fq_q;
+    always_comb begin
+        fq_d = {in_none, in_palsel, in_cbase, in_vq, in_fmt, in_sub[3], in_sub[2], in_sub[1], in_sub[0],
+                in_nib[3], in_nib[2], in_nib[1], in_nib[0], in_addr[3], in_addr[2], in_addr[1], in_addr[0]};
+    end
+    logic [5:0] p_ra;
+    // in_ready is a credit: the producer pushes while it is high and at most SLACK quads after it fell
+    gpu_sdpram_m #(.W(QW), .D(FD)) u_fq (.clk, .we(in_valid), .wa(wr[5:0]), .wd(fq_d), .ra(rd[5:0]), .q(fq_q));
+    gpu_sdpram_m #(.W(PW), .D(FD)) u_fp (.clk, .we(in_valid), .wa(wr[5:0]), .wd(in_pay), .ra(p_ra), .q(out_pay));
+    wire [6:0] used = wr - fr;
+    always_ff @(posedge clk) begin
+        if (rst) begin wr <= '0; in_ready <= 1'b0; end
+        else begin
+            if (in_valid) wr <= wr + 1'b1;
+`ifndef SYNTHESIS
+            if (in_valid && used == 7'(FD)) $error("tsp_tcache: FIFO overflow");
+`endif
+            in_ready <= (7'(FD) - used) > 7'(SLACK + 1);
+        end
+    end
+
+    // =================================================================================================
+    // RAMs
+    // =================================================================================================
+    // main tags: per set {rr, v1, t1[11:0], v0, t0[11:0]}
+    logic        tg_we;
+    logic [5:0]  tg_wa;
+    logic [26:0] tg_wd;
+    logic [5:0]  tg_ra [4];
+    logic [26:0] tg_q [4];
+    // main data: {way, set, word}
+    logic        dt_we;
+    logic [8:0]  dt_wa;
+    logic [63:0] dt_wd;
+    logic [8:0]  dt_ra [4];
+    logic [63:0] dt_q [4];
+    // code book: tags {v, E[19:8]} at E[7:0]; data banks by place
+    logic        cb_we;
+    logic [7:0]  cb_wa;
+    logic [12:0] cb_wt;
+    logic [63:0] cb_wd;
+    logic [7:0]  ct_ra [4];
+    logic [12:0] ct_q [4];
+    logic [7:0]  cd_ra [4];                     // per bank
+    logic [15:0] cd_q [4];
+    // palette
+    logic [9:0]  pl_ra [4];
+    logic [31:0] pl_q [4];
+    wire         pal_acc = pal_we || pal_re;
+    genvar c;
+    generate for (c = 0; c < 2; c++) begin : cp
+        gpu_tdpram #(.W(27), .D(64)) u_tag (.clk,
+            .we_a(tg_we), .a_a(tg_we ? tg_wa : tg_ra[2*c]), .d_a(tg_wd), .q_a(tg_q[2*c]),
+            .we_b(1'b0), .a_b(tg_ra[2*c+1]), .d_b('0), .q_b(tg_q[2*c+1]));
+        gpu_tdpram #(.W(64), .D(512)) u_dat (.clk,
+            .we_a(dt_we), .a_a(dt_we ? dt_wa : dt_ra[2*c]), .d_a(dt_wd), .q_a(dt_q[2*c]),
+            .we_b(1'b0), .a_b(dt_ra[2*c+1]), .d_b('0), .q_b(dt_q[2*c+1]));
+        gpu_tdpram #(.W(13), .D(256)) u_ctag (.clk,
+            .we_a(cb_we), .a_a(cb_we ? cb_wa : ct_ra[2*c]), .d_a(cb_wt), .q_a(ct_q[2*c]),
+            .we_b(1'b0), .a_b(ct_ra[2*c+1]), .d_b('0), .q_b(ct_q[2*c+1]));
+        gpu_tdpram #(.W(32), .D(1024)) u_pal (.clk,
+            .we_a(pal_we), .a_a(pal_acc ? pal_a : pl_ra[2*c]), .d_a(pal_wd), .q_a(pl_q[2*c]),
+            .we_b(1'b0), .a_b(pl_ra[2*c+1]), .d_b('0), .q_b(pl_q[2*c+1]));
+    end endgenerate
+    assign pal_q = pl_q[0];
+    genvar b;
+    generate for (b = 0; b < 4; b++) begin : cbank
+        gpu_sdpram #(.W(16), .D(256)) u_cd (.clk, .we(cb_we), .wa(cb_wa), .wd(cb_wd[16*b +: 16]), .ra(cd_ra[b]), .q(cd_q[b]));
+    end endgenerate
+
+    // =================================================================================================
+    // Lookup pipeline
+    // =================================================================================================
+    logic        busy;                          // the fill engine is working
+    logic        v1, v2, v3, v4, v5, v6, v7, v8;
+    logic [6:0]  e1, e2, e3, e4, e5, e6, e7, e8;
+    logic        sq2, sq4, sq5;
+    wire         iss = (rd != wr) && !busy;
+    wire         sqa = sq2 || sq4 || sq5;
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            rd <= '0; fr <= '0;
+            {v1, v2, v3, v4, v5, v6, v7, v8} <= '0;
+        end else begin
+            if (sq5)       rd <= e5;
+            else if (sq4)  rd <= e4;
+            else if (sq2)  rd <= e2;
+            else if (iss)  rd <= rd + 1'b1;
+            v1 <= iss && !sqa;  v2 <= v1 && !sqa;  v3 <= v2 && !sqa;
+            v4 <= v3 && !sq4 && !sq5;  v5 <= v4 && !sq4 && !sq5;
+            v6 <= v5 && !sq5;  v7 <= v6;  v8 <= v7;
+            if (v8) fr <= fr + 1'b1;
+        end
+        e1 <= rd; e2 <= e1; e3 <= e2; e4 <= e3; e5 <= e4; e6 <= e5; e7 <= e6; e8 <= e7;
+    end
+    assign p_ra = e7[5:0];
+    assign out_valid = v8;
+
+    // ---- K1: the fields; main tag read
+    logic [22:0] a1 [4];
+    logic        n1 [4];
+    logic [1:0]  s1 [4];
+    logic [2:0]  f1;
+    logic        q1;
+    logic [19:0] cb1;
+    logic [5:0]  ps1;
+    logic        x1, x2, x3, x4, x5;            // no texture
+    always_comb begin
+        {x1, ps1, cb1, q1, f1, s1[3], s1[2], s1[1], s1[0], n1[3], n1[2], n1[1], n1[0], a1[3], a1[2], a1[1], a1[0]} = fq_q;
+        for (int k = 0; k < 4; k++) tg_ra[k] = a1[k][10:5];
+    end
+    logic [22:0] a2 [4];
+    logic        n2 [4];
+    logic [1:0]  s2 [4];
+    logic [2:0]  f2;
+    logic        q2;
+    logic [19:0] cb2;
+    logic [5:0]  ps2;
+    always_ff @(posedge clk) begin a2 <= a1; n2 <= n1; s2 <= s1; f2 <= f1; q2 <= q1; cb2 <= cb1; ps2 <= ps1; x2 <= x1; end
+
+    // ---- K2: main hit / miss; data read
+    logic        hit2 [4], way2 [4];
+    always_comb begin
+        sq2 = 1'b0;
+        for (int k = 0; k < 4; k++) begin
+            logic h0, h1;
+            h0 = tg_q[k][12] && tg_q[k][11:0] == a2[k][22:11];
+            h1 = tg_q[k][25] && tg_q[k][24:13] == a2[k][22:11];
+            hit2[k] = h0 || h1; way2[k] = h1;
+            dt_ra[k] = {h1, a2[k][10:5], a2[k][4:3]};
+            if (!(h0 || h1) && !x2) sq2 = v2;
+        end
+    end
+    logic [2:0]  lo3 [4];
+    logic        n3 [4];
+    logic [1:0]  s3 [4];
+    logic [2:0]  f3;
+    logic        q3;
+    logic [19:0] cb3;
+    logic [5:0]  ps3;
+    always_ff @(posedge clk) begin
+        for (int k = 0; k < 4; k++) lo3[k] <= a2[k][2:0];
+        n3 <= n2; s3 <= s2; f3 <= f2; q3 <= q2 && !x2; cb3 <= cb2; ps3 <= ps2; x3 <= x2;
+    end
+
+    // ---- K3: select from the words
+    logic [31:0] w4 [4];                        // 16-bit formats: the pair; palette: the index; VQ: the entry's address
+    logic        o4 [4];
+    logic [1:0]  s4 [4];
+    logic [2:0]  f4;
+    logic        q4, pq4;
+    always_ff @(posedge clk) begin
+        for (int k = 0; k < 4; k++) begin
+            logic [31:0] h; logic [7:0] by; logic [3:0] nb;
+            h  = lo3[k][2] ? dt_q[k][63:32] : dt_q[k][31:0];
+            by = dt_q[k][8*lo3[k] +: 8];
+            nb = n3[k] ? by[7:4] : by[3:0];
+            if (q3)              w4[k] <= 32'(cb3 + 20'(by));
+            else if (f3 == 3'd5) w4[k] <= 32'({ps3, nb});
+            else if (f3 == 3'd6) w4[k] <= 32'({ps3[5:4], by});
+            else                 w4[k] <= h;
+            o4[k] <= lo3[k][1];
+        end
+        s4 <= s3; f4 <= f3; q4 <= q3; pq4 <= !x3 && !q3 && (f3 == 3'd5 || f3 == 3'd6);
+    end
+
+    // ---- K4: palette and code-book reads
+    always_comb begin
+        for (int k = 0; k < 4; k++) begin pl_ra[k] = w4[k][9:0]; ct_ra[k] = w4[k][7:0]; cd_ra[k] = '0; end
+        for (int k = 0; k < 4; k++) cd_ra[s4[k]] = w4[k][7:0];
+        sq4 = v4 && pq4 && pal_acc;
+    end
+    logic [31:0] w5 [4];
+    logic        o5 [4];
+    logic [1:0]  s5 [4];
+    logic [2:0]  f5;
+    logic        q5, pq5;
+    always_ff @(posedge clk) begin w5 <= w4; o5 <= o4; s5 <= s4; f5 <= f4; q5 <= q4; pq5 <= pq4; end
+
+    // ---- K5: code-book hit; the decoders' inputs
+    logic [15:0] t16 [4], p16 [4];
+    logic        odd [4];
+    always_comb begin
+        sq5 = 1'b0;
+        for (int k = 0; k < 4; k++) begin
+            if (q5 && !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8])) sq5 = v5;
+            if (q5) begin t16[k] = cd_q[s5[k]]; p16[k] = cd_q[s5[k]]; odd[k] = 1'b0; end
+            else begin
+                t16[k] = o5[k] ? w5[k][31:16] : w5[k][15:0];
+                p16[k] = o5[k] ? w5[k][15:0] : w5[k][31:16];
+                odd[k] = o5[k];
+            end
+        end
+    end
+    genvar t;
+    generate for (t = 0; t < 4; t++) begin : dec
+        tsp_texdec #(.YUV(YUV)) u_dec (.clk, .fmt(q5 ? (f5 == 3'd5 || f5 == 3'd6 ? 3'd0 : f5) : f5), .pal_fmt,
+                                       .t16(t16[t]), .p16(p16[t]), .odd(odd[t]), .pal(pl_q[t]), .argb(out_argb[t]));
+    end endgenerate
+
+    // =================================================================================================
+    // Fill engine
+    // =================================================================================================
+    typedef enum logic [2:0] {F_IDLE, F_MREQ, F_MDAT, F_CREQ, F_CDAT, F_SWEEP} fst_t;
+    logic [7:0]  swc;
+    fst_t        fs;
+    logic [3:0]  mm;                            // main: texels whose line is still to be filled
+    logic [17:0] ml [4];                        // their lines (address bits 22:5)
+    logic [26:0] mw [4];                        // their sets' tag words
+    logic        av [4], avw [4];               // another texel of the quad hits in the same set, on way avw
+    logic [1:0]  fk, fkc;                       // the texel being served (main, code book)
+    logic [3:0]  mm2, cbm5;                     // the misses at K2 and K5
+    always_comb for (int k = 0; k < 4; k++) begin
+        mm2[k] = !hit2[k]; cbm5[k] = !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8]);
+    end
+    logic        fway;
+    logic [1:0]  beat;
+    logic [3:0]  cm;                            // code book: texels whose entry is still to be read
+    logic [19:0] ce [4];
+    // the lowest texel still to be served
+    function automatic logic [1:0] first(input logic [3:0] m);
+        return m[0] ? 2'd0 : m[1] ? 2'd1 : m[2] ? 2'd2 : 2'd3;
+    endfunction
+    always_comb begin
+        vm_req   = fs == F_MREQ || fs == F_CREQ;
+        vm_burst = fs == F_MREQ;
+        vm_addr  = fs == F_MREQ ? {ml[fk], 2'b00} : ce[fkc];
+    end
+    always_ff @(posedge clk) begin
+        tg_we <= 1'b0; dt_we <= 1'b0; cb_we <= 1'b0;
+        if (rst) begin fs <= F_IDLE; busy <= 1'b0; end
+        else case (fs)
+            F_IDLE: begin
+                // the misses' details are loaded every clock (no enable from the tag compare); a miss starts the fill
+                for (int k = 0; k < 4; k++) begin
+                    ce[k] <= w5[k][19:0]; cm[k] <= !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8]);
+                    ml[k] <= a2[k][22:5]; mw[k] <= tg_q[k]; mm[k] <= !hit2[k];
+                    av[k] <= 1'b0; avw[k] <= 1'b0;
+                    for (int j = 0; j < 4; j++)
+                        if (hit2[j] && a2[j][10:5] == a2[k][10:5]) begin av[k] <= 1'b1; avw[k] <= way2[j]; end
+                end
+                fkc <= first(cbm5); fk <= first(mm2);
+                if (inval) begin fs <= F_SWEEP; busy <= 1'b1; swc <= '0; end
+                else if (sq5) begin fs <= F_CREQ; busy <= 1'b1; end
+                // only for the oldest quad not yet committed: a fill for a younger one could evict a line of an
+                // older quad still in K3-K5 whose own miss would then never be served (it just retries meanwhile)
+                else if (sq2 && !v3 && !v4 && !v5) begin fs <= F_MREQ; busy <= 1'b1; end
+            end
+            F_MREQ: begin
+                // the way: not the one another texel of the quad hits on; else an invalid one, else the round-robin bit's
+                fway <= av[fk] ? !avw[fk] : !mw[fk][12] ? 1'b0 : !mw[fk][25] ? 1'b1 : mw[fk][26];
+                beat <= '0;
+                if (vm_ready) fs <= F_MDAT;
+            end
+            F_MDAT: if (vm_valid) begin
+                dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], beat}; dt_wd <= vm_data;
+                beat <= beat + 1'b1;
+                if (vm_last) begin
+                    logic [26:0] nw; logic [3:0] m;
+                    nw = mw[fk];
+                    if (fway) nw[25:13] = {1'b1, ml[fk][17:6]}; else nw[12:0] = {1'b1, ml[fk][17:6]};
+                    nw[26] = !fway;
+                    tg_we <= 1'b1; tg_wa <= ml[fk][5:0]; tg_wd <= nw;
+                    m = mm;
+                    for (int j = 0; j < 4; j++) begin
+                        if (ml[j][5:0] == ml[fk][5:0]) mw[j] <= nw;
+                        if (ml[j] == ml[fk]) m[j] = 1'b0;
+                    end
+                    mm <= m; fk <= first(m);
+                    if (m == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_MREQ;
+                end
+            end
+            F_CREQ: if (vm_ready) fs <= F_CDAT;
+            F_CDAT: if (vm_valid) begin
+                logic [3:0] m;
+                cb_we <= 1'b1; cb_wa <= ce[fkc][7:0]; cb_wt <= {1'b1, ce[fkc][19:8]}; cb_wd <= vm_data;
+                m = cm;
+                for (int j = 0; j < 4; j++) if (ce[j] == ce[fkc]) m[j] = 1'b0;
+                cm <= m; fkc <= first(m);
+                if (m == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_CREQ;
+            end
+            F_SWEEP: begin
+                tg_we <= 1'b1; tg_wa <= swc[5:0]; tg_wd <= '0;
+                cb_we <= 1'b1; cb_wa <= swc; cb_wt <= '0; cb_wd <= '0;
+                swc <= swc + 1'b1;
+                if (swc == 8'd255) begin fs <= F_IDLE; busy <= 1'b0; end
+            end
+            default: fs <= F_IDLE;
+        endcase
+    end
+`ifdef TRACE
+    always_ff @(posedge clk) if (!rst && (v2 || v5 || fs != F_IDLE)) $display("%0t v1%b v2%b v5%b sq%b%b%b rd%0d wr%0d e2 %0d fs%0d mm%b cm%b a2 %06x tq %07x tq1 %07x hit %b%b%b%b", $time, v1, v2, v5, sq2, sq4, sq5, rd, wr, e2, fs, mm, cm, a2[0], tg_q[0], tg_q[1], hit2[0], hit2[1], hit2[2], hit2[3]);
+`endif
+    assign idle = wr == fr && !busy && fs == F_IDLE && !{v1, v2, v3, v4, v5, v6, v7, v8};
+endmodule

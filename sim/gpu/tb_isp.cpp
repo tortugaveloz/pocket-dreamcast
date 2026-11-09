@@ -27,8 +27,7 @@
 static vluint64_t main_time = 0;
 double sc_time_stamp() { return main_time; }
 
-static uint64_t bits(const VlWide<3> &w, int lo, int n) { uint64_t v = 0; for (int b = 0; b < n; b++) v |= (uint64_t)((w[(lo + b) >> 5] >> ((lo + b) & 31)) & 1) << b; return v; }
-static uint64_t bits(const VlWide<6> &w, int lo, int n) { uint64_t v = 0; for (int b = 0; b < n; b++) v |= (uint64_t)((w[(lo + b) >> 5] >> ((lo + b) & 31)) & 1) << b; return v; }
+template <std::size_t N> static uint64_t bits(const VlWide<N> &w, int lo, int n) { uint64_t v = 0; for (int b = 0; b < n; b++) v |= (uint64_t)((w[(lo + b) >> 5] >> ((lo + b) & 31)) & 1) << b; return v; }
 static uint64_t bits(uint64_t w, int lo, int n) { return (w >> lo) & ((1ull << n) - 1); }
 
 int main(int argc, char **argv) {
@@ -130,7 +129,7 @@ int main(int argc, char **argv) {
         };
         cmds.push_back({0, tx, ty, bgz, 0, 0, {}});
         // opaque pass
-        std::vector<uint32_t> zb(1024, bgz), tg(1024, 0); std::vector<uint8_t> hit(1024, 0);
+        std::vector<uint32_t> zb(1024, bgz), tg(1024, 0), zf(1024, 0); std::vector<uint8_t> hit(1024, 0);
         cmds.push_back({1, 0, 0, 0, 0, 0, {}});
         int n = I(0, ntris);
         bool skip = sparse && t % sparse != 0;     // +sparse=N: only every N-th tile has triangles (stale buffer entries)
@@ -144,10 +143,10 @@ int main(int argc, char **argv) {
             raster(r, tx, ty, [&](int p, uint32_t z) { frags++;
                 if (getenv("DBGPIX") && p == atoi(getenv("DBGPIX")) && npass == atoi(getenv("DBGPASS")))
                     printf("dbg: tri %d tag %06x cmp %d zwd %d z %08x zb %08x -> %d\n", k, r.tag, r.cmp, r.zwd, z, zb[p], zcmp(r.cmp, z, zb[p]));
-                if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; hit[p] = 1; } });
+                if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; zf[p] = z; hit[p] = 1; } });
         }
         cmds.push_back({3, 0, 0, 0, 0, 0, {}});
-        expect.push_back({false, false, tg, hit}); npass++;
+        expect.push_back({false, false, tg, hit, zf}); npass++;
         if (!AUTOSORT) continue;
         // translucent passes
         std::vector<Rec> trs; int nt = I(0, nttris); if (skip) nt = 0;
@@ -169,8 +168,8 @@ int main(int argc, char **argv) {
                 });
             }
             cmds.push_back({3, 0, 0, 0, 0, 0, {}});
-            std::vector<uint32_t> t2(1024); for (int p = 0; p < 1024; p++) t2[p] = (uint32_t)(ck[p] & 0xFFFFFF);
-            expect.push_back({true, more, t2, cv}); npass++;
+            std::vector<uint32_t> t2(1024), z2(1024); for (int p = 0; p < 1024; p++) { t2[p] = (uint32_t)(ck[p] & 0xFFFFFF); z2[p] = (uint32_t)(ck[p] >> 24); }
+            expect.push_back({true, more, t2, cv, z2}); npass++;
             pv = cv; pk = ck;
             maxlayers = std::max(maxlayers, pass + 1);
             if (!more) break;
@@ -211,7 +210,8 @@ int main(int argc, char **argv) {
             for (int i = 0; i < L; i++) {
                 int p = y * 32 + sg * L + i;
                 uint64_t tg = bits(m->tsp_tag, i * 24, 24); int h = (int)bits((uint64_t)m->tsp_hit, i, 1);
-                if (h != cur.hit[p] || (h && tg != cur.tag[p])) {
+                uint64_t zz = bits(m->tsp_z, i * 31, 31);
+                if (h != cur.hit[p] || (h && (tg != cur.tag[p] || zz != cur.z[p]))) {
                     if (errors < 10) printf("pass %d pixel %d: hit %d tag %06llx, expected hit %d tag %06x\n", checked, p, h, (unsigned long long)tg, cur.hit[p], cur.tag[p]);
                     errors++;
                 }

@@ -1,0 +1,212 @@
+// tsp_texel: the TSP front end's texel addressing and decoding (docs/gpu.md 4.5, 5c).
+//
+// Address part (5 stages, one quad a clock): the integer texel coordinates of a bilinear quad's top-left texel ->
+// for the four texels (u, v), (u+1, v), (u, v+1), (u+1, v+1): wrap, clamp or flip in each direction (TSP word bits 18-15),
+// then the texel's index in the texture (twiddled: Morton order with v in the even bits, the smaller side's square
+// blocks one after the other; or row-major with the width or TEXT_CONTROL's stride), then its byte address in video
+// memory from the texture control word's base (8-byte units) and a mip-level offset given by the caller:
+//   16-bit formats  base + mip + 2 idx;  8-bit palette  base + mip + idx;  4-bit palette  base + mip + idx / 2 (low
+//   nibble first);  VQ  the index byte at base + 2048 + mip + idx(u/2, v/2) and, after it is read, the code word at
+//   base + 8 * index + 2 * (Morton position of the texel in its 2 x 2 block).
+// Sizes are log2 (0..10: 1..1024 texels), so that mip levels below 8 x 8 are addressed too.
+// The index is a sum F(u) + G(v) of a part that depends on the column only and a part that depends on the row only
+// (twiddled: the Morton bits of u and the blocks along u, the Morton bits of v and the blocks along v -- disjoint bits;
+// row-major: u and v * width). The four texels therefore need two F and two G, and the four addresses are
+// (base + G(v_j)) + F(u_i): two adds for the rows, four for the texels.
+// Decode part (tsp_texdec, one texel): the 16-bit texel and its pair -> ARGB8888.
+//   1555, 565, 4444 (bits repeated into the low bits), YUV422 (the pair's U from the even texel, V from the odd one;
+//   coefficients 1.402, 0.344, 0.714, 1.772 in 1/256 steps), bump map -> opaque white (deferred), palette entries in
+//   the palette RAM's format (PAL_RAM_CTRL: 0 1555, 1 565, 2 4444, 3 8888).
+// Formats (texture control word bits 29-27): 0 1555, 1 565, 2 4444, 3 YUV422, 4 bump, 5 4-bit palette, 6 8-bit palette.
+module tsp_texel (
+    input  logic        clk,
+    input  logic        in_valid,
+    input  logic [15:0] in_u, in_v,             // signed: the quad's top-left texel
+    input  logic [3:0]  in_usz, in_vsz,         // log2 of the size, 0..10
+    input  logic        in_uclamp, in_vclamp, in_uflip, in_vflip,
+    input  logic [2:0]  in_fmt,
+    input  logic        in_twid,                // twiddled (not the "non-twiddled" bit)
+    input  logic        in_strd,                // non-twiddled with TEXT_CONTROL's stride
+    input  logic [4:0]  in_stride,              // TEXT_CONTROL[4:0]: the stride in 32-texel units
+    input  logic        in_vq,
+    input  logic [20:0] in_base,                // 8-byte units
+    input  logic [22:0] in_mip,                 // byte offset of the mip level (0 without mipmaps)
+    output logic        out_valid,
+    output logic [22:0] out_addr [4],           // byte address of each texel (VQ: of its index byte)
+    output logic        out_nib  [4],           // 4-bit: the high nibble
+    output logic [1:0]  out_sub  [4]            // VQ: the texel's place in its 2 x 2 code
+);
+    // ---- 1: wrap, clamp, flip
+    function automatic logic [10:0] fold(input logic signed [16:0] c, input logic [3:0] sz, input logic cl, input logic fl);
+        logic [11:0] s; logic signed [16:0] m;
+        s = 12'(1) << sz;
+        if (cl) return (c < 0) ? 11'd0 : (c >= $signed({5'd0, s})) ? 11'(s - 1'b1) : 11'(c);
+        m = c & $signed({4'd0, s, 1'b0} - 1);                       // c mod 2s (s a power of two)
+        if (fl && m >= $signed({5'd0, s})) return 11'({s, 1'b0} - 1'b1 - 12'(m));
+        return 11'(m) & 11'(s - 1'b1);
+    endfunction
+    logic        v0, uc0, vc0, uf0, vf0, twid0, strd0, vq0;
+    logic [15:0] u0, vv0;
+    logic [3:0]  usz0, vsz0;
+    logic [2:0]  fmt0;
+    logic [4:0]  stride0;
+    logic [20:0] base0;
+    logic [22:0] mip0;
+    always_ff @(posedge clk) begin
+        v0 <= in_valid; u0 <= in_u; vv0 <= in_v; usz0 <= in_usz; vsz0 <= in_vsz; uc0 <= in_uclamp; vc0 <= in_vclamp;
+        uf0 <= in_uflip; vf0 <= in_vflip; fmt0 <= in_fmt; twid0 <= in_twid; strd0 <= in_strd; stride0 <= in_stride;
+        vq0 <= in_vq; base0 <= in_base; mip0 <= in_mip;
+    end
+    logic        v1;
+    logic [10:0] u1 [2], w1 [2];               // the two columns, the two rows
+    logic [3:0]  usz1, vsz1;
+    logic [2:0]  fmt1;
+    logic        twid1, strd1, vq1;
+    logic [4:0]  stride1;
+    logic [22:0] base1;
+    always_ff @(posedge clk) begin
+        v1 <= v0;
+        for (int i = 0; i < 2; i++) begin
+            u1[i] <= fold($signed({u0[15], u0}) + 17'(i), usz0, uc0, uf0);
+            w1[i] <= fold($signed({vv0[15], vv0}) + 17'(i), vsz0, vc0, vf0);
+        end
+        usz1 <= usz0; vsz1 <= vsz0; fmt1 <= fmt0; twid1 <= twid0; strd1 <= strd0; vq1 <= vq0; stride1 <= stride0;
+        base1 <= {base0, 3'b0} + mip0 + (vq0 ? 23'd2048 : 23'd0);
+    end
+
+    // ---- 2: the column parts F(u_i) and the row parts G(v_j) of the index
+    // twiddled: x's bits go to the odd places (y in the even ones) inside the square block of side 2^m, m the smaller
+    // side's log2; the blocks follow each other along the longer side, each 4^m texels
+    function automatic logic [19:0] dil(input logic [9:0] x, input logic odd);
+        logic [19:0] r; r = '0; for (int b = 0; b < 10; b++) r[2*b + (odd ? 1 : 0)] = x[b]; return r;
+    endfunction
+    function automatic logic [19:0] twpart(input logic [10:0] c, input logic [3:0] m, input logic along, input logic odd);
+        logic [10:0] msk;
+        msk = 11'((12'(1) << m) - 1'b1);
+        return dil(10'(c & msk), odd) | (along ? 20'(20'(c >> m) << (2 * m)) : 20'd0);
+    endfunction
+    logic        v2;
+    logic [19:0] f2 [2], g2 [2];
+    logic [1:0]  sub2 [4];
+    logic [2:0]  fmt2;
+    logic        vq2;
+    logic [22:0] base2;
+    always_ff @(posedge clk) begin
+        logic [3:0] lu, lv, m;
+        lu = vq1 ? (usz1 == 0 ? 4'd0 : usz1 - 1'b1) : usz1;   // VQ: the 2 x 2 blocks' grid
+        lv = vq1 ? (vsz1 == 0 ? 4'd0 : vsz1 - 1'b1) : vsz1;
+        m  = (lu < lv) ? lu : lv;
+        v2 <= v1; fmt2 <= fmt1; vq2 <= vq1; base2 <= base1;
+        for (int i = 0; i < 2; i++) begin
+            logic [10:0] u, v, w;
+            u = vq1 ? u1[i] >> 1 : u1[i];
+            v = vq1 ? w1[i] >> 1 : w1[i];
+            w = strd1 ? 11'({stride1, 5'd0}) : 11'(12'(1) << usz1);
+            if (vq1 || twid1) begin
+                f2[i] <= twpart(u, m, lu > lv, 1'b1);
+                g2[i] <= twpart(v, m, lu < lv, 1'b0);
+            end else begin
+                f2[i] <= 20'(u);
+                g2[i] <= 20'(v * w);
+            end
+        end
+        for (int k = 0; k < 4; k++) sub2[k] <= vq1 ? {u1[k & 1][0], w1[k >> 1][0]} : 2'd0;
+    end
+
+    // ---- 3: the rows' addresses, the columns' offsets, scaled by the texel size
+    //      16-bit x2, 8-bit (and VQ indices) x1, 4-bit x1/2 with the nibble from the index's bit 0
+    logic        v3;
+    logic [22:0] a3 [2], o3 [2];
+    logic        n3 [4];
+    logic [1:0]  sub3 [4];
+    always_ff @(posedge clk) begin
+        v3 <= v2;
+        for (int j = 0; j < 2; j++) begin
+            if (vq2 || fmt2 == 3'd6) begin a3[j] <= base2 + 23'(g2[j]); o3[j] <= 23'(f2[j]); end
+            else if (fmt2 == 3'd5)   begin a3[j] <= base2 + 23'(g2[j] >> 1); o3[j] <= 23'(f2[j] >> 1); end
+            else                     begin a3[j] <= base2 + 23'({g2[j], 1'b0}); o3[j] <= 23'({f2[j], 1'b0}); end
+        end
+        // the nibble: the index's bit 0 (F and G have no bit in common, or G is even)
+        for (int k = 0; k < 4; k++) begin
+            n3[k] <= !vq2 && fmt2 == 3'd5 && (g2[k >> 1][0] | f2[k & 1][0]); sub3[k] <= sub2[k];
+        end
+    end
+
+    // ---- 4: byte addresses
+    always_ff @(posedge clk) begin
+        out_valid <= v3;
+        for (int k = 0; k < 4; k++) begin
+            out_addr[k] <= a3[k >> 1] + o3[k & 1];
+            out_nib[k]  <= n3[k];
+            out_sub[k]  <= sub3[k];
+        end
+    end
+endmodule
+
+// tsp_texdec: one texel to ARGB8888 (three clocks). t16: the texel's 16-bit word; p16: the other texel of its 32-bit pair
+// (YUV422: the even texel carries U in its low byte, the odd one V; Y in the high byte -- to be checked on hardware);
+// odd: the texel is the pair's odd one; pal: its palette entry (palette formats), in PAL_RAM_CTRL's format.
+// YUV: 0 the conversion's four constant products in DSP blocks (3 a decoder), 1 the same products as shifts and adds in
+// logic (bit-exact), 2 no YUV conversion here (fmt 3 gives 0: for a single shared converter elsewhere).
+module tsp_texdec #(
+    parameter int YUV = 1
+) (
+    input  logic        clk,
+    input  logic [2:0]  fmt,
+    input  logic [1:0]  pal_fmt,
+    input  logic [15:0] t16, p16,
+    input  logic        odd,
+    input  logic [31:0] pal,
+    output logic [31:0] argb
+);
+    function automatic logic [31:0] w16(input logic [15:0] w, input logic [1:0] f);   // 0 1555, 1 565, 2 4444
+        case (f)
+            2'd0: return {{8{w[15]}}, w[14:10], w[14:12], w[9:5], w[9:7], w[4:0], w[4:2]};
+            2'd1: return {8'hFF, w[15:11], w[15:13], w[10:5], w[10:9], w[4:0], w[4:2]};
+            default: return {w[15:12], w[15:12], w[11:8], w[11:8], w[7:4], w[7:4], w[3:0], w[3:0]};
+        endcase
+    endfunction
+    function automatic logic [7:0] clamp8(input logic signed [10:0] x); return x < 0 ? 8'd0 : x > 255 ? 8'hFF : 8'(x); endfunction
+    logic [2:0]  f_r;
+    logic [1:0]  pf_r;
+    logic [15:0] t_r, p_r;
+    logic        o_r;
+    logic [31:0] pal_r;
+    always_ff @(posedge clk) begin f_r <= fmt; pf_r <= pal_fmt; t_r <= t16; p_r <= p16; o_r <= odd; pal_r <= pal; end
+    // YUV: the products a stage of their own
+    logic signed [17:0] pr, pgu, pgv, pb;
+    logic [7:0]  y_s;
+    logic [2:0]  f_s;
+    logic [31:0] o_s;                           // the other formats' result, a stage early
+    always_ff @(posedge clk) begin
+        logic signed [8:0] uu, vv;
+        uu = $signed({1'b0, o_r ? p_r[7:0] : t_r[7:0]}) - 9'sd128;
+        vv = $signed({1'b0, o_r ? t_r[7:0] : p_r[7:0]}) - 9'sd128;
+        if (YUV == 0) begin
+            pr <= 18'(vv) * 18'sd359; pgu <= 18'(uu) * 18'sd88; pgv <= 18'(vv) * 18'sd183; pb <= 18'(uu) * 18'sd454;
+        end else begin                          // 359 = 256+64+32+8-1, 88 = 64+16+8, 183 = 128+32+16+8-1, 454 = 512-64+8-2
+            logic signed [17:0] u, v; u = 18'(uu); v = 18'(vv);
+            pr  <= (v <<< 8) + (v <<< 6) + (v <<< 5) + (v <<< 3) - v;
+            pgu <= (u <<< 6) + (u <<< 4) + (u <<< 3);
+            pgv <= (v <<< 7) + (v <<< 5) + (v <<< 4) + (v <<< 3) - v;
+            pb  <= (u <<< 9) - (u <<< 6) + (u <<< 3) - (u <<< 1);
+        end
+        y_s <= t_r[15:8]; f_s <= f_r;
+        case (f_r)
+            3'd0, 3'd1, 3'd2: o_s <= w16(t_r, f_r[1:0]);
+            3'd5, 3'd6: o_s <= pf_r == 2'd3 ? pal_r : w16(pal_r[15:0], pf_r);
+            default: o_s <= 32'hFFFF_FFFF;              // bump map: deferred
+        endcase
+    end
+    always_ff @(posedge clk) begin
+        if (f_s == 3'd3 && YUV == 2) argb <= 32'd0;
+        else if (f_s == 3'd3) begin
+            logic signed [10:0] y, r, g, b;
+            y = $signed({3'd0, y_s});
+            r = y + 11'(pr >>> 8);
+            g = y - 11'((pgu + pgv) >>> 8);
+            b = y + 11'(pb >>> 8);
+            argb <= {8'hFF, clamp8(r), clamp8(g), clamp8(b)};
+        end else argb <= o_s;
+    end
+endmodule
