@@ -171,7 +171,7 @@ module sh4_core
   // ... and earlier still for a backward BT / BF without delay slot: predicted from the raw halfword as it is loaded into DQ
   // (a few gates and an adder), acting in the next cycle while the branch is in DQ (it stays; the fall-through is dropped)
   logic        rr_q_v, pq, fe_qg, dq_qp;  logic [31:0] rr_q_tgt;  logic [15:0] ld_ir;  logic ld_pz, ld_ds;
-  logic [31:0] rr_e_tgt, rr_id_tgt, rp_pc, rp_ipc;    // rr_id_tgt: target of the ISS or the DEC redirect (never both pending)
+  logic [31:0] rr_e_tgt, rr_id_tgt, rp_pc, rp_ipc;    // rr_id_tgt: target of the DEC redirect
   logic [2:0]  rp_step;  logic rp_arm;
 
   // FPU interface
@@ -319,11 +319,38 @@ module sh4_core
   logic [14:0]  rd_idx;  logic [95:0] rd_q;
   logic [31:0]  bva, bvb, bvr;
   assign rd_idx = {ib0.pr, ib0.pb, ib0.pa};     // (during an exception the R0 port reads R15 for SGR: see x_start)
-  sh4_regfile #(.NR(3)) rf (.clk(clk), .rd_idx(rd_idx), .rd_data(rd_q),
+  // The R0 port's index does not depend on the instruction (R0 of the bank at decode; R15 while an exception starts), so its
+  // write-back bypass compares and its live-value select are prepared a clock earlier, for both cases of the issue register
+  // (loaded at the last edge: R0 of the bank then; held: its own index), and the late 'loaded' flag picks one.  The value is
+  // not used in the clock after x_start (the index has just been forced to R15; SGR is taken one clock later, at x_fire).
+  logic [31:0] lvt_nx;
+  logic        r_ld, r_h0l, r_h1l, r_lsl, r_h0h, r_h1h, r_lsh, r_h0, r_h1;
+  wire  [4:0]  r0_dec = {1'b0, bk, 3'b000};          // = phys(0, bk), what DEC loads into ib0.pr
+  always_ff @(posedge clk) begin
+    r_ld  <= dec_take;
+    r_h0l <= (m_p0.idx == r0_dec); r_h1l <= (m_p1.idx == r0_dec); r_lsl <= lvt_nx[r0_dec];
+    r_h0h <= (m_p0.idx == ib0.pr); r_h1h <= (m_p1.idx == ib0.pr); r_lsh <= lvt_nx[ib0.pr];
+  end
+  assign r_h0 = r_ld ? r_h0l : r_h0h;
+  assign r_h1 = r_ld ? r_h1l : r_h1h;
+  sh4_regfile #(.NR(3)) rf (.clk(clk), .rd_idx(rd_idx), .rd_data(rd_q), .ls_ext(3'b100), .ls({r_ld ? r_lsl : r_lsh, 2'b00}), .lvt_nx(lvt_nx),
     .we0(w_p0.en), .wi0(w_p0.idx), .wd0(w_p0.data), .we1(w_p1.en), .wi1(w_p1.idx), .wd1(w_p1.data));
   sh4_byp byp_a (.idx(ib0.pa), .rfv(rd_q[31:0]),   .s0(w_p0), .s1(w_p1), .q(bva));
   sh4_byp byp_b (.idx(ib0.pb), .rfv(rd_q[63:32]),  .s0(w_p0), .s1(w_p1), .q(bvb));
-  sh4_byp byp_r (.idx(ib0.pr), .rfv(rd_q[95:64]),  .s0(w_p0), .s1(w_p1), .q(bvr));
+  assign bvr = (w_p1.en & r_h1) ? w_p1.data : (w_p0.en & r_h0) ? w_p0.data : rd_q[95:64];
+`ifdef VERILATOR
+  // reference: the register file as a plain array, read with the write-back bypass
+  logic [31:0] rf_ref [32];
+  function automatic logic [31:0] rf_rd(input logic [4:0] i);
+    rf_rd = (w_p1.en && w_p1.idx == i) ? w_p1.data : (w_p0.en && w_p0.idx == i) ? w_p0.data : rf_ref[i];
+  endfunction
+  always_ff @(posedge clk) begin
+    if (w_p0.en) rf_ref[w_p0.idx] <= w_p0.data;
+    if (w_p1.en) rf_ref[w_p1.idx] <= w_p1.data;
+    if (!rst_any && x_cnt != 2'd2 && bvr != rf_rd(ib0.pr)) $error("R0 port: prepared selects disagree: %h %h", bvr, rf_rd(ib0.pr));
+    if (!rst_any && (bva != rf_rd(ib0.pa) || bvb != rf_rd(ib0.pb))) $error("register read disagrees with the reference");
+  end
+`endif
 
   function automatic logic [1:0] fsel(input logic [4:0] idx, input logic ex_w0, input logic [4:0] ex_i0,
                                       input port_t mp0, input port_t mp1);
@@ -419,7 +446,16 @@ module sh4_core
   // ISS-stage branch events
   logic br_iss;  logic [31:0] ri_tgt;
   assign br_iss = iss & u.br & ~ib0_ex & jp_iss;              // (the static predictions redirect from DEC)
-  assign ri_tgt = (u.bk == B_RTS) ? pr_r : (u.bk == B_JMP || u.bk == B_JSR) ? bva : u.imm;
+  // The target of such a branch is not kept in a register of its own: in the clock its redirect acts the branch is in EX and
+  // its target is e.va (PR, or the register read at issue, which needed no forwarding).
+  assign ri_tgt = (u.bk == B_RTS) ? pr_r : bva;               // (for the check below)
+`ifdef VERILATOR
+  logic [31:0] ri_chk;
+  always_ff @(posedge clk) begin
+    ri_chk <= ri_tgt;
+    if (!rst_any && rr_i_v && (e.va != ri_chk || e.sa2 != 2'b00)) $error("ISS redirect: e.va is not the target: %h %h", e.va, ri_chk);
+  end
+`endif
 
   // =====================================================================================
   //  EX
@@ -728,7 +764,7 @@ module sh4_core
     if (x_fire)                      tgt_f = x_tgt;
     else if (rp_v)                   tgt_f = rp_pc;                    // (the real re-fetch waits for rp_wait to clear below)
     else if (rr_e_v)                 tgt_f = rr_e_tgt;
-    else if (rr_i_v)                 tgt_f = rr_id_tgt;
+    else if (rr_i_v)                 tgt_f = e.va;
     else if (rp_wait & ~rh_r) tgt_f = rp_pc;
     else if (rr_q_v)                 tgt_f = rr_q_tgt;
     else if (d_go)                   tgt_f = rr_id_tgt;
@@ -832,8 +868,7 @@ module sh4_core
       rr_i_v <= br_iss & ~x_start;
       rr_i_dly <= u.dly;
       // (while a DEC prediction waits for its slot, its branch is in ib0: no register-indirect branch is there)
-      if (ib0.v & u.br & (u.bk == B_RTS || u.bk == B_JMP || u.bk == B_JSR)) rr_id_tgt <= ri_tgt;
-      else if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
+      if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
         rr_id_tgt <= d_pc + 32'd4 + ((d_ir[15:13] == 3'b101) ? {{19{d_ir[11]}}, d_ir[11:0], 1'b0} : {{23{d_ir[7]}}, d_ir[7:0], 1'b0});
       // (a BT / BF without slot is predicted from DQ unless it came straight from a response: then here)
       if (dec_take & d_ent.pred & ~dec_ds & (dp.dly | ~dq_qp)) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
