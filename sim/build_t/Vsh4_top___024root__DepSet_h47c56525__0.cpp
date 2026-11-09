@@ -3663,9 +3663,9 @@ VL_INLINE_OPT void Vsh4_top___024root___nba_sequent__TOP__0(Vsh4_top___024root* 
     __Vdlyvset__sh4_top__DOT__dc__DOT__ub_d__v0 = 0U;
     __Vdly__sh4_top__DOT__dc__DOT__kind_fill = vlSelf->sh4_top__DOT__dc__DOT__kind_fill;
     __Vdly__sh4_top__DOT__dc__DOT__wf_n = vlSelf->sh4_top__DOT__dc__DOT__wf_n;
+    vlSelf->__Vdly__sh4_top__DOT__dc__DOT__st = vlSelf->sh4_top__DOT__dc__DOT__st;
     __Vdlyvset__sh4_top__DOT__dc__DOT__ub_a__v0 = 0U;
     __Vdly__sh4_top__DOT__dc__DOT__sq_st = vlSelf->sh4_top__DOT__dc__DOT__sq_st;
-    vlSelf->__Vdly__sh4_top__DOT__dc__DOT__st = vlSelf->sh4_top__DOT__dc__DOT__st;
     __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__got 
         = vlSelf->sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__got;
     vlSelf->__Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dt_v 

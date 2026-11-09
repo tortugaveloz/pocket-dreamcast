@@ -597,6 +597,8 @@ module sh4_core
   // =====================================================================================
   //  fetch queue control
   // =====================================================================================
+  logic        rh_r;                      // replay_hold, registered
+  always_ff @(posedge clk) rh_r <= replay_hold;
   logic        fe_redir, keep_ds, tgt_fault, credit, iaerr_seq, pz_seq, resp_ok, pzw, dec_take, ib_room, flush_ib;
   logic [31:0] tgt_f;
   logic [3:0]  qh_n;
@@ -609,7 +611,7 @@ module sh4_core
     else if (rp_v)                   tgt_f = rp_pc;                    // (the real re-fetch waits for rp_wait to clear below)
     else if (rr_e_v)                 tgt_f = rr_e_tgt;
     else if (rr_i_v)                 tgt_f = rr_i_tgt;
-    else if (rp_wait & ~replay_hold) tgt_f = rp_pc;
+    else if (rp_wait & ~rh_r) tgt_f = rp_pc;
     else begin                       tgt_f = 32'd0; fe_redir = 1'b0; end
   end
   assign keep_ds   = ib0.v & ib0.ds & ~pop & ~x_fire & ~rp_v;       // the delay slot of a redirecting branch stays unless it leaves now
@@ -697,7 +699,7 @@ module sh4_core
       rp_v <= miss;
       if (miss) rp_pc <= m.isds ? m.pc - 32'd2 : m.pc;
       if (rp_v) rp_wait <= 1'b1;
-      if (rp_wait & ~replay_hold & ~rp_v) rp_wait <= 1'b0;
+      if (rp_wait & ~rh_r & ~rp_v) rp_wait <= 1'b0;
       if (x_start) begin rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; end
 
       // ---------------------------------------------------------------- commit (MEM)

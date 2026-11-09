@@ -2042,8 +2042,7 @@ VL_ATTR_COLD void Vsh4_top___024root___stl_sequent__TOP__0(Vsh4_top___024root* v
                                                      ? vlSelf->sh4_top__DOT__core__DOT__rr_i_tgt
                                                      : 
                                                     (((IData)(vlSelf->sh4_top__DOT__core__DOT__rp_wait) 
-                                                      & (0U 
-                                                         == (IData)(vlSelf->sh4_top__DOT__dc__DOT__st)))
+                                                      & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__rh_r)))
                                                       ? vlSelf->sh4_top__DOT__core__DOT__rp_pc
                                                       : 0U)))));
     __Vfunc_fp_ri__36__fvn = (3U & (vlSelf->sh4_top__DOT__core__DOT__ib0[1U] 
@@ -2303,7 +2302,7 @@ VL_ATTR_COLD void Vsh4_top___024root___stl_sequent__TOP__0(Vsh4_top___024root* v
             if ((1U & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__rr_e_v)))) {
                 if ((1U & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__rr_i_v)))) {
                     if ((1U & (~ ((IData)(vlSelf->sh4_top__DOT__core__DOT__rp_wait) 
-                                  & (0U == (IData)(vlSelf->sh4_top__DOT__dc__DOT__st)))))) {
+                                  & (~ (IData)(vlSelf->sh4_top__DOT__core__DOT__rh_r)))))) {
                         vlSelf->sh4_top__DOT__core__DOT__fe_redir = 0U;
                     }
                 }
@@ -6626,6 +6625,7 @@ VL_ATTR_COLD void Vsh4_top___024root___ctor_var_reset(Vsh4_top___024root* vlSelf
     vlSelf->sh4_top__DOT__core__DOT__irq_lvl_r = VL_RAND_RESET_I(4);
     vlSelf->sh4_top__DOT__core__DOT__irq_code_r = VL_RAND_RESET_I(12);
     vlSelf->sh4_top__DOT__core__DOT__nmi_in = VL_RAND_RESET_I(1);
+    vlSelf->sh4_top__DOT__core__DOT__rh_r = VL_RAND_RESET_I(1);
     vlSelf->sh4_top__DOT__core__DOT__fe_redir = VL_RAND_RESET_I(1);
     vlSelf->sh4_top__DOT__core__DOT__tgt_fault = VL_RAND_RESET_I(1);
     vlSelf->sh4_top__DOT__core__DOT__iaerr_seq = VL_RAND_RESET_I(1);
