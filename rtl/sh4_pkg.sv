@@ -1,0 +1,259 @@
+// SH-4 (SH7091-class) CPU: shared definitions.
+// Clean-room design from the Hitachi SH7750 Programming Manual (ADE-602-156B).
+package sh4_pkg;
+
+  // ---------------------------------------------------------------- groups
+  // Issue groups of the real chip (Table 8.1 of the manual).
+  localparam logic [2:0] G_MT = 3'd0;
+  localparam logic [2:0] G_EX = 3'd1;
+  localparam logic [2:0] G_BR = 3'd2;
+  localparam logic [2:0] G_LS = 3'd3;
+  localparam logic [2:0] G_FE = 3'd4;
+  localparam logic [2:0] G_CO = 3'd5;
+
+  // ---------------------------------------------------------------- ALU ops
+  localparam logic [5:0] A_NOP   = 6'd0;
+  localparam logic [5:0] A_ADD   = 6'd1;
+  localparam logic [5:0] A_ADDC  = 6'd2;
+  localparam logic [5:0] A_ADDV  = 6'd3;
+  localparam logic [5:0] A_SUB   = 6'd4;
+  localparam logic [5:0] A_SUBC  = 6'd5;
+  localparam logic [5:0] A_SUBV  = 6'd6;
+  localparam logic [5:0] A_NEG   = 6'd7;
+  localparam logic [5:0] A_NEGC  = 6'd8;
+  localparam logic [5:0] A_AND   = 6'd9;
+  localparam logic [5:0] A_OR    = 6'd10;
+  localparam logic [5:0] A_XOR   = 6'd11;
+  localparam logic [5:0] A_NOT   = 6'd12;
+  localparam logic [5:0] A_MOV   = 6'd13;   // result = b
+  localparam logic [5:0] A_EXTSB = 6'd14;
+  localparam logic [5:0] A_EXTSW = 6'd15;
+  localparam logic [5:0] A_EXTUB = 6'd16;
+  localparam logic [5:0] A_EXTUW = 6'd17;
+  localparam logic [5:0] A_SWAPB = 6'd18;
+  localparam logic [5:0] A_SWAPW = 6'd19;
+  localparam logic [5:0] A_XTRCT = 6'd20;
+  localparam logic [5:0] A_DIV0S = 6'd21;
+  localparam logic [5:0] A_DIV0U = 6'd22;
+  localparam logic [5:0] A_DIV1  = 6'd23;
+  localparam logic [5:0] A_DT    = 6'd24;
+  localparam logic [5:0] A_MOVT  = 6'd25;
+  localparam logic [5:0] A_SHLL  = 6'd26;
+  localparam logic [5:0] A_SHLR  = 6'd27;
+  localparam logic [5:0] A_SHAR  = 6'd28;
+  localparam logic [5:0] A_ROTL  = 6'd29;
+  localparam logic [5:0] A_ROTR  = 6'd30;
+  localparam logic [5:0] A_ROTCL = 6'd31;
+  localparam logic [5:0] A_ROTCR = 6'd32;
+  localparam logic [5:0] A_SHLL2 = 6'd33;
+  localparam logic [5:0] A_SHLR2 = 6'd34;
+  localparam logic [5:0] A_SHLL8 = 6'd35;
+  localparam logic [5:0] A_SHLR8 = 6'd36;
+  localparam logic [5:0] A_SHLL16= 6'd37;
+  localparam logic [5:0] A_SHLR16= 6'd38;
+  localparam logic [5:0] A_SHAD  = 6'd39;
+  localparam logic [5:0] A_SHLD  = 6'd40;
+
+  // MT-unit ops (compare / move class), share the aop field
+  localparam logic [5:0] M_NOP   = 6'd0;
+  localparam logic [5:0] M_MOV   = 6'd1;
+  localparam logic [5:0] M_EQ    = 6'd2;
+  localparam logic [5:0] M_HS    = 6'd3;
+  localparam logic [5:0] M_GE    = 6'd4;
+  localparam logic [5:0] M_HI    = 6'd5;
+  localparam logic [5:0] M_GT    = 6'd6;
+  localparam logic [5:0] M_PZ    = 6'd7;
+  localparam logic [5:0] M_PL    = 6'd8;
+  localparam logic [5:0] M_STR   = 6'd9;
+  localparam logic [5:0] M_TST   = 6'd10;
+  localparam logic [5:0] M_SETT  = 6'd11;
+  localparam logic [5:0] M_CLRT  = 6'd12;
+
+  // ---------------------------------------------------------------- memory addressing modes
+  localparam logic [2:0] AM_REG   = 3'd0;  // @Rb
+  localparam logic [2:0] AM_POST  = 3'd1;  // @Rb+
+  localparam logic [2:0] AM_PRE   = 3'd2;  // @-Rb
+  localparam logic [2:0] AM_DISP  = 3'd3;  // @(disp,Rb)
+  localparam logic [2:0] AM_R0    = 3'd4;  // @(R0,Rb)
+  localparam logic [2:0] AM_GBRD  = 3'd5;  // @(disp,GBR)
+  localparam logic [2:0] AM_GBR0  = 3'd6;  // @(R0,GBR)
+  localparam logic [2:0] AM_ABS   = 3'd7;  // absolute (PC-relative, address precomputed in imm)
+
+  // special memory operations (mop)
+  localparam logic [2:0] MO_NONE  = 3'd0;
+  localparam logic [2:0] MO_OCBI  = 3'd1;  // invalidate operand cache block
+  localparam logic [2:0] MO_PREF  = 3'd2;  // prefetch / store-queue burst
+  localparam logic [2:0] MO_OCBP  = 3'd3;  // purge (no-op under write-through)
+  localparam logic [2:0] MO_OCBWB = 3'd4;  // write back (no-op under write-through)
+  localparam logic [2:0] MO_MOVCA = 3'd5;  // store without fetch
+
+  // ---------------------------------------------------------------- branch kinds
+  localparam logic [3:0] B_NONE = 4'd0;
+  localparam logic [3:0] B_BRA  = 4'd1;
+  localparam logic [3:0] B_BSR  = 4'd2;
+  localparam logic [3:0] B_BT   = 4'd3;
+  localparam logic [3:0] B_BF   = 4'd4;
+  localparam logic [3:0] B_JMP  = 4'd5;
+  localparam logic [3:0] B_JSR  = 4'd6;
+  localparam logic [3:0] B_RTS  = 4'd7;
+  localparam logic [3:0] B_BRAF = 4'd8;
+  localparam logic [3:0] B_BSRF = 4'd9;
+  localparam logic [3:0] B_RTE  = 4'd10;
+  localparam logic [3:0] B_TRAPA= 4'd11;
+
+  // ---------------------------------------------------------------- control registers (cr field)
+  localparam logic [3:0] CR_SR   = 4'd0;
+  localparam logic [3:0] CR_GBR  = 4'd1;
+  localparam logic [3:0] CR_VBR  = 4'd2;
+  localparam logic [3:0] CR_SSR  = 4'd3;
+  localparam logic [3:0] CR_SPC  = 4'd4;
+  localparam logic [3:0] CR_SGR  = 4'd5;
+  localparam logic [3:0] CR_DBR  = 4'd6;
+  localparam logic [3:0] CR_MACH = 4'd7;
+  localparam logic [3:0] CR_MACL = 4'd8;
+  localparam logic [3:0] CR_PR   = 4'd9;
+  localparam logic [3:0] CR_FPUL = 4'd10;
+  localparam logic [3:0] CR_FPSCR= 4'd11;
+
+  // ---------------------------------------------------------------- multiplier kinds
+  localparam logic [3:0] MU_NONE  = 4'd0;
+  localparam logic [3:0] MU_MULL  = 4'd1;  // MUL.L   32x32 -> MACL
+  localparam logic [3:0] MU_MULSW = 4'd2;  // MULS.W
+  localparam logic [3:0] MU_MULUW = 4'd3;  // MULU.W
+  localparam logic [3:0] MU_DMULS = 4'd4;  // DMULS.L 32x32 -> MACH:MACL
+  localparam logic [3:0] MU_DMULU = 4'd5;  // DMULU.L
+  localparam logic [3:0] MU_MACW  = 4'd6;  // MAC.W accumulate (operands in temps)
+  localparam logic [3:0] MU_MACL  = 4'd7;  // MAC.L accumulate
+  localparam logic [3:0] MU_CLR   = 4'd8;  // CLRMAC
+
+  // ---------------------------------------------------------------- sequence kinds (multi-uop instructions)
+  localparam logic [3:0] SQ_NONE = 4'd0;
+  localparam logic [3:0] SQ_MACW = 4'd1;
+  localparam logic [3:0] SQ_MACL = 4'd2;
+  localparam logic [3:0] SQ_TAS  = 4'd3;
+  localparam logic [3:0] SQ_TSTB = 4'd4;
+  localparam logic [3:0] SQ_ANDB = 4'd5;
+  localparam logic [3:0] SQ_ORB  = 4'd6;
+  localparam logic [3:0] SQ_XORB = 4'd7;
+  localparam logic [3:0] SQ_LDCL = 4'd8;   // LDC.L/LDS.L @Rm+,cr
+  localparam logic [3:0] SQ_STCL = 4'd9;   // STC.L/STS.L cr,@-Rn
+  localparam logic [3:0] SQ_LDCB = 4'd10;  // LDC.L @Rm+,Rn_BANK
+  localparam logic [3:0] SQ_STCB = 4'd11;  // STC.L Rm_BANK,@-Rn
+
+  // ---------------------------------------------------------------- exception codes (EXPEVT / INTEVT values)
+  localparam logic [11:0] EX_POWERON   = 12'h000;
+  localparam logic [11:0] EX_MANUAL    = 12'h020;
+  localparam logic [11:0] EX_ADERR_R   = 12'h0E0;  // also instruction address error
+  localparam logic [11:0] EX_ADERR_W   = 12'h100;
+  localparam logic [11:0] EX_TLBM_R    = 12'h040;
+  localparam logic [11:0] EX_TLBM_W    = 12'h060;
+  localparam logic [11:0] EX_TLBP_R    = 12'h0A0;
+  localparam logic [11:0] EX_TLBP_W    = 12'h0C0;
+  localparam logic [11:0] EX_IPW       = 12'h080;  // initial page write
+  localparam logic [11:0] EX_ILLEGAL   = 12'h180;
+  localparam logic [11:0] EX_SLOTILL   = 12'h1A0;
+  localparam logic [11:0] EX_FPUDIS    = 12'h800;
+  localparam logic [11:0] EX_SLOTFPU   = 12'h820;
+  localparam logic [11:0] EX_TRAPA     = 12'h160;
+  localparam logic [11:0] EX_FPU       = 12'h120;
+  localparam logic [11:0] EX_MULTIHIT  = 12'h140;
+  localparam logic [11:0] EX_NMI       = 12'h1C0;
+
+  // ---------------------------------------------------------------- micro-op
+  typedef struct packed {
+    logic        ill;        // undefined instruction
+    logic        priv;       // privileged instruction
+    logic        fpu;        // FPU-class (SR.FD check)
+    logic        noslot;     // may not sit in a delay slot
+    logic [2:0]  grp;
+    logic        seq;        // first uop of a sequence
+    logic [3:0]  seqk;
+    logic        br;         // changes the PC
+    logic        dly;        // has a delay slot
+    logic [3:0]  bk;
+    logic        wpr;        // writes PR with the return address
+    // register operands: {obank, tmp, idx[3:0]}
+    logic [5:0]  ra, rb;
+    logic        use_a, use_b, use_r0;
+    logic [5:0]  wd0;  logic wr0;
+    logic [5:0]  wd1;  logic wr1;   // load data destination
+    // functional units
+    logic        is_alu, is_mt;
+    logic [5:0]  aop;
+    logic [31:0] imm;
+    logic        b_imm;      // operand B is the immediate
+    logic        rd_t, wr_t, wr_mq;
+    // memory
+    logic        is_ld, is_st;
+    logic [1:0]  sz;
+    logic        sx;
+    logic [2:0]  am;
+    logic [2:0]  mop;
+    logic        sd_r0;      // store data comes from R0
+    // control registers
+    logic [3:0]  cr;
+    logic        crw, crr;
+    logic [3:0]  mulk;
+    logic        mac_rd;     // reads MACH/MACL (stall while multiplier busy)
+    // system
+    logic        sleep, ldtlb, clrs, sets, trapa;
+    logic [7:0]  tra;
+  } uop_t;
+
+
+  // register write port (M/S stage)
+  typedef struct packed {
+    logic        en;
+    logic        ld;      // data comes from the load in the M stage
+    logic [4:0]  idx;
+    logic [31:0] data;
+  } port_t;
+
+  // issue bundle (D -> E)
+  typedef struct packed {
+    logic        v;
+    uop_t        u;
+    logic [31:0] pc;
+    logic        isds;     // delay-slot instruction
+    logic        last;     // last micro-op of its instruction
+    logic        exc;      // decode-time exception, u is neutralised
+    logic [11:0] ecode;
+    logic        pred;     // branch predicted taken at D
+    logic [4:0]  pa, pb, pr, pw0, pw1;
+    logic [31:0] va, vb, vr;
+  } ebun_t;
+
+
+  // M-stage bundle
+  typedef struct packed {
+    logic        v;
+    logic [31:0] pc;
+    logic        isds;
+    logic        last;
+    logic        exc;          // exception raised by this instruction (decode / address error)
+    logic [11:0] ecode;
+    logic [31:0] tea;
+    logic        trapa;
+    logic [7:0]  tra;
+    logic        st;           // store or maintenance operation presented at M
+    logic [31:0] st_addr;
+    logic [31:0] st_data;
+    logic [3:0]  st_be;
+    logic [2:0]  st_op;        // 0 store, 1 OCBI, 2 PREF
+    logic        mem_int;      // address hits an on-chip control register
+    logic        ld;
+    logic [1:0]  ld_sz;
+    logic        ld_sx;
+    logic [31:0] ld_addr;
+    logic        t_we, t_val, mq_we, m_val, q_val;
+    logic        cw;           // control-register write
+    logic [3:0]  cr;
+    logic [31:0] cw_data;
+    logic        wpr;
+    logic [31:0] pr_val;
+    logic        rte, sets, clrs, sleep, ldtlb;
+    logic        srw;
+    logic [4:0]  port_sel;     // unused
+  } mbun_t;
+
+endpackage
