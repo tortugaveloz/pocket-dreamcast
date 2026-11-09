@@ -7,9 +7,9 @@ The first deliverable is the CPU alone, with an honest area number: what an SH-4
 whole system runs from **one 100 MHz clock**, with **no double-precision hardware** (the FPU computes
 PR=1 operations in single precision, as MIRLO64's VR4300 does for the N64).
 
-Status (commit 4a6e6e8, three seeds each): the CPU with caches closes 100 MHz in all corners: 5520 ALMs, 4 DSP, 26 M10K
-with FIPR / FTRV on the FMA unit (3/3 seeds), 6523 ALMs, 8 DSP, 28 M10K with the dot-product unit (2/3 seeds: the third has
--0.2 ns of hold on two output ports, a property of the port model); the integer side alone is 3528 ALMs (3/3).
+Status (commit 7f5e31f, three seeds each): the CPU with caches closes 100 MHz in all corners: 5524 ALMs, 4 DSP, 26 M10K
+with FIPR / FTRV on the FMA unit, 6529 ALMs, 8 DSP, 28 M10K with the dot-product unit (3/3 seeds each); the integer side
+alone is 3544 ALMs (2/3 seeds: the third misses by 0.19 ns on a bus output port).
 Numbers: [docs/area.md](docs/area.md). Microarchitecture: [docs/cpu.md](docs/cpu.md).
 How it is verified: [docs/verification.md](docs/verification.md).
 

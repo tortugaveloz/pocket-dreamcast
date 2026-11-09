@@ -10,13 +10,19 @@ is negative in any corner and for any clock.** Numbers are **mean (min-max)** ov
 `tools/final_fits.sh` produces every row of the first table from one snapshot of `rtl/`; the raw numbers are in
 `$FITROOT/<tag>_s<seed>/summary.json` and the Quartus reports (`tools/fit_table.py`, `tools/area_row.py` tabulate them).
 
-## Configurations (commit 4a6e6e8, three seeds)
+## Configurations (three seeds each)
+
+sh4_top at commit 7f5e31f (the final RTL); the core-alone rows at 4a6e6e8 (the RTL before the store-queue fix of 7f5e31f, which
+only touches the M stage of the core and the data cache; the sh4_top rows of 4a6e6e8 are given below for comparison).
 
 | Configuration | ALMs | Registers | M10K | DSP | Setup slack 85 C (ns) | Worst setup, all corners | Worst hold, all corners | Fmax 85 C (MHz) | Seeds closing |
 |---|---|---|---|---|---|---|---|---|---|
-| **sh4_top: core + caches, no FPU** (`FPU=0`) | 3528 (3518-3533) | 2865 | 25 | 3 | +0.42 (+0.27 to +0.56) | +0.42 (+0.27 to +0.56) | +0.057 (+0.048 to +0.074) | 104.4 (102.7-106.0) | **3/3** |
-| **sh4_top: core + FPU + caches, FIPR_SER=0** (dot-product unit) | 6523 (6517-6527) | 5291 | 28 | 8 | +0.30 (+0.03 to +0.48) | +0.16 (+0.02 to +0.26) | -0.035 (-0.197 to +0.062) | 103.2 (100.3-105.0) | **2/3** |
-| **sh4_top: core + FPU + caches, FIPR_SER=1** (FIPR/FTRV on the FMA) | 5520 (5516-5527) | 4331 | 26 | 4 | +0.31 (+0.21 to +0.49) | +0.31 (+0.21 to +0.49) | +0.075 (+0.010 to +0.143) | 103.2 (102.2-105.1) | **3/3** |
+| **sh4_top: core + caches, no FPU** (`FPU=0`) | 3544 (3538-3554) | 2841 | 25 | 3 | +0.45 (+0.25 to +0.70) | +0.08 (-0.19 to +0.29) | +0.057 (+0.042 to +0.081) | 104.7 (102.6-107.5) | **2/3** |
+| **sh4_top: core + FPU + caches, FIPR_SER=0** (dot-product unit) | 6529 (6515-6543) | 5278 | 28 | 8 | +0.51 (+0.23 to +0.70) | +0.45 (+0.21 to +0.59) | +0.067 (+0.043 to +0.082) | 105.4 (102.4-107.5) | **3/3** |
+| **sh4_top: core + FPU + caches, FIPR_SER=1** (FIPR/FTRV on the FMA) | 5524 (5516-5535) | 4331 | 26 | 4 | +0.46 (+0.39 to +0.56) | +0.44 (+0.39 to +0.50) | +0.033 (+0.015 to +0.058) | 104.9 (104.1-106.0) | **3/3** |
+| sh4_top no FPU, at 4a6e6e8 | 3528 (3518-3533) | 2865 | 25 | 3 | +0.42 (+0.27 to +0.56) | +0.42 (+0.27 to +0.56) | +0.057 (+0.048 to +0.074) | 104.4 (102.7-106.0) | 3/3 |
+| sh4_top FIPR_SER=0, at 4a6e6e8 | 6523 (6517-6527) | 5291 | 28 | 8 | +0.30 (+0.03 to +0.48) | +0.16 (+0.02 to +0.26) | -0.035 (-0.197 to +0.062) | 103.2 (100.3-105.0) | 2/3 |
+| sh4_top FIPR_SER=1, at 4a6e6e8 | 5520 (5516-5527) | 4331 | 26 | 4 | +0.31 (+0.21 to +0.49) | +0.31 (+0.21 to +0.49) | +0.075 (+0.010 to +0.143) | 103.2 (102.2-105.1) | 3/3 |
 | sh4_core alone, no FPU | 3133 (3132-3133) | 2260 | 0 | 3 | +0.52 (+0.43 to +0.62) | -0.19 (-0.38 to 0.00) | -0.275 | 98.1 (96.3-100.0) | 0/3 (ports) |
 | sh4_core alone + FPU, FIPR_SER=0 | 6179 (6172-6186) | 4697 | 3 | 8 | +0.01 (-0.17 to +0.23) | 0.00 (-0.17 to +0.21) | -0.085 | 100.1 (98.3-102.3) | 0/3 (ports) |
 | sh4_core alone + FPU, FIPR_SER=1 | 5085 (5076-5100) | 3747 | 1 | 4 | +0.21 (-0.07 to +0.41) | -0.42 (-0.59 to -0.32) | -0.292 | 96.0 (94.4-96.9) | 0/3 (ports) |
@@ -26,7 +32,10 @@ The sh4_top rows are the CPU as it will be used: they are compiled with `OBS=0` 
 observation outputs and model the cache ports with 3.0 ns input delays; their negative numbers are on those modelled ports
 (the same paths are internal and close in sh4_top), so they are listed for the area split only.
 
-**What does not close.** The hold failure of seed 1 of the FIPR_SER=0 row (-0.197 ns) is on outputs of sh4_top (`rd_addr`,
+**What does not close.** Two seeds of all the sh4_top fits above fail, both on output ports of sh4_top, never on a
+clock-to-clock path. Seed 2 of the final no-FPU row: setup -0.19 ns from the data cache's miss state to `rd_addr[23]`, of which
+8.4 ns are interconnect to the virtual pin (the fitter put the pin's buffer cell far away; a placement artefact of the
+standalone compile). Seed 1 of the FIPR_SER=0 row at 4a6e6e8: hold -0.197 ns on outputs (`rd_addr`,
 `wr_data` from registers in the data cache) in the fast corners. It is a property of the port model: the virtual clock carries
 the slow-corner insertion delay (4.2 ns) in every corner, while the real clock tree in the fast corners is about 2.4 ns, so
 an output path must be about 1.8 ns long to meet hold, and the fitter does not add hold delay on paths to virtual pins (it
@@ -46,13 +55,13 @@ MIRLO64's CPU (VR4300, in the whole N64 design, 93.75 MHz, single issue, with TL
 
 | | this CPU, FIPR_SER=0 | this CPU, FIPR_SER=1 | VR4300 (MIRLO64) |
 |---|---|---|---|
-| integer core + caches (no TLB here) | 3528 | 3528 | 3392 (with TLB) |
-| FPU | 2995 (6523 - 3528) | 1992 (5520 - 3528) | 1367 |
-| **total** | **6523** | **5520** | **4802** |
+| integer core + caches (no TLB here) | 3544 | 3544 | 3392 (with TLB) |
+| FPU | 2985 (6529 - 3544) | 1980 (5524 - 3544) | 1367 |
+| **total** | **6529** | **5524** | **4802** |
 | M10K / DSP | 28 / 8 | 26 / 4 | 37 / 4 |
 
 (FPU = the difference between the rows with and without FPU; inside the FIPR_SER=0 fit, seed 1, the `sh4_fpu` entity is 2919 ALMs.)
-The integer side is 4 % above the VR4300's. About 125 of its 3528 ALMs are an artefact of the standalone compile: sh4_top's
+The integer side is 4.5 % above the VR4300's. About 125 of its 3544 ALMs are an artefact of the standalone compile: sh4_top's
 own 160 ALMs are mostly the buffer cells of the virtual pins on its bus ports (about 200 port bits); the read arbiter is about
 35 cells (estimate from the node names of that entity, not a separate compile). The SH-4 integer side has things the VR4300 does
 not: 16-bit instructions in a fetch queue with prediction from the queue, register banks, the MAC unit with saturation, the store
@@ -60,7 +69,7 @@ queues, the T/S/M/Q logic and the multi-micro-op sequences; and it has no TLB ye
 (FIPR_SER=1) to 2.2x (FIPR_SER=0) the VR4300's: the SH-4 adds FIPR / FTRV, FMAC, FSQRT, FCMP of doubles, register banks and
 the FPSCR / FPUL machinery, and its units are pipelined deeper to reach 100 MHz.
 
-## Per block (sh4_top, seed 1)
+## Per block (sh4_top at 4a6e6e8, seed 1)
 
 | Block | no FPU | FIPR_SER=0 | FIPR_SER=1 | at the start of this work (seed 1) |
 |---|---|---|---|---|
@@ -78,7 +87,7 @@ the FPSCR / FPUL machinery, and its units are pipelined deeper to reach 100 MHz.
 
 ## Where the ALMs went, and what was cut
 
-At the start (commit e30a47d) the integer side was 4490 ALMs and the CPU 8443; now 3528 and 6523 (FIPR_SER=0). Measured
+At the start (commit e30a47d) the integer side was 4490 ALMs and the CPU 8443; now 3544 and 6529 (FIPR_SER=0). Measured
 contributions of the steps (same flow; one or two seeds each; the commits are in `git log`):
 
 * **Issue logic.** The core had a two-entry decoded issue buffer, a third decoded entry (`nx`) for the next micro-op of a
@@ -106,10 +115,10 @@ Registers added for timing in this work: per-byte-lane copies of the forwarding 
 
 | | ALMs (sh4_top) | DSP | M10K | FIPR, cycles per `fipr; dt; bf` iteration | FTRV, cycles per iteration | seeds closing |
 |---|---|---|---|---|---|---|
-| FIPR_SER=0: four multipliers, one rounding (`sh4_fpu_dot`) | 6523 (6517-6527) | 8 | 28 | 12 | 15 | 2/3 |
-| FIPR_SER=1: four dependent steps on the FMA, the partial sum kept unrounded | 5520 (5516-5527) | 4 | 26 | 23 | 26 | 3/3 |
+| FIPR_SER=0: four multipliers, one rounding (`sh4_fpu_dot`) | 6529 (6515-6543) | 8 | 28 | 12 | 15 | 3/3 |
+| FIPR_SER=1: four dependent steps on the FMA, the partial sum kept unrounded | 5524 (5516-5535) | 4 | 26 | 23 | 26 | 3/3 |
 
-FIPR_SER=1 saves 1003 ALMs, 4 DSP blocks and 2 M10K for 11 more cycles per FIPR / FTRV (both settings stay inside the
+FIPR_SER=1 saves 1005 ALMs, 4 DSP blocks and 2 M10K for 11 more cycles per FIPR / FTRV (both settings stay inside the
 error bound of the manual; docs/fpu.md). Before this work the only setting was the dot unit, at 18 / 22 cycles. Which one to
 build is the user's decision.
 
