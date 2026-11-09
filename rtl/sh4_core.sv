@@ -37,6 +37,7 @@ module sh4_core
   output logic [1:0]  dr_size,
   output logic        dr_mv,          // a genuine load is in MEM (not flushed, no exception): the cache may act on a miss
   output logic        dr_done,        // ... and it completes this cycle
+  output logic        dr_xflush,      // an exception or interrupt is being taken
   input  logic [31:0] dr_data,
   input  logic        dr_miss,        // the load in MEM did not hit: it is replayed
   input  logic        replay_hold,    // the cache is still filling: delay the re-fetch of a replayed load
@@ -537,6 +538,7 @@ module sh4_core
     endcase
   end
   logic [31:0] ld_w;  assign ld_w = big_endian ? bswap32(raw_ld) : raw_ld;      // FP loads are always words
+  assign dr_xflush = x_start;
   assign dr_mv   = m.v & m.ld & ~ex_any & ~rp_v;
   assign miss    = dr_mv & dr_miss;
   assign dr_done = dr_mv & ~dr_miss;       // dr_miss must be 0 for the on-chip register space

@@ -27,6 +27,8 @@ module sh4_mul
   logic signed [65:0] prod;
   logic signed [32:0] sa, sb;
 
+  logic clr_q;
+  always_ff @(posedge clk) clr_q <= start && kind == MU_CLR && !rst;
   assign busy = v1 | v2 | vq | v3;
 
   // stage 1: operand select / extension
@@ -106,7 +108,7 @@ module sh4_mul
       if (k3 == MU_MULL || k3 == MU_MULSW || k3 == MU_MULUW) macl <= n_l;
       else if (k3 != MU_NONE) begin mach <= n_h; macl <= n_l; end
     end
-    if (start && kind == MU_CLR) begin mach <= 32'd0; macl <= 32'd0; end   // CLRMAC: only issued when !busy
+    if (clr_q) begin mach <= 32'd0; macl <= 32'd0; end      // CLRMAC, one cycle after its start (the unit is busy meanwhile)
     if (wr_h) mach <= wdata;
     if (wr_l) macl <= wdata;
   end

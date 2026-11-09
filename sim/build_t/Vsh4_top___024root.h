@@ -47,6 +47,9 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*0:0*/ sh4_top__DOT__if_req;
         CData/*0:0*/ sh4_top__DOT__if_ready;
         CData/*0:0*/ sh4_top__DOT__if_rvalid;
+        CData/*0:0*/ sh4_top__DOT__dr_mv;
+        CData/*0:0*/ sh4_top__DOT__dr_xflush;
+        CData/*0:0*/ sh4_top__DOT__dr_miss;
         CData/*0:0*/ sh4_top__DOT__dw_req;
         CData/*0:0*/ sh4_top__DOT__creg_we;
         CData/*0:0*/ sh4_top__DOT__ici_pulse;
@@ -81,12 +84,11 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*0:0*/ sh4_top__DOT__core__DOT__dq_v;
         CData/*0:0*/ sh4_top__DOT__core__DOT__dq_pz;
         CData/*0:0*/ sh4_top__DOT__core__DOT__dec_ds;
-        CData/*0:0*/ sh4_top__DOT__core__DOT__x_start;
         CData/*0:0*/ sh4_top__DOT__core__DOT__x_busy;
-        CData/*1:0*/ sh4_top__DOT__core__DOT__x_cnt;
-        CData/*0:0*/ sh4_top__DOT__core__DOT__sleep_q;
     };
     struct {
+        CData/*1:0*/ sh4_top__DOT__core__DOT__x_cnt;
+        CData/*0:0*/ sh4_top__DOT__core__DOT__sleep_q;
         CData/*0:0*/ sh4_top__DOT__core__DOT__rr_e_v;
         CData/*0:0*/ sh4_top__DOT__core__DOT__rr_i_v;
         CData/*0:0*/ sh4_top__DOT__core__DOT__rp_v;
@@ -149,10 +151,10 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*7:0*/ sh4_top__DOT__core__DOT__unnamedblk3__DOT__b;
         CData/*4:0*/ sh4_top__DOT__core__DOT____VdfgExtracted_h693cfd9c__0;
         CData/*5:0*/ sh4_top__DOT__core__DOT____VdfgExtracted_h778379f7__0;
-        CData/*7:0*/ sh4_top__DOT__core__DOT____VdfgExtracted_h7b9ce107__0;
-        CData/*0:0*/ sh4_top__DOT__core__DOT____VdfgTmp_h9987c21c__0;
     };
     struct {
+        CData/*7:0*/ sh4_top__DOT__core__DOT____VdfgExtracted_h7b9ce107__0;
+        CData/*0:0*/ sh4_top__DOT__core__DOT____VdfgTmp_h9987c21c__0;
         CData/*0:0*/ sh4_top__DOT__core__DOT____VdfgTmp_h5e00f49d__0;
         CData/*0:0*/ sh4_top__DOT__core__DOT__mulu__DOT__v1;
         CData/*0:0*/ sh4_top__DOT__core__DOT__mulu__DOT__v2;
@@ -166,6 +168,7 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*0:0*/ sh4_top__DOT__core__DOT__mulu__DOT__s2;
         CData/*0:0*/ sh4_top__DOT__core__DOT__mulu__DOT__sq;
         CData/*0:0*/ sh4_top__DOT__core__DOT__mulu__DOT__s3;
+        CData/*0:0*/ sh4_top__DOT__core__DOT__mulu__DOT__clr_q;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fr;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__sz;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__pr;
@@ -214,11 +217,11 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*4:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__cm_fop;
         CData/*4:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__cm_fn;
         CData/*1:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__cm_fvn;
+    };
+    struct {
         CData/*1:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__cm_fvm;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__c_dbl;
         CData/*5:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__lcf;
-    };
-    struct {
         CData/*5:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__cvcf;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dc_nan;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dc_snan;
@@ -280,11 +283,11 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__rm4;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl4;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__eff4;
+    };
+    struct {
         CData/*5:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spfl4;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__stk;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__v4b;
-    };
-    struct {
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sp4b;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__rm4b;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl4b;
@@ -346,11 +349,11 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*5:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__lz2;
         CData/*2:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__cls2;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__t2;
+    };
+    struct {
         CData/*5:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__fl2;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__a_zero2;
         CData/*5:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__lzc;
-    };
-    struct {
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__v3;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__fs3;
         CData/*0:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__rm3;
@@ -412,11 +415,11 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*0:0*/ sh4_top__DOT__dc__DOT__p4;
         CData/*0:0*/ sh4_top__DOT__dc__DOT__cacheable;
         CData/*0:0*/ sh4_top__DOT__dc__DOT__sel_ev;
+    };
+    struct {
         CData/*0:0*/ sh4_top__DOT__dc__DOT__sel_od;
         CData/*0:0*/ sh4_top__DOT__dc__DOT__sel_ub;
         CData/*2:0*/ sh4_top__DOT__dc__DOT__st;
-    };
-    struct {
         CData/*0:0*/ sh4_top__DOT__dc__DOT__kind_fill;
         CData/*1:0*/ sh4_top__DOT__dc__DOT__beat;
         CData/*0:0*/ sh4_top__DOT__dc__DOT__tag_we;
@@ -439,7 +442,10 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*0:0*/ sh4_top__DOT__dc__DOT__lst_line;
         CData/*0:0*/ sh4_top__DOT__dc__DOT__conflict;
         CData/*1:0*/ sh4_top__DOT__dc__DOT__ub_v;
-        CData/*0:0*/ sh4_top__DOT__dc__DOT__ub_w;
+        CData/*0:0*/ sh4_top__DOT__dc__DOT__ub_rp;
+        CData/*0:0*/ sh4_top__DOT__dc__DOT__ub_slot;
+        CData/*0:0*/ sh4_top__DOT__dc__DOT__ub_used;
+        CData/*0:0*/ sh4_top__DOT__dc__DOT__serve;
         CData/*0:0*/ sh4_top__DOT__dc__DOT__c_v;
         CData/*0:0*/ sh4_top__DOT__dc__DOT__o_v;
         CData/*0:0*/ sh4_top__DOT__dc__DOT__o_burst;
@@ -449,7 +455,6 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*0:0*/ sh4_top__DOT__dc__DOT__take;
         CData/*0:0*/ sh4_top__DOT__dc__DOT____VdfgExtracted_h0bdea7aa__0;
         CData/*0:0*/ sh4_top__DOT__dc__DOT____VdfgExtracted_h503d5018__0;
-        CData/*0:0*/ sh4_top__DOT__dc__DOT____VdfgTmp_h3a196246__0;
         CData/*0:0*/ sh4_top__DOT__dc__DOT____VdfgTmp_hf5a78ebd__0;
         CData/*2:0*/ sh4_top__DOT__ic__DOT__st;
         CData/*0:0*/ sh4_top__DOT__ic__DOT__a_v;
@@ -476,13 +481,13 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*0:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__24__s_w0;
         CData/*1:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__25__Vfuncout;
         CData/*4:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__25__idx;
+    };
+    struct {
         CData/*0:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__25__ex_w0;
         CData/*4:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__25__ex_i0;
         CData/*0:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__25__s_m0;
         CData/*0:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__25__s_w1;
         CData/*0:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__25__s_w0;
-    };
-    struct {
         CData/*1:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__26__Vfuncout;
         CData/*4:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__26__idx;
         CData/*0:0*/ __Vfunc_sh4_top__DOT__core__DOT__fsel__26__ex_w0;
@@ -534,21 +539,22 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         CData/*2:0*/ __Vfunc_sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__kind__114__Vfuncout;
         CData/*0:0*/ __Vfunc_sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__kind__114__dn;
         CData/*7:0*/ __Vfunc_sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__kind__114__e;
-        CData/*2:0*/ __Vfunc_kind__120__Vfuncout;
+        CData/*0:0*/ __Vfunc_kind__119__dn;
+        CData/*7:0*/ __Vfunc_kind__119__e;
         CData/*0:0*/ __Vdly__sh4_top__DOT__core__DOT__rp_wait;
         CData/*0:0*/ __Vdly__sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dt_v;
         CData/*2:0*/ __Vdly__sh4_top__DOT__dc__DOT__st;
         CData/*0:0*/ __VstlFirstIteration;
         CData/*0:0*/ __VicoFirstIteration;
         CData/*0:0*/ __Vtrigprevexpr___TOP__clk__0;
+    };
+    struct {
         CData/*0:0*/ __VactContinue;
         VL_IN16(irq_code,11,0);
         SData/*15:0*/ sh4_top__DOT__core__DOT__dq_ir;
         SData/*11:0*/ sh4_top__DOT__core__DOT__x_code;
         SData/*11:0*/ sh4_top__DOT__core__DOT__irq_code_r;
         SData/*15:0*/ sh4_top__DOT__core__DOT__unnamedblk4__DOT__h;
-    };
-    struct {
         SData/*9:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ep1;
         SData/*9:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ep2;
         SData/*9:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ep3a;
@@ -607,14 +613,14 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         IData/*31:0*/ sh4_top__DOT__core__DOT__ssr;
         IData/*31:0*/ sh4_top__DOT__core__DOT__spc;
         IData/*31:0*/ sh4_top__DOT__core__DOT__sgr;
+    };
+    struct {
         IData/*31:0*/ sh4_top__DOT__core__DOT__dbr;
         IData/*31:0*/ sh4_top__DOT__core__DOT__pr_r;
         IData/*31:0*/ sh4_top__DOT__core__DOT__reg_tra;
         IData/*31:0*/ sh4_top__DOT__core__DOT__reg_expevt;
         IData/*31:0*/ sh4_top__DOT__core__DOT__reg_intevt;
         IData/*31:0*/ sh4_top__DOT__core__DOT__reg_tea;
-    };
-    struct {
         IData/*31:0*/ sh4_top__DOT__core__DOT__mach;
         IData/*31:0*/ sh4_top__DOT__core__DOT__macl;
         IData/*31:0*/ sh4_top__DOT__core__DOT__sr_val;
@@ -673,14 +679,14 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         IData/*31:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__pa;
         IData/*31:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__pb;
         IData/*31:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__cc;
+    };
+    struct {
         IData/*31:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sp_res;
         IData/*31:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spres1;
         IData/*23:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ma1;
         IData/*23:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__mb1;
         IData/*23:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__mc1;
         IData/*31:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spres2;
-    };
-    struct {
         IData/*23:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__mc2;
         IData/*31:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spres3a;
         IData/*31:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__spres3;
@@ -739,14 +745,14 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         IData/*28:0*/ sh4_top__DOT__dc__DOT__sq_dest;
         IData/*28:0*/ sh4_top__DOT__dc__DOT__lst_a;
         IData/*28:0*/ sh4_top__DOT__dc__DOT__sq_beat_addr;
+    };
+    struct {
         IData/*28:0*/ sh4_top__DOT__dc__DOT__o_addr;
         IData/*31:0*/ sh4_top__DOT__ic__DOT__a_addr;
         IData/*31:0*/ sh4_top__DOT__ic__DOT__ra_addr;
         IData/*16:0*/ sh4_top__DOT__ic__DOT__tag_q;
         IData/*16:0*/ sh4_top__DOT__ic__DOT__tag_wd;
         IData/*31:0*/ __Vfunc_sh4_top__DOT__core__DOT__bswap32__30__Vfuncout;
-    };
-    struct {
         IData/*31:0*/ __Vfunc_sh4_top__DOT__core__DOT__bswap32__30__x;
         IData/*31:0*/ __Vfunc_sh4_top__DOT__core__DOT__bswap32__41__Vfuncout;
         IData/*31:0*/ __Vfunc_sh4_top__DOT__core__DOT__bswap32__41__x;
@@ -764,6 +770,7 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         IData/*31:0*/ __Vfunc_rnd_pack__58__res;
         IData/*31:0*/ __Vfunc_sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__kind__114__x;
         IData/*22:0*/ __Vfunc_sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__kind__114__f;
+        IData/*31:0*/ __Vfunc_kind__119__x;
         IData/*31:0*/ __VactIterCount;
         VL_IN64(rd_data,63,0);
         VL_OUT64(wr_data,63,0);
@@ -804,6 +811,8 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         QData/*47:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__s3b;
         QData/*51:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rad;
         QData/*37:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__rp;
+    };
+    struct {
         QData/*37:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__msc__DOT__rp_f;
         QData/*53:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__s01;
         QData/*53:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__s23;
@@ -811,8 +820,6 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         QData/*53:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__mg8;
         QData/*53:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__mg9;
         QData/*53:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__mag10;
-    };
-    struct {
         QData/*37:0*/ sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__rp;
         QData/*62:0*/ sh4_top__DOT__dc__DOT__wf_head;
         QData/*63:0*/ sh4_top__DOT__dc__DOT__sq_beat_data;
@@ -870,6 +877,8 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         VlUnpacked<IData/*31:0*/, 32> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fpr__DOT__g_rd__BRA__2__KET____DOT__p__DOT__s1;
         VlUnpacked<IData/*31:0*/, 32> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fpr__DOT__g_rd__BRA__3__KET____DOT__p__DOT__s0;
         VlUnpacked<IData/*31:0*/, 32> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fpr__DOT__g_rd__BRA__3__KET____DOT__p__DOT__s1;
+    };
+    struct {
         VlUnpacked<IData/*31:0*/, 4> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__x;
         VlUnpacked<IData/*31:0*/, 4> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__y;
         VlUnpacked<CData/*2:0*/, 4> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__kx;
@@ -877,8 +886,6 @@ class alignas(VL_CACHE_LINE_BYTES) Vsh4_top___024root final : public VerilatedMo
         VlUnpacked<CData/*2:0*/, 4> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__kx1;
         VlUnpacked<CData/*2:0*/, 4> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__ky1;
         VlUnpacked<CData/*0:0*/, 4> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__sg1;
-    };
-    struct {
         VlUnpacked<IData/*23:0*/, 4> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__mx1;
         VlUnpacked<IData/*23:0*/, 4> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__my1;
         VlUnpacked<SData/*9:0*/, 4> sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__dot__DOT__ep1;

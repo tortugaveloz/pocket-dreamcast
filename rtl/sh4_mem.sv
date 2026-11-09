@@ -37,7 +37,8 @@ module sh4_dcache (
   // core, MEM stage: loads
   input  logic        m_mv,          // a genuine load is in MEM
   input  logic        m_done,        // ... and it completes now
-  input  logic        m_last,        // the last micro-op of an instruction commits now (uncached words are forgotten)
+  input  logic        m_last,        // the last micro-op of an instruction commits now
+  input  logic        x_flush,       // an exception or interrupt is taken: forget everything pending
   output logic [31:0] m_rdata,
   output logic        m_miss,
   output logic        hold,
@@ -152,11 +153,13 @@ module sh4_dcache (
   // ---------------------------------------------------------------- loads
   // uncached words fetched for a load that is being replayed: two entries (an instruction can load twice), forgotten when
   // the instruction commits, so that polling an uncached location reads it every time
-  logic [1:0]  ub_v; logic [26:0] ub_a [2]; logic [31:0] ub_d [2]; logic ub_w;
+  // The entries are used in program order within an instruction: ub_rp counts the uncached loads served since the instruction
+  // started (it is cleared when the instruction commits or a load misses), so the data select is a register.
+  logic [1:0]  ub_v; logic [26:0] ub_a [2]; logic [31:0] ub_d [2]; logic ub_rp, ub_slot, ub_used;
   logic        ub_hit, busy, serve, is_p4_ld;
   logic [31:0] ub_rd;
-  assign ub_hit  = (ub_v[0] && ub_a[0] == ea_q[28:2]) || (ub_v[1] && ub_a[1] == ea_q[28:2]);
-  assign ub_rd   = (ub_v[0] && ub_a[0] == ea_q[28:2]) ? ub_d[0] : ub_d[1];
+  assign ub_hit  = ub_v[ub_rp] && (ub_a[ub_rp] == ea_q[28:2]);
+  assign ub_rd   = ub_d[ub_rp];
   assign busy    = (st != S_IDLE);
   assign is_p4_ld = p4;
   always_comb begin
@@ -234,7 +237,7 @@ module sh4_dcache (
     ici_pulse <= 1'b0;
     if (rst) begin
       st <= S_IDLE; ccr <= 32'd0; qacr0 <= 32'd0; qacr1 <= 32'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
-      ub_v <= 2'b00; ub_w <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0; inv_cnt <= 9'd0;
+      ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0; inv_cnt <= 9'd0;
     end else begin
       // write buffer
       if (push) wf[wf_w] <= {w_addr[28:2], w_data, w_be};
@@ -255,7 +258,16 @@ module sh4_dcache (
         if (creg_addr == 32'hFF000038) qacr0 <= creg_wdata;
         if (creg_addr == 32'hFF00003C) qacr1 <= creg_wdata;
       end
-      if (m_last) ub_v <= 2'b00;
+      // The words are forgotten when the instruction that used them commits (a replay starts at a delay slot's branch, whose own
+      // commit must not wipe them), and when an exception or interrupt is taken.
+      if (m_mv && sel_ub && !is_p4_ld && serve) ub_used <= 1'b1;
+      if (m_miss) begin ub_rp <= 1'b0; ub_used <= 1'b0; end                 // the instruction restarts; its words stay
+      else if (m_mv && sel_ub && !is_p4_ld) ub_rp <= 1'b1;               // (a second load of the instruction uses entry 1)
+      if (m_last) begin
+        ub_rp <= 1'b0; ub_used <= 1'b0;
+        if (ub_used || (m_mv && sel_ub && serve)) ub_v <= 2'b00;
+      end
+      if (x_flush) begin ub_v <= 2'b00; ub_rp <= 1'b0; ub_used <= 1'b0; end
       // store-queue burst
       case (sq_st)
         SQ_IDLE: if (pref_commit && w_sq) begin
@@ -272,14 +284,14 @@ module sh4_dcache (
       case (st)
         S_IDLE: begin
           if (start_fill) begin st <= S_WAIT; kind_fill <= 1'b1; fill_idx <= ea_q[13:5]; fill_tag <= ea_q[28:14]; end
-          else if (start_unc) begin st <= S_WAIT; kind_fill <= 1'b0; u_addr <= ea_q[28:0]; end
+          else if (start_unc) begin st <= S_WAIT; kind_fill <= 1'b0; u_addr <= ea_q[28:0]; ub_slot <= ub_rp; end
         end
         S_WAIT: if (wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v) st <= S_RD;
         S_RD:   if (rd_ready) begin st <= S_DATA; beat <= 2'd0; end
         S_DATA: if (rd_valid) begin
           if (kind_fill) begin beat <= beat + 2'd1; if (rd_last) st <= S_IDLE; end
           else begin
-            ub_d[ub_w] <= u_addr[2] ? rd_data[63:32] : rd_data[31:0]; ub_a[ub_w] <= u_addr[28:2]; ub_v[ub_w] <= 1'b1; ub_w <= ~ub_w; st <= S_IDLE;
+            ub_d[ub_slot] <= u_addr[2] ? rd_data[63:32] : rd_data[31:0]; ub_a[ub_slot] <= u_addr[28:2]; ub_v[ub_slot] <= 1'b1; st <= S_IDLE;
           end
         end
         S_INV: begin

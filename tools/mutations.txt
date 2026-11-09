@@ -1,16 +1,26 @@
-addc_cin_dropped @@ sh4_alu.sv @@ A_ADDC:  cin = t_in; @@ A_ADDC:  cin = 1'b0; @@ rand
-subv_ovf_wrong @@ sh4_alu.sv @@ A_ADDV, A_SUBV:  begin res = sum[31:0]; t_out = ovf; end @@ A_ADDV, A_SUBV:  begin res = sum[31:0]; t_out = sum[32]; end @@ rand
-div1_q_wrong @@ sh4_alu.sv @@ q_out = (a[31] == m_in) ? @@ q_out = (a[31] != m_in) ? @@ rand
+addc_cin_dropped @@ sh4_alu.sv @@ 2'd2: cin = t_in; @@ 2'd2: cin = 1'b0; @@ rand
+subv_ovf_wrong @@ sh4_alu.sv @@ A_ADDV, A_SUBV:  st_ = ovf; @@ A_ADDV, A_SUBV:  st_ = sum[32]; @@ rand
+div1_q_wrong @@ sh4_alu.sv @@ sq_ = (a[31] == m_in) ? @@ sq_ = (a[31] != m_in) ? @@ rand
 shad_fill_wrong @@ sh4_alu.sv @@ fill     = (op == A_SHAD) && neg && a[31]; @@ fill     = 1'b0; @@ rand
-fwd_s_stage_missing @@ sh4_fwd.sv @@ if      (s1.en && s1.idx == idx) q = s1.data; @@ // removed @@ rand
-pair_raw_ignored @@ sh4_core.sv @@ raw_ok = ~r; @@ raw_ok = 1'b1; @@ rand
-pair_tdep_ignored @@ sh4_core.sv @@ tdep_ok  = ~((u0.wr_t | u0.wr_mq) & (u1.rd_t | (u1.is_alu && u1.aop == A_DIV1))); @@ tdep_ok  = 1'b1; @@ rand
-load_use_hazard_missing @@ sh4_core.sv @@ hz0 = hz_ld0 \| hz_cr0 \| hz_mac0; @@ hz0 = hz_cr0 \| hz_mac0; @@ rand
-delay_slot_killed @@ sh4_core.sv @@ assign ekill1 = re_v & ~br_slot & ~e[0].u.dly; @@ assign ekill1 = re_v & ~br_slot; @@ rand
-load_sign_ext_wrong @@ sh4_core.sv @@ ld_val = ld_sx_m ? {{24{b[7]}}, b} : {24'd0, b}; @@ ld_val = {24'd0, b}; @@ rand
+fwd_w_load_missing @@ sh4_core.sv @@ s_w1 = mp1.en && (mp1.idx == idx); @@ s_w1 = 1'b0; @@ rand
+load_use_hazard_missing @@ sh4_core.sv @@ hz_ld  = e_ldw & @@ hz_ld  = 1'b0 & @@ rand
+delay_slot_killed @@ sh4_core.sv @@ e_kill <= br_redir & ~e.u.dly & @@ e_kill <= br_redir & @@ rand
+load_sign_ext_wrong @@ sh4_core.sv @@ ld_val = m.ld_sx ? {{24{b[7]}}, b} : {24'd0, b}; @@ ld_val = {24'd0, b}; @@ rand
 muls_w_unsigned @@ sh4_mul.sv @@ MU_MULSW, MU_MACW: begin a1 @@ MU_MACW: begin a1 @@ rand
-postinc_size_wrong @@ sh4_core.sv @@ ls_ptr  = (ls_u.am == AM_PRE) ? ls_ea : (ls_base + ls_szb); @@ ls_ptr  = (ls_u.am == AM_PRE) ? ls_ea : (ls_base + 32'd1); @@ rand
-slot_illegal_spc @@ sh4_core.sv @@ isds_x ? (pc_x - 32'd2) : pc_x @@ isds_x ? pc_x : pc_x @@ sys
-trapa_spc_wrong @@ sh4_core.sv @@ is_tr ? (pc_x + 32'd2) @@ is_tr ? (pc_x + 32'd4) @@ sys
+postinc_size_wrong @@ sh4_core.sv @@ (e.u.sz == 2'd1) ? 32'd2 : 32'd4; @@ (e.u.sz == 2'd1) ? 32'd4 : 32'd4; @@ rand
+replay_slot_pc_wrong @@ sh4_core.sv @@ rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; @@ rp_pc <= m.pc; @@ rand
+slot_illegal_spc @@ sh4_core.sv @@ m.isds ? (m.pc - 32'd2) : m.pc @@ m.isds ? m.pc : m.pc @@ sys
+trapa_spc_wrong @@ sh4_core.sv @@ x_spcv <= m.trapa ? (m.pc + 32'd2) @@ x_spcv <= m.trapa ? (m.pc + 32'd4) @@ sys
 bank_select_wrong @@ sh4_core.sv @@ assign bk = sr_md & sr_rb; @@ assign bk = sr_rb; @@ sys
-imask_compare @@ sh4_core.sv @@ assign lvl_ok = irq_req & (irq_lvl > sr_imask); @@ assign lvl_ok = irq_req & (irq_lvl >= sr_imask); @@ sys
+imask_compare @@ sh4_core.sv @@ assign lvl_ok = irq_in & (irq_lvl_r > sr_imask); @@ assign lvl_ok = irq_in & (irq_lvl_r >= sr_imask); @@ sys
+fma_tie_to_even_dropped @@ sh4_fpu_fma.sv @@ up  = ~rm6a & guard & (sticky | m24[0]); @@ up  = ~rm6a & guard; @@ fp
+divsqrt_sticky_dropped @@ sh4_fpu_divsqrt.sv @@ sticky = |q[1:0] | rem_nz; @@ sticky = |q[1:0]; @@ fp
+ftrc_overflow_value @@ sh4_fpu_misc.sv @@ 3'd1: begin t_res = 32'h7FFFFFFF; @@ 3'd1: begin t_res = 32'h7FFFFFFE; @@ fp
+fcmp_gt_swapped @@ sh4_fpu_misc.sv @@ t1  <= (in_op[0] ? gt : eq) @@ t1  <= (in_op[0] ? eq : gt) @@ fp
+fpu_load_data_lane @@ sh4_core.sv @@ assign ld_w = big_endian ? bswap32(raw_ld) : raw_ld; @@ assign ld_w = raw_ld ^ 32'd1; @@ fp
+dcache_ocbi_noop @@ sh4_mem.sv @@ if (ocbi_commit && st_hit) begin tag_we @@ if (1'b0) begin tag_we @@ cache
+dcache_store_hit_not_updated @@ sh4_mem.sv @@ if (st_commit && st_hit) begin dw_en_ev @@ if (1'b0) begin dw_en_ev @@ cache
+dcache_oci_ignored @@ sh4_mem.sv @@ if (creg_wdata[3] && st == S_IDLE) @@ if (1'b0) @@ cache
+icache_ici_ignored @@ sh4_mem.sv @@ if (creg_wdata[11]) ici_pulse <= 1'b1; @@ ; @@ cache
+dcache_write_allocate @@ sh4_mem.sv @@ assign start_fill = m_mv && !serve && !busy && cacheable && !tag_hit && !conflict; @@ assign start_fill = (m_mv || (st_q && req_q && 1'b1)) && !serve && !busy && cacheable && !tag_hit && !conflict; @@ cache
+dcache_no_write_through @@ sh4_mem.sv @@ assign push        = st_commit && !w_p4; @@ assign push        = st_commit && !w_p4 && !st_hit; @@ cache
