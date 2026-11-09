@@ -38,8 +38,9 @@ tests/asm/  assembly tests (directed, self-checking system tests, random-test ep
 tests/bench kernels used for the CPI figures (bench_fp: FPU kernels)
 tools/      assembler wrapper, random program generators, ISS, FP model, qemu/ISS/RTL comparison, mutation checks, Quartus flow
 quartus/    constraints for the standalone compiles (core.sdc, top.sdc, clk_only.sdc)
-docs/       cpu.md, fpu.md, area.md, verification.md; gpu.md and gpu-area.md (the PowerVR2: design, measured blocks)
+docs/       cpu.md, fpu.md, area.md, verification.md; gpu.md and gpu-area.md (the PowerVR2: design, measured blocks); soc.md (CPU + GPU combined)
 rtl/gpu/    the PowerVR2's blocks built so far (isp_tile.sv, tsp_shade.sv); sim/gpu their Verilator tests (tb_isp, tb_tsp)
+rtl/soc/    dc_top: the CPU and the GPU on one clock with the glue (docs/soc.md); sim/soc its Verilator smoke test (tests/soc)
 parked/     the unfinished MMU draft (not part of the build)
 ```
 
