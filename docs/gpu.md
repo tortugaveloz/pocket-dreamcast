@@ -595,6 +595,11 @@ Clean room. Read for behaviour and register/format names only; no code or tables
   4-bit, 1 index byte for VQ) are from memory of public descriptions (KallistiOS's texture conventions and the dcemulation
   wiki) and **unconfirmed**. Vertex fog's factor as the offset colour's alpha: KallistiOS `pvr.h` (fog modes) and general
   descriptions; unconfirmed in detail.
+* Round 4 (object-list walker): KallistiOS `kernel/arch/dreamcast/hardware/pvr/pvr_buffers.c` (BSD): the region array's
+  control word (tile x << 2, y << 8, pre-sort << 29, last tile bit 31, a leading dummy tile with bit 28), six words a
+  tile, an empty list as `0x80000000`; `pvr_regs.h`: ISP_START `0x014` (written `0xFFFFFFFF`), ISP_VERTBUF_ADDR `0x020`,
+  ISP_TILEMAT_ADDR `0x02C`, FPU_PARAM_CFG `0x07C` (written `0x0027df77`: bit 21 taken as region type 2 -- the bit's
+  meaning is from memory, unconfirmed). Bits 30 (z-keep) and 28 are not interpreted.
 * Not looked at: emulator sources (flycast, reicast, redream) and any Sega SDK document.
 * MIRLO64 (same author): `docs/rdp.md`, `docs/psram.md`, `docs/mips.md` for the Pocket's measured memory figures and area
   ceiling. No code taken.
