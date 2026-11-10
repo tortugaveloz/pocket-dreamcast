@@ -108,7 +108,8 @@ ISTNRM events from `gpu_top` [KOS asic.h]: render done -> bits 0, 1 and 2 togeth
 "render done", raised when the last tile of the render is written back), V-blank in -> 3, V-blank out -> 4, H-blank -> 5,
 list ends `irq_list_end[3:0]` -> 7-10 (opaque, opaque modifier, translucent, translucent modifier) and `irq_list_end[4]`
 -> 21 (punch-through). **Assumption**: `gpu_top`'s list-end bits are in that order (docs/gpu.md does not say; they are zero
-until the TA exists). The other bits (YUV 6, DMA ends 11-20) come from `sb_nrm_in` (pulses from the blocks not built).
+until the TA exists). The YUV converter's last macroblock (`irq_yuv`, docs/gpu.md 5h) -> 6. The other bits (DMA ends
+11-20) come from `sb_nrm_in` (pulses from the blocks not built).
 
 A level is pending when `(ISTNRM & IMLnNRM) | (ISTEXT & IMLnEXT) | (ISTERR & IMLnERR)` is not zero; the highest of 6, 4, 2
 drives the SH-4's interrupt input (registered) with `INTEVT = 0x200 + 0x20 x (15 - level)`: **0x320, 0x360, 0x3A0**
@@ -133,6 +134,10 @@ area goes to `ta_area` 0 with `ta_last` at each burst's end.
 Since 2026-11-10 the tile accelerator exists and **`TA_INTERIM` = 0 is the default**: a store-queue burst to
 `0x10000000` is four beats of TA parameters (32 bytes: one 32-byte parameter, or half a 64-byte one). The interim
 framing above is still built with `TA_INTERIM = 1` and the smoke test covers both (below).
+
+A burst to `0x10800000` is four beats for the **YUV converter** (`gpu_yuv`, docs/gpu.md 5h): a macroblock of YUV420 is
+twelve bursts (384 bytes). The converter holds a beat of Y on the port while it writes its two words of texture, and
+all of them while the tile accelerator is busy: the store queue's burst waits as it does on the polygon area.
 
 ## 3. The glue
 
@@ -196,6 +201,12 @@ framing above is still built with `TA_INTERIM = 1` and the smoke test covers bot
     program wrote, FB_R_SIZE, FB_R_CTRL): the testbench counts the non-black pixels on `vid_rgb` (at least 500) and
     fails on a FIFO underflow in the read-out. The read-out's pixel values are **not** compared here (they are in
     `tb_video`).
+  Since the YUV converter (6.18) the program also, before the render (step B2), writes TA_YUV_TEX_BASE and
+  TA_YUV_TEX_CTRL, sends one or two macroblocks from main RAM **through the store queues to `0x10800000`**, polls
+  ISTNRM bit 6, acknowledges it and checks TA_YUV_TEX_CNT. The texture is at a random address among the scene's
+  textures; the testbench computes it from the macroblocks on its own, clears it in the memory the run starts from and
+  finds it (or not) in the compare of all of video memory at the end. Seeds 1 to 7 have the four layouts (one or two
+  macroblocks; one texture, or a texture a macroblock) with the walker and with the tile accelerator.
 * `tools/soc_check.sh [quick|full]`: the CPU's regression (`tools/regress.sh`, FIPR_SER = 0 and 1), the GPU's tests
   (`tb_isp`, `tb_tsp`, `tb_tex`, `tb_tcache`, `tb_front`, `tb_ta`, `tb_gpu` with the interim commands, with the walker and
   with the tile accelerator, 10 seeds each; `tb_video`, 2 seeds for each sync polarity build) and the smoke test.
@@ -811,6 +822,27 @@ show (seed 1: `gpu_top`'s own logic 665 -> 697, `gpu_olw` 288 -> 291, `isp_tile`
 CPU, on one endpoint: the T flag the execute stage computes (`m.t_val` in `sh4_core`: a forwarded operand, the ALU's
 compare, the flag), from `w_p1.data[24]` -0.409, from `e.va[21]` -0.229, from `m_p0.data[23]` -0.169; nothing of the
 GPU is below zero.
+
+### 6.18 2026-11-10: with the YUV converter
+
+`21c6e5c` (gpu `e782c64`, docs/gpu.md 5h: `gpu_yuv`, `irq_yuv` on ISTNRM bit 6), fitted before the merge from a snapshot
+that is this tree file for file. Same build as 6.13; DSP 56 and M10K 175 (+4: the two chroma RAMs) in all six.
+
+| seed | ALMs | registers | LABs | setup 85 C | setup 0 C | worst hold | closes |
+|---|---|---|---|---|---|---|---|
+| 1 | 14,862 | 16,462 | 1,730 | +0.489 | **+0.242** | +0.085 | **yes** |
+| 2 | 14,884 | 16,477 | 1,741 | +0.344 | **-0.107** | +0.084 | no |
+| 3 | 14,895 | 16,436 | 1,737 | +0.425 | **+0.306** | +0.097 | **yes** |
+| 4 | 14,879 | 16,472 | 1,751 | +0.131 | **-0.073** | +0.094 | no |
+| 5 | 14,845 | 16,470 | 1,742 | +0.311 | **-0.056** | +0.091 | no |
+| 6 | 14,895 | 16,511 | 1,736 | **+0.057** | +0.170 | +0.063 | **yes** |
+
+**Three seeds of six close.** Mean 14,877 ALMs (+214), 16,471 registers (+205). Seed 1: `gpu_yuv` 158 ALMs, 182
+registers, 4 M10K; `dc_vram_arb` 213 -> 259 (the write side's second sender); the rest is `gpu_top`'s registers and its
+write multiplexer. The three that fail do so by a tenth of a nanosecond or less, each somewhere else and none in the
+converter: seed 2 in the FPU (`sh4_fpu_fma` `ep2[2]` -> `d3[4]`), seed 4 in the ISP (`isp_tile` `s` -> `s4_bet[1]`,
+-0.073 and -0.042), seed 5 from the instruction cache's tag RAM to `sh4_core` `qt[1]`. 6.17 had five of six; six seeds
+do not say whether the difference is the 214 ALMs or the seeds.
 
 ## 7. Headroom for the rest of the console
 
