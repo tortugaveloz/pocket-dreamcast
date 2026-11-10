@@ -75,7 +75,12 @@ module gpu_olw (
     logic        b_tex, b_uv16;
     wire  [20:0] b_w0 = {param_base + bg_tag[23:21], bg_tag[20:3]};                    // the plane's word address
     wire  [3:0]  b_vs = 4'd3 + {1'b0, bg_tag[26:24]}, b_vn = 4'd2 + {1'b0, bg_tag[2:0]};
-    wire  [7:0]  b_k  = 8'd6 + b_vs * b_vn + (!b_tex ? 8'd0 : b_uv16 ? 8'd1 : 8'd2);  // the colour's word in the plane
+    // the colour's word in the plane, in three steps (ISP_BACKGND_T does not change while the plane is read): the
+    // vertices skipped, their place from the plane's start (when the first word is in), the texture coordinates' words
+    logic [7:0]  b_m;
+    logic [20:0] b_a;
+    always_ff @(posedge clk) b_m <= 8'd6 + b_vs * b_vn;
+    wire  [1:0]  b_k  = (!b_tex ? 8'd0 : b_uv16 ? 8'd1 : 8'd2);
     wire  [31:0] b_w  = lp[2] ? vm_data[63:32] : vm_data[31:0];
     // the region entry's words, relative to the 8-byte-aligned start
     wire  [2:0]  ro = {2'b0, rp[2]};
@@ -103,8 +108,8 @@ module gpu_olw (
                 W_BDAT: if (vm_valid) begin
                     bs <= bs + 1'b1; st <= W_BREQ;
                     case (bs)
-                        2'd0: begin b_tex <= b_w[25]; b_uv16 <= b_w[22]; lp <= lp + 1'b1; end
-                        2'd1: begin bg_bl <= {b_w[20], b_w[31:26]}; lp <= b_w0 + 21'(b_k); end
+                        2'd0: begin b_tex <= b_w[25]; b_uv16 <= b_w[22]; lp <= lp + 1'b1; b_a <= b_w0 + 21'(b_m); end
+                        2'd1: begin bg_bl <= {b_w[20], b_w[31:26]}; lp <= b_a + 21'(b_k); end
                         default: begin bg_col <= b_w; st <= W_RREQ; end
                     endcase
                 end
