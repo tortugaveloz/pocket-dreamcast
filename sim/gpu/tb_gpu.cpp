@@ -330,6 +330,7 @@ int main(int argc, char **argv) {
     int phase = tamode ? 1 : 0, lirq = 0, lwant = 0; size_t spos = 0;     // 1: the first stream, 2: the render and the second
     for (int l = 0; l < 5; l++) lwant += tam1.irq[l];
     long ta_c0 = 0, ta_clk = 0;
+    int wbn = 0, wperr = 0; uint32_t wba = 0;
     while (cyc < 20000000) {
         bool busy_in = !cmds.empty();
         if (busy_in) {
@@ -354,6 +355,10 @@ int main(int argc, char **argv) {
         bool tacc = m->ta_valid && m->ta_ready;
         if (m->vm_wr_req && m->vm_wr_ready) {
             uint32_t a = (uint32_t)m->vm_wr_addr << 3;
+            // the write channel's protocol: a burst is four beats in a row at rising addresses, the last one marked
+            bool okb = m->vm_wr_burst ? (wbn == 0 || m->vm_wr_addr == wba + 1) && (m->vm_wr_last == (wbn == 3)) : wbn == 0;
+            if (!okb && wperr++ < 4) printf("write channel: beat %d of a burst, burst %d last %d addr %x (previous %x)\n", wbn, m->vm_wr_burst, m->vm_wr_last, m->vm_wr_addr, wba);
+            wba = m->vm_wr_addr; wbn = m->vm_wr_burst ? (wbn + 1) & 3 : 0;
             for (int b = 0; b < 8; b++) if ((m->vm_wr_be >> b) & 1) vram[a + b] = (m->vm_wr_data >> (8 * b)) & 0xFF;
         }
         tick(); cyc++;
@@ -391,6 +396,7 @@ int main(int argc, char **argv) {
         printf("phase %d spos %zu lirq %d lwant %d irqs %d nrender %d\n", phase, spos, lirq, lwant, irqs, nrender);
     }
     if (bad) errors++;
+    if (wperr) errors++;
     if (tamode) printf("tile accelerator: %zu + %zu triangles, the first stream %ld clocks\n", tam1.tris.size(), tam2.tris.size(), ta_clk);
     printf("gpu_top seed %d: mode %d dither %d, %d tiles, %d triangles, %ld cycles, %ld memory reads, %d render-done, %d vblank-in: %s (%ld bytes differ)\n",
            seed, mode, dither, ntiles, nrec, cyc, reads, irqs, vbl, errors ? "FAIL" : "PASS", bad);

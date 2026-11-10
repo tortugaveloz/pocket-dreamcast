@@ -57,7 +57,8 @@ module gpu_ta import gpu_ta_pkg::*; (
     logic        par;
     wire         mv_list = list_open && (list == 3'd1 || list == 3'd3);
     wire  [1:0]  opb_code = r_alloc[2 * list +: 2];
-    wire  [5:0]  opb_n = opb_code == 0 ? 6'd0 : (6'd4 << opb_code);
+    logic [5:0]  opb_n;                         // registered: a clock after the list is chosen (M_OPEN0 comes before any use)
+    always_ff @(posedge clk) opb_n <= opb_code == 0 ? 6'd0 : (6'd4 << opb_code);
 
     // ---------------------------------------------------------------- input: a word a clock into the scratch RAM
     typedef enum logic [3:0] { M_IN, M_GO, M_OPEN0, M_OPEN1, M_OPEN2, M_PROG, M_PWAIT, M_TRI, M_TWAIT, M_EMIT, M_EWAIT, M_BIN, M_NEXT, M_CLOSE } mst_t;
@@ -199,7 +200,8 @@ module gpu_ta import gpu_ta_pkg::*; (
     logic        eb_v;
     wire         ram_we = sr_we || in_we;
     wire  [6:0]  ram_wa = sr_we ? sr_wa : in_wa;
-    wire  [35:0] ram_wd = sr_we ? sr_wd : {4'b0, wword};
+    // an input word carries, in bits 33:32, "the exponent is zero" of its low half and of the word as floats
+    wire  [35:0] ram_wd = sr_we ? sr_wd : {2'b0, wword[14:7] == 8'd0, wword[30:23] == 8'd0, wword};
     gpu_sdpram #(.W(36), .D(128)) u_sra (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.a)), .q(qa));
     gpu_sdpram #(.W(36), .D(128)) u_srb (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.b)), .q(qb));
     gpu_sdpram #(.W(36), .D(128)) u_src (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.c)), .q(qc));
@@ -237,13 +239,13 @@ module gpu_ta import gpu_ta_pkg::*; (
         if (c[1].am == 3'(AM_FLO)) fw = {qa[15:0], 16'b0};
     end
     wire         f_neg = fw[31];
-    wire  [23:0] f_m = (fw[30:23] == 8'd0 || (f_neg && c[1].am == 3'(AM_FLTZ))) ? 24'd0 : {1'b1, fw[22:0]};
+    wire         f_ez = c[1].am == 3'(AM_FLO) ? qa[33] : qa[32];
+    wire  [23:0] f_m = (f_ez || (f_neg && c[1].am == 3'(AM_FLTZ))) ? 24'd0 : {1'b1, fw[22:0]};
     wire  [7:0]  a_byte = qa[8 * c[1].lane +: 8];
     wire signed [15:0] a_pix = $signed(qa[19:4]);
     wire  [10:0] a_cen = a_pix < 0 ? 11'd0 : a_pix > 16'sd2047 ? 11'd2047 : a_pix[10:0];
     logic signed [26:0] ax, ay, cx, cy;
     logic signed [9:0]  ea1;
-    wire  signed [26:0] cdiff = $signed(qc[26:0]) - $signed(qd[26:0]);
     always_comb begin
         ax = '0; ay = '0; ea1 = '0;
         case (c[1].am)
@@ -257,16 +259,18 @@ module gpu_ta import gpu_ta_pkg::*; (
             2'(CM_INT): begin cx = qc[26:0]; cy = c[1].den ? qd[26:0] : 27'd0; ea1 = ea1 + 10'($signed(qc[35:27])); end
             2'(CM_ONE): cx = 27'sd1;
             2'(CM_FOUR): cx = 27'sd4;
-            default: cx = 27'($signed(cdiff[24:0]));
+            default: begin cx = qc[26:0]; cy = qd[26:0]; end      // 25 bits modulo: wrapped below
         endcase
     end
     logic signed [26:0] pa, pb;
-    logic signed [9:0]  ea [2:6];
+    wire  signed [26:0] pb_d = cx - cy;
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic signed [9:0] ea [2:6];   // plain registers: the first is late
     logic [8:0]  ez_e [3];                      // EZ: the three exponents (0 for a negative or zero 1/w)
     logic [3:0]  ez_m0;
     logic [19:0] bx_x, bx_y;
     always_ff @(posedge clk) begin
         pa <= ax - ay; pb <= cx - cy; ea[2] <= ea1;
+        if (c[1].cm == 2'(CM_W25)) pb[26:25] <= {2{pb_d[24]}};
         for (int k = 3; k <= 6; k++) ea[k] <= ea[k - 1];
         ez_e[0] <= qa[31] ? 9'd0 : {1'b0, qa[30:23]}; ez_e[1] <= qb[31] ? 9'd0 : {1'b0, qb[30:23]}; ez_e[2] <= qc[31] ? 9'd0 : {1'b0, qc[30:23]};
         ez_m0 <= qa[22:19];
@@ -382,36 +386,45 @@ module gpu_ta import gpu_ta_pkg::*; (
         for (int i = n - 1; i < 56; i++) if (r[i] != r[56]) ovf = 1'b1;
     endfunction
     logic [35:0] fixv;
-    logic        fx_wrap;
+    // the mode's limits and its overflow test are decoded a stage ahead (from c[6]); stage 7 only applies them
+    logic        fx_wrap, fx_c7, fx_dz7;
     logic signed [35:0] fx_hi, fx_lo;
-    logic        fx_ov;
-    always_comb begin
-        fx_wrap = 1'b0; fx_hi = 36'sh3FFFFFF; fx_lo = -36'sh4000000; fx_ov = ovf(r7, 27);
-        case (c[7].fx)
-            4'(FX_XY): begin fx_hi = 36'sh7FFFF; fx_lo = -36'sh80000; fx_ov = ovf(r7, 20); end
-            4'(FX_U):  begin fx_wrap = !clampu; fx_hi = 36'sh0FFFFFF; fx_lo = -36'sh1000000; fx_ov = ovf(r7, 25); end
-            4'(FX_V):  begin fx_wrap = !clampv; fx_hi = 36'sh0FFFFFF; fx_lo = -36'sh1000000; fx_ov = ovf(r7, 25); end
-            4'(FX_UD): fx_wrap = 1'b1;
-            4'(FX_C):  fx_wrap = 1'b1;
-            4'(FX_COL): begin fx_hi = 36'sd255; fx_lo = 36'sd0; fx_ov = r7[56] || (|r7[55:8]); end
-            4'(FX_INT): begin fx_hi = 36'sd256; fx_lo = 36'sd0; fx_ov = r7[56] || (|r7[55:9]) || (r7[8] && (|r7[7:0])); end
-            4'(FX_ZD): begin fx_hi = 36'sh3FFFFFF; fx_lo = 36'sd0; fx_ov = r7[56] || (|r7[55:26]); end
-            4'(FX_DZ): begin fx_hi = 36'sh1FFFFFFFF; fx_lo = -36'sh200000000; fx_ov = ovf(r7, 34); end
+    logic [6:0]  fx_os;                         // one-hot: which test tells an overflow
+    always_ff @(posedge clk) begin
+        fx_wrap <= 1'b0; fx_hi <= 36'sh3FFFFFF; fx_lo <= -36'sh4000000; fx_os <= 7'b0000001;
+        fx_c7 <= c[6].fx == 4'(FX_C); fx_dz7 <= c[6].fx == 4'(FX_DZ);
+        case (c[6].fx)
+            4'(FX_XY): begin fx_hi <= 36'sh7FFFF; fx_lo <= -36'sh80000; fx_os <= 7'b0000010; end
+            4'(FX_U):  begin fx_wrap <= !clampu; fx_hi <= 36'sh0FFFFFF; fx_lo <= -36'sh1000000; fx_os <= 7'b0000100; end
+            4'(FX_V):  begin fx_wrap <= !clampv; fx_hi <= 36'sh0FFFFFF; fx_lo <= -36'sh1000000; fx_os <= 7'b0000100; end
+            4'(FX_UD): fx_wrap <= 1'b1;
+            4'(FX_C):  fx_wrap <= 1'b1;
+            4'(FX_COL): begin fx_hi <= 36'sd255; fx_lo <= 36'sd0; fx_os <= 7'b0001000; end
+            4'(FX_INT): begin fx_hi <= 36'sd256; fx_lo <= 36'sd0; fx_os <= 7'b0010000; end
+            4'(FX_ZD): begin fx_hi <= 36'sh3FFFFFF; fx_lo <= 36'sd0; fx_os <= 7'b0100000; end
+            4'(FX_DZ): begin fx_hi <= 36'sh1FFFFFFFF; fx_lo <= -36'sh200000000; fx_os <= 7'b1000000; end
             default: ;
         endcase
+    end
+    wire         fx_ov = (fx_os[0] && ovf(r7, 27)) || (fx_os[1] && ovf(r7, 20)) || (fx_os[2] && ovf(r7, 25)) ||
+                         (fx_os[3] && (r7[56] || (|r7[55:8]))) || (fx_os[4] && (r7[56] || (|r7[55:9]) || (r7[8] && (|r7[7:0])))) ||
+                         (fx_os[5] && (r7[56] || (|r7[55:26]))) || (fx_os[6] && ovf(r7, 34));
+    always_comb begin
         if (fx_wrap) begin
-            fixv = shneg7 ? 36'd0 : (c[7].fx == 4'(FX_C)) ? {9'd0, r7[26:0]} : {9'd0, {2{r7[24]}}, r7[24:0]};
+            fixv = shneg7 ? 36'd0 : fx_c7 ? {9'd0, r7[26:0]} : {9'd0, {2{r7[24]}}, r7[24:0]};
         end else begin
             if (shneg7) fixv = vz7 ? 36'd0 : vs7 ? fx_lo : fx_hi;
             else fixv = fx_ov ? (r7[56] ? fx_lo : fx_hi) : r7[35:0];
-            if (c[7].fx != 4'(FX_DZ)) fixv[35:27] = '0;
+            if (!fx_dz7) fixv[35:27] = '0;
         end
     end
     logic [31:0] creg;
     logic signed [11:0] lm, kreg;
     wire  signed [8:0]  sp_w = $signed({1'b0, ez}) - 9'sd151 < -9'sd128 ? -9'sd128 : $signed({1'b0, ez}) - 9'sd151;
     wire  signed [13:0] kexp = 14'(sp_w) + $signed({6'b0, e0r}) - 14'sd135;
-    wire  signed [13:0] ksum = 14'(lm) + (kexp <<< 4) + $signed({10'b0, m0r}) + 14'sd3;
+    logic signed [13:0] kbase;                  // registered: ez, e0r and m0r are set by the triangle's first operations
+    always_ff @(posedge clk) kbase <= (kexp <<< 4) + $signed({10'b0, m0r}) + 14'sd3;
+    wire  signed [13:0] ksum = 14'(lm) + kbase;
     always_ff @(posedge clk) begin
         sr_we <= 1'b0; sr_wa <= c[7].w;
         case (c[7].post)
@@ -437,15 +450,20 @@ module gpu_ta import gpu_ta_pkg::*; (
     function automatic logic signed [11:0] smin(input logic signed [11:0] a, input logic signed [11:0] b); smin = a < b ? a : b; endfunction
     wire signed [11:0] tx0 = 12'(px0 >>> 5), tx1 = 12'(px1 >>> 5), ty0 = 12'(py0 >>> 5), ty1 = 12'(py1 >>> 5);
     wire signed [11:0] ux0 = {6'b0, ucx0}, ux1 = {6'b0, ucx1}, uy0 = {8'b0, ucy0}, uy1 = {8'b0, ucy1};
-    wire signed [11:0] nx0 = g_uc == 2'd2 ? smax(smax(tx0, 12'sd0), ux0) : smax(tx0, 12'sd0);
-    wire signed [11:0] nx1 = g_uc == 2'd2 ? smin(smin(tx1, {6'b0, r_clip_x}), ux1) : smin(tx1, {6'b0, r_clip_x});
-    wire signed [11:0] ny0 = g_uc == 2'd2 ? smax(smax(ty0, 12'sd0), uy0) : smax(ty0, 12'sd0);
-    wire signed [11:0] ny1 = g_uc == 2'd2 ? smin(smin(ty1, {8'b0, r_clip_y}), uy1) : smin(ty1, {8'b0, r_clip_y});
+    // the clip window (tile clip, and the user clip when "inside"), registered: it is set parameters before its use
+    logic signed [11:0] lx0, lx1, ly0, ly1;
+    logic        lempty;
+    always_ff @(posedge clk) begin
+        lx0 <= g_uc == 2'd2 ? ux0 : 12'sd0; lx1 <= g_uc == 2'd2 ? smin({6'b0, r_clip_x}, ux1) : {6'b0, r_clip_x};
+        ly0 <= g_uc == 2'd2 ? uy0 : 12'sd0; ly1 <= g_uc == 2'd2 ? smin({8'b0, r_clip_y}, uy1) : {8'b0, r_clip_y};
+        lempty <= lx0 > lx1 || ly0 > ly1;
+    end
+    wire signed [11:0] nx0 = smax(tx0, lx0), nx1 = smin(tx1, lx1), ny0 = smax(ty0, ly0), ny1 = smin(ty1, ly1);
     always_ff @(posedge clk) begin
         px0 <= 17'((21'(mnx) + 21'sd7) >>> 4); px1 <= 17'((21'(mxx) - 21'sd8) >>> 4);
         py0 <= 17'((21'(mny) + 21'sd7) >>> 4); py1 <= 17'((21'(mxy) - 21'sd8) >>> 4);
         bx0 <= nx0; bx1 <= nx1; by0 <= ny0; by1 <= ny1;
-        bempty <= px0 > px1 || py0 > py1 || nx0 > nx1 || ny0 > ny1;
+        bempty <= px0 > px1 || py0 > py1 || lempty || tx0 > lx1 || lx0 > tx1 || ty0 > ly1 || ly0 > ty1;
         kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1)
                     || ({1'b0, itp} + 18'd1 > {1'b0, r_isp_limit}) || itp[16];
     end
@@ -545,10 +563,15 @@ module gpu_ta import gpu_ta_pkg::*; (
     logic [26:0] t_wd, t_q;
     logic        vdone_pend;
     gpu_sdpram #(.W(27), .D(1024)) u_tile (.clk(clk), .we(t_we), .wa({ty, tx}), .wd(t_wd), .ra({ty, tx}), .q(t_q));
-    wire  [10:0] ntiles = ({5'b0, r_clip_x} + 11'd1) * ({7'b0, r_clip_y} + 11'd1);
+    logic [10:0] ntiles;                        // registered: the tile clip is written long before a list opens
+    always_ff @(posedge clk) ntiles <= ({5'b0, r_clip_x} + 11'd1) * ({7'b0, r_clip_y} + 11'd1);
     wire  [1:0]  ok_code = r_alloc[2 * ok +: 2];
-    wire  [20:0] nb_dn = next_opb - {15'b0, opb_n};
-    wire         nb_ok = r_alloc_down ? next_opb >= {15'b0, opb_n} + r_ol_limit : next_opb + {15'b0, opb_n} <= r_ol_limit;
+    logic [20:0] nb_dn;                         // registered: NEXT_OPB moves at most once in the five clocks of a tile
+    logic        nb_ok;
+    always_ff @(posedge clk) begin
+        nb_dn <= next_opb - {15'b0, opb_n};
+        nb_ok <= r_alloc_down ? next_opb >= {15'b0, opb_n} + r_ol_limit : next_opb + {15'b0, opb_n} <= r_ol_limit;
+    end
     wire  [20:0] nb = r_alloc_down ? nb_dn : next_opb;
     wire         uc_in = g_uc == 2'd3 && tx >= ucx0 && tx <= ucx1 && ty >= ucy0 && ty <= ucy1;
     wire         tri_due = mv_list || is_sprite || nvc >= 2'd2;
