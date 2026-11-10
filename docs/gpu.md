@@ -809,10 +809,14 @@ changes, by block (every one bit-exact against the block's model; mutations in `
 | `tsp_texdec` | YUV products from tables (`YUV = 3`) | area: 220 -> 160 ALMs a decoder (standalone) |
 | `tsp_tcache` | What is left to fill after the line (or code book entry) being read is worked out while the request waits (`mnx`, `cnx`, `mset`) instead of on the last beat | `fkc -> busy` compared four 20-bit addresses and then chose the next texel, in one clock |
 | `tsp_front` | The mip level is made a stage earlier (stage 7, from a small second parameter RAM written with the constants folded in) and the bilinear half texel goes inside the U, V sum of stage 8, so stage 9 is a shift and a saturate; the colours are registered before the texel cache; one delay line less | level -> shift -> half texel subtract -> saturate was a chain in one clock |
+| `tsp_front` (with the tile accelerator in the design) | The parameter look-up compares the tag being offered and keeps hit and slot as registers (set by the fill's end, cleared by a sweep); the level's sum is registered, its buffer and the logarithm read a clock sooner, with a copy of the sum's K (record word 4) in a small buffer of its own (+1 M10K) | `tag1` -> eight tag compares -> `in_ready` / fetch state, and level buffer -> sum -> clamp -> half-texel decode, were the front end's tightest paths in `dc_top` with the tile accelerator (+0.09..+0.12 ns) |
 
 The U, V sum now follows the model's unwrapped subtraction also at the ends of the 26-bit range (`wrapped()` in
 tsp_front.sv); `sim/gpu/tb_front.cpp` has `+edge=N` (default 8: one triangle in N with coordinates at the ends of the
 range) to reach it.
 
 Not changed, and seen while testing: the mutations `gt_pass_drain` and `gt_inval` (`gpu_top`) are not caught by
-`tb_gpu`, before or after these changes.
+`tb_gpu`, before or after these changes. No test renders twice with changed records at the same addresses, so the valid
+bits of the front end's parameter slots after a sweep (`sv[i] &&` in the look-up) are not exercised either. `tb_front`
+did not notice a level sum taking K a stage late (its K rarely changes between neighbouring pixels); `tb_gpu +ta=1`
+seeds 10-12 do, and the mutation `fr_k_stage` runs those.
