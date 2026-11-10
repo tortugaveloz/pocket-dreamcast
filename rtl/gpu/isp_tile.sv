@@ -44,6 +44,7 @@ module isp_tile #(
     input  logic [30:0] in_bgz,
     input  logic        in_trans,               // PASS: translucent layer pass
     input  logic        in_pt,                  //       punch-through layer pass
+    input  logic        in_presort,             //       translucent, pre-sorted: the layers in the order of the tags
     input  logic        in_first,               //       first translucent (or punch-through) pass of the tile
     input  logic [19:0] in_x0, in_y0, in_x1, in_y1, in_x2, in_y2,   // TRI (signed)
     input  logic [2:0]  in_bias,
@@ -93,6 +94,7 @@ module isp_tile #(
     logic        s;                             // the set of the current pass
     logic        kind;                          // 1: a layer pass (translucent or punch-through): candidates, no depth write
     logic        kpt;                           // the layer pass is punch-through: the nearest layer first
+    logic        kps;                           // the layer pass is pre-sorted: the key is the tag alone
     logic        first;
     logic        more;
     logic [1:0]  set_busy;                      // the TSP owns the set
@@ -118,7 +120,7 @@ module isp_tile #(
         done_valid <= 1'b0;
         if (tsp_release) set_busy[tsp_release_set] <= 1'b0;
         if (rst) begin
-            tc <= '0; ps[0] <= '0; ps[1] <= '0; s <= 1'b1; kind <= 1'b0; kpt <= 1'b0; first <= 1'b0; set_busy <= '0;
+            tc <= '0; ps[0] <= '0; ps[1] <= '0; s <= 1'b1; kind <= 1'b0; kpt <= 1'b0; kps <= 1'b0; first <= 1'b0; set_busy <= '0;
             sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b1; sw_set <= 2'b11;
             tx <= '0; ty <= '0; bgz <= '0; done_set <= 1'b0; done_trans <= 1'b0; done_pt <= 1'b0; done_more <= 1'b0;
         end else begin
@@ -135,6 +137,7 @@ module isp_tile #(
                 end
                 OP_PASS: begin
                     s <= ~s; kind <= (in_trans || in_pt) && AUTOSORT; kpt <= in_pt && AUTOSORT; first <= in_first;
+                    kps <= in_presort && in_trans && AUTOSORT;
                     if (ps[~s] == 9'd511) begin
                         ps[~s] <= 9'd1; sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b0;
                         sw_set <= s ? 2'b01 : 2'b10;
@@ -456,13 +459,15 @@ module isp_tile #(
         l0 = a[17:0]  < b[17:0];
         return l2 || (e2 && (l1 || (e1 && l0)));
     endfunction
-    // the same with a == b beside it: {a == b, a < b} (a > b is neither: the punch-through order needs no compare of its own)
-    function automatic logic [1:0] kcmp(input logic [54:0] a, input logic [54:0] b);
+    // the same with a == b beside it: {a == b, a < b} (a > b is neither: the punch-through order needs no compare of its own).
+    // The keys are {depth, tag} and the last part is the tag: t leaves the tag alone to decide which is below (pre-sort,
+    // which never asks for the equality)
+    function automatic logic [1:0] kcmp(input logic [54:0] a, input logic [54:0] b, input logic t);
         logic l2, l1, l0, e2, e1, e0;
         l2 = a[54:36] < b[54:36]; e2 = a[54:36] == b[54:36];
-        l1 = a[35:18] < b[35:18]; e1 = a[35:18] == b[35:18];
-        l0 = a[17:0]  < b[17:0];  e0 = a[17:0]  == b[17:0];
-        return {e2 && e1 && e0, l2 || (e2 && (l1 || (e1 && l0)))};
+        l1 = a[35:24] < b[35:24]; e1 = a[35:24] == b[35:24];
+        l0 = a[23:0]  < b[23:0];  e0 = a[23:0]  == b[23:0];
+        return {e2 && e1 && e0, t ? l0 : l2 || (e2 && (l1 || (e1 && l0)))};
     endfunction
     logic [39:0] dq [L];                        // depth: {stamp, z}
     logic [63:0] cq0 [L], cq1 [L];              // candidates: {stamp, z, tag}
@@ -496,7 +501,7 @@ module isp_tile #(
                     // layer first); punch-through: the largest key below it (the nearest first)
                     cc = s ? cq1[i] : cq0[i]; cp = s ? cq0[i] : cq1[i];
                     ccv = cc[63:55] == ps[s]; cpv = cp[63:55] == ps[~s];
-                    kp = kcmp(cp[54:0], {s3_zn[i], s3_tag}); kc = kcmp({s3_zn[i], s3_tag}, cc[54:0]);
+                    kp = kcmp(cp[54:0], {s3_zn[i], s3_tag}, kps); kc = kcmp({s3_zn[i], s3_tag}, cc[54:0], kps);
                     s4_ccv[i] <= ccv;
                     s4_gtp[i] <= first || (cpv && (kpt ? kp == 2'b00 : kp[0]));
                     s4_bet[i] <= !ccv || (kpt ? kc == 2'b00 : kc[0]);

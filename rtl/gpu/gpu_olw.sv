@@ -29,6 +29,7 @@ module gpu_olw (
     input  logic        start,
     input  logic [22:0] region_base,            // byte address
     input  logic        type2,
+    input  logic        presort,                // ISP_FEED_CFG bit 0: the translucent lists are pre-sorted (type 1)
     input  logic [22:20] param_base,            // PARAM_BASE (the megabyte: its low 20 bits are not kept)
     input  logic [26:0] bg_tag,                 // ISP_BACKGND_T
     output logic        busy,
@@ -52,6 +53,7 @@ module gpu_olw (
     output logic [5:0]  cmd_tx,
     output logic [4:0]  cmd_ty,
     output logic        cmd_trans, cmd_pt, cmd_first,
+    output logic        cmd_ps,                 // PASS: pre-sorted, if translucent (type 2: the region entry's bit 29)
     output logic        cmd_tl, cmd_fl,         // END: last pass of the tile (a layer pass: unless more layers), of the render
     output logic [23:0] cmd_tag,
     output logic [2:0]  cmd_cmp,
@@ -141,6 +143,7 @@ module gpu_olw (
                 W_PASS: if (!cmd_v) begin
                     logic [31:0] p; p = ph == 2'd2 ? p_trn : ph == 2'd1 ? rw[ro + 3'd5] : p_opq;
                     cmd_v <= 1'b1; cmd_op <= 2'd1; cmd_trans <= ph == 2'd2; cmd_pt <= ph == 2'd1; cmd_first <= ph != 2'd0 && first_l;
+                    cmd_ps <= type2 ? ctrl[29] : presort;
                     mvl <= 1'b0;
                     if (p[31]) st <= W_END;
                     else begin lp <= p[22:2]; lstart <= p[22:2]; st <= W_LREQ; end

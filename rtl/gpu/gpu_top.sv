@@ -104,7 +104,7 @@ module gpu_top #(
     logic [4:0]  r_txctl;
     logic [1:0]  r_palctl;
     logic [22:0] r_region;
-    logic        r_rtype2, start_render;
+    logic        r_rtype2, r_presort, start_render;
     logic [22:0] r_ta_ol_base, r_ta_isp_base, r_ta_ol_limit, r_ta_isp_limit, r_ta_opb_init;     // the tile accelerator's
     logic [5:0]  r_ta_clip_x;
     logic [3:0]  r_ta_clip_y;
@@ -137,7 +137,7 @@ module gpu_top #(
             r_fog_colv <= '0; r_fog_den <= '0; r_shad <= '0;
             r_border <= '0; r_txctl <= '0;
             r_fbw_sof2 <= '0; r_xclip_min <= '0; r_xclip_max <= '0; r_yclip_min <= '0; r_yclip_max <= '0; r_wfield2 <= 1'b0;
-            r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0;
+            r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0; r_presort <= 1'b0;
             r_ta_ol_base <= '0; r_ta_isp_base <= '0; r_ta_ol_limit <= '0; r_ta_isp_limit <= '0; r_ta_opb_init <= '0;
             r_ta_clip_x <= '0; r_ta_clip_y <= '0; r_ta_alloc <= '0; r_ta_down <= 1'b0;
         end else if (reg_we && !pal_sel) case (reg_addr[8:0])
@@ -158,6 +158,7 @@ module gpu_top #(
             9'h00B: r_region   <= reg_wdata[22:0];  // 0x02C REGION_BASE
             9'h01D: r_shad     <= reg_wdata[8:0];   // 0x074 FPU_SHAD_SCALE
             9'h01F: r_rtype2   <= reg_wdata[21];    // 0x07C FPU_PARAM_CFG: region array type 2
+            9'h026: r_presort  <= reg_wdata[0];     // 0x098 ISP_FEED_CFG: pre-sorted translucency (region array type 1)
             9'h039: r_txctl    <= reg_wdata[4:0];   // 0x0E4 TEXT_CONTROL (stride)
             9'h042: r_palctl   <= reg_wdata[1:0];   // 0x108 PAL_RAM_CTRL
             9'h047: r_pt_ref   <= reg_wdata;    // 0x11C PT_ALPHA_REF
@@ -188,7 +189,7 @@ module gpu_top #(
     logic [4:0]  cur_ty;
     logic        isp_ready;
     wire  [383:0] cw = {cb[5], cb[4], cb[3], cb[2], cb[1], cb[0]};
-    logic        w_busy, w_rec_we, w_cmd_v, w_trans, w_pt, w_first, w_tl, w_fl, w_zwd, w_mv, w_void;
+    logic        w_busy, w_rec_we, w_cmd_v, w_trans, w_pt, w_ps, w_first, w_tl, w_fl, w_zwd, w_mv, w_void;
     logic [1:0]  w_rec_k, w_op;
     logic [63:0] w_rec_d;
     logic [5:0]  w_tx;
@@ -207,12 +208,12 @@ module gpu_top #(
     always_ff @(posedge clk) if (rst) w_seen <= 1'b0; else if (start_render) w_seen <= 1'b1;
     wire  [31:0] bg_col = (INTERIM && !w_seen) ? {8'hFF, r_bg_cfg[23:0]} : w_bg_col;
     wire  [6:0]  bg_bl  = (INTERIM && !w_seen) ? 7'b1_001_000 : w_bg_bl;
-    gpu_olw u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .type2(r_rtype2), .busy(w_busy),
+    gpu_olw u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .type2(r_rtype2), .presort(r_presort), .busy(w_busy),
         .param_base(r_param_base), .bg_tag(r_bg_cfg), .bg_col(w_bg_col), .bg_bl(w_bg_bl),
         .vm_req(w_vm_req), .vm_addr(w_vm_addr), .vm_burst(w_vm_burst), .vm_ready(w_vm_ready), .vm_valid(w_vm_valid),
         .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .rec_we(w_rec_we), .rec_k(w_rec_k), .rec_d(w_rec_d), .cmd_v(w_cmd_v), .cmd_take(!cmd_v && isp_ready),
-        .cmd_op(w_op), .cmd_tx(w_tx), .cmd_ty(w_ty), .cmd_trans(w_trans), .cmd_pt(w_pt), .cmd_first(w_first), .cmd_tl(w_tl), .cmd_fl(w_fl),
+        .cmd_op(w_op), .cmd_tx(w_tx), .cmd_ty(w_ty), .cmd_trans(w_trans), .cmd_pt(w_pt), .cmd_ps(w_ps), .cmd_first(w_first), .cmd_tl(w_tl), .cmd_fl(w_fl),
         .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .cmd_mv(w_mv), .cmd_void(w_void), .done_valid, .done_more, .pt_done, .pt_more);
     logic        tap_ready;                     // the tile accelerator takes the polygon area's beats
     assign ta_ready = ta_area == 2'd0 ? tap_ready : (!cmd_v && !w_busy);
@@ -258,7 +259,7 @@ module gpu_top #(
     logic        sh_v, sh_pt;
     isp_tile #(.L(L), .AUTOSORT(AUTOSORT)) u_isp (
         .clk, .rst, .in_valid(i_v), .in_ready(isp_ready), .in_op(i_op), .in_tx(i_tx), .in_ty(i_ty),
-        .in_bgz(i_w ? r_bg_z[30:0] : cw[47:17]), .in_trans(i_w ? w_trans : cw[15]), .in_pt(i_w && w_pt), .in_first(i_w ? w_first : cw[16]),
+        .in_bgz(i_w ? r_bg_z[30:0] : cw[47:17]), .in_trans(i_w ? w_trans : cw[15]), .in_pt(i_w && w_pt), .in_presort(i_w && w_ps), .in_first(i_w ? w_first : cw[16]),
         .in_x0(cw[67:48]), .in_y0(cw[87:68]), .in_x1(cw[107:88]), .in_y1(cw[127:108]), .in_x2(cw[147:128]), .in_y2(cw[167:148]),
         .in_bias(cw[170:168]), .in_ze(cw[178:171]), .in_z0(cw[210:179]), .in_dzx(cw[244:211]), .in_dzy(cw[278:245]),
         .in_tag(i_w ? w_tag : cw[302:279]), .in_cmp(i_w ? w_cmp : cw[305:303]), .in_zwd(i_w ? w_zwd : cw[306]),
