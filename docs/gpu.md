@@ -300,7 +300,9 @@ after; section 8.1).
   the autosort). It needs the layer's depth written back between two walks, which the punch-through path does for the
   pixels that pass the alpha test (5.6).
 * **Lists not written by the tile accelerator**: a list whose entries are not in the order of their records' addresses
-  is drawn in the addresses' order.
+  is drawn in the addresses' order. And an entry that is twice in a tile's translucent list is one layer (layers are
+  told apart by depth and tag, or by the tag alone when pre-sorted): its record is drawn once, where the console would
+  blend it twice. The tile accelerator enters a triangle in a tile's list once.
 * Not confirmed against the console: which of the two bits rules with each region array type.
 
 Tests: `tb_isp` draws one tile in three pre-sorted, with tags in an order that is neither the list's nor the depths';
@@ -396,8 +398,9 @@ Tests: `tb_isp` drives punch-through passes with a hash of (tag, pixel) as the a
 with random gaps (100 seeds x 60 tiles, up to 5 passes a tile); `tb_gpu +walker=1` (type-2 region arrays) and `+ta=1`
 (the tile accelerator's list 4) render punch-through polygons end to end against the model: 100 seeds each, 1,574
 punch-through passes, 315,040 pixels shaded, 71,473 failed the alpha test, 5,423 pixels written in a second or later
-pass. 28 mutations (`tools/gpu_mutations.txt`); one is not caught, `gt_pt_drain_ao` (the pass ending one clock early, which
-loses the failure of the pass's very last pixel when no other pixel failed: no random scene has that).
+pass. 28 mutations (`tools/gpu_mutations.txt`), all caught. One of them, `gt_pt_drain_ao` (the pass ending one clock
+early, which loses the failure of the pass's very last pixel when no other pixel failed), is caught by no random scene:
+it needs the one-pixel passes of the testbench's second render (section 9, "Two renders in a row").
 
 ### 5.6b Not yet built in the ISP
 
@@ -1162,13 +1165,14 @@ in between, random memory latency; 6 seeds x 20,000 quads; one quad a clock once
 pixels) against `front_model.h`. `tb_gpu.cpp` (`make gpu`) runs `gpu_top` end to end: the testbench plays the TA (each
 triangle's ISP command and TSP record from one float triangle with random u, v, colours, TSP and texture words; textures
 in video memory), the expected frame from the ISP model's tags and 1/w through the front-end and back-end models: 24
-seeds and a 60-tile run pass. Not yet exercised end to end: two renders in a row (the caches' invalidation).
+seeds and a 60-tile run pass. Two renders in a row (the caches' invalidation) came later: the end of this section.
 
 Round 4's mutations are scripted: `tools/gpu_mutate.sh` with `tools/gpu_mutations.txt` (texel cache 11, texel blocks 5,
 front end 12, ISP 1, `gpu_top` 5): all caught but two in `gpu_top` -- dropping the wait for an empty TSP before a
 translucent layer (the hazard needs a texel-cache miss on the previous layer's last pixel when the next layer starts
 with the same pixel; the testbench never produced it, and the simulation's check that `tsp_shade` never holds a pixel
-back would report it) and the caches' invalidation at a render's start (one render per test).
+back would report it) and the caches' invalidation at a render's start (one render per test). Both are caught since
+the testbench renders twice (the end of this section).
 
 Three mutants were
 equivalent and replaced (a square block's "along" rule, a shift whose difference is truncated away). Earlier rounds'
@@ -1221,6 +1225,58 @@ address itself.
 
 Round 6's mutations (`tools/gpu_mutations.txt`, 50: sync generator 16, read-out 23, `gpu_top`'s arbiter 3 and write-back
 8): all 50 caught.
+
+**Two renders in a row** (2026-11-10). `tb_gpu +walker=1` without `+ta=1` renders a second time once the first frame
+has compared equal. The texture memory is rewritten with other random bytes; the records start again up to twelve
+blocks below the first render's last one, so that new records lie at addresses the first render used and old ones
+stay above them; half as many tiles, the same registers. The second render also has what a random scene almost never
+has:
+
+* in half its tiles every translucent and punch-through triangle covers **one pixel** (on the tile's last row half
+  the time, so that the pixel's answer from the alpha test comes after the tile has been swept), with two to six
+  punch-through layers on it, which are entered in the translucent list as well (a layer whose record and texels the
+  front end already has, right behind one it must fetch);
+* one memory read in 32 takes 1,100 to 1,600 clocks. The read-out is off meanwhile (it would underflow, and does not
+  matter here).
+
+`ONERENDER=1` in the environment turns the second render off; `NO1PIX`, `NODUP` and `NOSLOW` turn off its parts. The
+160 runs of the regression list have 80 second renders: 1,200 tiles, 592 with one-pixel layers, 76 one-pixel
+punch-through passes that failed with a layer behind, 7,780 slow reads; all pass. Walker seeds 1 to 240 as
+`tools/soc_check.sh full` runs them: all pass.
+
+What it reaches, over walker seeds 1 to 40:
+
+| Mutation | What it breaks | Seeds that fail | With `ONERENDER=1` |
+|---|---|---|---|
+| `gt_inval` | no invalidation at a render's start | 18 | none |
+| `gt_pass_drain` | no wait for an empty TSP before a translucent layer or a punch-through pass | 24 | 22 |
+| `gt_pass_drain_tr` (new) | the same, translucent layers only | 8 | none |
+| `gt_pass_drain_pt` (new) | the same, punch-through passes only | 22 | 22 |
+| `gt_pt_drain_ao` | the punch-through pass ends without the last pixel's answer | 5 | none |
+| `fr_inval_sv` (new) | the front end's slots stay valid over a render's start | 13 | none |
+| `tc_inval_top` (new) | the texel cache is not swept at a render's start | 10 | none |
+
+So the three mutations that no test caught (`gt_pass_drain`, `gt_inval`, `gt_pt_drain_ao`) are caught. Of
+`gt_pass_drain`, the punch-through half was within reach before: the walker's scenes with punch-through show it in
+one render, but the mutation's test still ran the interim commands, which have no punch-through (it runs the walker
+now). The translucent half needs the second render. `gt_pass_drain_tr`
+is caught by `tsp_shade`'s simulation check that no pixel needed holding back, which stops the run without printing
+FAIL: its test command looks at the exit status. Not added: the front end's `if (inval) hit1 <= 1'b0;`, which nothing
+in `gpu_top` reaches (a render starts on an idle front end, so no pixel waits in its first stage during the sweep).
+
+**Mutations that no longer applied.** Checking the list for this found eleven mutations whose old text was no longer
+in the RTL: the region entries' flags and the YUV converter had rewritten the lines they named (`mv_ow_once`,
+`mv_ow_empty`, `mv_ow_never`, `mv_ow_phase`, `olw_more_mask`, `gt_pt_hit`, `gt_ta_owner`, `gt_ta_release`,
+`vw_fb_view`, `vw_fb_to_texture`, `vw_ta_view`). `gpu_mutate.sh` printed "pattern not found" for each and left it out
+of its count, so **a run of the list after those two changes said nothing about these eleven, and its "caught N of M"
+did not show it**. Their patterns are repaired and all eleven are caught. Two things keep it from happening again:
+`tools/mut_patterns.py` checks that every mutation of the three lists (`mutations.txt`, `gpu_mutations.txt`,
+`soc_mutations.txt`) applies, with unique names, and `tools/soc_check.sh` runs it; and the mutate scripts count the
+mutations that did not apply or did not build, print them in their last line and exit non-zero.
+
+The list has 412 mutations. The 131 whose test renders with the walker were run again with the second render:
+all 131 caught (122 in the first run, which still had eight of the stale patterns and `gt_pass_drain_tr`'s first test
+command; those nine in a second run).
 
 ## 10. Sources
 
@@ -1378,7 +1434,8 @@ The U, V sum now follows the model's unwrapped subtraction also at the ends of t
 tsp_front.sv); `sim/gpu/tb_front.cpp` has `+edge=N` (default 8: one triangle in N with coordinates at the ends of the
 range) to reach it.
 
-Not changed, and seen while testing: the mutations `gt_pass_drain` and `gt_inval` (`gpu_top`) are not caught by
+Not changed, and seen while testing (a second render came later, section 9, and catches both): the mutations
+`gt_pass_drain` and `gt_inval` (`gpu_top`) are not caught by
 `tb_gpu`, before or after these changes. No test renders twice with changed records at the same addresses, so the valid
 bits of the front end's parameter slots after a sweep (`sv[i] &&` in the look-up) are not exercised either. `tb_front`
 did not notice a level sum taking K a stage late (its K rarely changes between neighbouring pixels); `tb_gpu +ta=1`
