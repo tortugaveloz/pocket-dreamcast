@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fit_table.py [prefix] : mean / range over seeds of every <prefix>*_s<seed> fit directory."""
 import glob, json, os, re, sys, collections, statistics
-root = os.environ.get('FITROOT', '/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fit')
+root = os.environ.get('FITROOT', os.environ.get('DC_SCRATCH', '/tmp/pocket-dreamcast') + '/fit')
 pre = sys.argv[1] if len(sys.argv) > 1 else ''
 groups = collections.defaultdict(list)
 for f in sorted(glob.glob(f'{root}/{pre}*_s*/summary.json')):

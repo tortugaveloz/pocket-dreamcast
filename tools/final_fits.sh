@@ -10,7 +10,7 @@
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
 seeds=${1:-"1 2 3"}; par=${2:-4}
-F=${FITROOT:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fit}
+F=${FITROOT:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/fit}
 SNAP=$F/snap_final_$(date +%H%M%S); mkdir -p "$SNAP"; cp $T/rtl/*.sv "$SNAP/"
 echo "snapshot $SNAP ($(cd $T && git rev-parse --short HEAD)$(cd $T && git diff --quiet -- rtl || echo '+dirty'))"
 jobs=()
