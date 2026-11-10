@@ -1,0 +1,45 @@
+// gpu_video: the sync generator and the frame-buffer read-out together (docs/gpu.md 5g): what gpu_top instantiates, and
+// the unit of the block test (sim/gpu/tb_video.cpp) and of the stand-alone fit.
+module gpu_video #(
+    parameter bit POL = 1'b0,                   // 1: the syncs take VO_CONTROL's polarity bits; 0: always active high
+    parameter int URG = 64
+) (
+    input  logic        clk,
+    input  logic        rst,
+    input  logic        reg_we,                 // a write to 0x000-0x7FC
+    input  logic [8:0]  reg_addr,
+    input  logic [31:0] reg_wdata,
+    output logic [31:0] status,                 // SPG_STATUS
+    // ---- read channel
+    output logic        vm_req,
+    output logic [22:3] vm_addr,
+    output logic        vm_urgent,
+    input  logic        vm_ready,
+    input  logic        vm_valid,
+    input  logic [63:0] vm_data,
+    input  logic        vm_last,
+    // ---- interrupts
+    output logic        irq_vin,
+    output logic        irq_vout,
+    output logic        irq_hbl,
+    // ---- video: everything changes with vid_ce
+    output logic        vid_ce,
+    output logic        vid_hs,
+    output logic        vid_vs,
+    output logic        vid_de,
+    output logic        vid_field,
+    output logic        vid_il,
+    output logic [23:0] vid_rgb,
+    output logic        underflow
+);
+    logic       ce, field, field_nx, ev_line, ev_field, blank_n, o_hbl, o_vbl;
+    logic [9:0] hc, lc;
+    gpu_spg #(.POL(POL)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
+        .ev_field, .blank_n, .o_hs(vid_hs), .o_vs(vid_vs), .o_hbl, .o_vbl, .o_field(vid_field), .o_il(vid_il), .status,
+        .irq_vin, .irq_vout, .irq_hbl);
+    gpu_fbread #(.URG(URG)) u_fb (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
+        .ev_field, .blank_n, .vm_req, .vm_addr, .vm_urgent, .vm_ready, .vm_valid, .vm_data, .vm_last, .rgb(vid_rgb),
+        .underflow);
+    assign vid_de = !(o_hbl || o_vbl);
+    always_ff @(posedge clk) vid_ce <= ce && !rst;
+endmodule
