@@ -40,3 +40,8 @@ FR = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_tdpram.sv ../../rtl/gpu/gpu_d
 front: build_front/Vtsp_front
 build_front/Vtsp_front: $(FR) tb_front.cpp front_model.h
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module tsp_front --Mdir build_front $(FR) tb_front.cpp
+
+# the tile accelerator's integer specification against ideal arithmetic (no RTL)
+tacheck: build_ta/ta_check
+build_ta/ta_check: ta_check.cpp ta_model.h isp_model.h front_model.h
+	mkdir -p build_ta && g++ -O2 -std=c++17 -o $@ ta_check.cpp
