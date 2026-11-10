@@ -35,7 +35,8 @@ static void xyz(uint32_t *w) {
     if (rng() % 256 == 0) w[rng() % 3] = rng();
 }
 static double uvr() { return uni(-3, 3) * (rng() % 12 == 0 ? std::ldexp(1.0, rng() % 20) : 1.0); }   // sometimes past the clamp's range
-static uint32_t uv16() { return (fb(uni(-3, 3)) & 0xFFFF0000u) | (fb(uni(-3, 3)) >> 16); }
+static uint32_t uvh() { return rng() % 6 == 0 ? 0u : fb(uni(-3, 3)) >> 16; }                      // an exact zero now and then
+static uint32_t uv16() { uint32_t u = uvh(); return u << 16 | uvh(); }
 
 // one list: global parameters and their vertices, then the end of the list
 static void gen_list(int l, int nprim) {

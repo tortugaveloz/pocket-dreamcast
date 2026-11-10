@@ -332,7 +332,7 @@ int main(int argc, char **argv) {
     long ta_c0 = 0, ta_clk = 0;
     int wbn = 0, wperr = 0; uint32_t wba = 0;
     while (cyc < 20000000) {
-        bool busy_in = !cmds.empty();
+        bool busy_in = !cmds.empty(), junk = false;
         if (busy_in) {
             Cmd &c = cmds.front();
             m->ta_valid = I(0, 7) != 0; m->ta_area = 3; m->ta_data = c.beats[beat]; m->ta_last = beat == (int)c.beats.size() - 1;
@@ -341,6 +341,9 @@ int main(int argc, char **argv) {
             std::vector<uint32_t> &st = phase == 1 ? strm1 : strm2;
             m->ta_valid = spos < st.size() && I(0, 7) != 0; m->ta_area = 0; m->ta_last = (spos & 7) == 6;
             m->ta_data = spos < st.size() ? ((uint64_t)st[spos + 1] << 32 | st[spos]) : 0;
+            // now and then a beat for the YUV converter or the direct-texture area: accepted, never the TA's
+            junk = I(0, 15) == 0;
+            if (junk) { m->ta_valid = 1; m->ta_area = I(1, 2); m->ta_data = (uint64_t)rng() << 32 | rng(); m->ta_last = I(0, 1); }
         }
         m->vm_wr_ready = I(0, 3) != 0;
         m->vm_rd_ready = I(0, 1); m->vm_rd_valid = 0; m->vm_rd_last = 0;
@@ -365,7 +368,7 @@ int main(int argc, char **argv) {
         if (rbeat) { rq.sent++; if (rq.sent == rq.beats) rq.on = false; } else if (rq.on && rq.wait > 0) rq.wait--;
         if (m->irq_render_done) irqs++;
         if (m->irq_vblank_in) vbl++;
-        if (tacc && phase) spos += 2;
+        if (tacc && phase) { if (!junk) spos += 2; }
         else if (tacc) { if (m->ta_last) { cmds.pop_front(); beat = 0; } else beat++; }
         for (int l = 0; l < 5; l++) if ((m->irq_list_end >> l) & 1) lirq++;
         if (phase == 1 && spos == strm1.size() && lirq == lwant) {      // the lists are closed: render, and the next frame's stream

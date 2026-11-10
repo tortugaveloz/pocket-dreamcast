@@ -608,9 +608,10 @@ PSRAMs' maximum synchronous clock.**
 | TSP front end (parameter cache, interpolation, mip level, texel addressing, texel cache, four decoders) | 3,319 (3,019 in `gpu_top`) | 21 | 62 | **measured**, closes 100 MHz |
 | TSP back end (filter, instruction, offset, fog, alpha test, blend, colour buffers, packing) | 712 (522 in `gpu_top`) | 20 | 14 | **measured**, closes 100 MHz |
 | Object-list walker (region array, object lists, ISP records) | 325 (406 with its wiring in `gpu_top`) | 0 | 0 | **measured**, closes 100 MHz |
-| `gpu_top`: the above with registers, interim command input, sequencer, write-back, SPG | 7,255 | 44 | 120 | **measured**, closes 100 MHz |
+| `gpu_top` before the TA: the above with registers, interim command input, sequencer, write-back, SPG | 7,255 | 44 | 120 | **measured**, closes 100 MHz |
 | ISP additions: punch-through, modifier volumes, pre-sort | 300-550 | 0 | 0-2 | estimate |
-| TA (FIFO, parser, conversions, per-triangle setup of the ISP and TSP records, binning) | 1,200-2,000 | 2-4 | 6-10 | estimate |
+| TA (parser, conversions, per-triangle setup of the ISP and TSP records, binning; section 5f) | 2,131 (1,908 in `gpu_top`) | 2 | 9 | **measured**, closes 100 MHz (+0.44 ns) |
+| `gpu_top` with the TA (round 5) | 8,952 | 46 | 129 | **measured**, closes 100 MHz on one seed of two (+0.064 ns) |
 | TSP remainder: table fog, background plane, punch-through path | 150-300 | 0-1 | 1 | estimate |
 | SPG and frame-buffer read-out | 300-450 | 0 | 2-4 | estimate |
 | YUV converter (YUV420 input) | 150-250 | 1-2 | 1 | estimate |
@@ -618,7 +619,7 @@ PSRAMs' maximum synchronous clock.**
 
 ### 8.2 Against the device
 
-GPU total (gpu-area.md): 9,500-11,100 ALMs, 47-51 DSP, 130-138 M10K, of which 7,255 ALMs, 44 DSP and 120 M10K are measured
+GPU total (gpu-area.md): 10,100-11,000 ALMs, 47-49 DSP, 133-137 M10K, of which 8,952 ALMs, 46 DSP and 129 M10K are measured
 (`gpu_top`). The chip-level estimate: CPU 5,500 (FIPR/FTRV serial on the FMA unit) to 6,490 (parallel dot unit), intermediate fits,
 AICA (ARM7 1,500-2,000, 64 channels 1,000-1,500, DSP 800-1,000), Holly's system side (bus, DMA, interrupts, GD-ROM, Maple)
 1,000-1,500, memory controllers (SDRAM + synchronous PSRAM: MIRLO64 measured +389 ALMs for the synchronous PSRAM controller
@@ -679,7 +680,10 @@ Round 4's mutations are scripted: `tools/gpu_mutate.sh` with `tools/gpu_mutation
 front end 12, ISP 1, `gpu_top` 5): all caught but two in `gpu_top` -- dropping the wait for an empty TSP before a
 translucent layer (the hazard needs a texel-cache miss on the previous layer's last pixel when the next layer starts
 with the same pixel; the testbench never produced it, and the simulation's check that `tsp_shade` never holds a pixel
-back would report it) and the caches' invalidation at a render's start (one render per test). Three mutants were
+back would report it) and the caches' invalidation at a render's start (one render per test).
+
+MUTPARA
+ Three mutants were
 equivalent and replaced (a square block's "along" rule, a shift whose difference is truncated away). Earlier rounds'
 deliberate bugs, checked by hand: the hazard window shortened (ISP and TSP), a compare
 mode's equality, the autosort key order, the "more layers" rule, the top-left bias, a slot freed early, the leading-zero
