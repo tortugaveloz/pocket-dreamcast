@@ -682,6 +682,42 @@ SH-4's peripherals (300-600), and the AICA, Holly's system side, the memory cont
 of which the 650 ALMs of glue here are already built): **about 20,700-23,500 ALMs, 2,700-5,500 over**. Section 7's
 conclusion stands with a better-known first term: the two blocks fit and close, the console does not fit without cuts.
 
+### 6.13 2026-11-10: with table fog
+
+`5faafcb` (gpu `648b663`: table fog and the vertex fog colour, docs/gpu.md 5d), fitted before the merge from a snapshot
+that is this tree file for file. Same build as 6.12 (FIPR_SER = 1, OBS = 0, TA_INTERIM = 0, 10.000 ns, balanced, six
+seeds); DSP 53 and M10K 168 in all of them.
+
+| seed | ALMs | registers | LABs | worst setup | worst hold | closes |
+|---|---|---|---|---|---|---|
+| 1 | 14,484 | 16,005 | 1,734 | **+0.023** | +0.093 | **yes** |
+| 2 | 14,496 | 15,996 | 1,741 | **+0.207** | +0.087 | **yes** |
+| 3 | 14,461 | 16,011 | 1,730 | -0.198 | +0.112 | no |
+| 4 | 14,482 | 15,956 | 1,734 | -0.136 | +0.133 | no |
+| 5 | 14,477 | 15,979 | 1,731 | -0.018 | +0.018 | no |
+| 6 | 14,420 | 16,091 | 1,731 | +0.189 | -0.040 | no (hold) |
+
+**Two seeds of six close** (four in 6.12 (c)); setup is met on three. Table fog costs **68 ALMs** in the total (means
+14,402 -> 14,470) and 79 inside `gpu_top` on seed 1 (`tsp_front` +60, the registers and the density's normaliser +12),
+two DSP blocks (the density product, the interpolation) and two block RAMs (the table, a delay line).
+
+None of the failing endpoints is in the fog's logic; they are the ones of 6.12 with less room around them:
+
+* seed 3: the CPU's `e.vba -> m.t_val` (-0.198 at 0 C: the operand select, then six levels of logic to the T bit, a
+  nanosecond of routing between most of them), and the ISP's candidate RAM to `s4_bet` (-0.051);
+* seed 4: the ISP's candidate RAM to `s4_bet` (-0.136 at 0 C, +0.128 at 85 C);
+* seed 5: `e.va -> m.t_val` (-0.018);
+* seed 6: hold, at the fast 0 C corner, on five bits of `tsp_shade`'s `s10_src -> s11_s` (-0.040 to -0.019). The
+  destination is a DSP block's input register, whose clock arrives 0.52 ns after the source's; the router pads such
+  paths and did not finish here. The same paths are what left +0.002 to +0.020 of hold margin in 6.12.
+
+The ISP path starts with 2.9 ns of the block RAM's clock-to-output (its output register is not used: the compare is
+made in the cycle the word arrives). Reading the buffers a stage earlier through the RAM's own output register is the
+next change (docs/gpu.md 5.4).
+
+The criterion from here on (the project owner's, 2026-11-10): **one seed in three closing is enough**. Checks on
+`5faafcb`: `tools/soc_check.sh full` passes.
+
 ## 7. Headroom for the rest of the console
 
 Measured floor: 9,646 ALMs (FIPR_SER = 1) / 10,653 (FIPR_SER = 0), 27 / 31 DSP, 79 / 82 M10K. Practical ceiling about
