@@ -623,7 +623,7 @@ pixel a compare of the old value.
 * The frame: the first line is at FB_R_SOF1 or FB_R_SOF2 (field mode 0: by the SPG's field; 1: the other one; 2: always
   SOF1; 3: always SOF2), the next one FB_R_SIZE.x + modulus words after it (modulus 1: the lines touch; an interlaced
   frame stored as one picture has modulus = one line + 1 and SOF2 = SOF1 + one line, as KallistiOS sets it).
-  **Addresses are linear in the 64-bit view of video memory, like the write-back's** (see 5g.6).
+  **Addresses are of the 32-bit view of video memory, like the write-back's** (section 6).
 * The fetch: at the end of the line before the picture's first, the fetcher starts and reads the whole picture ahead, a
   line at a time, in bursts of four 64-bit beats on `gpu_top`'s read channel, into a FIFO of 256 beats (2 M10K, 68
   bits a beat with the marks "first / last word valid", "line's last beat", "picture's last beat"); it asks for a burst
@@ -653,12 +653,11 @@ every burst and `underflow` reports it).
 
 ### 5g.6 Unconfirmed, and deliberately different
 
-* **32-bit view.** On the console the frame buffer (read and write) is addressed in the 32-bit view of video memory
-  (two 4 MiB banks interleaved word by word in the 64-bit view). Here FB_R_SOF and FB_W_SOF are linear byte addresses
-  of the 64-bit view, on both sides, so render and read-out agree with each other, but software that draws into the
-  frame buffer itself through the 32-bit area (`0xA5000000`; KallistiOS's `vid_` functions, boot logos, 2D homebrew)
-  needs the bus side to map that area the same linear way, or both sides to change together. Interleaving on the
-  read-out side alone would double its beats (every beat would hold one useful word).
+* **32-bit view.** As on the console, FB_R_SOF and FB_W_SOF are addresses of the 32-bit view of video memory (section
+  6), so software that draws into the frame buffer through the 32-bit area (`0xA5000000`; KallistiOS's `vid_`
+  functions, boot logos, 2D homebrew) and the read-out agree. A render to a texture (FB_W_SOF bit 24, which is how
+  KallistiOS asks for it: the address is then one of the 64-bit view) is written in the 64-bit view; the read-out is
+  always the 32-bit view. Unconfirmed: that bit 24 means exactly this on the console.
 * Half lines when interlaced (5g.3): deduced from the values KallistiOS writes, not from a description.
 * Exact pixel positions relative to the registers: where H-blank, hsync and the window start against `hc` (this design:
   at equality, hsync from `hc` = 0) is unconfirmed to the pixel; a picture can be off by a pixel or two horizontally
@@ -697,16 +696,28 @@ registers): 200 registers fewer, one more M10K, 15 ALMs fewer.
 
 ## 6. Memory map (video memory, 8 MiB)
 
-The PowerVR2's view is kept: the 64-bit area (`0x0400_0000`, linear for textures and the TA's output) and the 32-bit area
-(`0x0500_0000`, two 4 MiB banks side by side) are one 8 MiB array; a 32-bit-area address maps to the 64-bit area by
+The PowerVR2's two views are kept: the 64-bit area (`0x0400_0000`) and the 32-bit area (`0x0500_0000`, two 4 MiB banks
+side by side) are one 8 MiB array; a 32-bit-area address maps to the 64-bit area by
 `a64 = ((a32 & 0x3FFFFC) << 1) | ((a32 >> 20) & 4) | (a32 & 3)` (the two banks interleave by 32-bit word in the 64-bit area).
-That is a fixed permutation of address bits in the memory controller.
+
+Who uses which, as on the console: **textures** are read in the 64-bit view; everything else the GPU touches -- the
+region array, the object lists and the parameter records (the TA's output: TA_OL_BASE, TA_ISP_BASE, REGION_BASE,
+PARAM_BASE and a tag are addresses of the 32-bit view), the frame buffers (FB_W_SOF, FB_R_SOF) -- is in the **32-bit
+view**, which is where software puts and reads them (`0xA5000000`; KallistiOS lays its buffers out in 32-bit-view
+addresses, a set in each bank, and starts the textures after their image in the 64-bit view). A render to a texture
+(FB_W_SOF bit 24) is written in the 64-bit view.
+
+`gpu_top` does not permute addresses: every request on its two memory channels carries the view its address is in
+(`vm_rd_v32`, `vm_wr_v32`), and a beat is always 8 bytes that follow each other *in that view* -- in the 32-bit view two
+consecutive words of one bank. The permutation is the memory controller's: with one bank in each PSRAM a beat of the
+32-bit view is four 16-bit words of one device and a beat of the 64-bit view two words of each, read at the same time, so
+the 64-bit view moves twice the bytes a clock (as on the console, where each bank is a 32-bit bus).
 
 Where it lives on the Pocket (proposal):
 
 | Contents | Size | Device |
 |---|---|---|
-| Video memory (textures, frame buffers, TA records and lists) | 8 MiB | PSRAM pair (cram0 + cram1 as one 32-bit memory, synchronous bursts) |
+| Video memory (textures, frame buffers, TA records and lists) | 8 MiB | PSRAM pair (a bank in each of cram0 and cram1, synchronous bursts) |
 | Main RAM | 16 MiB | SDRAM |
 | AICA sound RAM | 2 MiB | SDRAM |
 | GD-ROM image cache, BIOS, flash | rest | SDRAM / streamed from the SD through the APF bridge |
@@ -936,8 +947,8 @@ The GPU as one block for the combined CPU + GPU design: plain synchronous ports 
 | Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM (now inside the TSP front end; a register access to it while a palette texture is being looked up replays that quad). Used by the hardware: STARTRENDER (0x014, a write starts the object-list walker), REGION_BASE (0x02C), FPU_PARAM_CFG
 (0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T (the background colour until the background plane exists), FOG_COL_RAM, TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
 | TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Round 5: area 0 (polygon) goes to the tile accelerator, 32 bytes a parameter, whatever `ta_last` says (section 5f); areas 1 and 2 are accepted and dropped; area 3 is dropped too unless the simulation parameter `INTERIM` is 1, when a burst on it is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. `ta_ready` is low while the object-list walker renders (round 4). |
-| Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB 64-bit view; one request at a time, `vm_rd_last` on its last beat. Shared (round 4) by the object-list walker (region entries as single beats, list blocks and ISP records as bursts) and the TSP front end (first): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
-| Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order. |
+| Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst, vm_rd_v32; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB, in the view `vm_rd_v32` says (1 = the 32-bit view: everything but texture reads; section 6); one request at a time, `vm_rd_last` on its last beat. Shared (round 4) by the object-list walker (region entries as single beats, list blocks and ISP records as bursts) and the TSP front end (first): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
+| Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last, vm_wr_v32; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order; `vm_wr_v32` = the address is in the 32-bit view (the TA's output, the frame buffer unless FB_W_SOF has bit 24). |
 | Interrupts | `irq_render_done, irq_list_end[4:0], irq_vblank_in, irq_vblank_out, irq_hblank` | one-clock pulses; round 5: `irq_list_end[l]` when the TA has closed list l (0 opaque, 1 opaque modifier volume, 2 translucent, 3 translucent modifier volume, 4 punch-through). |
 | Video | `vid_ce, vid_hs, vid_vs, vid_de, vid_rgb[23:0], vid_field, vid_il` | round 6 (section 5g): `vid_ce` is the pixel enable, 27 or 13.5 in 100 clocks (FB_R_CTRL bit 23), 3-4 or 7-8 clocks apart; every video output changes only with it. Syncs active high, `vid_de` = not blanked, `vid_field` the field shown (0 when not interlaced), `vid_il` SPG_CONTROL's interlace bit. The picture is the frame buffer inside the VO_STARTX / VO_STARTY window, the border colour around it, black while blanked. |
 

@@ -3,6 +3,10 @@
 // write-back, against the C++ models (isp_model.h, front_model.h, tsp_model.h). The testbench plays the TA: every
 // triangle's ISP command and its TSP record come from the same float triangle (random u, v, colours, TSP and texture
 // words).    Vgpu_top +seed=N +tiles=N
+// Video memory is one 8 MiB array indexed by the address in the 32-bit view (region array, lists, records and frame
+// buffers are where the registers say); a request in the 64-bit view (textures, a render to a texture) goes through
+// the banks' interleave (v64to32). The layout keeps the two apart as software does: the 32-bit view's users in the
+// first 0x280000 bytes of bank 0 and 0x400000-0x67FFFF of bank 1, textures from 0x500000 of the 64-bit view up.
 #include "Vgpu_top.h"
 #include "Vgpu_top___024root.h"
 #include "video_model.h"
@@ -22,6 +26,13 @@ static vluint64_t main_time = 0;
 double sc_time_stamp() { return main_time; }
 
 struct Cmd { std::vector<uint64_t> beats; };
+// byte address of the 64-bit view -> of the 32-bit view (the two banks interleave by 32-bit word in the 64-bit view)
+static uint32_t v64to32(uint32_t a) { return ((a >> 2) & 1) << 22 | ((a >> 3) << 2 & 0x3FFFFC) | (a & 3); }
+struct View64 {                                 // the memory as the 64-bit view shows it
+    const std::vector<uint8_t> &v;
+    uint8_t operator[](uint32_t a) const { return v[v64to32(a & 0x7FFFFF)]; }
+    size_t size() const { return v.size(); }
+};
 static void put(std::vector<uint64_t> &w, int lo, int n, uint64_t v) {
     for (int b = 0; b < n; b++) if ((v >> b) & 1) w[(lo + b) >> 6] |= 1ull << ((lo + b) & 63);
 }
@@ -41,6 +52,7 @@ int main(int argc, char **argv) {
     auto I = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
     Vgpu_top *m = new Vgpu_top;
     std::vector<uint8_t> vram(8 << 20, 0), expect(8 << 20, 0);
+    View64 tex64{vram};
     for (auto &b : vram) b = (uint8_t)rng();
     std::vector<uint32_t> pal(1024);
     for (auto &p : pal) p = (uint32_t)rng();
@@ -82,13 +94,18 @@ int main(int argc, char **argv) {
     if (I(0, 2) == 0) { cx0 = I(0, 400); cx1 = cx0 + I(0, 400); cy0 = I(0, 300); cy1 = cy0 + I(0, 300); }
     int ftx = 0, fty = 0, tail = 0;
     int wf2 = I(0, 3) == 0;                     // the render goes to FB_W_SOF2
-    uint32_t stride8 = 640 * bpp / 8 + I(0, 4), sof = 0x100000 + 8 * I(0, 1000), sof_other = 0x600000 + 8 * I(0, 1000);
+    // now and then a render to a texture (FB_W_SOF bit 24: the address is in the 64-bit view); not with the TA's scenes,
+    // whose areas leave no room for it. The register that is not used has the other view's bit
+    int rtt = !tamode && I(0, 3) == 0;
+    uint32_t stride8 = 640 * bpp / 8 + I(0, 4), sof = (rtt ? 0x200000 : 0x400000) + 8 * I(0, 1000), sof_other = 0x600000 + 8 * I(0, 1000);
+    uint32_t sof_r = sof | (uint32_t)rtt << 24, sof_other_r = sof_other | (uint32_t)!rtt << 24;
+    auto fa = [&](uint32_t a) { return rtt ? v64to32(a) : a; };
     uint32_t bgcol = (uint32_t)rng() & 0xFFFFFF;
     float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
     wreg(0x048, mode | dither << 3 | kval << 8 | athr << 16);
     wreg(0x068, cx1 << 16 | cx0); wreg(0x06C, cy1 << 16 | cy0);
     wreg(0x0F4, wf2 ? 0x60400 : I(0, 1) ? 0x20400 : 0x400);
-    wreg(0x04C, stride8); wreg(0x060, wf2 ? sof_other : sof); wreg(0x064, wf2 ? sof : sof_other);
+    wreg(0x04C, stride8); wreg(0x060, wf2 ? sof_other_r : sof_r); wreg(0x064, wf2 ? sof_r : sof_other_r);
     // a small video mode (200 x 40 pixels a frame, or two fields of 20.5 lines) showing 160 pixels by 26 lines of a part
     // of the memory that nothing writes, while the scene is rendered: the read-out shares the read channel
     int vil = I(0, 2) == 0, vdepth = I(0, 3), vclk = I(0, 3) != 0, vpd = !vclk && I(0, 1);
@@ -126,7 +143,7 @@ int main(int argc, char **argv) {
         int scan = !vq && fmt <= 4 && I(0, 3) == 0;
         if (scan) mipm = 0;
         uint32_t tsp = ((uint32_t)rng() & ~0x3Fu) | usz << 3 | vsz;
-        uint32_t tex = (uint32_t)((0x400000 + 8 * I(0, 0x100000 / 8)) / 8) | (uint32_t)fmt << 27 | (uint32_t)vq << 30 | (uint32_t)mipm << 31;
+        uint32_t tex = (uint32_t)((0x500000 + 8 * I(0, 0xA0000 / 8)) / 8) | (uint32_t)fmt << 27 | (uint32_t)vq << 30 | (uint32_t)mipm << 31;
         if (fmt >= 5) tex |= (uint32_t)I(0, 63) << 21; else tex |= (uint32_t)scan << 26 | (uint32_t)(scan && I(0, 1)) << 25;
         int tag = next_tag; next_tag += 3 + I(0, 2); nrec++;         // a record is 96 bytes: three tags
         if (walker) { tag = next_blk * 4 + 1; next_blk++; }         // a 128-byte block: ISP record, then the TSP record
@@ -136,7 +153,7 @@ int main(int argc, char **argv) {
         return (uint32_t)tag;
     };
     std::vector<uint32_t> cbm[2] = {std::vector<uint32_t>(1024, 0), std::vector<uint32_t>(1024, 0)};
-    if (rreg(0x060) != (wf2 ? sof_other : sof)) { printf("RENDER_ADDR reads %08x\n", rreg(0x060)); errors++; }
+    if (rreg(0x060) != (wf2 ? sof_other_r : sof_r)) { printf("RENDER_ADDR reads %08x\n", rreg(0x060)); errors++; }
     if (rreg(0x1000 + 4 * 7) != pal[7]) { printf("palette entry 7 reads %08x\n", rreg(0x1000 + 4 * 7)); errors++; }
 
     std::deque<Cmd> cmds;
@@ -192,7 +209,7 @@ int main(int argc, char **argv) {
                     int scan = !vq && fmt <= 4 && I(0, 3) == 0;
                     if (scan) mipm = 0;
                     uint32_t tsp = ((uint32_t)rng() & ~0x3Fu) | usz << 3 | vsz;
-                    uint32_t texw = (uint32_t)((0x400000 + 8 * I(0, 0x100000 / 8)) / 8) | (uint32_t)fmt << 27 | (uint32_t)vq << 30 | (uint32_t)mipm << 31;
+                    uint32_t texw = (uint32_t)((0x500000 + 8 * I(0, 0xA0000 / 8)) / 8) | (uint32_t)fmt << 27 | (uint32_t)vq << 30 | (uint32_t)mipm << 31;
                     if (fmt >= 5) texw |= (uint32_t)I(0, 63) << 21; else texw |= (uint32_t)scan << 26 | (uint32_t)(scan && I(0, 1)) << 25;
                     int cmp = I(0, 4) ? 6 : I(0, 7), zwd = I(0, 7) == 0, cull = I(0, 7) ? I(0, 1) : I(2, 3);
                     uint32_t g[16];
@@ -229,7 +246,7 @@ int main(int argc, char **argv) {
     if (tamode) {
         for (int t = 0; t < ntiles; t++) ttile.push_back({I(0, 19), I(0, 14)});
         tamem = vram;
-        gen_scene(tam1, strm1, 0x240000, 0x2C0000, true);       // clear of the frame buffer (to 0x22E000)
+        gen_scene(tam1, strm1, 0x100000, 0x180000, true);       // bank 0, below the textures' image (from 0x280000)
         nrec = (int)tam1.tris.size();
     }
     for (int t = 0; t < ntiles; t++) {
@@ -267,7 +284,7 @@ int main(int argc, char **argv) {
         // colour buffer of the tile: opaque pass
         std::vector<uint32_t> &cb = cbm[t & 1];
         auto tsp_out = [&](int p, uint32_t tag, uint32_t z) {
-            return fm::front(recs[tag], tx * 32 + p % 32, ty * 32 + p / 32, z, vram, pal, pf, txstride);
+            return fm::front(recs[tag], tx * 32 + p % 32, ty * 32 + p / 32, z, tex64, pal, pf, txstride);
         };
         for (int p = 0; p < 1024; p++) {
             Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : fm::front_bg(bgcol), p); bool pass;
@@ -306,16 +323,17 @@ int main(int argc, char **argv) {
             int px = tx * 32 + p % 32, py = ty * 32 + p / 32;
             if (px < cx0 || px > cx1 || py < cy0 || py > cy1) continue;
             uint32_t a = sof + ((ty * 32 + p / 32) * stride8 * 8) + (tx * 32 + p % 32) * bpp;
-            for (int b = 0; b < bpp; b++) fb_bytes.push_back({a + b, (uint8_t)((v >> (8 * b)) & 0xFF)});
+            for (int b = 0; b < bpp; b++) fb_bytes.push_back({fa(a + b), (uint8_t)((v >> (8 * b)) & 0xFF)});
             if (t == 0 && p == 0) { ftx = tx; fty = ty; }
-            pinfo[a] = {t, p, hit[p] ? (int)tg[p] : -1, cb[p]};
+            pinfo[fa(a)] = {t, p, hit[p] ? (int)tg[p] : -1, cb[p]};
         }
         nrender += last_tile;
         if (walker) tiles_w.push_back({tx, ty, olist, tlist});
     }
     if (walker) {
-        // object lists at 0x300000 (blocks of eight entries, links, a random start inside the first block), region array
-        uint32_t lp = 0x300000, ra = 0x0F0000 + 4 * I(0, 15);
+        // object lists at 0x0C0000 (blocks of eight entries, links, a random start inside the first block), region array
+        uint32_t lp = 0x0C0000, ra = 0x0F0000 + 4 * I(0, 15);
+        if (!tamode && next_blk * 128 > 0x0C0000) { printf("the records reach the object lists\n"); errors++; }
         int type2 = I(0, 1);
         auto w32 = [&](uint32_t a, uint32_t v) { for (int b = 0; b < 4; b++) vram[a + b] = (uint8_t)(v >> (8 * b)); };
         // a list in blocks of 64 bytes: entries from a random word of the block, a link to a new block when the block
@@ -364,14 +382,15 @@ int main(int argc, char **argv) {
     }
     if (tamode) {
         for (uint32_t a = 0x0F0000; a < 0x0F8000; a++) tamem[a] = vram[a];      // the region array
-        gen_scene(tam2, strm2, 0x280000, 0x340000, true);
+        gen_scene(tam2, strm2, 0x140000, 0x200000, true);
         ta_regs(tam1);
         if (rreg(0x124) != tam1.ol_base || rreg(0x134) != tam1.next_opb_init) { printf("TA registers read %08x %08x\n", rreg(0x124), rreg(0x134)); errors++; }
     }
     // run: commands in (with a junk burst on the polygon area now and then), video memory writes taken at random
     expect = tamode ? tamem : vram;             // records, textures; the frame buffer is written below
     for (int t = 0; t < (int)fb_bytes.size(); t++) expect[fb_bytes[t].first] = fb_bytes[t].second;
-    struct RQ { uint32_t addr; int beats, wait, sent; bool on; } rq{0, 0, 0, 0, false};
+    struct RQ { uint32_t addr; int beats, wait, sent; bool on, v32; } rq{0, 0, 0, 0, false, false};
+    auto vidx = [](bool v32, uint32_t a) { a &= 0x7FFFFF; return v32 ? a : v64to32(a); };
     long reads = 0;
     long cyc = 0; int beat = 0, irqs = 0, vbl = 0;
     int phase = tamode ? 1 : 0, lirq = 0, lwant = 0; size_t spos = 0;     // 1: the first stream, 2: the render and the second
@@ -396,11 +415,11 @@ int main(int argc, char **argv) {
         m->vm_rd_ready = I(0, 1); m->vm_rd_valid = 0; m->vm_rd_last = 0;
         if (rq.on && rq.wait == 0 && I(0, 3)) {
             m->vm_rd_valid = 1; uint64_t d = 0; uint32_t ba = rq.addr * 8 + rq.sent * 8;
-            for (int b = 0; b < 8; b++) d |= (uint64_t)vram[(ba + b) & 0x7FFFFF] << (8 * b);
+            for (int b = 0; b < 8; b++) d |= (uint64_t)vram[vidx(rq.v32, ba + b)] << (8 * b);
             m->vm_rd_data = d; m->vm_rd_last = rq.sent == rq.beats - 1;
         }
         m->eval();
-        if (!rq.on && m->vm_rd_req && m->vm_rd_ready) { rq.on = true; rq.addr = m->vm_rd_addr; rq.beats = m->vm_rd_burst ? 4 : 1; rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; reads++; }
+        if (!rq.on && m->vm_rd_req && m->vm_rd_ready) { rq.on = true; rq.addr = m->vm_rd_addr; rq.v32 = m->vm_rd_v32; rq.beats = m->vm_rd_burst ? 4 : 1; rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; reads++; }
         bool rbeat = m->vm_rd_valid;
         bool tacc = m->ta_valid && m->ta_ready;
         if (m->vm_wr_req && m->vm_wr_ready) {
@@ -409,7 +428,7 @@ int main(int argc, char **argv) {
             bool okb = m->vm_wr_burst ? (wbn == 0 || m->vm_wr_addr == wba + 1) && (m->vm_wr_last == (wbn == 3)) : wbn == 0;
             if (!okb && wperr++ < 4) printf("write channel: beat %d of a burst, burst %d last %d addr %x (previous %x)\n", wbn, m->vm_wr_burst, m->vm_wr_last, m->vm_wr_addr, wba);
             wba = m->vm_wr_addr; wbn = m->vm_wr_burst ? (wbn + 1) & 3 : 0;
-            for (int b = 0; b < 8; b++) if ((m->vm_wr_be >> b) & 1) vram[a + b] = (m->vm_wr_data >> (8 * b)) & 0xFF;
+            for (int b = 0; b < 8; b++) if ((m->vm_wr_be >> b) & 1) vram[vidx(m->vm_wr_v32, a + b)] = (m->vm_wr_data >> (8 * b)) & 0xFF;
         }
         tick(); cyc++;
         if (rbeat) { rq.sent++; if (rq.sent == rq.beats) rq.on = false; } else if (rq.on && rq.wait > 0) rq.wait--;
@@ -449,11 +468,11 @@ int main(int argc, char **argv) {
             m->vm_wr_ready = 1; m->vm_rd_ready = I(0, 1); m->vm_rd_valid = 0; m->vm_rd_last = 0;
             if (rq.on && rq.wait == 0 && I(0, 3)) {
                 m->vm_rd_valid = 1; uint64_t d = 0; uint32_t ba = rq.addr * 8 + rq.sent * 8;
-                for (int b = 0; b < 8; b++) d |= (uint64_t)vram[(ba + b) & 0x7FFFFF] << (8 * b);
+                for (int b = 0; b < 8; b++) d |= (uint64_t)vram[vidx(rq.v32, ba + b)] << (8 * b);
                 m->vm_rd_data = d; m->vm_rd_last = rq.sent == rq.beats - 1;
             }
             m->eval();
-            if (!rq.on && m->vm_rd_req && m->vm_rd_ready) { rq.on = true; rq.addr = m->vm_rd_addr; rq.beats = m->vm_rd_burst ? 4 : 1; rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; rd_v++; }
+            if (!rq.on && m->vm_rd_req && m->vm_rd_ready) { rq.on = true; rq.addr = m->vm_rd_addr; rq.v32 = m->vm_rd_v32; rq.beats = m->vm_rd_burst ? 4 : 1; rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; rd_v++; }
             bool rbeat = m->vm_rd_valid;
             if (m->vm_wr_req) { printf("a write after the render\n"); errors++; break; }
             tick();

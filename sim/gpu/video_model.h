@@ -6,7 +6,7 @@
 #include <cstring>
 
 struct VideoModel {
-    const uint8_t *vram = nullptr;              // 8 MiB, the 64-bit view
+    const uint8_t *vram = nullptr;              // 8 MiB, by the address in the 32-bit view
     // registers (reset values as the RTL)
     uint32_t border = 0, fb_r_ctrl = 0, sof1 = 0, sof2 = 0, fb_r_size = 0;
     uint32_t hbl_int = 0x031D0000, vbl_int = 0x00150104, spg_ctrl = 0, spg_hblank = 0x007E0345, spg_load = 0x01060359,
