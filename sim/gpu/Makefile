@@ -27,7 +27,7 @@ build_gpu/Vgpu_top: $(GPU) tb_gpu.cpp isp_model.h tsp_model.h front_model.h
 tex: build_texel/Vtsp_texel build_texdec/Vtsp_texdec
 build_texel/Vtsp_texel: ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
 	$(VERILATOR) $(VFLAGS) --top-module tsp_texel -CFLAGS -DTEXEL --Mdir build_texel ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
-YUV ?= 1
+YUV ?= 3
 build_texdec/Vtsp_texdec: ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
 	$(VERILATOR) $(VFLAGS) --top-module tsp_texdec -GYUV=$(YUV) -CFLAGS -DTEXDEC --Mdir build_texdec ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
 

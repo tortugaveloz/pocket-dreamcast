@@ -28,7 +28,7 @@
 //   VQ textures read code words as 16-bit texels (YUV422 code books are not supported: the texel is its own pair).
 module tsp_tcache #(
     parameter int PW    = 64,                   // payload bits
-    parameter int YUV   = 1,                    // tsp_texdec's YUV option
+    parameter int YUV   = 3,                    // tsp_texdec's YUV option
     parameter int SLACK = 32                    // quads a producer may push after in_ready falls
 ) (
     input  logic        clk,

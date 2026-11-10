@@ -28,7 +28,7 @@
 module gpu_top #(
     parameter int L        = 4,
     parameter bit AUTOSORT = 1'b1,
-    parameter int YUV      = 1                  // the texel decoders' YUV conversion: 1 logic, 0 DSP blocks
+    parameter int YUV      = 3                  // the texel decoders' YUV conversion: 3 tables (8 M10K), 1 logic, 0 DSP blocks
 ) (
     input  logic        clk,
     input  logic        rst,
