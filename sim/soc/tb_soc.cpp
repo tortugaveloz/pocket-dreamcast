@@ -143,9 +143,12 @@ int main(int argc, char **argv) {
     fm::fogcfg.den = (I(0, 15) ? I(1, 255) : 0) << 8 | (I(-3, 19) & 0xFF);      // FOG_DENSITY and FOG_TABLE, as tb_gpu draws them
     for (auto &e : fm::fogcfg.tab) e = (uint16_t)rng();
     int aref = I(0, 255);
+    // FPU_SHAD_SCALE: the modifier volumes' shadow (intensity mode on or off, the scale; 255 is 1)
+    int shen = I(0, 7) != 0, shsc = I(0, 7) ? I(0, 255) : 255, shadf = shsc + (shsc >> 7);
+    long nvol = 0, ninvol = 0, nshd = 0, nptpass = 0, nptpix = 0, nptfail = 0;
     const uint32_t TEXA = 0x580000, TEXL = 0x2000;     // the texture block the program writes (64-bit view)
-    auto mkpx = [&](const fm::Out &o, int p) {
-        Px x{};
+    auto mkpx = [&](const fm::Out &o, int p, int shf = 256) {
+        Px x{}; x.shf = shf;
         for (int k = 0; k < 4; k++) x.t[k] = o.t[k];
         x.fu = o.fu; x.fv = o.fv; x.base = o.base; x.off = o.off; x.fogf = o.fogf; x.tex = o.tex; x.inst = o.inst;
         x.ita = o.ita; x.ua = o.ua; x.offs = o.offs; x.fog = o.fog; x.fogv = o.fogv; x.sf = o.sf; x.df = o.df; x.at = 0; x.pix = p;
@@ -173,6 +176,7 @@ int main(int argc, char **argv) {
         int texon = I(0, 5) != 0;
         if (texon) textured++; else gouraud++;
         fm::ta_tsp(v, tsp, tex, texon, I(0, 1), recs[tag]);
+        recs[tag].shd = I(0, 1);
         uint64_t b[12]; fm::pack(recs[tag], b);
         for (int i = 0; i < 12; i++) memcpy(&vfin[tag * 32 + i * 8], &b[i], 8);
         return (uint32_t)tag;
@@ -199,7 +203,10 @@ int main(int argc, char **argv) {
         }
         cmds.push_back(c);
     };
-    struct TW { int tx, ty; std::vector<uint32_t> o, t; };
+    struct TW { int tx, ty; std::vector<uint32_t> o, t, pt, mv; };
+    // the region array's entries: six words (with a punch-through list) or five; the tile accelerator's scene has
+    // punch-through polygons: six words
+    int type2 = tamode ? 1 : I(0, 1);
     std::vector<TW> tiles_w;
     std::vector<std::pair<uint32_t, uint8_t>> fb_bytes;
     int tx0 = 0, ty0 = 0;
@@ -213,12 +220,43 @@ int main(int argc, char **argv) {
     auto gen_scene = [&](tam::TA &T, std::vector<uint32_t> &st, uint32_t ispb, uint32_t olb) {
         T.mem = &tamem; T.glob_clip = 19 | 14 << 16; T.alloc = 0;
         int words = 0;
-        for (int l = 0; l < 5; l++) { int c = (l == 1 || l == 3) ? I(0, 1) : I(1, 3); T.alloc |= c << (4 * l); words += (4 << c) * (c ? 300 : 0); }
+        for (int l = 0; l < 5; l++) { int c = l == 1 ? (I(0, 3) ? I(1, 3) : 0) : l == 3 ? I(0, 1) : I(1, 3); T.alloc |= c << (4 * l); words += (4 << c) * (c ? 300 : 0); }
         T.ol_base = olb; T.next_opb_init = olb + words * 4; T.ol_limit = T.next_opb_init + 0x30000;
         T.isp_base = ispb; T.isp_limit = ispb + 0x38000; T.list_init();
-        int lists[3] = {0, 2, 4}; if (I(0, 1)) std::swap(lists[0], lists[1]);
-        for (int li = 0; li < 3; li++) {
-            int l = lists[li];
+        // the opaque modifier-volume list in most streams, anywhere among the others (without its object pointer
+        // blocks the list is not built)
+        std::vector<int> lists = {0, 2, 4}; if (I(0, 1)) std::swap(lists[0], lists[1]);
+        if (I(0, 5)) lists.insert(lists.begin() + I(0, (int)lists.size()), 1);
+        for (int l : lists) {
+            if (l == 1) {
+                // a volume: its faces but the last under global parameters with instruction 0, the last under its own
+                // (1 inside last polygon, 2 outside last polygon; 3 now and then); three vertices a vertex parameter
+                for (auto &tl : ttile) {
+                    int nvl = I(0, 2);
+                    for (int k = 0; k < nvl; k++) {
+                        int nf = I(1, 4), instr = I(0, 7) == 0 ? 3 : I(0, 3) ? 1 : 2;
+                        double cx = tl.first * 32 + U(-8, 40), cy = tl.second * 32 + U(-8, 40);
+                        for (int f = 0; f < nf; f++) {
+                            bool lastf = f == nf - 1;
+                            if (f == 0 || lastf) {
+                                uint32_t g[8];
+                                for (auto &x : g) x = fbits(U(0, 1));
+                                g[0] = 4u << 29 | 1u << 24 | ((uint32_t)rng() & 0x7F);
+                                g[1] = (uint32_t)(lastf ? instr : 0) << 29 | (I(0, 7) ? 0 : I(2, 3)) << 27 | ((uint32_t)rng() & 0x7FFFFFF);
+                                st.insert(st.end(), g, g + 8);
+                            }
+                            uint32_t v[16]; double sz = std::pow(2.0, U(3, 6.5));
+                            for (auto &x : v) x = fbits(U(0, 1));
+                            v[0] = 7u << 29 | (uint32_t)I(0, 1) << 28;
+                            for (int i = 0; i < 3; i++) { v[1 + 3 * i] = fbits(cx + U(-sz, sz)); v[2 + 3 * i] = fbits(cy + U(-sz, sz)); v[3 + 3 * i] = fbits(std::pow(10.0, U(-3, 0.3))); }
+                            if (I(0, 9) == 0) { v[4] = v[1]; v[5] = v[2]; }      // no area: not kept
+                            st.insert(st.end(), v, v + 16);
+                        }
+                    }
+                }
+                uint32_t e[8] = {0, 0, 0, 0, 0, 0, 0, 0}; st.insert(st.end(), e, e + 8);
+                continue;
+            }
             for (auto &tl : ttile) {
                 int ns = l == 0 ? I(0, 4) : I(0, 2);
                 for (int k = 0; k < ns; k++) {
@@ -232,11 +270,13 @@ int main(int argc, char **argv) {
                     int cmp = I(0, 4) ? 6 : I(0, 7), zwd = I(0, 7) == 0, cull = I(0, 7) ? I(0, 1) : I(2, 3);
                     uint32_t g[16];
                     for (auto &x : g) x = fbits(U(0, 1));
-                    g[0] = 4u << 29 | (uint32_t)l << 24 | ct << 4 | tex << 3 | off << 2 | gour << 1 | u16;
+                    g[0] = 4u << 29 | (uint32_t)l << 24 | I(0, 1) << 7 | ct << 4 | tex << 3 | off << 2 | gour << 1 | u16;
                     g[1] = (uint32_t)cmp << 29 | cull << 27 | zwd << 26 | ((uint32_t)rng() & 0x3FFFFFF); g[2] = tsp; g[3] = texw;
                     bool big = ct == 2 && tex && off;
                     st.insert(st.end(), g, g + (big ? 16 : 8));
                     double sz = std::pow(2.0, U(0, I(0, 9) < 7 ? 5 : 9)), cx = tl.first * 32 + U(-8, 40), cy = tl.second * 32 + U(-8, 40);
+                    // (punch-through: large, so that layers overlap; half the opaque ones too, for the volumes to have pixels to shade)
+                    if (l == 4 || (l == 0 && I(0, 1))) sz = std::pow(2.0, U(3, 6));
                     int nv = I(3, 6);
                     for (int i = 0; i < nv; i++) {
                         uint32_t v[16];
@@ -276,10 +316,10 @@ int main(int argc, char **argv) {
             used[ty * 20 + tx] = 1;
         }
         if (t == 0) { tx0 = tx; ty0 = ty; }
-        std::vector<uint32_t> olist, tlist;
+        std::vector<uint32_t> olist, tlist, plist, vlist;
         double ox = tx * 32, oy = ty * 32;
-        auto rtri = [&](bool trans) {
-            FTri f; double sz = std::pow(2.0, U(0, I(0, 9) < 7 ? 5 : 9)), cx = ox + U(-8, 40), cy = oy + U(-8, 40);
+        auto rtri = [&](bool trans, bool big = false) {
+            FTri f; double sz = std::pow(2.0, big ? U(3, 6) : U(0, I(0, 9) < 7 ? 5 : 9)), cx = ox + U(-8, 40), cy = oy + U(-8, 40);
             for (int i = 0; i < 3; i++) { f.x[i] = cx + U(-sz, sz); f.y[i] = cy + U(-sz, sz); f.z[i] = std::pow(10.0, U(-3, 0.3)); }
             f.cmp = I(0, 4) ? 6 : I(0, 7); f.zwd = I(0, 7) == 0;
             f.tag = mkrec(f);
@@ -294,7 +334,7 @@ int main(int argc, char **argv) {
         else {
             int nt = I(1, 10);
             for (int k = 0; k < nt; k++) {
-                Rec r; if (!ta(rtri(false), r)) continue;
+                Rec r; if (!ta(rtri(false, I(0, 1)), r)) continue;      // (half of them large: pixels for the volumes to shade)
                 if (walker) { isp_rec(r); olist.push_back((r.tag - 1) / 4); }
                 ops.push_back(r);
             }
@@ -302,6 +342,32 @@ int main(int argc, char **argv) {
         for (auto &r : ops) {
             mk(2, 0, 0, tx, ty, 0, 0, &r);
             raster(r, tx, ty, [&](int p, uint32_t z) { if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; zf[p] = z; hit[p] = 1; } });
+        }
+        // modifier volumes of the opaque pass (docs/gpu.md 5.7): a face in front of the pixel's depth, or at it, flips
+        // the pixel's parity; the volume's end puts the parity into the shadow (or takes it out) and clears it
+        std::vector<uint8_t> par(1024, 0), shd(1024, 0);
+        auto vface = [&](const Rec &r) { raster(r, tx, ty, [&](int p, uint32_t z) { if (zcmp(6, z, zb[p])) par[p] ^= 1; }); };
+        auto vend = [&](int instr) { for (int p = 0; p < 1024; p++) { shd[p] = (instr & 2) ? (shd[p] & ~par[p]) : (shd[p] | par[p]); par[p] = 0; } };
+        if (tamode) {
+            // every triangle of the list in the stream's order, whatever tiles the tile accelerator entered it in
+            for (auto &ev : tam1.mvlog) { if (ev.first >= 0) vface(ta_rec(tam1, ev.first)); if (ev.second) vend(ev.second); if (ev.second && t == 0) nvol++; }
+        } else if (walker) {
+            int nvl = I(0, 3);
+            for (int k = 0; k < nvl; k++) {
+                int nf = I(1, 4), instr = I(0, 7) == 0 ? 3 : I(0, 3) ? 1 : 2; nvol++;
+                for (int f = 0; f < nf; f++) {
+                    FTri ft; double sz = std::pow(2.0, U(3, 6.5)), cx = ox + U(-8, 40), cy = oy + U(-8, 40);
+                    for (int i = 0; i < 3; i++) { ft.x[i] = cx + U(-sz, sz); ft.y[i] = cy + U(-sz, sz); ft.z[i] = std::pow(10.0, U(-3, 0.3)); }
+                    ft.tag = 0; ft.cmp = 0; ft.zwd = I(0, 1);
+                    Rec r; bool kept = ta(ft, r), lastf = f == nf - 1, own = kept && I(0, 3) != 0;
+                    // the last face carries the instruction, or a void entry behind it does (always when it is not kept)
+                    if (kept) {
+                        r.tag = next_blk * 4 + 1; next_blk++; r.cmp = (lastf && own ? instr : 0) | I(0, 1) << 2;
+                        isp_rec(r); vlist.push_back((r.tag - 1) / 4); vface(r);
+                    }
+                    if (lastf) { if (!own) vlist.push_back(1u << 16 | (uint32_t)instr << 17); vend(instr); }
+                }
+            }
         }
         std::vector<Rec> trs; int ntr = tamode ? 0 : I(0, 4);
         if (tamode) for (uint32_t blk : tam1.lists[2][ty * 64 + tx]) trs.push_back(ta_rec(tam1, blk));
@@ -312,10 +378,37 @@ int main(int argc, char **argv) {
             return fm::front(recs[tag], tx * 32 + p % 32, ty * 32 + p / 32, z, tex64, pal, pf, txstride);
         };
         for (int p = 0; p < 1024; p++) {
-            Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : bgout, p); bool pass;
+            bool insh = hit[p] && shd[p] && !ops.empty(), sh = insh && shen && recs[tg[p]].shd; ninvol += insh; nshd += sh;
+            Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : bgout, p, sh ? shadf : 256); bool pass;
             uint32_t o = shade(x, cb[p], fogc, fogcv, aref, pass); if (pass) cb[p] = o;
         }
         mk(3, trs.empty(), trs.empty() && last_tile, tx, ty, 0, 0, nullptr);
+        // punch-through (six-word region entries): the nearest layer first; a pixel that passes the alpha test is written
+        // with the layer's depth and leaves the later passes; another pass while a pixel failed and a layer is left
+        std::vector<Rec> pts;
+        if (tamode) for (uint32_t blk : tam1.lists[4][ty * 64 + tx]) pts.push_back(ta_rec(tam1, blk));
+        else if (walker && type2) {
+            int np = I(0, 2) ? I(0, 6) : 0;
+            for (int k = 0; k < np; k++) { Rec r; if (ta(rtri(true, true), r)) { pts.push_back(r); isp_rec(r); plist.push_back((r.tag - 1) / 4); } }
+        }
+        if (!pts.empty()) {
+            std::vector<uint8_t> pv(1024, 0); std::vector<uint64_t> pk(1024, 0);
+            for (int pass = 0;; pass++) {
+                std::vector<uint8_t> cv(1024, 0); std::vector<uint64_t> ck(1024, 0); bool more = false, fail = false;
+                for (auto &r : pts) raster(r, tx, ty, [&](int p, uint32_t z) {
+                    uint64_t key = ((uint64_t)z << 24) | r.tag;
+                    bool ltp = pass == 0 || (pv[p] && key < pk[p]), bet = !cv[p] || key > ck[p];
+                    if (zcmp(r.cmp, z, zb[p]) && ltp) { if (!bet || cv[p]) more = true; if (bet) { cv[p] = 1; ck[p] = key; } }
+                });
+                for (int p = 0; p < 1024; p++) if (cv[p]) {
+                    Px x = mkpx(tsp_out(p, (uint32_t)(ck[p] & 0xFFFFFF), (uint32_t)(ck[p] >> 24)), p); bool ps; x.at = 1;
+                    uint32_t o = shade(x, cb[p], fogc, fogcv, aref, ps); nptpix++;
+                    if (ps) { cb[p] = o; zb[p] = (uint32_t)(ck[p] >> 24); cv[p] = 0; } else { fail = true; nptfail++; }
+                }
+                pv = cv; pk = ck; nptpass++;
+                if (!(more && fail)) break;
+            }
+        }
         if (!trs.empty()) {
             std::vector<uint8_t> pv(1024, 0); std::vector<uint64_t> pk(1024, 0);
             for (int pass = 0;; pass++) {
@@ -346,7 +439,7 @@ int main(int argc, char **argv) {
             uint32_t a = sof + ((ty * 32 + p / 32) * stride8 * 8) + (tx * 32 + p % 32) * bpp;
             for (int b = 0; b < bpp; b++) fb_bytes.push_back({fa(a + b), (uint8_t)((v >> (8 * b)) & 0xFF)});
         }
-        if (walker) tiles_w.push_back({tx, ty, olist, tlist});
+        if (walker) tiles_w.push_back({tx, ty, olist, tlist, plist, vlist});
     }
     // the regions the program copies into video memory: {first byte, length, the view}. The texture goes through the
     // 64-bit view, everything else through the 32-bit view, as software writes them
@@ -358,7 +451,6 @@ int main(int argc, char **argv) {
         // object lists at 0x0C0000 (blocks of 64 bytes, links, a random start inside the first block), region array
         const uint32_t LP0 = 0x0C0000;
         uint32_t lp = LP0, ra = 0x0F0000 + 4 * I(0, 15);
-        int type2 = I(0, 1);
         auto v32 = [&](uint32_t a, uint32_t v) { memcpy(&vfin[a], &v, 4); };
         auto mklist = [&](const std::vector<uint32_t> &l) {
             if (l.empty()) return 0x80000000u;
@@ -375,17 +467,19 @@ int main(int argc, char **argv) {
             const TW &w = tiles_w[t];
             v32(ra, (uint32_t)w.ty << 8 | (uint32_t)w.tx << 2 | (t + 1 == tiles_w.size() ? 0x80000000u : 0));
             if (tamode) {                       // the lists the tile accelerator makes: list-major blocks from TA_OL_BASE
+                // (a list the stream never sent has no end marks in its blocks: its pointer says empty too)
                 auto lp0 = [&](int l) {
-                    if (!tam1.opbn(l)) return 0x80000000u;
+                    if (!tam1.opbn(l) || !tam1.irq[l]) return 0x80000000u;
                     uint32_t a = tam1.ol_base;
                     for (int k = 0; k < l; k++) a += tam1.opbn(k) * 300 * 4;
                     return a + (uint32_t)(w.ty * 20 + w.tx) * tam1.opbn(l) * 4;
                 };
-                v32(ra + 4, lp0(0)); v32(ra + 8, 0x80000000u); v32(ra + 12, lp0(2)); v32(ra + 16, 0x80000000u);
+                v32(ra + 4, lp0(0)); v32(ra + 8, lp0(1)); v32(ra + 12, lp0(2)); v32(ra + 16, 0x80000000u);
+                if (type2) v32(ra + 20, lp0(4));
             } else {
-                v32(ra + 4, mklist(w.o)); v32(ra + 8, 0x80000000u); v32(ra + 12, mklist(w.t)); v32(ra + 16, 0x80000000u);
+                v32(ra + 4, mklist(w.o)); v32(ra + 8, mklist(w.mv)); v32(ra + 12, mklist(w.t)); v32(ra + 16, 0x80000000u);
+                if (type2) v32(ra + 20, mklist(w.pt));
             }
-            if (type2) v32(ra + 20, 0x80000000u);
             ra += type2 ? 24 : 20;
         }
         pcfg = type2 ? 0x0027df77u : 0;
@@ -423,6 +517,7 @@ int main(int argc, char **argv) {
     // 32 bytes to send from 0x8C1F2000, the macroblocks TA_YUV_TEX_CNT must count
     w32(ram, 0x1F0084, yuva | ((uint32_t)yrng() & 0xFF000007)); w32(ram, 0x1F0088, (uint32_t)(yusz | ytex << 16) | ((uint32_t)yrng() & 0xFEFEC0C0));
     w32(ram, 0x1F008C, (uint32_t)ymb.size() / 32); w32(ram, 0x1F0090, (uint32_t)yusz + 1);
+    w32(ram, 0x1F0094, (uint32_t)(shsc | shen << 8) | ((uint32_t)yrng() & 0xFFFFFE00));     // FPU_SHAD_SCALE
     memcpy(&ram[0x1F2000], ymb.data(), ymb.size());
     uint32_t src = 0x400000; long copied = 0;
     for (size_t k = 0; k < regions.size(); k++) {
@@ -534,6 +629,8 @@ int main(int argc, char **argv) {
             printf("TA_NEXT_OPB %08x (model %08x), TA_ITP_CURRENT %08x (model %08x)\n", opb, tam1.next_opb * 4, itp, tam1.itp * 128); errors++;
         }
     }
+    printf("volumes %ld (%ld pixels inside one, %ld shadowed, scale %d%s), punch-through %ld passes, %ld pixels, %ld failed the alpha test\n",
+           nvol, ninvol, nshd, shsc, shen ? "" : ", off", nptpass, nptpix, nptfail);
     printf("dc_top seed %d: mode %d%s, %s, %d tiles, %d triangles (%d textured), %ld bytes copied, %zu packets, %llu cycles, render-done irq %u, vblank irq %u, "
            "reads ram/vram/ext %ld/%ld/%ld, writes %ld/%ld/%ld, video memory in the 32-bit view %ld reads %ld beats, exit %u: %s (%ld bytes differ)\n",
            seed, mode, rtt ? " to a texture" : "", tamode ? "TA" : walker ? "walker" : "commands", ntiles, nrec, textured, copied, tamode ? strm.size() / 8 : cmds.size(), (unsigned long long)cyc, rcount, vcount, nrd[0], nrd[1], nrd[2],

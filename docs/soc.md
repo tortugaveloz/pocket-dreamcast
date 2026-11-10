@@ -207,6 +207,23 @@ all of them while the tile accelerator is busy: the store queue's burst waits as
   textures; the testbench computes it from the macroblocks on its own, clears it in the memory the run starts from and
   finds it (or not) in the compare of all of video memory at the end. Seeds 1 to 7 have the four layouts (one or two
   macroblocks; one texture, or a texture a macroblock) with the walker and with the tile accelerator.
+  Since 2026-11-10 the scene also has a **punch-through list and modifier volumes** (docs/gpu.md 5.6, 5.7). With the
+  walker: six-word region entries one seed in two, with a punch-through list of up to six large triangles a tile, and
+  up to three volumes a tile (faces, the last one's instruction, void entries). With the tile accelerator: the stream
+  has list 4 and, five times in six, list 1 (volumes of one to four faces, the last face under its own global
+  parameters), in any order among the others, and the region array points at every list the accelerator wrote. The
+  polygons' shadow flag is random, the program writes FPU_SHAD_SCALE, and PT_ALPHA_REF (which it wrote before, with
+  nothing to use it) now decides pixels. Half the opaque triangles are large, for the volumes to have pixels to shade.
+  **48 seeds x 8 tiles (FIPR_SER = 1): all pass**; 430 volumes, 7,783 pixels inside one, 3,151 of them drawn darker
+  (the shadow on, the polygon's flag set, a scale other than 1) in 27 of the runs; 201 punch-through passes in 37 of
+  the runs, 34,769 pixels through the alpha test, 6,052 failed. Four mutations added to `tools/soc_mutations.txt` (in
+  the GPU's files: the punch-through pointer never followed, the alpha test off, the volume list never walked, the
+  shadow register not written): all caught on seed 1; before the large opaque triangles the two about volumes were
+  not (too few pixels in shadow in seeds 1 to 8). Not in this test: pre-sorted lists, the region entries' flags, a
+  second render (`tb_gpu` has them).
+  On this tree `tools/soc_check.sh full` passes (with `tb_gpu`'s second render in the walker's runs, and the smoke
+  test at 20 tiles on seeds 1 to 10 with both FIPR_SER builds) and `tools/soc_mutate.sh` catches 19 of 19. No RTL
+  changed: no new fit.
 * `tools/soc_check.sh [quick|full]`: the CPU's regression (`tools/regress.sh`, FIPR_SER = 0 and 1), the GPU's tests
   (`tb_isp`, `tb_tsp`, `tb_tex`, `tb_tcache`, `tb_front`, `tb_ta`, `tb_gpu` with the interim commands, with the walker and
   with the tile accelerator, 10 seeds each; `tb_video`, 2 seeds for each sync polarity build) and the smoke test.
@@ -685,7 +702,7 @@ six with at most +0.26 ns. The margin is the fitter's, not the design's: a dozen
 0.3 ns of the clock (the instruction cache's tags into the fetch stage, the ISP's candidate compare, `dq_ir` into the
 rename, the TA's record RAM into `pa`, the texel cache's `rd`), and which of them fails changes with the seed. Checks
 on `21eaf5a`: `tools/soc_check.sh full` passes (CPU regression with both FIPR_SER, the GPU's tests, the smoke test);
-the smoke test's program does not submit a punch-through list yet.
+the smoke test's program does not submit a punch-through list yet (it does since later the same day: section 4).
 
 Against section 7's ceiling of about 18,000 ALMs: 3,600 are left. Still to build, **estimates**: the GPU's remainder
 (modifier volumes, pre-sort, table fog, YUV converter, the video-memory arbitration: 580-1,050, docs/gpu.md 8.1), the
@@ -870,9 +887,14 @@ ALMs (one return register instead of two, fewer error-mask bits) but is not wher
 tools/soc_check.sh            # CPU regression (both FIPR_SER), GPU tests, dc_top smoke test; 'quick' for fewer seeds
 tools/soc_smoke.sh "1 2 3"    # only the smoke test (SOCARGS="+tiles=20 +lat=12" for bigger frames)
 tools/soc_mutate.sh           # deliberate bugs in the glue (tools/soc_mutations.txt): the smoke test must notice each
+python3 tools/mut_patterns.py # every mutation of the three lists still applies to the RTL (soc_check.sh runs it first)
 tools/soc_fits.sh "1 2" 4     # snapshot rtl/, rtl/gpu, rtl/soc; dc_top FIPR_SER=1/0, sh4_top FIPR_SER=1/0, gpu_top; table
 python3 tools/soc_table.py    # the table and the per-entity split again ($FITROOT)
 ```
 
 After merging newer `main` / `gpu` commits: run the three commands; nothing in `rtl/soc` depends on the internals of the
 blocks, only on `sh4_top`'s and `gpu_top`'s ports (docs/cpu.md 3.6, docs/gpu.md 11).
+
+The mutate scripts (`mutate.sh`, `gpu_mutate.sh`, `soc_mutate.sh`) name in their last line the mutations they could not
+run (the old text not in the RTL any more, or a build that failed) and exit non-zero for them: until 2026-11-10 they
+skipped those without counting them, and eleven of the GPU's list had gone unrun that way (docs/gpu.md 9).

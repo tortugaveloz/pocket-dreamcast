@@ -273,6 +273,9 @@ start:  LIT32   r14,0xBFFF0000
         bf      30b
         mov.l   @(32,r9),r3
         WR32    PVR+0x11C,r3            /* PT_ALPHA_REF */
+        LIT32   r2,PAR+0x94
+        mov.l   @r2,r3
+        WR32    PVR+0x074,r3            /* FPU_SHAD_SCALE (the modifier volumes' shadow) */
         /* the palette (1024 entries through the register port) */
         LIT32   r3,PALT
         LIT32   r4,PVR+0x1000

@@ -16,3 +16,9 @@ yuv_area @@ dc_top.sv @@ assign ta_area      = h.a[23] ? 2'd1 : @@ assign ta_are
 yuv_irq @@ dc_top.sv @@ irq_list_end[3:0], irq_yuv, irq_hblank, @@ irq_list_end[3:0], 1'b0, irq_hblank,
 yuv_word @@ ../gpu/gpu_yuv.sv @@ S_B0: if (vm_ready) begin vm_data <= word(1'b1); @@ S_B0: if (vm_ready) begin vm_data <= word(1'b0);
 yuv_next_mb @@ ../gpu/gpu_yuv.sv @@ (r_tex || mx == r_usz) ? wa : mb_a + 20'd4; @@ (r_tex || mx == r_usz) ? wa : mb_a + 20'd8;
+# the scene's punch-through list and modifier volumes (walker and tile accelerator) must reach the picture: the list
+# pointers, the alpha test with the program's PT_ALPHA_REF, the shadow with the program's FPU_SHAD_SCALE
+smoke_pt_list @@ ../gpu/gpu_olw.sv @@ wire         no_pt  = !type2 || rw[ro + 3'd5][31]; @@ wire         no_pt  = 1'b1;
+smoke_pt_at @@ ../gpu/gpu_top.sv @@ .in_at(sh_v && sh_pt), @@ .in_at(1'b0),
+smoke_mv_list @@ ../gpu/gpu_olw.sv @@ else if (ph == 2'd0 && !mvl && !p_omv[31] && !cmd_kp) begin @@ else if (1'b0) begin
+smoke_shad_reg @@ ../gpu/gpu_top.sv @@ 9'h01D: r_shad     <= reg_wdata[8:0]; @@ 9'h01D: r_shad     <= 9'h0FF;
