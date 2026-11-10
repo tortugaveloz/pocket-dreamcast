@@ -1,5 +1,5 @@
 // tb_isp.cpp : isp_tile against a C++ model of the same arithmetic (docs/gpu.md 5).
-//   Vtb +seed=N +tiles=N +tris=N +ttris=N +lat=0|1 +mesh
+//   Vtb +seed=N +tiles=N +tris=N +ttris=N +lat=0|1 +mesh +chase=1
 // The model is the specification: integer edge functions, the block-fixed depth plane, the float conversion, the depth
 // compare modes, the autosort layer order and the punch-through layers (the TSP's alpha test is played by a hash of
 // tag and pixel; the pixels that pass are sent back as cm_valid). The model itself is checked against an ideal computation (an exact
@@ -33,10 +33,10 @@ static uint64_t bits(uint64_t w, int lo, int n) { return (w >> lo) & ((1ull << n
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    int seed = 1, ntiles = 40, ntris = 60, nttris = 30, lat = 1, mesh = 0; double fsize = 0; long pairs = 0, frags = 0; int sparse = 0;
+    int seed = 1, ntiles = 40, ntris = 60, nttris = 30, lat = 1, mesh = 0; double fsize = 0; long pairs = 0, frags = 0; int sparse = 0, chase = 0; long nchase = 0;
     for (int i = 1; i < argc; i++) {
         sscanf(argv[i], "+seed=%d", &seed); sscanf(argv[i], "+tiles=%d", &ntiles); sscanf(argv[i], "+tris=%d", &ntris);
-        sscanf(argv[i], "+ttris=%d", &nttris); sscanf(argv[i], "+lat=%d", &lat); sscanf(argv[i], "+size=%lf", &fsize); sscanf(argv[i], "+sparse=%d", &sparse);
+        sscanf(argv[i], "+ttris=%d", &nttris); sscanf(argv[i], "+lat=%d", &lat); sscanf(argv[i], "+size=%lf", &fsize); sscanf(argv[i], "+sparse=%d", &sparse); sscanf(argv[i], "+chase=%d", &chase);
         if (!strcmp(argv[i], "+mesh")) mesh = 1;
     }
     std::mt19937_64 rng(seed);
@@ -130,14 +130,40 @@ int main(int argc, char **argv) {
             f.tag = (uint32_t)I(0, 0xFFFFFF); f.cmp = trans ? (I(0, 4) ? 6 : I(0, 7)) : (I(0, 3) ? 6 : I(0, 7)); f.zwd = I(0, 7) == 0;
             return f;
         };
+        // +chase=1: half of the triangles come as a pair -- a triangle with a flat bottom edge, then one with a flat top
+        // edge whose box starts on the row and in one of the three segments the first one's walk ends with (the second
+        // one's first segment is to a buffer word the first one has still to write: isp_tile's wait)
+        auto rpair = [&](bool trans, std::vector<Rec> &out) {
+            FTri a = rtri(trans), b = rtri(trans); Rec ra, rb;
+            int R = I(6, 24);
+            double yb = oy + R + 0.5 + U(0.1, 0.9), yt = oy + R + 0.5 - U(0.1, 0.9);
+            double xl = ox + I(0, 5) + U(0.1, 0.9), xr = ox + I(26, 31) + U(0.1, 0.9);
+            a.x[0] = U(xl, xr); a.y[0] = yb - U(4, 7.99); a.x[1] = xl; a.y[1] = yb; a.x[2] = xr; a.y[2] = yb;
+            a.z[0] = a.z[1] = a.z[2]; b.z[0] = b.z[1] = b.z[2];
+            if (!ta(a, ra)) return;
+            TSet q = tsetup(ra, tx, ty);
+            out.push_back(ra);
+            if (q.empty) return;
+            int rows = q.by1 - q.by0 + 1, d = I(0, 2), e = (rows & 1) ? q.seg1 - d : q.seg0 + d;
+            e = std::max(q.seg0, std::min(q.seg1, e));
+            double bx = ox + e * L + I(0, L - 1) + 0.5 + U(-0.4, 0.4);
+            b.x[0] = bx; b.y[0] = yt; b.x[1] = bx + U(4, 12); b.y[1] = yt + U(0, 0.3); b.x[2] = bx + U(0, 6); b.y[2] = yt + U(3, 9);
+            if (!ta(b, rb)) return;
+            out.push_back(rb); nchase++;
+        };
         cmds.push_back({0, tx, ty, bgz, 0, 0, {}});
         // opaque pass
         std::vector<uint32_t> zb(1024, bgz), tg(1024, 0), zf(1024, 0); std::vector<uint8_t> hit(1024, 0);
         cmds.push_back({1, 0, 0, 0, 0, 0, {}});
         int n = I(0, ntris);
         bool skip = sparse && t % sparse != 0;     // +sparse=N: only every N-th tile has triangles (stale buffer entries)
+        std::vector<Rec> ops;
         for (int k = 0; k < n; k++) {
-            Rec r; if (!ta(rtri(false), r)) continue;
+            if (chase && I(0, 1)) { rpair(false, ops); continue; }
+            Rec r; if (ta(rtri(false), r)) ops.push_back(r);
+        }
+        for (int k = 0; k < (int)ops.size(); k++) {
+            Rec r = ops[k];
             if (skip) continue;
             if (getenv("ONLY") && (t != atoi(getenv("ONLYTILE")) || k < atoi(getenv("ONLY")) || k > atoi(getenv("ONLYTO"))) ) continue;
             cmds.push_back({2, 0, 0, 0, 0, 0, r}); ntri_total++;
@@ -154,7 +180,11 @@ int main(int argc, char **argv) {
         // punch-through passes: the nearest layer first; a pixel whose alpha test passes takes the layer's depth and
         // leaves the later passes; another pass while a pixel failed and a layer is left
         std::vector<Rec> pts; int np = I(0, 2) ? I(0, nttris) : 0; if (skip || getenv("NOPT")) np = 0;
-        for (int k = 0; k < np; k++) { Rec r; if (ta(rtri(true), r)) { r.tag = ((uint32_t)k * 7919u + 3) & 0xFFFFFF; pts.push_back(r); } }
+        for (int k = 0; k < np; k++) {
+            if (chase && I(0, 1)) rpair(true, pts);
+            else { Rec r; if (ta(rtri(true), r)) pts.push_back(r); }
+        }
+        for (size_t k = 0; k < pts.size(); k++) pts[k].tag = ((uint32_t)k * 7919u + 3) & 0xFFFFFF;
         if (!pts.empty()) {
             std::vector<uint8_t> pv(1024, 0); std::vector<uint64_t> pk(1024, 0);
             for (int pass = 0;; pass++) {
@@ -186,7 +216,11 @@ int main(int argc, char **argv) {
         }
         // translucent passes
         std::vector<Rec> trs; int nt = I(0, nttris); if (skip) nt = 0;
-        for (int k = 0; k < nt; k++) { Rec r; if (ta(rtri(true), r)) { r.tag = (uint32_t)k * 7919u & 0xFFFFFF; trs.push_back(r); } }
+        for (int k = 0; k < nt; k++) {
+            if (chase && I(0, 1)) rpair(true, trs);
+            else { Rec r; if (ta(rtri(true), r)) trs.push_back(r); }
+        }
+        for (size_t k = 0; k < trs.size(); k++) trs[k].tag = (uint32_t)k * 7919u & 0xFFFFFF;
         if (trs.empty()) continue;
         std::vector<uint8_t> pv(1024, 0); std::vector<uint64_t> pk(1024, 0);
         for (int pass = 0;; pass++) {
@@ -284,6 +318,7 @@ int main(int argc, char **argv) {
     printf("  %d punch-through passes (up to %d a tile), %ld pixels passed the alpha test\n", nptpass, maxpt, ncommit);
     printf("  %ld triangle-tile pairs, %ld covered pixels: %.2f busy cycles a pair, %.2f pixels a pair\n", pairs, frags,
            (double)busy_cycles / std::max(1L, pairs), (double)frags / std::max(1L, pairs));
+    if (chase) printf("  %ld chasing pairs\n", nchase);
     delete m;
     return errors ? 1 : 0;
 }
