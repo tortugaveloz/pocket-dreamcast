@@ -14,9 +14,7 @@
 //   Vdc_top <smoke.bin> [+seed=N] [+tiles=N] [+ta=0|1] [+walker=0|1] [+maxcyc=N] [+lat=N] [+v]
 #include "Vdc_top.h"
 #include "verilated.h"
-#ifdef TBDBG
 #include "Vdc_top___024root.h"
-#endif
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -87,9 +85,11 @@ int main(int argc, char **argv) {
     std::vector<uint32_t> pal(1024);
     for (auto &q : pal) q = (uint32_t)rng();
     int pf = I(0, 3), txstride = I(1, 31);
-    int modes[] = {0, 1, 2, 3, 5, 6};
-    int mode = modes[I(0, 5)], dither = I(0, 1), kbit = I(0, 1), athr = I(0, 255);
-    int bpp = mode >= 4 ? 4 : 2;
+    int mode = I(0, 6), dither = I(0, 1), kval = I(0, 255), kbit = kval >> 7, athr = I(0, 255);
+    int bpp = mode >= 5 ? 4 : mode == 4 ? 3 : 2;
+    // the clip rectangle of the frame buffer (FB_X_CLIP, FB_Y_CLIP: they reset to nothing): everything, or part of it
+    int cx0 = 0, cx1 = 2047, cy0 = 0, cy1 = 1023;
+    if (I(0, 2) == 0) { cx0 = I(0, 400); cx1 = cx0 + I(0, 400); cy0 = I(0, 300); cy1 = cy0 + I(0, 300); }
     uint32_t stride8 = 640 * bpp / 8 + I(0, 4), sof = 0x100000 + 8 * I(0, 1000);
     uint32_t bgcol = (uint32_t)rng() & 0xFFFFFF;
     float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
@@ -292,6 +292,9 @@ int main(int argc, char **argv) {
         }
         for (int p = 0; p < 1024; p++) {
             uint32_t v = pack(cb[p], p, mode, dither, athr, kbit);
+            if (mode == 5) v = (v & 0xFFFFFF) | (uint32_t)kval << 24;
+            int px = tx * 32 + p % 32, py = ty * 32 + p / 32;
+            if (px < cx0 || px > cx1 || py < cy0 || py > cy1) continue;
             uint32_t a = sof + ((ty * 32 + p / 32) * stride8 * 8) + (tx * 32 + p % 32) * bpp;
             for (int b = 0; b < bpp; b++) fb_bytes.push_back({a + b, (uint8_t)((v >> (8 * b)) & 0xFF)});
         }
@@ -353,10 +356,11 @@ int main(int argc, char **argv) {
     // parameters, palette, regions and packets in main RAM
     uint32_t fb0 = sof + ty0 * 32 * stride8 * 8 + tx0 * 32 * bpp;      // the first tile's first pixel, 64-bit view
     uint32_t fb0_32 = ((fb0 & 4) << 20) | ((fb0 >> 1) & 0x3FFFFC);       // the same byte's word in the 32-bit view
-    uint32_t par[16] = {(uint32_t)(mode | dither << 3 | kbit << 15 | athr << 16), stride8, sof, bgz, bgcol, (uint32_t)txstride,
+    uint32_t par[16] = {(uint32_t)(mode | dither << 3 | kval << 8 | athr << 16), stride8, sof, bgz, bgcol, (uint32_t)txstride,
                         (uint32_t)pf, fogc, (uint32_t)aref, 0xA4000000u + fb0, (uint32_t)cmds.size(), 0xA5000000u + fb0_32,
                         (uint32_t)walker, rbase, pcfg, (uint32_t)regions.size()};
     for (int i = 0; i < 16; i++) w32(ram, 0x1F0000 + 4 * i, par[i]);
+    w32(ram, 0x1F0070, cx1 << 16 | cx0); w32(ram, 0x1F0074, cy1 << 16 | cy0);
     for (int i = 0; i < 1024; i++) w32(ram, 0x1F1000 + 4 * i, pal[i]);
     uint32_t src = 0x400000; long copied = 0;
     for (size_t k = 0; k < regions.size(); k++) {
@@ -395,6 +399,7 @@ int main(int argc, char **argv) {
         }
         (void)req; (void)addr; (void)burst; (void)cnt;
     };
+    long vnz = 0;                               // picture pixels that are not black (the read-out shows the texture block)
     while (!done && cyc < maxcyc) {
         bool rr, rv, rl, vr, vv, vl, er, ev, el; uint64_t rd, vd, ed;
         chan(cr, 0, 0, 0, &ram, (16 << 20) - 1, rr, rv, rd, rl, nrd[0]);
@@ -406,6 +411,7 @@ int main(int argc, char **argv) {
         m->ext_rd_ready = er; m->ext_rd_valid = ev; m->ext_rd_data = ed; m->ext_rd_last = el;
         m->ram_wr_ready = I(0, 3) != 0; m->vram_wr_ready = I(0, 3) != 0; m->ext_wr_ready = I(0, 3) != 0;
         m->clk = 0; m->eval();
+        if (m->vid_ce && m->vid_de && m->vid_rgb) vnz++;
 #ifdef TBDBG
         { auto *r = m->rootp; static long nb = 0, np = 0, nw = 0;
           if (r->dc_top__DOT__wr_req && r->dc_top__DOT__wr_ready && (r->dc_top__DOT__wr_addr >> 26) == 4 && nw++ < 40)
@@ -452,6 +458,11 @@ int main(int argc, char **argv) {
         if (r32(ram, 0x1E0060 + 4 * i) != r32(expect, a64)) rbad++;
     }
     if (rbad) { printf("%d words read back by the program differ\n", rbad); errors++; }
+    // the read-out ran while the frame was rendered (it shares the video-memory read channel): it showed something and
+    // never lacked a pixel. Its pixels themselves are checked in sim/gpu (tb_gpu, tb_video), not here.
+    if (done && (vnz < 500 || m->rootp->dc_top__DOT__u_gpu__DOT__vid_underflow)) {
+        printf("read-out: %ld picture pixels not black, underflow %d\n", vnz, (int)m->rootp->dc_top__DOT__u_gpu__DOT__vid_underflow); errors++;
+    }
     uint32_t rcount = r32(ram, 0x1E0000), vcount = r32(ram, 0x1E0004);
     if (tamode && done) {
         uint32_t lc = r32(ram, 0x1E0014), opb = r32(ram, 0x1E0018), itp = r32(ram, 0x1E001C);

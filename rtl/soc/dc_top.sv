@@ -86,6 +86,8 @@ module dc_top #(
     output logic        vid_vs,
     output logic        vid_de,
     output logic [23:0] vid_rgb,
+    output logic        vid_field,              // the field shown (0 the first; always 0 when not interlaced)
+    output logic        vid_il,                 // SPG_CONTROL's interlace bit
     // ---- observation (OBS = 1, testbench)
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
@@ -142,7 +144,7 @@ module dc_top #(
         .vm_wr_req(g_wr_req), .vm_wr_addr(g_wr_addr), .vm_wr_data(g_wr_data), .vm_wr_be(g_wr_be),
         .vm_wr_burst(g_wr_burst), .vm_wr_last(g_wr_last), .vm_wr_ready(g_wr_ready),
         .irq_render_done, .irq_list_end, .irq_vblank_in, .irq_vblank_out, .irq_hblank,
-        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb);
+        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il);
 
     // ============================================================================================ address decode
     typedef enum logic [2:0] { T_NUL, T_RAM, T_VRAM, T_EXT, T_PVR, T_SB, T_TA } tgt_t;

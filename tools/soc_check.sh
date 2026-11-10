@@ -1,7 +1,11 @@
 #!/bin/bash
 # soc_check.sh [quick] : every functional check of the combined tree, unchanged from the branches it merges:
 #   the CPU's regression (tools/regress.sh, FIPR_SER = 0 and 1), the GPU's block and end-to-end tests (sim/gpu: tb_isp,
-#   tb_tsp, tb_tex, tb_tcache, tb_front, tb_gpu with the commands and with the walker), and the combined design's smoke test (tools/soc_smoke.sh). Exit code 0 = everything passed.
+#   tb_tsp, tb_tex, tb_tcache, tb_front, tb_video, tb_gpu with the commands and with the walker), and the combined design's
+#   smoke test (tools/soc_smoke.sh). Exit code 0 = everything passed.
+#   full also runs the texel cache's contract check (sim/gpu/tcache_sets.cpp, exhaustive) and tb_gpu over seeds 1..240
+#   in its three modes (TA, walker, interim commands), each run under a time limit: a render that never ends (the texel
+#   cache's hang of 2026-11-10 showed in 2 of 240 TA seeds) is a failure, not a wait. SWEEP=n changes the 240.
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
 cd $T; rc=0; q=${1:-full}
@@ -11,7 +15,7 @@ echo "== CPU regression, FIPR_SER=0";  tools/regress.sh $q > $S/cpu0.log 2>&1 ||
 echo "== CPU regression, FIPR_SER=1";  FIPR_SER=1 tools/regress.sh $q > $S/cpu1.log 2>&1 || rc=1; grep -E 'FAILED|REGRESSION' $S/cpu1.log
 echo "== GPU tests"
 if [ $q = quick ]; then GS="1 2 3"; else GS="1 2 3 4 5 6 7 8 9 10"; fi
-( cd sim/gpu && make -s isp L=4 AUTOSORT=1 && make -s tsp && make -s gpu && make -s tex && make -s tcache && make -s front && make -s gput && make -s ta ) > $S/gpu_build.log 2>&1 || { echo "sim/gpu build failed"; rc=1; }
+( cd sim/gpu && make -s isp L=4 AUTOSORT=1 && make -s tsp && make -s gpu && make -s tex && make -s tcache && make -s front && make -s gput && make -s ta && make -s video && make -s video POL=0 && make -s sets ) > $S/gpu_build.log 2>&1 || { echo "sim/gpu build failed"; rc=1; }
 g=0
 for s in $GS; do
   sim/gpu/build_isp_L4_A1/Visp_tile +seed=$s +tiles=60 > $S/isp$s.log 2>&1 || { g=1; echo "tb_isp seed $s FAILED"; tail -2 $S/isp$s.log; }
@@ -26,7 +30,25 @@ for s in $GS; do
   sim/gpu/build_texel/Vtsp_texel +seed=$s > $S/texel$s.log 2>&1 || { g=1; echo "tb_tex (texel) seed $s FAILED"; tail -2 $S/texel$s.log; }
   sim/gpu/build_texdec/Vtsp_texdec +seed=$s > $S/texdec$s.log 2>&1 || { g=1; echo "tb_tex (texdec) seed $s FAILED"; tail -2 $S/texdec$s.log; }
 done
-[ $g = 0 ] && echo "GPU tests PASS (tb_isp, tb_tsp, tb_tex, tb_tcache, tb_front, tb_gpu in both modes; seeds $GS)" || rc=1
+for p in 0 1; do for s in 1 2; do
+  timeout 1200 sim/gpu/build_video_p$p/Vgpu_video +seed=$s > $S/video${p}_$s.log 2>&1 || { g=1; echo "tb_video POL=$p seed $s FAILED"; tail -2 $S/video${p}_$s.log; }
+done; done
+if [ $q != quick ]; then
+  sim/gpu/build_ta/tcache_sets > $S/sets.log 2>&1 || { g=1; echo "tcache_sets FAILED"; tail -2 $S/sets.log; }
+  N=${SWEEP:-240}; mkdir -p $S/sweep
+  sweep() {   # name, binary, arguments: seeds 1..N, eight at a time, 300 s each
+    seq 1 $N | xargs -P 8 -I{} bash -c "timeout 300 $2 +seed={} $3 > $S/sweep/$1_{}.log 2>&1; echo \$? >> $S/sweep/$1_{}.log"
+    local bad=0
+    for s in $(seq 1 $N); do
+      if ! grep -q ': PASS' $S/sweep/$1_$s.log || [ "$(tail -1 $S/sweep/$1_$s.log)" != 0 ]; then bad=$((bad+1)); echo "tb_gpu sweep ($1) seed $s FAILED or timed out"; fi
+    done
+    [ $bad = 0 ] && echo "tb_gpu sweep ($1): $N seeds PASS" || g=1
+  }
+  sweep ta $T/sim/gpu/build_gput/Vgpu_top "+ta=1"
+  sweep walker $T/sim/gpu/build_gput/Vgpu_top "+walker=1"
+  sweep interim $T/sim/gpu/build_gpu/Vgpu_top "+tiles=12"
+fi
+[ $g = 0 ] && echo "GPU tests PASS (tb_isp, tb_tsp, tb_tex, tb_tcache, tb_front, tb_video, tb_gpu in every mode; seeds $GS)" || rc=1
 echo "== dc_top smoke test"
 if [ $q = quick ]; then SOCARGS= tools/soc_smoke.sh "1 2 3" > $S/soc.log 2>&1 || rc=1
 else SOCARGS="+tiles=20 +lat=12" tools/soc_smoke.sh "1 2 3 4 5 6 7 8 9 10" > $S/soc.log 2>&1 || rc=1; fi

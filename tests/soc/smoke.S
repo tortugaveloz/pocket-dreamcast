@@ -203,6 +203,11 @@ start:  LIT32   r14,0xBFFF0000
         WR32    PVR+0x048,r3            /* FB_W_CTRL */
         mov.l   @(4,r9),r3
         WR32    PVR+0x04C,r3            /* FB_W_LINESTRIDE */
+        LIT32   r2,PAR+0x70
+        mov.l   @r2,r3
+        WR32    PVR+0x068,r3            /* FB_X_CLIP (resets to 0: nothing would be written) */
+        mov.l   @(4,r2),r3
+        WR32    PVR+0x06C,r3            /* FB_Y_CLIP */
         mov.l   @(12,r9),r3
         WR32    PVR+0x088,r3            /* ISP_BACKGND_D */
         mov.l   @(16,r9),r3
@@ -240,6 +245,16 @@ start:  LIT32   r14,0xBFFF0000
         bf      32b
         WRI     PVR+0x0D8,0x003B0063    /* SPG_LOAD: 100 x 60 (a short frame: 24,000 clocks) */
         WRI     PVR+0x0CC,0x0014000A    /* SPG_VBLANK_INT: in at line 10, out at 20 */
+        /* the read-out on while the frame is rendered: 60 x 26 pixels of 565 from the texture block (not checked pixel
+         * by pixel here: that it shows something and never lacks a pixel, sharing the read channel with the render) */
+        WRI     PVR+0x0D4,0x000A005A    /* SPG_HBLANK: from 90 to 10 */
+        WRI     PVR+0x0DC,0x00030032    /* SPG_VBLANK: from line 50 to line 3 */
+        WRI     PVR+0x0EC,0x0000000C    /* VO_STARTX */
+        WRI     PVR+0x0F0,0x00040004    /* VO_STARTY */
+        WRI     PVR+0x0E8,0x00000000    /* VO_CONTROL */
+        WRI     PVR+0x050,0x00480000    /* FB_R_SOF1: the block this program wrote */
+        WRI     PVR+0x05C,0x0010641D    /* FB_R_SIZE: 30 words by 26 lines, modulus 1 */
+        WRI     PVR+0x044,0x00800005    /* FB_R_CTRL: enable, 565, the fast pixel clock */
         WRI     SB+0x100,0xFFFFFFFF     /* ISTNRM: clear */
         WRI     SB+0x130,0x00000004     /* IML6NRM: render done (TSP) */
         WRI     SB+0x120,0x00000008     /* IML4NRM: V-blank in */
