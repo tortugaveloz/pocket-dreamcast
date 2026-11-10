@@ -50,6 +50,10 @@ build_front/Vtsp_front: $(FR) tb_front.cpp front_model.h
 tacheck: build_ta/ta_check
 build_ta/ta_check: ta_check.cpp ta_model.h isp_model.h front_model.h
 	mkdir -p build_ta && g++ -O2 -std=c++17 -o $@ ta_check.cpp
+# the texel cache's contract (at most two lines of one set in a quad), exhaustively: ./build_ta/tcache_sets
+sets: build_ta/tcache_sets
+build_ta/tcache_sets: tcache_sets.cpp front_model.h
+	mkdir -p build_ta && g++ -O2 -fopenmp -std=c++17 -o $@ tcache_sets.cpp
 
 # the tile accelerator against ta_model.h
 TA = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_ta_pkg.sv ../../rtl/gpu/gpu_ta.sv

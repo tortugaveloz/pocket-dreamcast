@@ -325,8 +325,18 @@ every younger quad and the FIFO's read pointer goes back to it (replay).
   port: four reads a clock; the register port shares the A ports, so a register access in the same clock squashes a
   palette quad) and the code book read; K5 code-book hit or miss and the decoders' inputs (commit); K8 out.
 * Two ways because a quad may need two lines of one set (a row-major texture whose rows wrap): with one way one line would
-  evict the other forever. **Contract**: a quad's four texels lie in at most two distinct lines of any set; quads made by
-  `tsp_texel` do (twiddled: two distinct lines of a quad never share a set; row-major: one line a row).
+  evict the other forever. **Contract**: a quad's four texels lie in at most two distinct lines of any set; a quad that
+  needed three never completes (the fill engine evicts one line for another forever: the render hangs).
+* The set of a line is `line[5:0] ^ line[6]` (bit 6 folded into bit 0; the tag is still address bits 22:11). With the
+  plain `line[5:0]` (as built until 2026-11-10) a row-major 16-bit texture 1024 texels wide (rows of 2048 bytes: the size
+  of a way) whose base is 8, 16 or 24 bytes into a line broke the contract in the quad that wraps in u: the row's last
+  line, the next row's first and its last are lines l, l + 64 and l + 128 (and a fourth with the wrap in v). That was
+  the hang of `tb_gpu +ta=1` seeds 30 and 182 (and seed 35 of branch `gpu`). Folded, l and l + 64 are never in one set.
+  `sim/gpu/tcache_sets.cpp` (`make sets`, no RTL, 40 s on 32 threads) checks the contract exhaustively: twiddled
+  layouts at 16, 8 and 4 bits a texel and VQ index bytes, every size 1..1024 squared at every base offset 0..4095,
+  row-major with rows of the width and of every stride 32..1024, every neighbouring pair of columns and rows with the
+  wrap: at most 2 lines of a set with the fold; 322,560 quads over two (up to 4 lines) without it, all of them 1024 wide
+  and row-major. `tb_tcache` drives those quads (the plain index hangs it: mutation `tc_set_fold`).
 * Code book (VQ): 256 entries of 8 bytes indexed by the entry's address (so one code book's 256 entries never collide);
   the entry's four texels in four banks by place, which a quad's four texels read at distinct places or at the same
   address. A miss reads one 8-byte entry.

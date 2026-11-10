@@ -114,3 +114,5 @@ gt_ta_area @@ gpu_top.sv @@ .ta_valid(ta_valid && ta_area == 2'd0) @@ .ta_valid(
 fr_hit_slot @@ tsp_front.sv @@ if (fill_end) begin hit1 <= 1'b1; slot1 <= victim; end @@ if (fill_end) begin hit1 <= 1'b1; end @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_k_stage @@ tsp_front.sv @@ lq6 <= lq; K6 <= kq; @@ lq6 <= lq; K6 <= K6; @@ gput @@ for s in 10 11 12; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
 fr_k_beat @@ tsp_front.sv @@ .we(bw_we && bw_beat == 4'd4), .wa(bw_slot), .wd(bw_d[61:50]), @@ .we(bw_we && bw_beat == 4'd5), .wa(bw_slot), .wd(bw_d[61:50]), @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
+tc_set_fold @@ tsp_tcache.sv @@ fq_d[23 * k + 5] = in_addr[k][5] ^ in_addr[k][11]; @@ fq_d[23 * k + 5] = in_addr[k][5]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_set_unfold @@ tsp_tcache.sv @@ ml[fk][0] ^ ml[fk][6], 2'b00} @@ ml[fk][0], 2'b00} @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
