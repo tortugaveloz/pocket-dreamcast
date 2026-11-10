@@ -1,7 +1,8 @@
 // tb_tcache.cpp : tsp_tcache against a model written from the definitions (docs/gpu.md 5c): every texel read straight
 // from a model of video memory (16-bit texel and its 32-bit pair, palette index byte / nibble -> palette entry, VQ index
 // byte -> code-book entry (base + index) in 8-byte units -> the texel's place), then decoded as tb_tex's model does.
-// Random textures and quads (neighbouring texels, some pairs of lines in one set, random far addresses), random memory
+// Random textures and quads (neighbouring texels, some pairs of lines in one set, the wrapping quads of a row-major
+// texture 1024 wide whose base is not on a line boundary: lines l, l + 64, l + 128, random far addresses), random memory
 // latency and ready, palette register reads and writes interleaved.   +seed=N +n=N
 #include "Vtsp_tcache.h"
 #include "verilated.h"
@@ -69,9 +70,14 @@ int main(int argc, char **argv) {
         uint32_t a0 = t.base + (I(0, 3) ? sa : (uint32_t)I(0, t.size - 1));
         if (mode == 0) a0 = (uint32_t)I(0, MEM - 1);                                         // anywhere
         int mul = I(1, 3);
+        // the quad at the last column of a row-major 16-bit texture 1024 wide (rows of 2048 bytes), wrapping in u and
+        // one time in four in v too (16 rows), its base 8, 16 or 24 bytes into a line
+        bool wrapq = mode == 2 && q.fmt <= 4 && !q.vq;
+        uint32_t wb = (uint32_t)I(0, (MEM - 65536) / 32) * 32 + 8 * I(1, 3); int wv = I(0, 14), wvw = I(0, 3) == 0;
         for (int k = 0; k < 4; k++) {
             uint32_t a;
-            if (mode == 1) a = a0 + (k >> 1) * 2048u * mul + (k & 1) * 2;            // two lines of one set (at most two)
+            if (wrapq) a = wb + 2048u * (wvw ? ((k >> 1) ? 0 : 15) : wv + (k >> 1)) + ((k & 1) ? 0 : 2046);
+            else if (mode == 1) a = a0 + (k >> 1) * 2048u * mul + (k & 1) * 2;            // two lines of one set (at most two)
             else a = a0 + (k & 1) * (q.fmt <= 4 && !q.vq ? 2 : 1) + (k >> 1) * t.row;     // a quad of a row-major texture
             a &= MEM - 1;
             if (q.fmt <= 4 && !q.vq) a &= ~1u;

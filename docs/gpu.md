@@ -325,8 +325,18 @@ every younger quad and the FIFO's read pointer goes back to it (replay).
   port: four reads a clock; the register port shares the A ports, so a register access in the same clock squashes a
   palette quad) and the code book read; K5 code-book hit or miss and the decoders' inputs (commit); K8 out.
 * Two ways because a quad may need two lines of one set (a row-major texture whose rows wrap): with one way one line would
-  evict the other forever. **Contract**: a quad's four texels lie in at most two distinct lines of any set; quads made by
-  `tsp_texel` do (twiddled: two distinct lines of a quad never share a set; row-major: one line a row).
+  evict the other forever. **Contract**: a quad's four texels lie in at most two distinct lines of any set; a quad that
+  needed three never completes (the fill engine evicts one line for another forever: the render hangs).
+* The set of a line is `line[5:0] ^ line[6]` (bit 6 folded into bit 0; the tag is still address bits 22:11). With the
+  plain `line[5:0]` (as built until 2026-11-10) a row-major 16-bit texture 1024 texels wide (rows of 2048 bytes: the size
+  of a way) whose base is 8, 16 or 24 bytes into a line broke the contract in the quad that wraps in u: the row's last
+  line, the next row's first and its last are lines l, l + 64 and l + 128 (and a fourth with the wrap in v). That was
+  the hang of `tb_gpu +ta=1` seeds 30 and 182 (and seed 35 of branch `gpu`). Folded, l and l + 64 are never in one set.
+  `sim/gpu/tcache_sets.cpp` (`make sets`, no RTL, 40 s on 32 threads) checks the contract exhaustively: twiddled
+  layouts at 16, 8 and 4 bits a texel and VQ index bytes, every size 1..1024 squared at every base offset 0..4095,
+  row-major with rows of the width and of every stride 32..1024, every neighbouring pair of columns and rows with the
+  wrap: at most 2 lines of a set with the fold; 322,560 quads over two (up to 4 lines) without it, all of them 1024 wide
+  and row-major. `tb_tcache` drives those quads (the plain index hangs it: mutation `tc_set_fold`).
 * Code book (VQ): 256 entries of 8 bytes indexed by the entry's address (so one code book's 256 entries never collide);
   the entry's four texels in four banks by place, which a quad's four texels read at distinct places or at the same
   address. A miss reads one 8-byte entry.
@@ -527,6 +537,142 @@ words): 300 tiles, five lists, about 7,500 clocks a frame.
 * Not built: the second volume of two-volume parameters, the object-list-set parameter, the YUV converter and
   direct-texture areas of the TA port (areas 1 and 2 are accepted and dropped as before).
 
+## 5g. The sync generator and the frame-buffer read-out (`rtl/gpu/gpu_spg.sv`, `gpu_fbread.sv`, `gpu_video.sv`, round 6)
+
+`gpu_video` is the two together: what `gpu_top` instantiates and the unit of the block test and of the stand-alone fit.
+
+### 5g.1 Registers
+
+Offsets and field positions: KallistiOS `pvr_regs.h` and the values its `video.c` writes for every mode (BSD); field
+meanings beyond what those values show are from memory of public register descriptions (Marcus Comstedt's pages, the
+dcemulation wiki) and are listed in 5g.6 where unconfirmed.
+
+| Offset | Register | Fields used | Stored only (read back) |
+|---|---|---|---|
+| `0x040` | VO_BORDER_COL | 23:0 RGB | 24 chroma |
+| `0x044` | FB_R_CTRL | 0 enable, 1 line double, 3:2 depth (0 0555, 1 565, 2 888 packed, 3 0888), 6:4 concat, 23 pixel clock (1: 27 MHz, 0: 13.5 MHz) | 15:8 chroma threshold, 21:16 strip size, 22 strip buffer enable |
+| `0x048` | FB_W_CTRL | 2:0 pack mode, 3 dither, 15:8 K value, 23:16 alpha threshold | |
+| `0x04C` | FB_W_LINESTRIDE | 8:0, in 8-byte units | |
+| `0x050`, `0x054` | FB_R_SOF1, FB_R_SOF2 | 22:2 | |
+| `0x05C` | FB_R_SIZE | 9:0 x (32-bit words a line, less one), 19:10 y (lines, less one), 29:20 modulus (words) | |
+| `0x060`, `0x064` | FB_W_SOF1, FB_W_SOF2 | 22:0 | |
+| `0x068` | FB_X_CLIP | 10:0 min, 26:16 max | |
+| `0x06C` | FB_Y_CLIP | 9:0 min, 25:16 max | |
+| `0x0C8` | SPG_HBLANK_INT | 9:0 line compare value, 13:12 mode, 25:16 the pixel of the interrupt | |
+| `0x0CC` | SPG_VBLANK_INT | 9:0 V-blank in line, 25:16 V-blank out line | |
+| `0x0D0` | SPG_CONTROL | 4 interlace | 0-2 sync polarities, 3 lock, 5 force field 2, 6 NTSC, 7 PAL, 8 sync direction, 9 csync on H |
+| `0x0D4` | SPG_HBLANK | 9:0 start, 25:16 end | |
+| `0x0D8` | SPG_LOAD | 9:0 hcount (pixels a line, less one), 25:16 vcount (lines a frame, less one) | |
+| `0x0DC` | SPG_VBLANK | 9:0 start, 25:16 end | |
+| `0x0E0` | SPG_WIDTH | 6:0 hsync width, 11:8 vsync width (lines) | 21:12 broad pulse width, 31:22 equalising pulse width |
+| `0x0E8` | VO_CONTROL | 3 blank video, 7:4 field mode, 8 pixel double; 0 hsync and 1 vsync polarity only with parameter `POL = 1` | 2 blank polarity, 21:16 pixel clock delay |
+| `0x0EC` | VO_STARTX | 9:0 | |
+| `0x0F0` | VO_STARTY | 9:0 field 1, 25:16 field 2 | |
+| `0x0F4` | SCALER_CTL | 17 interlace and 18 field select: together they send the render to FB_W_SOF2 | 15:0 vertical scale, 16 horizontal scale (the scaler is not built) |
+| `0x10C` | SPG_STATUS (read only) | 9:0 vertical counter, 10 field, 11 blank, 12 H-blank, 13 V-blank, 14 hsync, 15 vsync | |
+
+Reset values of the counters' registers (from memory, unconfirmed; software writes them all): SPG_LOAD `0x01060359`,
+SPG_HBLANK `0x007E0345`, SPG_VBLANK and SPG_VBLANK_INT `0x00150104`, SPG_HBLANK_INT `0x031D0000`, SPG_WIDTH's widths
+`0x3F` / 3, VO_CONTROL blank video and pixel double set, VO_STARTX `0x9D`, VO_STARTY `0x00150015`. The register RAM that
+serves the reads still returns 0 for a register that was never written. FB_X_CLIP and FB_Y_CLIP are 0 after reset: a
+render writes only pixel (0, 0) until software sets them (KallistiOS does, before the first render).
+
+### 5g.2 The pixel enable
+
+One 100 MHz clock; the pixel clock is the enable `vid_ce`. An accumulator adds 27 every clock and ticks when it passes
+100 (it then loses 100): exactly 27 ticks every 100 clocks, so the long-run rate is exactly 27 MHz for a 100 MHz clock;
+13.5 MHz is every other tick. Ticks are 3 or 4 clocks apart (27 MHz) or 7 or 8 (13.5 MHz), and no tick is ever more
+than one clock (10 ns) away from its ideal time: a jitter of under 10 ns peak to peak on a 37 ns or 74 ns period, with
+a pattern that repeats every 100 clocks (1 us). Every output (`vid_hs, vid_vs, vid_de, vid_field, vid_il, vid_rgb`)
+changes only in the clock of `vid_ce`; the three interrupts are one-clock pulses in that same clock. A scan line is
+exactly SPG_LOAD.hcount + 1 enables and a frame exactly (hcount + 1)(vcount + 1) enables (interlaced: two fields,
+(hcount + 1)(vcount + 1) / 2 each on average).
+
+A write to one of these registers acts on the next pixel. The test writes them in the clock after a `vid_ce` (two
+clocks at least before the next one, which the registered compares need); a write at another time may show for one
+pixel a compare of the old value.
+
+### 5g.3 Counters, syncs, interrupts
+
+* `hc` counts 0 .. hcount. `vc` counts 0 .. vcount and steps at the end of a line and, with interlace, also after pixel
+  hcount >> 1: **when interlaced, `vc`, SPG_VBLANK, SPG_VBLANK_INT, SPG_HBLANK_INT's line and SPG_STATUS count half
+  lines** (KallistiOS writes the same 524 for 480p and 480i, and 624 for PAL: 525 / 625 half lines a field). With an odd
+  number of half lines every other field starts in the middle of a line, which is what makes the fields interleave.
+  The field number toggles at `vc`'s wrap (always 0 without interlace). `lc` counts whole lines from the field's start.
+* H-blank is set when `hc` == SPG_HBLANK.start and cleared at .end; V-blank the same with `vc` (set wins when both are
+  equal). `vid_de` = neither.
+* `vid_hs` while `hc` <= hsync width; `vid_vs` while `vc` < vsync width in lines (twice as many half lines when
+  interlaced). Active high (`POL = 0`, `gpu_top`'s setting) or inverted by VO_CONTROL bits 0 / 1 = 0 (`POL = 1`).
+  No composite sync, no equalising or broad pulses: the Pocket's video output and its dock take separate syncs.
+* `irq_vblank_in` / `irq_vblank_out`: at the first pixel of the (half) line `vc` == SPG_VBLANK_INT's values.
+  `irq_hblank`: at pixel `hc` == SPG_HBLANK_INT[25:16] of -- mode 0 -- the line `vc` == [9:0]; mode 1: every [9:0]
+  lines (a down-counter reloaded at the field's start); mode 2: every line; mode 3: never.
+
+### 5g.4 The read-out
+
+* The window: the picture's first line is the line `lc` == VO_STARTY (the field's half; whole lines; at least 1), its
+  first pixel `hc` == VO_STARTX. FB_R_SIZE.y + 1 lines (each twice with line double) of FB_R_SIZE.x + 1 words: two
+  pixels a word in 0555 / 565, one in 0888, four in three words in 888 packed (bytes B, G, R upwards). 16-bit pixels
+  are widened with FB_R_CTRL's concat bits below each colour (two of them below 565's green). Pixel double shows each
+  pixel for two enables. A line ends with its last pixel or with the scan line, the picture with its last line or with
+  the field. Outside the window the border colour; while blanked (H or V, or VO_CONTROL bit 3) black.
+* The frame: the first line is at FB_R_SOF1 or FB_R_SOF2 (field mode 0: by the SPG's field; 1: the other one; 2: always
+  SOF1; 3: always SOF2), the next one FB_R_SIZE.x + modulus words after it (modulus 1: the lines touch; an interlaced
+  frame stored as one picture has modulus = one line + 1 and SOF2 = SOF1 + one line, as KallistiOS sets it).
+  **Addresses are linear in the 64-bit view of video memory, like the write-back's** (see 5g.6).
+* The fetch: at the end of the line before the picture's first, the fetcher starts and reads the whole picture ahead, a
+  line at a time, in bursts of four 64-bit beats on `gpu_top`'s read channel, into a FIFO of 256 beats (2 M10K, 68
+  bits a beat with the marks "first / last word valid", "line's last beat", "picture's last beat"); it asks for a burst
+  whenever four more beats fit. Beats of a burst beyond the line's end are dropped (a line of N words costs
+  ceil((N / 2 + 1) / 4) bursts at most). The FIFO's head is unpacked through two stages (32-bit word, pixel), three
+  clocks a pixel at most, which is the shortest distance of two enables.
+* A line the scan line cut leaves words in the FIFO: they are dropped (two clocks a word) before the next line's window.
+* `underflow` (sticky, a simulation probe in `gpu_top`): a picture pixel was not there in time (the border colour is
+  shown instead), or the dropping was not done when the next line ended. It never happens in the tests but with a
+  memory made too slow on purpose.
+
+### 5g.5 Bandwidth and the shared read channel
+
+The read-out needs the bytes it shows: 640 x 480 at 60 Hz is 36.9 MB/s in 16 bits (4.6 M beats/s, 1.15 M bursts/s),
+55.3 MB/s in 888, 73.7 MB/s in 0888; 480i and 240p are half. Measured in the block test with a memory of 0-20 clocks
+of latency and a 50 % ready (as `tb_gpu`'s; the real controller's figures will replace this): the channel is busy for
+the read-out 16.1 % of the time for VGA 565, 32.3 % for 0888, 24.5 % for 888, 8.0 % for NTSC 480i 565, 6.7 % for PAL
+576i-timed 480i 565 -- about 14 clocks a burst.
+
+In `gpu_top` the read channel has three users. The read-out asks with priority (`vm_urgent`) only while its FIFO holds
+fewer than 64 beats (a quarter; parameter `URG`); otherwise it takes the channel only when neither the TSP front end
+nor the object-list walker asks. A full FIFO is 2048 bytes: 1.6 lines of 640 x 16 bits, 0.8 of 0888. With priority
+below 64 beats the picture survives a wait of 64 beats' display time = 256 pixels of 16 bits (9.5 us at 27 MHz) or 128
+of 0888 (4.7 us) with the channel busy for others, i.e. one burst of another user (at most 4 beats and its latency)
+plus its own; a memory slower than about 40 clocks a burst (80 for 16 bits) cannot feed 640-wide 0888 at 27 MHz at all (the read-out then takes
+every burst and `underflow` reports it).
+
+### 5g.6 Unconfirmed, and deliberately different
+
+* **32-bit view.** On the console the frame buffer (read and write) is addressed in the 32-bit view of video memory
+  (two 4 MiB banks interleaved word by word in the 64-bit view). Here FB_R_SOF and FB_W_SOF are linear byte addresses
+  of the 64-bit view, on both sides, so render and read-out agree with each other, but software that draws into the
+  frame buffer itself through the 32-bit area (`0xA5000000`; KallistiOS's `vid_` functions, boot logos, 2D homebrew)
+  needs the bus side to map that area the same linear way, or both sides to change together. Interleaving on the
+  read-out side alone would double its beats (every beat would hold one useful word).
+* Half lines when interlaced (5g.3): deduced from the values KallistiOS writes, not from a description.
+* Exact pixel positions relative to the registers: where H-blank, hsync and the window start against `hc` (this design:
+  at equality, hsync from `hc` = 0) is unconfirmed to the pixel; a picture can be off by a pixel or two horizontally
+  against the console. VO_STARTY against `lc` likewise (a line).
+* Which field is "field 1" on the wire, and that field mode values other than 0-3 behave as 0.
+* SPG_HBLANK_INT modes (0 line compare, 1 every N lines, 2 every line) and the position field in 25:16: from memory.
+* SPG_STATUS's bit layout: from memory.
+* SCALER_CTL bits 17 and 18 selecting FB_W_SOF2 for the render: from memory.
+* FB_W_CTRL's K value as the whole top byte of 0888 and its bit 15 as the K bit of 0555: from memory.
+* FB_X_CLIP / FB_Y_CLIP: both limits included (KallistiOS writes width - 1 and height - 1).
+* The reset values (5g.1).
+
+### 5g.7 Not built
+
+The frame-buffer scaler and the flicker filter (SCALER_CTL's scale fields are stored), the strip buffer, the light-gun
+latches, composite sync and the equalising / broad pulses, VO_CONTROL's pixel-clock delay and blank polarity, chroma
+key of the border.
+
 ## 5b. The TSP back end as built (`rtl/gpu/tsp_shade.sv`)
 
 One pixel a clock: four texels (ARGB8888, already decoded) and the bilinear fractions, base and offset colours, the fog
@@ -613,14 +759,15 @@ PSRAMs' maximum synchronous clock.**
 | TA (parser, conversions, per-triangle setup of the ISP and TSP records, binning; section 5f) | 2,131 (1,908 in `gpu_top`) | 2 | 9 | **measured**, closes 100 MHz (+0.44 ns) |
 | `gpu_top` with the TA (round 5) | 8,952 | 46 | 129 | **measured**, closes 100 MHz on one seed of two (+0.064 ns) |
 | TSP remainder: table fog, background plane, punch-through path | 150-300 | 0-1 | 1 | estimate |
-| SPG and frame-buffer read-out | 300-450 | 0 | 2-4 | estimate |
+| SPG and frame-buffer read-out (`gpu_video`, section 5g; scaler and flicker filter not built) | 451 (331 in `gpu_top`: read-out 227, SPG 103) | 0 | 2 | **measured**, closes 100 MHz (+2.45 ns) |
+| `gpu_top` with the read-out and the complete write formats (round 6) | 9,363 | 46 | 131 | **measured**, closes 100 MHz on one seed of two (+0.319 ns) |
 | YUV converter (YUV420 input) | 150-250 | 1-2 | 1 | estimate |
 | Video-memory ports and arbitration | 150-300 | 0 | 0 | estimate |
 
 ### 8.2 Against the device
 
-GPU total (gpu-area.md): 10,100-11,000 ALMs, 47-49 DSP, 133-137 M10K, of which 8,952 ALMs, 46 DSP and 129 M10K are measured
-(`gpu_top`). The chip-level estimate: CPU 5,500 (FIPR/FTRV serial on the FMA unit) to 6,490 (parallel dot unit), intermediate fits,
+GPU total (gpu-area.md): 10,100-11,000 ALMs, 47-49 DSP, 133-137 M10K, of which 9,363 ALMs, 46 DSP and 131 M10K are measured
+(`gpu_top` with the read-out, round 6; the range itself was not recomputed in round 6). The chip-level estimate: CPU 5,500 (FIPR/FTRV serial on the FMA unit) to 6,490 (parallel dot unit), intermediate fits,
 AICA (ARM7 1,500-2,000, 64 channels 1,000-1,500, DSP 800-1,000), Holly's system side (bus, DMA, interrupts, GD-ROM, Maple)
 1,000-1,500, memory controllers (SDRAM + synchronous PSRAM: MIRLO64 measured +389 ALMs for the synchronous PSRAM controller
 over the asynchronous one) 800-1,100, APF bridge and video output about 1,000. MIRLO64 shows the practical ceiling: a full
@@ -691,6 +838,24 @@ count, the stamp wrap without its sweep (depth and tag), a blend factor, the alp
 stage late, the multiplication's 255 = 1 correction: all caught. (Wrapping a stamp earlier than 511 is not a bug: it only
 sweeps more often.)
 
+Round 6: `sim/gpu/tb_video.cpp` (`make video`, and `make video POL=0`) runs `gpu_video` against `video_model.h` on every
+clock: random register sets (counts, blanking, sync widths, interlace, both pixel clocks, the four depths, line and pixel
+doubling, modulus, the field modes, border, blanking bits) and random memory contents with a random latency (0-20) and
+`ready` at 50 %, register writes in mid-frame, then seven directed modes with the console's usual settings (VGA in 565,
+0888 and 888, 320 x 240 doubled, NTSC 480i and 240p, PAL) and a slow-memory case that must raise `underflow`: 300-1,500
+configurations on several seeds, both `POL` settings, pass. `tb_gpu.cpp` now checks `gpu_top`'s video outputs (pixel
+enable, syncs, blanking, RGB, the three interrupts) against the same model on every clock while rendering (a small video
+mode reading static memory competes for the read channel), renders in all seven packing formats including 888 packed, with
+a random K value, a random clip rectangle and either FB_W_SOF, and after the render points FB_R_SOF1 at the rendered frame
+and compares what comes out of the video port with the expected picture: 40 seeds each of `+ta=1`, `+walker=1` and the
+interim input pass, except seed 35 of `+ta=1`, which never finishes its render: the texel cache alternates between two
+lines of one set (reads of 0x4cdce0 and 0x4ccce0) for ever. That is not the read-out's: it happens with the read-out
+held off, and the tree before round 6 (`16794e5`) hangs the same way on seeds 30 and 182 of 240. Open, in `tsp_tcache` /
+`tsp_front`.
+
+Round 6's mutations (`tools/gpu_mutations.txt`, 50: sync generator 16, read-out 23, `gpu_top`'s arbiter 3 and write-back
+8): all 50 caught.
+
 ## 10. Sources
 
 Clean room. Read for behaviour and register/format names only; no code or tables copied.
@@ -734,6 +899,14 @@ Clean room. Read for behaviour and register/format names only; no code or tables
   after list from TA_OL_BASE, tile after tile) and TA_NEXT_OPB_INIT after them. The arithmetic, the records and the
   micro-programmed datapath are this design's own. The points listed as unconfirmed in section 5f are from memory of
   public descriptions (Marcus Comstedt's pages, the dcemulation wiki) or plain guesses, and are marked as such.
+* Round 6 (sync generator, read-out): KallistiOS `kernel/arch/dreamcast/hardware/video.c` and `pvr_regs.h` (BSD): the
+  register offsets and what each video mode writes -- the mode table (VGA 640 x 480: 524 lines, 857 clocks, picture at
+  x 172, y 40; NTSC interlaced: 524 / 857, x 164, y 18; PAL interlaced: 624 / 863, x 174, y 45), FB_R_CTRL (depth in
+  3:2, bit 23 for VGA, bit 1 line double), FB_R_SIZE (words - 1, lines - 1 << 10, modulus << 20; interlaced: modulus one
+  line + 1, half the lines, SOF2 one line after SOF1), SPG_CONTROL (`0x100`, `0x10` interlace, `0x40` NTSC, `0x80` PAL),
+  VO_CONTROL (bit 8 pixel double, bit 3 blank), VO_STARTY with a field each. The pixel-enable scheme, the fetcher and
+  the counters' structure are this design's own. Marcus Comstedt's register page could not be fetched this round (404):
+  everything section 5g.6 lists is from memory.
 * Not looked at: emulator sources (flycast, reicast, redream) and any Sega SDK document.
 * MIRLO64 (same author): `docs/rdp.md`, `docs/psram.md`, `docs/mips.md` for the Pocket's measured memory figures and area
   ceiling. No code taken.
@@ -750,7 +923,7 @@ The GPU as one block for the combined CPU + GPU design: plain synchronous ports 
 | Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB 64-bit view; one request at a time, `vm_rd_last` on its last beat. Shared (round 4) by the object-list walker (region entries as single beats, list blocks and ISP records as bursts) and the TSP front end (first): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
 | Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order. |
 | Interrupts | `irq_render_done, irq_list_end[4:0], irq_vblank_in, irq_vblank_out, irq_hblank` | one-clock pulses; round 5: `irq_list_end[l]` when the TA has closed list l (0 opaque, 1 opaque modifier volume, 2 translucent, 3 translucent modifier volume, 4 punch-through). |
-| Video | `vid_ce, vid_hs, vid_vs, vid_de, vid_rgb[23:0]` | a pixel every four clocks (25 MHz); line and frame lengths from SPG_LOAD (800 x 525 when zero), blanking from SPG_HBLANK / SPG_VBLANK; the picture is the border colour until the frame-buffer read-out is built. |
+| Video | `vid_ce, vid_hs, vid_vs, vid_de, vid_rgb[23:0], vid_field, vid_il` | round 6 (section 5g): `vid_ce` is the pixel enable, 27 or 13.5 in 100 clocks (FB_R_CTRL bit 23), 3-4 or 7-8 clocks apart; every video output changes only with it. Syncs active high, `vid_de` = not blanked, `vid_field` the field shown (0 when not interlaced), `vid_il` SPG_CONTROL's interlace bit. The picture is the frame buffer inside the VO_STARTX / VO_STARTY window, the border colour around it, black while blanked. |
 
 Parameters: `L` (ISP pixels a clock, 4), `AUTOSORT` (1), `YUV` (round 4: the texel decoders' YUV conversion, 1 logic, 0 DSP
 blocks), `INTERIM` (round 5, new, default 0: 1 keeps the interim ISP commands on area 3, for the tile-centric simulations
@@ -763,10 +936,30 @@ without a tag in the opaque pass take ISP_BACKGND_T's low 24 bits; a translucent
 and a render's first pass starts on an idle front end, which then forgets the previous render's parameters and texels),
 the TSP front end (`tsp_front`, sections 5c and 5d, with the palette RAM),
 the write-back (each finished tile packed by FB_W_CTRL into 64-bit beats, a 16-beat queue in block RAM, bursts of four to
-FB_W_SOF1 with FB_W_LINESTRIDE; the 888-packed format is written as 0888 until the write-back handles 3-byte pixels), and the
-sync generator. `sim/gpu/tb_gpu.cpp` runs it end to end against the models (random tiles of opaque and translucent
+FB_W_SOF1 or FB_W_SOF2 with FB_W_LINESTRIDE, inside FB_X_CLIP / FB_Y_CLIP), and the
+sync generator with the frame-buffer read-out (`gpu_video`, section 5g). `sim/gpu/tb_gpu.cpp` runs it end to end against the models (random tiles of opaque and translucent
 triangles with their TSP records and textures, every pack mode, dither, random latency and stalls of the video memory): 24
 seeds pass.
+
+**Round 6 changes to this interface** (sync generator, read-out, write formats):
+
+* Ports added: `vid_field`, `vid_il` (outputs). None removed or resized. `vid_ce` is no longer one clock in four: it
+  follows FB_R_CTRL bit 23 (section 5g.2), and after reset it is 13.5 MHz with the console's NTSC line and frame lengths
+  (858 x 263) instead of 800 x 525; the "zero means VGA" defaults of the interim sync generator are gone.
+* The read channel has a third user, the read-out: bursts of four beats at any 8-byte address of the frame buffer,
+  first in line when its FIFO is under a quarter, last otherwise (section 5g.5). The memory side sees nothing new.
+* `irq_vblank_in`, `irq_vblank_out`, `irq_hblank` follow SPG_VBLANK_INT and SPG_HBLANK_INT (with its modes); they come
+  in the clock of a `vid_ce`.
+* SPG_STATUS (`0x10C`) has the layout of section 5g.1 (the interim one had no field, blank and sync bits).
+* Registers newly used: VO_BORDER_COL's use is unchanged; FB_R_CTRL, FB_R_SOF1/2, FB_R_SIZE, SPG_CONTROL, SPG_WIDTH,
+  VO_CONTROL, VO_STARTX, VO_STARTY; on the write side FB_W_SOF2, FB_X_CLIP, FB_Y_CLIP, SCALER_CTL bits 17 / 18.
+* **FB_X_CLIP and FB_Y_CLIP now gate the write-back** (byte enables): they are 0 after reset, so software (or a test)
+  must write them before a render shows more than pixel (0, 0).
+* The write-back writes 888 packed as three bytes a pixel (it was written as 0888): 96 bytes a tile row, 12 beats, the
+  row's last burst reaching into the next tile's bytes with their byte enables as the clip says (the same bytes are
+  written again by that tile). The top byte of 0888 is FB_W_CTRL's K value (it was all ones or zeros by bit 15).
+* The write channel's beats of the write-back now carry byte enables (they were always `0xFF`).
+* Files added: `rtl/gpu/gpu_spg.sv`, `rtl/gpu/gpu_fbread.sv`, `rtl/gpu/gpu_video.sv`.
 
 **Round 5 changes to this interface** (for whoever instantiates `gpu_top`):
 

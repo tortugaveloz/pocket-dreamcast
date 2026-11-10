@@ -22,9 +22,15 @@
 //   (the texel's place in the 2 x 2 block), which the four texels of a quad always read at distinct places or at the same
 //   address. Palette (1024 x 32, PAL_RAM_CTRL's format): two copies, true dual port; the register port writes both
 //   (and reads copy 0) through their A ports.
-//   Contract: the four texels of a quad lie in at most two distinct lines of any one set. Quads made by tsp_texel do
-//   (twiddled textures: two distinct lines of a quad never share a set; row-major: one line a row in a set); a quad that
-//   needed three would never complete.
+//   Contract: the four texels of a quad lie in at most two distinct lines of any one set; a quad that needed three would
+//   never complete (the fill engine would evict one for another forever). The set of a line is its number's low six bits
+//   with bit 6 folded into bit 0 (line[5:0] ^ line[6]): with the plain low six bits a row-major texture 1024 texels wide
+//   (rows of 2048 bytes, the size of a way) whose base is not on a line boundary put three lines of one set in the quad
+//   that wraps in u (the row's last line, the next row's first and its last: lines l, l + 64, l + 128), and four with the
+//   wrap in v. Folded, l and l + 64 never share a set and no quad of tsp_texel needs more than two lines of one
+//   (sim/gpu/tcache_sets.cpp checks every layout, size, base and wrap exhaustively). The fold is done once, where a quad
+//   enters the FIFO (address bit 5 is stored as bit 5 ^ bit 11; the tag is still bits 22:11), and undone for the address
+//   of the line's read.
 //   VQ textures read code words as 16-bit texels (YUV422 code books are not supported: the texel is its own pair).
 module tsp_tcache #(
     parameter int PW    = 64,                   // payload bits
@@ -78,6 +84,8 @@ module tsp_tcache #(
     always_comb begin
         fq_d = {in_none, in_palsel, in_cbase, in_vq, in_fmt, in_sub[3], in_sub[2], in_sub[1], in_sub[0],
                 in_nib[3], in_nib[2], in_nib[1], in_nib[0], in_addr[3], in_addr[2], in_addr[1], in_addr[0]};
+        // the set's fold (header): from here on bit 5 of the four addresses is bit 5 ^ bit 11
+        for (int k = 0; k < 4; k++) fq_d[23 * k + 5] = in_addr[k][5] ^ in_addr[k][11];
     end
     logic [5:0] p_ra;
     // in_ready is a credit: the producer pushes while it is high and at most SLACK quads after it fell
@@ -281,7 +289,7 @@ module tsp_tcache #(
     logic [7:0]  swc;
     fst_t        fs;
     logic [3:0]  mm;                            // main: texels whose line is still to be filled
-    logic [17:0] ml [4];                        // their lines (address bits 22:5)
+    logic [17:0] ml [4];                        // their lines (address bits 22:5, bit 5 folded)
     logic [26:0] mw [4];                        // their sets' tag words
     logic        av [4], avw [4];               // another texel of the quad hits in the same set, on way avw
     logic [1:0]  fk, fkc;                       // the texel being served (main, code book)
@@ -301,7 +309,7 @@ module tsp_tcache #(
     always_comb begin
         vm_req   = fs == F_MREQ || fs == F_CREQ;
         vm_burst = fs == F_MREQ;
-        vm_addr  = fs == F_MREQ ? {ml[fk], 2'b00} : ce[fkc];
+        vm_addr  = fs == F_MREQ ? {ml[fk][17:1], ml[fk][0] ^ ml[fk][6], 2'b00} : ce[fkc];   // the fold undone
     end
     always_ff @(posedge clk) begin
         tg_we <= 1'b0; dt_we <= 1'b0; cb_we <= 1'b0;
