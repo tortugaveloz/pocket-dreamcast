@@ -164,8 +164,12 @@ module gpu_ta import gpu_ta_pkg::*; (
     wire         pg_done = rq_v && (u0.last || lastc_hit || chk_stop);
     wire         pg_abort = chk_stop;
     wire         fe = running && !hold && !pg_done;
+    // The micro-program sits in block RAM (2 M10K): its read register is the word register rq_bits, loaded when fe.
+    (* romstyle = "M10K" *) logic [UW-1:0] urom [0:255];
+    initial for (int i = 0; i < 256; i++) urom[i] = ta_rom(8'(i));
+    always_ff @(posedge clk) if (fe) rq_bits <= urom[pc];
     always_ff @(posedge clk) begin
-        if (fe) begin rq_bits <= ta_rom(pc); pc <= pc + 8'd1; end
+        if (fe) pc <= pc + 8'd1;
         rq_v <= fe;
         if (is_wait) wcnt <= u0.a == 0 ? 7'd0 : u0.a - 7'd1;
         else if (wcnt != 0) wcnt <= wcnt - 7'd1;
@@ -342,14 +346,25 @@ module gpu_ta import gpu_ta_pkg::*; (
     end
 
     // ---------------------------------------------------------------- E5: the shifts
+    // One shifter for both: an operation either normalises (left by nc5, the top 27 bits kept) or goes to its fixed
+    // point (right by sh5, arithmetic), never both. The left shift is the right shift of the bit-reversed value, so the
+    // normalised mantissa is t6[27:1] read backwards.
     logic signed [26:0] nm6;
     logic signed [9:0]  ne6;
     logic signed [56:0] t6;
     logic        vz6, vs6, shneg6;
-    wire  [55:0] nsh = v1 << nc5;
+    wire         fix5 = c[5].post == 3'(PO_FIX) || c[5].post == 3'(PO_FIXC);
+    logic [56:0] shx;
+    logic [112:0] shw;
+    always_comb begin
+        for (int i = 0; i < 56; i++) shx[i + 1] = fix5 ? v1[i] : v1[55 - i];
+        shx[0] = 1'b0;
+        shw = {{56{fix5 && v1[55]}}, shx} >> (fix5 ? sh5 : nc5);
+        for (int i = 0; i < 27; i++) nm6[i] = t6[27 - i];
+    end
     always_ff @(posedge clk) begin
-        nm6 <= nsh[55:29]; ne6 <= v1 == 0 ? 10'sd0 : 10'sd29 - $signed({4'b0, nc5}) + ea[5];
-        t6 <= $signed({v1, 1'b0}) >>> sh5;
+        ne6 <= v1 == 0 ? 10'sd0 : 10'sd29 - $signed({4'b0, nc5}) + ea[5];
+        t6 <= shw[56:0];
         vz6 <= v1 == 0; vs6 <= v1[55]; shneg6 <= shneg5;
     end
 

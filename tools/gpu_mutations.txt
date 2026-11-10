@@ -167,3 +167,8 @@ gt_wb_clip_xmax @@ gpu_top.sv @@ wo_x <= r_xclip_max && @@ wo_x < r_xclip_max &&
 gt_wb_clip_y @@ gpu_top.sv @@ wo_y >= r_yclip_min && wo_y <= r_yclip_max; @@ wo_y >= r_yclip_min; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
 gt_wb_sof2 @@ gpu_top.sv @@ wire  [22:0] sof_w = r_wfield2 ? r_fbw_sof2 : r_fbw_sof[22:0]; @@ wire  [22:0] sof_w = r_fbw_sof[22:0]; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
 gt_wb_sof2_bits @@ gpu_top.sv @@ r_wfield2  <= reg_wdata[17] && reg_wdata[18]; @@ r_wfield2  <= reg_wdata[17]; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+ta_urom_addr @@ gpu_ta.sv @@ if (fe) rq_bits <= urom[pc]; @@ if (fe) rq_bits <= urom[pc ^ 8'd64]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_shift_mode @@ gpu_ta.sv @@ wire         fix5 = c[5].post == 3'(PO_FIX) || c[5].post == 3'(PO_FIXC); @@ wire         fix5 = c[5].post == 3'(PO_FIX); @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_shift_fill @@ gpu_ta.sv @@ {{56{fix5 && v1[55]}}, shx} @@ {56'd0, shx} @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_shift_count @@ gpu_ta.sv @@ >> (fix5 ? sh5 : nc5); @@ >> sh5; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_shift_rev @@ gpu_ta.sv @@ nm6[i] = t6[27 - i]; @@ nm6[i] = t6[i + 1]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
