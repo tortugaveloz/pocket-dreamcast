@@ -256,11 +256,14 @@ tile) are dropped at c2.
 
 A walker visits the box's segments of L pixels, one a clock, left to right on even rows of the box and right to left on
 odd ones (no row-start values to keep), adding the steps to the edge and depth values. S1 computes per lane the three edge
-signs and the depth (`seg + i * step`), clamped to [0, 2^32); S2 counts the depth's leading zeros, and the buffers' read
-address is taken at its end; S3 makes the float (exponent `ze - lz`, 23 bits of mantissa) while the buffers' words arrive,
-checks their stamps and picks the background depth for stale entries; S4 compares and writes. A segment whose buffer word is
-still to be written by one of the two segments ahead of it waits (only at the start of a triangle that overlaps the previous
-one's last segments).
+signs and the depth (`seg + i * step`), clamped to [0, 2^32), and the buffers' read address is taken at its end; S2 counts
+the depth's leading zeros while the RAMs read; S3 makes the float (exponent `ze - lz`, 23 bits of mantissa) with the
+buffers' words in the RAMs' own output registers, checks their stamps and picks the background depth for stale entries;
+S4 compares and writes. A segment whose buffer word is still to be written by one of the three segments ahead of it waits
+(only at the start of a triangle that overlaps the previous one's last segments). The depth and candidate buffers are read
+through the block RAM's output register since 2026-11-10 (`gpu_sdpram` with `OREG = 1`): the address is taken a stage
+earlier and the word arrives in the same stage as before, so nothing else moves; the wait covers three segments instead
+of two.
 
 ### 5.4 Buffers
 
@@ -934,6 +937,12 @@ Result: 30 seeds x 5 configurations (L = 2, 4, 8 with autosort; L = 4, 8 without
 (1,100 tiles, and `+sparse=511`: one tile in 511 has triangles, so stale buffer entries meet a wrapped stamp) pass.
 Triangles sometimes share a constant depth, so the equal-depth cases of the compare modes and of the autosort order occur.
 
+`+chase=1` (2026-11-10) sends half of the triangles as a pair: one with a flat bottom edge, then one whose box starts on
+that edge's row, in one of the three segments the first one's walk ends with. The second triangle's first segment is then
+to a buffer word the first one has still to write, which is the rasteriser's wait (5.3); random scenes almost never
+produce it (dropping any of the wait's three terms went unnoticed by 60-tile random runs and is caught by `+chase=1`).
+30 seeds x 5 configurations pass.
+
 `sim/gpu/tb_tsp.cpp`: the TSP back end against its model: 2,048 opaque writes, then 20,000 random pixels (all instructions,
 blend factors, fog, offset, alpha test, a third of them on 8 pixels so that layers of one pixel follow each other closely),
 then both colour buffers read back in all seven packing formats with and without dither: 5 seeds pass.
@@ -952,8 +961,7 @@ translucent layer (the hazard needs a texel-cache miss on the previous layer's l
 with the same pixel; the testbench never produced it, and the simulation's check that `tsp_shade` never holds a pixel
 back would report it) and the caches' invalidation at a render's start (one render per test).
 
-MUTPARA
- Three mutants were
+Three mutants were
 equivalent and replaced (a square block's "along" rule, a shift whose difference is truncated away). Earlier rounds'
 deliberate bugs, checked by hand: the hazard window shortened (ISP and TSP), a compare
 mode's equality, the autosort key order, the "more layers" rule, the top-left bias, a slot freed early, the leading-zero
@@ -996,6 +1004,11 @@ with the clip's corners (5e.3) and the list was run again whole.
 
 With table fog (the same day; 31 more, 262 in all): the 31 new ones are caught, and the whole list was run again
 because the testbench's scenes changed with the fog's random registers: **259 of 262 caught**. Not caught: the same three (`gt_pass_drain`, `gt_inval`, `gt_pt_drain_ao`).
+
+With the ISP's buffers read through the RAMs' output registers (2026-11-10): seven mutations added (each of the wait's
+three terms, the depth and candidate read address taken a stage late, a RAM left without its output register: 269 in the
+list); the ISP's 23 were run again, all caught. `pt_commit_addr` now removes the punch-through pixel from the read
+address itself.
 
 Round 6's mutations (`tools/gpu_mutations.txt`, 50: sync generator 16, read-out 23, `gpu_top`'s arbiter 3 and write-back
 8): all 50 caught.
@@ -1142,6 +1155,7 @@ changes, by block (every one bit-exact against the block's model; mutations in `
 | Block | Change | Why |
 |---|---|---|
 | `isp_tile` | The depth and autosort compares start at the buffers' registered outputs; the 32-bit key compares are made in three parts and joined a stage later; the tag read-out registers both sets' words straight from the RAM and picks the set behind | The buffer's read data crossed a set select before the compare (candidate RAM -> `s4_gtp`); the tag select sat between the RAM and its output register |
+| `isp_tile` (2026-11-10) | The depth and candidate buffers are read through the block RAM's output register (`gpu_sdpram` `OREG = 1`), the address taken a stage earlier (5.3); the wait at a triangle's start covers three segments | RAM (2.9 ns from the clock to the word) -> stamp check -> three-part compare -> `s4_bet`, `s4_dok` failed in two seeds of six with the table fog; with the change `dc_top` closes on six of six (docs/soc.md 6.14) and `isp_tile` is 62 ALMs smaller |
 | `tsp_shade` | `HOLD` parameter; the colour buffer's two sets registered straight from the RAM, the set picked behind (same latency: the register existed) | RAM -> select -> blend was the back end's longest path in `dc_top` |
 | `tsp_texel` | The twiddle controls and the row multiply's operands come from registers a stage early; the fold (clamp, repeat, mirror) works on masks registered with the coordinate (`um0`, `vm0` = 2 * size - 1) instead of the size decoded in the stage; the mip offset's register is kept out of shift-register inference | `vsz0 -> w1` was the GPU's worst path; the mip offset had been merged into the shared delay-line RAM on the far side of the device |
 | `tsp_texdec` | YUV products from tables (`YUV = 3`) | area: 220 -> 160 ALMs a decoder (standalone) |

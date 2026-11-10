@@ -342,9 +342,9 @@ module isp_tile #(
     (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic        s1_zwd, s2_zwd, s3_zwd, s4_zwd;
 
     wire [AW-1:0] w_a = {w_y, w_seg};
-    // the buffers are read at the end of S2 and written at the end of S4: a segment waits while one of the two ahead of
-    // it is to the same word
-    wire hazard = (s1_v && s1_a == w_a) || (s2_v && s2_a == w_a);
+    // the buffers' read address is taken at the end of S1 and they are written at the end of S4: a segment waits while
+    // one of the three ahead of it is to the same word
+    wire hazard = (s1_v && s1_a == w_a) || (s2_v && s2_a == w_a) || (s3_v && s3_a == w_a);
     wire w_adv  = w_v && !hazard;
     wire w_rowend = w_dir ? (w_seg == w_seg0) : (w_seg == w_seg1);
     wire w_last = w_rowend && (w_y == w_y1);
@@ -395,14 +395,16 @@ module isp_tile #(
         end
     end
 
-    // ---- S2: leading zeros of each lane's depth; the buffers' read address is taken at the end of this cycle.
+    // ---- S2: leading zeros of each lane's depth. The buffers' read address is this stage's, taken as the stage is
+    //      loaded (rd_a); the word is in the RAM's output register at the end of the cycle.
     //      A punch-through pixel that passed the alpha test enters here (the rasteriser is idle then): its word is read
     //      for the depth of its candidate
+    wire [AW-1:0] rd_a = cm_valid ? cm_pix[9:LG] : s1_a;
     always_ff @(posedge clk) begin
         if (rst) begin s2_v <= 1'b0; s2_cm <= 1'b0; end
         else begin
             s2_v <= s1_v || cm_valid; s2_cm <= cm_valid;
-            s2_a <= cm_valid ? cm_pix[9:LG] : s1_a; s2_in <= cm_valid ? L'(1) << cm_pix[LG-1:0] : s1_in;
+            s2_a <= rd_a; s2_in <= cm_valid ? L'(1) << cm_pix[LG-1:0] : s1_in;
             s2_ze <= s1_ze; s2_tag <= s1_tag; s2_cmp <= s1_cmp; s2_zwd <= s1_zwd;
             for (int i = 0; i < L; i++) begin
                 logic [5:0] lz;
@@ -415,7 +417,7 @@ module isp_tile #(
     end
 
     // ---- S3: the depth as a float (exponent ze - lz, 23 bits of mantissa, computed from S2's registers) is in s3_zn
-    //      while the buffers' words arrive: the compares are made here, on the RAMs' outputs, and only their results
+    //      and the buffers' words are in the RAMs' output registers: the compares are made here and only their results
     //      go to S4 (the write enables are then two levels of logic from registers; the words themselves are not kept)
     function automatic logic zmode(input logic [2:0] m, input logic lt, input logic eq);
         case (m)
@@ -530,17 +532,17 @@ module isp_tile #(
     genvar i;
     generate for (i = 0; i < L; i++) begin : bank
         wire [AW-1:0] wa = sweeping ? sw_cnt : s4_a;
-        gpu_sdpram #(.W(40), .D(D)) u_depth (.clk, .we(sweeping ? sw_depth : we_d[i]), .wa, .wd(sweeping ? 40'd0 : wd_d[i]),
-                                             .ra(s2_a), .q(dq[i]));
+        gpu_sdpram #(.W(40), .D(D), .OREG(1'b1)) u_depth (.clk, .we(sweeping ? sw_depth : we_d[i]), .wa,
+                                                          .wd(sweeping ? 40'd0 : wd_d[i]), .ra(rd_a), .q(dq[i]));
         gpu_sdpram #(.W(64), .D(D)) u_tag0 (.clk, .we(sweeping ? sw_set[0] : (we_t[i] && !s)), .wa,
                                             .wd(sweeping ? 64'd0 : wd_t[i]), .ra(tsp_addr), .q(tq0[i]));
         gpu_sdpram #(.W(64), .D(D)) u_tag1 (.clk, .we(sweeping ? sw_set[1] : (we_t[i] && s)), .wa,
                                             .wd(sweeping ? 64'd0 : wd_t[i]), .ra(tsp_addr), .q(tq1[i]));
         if (AUTOSORT) begin : g_cand
-            gpu_sdpram #(.W(64), .D(D)) u_cand0 (.clk, .we(sweeping ? sw_set[0] : (we_c[i] && !s)), .wa,
-                                                 .wd(sweeping ? 64'd0 : wd_c[i]), .ra(s2_a), .q(cq0[i]));
-            gpu_sdpram #(.W(64), .D(D)) u_cand1 (.clk, .we(sweeping ? sw_set[1] : (we_c[i] && s)), .wa,
-                                                 .wd(sweeping ? 64'd0 : wd_c[i]), .ra(s2_a), .q(cq1[i]));
+            gpu_sdpram #(.W(64), .D(D), .OREG(1'b1)) u_cand0 (.clk, .we(sweeping ? sw_set[0] : (we_c[i] && !s)), .wa,
+                                                              .wd(sweeping ? 64'd0 : wd_c[i]), .ra(rd_a), .q(cq0[i]));
+            gpu_sdpram #(.W(64), .D(D), .OREG(1'b1)) u_cand1 (.clk, .we(sweeping ? sw_set[1] : (we_c[i] && s)), .wa,
+                                                              .wd(sweeping ? 64'd0 : wd_c[i]), .ra(rd_a), .q(cq1[i]));
         end else begin : g_nocand
             assign cq0[i] = '0;
             assign cq1[i] = '0;
