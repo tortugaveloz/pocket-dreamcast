@@ -19,6 +19,7 @@ if [ $q = quick ]; then GS="1 2 3"; else GS="1 2 3 4 5 6 7 8 9 10"; fi
 g=0
 for s in $GS; do
   sim/gpu/build_isp_L4_A1/Visp_tile +seed=$s +tiles=60 > $S/isp$s.log 2>&1 || { g=1; echo "tb_isp seed $s FAILED"; tail -2 $S/isp$s.log; }
+  sim/gpu/build_isp_L4_A1/Visp_tile +seed=$s +tiles=60 +chase=1 > $S/ispc$s.log 2>&1 || { g=1; echo "tb_isp (chase) seed $s FAILED"; tail -2 $S/ispc$s.log; }
   sim/gpu/build_tsp/Vtsp_shade +seed=$s > $S/tsp$s.log 2>&1 || { g=1; echo "tb_tsp seed $s FAILED"; tail -2 $S/tsp$s.log; }
   sim/gpu/build_gpu/Vgpu_top +seed=$s +tiles=12 > $S/gpu$s.log 2>&1 || { g=1; echo "tb_gpu seed $s FAILED"; tail -2 $S/gpu$s.log; }
   sim/gpu/build_gpu/Vgpu_top +seed=$s +tiles=12 +walker=1 > $S/gpuw$s.log 2>&1 || { g=1; echo "tb_gpu (walker) seed $s FAILED"; tail -2 $S/gpuw$s.log; }

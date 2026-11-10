@@ -716,7 +716,34 @@ made in the cycle the word arrives). Reading the buffers a stage earlier through
 next change (docs/gpu.md 5.4).
 
 The criterion from here on (the project owner's, 2026-11-10): **one seed in three closing is enough**. Checks on
-`5faafcb`: `tools/soc_check.sh full` passes.
+`5faafcb`: the CPU regressions and the GPU tests of `tools/soc_check.sh full` pass; the smoke test did not build there
+(the shading model takes the vertex fog colour as well). From `d8e1c2b` the smoke program writes FOG_COL_VERT,
+FOG_DENSITY and FOG_TABLE from the parameter block and passes (ten seeds, both FIPR builds); a wrong density, a short
+table or a wrong vertex fog colour each fail it.
+
+### 6.14 2026-11-10: the ISP's buffers read through the RAM output register
+
+`984852c` (gpu `f5bef89`, docs/gpu.md 5.3), fitted before the merge from a snapshot that is this tree file for file.
+Same build as 6.13; DSP 53 and M10K 168 in all six.
+
+| seed | ALMs | registers | LABs | setup 85 C | setup 0 C | worst hold | closes |
+|---|---|---|---|---|---|---|---|
+| 1 | 14,486 | 16,051 | 1,728 | +0.273 | **+0.016** | +0.109 | **yes** |
+| 2 | 14,499 | 16,131 | 1,729 | +0.393 | **+0.368** | +0.033 | **yes** |
+| 3 | 14,439 | 16,089 | 1,737 | +0.666 | **+0.595** | +0.101 | **yes** |
+| 4 | 14,488 | 16,016 | 1,742 | +0.457 | **+0.333** | +0.075 | **yes** |
+| 5 | 14,478 | 16,105 | 1,749 | **+0.122** | +0.216 | +0.040 | **yes** |
+| 6 | 14,485 | 15,985 | 1,724 | +0.643 | **+0.287** | +0.040 | **yes** |
+
+**Six seeds of six close** (two in 6.13). Mean 14,479 ALMs (+9), 16,063 registers; `isp_tile` 2,258 -> 2,196 ALMs on
+seed 1 (the words' registers are the RAMs' own). The depth and candidate buffers' address is taken at the end of S1
+instead of S2 and the word comes out of the block RAM's output register in S3, the stage it arrived in before: no
+latency changes, and the wait at a triangle's start covers three segments instead of two (a triangle whose first
+segment is one of the previous triangle's last three: one clock more, there only). The CPU's `m.t_val` paths that
+failed in two seeds of 6.13 are met here without a change to the CPU (not analysed further; the likely reason is
+that the fitter no longer spends its effort on the ISP's paths).
+
+Checks on `984852c`: `tools/soc_check.sh full` passes.
 
 ## 7. Headroom for the rest of the console
 
