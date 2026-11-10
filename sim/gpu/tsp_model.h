@@ -5,9 +5,10 @@ static int lerp8(int a, int b, int f) { return (a + (((b - a) * f + 128) >> 8)) 
 static int mul8(int x, int y) { return (x * (y + (y >> 7))) >> 8; }
 static int blend8(int a, int b, int f) { return (a + (((b - a) * (f + (f >> 7)) + 128) >> 8)) & 0xFF; }
 static int C(uint32_t c, int i) { return (c >> (i * 8)) & 0xFF; }
-struct Px { int buf, pix; uint32_t t[4]; int fu, fv; uint32_t base, off; int fogf, tex, inst, ita, ua, offs, fog, sf, df, at; };
+struct Px { int buf, pix; uint32_t t[4]; int fu, fv; uint32_t base, off; int fogf, tex, inst, ita, ua, offs, fog, sf, df, at, fogv = 0; };
 
-static uint32_t shade(const Px &p, uint32_t dst, uint32_t fogc, int aref, bool &pass) {
+// fogc: FOG_COL_RAM (table fog); fogcv: FOG_COL_VERT (vertex fog, p.fogv)
+static uint32_t shade(const Px &p, uint32_t dst, uint32_t fogc, uint32_t fogcv, int aref, bool &pass) {
     uint32_t t[4]; for (int k = 0; k < 4; k++) t[k] = p.ita ? (p.t[k] | 0xFF000000u) : p.t[k];
     uint32_t tex = 0;
     for (int i = 0; i < 4; i++) {
@@ -22,7 +23,7 @@ static uint32_t shade(const Px &p, uint32_t dst, uint32_t fogc, int aref, bool &
     col[3] = !p.tex ? C(p.base, 3) : (p.inst <= 1) ? ta : p.inst == 2 ? C(p.base, 3) : mul8(ta, C(p.base, 3));
     for (int i = 0; i < 3; i++) { int sum = col[i] + (p.offs ? C(p.off, i) : 0); col[i] = sum > 255 ? 255 : sum; }
     if (!p.ua) col[3] = 255;
-    if (p.fog) for (int i = 0; i < 3; i++) col[i] = blend8(col[i], C(fogc, i), p.fogf);
+    if (p.fog) for (int i = 0; i < 3; i++) col[i] = blend8(col[i], C(p.fogv ? fogcv : fogc, i), p.fogf);
     int sa = col[3], da = C(dst, 3); uint32_t out = 0;
     for (int i = 0; i < 4; i++) {
         int s = col[i], d = C(dst, i), fs, fd;

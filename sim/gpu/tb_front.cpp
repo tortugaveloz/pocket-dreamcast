@@ -26,6 +26,9 @@ int main(int argc, char **argv) {
     std::vector<uint32_t> pal(1024);
     for (auto &p : pal) p = (uint32_t)rng();
     int pf = I(0, 3), stride = I(1, 31); uint32_t bg = (uint32_t)rng(), bgtsp = (uint32_t)rng();
+    // fog: any mantissa (now and then zero), exponents that put 1/w * density below, in and above the table
+    fm::fogcfg.den = (I(0, 15) ? I(1, 255) : 0) << 8 | (I(-6, 18) & 0xFF);
+    for (auto &e : fm::fogcfg.tab) e = (uint16_t)rng();
     // triangles and their records
     struct Tri { fm::FVert v[3]; fm::TRec r; uint32_t tag; };
     std::vector<Tri> tris;
@@ -95,11 +98,18 @@ int main(int argc, char **argv) {
     Vtsp_front *m = new Vtsp_front;
     auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
     m->rst = 1; m->in_valid = 0; m->pal_we = 0; m->pal_re = 0; m->vm_ready = 0; m->vm_valid = 0; m->inval = 0;
-    m->pal_fmt = pf; m->stride = stride; m->bg_col = bg;
+    m->pal_fmt = pf; m->stride = stride; m->bg_col = bg; m->fog_we = 0;
+    {   // FOG_DENSITY as gpu_top hands it over: the mantissa's leading one at bit 7
+        int fm_ = (fm::fogcfg.den >> 8) & 0xFF, fe_ = (int8_t)(fm::fogcfg.den & 0xFF);
+        if (fm_) while (!(fm_ & 0x80)) { fm_ <<= 1; fe_--; }
+        m->fog_m = fm_; m->fog_e = fe_ & 0x1FF;
+    }
     m->bg_bl = (bgtsp >> 20 & 1) << 6 | bgtsp >> 26;
     tick(); tick(); m->rst = 0;
     for (int i = 0; i < 1024; i++) { m->pal_we = 1; m->pal_a = i; m->pal_wd = pal[i]; tick(); }
-    m->pal_we = 0; m->inval = 1; tick(); m->inval = 0;
+    m->pal_we = 0;
+    for (int i = 0; i < 128; i++) { m->fog_we = 1; m->fog_wa = i; m->fog_wd = fm::fogcfg.tab[i]; tick(); }
+    m->fog_we = 0; m->inval = 1; tick(); m->inval = 0;
     struct R { uint32_t addr; int beats, wait, sent; bool on; } rq{0, 0, 0, 0, false};
     long reqs = 0, errs = 0, cyc = 0, outn = 0, fields = 0;
     size_t pi = 0, got = 0;
@@ -129,7 +139,7 @@ int main(int argc, char **argv) {
                        m->out_offs != e.offs || m->out_fog != e.fog || m->out_sf != e.sf || m->out_df != e.df;
             if (!p.bg) {
                 bad |= m->out_off != e.off || m->out_inst != e.inst || m->out_ita != e.ita || m->out_ua != e.ua;
-                if (e.fog) bad |= m->out_fogf != e.fogf;
+                if (e.fog) bad |= m->out_fogf != e.fogf || m->out_fogv != e.fogv;
                 if (e.tex) {
                     bad |= m->out_fu != e.fu || m->out_fv != e.fv;
                     for (int k = 0; k < 4; k++) bad |= m->out_t[k] != e.t[k];
@@ -152,6 +162,7 @@ int main(int argc, char **argv) {
         else if (rq.on && rq.wait > 0) rq.wait--;
     }
     bool ok = errs == 0 && got == px.size();
+    printf("table fog: %ld pixels below the table, %ld in it, %ld above\n", fm::fogstat[0], fm::fogstat[1], fm::fogstat[2]);
     printf("tsp_front seed %d: %zu pixels of %zu triangles, %ld cycles (%.2f pixels/clk), %ld memory reads: %s (%ld errors)\n",
            seed, got, tris.size(), cyc, (double)got / cyc, reqs, ok ? "PASS" : "FAIL", errs);
     delete m;

@@ -31,7 +31,11 @@
 //   texel     UL = U >> level; bilinear: (UL - 128) >> 8 and its low 8 bits as the fraction; point: UL >> 8, fraction 0
 //   mip level byte offsets (level of side 2^k, T(k) = (4^k - 1) / 3 texels before it): 16-bit 6 + 2 T(k), 8-bit
 //             3 + T(k), 4-bit 3 + (T(k) + 1) / 2, VQ (index bytes) 0 for 1 x 1, else 1 + T(k - 1)   -- unconfirmed
-//   fog       vertex fog (TSP fog mode 1): the factor is the offset colour's alpha; table fog not built (no fog)
+//   fog       TSP fog mode 1 (vertex): the factor is the offset colour's alpha. Mode 0 (table): s = 1/w * FOG_DENSITY
+//             (mantissa Q1.7 * 2^exponent) clamped to [1, 256); the table's entry is {log2 s (3 bits), the next 4 bits
+//             of s}, the 8 bits after them go from the entry's high byte to its low byte (the next entry's value):
+//             f = hi + (((lo - hi) * frac) >> 8). The product uses the top 13 bits of 1/w's mantissa. Mode 3 (the
+//             table's value as the pixel's alpha): not built, no fog
 // Pipeline: stage 1 holds the pixel and looks its tag up in an 8-entry parameter cache (a miss holds the input while the
 // record is read; the victim is a slot no pixel in stages 2-15 uses); after it the pipeline never stops: stage 15 writes
 // the quad into the texel cache's FIFO (in_ready is its credit, SLACK quads of margin), whose output is the pixel.
@@ -56,6 +60,11 @@ module tsp_front #(
     input  logic [31:0] bg_col,                 // the background plane: base colour,
     input  logic [6:0]  bg_bl,                  // use alpha, source factor, destination factor
     input  logic [4:0]  stride,                 // TEXT_CONTROL
+    input  logic [7:0]  fog_m,                  // FOG_DENSITY normalised: the mantissa with bit 7 set (0: no density)
+    input  logic signed [8:0] fog_e,            // and the exponent that goes with it
+    input  logic        fog_we,                 // FOG_TABLE
+    input  logic [6:0]  fog_wa,
+    input  logic [15:0] fog_wd,
     input  logic [1:0]  pal_fmt,                // PAL_RAM_CTRL
     input  logic        pal_we,
     input  logic        pal_re,
@@ -82,11 +91,12 @@ module tsp_front #(
     output logic        out_tex,
     output logic [1:0]  out_inst,
     output logic        out_ita, out_ua, out_offs, out_fog,
+    output logic        out_fogv,               // the fog is vertex fog (FOG_COL_VERT), else the table's (FOG_COL_RAM)
     output logic [2:0]  out_sf, out_df,
     output logic        idle
 );
     localparam int NS = 8;                      // parameter-cache slots
-    localparam int PW = 112;                    // payload through the texel cache
+    localparam int PW = 113;                    // payload through the texel cache
 
     // =================================================================================================
     // Parameter cache: tags in registers, the beats in RAMs
@@ -426,15 +436,38 @@ module tsp_front #(
             else begin off15[8*(j-4) +: 8] <= bgs[14] ? 8'd0 : cc; offr15[8*(j-4) +: 8] <= cc; end
         end
     end
-    // the payload: {pix, buf, fu, fv, base, off, fogf, tex, inst, ita, ua, offs, fog, sf, df}
+    // table fog, stages 3-8, then carried to stage 15
+    logic [20:0] fg_p3;                           // 1/w's mantissa * the density's: Q2.19 in [1, 4)
+    logic signed [10:0] fg_x3;                    // the exponents' sum
+    logic [6:0]  fg_i4;
+    logic [7:0]  fg_f4, fg_f5, fg_f6, fg_h6, fg_h7, fg_t8, fg_t15;
+    logic [15:0] fg_q;
+    logic signed [8:0]  fg_d6;
+    logic signed [17:0] fg_m7;
+    gpu_sdpram #(.W(16), .D(128)) u_fog (.clk, .we(fog_we), .wa(fog_wa), .wd(fog_wd), .ra(fg_i4), .q(fg_q));
+    always_ff @(posedge clk) begin
+        logic signed [10:0] x; logic [11:0] mant;
+        fg_p3 <= {1'b1, f2[22:11]} * fog_m;
+        fg_x3 <= $signed({3'b0, e2}) - 11'sd127 + 11'(fog_e);
+        x = fg_x3 + $signed({10'd0, fg_p3[20]}); mant = fg_p3[20] ? fg_p3[19:8] : fg_p3[18:7];
+        if (fog_m == 8'd0 || x < 0) {fg_i4, fg_f4} <= '0;
+        else if (x > 7) {fg_i4, fg_f4} <= '1;
+        else {fg_i4, fg_f4} <= {x[2:0], mant};
+        fg_f5 <= fg_f4;
+        fg_f6 <= fg_f5; fg_h6 <= fg_q[15:8]; fg_d6 <= $signed({1'b0, fg_q[7:0]}) - $signed({1'b0, fg_q[15:8]});
+        fg_m7 <= fg_d6 * $signed({1'b0, fg_f6}); fg_h7 <= fg_h6;
+        fg_t8 <= fg_h7 + fg_m7[15:8];
+    end
+    gpu_delay #(.W(8), .N(7)) u_dfog (.clk, .d(fg_t8), .q(fg_t15));
+    // the payload: {pix, buf, fu, fv, base, off, fogf, tex, inst, ita, ua, offs, fog, fogv, sf, df}
     logic [PW-1:0] pay;
     logic        bg15;
     always_comb begin
         logic tex, offs, fog;
         bg15 = pinfo15[11];
-        tex = fl15[12] && !bg15; offs = fl15[13] && !bg15; fog = fl15[5:4] == 2'd1 && !bg15;
-        pay = {pinfo15[9:0], pinfo15[10], fu15, fv15, base15, off15, offr15[31:24],
-               tex, fl15[1:0], fl15[2], bg15 ? bg_bl[6] : fl15[3], offs, fog,
+        tex = fl15[12] && !bg15; offs = fl15[13] && !bg15; fog = !fl15[5] && !bg15;
+        pay = {pinfo15[9:0], pinfo15[10], fu15, fv15, base15, off15, fl15[4] ? offr15[31:24] : fg_t15,
+               tex, fl15[1:0], fl15[2], bg15 ? bg_bl[6] : fl15[3], offs, fog, fl15[4],
                bg15 ? bg_bl[5:3] : fl15[11:9], bg15 ? bg_bl[2:0] : fl15[8:6]};
     end
     logic [PW-1:0] opay;
@@ -450,7 +483,7 @@ module tsp_front #(
         .vm_data, .vm_last, .out_valid, .out_argb(out_t), .out_pay(opay), .idle(tc_idle));
     assign credit = tc_ready;
     assign {out_pix, out_buf, out_fu, out_fv, out_base, out_off, out_fogf, out_tex, out_inst, out_ita, out_ua, out_offs,
-            out_fog, out_sf, out_df} = opay;
+            out_fog, out_fogv, out_sf, out_df} = opay;
 
     // =================================================================================================
     // Parameter fetch, and the video-memory read channel shared with the texel cache
