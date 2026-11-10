@@ -220,12 +220,4 @@ module gpu_fbread #(
         end
         if (rst) begin armed <= 1'b0; vact <= 1'b0; underflow <= 1'b0; rgb <= '0; end
     end
-`ifdef VTRACE
-    always_ff @(posedge clk) begin
-        if (flush) $display("T flush st %0d", st);
-        if (fw_we) $display("T push wp %0d d %h ba %h", wp, fw_d, ba);
-        if (wfill) $display("T wfill rp %0d fq %h use_hi %0d popb %0d avail %0d", rp, fq, use_hi, popb, avail);
-        if (ce && lev) $display("T lev vact %0d armed %0d match %0d drain %0d pv %0d", vact, armed, match, drain, pv);
-    end
-`endif
 endmodule

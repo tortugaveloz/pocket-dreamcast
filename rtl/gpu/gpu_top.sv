@@ -10,14 +10,15 @@
 //                   of the 8 MiB (64-bit view), bursts of four beats; one beat per vm_*_ready.
 //   Interrupts      one-clock pulses: render done, the five list ends (zero until the TA exists), V-blank in and out,
 //                   H-blank.
-//   Video           pixel enable (a pixel every four clocks), syncs, display enable, RGB888.
+//   Video           pixel enable (27 or 13.5 MHz as 27 or 13.5 enables in 100 clocks), syncs, display enable, field,
+//                   RGB888: the sync generator and the frame-buffer read-out (gpu_video, docs/gpu.md 5g).
 //
 // Inside: the registers, the interim command decoder, the ISP (isp_tile), a tile sequencer that reads each finished
 // pass's tags and 1/w and offers them a pixel a clock to the TSP front end (tsp_front: the polygon's parameters read from
 // video memory by its tag, interpolation, mip level, texel cache and decoders; pixels without a tag in the opaque pass
 // take ISP_BACKGND_T's low 24 bits until the background plane is built), the TSP back end (tsp_shade), the write-back of
-// each finished tile to FB_W_SOF1 with FB_W_LINESTRIDE in the format of FB_W_CTRL (888 packed is written as 0888), and
-// the sync generator (the picture is the border colour until the frame-buffer read-out is built).
+// each finished tile to FB_W_SOF1 with FB_W_LINESTRIDE in the format of FB_W_CTRL inside FB_X_CLIP / FB_Y_CLIP, and the
+// sync generator with the frame-buffer read-out (gpu_video), which shares the read channel.
 // A tag is the address of the triangle's parameter record in 32-byte units (docs/gpu.md 5d).
 //
 // Interim ISP command (ta_area 3), bits of the burst's beats {beat5 .. beat0}:
@@ -72,7 +73,9 @@ module gpu_top #(
     output logic        vid_hs,
     output logic        vid_vs,
     output logic        vid_de,
-    output logic [23:0] vid_rgb
+    output logic [23:0] vid_rgb,
+    output logic        vid_field,              // the field shown (0 the first; always 0 when not interlaced)
+    output logic        vid_il                  // SPG_CONTROL's interlace bit
 );
     localparam int AW = $clog2(1024 / L);
     localparam int LG = $clog2(L);
@@ -81,7 +84,10 @@ module gpu_top #(
     // Registers
     // =====================================================================================================
     logic [31:0] r_fbw_ctrl, r_fbw_mod, r_fbw_sof, r_bg_z, r_bg_cfg, r_fog_col, r_pt_ref, r_border;
-    logic [31:0] r_hpos, r_vpos, r_hblank, r_load, r_vblank;
+    logic [22:0] r_fbw_sof2;
+    logic [10:0] r_xclip_min, r_xclip_max;
+    logic [9:0]  r_yclip_min, r_yclip_max;
+    logic        r_wfield2;
     logic [4:0]  r_txctl;
     logic [1:0]  r_palctl;
     logic [22:0] r_region;
@@ -108,7 +114,8 @@ module gpu_top #(
         rd_pal <= pal_sel; rd_id <= reg_addr == 11'h000; rd_rev <= reg_addr == 11'h001; rd_sync <= reg_addr == 11'h043;
         if (rst) begin
             r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_fog_col <= '0; r_pt_ref <= '0;
-            r_border <= '0; r_hpos <= '0; r_vpos <= '0; r_hblank <= '0; r_load <= '0; r_vblank <= '0; r_txctl <= '0;
+            r_border <= '0; r_txctl <= '0;
+            r_fbw_sof2 <= '0; r_xclip_min <= '0; r_xclip_max <= '0; r_yclip_min <= '0; r_yclip_max <= '0; r_wfield2 <= 1'b0;
             r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0;
             r_ta_ol_base <= '0; r_ta_isp_base <= '0; r_ta_ol_limit <= '0; r_ta_isp_limit <= '0; r_ta_opb_init <= '0;
             r_ta_clip_x <= '0; r_ta_clip_y <= '0; r_ta_alloc <= '0; r_ta_down <= 1'b0;
@@ -120,11 +127,10 @@ module gpu_top #(
             9'h022: r_bg_z     <= reg_wdata;    // 0x088 ISP_BACKGND_D
             9'h023: r_bg_cfg   <= reg_wdata;    // 0x08C ISP_BACKGND_T (interim: the background colour)
             9'h02C: r_fog_col  <= reg_wdata;    // 0x0B0 FOG_COL_RAM
-            9'h032: r_hpos     <= reg_wdata;    // 0x0C8 SPG_HBLANK_INT
-            9'h033: r_vpos     <= reg_wdata;    // 0x0CC SPG_VBLANK_INT
-            9'h035: r_hblank   <= reg_wdata;    // 0x0D4 SPG_HBLANK
-            9'h036: r_load     <= reg_wdata;    // 0x0D8 SPG_LOAD
-            9'h037: r_vblank   <= reg_wdata;    // 0x0DC SPG_VBLANK
+            9'h019: r_fbw_sof2 <= reg_wdata[22:0];  // 0x064 FB_W_SOF2
+            9'h01A: begin r_xclip_min <= reg_wdata[10:0]; r_xclip_max <= reg_wdata[26:16]; end      // 0x068 FB_X_CLIP
+            9'h01B: begin r_yclip_min <= reg_wdata[9:0];  r_yclip_max <= reg_wdata[25:16]; end      // 0x06C FB_Y_CLIP
+            9'h03D: r_wfield2  <= reg_wdata[17] && reg_wdata[18];   // 0x0F4 SCALER_CTL: interlace and field select
             9'h00B: r_region   <= reg_wdata[22:0];  // 0x02C REGION_BASE
             9'h01F: r_rtype2   <= reg_wdata[21];    // 0x07C FPU_PARAM_CFG: region array type 2
             9'h039: r_txctl    <= reg_wdata[4:0];   // 0x0E4 TEXT_CONTROL (stride)
@@ -342,19 +348,23 @@ module gpu_top #(
     logic        f_vm_req, f_vm_burst, f_vm_ready, f_vm_valid;
     logic [22:3] f_vm_addr;
     // the read channel: one request at a time, the TSP front end first; the beats go to the request's owner
-    logic [1:0]  rd_own;                        // 0 none, 1 front end, 2 walker
-    wire         g_f = rd_own == 2'd0 && f_vm_req;
-    wire         g_w = rd_own == 2'd0 && !f_vm_req && w_vm_req;
-    assign vm_rd_req   = g_f || g_w;
-    assign vm_rd_addr  = g_f ? f_vm_addr : w_vm_addr;
-    assign vm_rd_burst = g_f ? f_vm_burst : w_vm_burst;
+    // the read-out goes first when its FIFO runs low, and last otherwise
+    logic [1:0]  rd_own;                        // 0 none, 1 front end, 2 walker, 3 read-out
+    logic        v_vm_req, v_vm_urgent;
+    logic [22:3] v_vm_addr;
+    wire         g_v = rd_own == 2'd0 && v_vm_req && (v_vm_urgent || (!f_vm_req && !w_vm_req));
+    wire         g_f = rd_own == 2'd0 && !g_v && f_vm_req;
+    wire         g_w = rd_own == 2'd0 && !g_v && !f_vm_req && w_vm_req;
+    assign vm_rd_req   = g_f || g_w || g_v;
+    assign vm_rd_addr  = g_v ? v_vm_addr : g_f ? f_vm_addr : w_vm_addr;
+    assign vm_rd_burst = g_v ? 1'b1 : g_f ? f_vm_burst : w_vm_burst;
     assign f_vm_ready  = g_f && vm_rd_ready;
     assign w_vm_ready  = g_w && vm_rd_ready;
     assign f_vm_valid  = rd_own == 2'd1 && vm_rd_valid;
     assign w_vm_valid  = rd_own == 2'd2 && vm_rd_valid;
     always_ff @(posedge clk) begin
         if (rst) rd_own <= '0;
-        else if (vm_rd_req && vm_rd_ready) rd_own <= g_f ? 2'd1 : 2'd2;
+        else if (vm_rd_req && vm_rd_ready) rd_own <= g_v ? 2'd3 : g_f ? 2'd1 : 2'd2;
         else if (vm_rd_valid && vm_rd_last) rd_own <= '0;
     end
     tsp_front #(.YUV(YUV)) u_front (
@@ -397,28 +407,40 @@ module gpu_top #(
 `endif
 
     // =====================================================================================================
-    // Write-back: a finished tile, a pixel a clock, packed into 64-bit beats (four 16-bit or two 32-bit pixels), in a
-    // 16-beat queue (block RAM), then to video memory in bursts of four beats
+    // Write-back: a finished tile, a pixel a clock, packed into 64-bit beats (four 16-bit or two 32-bit pixels, or eight
+    // 24-bit pixels in three beats: bytes B G R upwards), in a 16-beat queue (block RAM), then to video memory in bursts
+    // of four beats. A pixel outside FB_X_CLIP / FB_Y_CLIP (both limits included) has its byte enables off. The top byte
+    // of 0888 is FB_W_CTRL's K value. The tile goes to FB_W_SOF2 when SCALER_CTL has interlace and field select set.
     // =====================================================================================================
     logic [10:0] wbr_n;                         // pixels read
     logic [5:0]  wb_tx;
     logic [4:0]  wb_ty;
     logic        wb_frame;
-    wire         wb32 = r_fbw_ctrl[2:0] >= 3'd4;
-    wire [1:0]   ppb  = wb32 ? 2'd1 : 2'd3;    // pixels a beat, less one
-    logic [47:0] acc;
-    logic [1:0]  accn;
+    wire         wb24 = r_fbw_ctrl[2:0] == 3'd4;
+    wire         wb32 = r_fbw_ctrl[2:0] >= 3'd5;
+    logic [55:0] acc;
+    logic [6:0]  acc_e;                         // the bytes' enables
+    logic [2:0]  accn;
+    logic [3:0]  bt_c;                          // beats of the row written
+    wire        row_end = bt_c == (wb24 ? 4'd11 : wb32 ? 4'd15 : 4'd7);
     logic [3:0]  bq_w, bq_r;
     logic [4:0]  bq_n, bq_cred, bq_avail;       // entries; beats promised to pixels being read; entries readable
     logic        bq_we, bq_we1;
-    logic [63:0] bq_wd, bq_q;
+    logic [71:0] bq_wd, bq_q;                   // {byte enables, beat}
     logic [9:0]  bt_n;                          // beats of the tile written
     logic wsel_ta;                              // the write channel is the tile accelerator's
     wire  wb_req = bq_avail != 0;
     wire  pop = wb_req && !wsel_ta && vm_wr_ready;
-    gpu_sdpram #(.W(64), .D(16)) u_bq (.clk, .we(bq_we), .wa(bq_w), .wd(bq_wd), .ra(pop ? bq_r + 1'b1 : bq_r), .q(bq_q));
+    gpu_sdpram #(.W(72), .D(16)) u_bq (.clk, .we(bq_we), .wa(bq_w), .wd(bq_wd), .ra(pop ? bq_r + 1'b1 : bq_r), .q(bq_q));
     wire rd_ok = wbr_v && !wbr_n[10] && (bq_n + bq_cred) < 5'd12;
-    wire new_beat = rd_ok && (wb32 ? !wbr_n[0] : wbr_n[1:0] == 2'd0);
+    wire new_beat = rd_ok && (wb24 ? (wbr_n[2:0] == 3'd0 || wbr_n[2:0] == 3'd3 || wbr_n[2:0] == 3'd6) :
+                              wb32 ? !wbr_n[0] : wbr_n[1:0] == 2'd0);
+    // the pixel coming back from the TSP: its word, and whether it is inside the clip rectangle
+    wire [31:0] wdat = r_fbw_ctrl[2:0] == 3'd5 ? {r_fbw_ctrl[15:8], wo_data[23:0]} : wo_data;
+    wire [23:0] w24  = wo_data[23:0];
+    wire [10:0] wo_x = {wb_tx, wo_pix[4:0]};
+    wire [9:0]  wo_y = {wb_ty, wo_pix[9:5]};
+    wire        wc   = wo_x >= r_xclip_min && wo_x <= r_xclip_max && wo_y >= r_yclip_min && wo_y <= r_yclip_max;
     assign wb_valid = rd_ok;
     assign wb_pix   = wbr_n[9:0];
 
@@ -430,16 +452,26 @@ module gpu_top #(
         end else begin
             if (wb_start) begin
                 wbr_v <= 1'b1; wbr_n <= '0; wb_busy[wb_sel] <= 1'b1; wbr_buf <= wb_sel;
-                wb_tx <= wb_end[10:5]; wb_ty <= wb_end[4:0]; wb_frame <= wb_end[12]; bt_n <= '0;
+                wb_tx <= wb_end[10:5]; wb_ty <= wb_end[4:0]; wb_frame <= wb_end[12]; bt_n <= '0; bt_c <= '0; accn <= '0;
             end
             if (rd_ok) wbr_n <= wbr_n + 1'b1;
             if (wo_valid) begin
-                if (accn == ppb) begin
-                    accn <= '0; bq_we <= 1'b1;
-                    bq_wd <= wb32 ? {wo_data, acc[31:0]} : {wo_data[15:0], acc[47:0]};
+                accn <= accn + 1'b1;
+                if (wb24) case (accn)
+                    3'd0: begin acc[23:0]  <= w24; acc_e[2:0] <= {3{wc}}; end
+                    3'd1: begin acc[47:24] <= w24; acc_e[5:3] <= {3{wc}}; end
+                    3'd2: begin bq_we <= 1'b1; bq_wd <= {{2{wc}}, acc_e[5:0], w24[15:0], acc[47:0]}; acc[7:0] <= w24[23:16]; acc_e[0] <= wc; end
+                    3'd3: begin acc[31:8]  <= w24; acc_e[3:1] <= {3{wc}}; end
+                    3'd4: begin acc[55:32] <= w24; acc_e[6:4] <= {3{wc}}; end
+                    3'd5: begin bq_we <= 1'b1; bq_wd <= {wc, acc_e[6:0], w24[7:0], acc[55:0]}; acc[15:0] <= w24[23:8]; acc_e[1:0] <= {2{wc}}; end
+                    3'd6: begin acc[39:16] <= w24; acc_e[4:2] <= {3{wc}}; end
+                    3'd7: begin bq_we <= 1'b1; bq_wd <= {{3{wc}}, acc_e[4:0], w24, acc[39:0]}; end
+                endcase else if (wb32) begin
+                    if (accn[0]) begin accn <= '0; bq_we <= 1'b1; bq_wd <= {{4{wc}}, acc_e[3:0], wdat, acc[31:0]}; end
+                    else begin acc[31:0] <= wdat; acc_e[3:0] <= {4{wc}}; end
                 end else begin
-                    accn <= accn + 1'b1;
-                    if (wb32) acc[31:0] <= wo_data; else acc[accn*16 +: 16] <= wo_data[15:0];
+                    if (accn[1:0] == 2'd3) begin accn <= '0; bq_we <= 1'b1; bq_wd <= {{2{wc}}, acc_e[5:0], wdat[15:0], acc[47:0]}; end
+                    else begin acc[accn[1:0]*16 +: 16] <= wdat[15:0]; acc_e[accn[1:0]*2 +: 2] <= {2{wc}}; end
                 end
             end
             bq_cred <= bq_cred + (new_beat ? 5'd1 : 5'd0) - (bq_we ? 5'd1 : 5'd0);
@@ -448,8 +480,8 @@ module gpu_top #(
             // a beat is readable from the queue's RAM the second clock after it was written
             bq_avail <= bq_avail + (bq_we1 ? 5'd1 : 5'd0) - (pop ? 5'd1 : 5'd0);
             if (pop) begin
-                bq_r <= bq_r + 1'b1; bt_n <= bt_n + 1'b1;
-                if (bt_n == (wb32 ? 10'd511 : 10'd255)) begin
+                bq_r <= bq_r + 1'b1; bt_n <= bt_n + 1'b1; bt_c <= row_end ? 4'd0 : bt_c + 1'b1;
+                if (bt_n == (wb24 ? 10'd383 : wb32 ? 10'd511 : 10'd255)) begin
                     wbr_v <= 1'b0; wb_busy[wbr_buf] <= 1'b0;
                     if (wb_frame) irq_render_done <= 1'b1;
                 end
@@ -458,17 +490,19 @@ module gpu_top #(
     end
     // the address of the beat at the head: the tile's first row computed when the write-back starts (the first beat
     // comes out many clocks later), then stepped: 8 bytes a beat, the line stride at the end of a row
-    wire [3:0]  bt_col = wb32 ? bt_n[3:0] : {1'b0, bt_n[2:0]};
-    wire        row_end = wb32 ? bt_col == 4'd15 : bt_col == 4'd7;
     wire [22:0] stride  = 23'({r_fbw_mod[8:0], 3'b0});
-    logic [22:0] ty_off, row_a, wa;
+    logic [22:0] ty_off, x_off, row_a, wa;
+    wire  [22:0] sof_w = r_wfield2 ? r_fbw_sof2 : r_fbw_sof[22:0];
     logic        wb_s1, wb_s2;
     always_ff @(posedge clk) begin
         wb_s1 <= wb_start; wb_s2 <= wb_s1;
-        if (wb_s1) ty_off <= 23'({wb_ty, 5'd0}) * stride;
+        if (wb_s1) begin
+            ty_off <= 23'({wb_ty, 5'd0}) * stride;
+            x_off  <= wb24 ? 23'({wb_tx, 6'b0}) + 23'({wb_tx, 5'b0}) : wb32 ? 23'({wb_tx, 7'b0}) : 23'({wb_tx, 6'b0});
+        end
         if (wb_s2) begin
-            row_a <= r_fbw_sof[22:0] + ty_off + (wb32 ? 23'({wb_tx, 7'b0}) : 23'({wb_tx, 6'b0}));
-            wa    <= r_fbw_sof[22:0] + ty_off + (wb32 ? 23'({wb_tx, 7'b0}) : 23'({wb_tx, 6'b0}));
+            row_a <= sof_w + ty_off + x_off;
+            wa    <= sof_w + ty_off + x_off;
         end else if (pop) begin
             if (row_end) begin row_a <= row_a + stride; wa <= row_a + stride; end
             else wa <= wa + 23'd8;
@@ -497,42 +531,18 @@ module gpu_top #(
     end
     assign vm_wr_req   = wsel_ta ? tw_req : wb_req;
     assign vm_wr_addr  = wsel_ta ? tw_addr : wa[22:3];
-    assign vm_wr_data  = wsel_ta ? tw_data : bq_q;
-    assign vm_wr_be    = wsel_ta ? tw_be : 8'hFF;
+    assign vm_wr_data  = wsel_ta ? tw_data : bq_q[63:0];
+    assign vm_wr_be    = wsel_ta ? tw_be : bq_q[71:64];
     assign vm_wr_burst = wsel_ta ? tw_burst : 1'b1;
     assign vm_wr_last  = wsel_ta ? tw_last : bt_n[1:0] == 2'd3;
 
     // =====================================================================================================
-    // Sync generator: a pixel every four clocks; line and frame lengths from SPG_LOAD (800 x 525 when zero)
+    // Sync generator and frame-buffer read-out (docs/gpu.md 5g)
     // =====================================================================================================
-    logic [1:0] pdiv;
-    logic [9:0] hc, vc;
-    wire  [9:0] hmax = r_load[9:0]   != 0 ? r_load[9:0]   : 10'd799;
-    wire  [9:0] vmax = r_load[25:16] != 0 ? r_load[25:16] : 10'd524;
-    wire  [9:0] hbs  = r_hblank[9:0] != 0 ? r_hblank[9:0] : 10'd640;    // H-blank start, end
-    wire  [9:0] hbe  = r_hblank[25:16];
-    wire  [9:0] vbs  = r_vblank[9:0] != 0 ? r_vblank[9:0] : 10'd480;
-    wire  [9:0] vbe  = r_vblank[25:16];
-    wire  hblank = hc >= hbs || hc < hbe;
-    wire  vblank = vc >= vbs || vc < vbe;
-    assign sync_status = {18'd0, vblank, hblank, 2'd0, vc};     // interim layout: line 9:0, H-blank 12, V-blank 13
-    always_ff @(posedge clk) begin
-        irq_vblank_in <= 1'b0; irq_vblank_out <= 1'b0; irq_hblank <= 1'b0; vid_ce <= 1'b0;
-        if (rst) begin pdiv <= '0; hc <= '0; vc <= '0; end
-        else begin
-            pdiv <= pdiv + 1'b1;
-            if (pdiv == 2'd3) begin
-                vid_ce <= 1'b1;
-                hc <= (hc == hmax) ? 10'd0 : hc + 1'b1;
-                if (hc == hmax) vc <= (vc == vmax) ? 10'd0 : vc + 1'b1;
-                if (hc == 10'd0 && vc == r_vpos[9:0])   irq_vblank_in  <= 1'b1;
-                if (hc == 10'd0 && vc == r_vpos[25:16]) irq_vblank_out <= 1'b1;
-                if (hc == r_hpos[9:0]) irq_hblank <= 1'b1;
-                vid_hs  <= hc >= hbs + 10'd16 && hc < hbs + 10'd112;
-                vid_vs  <= vc >= vbs + 10'd10 && vc < vbs + 10'd12;
-                vid_de  <= !hblank && !vblank;
-                vid_rgb <= r_border[23:0];
-            end
-        end
-    end
+    logic vid_underflow /* verilator public_flat_rd */;     // a pixel of the picture was not there in time (sticky; simulation checks it)
+    gpu_video u_video (.clk, .rst, .reg_we(reg_we && !pal_sel), .reg_addr(reg_addr[8:0]), .reg_wdata, .status(sync_status),
+        .vm_req(v_vm_req), .vm_addr(v_vm_addr), .vm_urgent(v_vm_urgent), .vm_ready(g_v && vm_rd_ready),
+        .vm_valid(rd_own == 2'd3 && vm_rd_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
+        .irq_vin(irq_vblank_in), .irq_vout(irq_vblank_out), .irq_hbl(irq_hblank),
+        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_field, .vid_il, .vid_rgb, .underflow(vid_underflow));
 endmodule
