@@ -88,7 +88,9 @@ module gpu_top #(
     // =====================================================================================================
     // Registers
     // =====================================================================================================
-    logic [31:0] r_fbw_ctrl, r_fbw_mod, r_fbw_sof, r_bg_z, r_bg_cfg, r_fog_col, r_pt_ref, r_border;
+    logic [31:0] r_fbw_ctrl, r_fbw_mod, r_fbw_sof, r_bg_z, r_fog_col, r_pt_ref, r_border;
+    logic [26:0] r_bg_cfg;
+    logic [22:20] r_param_base;
     logic [24:0] r_fbw_sof2;
     logic [10:0] r_xclip_min, r_xclip_max;
     logic [9:0]  r_yclip_min, r_yclip_max;
@@ -118,7 +120,7 @@ module gpu_top #(
         rd_opb <= reg_addr == 11'h04D; rd_itp <= reg_addr == 11'h04E;                       // 0x134, 0x138
         rd_pal <= pal_sel; rd_id <= reg_addr == 11'h000; rd_rev <= reg_addr == 11'h001; rd_sync <= reg_addr == 11'h043;
         if (rst) begin
-            r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_fog_col <= '0; r_pt_ref <= '0;
+            r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_param_base <= '0; r_fog_col <= '0; r_pt_ref <= '0;
             r_border <= '0; r_txctl <= '0;
             r_fbw_sof2 <= '0; r_xclip_min <= '0; r_xclip_max <= '0; r_yclip_min <= '0; r_yclip_max <= '0; r_wfield2 <= 1'b0;
             r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0;
@@ -130,7 +132,8 @@ module gpu_top #(
             9'h013: r_fbw_mod  <= reg_wdata;    // 0x04C FB_W_LINESTRIDE (8-byte units)
             9'h018: r_fbw_sof  <= reg_wdata;    // 0x060 FB_W_SOF1
             9'h022: r_bg_z     <= reg_wdata;    // 0x088 ISP_BACKGND_D
-            9'h023: r_bg_cfg   <= reg_wdata;    // 0x08C ISP_BACKGND_T (interim: the background colour)
+            9'h023: r_bg_cfg   <= reg_wdata[26:0];  // 0x08C ISP_BACKGND_T: skip 26:24, the plane's word 23:3, first vertex 2:0
+            9'h008: r_param_base <= reg_wdata[22:20];   // 0x020 PARAM_BASE
             9'h02C: r_fog_col  <= reg_wdata;    // 0x0B0 FOG_COL_RAM
             9'h019: r_fbw_sof2 <= reg_wdata[24:0];  // 0x064 FB_W_SOF2
             9'h01A: begin r_xclip_min <= reg_wdata[10:0]; r_xclip_max <= reg_wdata[26:16]; end      // 0x068 FB_X_CLIP
@@ -178,7 +181,16 @@ module gpu_top #(
     logic        w_vm_req, w_vm_burst, w_vm_ready, w_vm_valid;
     logic [22:3] w_vm_addr;
     logic        done_valid, done_set, done_trans, done_more, isp_idle;
+    // the background: what the walker read from the plane at STARTRENDER. The interim commands have no plane and no
+    // STARTRENDER: until the first one (INTERIM only) ISP_BACKGND_T's low 24 bits are the colour, opaque
+    logic [31:0] w_bg_col;
+    logic [6:0]  w_bg_bl;
+    logic        w_seen;
+    always_ff @(posedge clk) if (rst) w_seen <= 1'b0; else if (start_render) w_seen <= 1'b1;
+    wire  [31:0] bg_col = (INTERIM && !w_seen) ? {8'hFF, r_bg_cfg[23:0]} : w_bg_col;
+    wire  [6:0]  bg_bl  = (INTERIM && !w_seen) ? 7'b1_001_000 : w_bg_bl;
     gpu_olw u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .type2(r_rtype2), .busy(w_busy),
+        .param_base(r_param_base), .bg_tag(r_bg_cfg), .bg_col(w_bg_col), .bg_bl(w_bg_bl),
         .vm_req(w_vm_req), .vm_addr(w_vm_addr), .vm_burst(w_vm_burst), .vm_ready(w_vm_ready), .vm_valid(w_vm_valid),
         .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .rec_we(w_rec_we), .rec_k(w_rec_k), .rec_d(w_rec_d), .cmd_v(w_cmd_v), .cmd_take(!cmd_v && isp_ready),
@@ -377,7 +389,7 @@ module gpu_top #(
     tsp_front #(.YUV(YUV)) u_front (
         .clk, .rst, .inval(render_end), .in_valid(fe_v), .in_ready(fe_ready), .in_tag(fe_tag), .in_z(fe_z), .in_pix(fe_pix),
         .in_tx(fe_tx), .in_ty(fe_ty), .in_buf(cbuf), .in_bg(fe_bg),
-        .bg_col(r_bg_cfg), .stride(r_txctl), .pal_fmt(r_palctl),
+        .bg_col, .bg_bl, .stride(r_txctl), .pal_fmt(r_palctl),
         .pal_we(reg_we && pal_sel), .pal_re(reg_re && pal_sel), .pal_a(reg_addr[9:0]), .pal_wd(reg_wdata), .pal_q,
         .vm_req(f_vm_req), .vm_addr(f_vm_addr), .vm_burst(f_vm_burst), .vm_v32(f_vm_v32), .vm_ready(f_vm_ready),
         .vm_valid(f_vm_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),

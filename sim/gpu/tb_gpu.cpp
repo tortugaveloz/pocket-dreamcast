@@ -100,7 +100,22 @@ int main(int argc, char **argv) {
     uint32_t stride8 = 640 * bpp / 8 + I(0, 4), sof = (rtt ? 0x200000 : 0x400000) + 8 * I(0, 1000), sof_other = 0x600000 + 8 * I(0, 1000);
     uint32_t sof_r = sof | (uint32_t)rtt << 24, sof_other_r = sof_other | (uint32_t)!rtt << 24;
     auto fa = [&](uint32_t a) { return rtt ? v64to32(a) : a; };
-    uint32_t bgcol = (uint32_t)rng() & 0xFFFFFF;
+    // the background. With the walker: a plane as software writes it (32-bit view, at PARAM_BASE + 4 * the tag's
+    // address, the megabyte sum wrapping), in the gap between the region array and the megabyte's end; its instruction
+    // words say textured, 16-bit UV and the blend at random, its vertices have skip words, the tag starts at any vertex.
+    // Without it (interim commands, no STARTRENDER): ISP_BACKGND_T's low 24 bits are the colour
+    uint32_t bgcol = (uint32_t)rng() & 0xFFFFFF, bgpb = 0;
+    fm::Out bgout = fm::front_bg(0xFF000000u | bgcol, 0x20100000);
+    if (walker) {
+        uint32_t pa = 0x0FC000 + 4 * I(0, 256);
+        int kos = I(0, 3) == 0;                 // KallistiOS's: untextured, no skip, opaque
+        auto pw = [&](int i, uint32_t v) { for (int b = 0; b < 4; b++) vram[pa + 4 * i + b] = (uint8_t)(v >> (8 * b)); };
+        if (kos) { pw(0, 0x90800000); pw(1, 0x20800440); pw(2, 0); }
+        bgpb = (uint32_t)I(0, 7) << 20 | ((uint32_t)rng() & 0xFF0FFFFF);
+        bgcol = (kos ? 0 : I(0, 7)) << 24 | (((pa - (bgpb & 0x700000)) & 0x7FFFFF) >> 2) << 3 | (kos ? 0 : I(0, 7)) | ((uint32_t)rng() & 0xF8000000);
+        if (kos) bgcol = (bgcol & 0x07FFFFFF) | 0x01000000;
+        bgout = fm::front_bg_plane(vram, bgpb, bgcol);
+    }
     float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
     wreg(0x048, mode | dither << 3 | kval << 8 | athr << 16);
     wreg(0x068, cx1 << 16 | cx0); wreg(0x06C, cy1 << 16 | cy0);
@@ -117,7 +132,7 @@ int main(int argc, char **argv) {
     wregv(0x0E8, vpd << 8); wregv(0x0EC, 25); wregv(0x0F0, 4 << 16 | 4);
     wregv(0x050, vsof); wregv(0x054, vsof + 4 * (vxs + 1)); wregv(0x05C, (vil ? vxs + 2 : 1) << 20 | (vil ? 12 : 25) << 10 | vxs);
     wregv(0x044, vclk << 23 | I(0, 7) << 4 | vdepth << 2 | 1);
-    wreg(0x088, bgz); wreg(0x08C, bgcol);
+    wreg(0x088, bgz); wreg(0x08C, bgcol); wreg(0x020, bgpb);
     uint32_t fogc = (uint32_t)rng() & 0xFFFFFF;
     int aref = I(0, 255);
     wreg(0x0B0, fogc); wreg(0x11C, aref); wreg(0x0E4, txstride); wreg(0x108, pf);
@@ -287,7 +302,7 @@ int main(int argc, char **argv) {
             return fm::front(recs[tag], tx * 32 + p % 32, ty * 32 + p / 32, z, tex64, pal, pf, txstride);
         };
         for (int p = 0; p < 1024; p++) {
-            Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : fm::front_bg(bgcol), p); bool pass;
+            Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : bgout, p); bool pass;
             if (getenv("DBGT") && t == atoi(getenv("DBGT")) && p == atoi(getenv("DBGP")))
                 printf("EXP tile %d pix %d tag %d base %08x off %08x tex %d inst %d ita %d ua %d offs %d fog %d sf %d df %d fogf %02x fu %d fv %d t %08x %08x %08x %08x dst %08x\n",
                        t, p, hit[p] ? (int)tg[p] : -1, x.base, x.off, x.tex, x.inst, x.ita, x.ua, x.offs, x.fog, x.sf, x.df, x.fogf, x.fu, x.fv, x.t[0], x.t[1], x.t[2], x.t[3], cb[p]);
