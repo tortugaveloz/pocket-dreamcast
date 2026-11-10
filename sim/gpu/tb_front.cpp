@@ -1,7 +1,8 @@
 // tb_front.cpp : tsp_front against front_model.h. Random triangles (float vertices, 1/w, u v, colours; random TSP and
 // texture words: every format, VQ, palettes, mipmaps, stride, clamp/flip, point/bilinear) turned into parameter records in
 // video memory by the model's TA; pixels inside them (runs, so that parameters and texels are reused) with the exact 1/w
-// as the ISP would give it, and background pixels; random memory latency.    +seed=N +n=N
+// as the ISP would give it, and background pixels; random memory latency.    +seed=N +n=N +edge=N (one triangle in N at the
+// ends of U, V; 8)
 #include "Vtsp_front.h"
 #include "verilated.h"
 #include <cstdio>
@@ -14,8 +15,8 @@ double sc_time_stamp() { return main_time; }
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    int seed = 1, n = 20000;
-    for (int i = 1; i < argc; i++) { sscanf(argv[i], "+seed=%d", &seed); sscanf(argv[i], "+n=%d", &n); }
+    int seed = 1, n = 20000, edge = 8;
+    for (int i = 1; i < argc; i++) { sscanf(argv[i], "+seed=%d", &seed); sscanf(argv[i], "+n=%d", &n); sscanf(argv[i], "+edge=%d", &edge); }
     std::mt19937_64 rng(seed);
     auto I = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
     auto U = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
@@ -49,6 +50,14 @@ int main(int argc, char **argv) {
         if (fmt >= 5) tex |= (uint32_t)I(0, 63) << 21;
         else tex |= (uint32_t)scan << 26 | (uint32_t)(scan && I(0, 1)) << 25;
         fm::ta_tsp(T.v, tsp, tex, I(0, 5) != 0, I(0, 1), T.r);
+        if (I(1, edge) == 1) {
+            // U, V at the ends of their 26 bits, mostly the negative one (the first weight saturated, the second zero): the
+            // filter's half texel takes them below it
+            T.r.C[0] = (1 << 26) - 1; T.r.A[0] = T.r.B[0] = 0; T.r.C[1] = T.r.A[1] = T.r.B[1] = 0; T.r.sp = 255;
+            auto d = [&]() { int k = 1 << I(0, 17); return I(0, 3) ? I(0, 2 * k) : (1 << 17) + I(-k, k); };
+            if (I(0, 3)) { T.r.U0 = -(1 << 24); T.r.dU1 = -(1 << 24) + d(); } else { T.r.U0 = (1 << 24) - 1; T.r.dU1 = (1 << 24) - 1 - d(); }
+            if (I(0, 3)) { T.r.V0 = -(1 << 24); T.r.dV1 = -(1 << 24) + d(); } else { T.r.V0 = (1 << 24) - 1; T.r.dV1 = (1 << 24) - 1 - d(); }
+        }
         T.tag = (uint32_t)I(0, (MEM / 32) - 4);
         uint64_t b[12]; fm::pack(T.r, b);
         for (int i = 0; i < 12; i++) for (int k = 0; k < 8; k++) mem[T.tag * 32 + i * 8 + k] = (uint8_t)(b[i] >> (8 * k));
