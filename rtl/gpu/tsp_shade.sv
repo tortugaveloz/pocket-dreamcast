@@ -35,10 +35,12 @@ module tsp_shade #(
     input  logic        in_ua,                  // use alpha (else alpha = 255)
     input  logic        in_offs,                // offset colour on
     input  logic        in_fog,                 // fog on
+    input  logic        in_fogv,                // its colour: fog_col_vert, else fog_col
     input  logic [2:0]  in_sf, in_df,           // blend factors
     input  logic        in_at,                  // alpha test (punch-through)
     // ---- global registers
-    input  logic [23:0] fog_col,
+    input  logic [23:0] fog_col,                // FOG_COL_RAM
+    input  logic [23:0] fog_col_vert,           // FOG_COL_VERT
     input  logic [7:0]  at_ref,
     // ---- a pixel has left the last stage: its place, and whether it was written (the alpha test)
     output logic        ao_valid,
@@ -107,21 +109,23 @@ module tsp_shade #(
     logic [1:0]  inst4, inst6;
     logic        tex6, ua6, offs6;
     logic [7:0]  fogf6, fogf7;
+    logic        fogv6, fogv7;
     logic        fog8, fog9;
     logic [2:0]  sf8, df8, sf9, df9, sf10, df10;
     logic        at8, at9, at10;
     logic [9:0]  pix8, pix13;
     logic        buf8, buf13;
     gpu_delay #(.W(34), .N(4))  u_d4  (.clk, .d({in_base, in_inst}), .q({base4, inst4}));
-    gpu_delay #(.W(77), .N(6))  u_d6  (.clk, .d({in_base, in_off, in_tex, in_inst, in_ua, in_offs, in_fogf}),
-                                       .q({base6, off6, tex6, inst6, ua6, offs6, fogf6}));
+    gpu_delay #(.W(78), .N(6))  u_d6  (.clk, .d({in_base, in_off, in_tex, in_inst, in_ua, in_offs, in_fogf, in_fogv}),
+                                       .q({base6, off6, tex6, inst6, ua6, offs6, fogf6, fogv6}));
     gpu_delay #(.W(19), .N(8))  u_d8  (.clk, .d({in_fog, in_sf, in_df, in_at, in_pix, in_buf}),
                                        .q({fog8, sf8, df8, at8, pix8, buf8}));
     gpu_delay #(.W(11), .N(13)) u_d13 (.clk, .d({in_pix, in_buf}), .q({pix13, buf13}));
     always_ff @(posedge clk) begin
-        fog9 <= fog8; sf9 <= sf8; df9 <= df8; at9 <= at8; fogf7 <= fogf6;
+        fog9 <= fog8; sf9 <= sf8; df9 <= df8; at9 <= at8; fogf7 <= fogf6; fogv7 <= fogv6;
         sf10 <= sf9; df10 <= df9; at10 <= at9;
     end
+    wire [23:0] fogc7 = fogv7 ? fog_col_vert : fog_col;
 
     // datapath registers
     logic [7:0]          s1_a [8];          // left texels by channel (0-3 top row, 4-7 bottom row)
@@ -244,8 +248,8 @@ module tsp_shade #(
             else s7_col[3] <= s6_tex[3];
         end
         // 8: fog operands (the factor f + f[7])
-        s8_x[0] <= pk(s7_col[0], fog_col[7:0], s7_col[1], fog_col[15:8]);
-        s8_x[1] <= pk(s7_col[2], fog_col[23:16], 8'd0, 8'd0);
+        s8_x[0] <= pk(s7_col[0], fogc7[7:0], s7_col[1], fogc7[15:8]);
+        s8_x[1] <= pk(s7_col[2], fogc7[23:16], 8'd0, 8'd0);
         s8_f <= {1'b0, fogf7} + fogf7[7];
         s8_col <= s7_col;
         // 9: fog products

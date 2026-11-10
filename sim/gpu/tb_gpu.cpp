@@ -133,15 +133,19 @@ int main(int argc, char **argv) {
     wregv(0x050, vsof); wregv(0x054, vsof + 4 * (vxs + 1)); wregv(0x05C, (vil ? vxs + 2 : 1) << 20 | (vil ? 12 : 25) << 10 | vxs);
     wregv(0x044, vclk << 23 | I(0, 7) << 4 | vdepth << 2 | 1);
     wreg(0x088, bgz); wreg(0x08C, bgcol); wreg(0x020, bgpb);
-    uint32_t fogc = (uint32_t)rng() & 0xFFFFFF;
+    uint32_t fogc = (uint32_t)rng() & 0xFFFFFF, fogcv = (uint32_t)rng() & 0xFFFFFF;
+    fm::fogcfg.den = (I(0, 15) ? I(1, 255) : 0) << 8 | (I(-3, 19) & 0xFF);
+    for (auto &e : fm::fogcfg.tab) e = (uint16_t)rng();
     int aref = I(0, 255);
-    wreg(0x0B0, fogc); wreg(0x11C, aref); wreg(0x0E4, txstride); wreg(0x108, pf);
+    wreg(0x0B0, fogc); wreg(0x0B4, fogcv | (uint32_t)I(0, 255) << 24); wreg(0x0B8, fm::fogcfg.den | (uint32_t)I(0, 65535) << 16);
+    for (int i = 0; i < 128; i++) wreg(0x200 + 4 * i, fm::fogcfg.tab[i] | (uint32_t)I(0, 65535) << 16);
+    wreg(0x11C, aref); wreg(0x0E4, txstride); wreg(0x108, pf);
     for (int i = 0; i < 1024; i++) wreg(0x1000 + 4 * i, pal[i]);
     auto mkpx = [&](const fm::Out &o, int p) {
         Px x{};
         for (int k = 0; k < 4; k++) x.t[k] = o.t[k];
         x.fu = o.fu; x.fv = o.fv; x.base = o.base; x.off = o.off; x.fogf = o.fogf; x.tex = o.tex; x.inst = o.inst;
-        x.ita = o.ita; x.ua = o.ua; x.offs = o.offs; x.fog = o.fog; x.sf = o.sf; x.df = o.df; x.at = 0; x.pix = p;
+        x.ita = o.ita; x.ua = o.ua; x.offs = o.offs; x.fog = o.fog; x.fogv = o.fogv; x.sf = o.sf; x.df = o.df; x.at = 0; x.pix = p;
         return x;
     };
     // the TSP side of a triangle: its record (tag = address / 32), the float triangle it came from
@@ -316,7 +320,7 @@ int main(int argc, char **argv) {
             if (getenv("DBGT") && t == atoi(getenv("DBGT")) && p == atoi(getenv("DBGP")))
                 printf("EXP tile %d pix %d tag %d base %08x off %08x tex %d inst %d ita %d ua %d offs %d fog %d sf %d df %d fogf %02x fu %d fv %d t %08x %08x %08x %08x dst %08x\n",
                        t, p, hit[p] ? (int)tg[p] : -1, x.base, x.off, x.tex, x.inst, x.ita, x.ua, x.offs, x.fog, x.sf, x.df, x.fogf, x.fu, x.fv, x.t[0], x.t[1], x.t[2], x.t[3], cb[p]);
-            uint32_t o = shade(x, cb[p], fogc, aref, pass); if (pass) cb[p] = o;
+            uint32_t o = shade(x, cb[p], fogc, fogcv, aref, pass); if (pass) cb[p] = o;
         }
         mk(3, trs.empty(), trs.empty() && last_tile, tx, ty, 0, 0, nullptr);
         // punch-through (the walker's renders): the nearest layer first; a pixel that passes the alpha test is written
@@ -338,7 +342,7 @@ int main(int argc, char **argv) {
                 });
                 for (int p = 0; p < 1024; p++) if (cv[p]) {
                     Px x = mkpx(tsp_out(p, (uint32_t)(ck[p] & 0xFFFFFF), (uint32_t)(ck[p] >> 24)), p); bool ps; x.at = 1;
-                    uint32_t o = shade(x, cb[p], fogc, aref, ps); nptpix++;
+                    uint32_t o = shade(x, cb[p], fogc, fogcv, aref, ps); nptpix++;
                     if (ps) { cb[p] = o; zb[p] = (uint32_t)(ck[p] >> 24); cv[p] = 0; nptlate += pass > 0; } else { fail = true; nptfail++; }
                 }
                 if (getenv("DBGPT")) { int nc = 0; for (int p = 0; p < 1024; p++) nc += cv[p]; printf("PT tile %d pass %d: %d left, more %d fail %d, aref %d\n", t, pass, nc, more, fail, aref); }
@@ -361,7 +365,7 @@ int main(int argc, char **argv) {
                 }
                 for (int p = 0; p < 1024; p++) if (cv[p]) {
                     Px x = mkpx(tsp_out(p, (uint32_t)(ck[p] & 0xFFFFFF), (uint32_t)(ck[p] >> 24)), p); bool ps;
-                    uint32_t o = shade(x, cb[p], fogc, aref, ps); if (ps) cb[p] = o;
+                    uint32_t o = shade(x, cb[p], fogc, fogcv, aref, ps); if (ps) cb[p] = o;
                 }
                 mk(3, !more, !more && last_tile, tx, ty, 0, 0, nullptr);
                 pv = cv; pk = ck;
@@ -556,6 +560,7 @@ int main(int argc, char **argv) {
     printf("video: %ld pixel enables, %ld picture pixels while rendering and %ld of the rendered frame (%ld bursts), %ld errors\n",
            vticks, vpics0, vpics - vpics0, rd_v, verr);
     if (walker) printf("punch-through: %d passes (up to %d a tile), %ld pixels shaded, %ld failed the alpha test, %ld written after the first pass\n", nptpass, maxpt, nptpix, nptfail, nptlate);
+    printf("table fog: %ld pixels below the table, %ld in it, %ld above\n", fm::fogstat[0], fm::fogstat[1], fm::fogstat[2]);
     printf("gpu_top seed %d: mode %d dither %d, %d tiles, %d triangles, %ld cycles, %ld memory reads, %d render-done, %d vblank-in: %s (%ld bytes differ)\n",
            seed, mode, dither, ntiles, nrec, cyc, reads, irqs, vbl, errors ? "FAIL" : "PASS", bad);
     delete m;

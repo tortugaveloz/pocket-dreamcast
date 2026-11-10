@@ -90,6 +90,10 @@ module gpu_top #(
     // Registers
     // =====================================================================================================
     logic [31:0] r_fbw_ctrl, r_fbw_mod, r_fbw_sof, r_bg_z, r_fog_col, r_pt_ref, r_border;
+    logic [23:0] r_fog_colv;
+    logic [15:0] r_fog_den;
+    logic [7:0]  fog_m;                         // FOG_DENSITY's mantissa with its leading one at bit 7,
+    logic signed [8:0] fog_e;                   // and its exponent less the shift
     logic [26:0] r_bg_cfg;
     logic [22:20] r_param_base;
     logic [24:0] r_fbw_sof2;
@@ -113,7 +117,14 @@ module gpu_top #(
     wire  pal_sel = reg_addr[10];
     gpu_sdpram #(.W(32), .D(512))  u_regram (.clk, .we(reg_we && !pal_sel), .wa(reg_addr[8:0]), .wd(reg_wdata),
                                              .ra(reg_addr[8:0]), .q(reg_q));
-    // the palette RAM is in the TSP front end (tsp_front, ports pal_*)
+    // the palette RAM is in the TSP front end (tsp_front, ports pal_*), and so is the fog table (0x200-0x3FC)
+    always_ff @(posedge clk) begin
+        logic [2:0] lz;
+        lz = 3'd0;
+        for (int i = 0; i < 8; i++) if (r_fog_den[8 + i]) lz = 3'(7 - i);
+        fog_m <= r_fog_den[15:8] << lz;
+        fog_e <= $signed({r_fog_den[7], r_fog_den[7:0]}) - $signed({6'd0, lz});
+    end
     always_ff @(posedge clk) begin
         start_render <= reg_we && !pal_sel && reg_addr[8:0] == 9'h005;      // 0x014 STARTRENDER
         ta_list_init <= reg_we && !pal_sel && reg_addr[8:0] == 9'h051 && reg_wdata[31];     // 0x144 TA_LIST_INIT
@@ -122,6 +133,7 @@ module gpu_top #(
         rd_pal <= pal_sel; rd_id <= reg_addr == 11'h000; rd_rev <= reg_addr == 11'h001; rd_sync <= reg_addr == 11'h043;
         if (rst) begin
             r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_param_base <= '0; r_fog_col <= '0; r_pt_ref <= '0;
+            r_fog_colv <= '0; r_fog_den <= '0;
             r_border <= '0; r_txctl <= '0;
             r_fbw_sof2 <= '0; r_xclip_min <= '0; r_xclip_max <= '0; r_yclip_min <= '0; r_yclip_max <= '0; r_wfield2 <= 1'b0;
             r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0;
@@ -136,6 +148,8 @@ module gpu_top #(
             9'h023: r_bg_cfg   <= reg_wdata[26:0];  // 0x08C ISP_BACKGND_T: skip 26:24, the plane's word 23:3, first vertex 2:0
             9'h008: r_param_base <= reg_wdata[22:20];   // 0x020 PARAM_BASE
             9'h02C: r_fog_col  <= reg_wdata;    // 0x0B0 FOG_COL_RAM
+            9'h02D: r_fog_colv <= reg_wdata[23:0];  // 0x0B4 FOG_COL_VERT
+            9'h02E: r_fog_den  <= reg_wdata[15:0];  // 0x0B8 FOG_DENSITY: mantissa 15:8 (Q1.7), exponent 7:0 (signed)
             9'h019: r_fbw_sof2 <= reg_wdata[24:0];  // 0x064 FB_W_SOF2
             9'h01A: begin r_xclip_min <= reg_wdata[10:0]; r_xclip_max <= reg_wdata[26:16]; end      // 0x068 FB_X_CLIP
             9'h01B: begin r_yclip_min <= reg_wdata[9:0];  r_yclip_max <= reg_wdata[25:16]; end      // 0x06C FB_Y_CLIP
@@ -372,7 +386,7 @@ module gpu_top #(
     // =====================================================================================================
     // TSP: front end (parameters, interpolation, texels) and back end (shading, blending, colour buffers)
     // =====================================================================================================
-    logic        f_valid, f_buf, f_tex, f_ita, f_ua, f_offs, f_fog;
+    logic        f_valid, f_buf, f_tex, f_ita, f_ua, f_offs, f_fog, f_fogv;
     logic [9:0]  f_pix;
     logic [31:0] f_t [4];
     logic [7:0]  f_fu, f_fv, f_fogf;
@@ -406,12 +420,13 @@ module gpu_top #(
         .clk, .rst, .inval(render_end), .in_valid(fe_v), .in_ready(fe_ready), .in_tag(fe_tag), .in_z(fe_z), .in_pix(fe_pix),
         .in_tx(fe_tx), .in_ty(fe_ty), .in_buf(cbuf), .in_bg(fe_bg),
         .bg_col, .bg_bl, .stride(r_txctl), .pal_fmt(r_palctl),
+        .fog_m, .fog_e, .fog_we(reg_we && reg_addr[10:7] == 4'b0001), .fog_wa(reg_addr[6:0]), .fog_wd(reg_wdata[15:0]),
         .pal_we(reg_we && pal_sel), .pal_re(reg_re && pal_sel), .pal_a(reg_addr[9:0]), .pal_wd(reg_wdata), .pal_q,
         .vm_req(f_vm_req), .vm_addr(f_vm_addr), .vm_burst(f_vm_burst), .vm_v32(f_vm_v32), .vm_ready(f_vm_ready),
         .vm_valid(f_vm_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .out_valid(f_valid), .out_buf(f_buf), .out_pix(f_pix), .out_t(f_t), .out_fu(f_fu), .out_fv(f_fv),
         .out_base(f_base), .out_off(f_off), .out_fogf(f_fogf), .out_tex(f_tex), .out_inst(f_inst), .out_ita(f_ita),
-        .out_ua(f_ua), .out_offs(f_offs), .out_fog(f_fog), .out_sf(f_sf), .out_df(f_df), .idle(fe_idle));
+        .out_ua(f_ua), .out_offs(f_offs), .out_fog(f_fog), .out_fogv(f_fogv), .out_sf(f_sf), .out_df(f_df), .idle(fe_idle));
     assign tsp_zw = tsp_z;
     logic        wb_valid, wo_valid;
     logic [9:0]  wb_pix, wo_pix;
@@ -422,8 +437,8 @@ module gpu_top #(
         .clk, .rst, .in_valid(f_valid), .in_ready(tsp_in_ready), .in_buf(f_buf), .in_pix(f_pix),
         .in_t00(f_t[0]), .in_t10(f_t[1]), .in_t01(f_t[2]), .in_t11(f_t[3]), .in_fu(f_fu), .in_fv(f_fv),
         .in_base(f_base), .in_off(f_off), .in_fogf(f_fogf), .in_tex(f_tex), .in_inst(f_inst),
-        .in_ita(f_ita), .in_ua(f_ua), .in_offs(f_offs), .in_fog(f_fog), .in_sf(f_sf), .in_df(f_df), .in_at(sh_v && sh_pt),
-        .fog_col(r_fog_col[23:0]), .at_ref(r_pt_ref[7:0]),
+        .in_ita(f_ita), .in_ua(f_ua), .in_offs(f_offs), .in_fog(f_fog), .in_fogv(f_fogv), .in_sf(f_sf), .in_df(f_df), .in_at(sh_v && sh_pt),
+        .fog_col(r_fog_col[23:0]), .fog_col_vert(r_fog_colv), .at_ref(r_pt_ref[7:0]),
         .wb_valid, .wb_buf(wbr_buf), .wb_pix, .wb_mode(r_fbw_ctrl[2:0] == 3'd4 ? 3'd5 : r_fbw_ctrl[2:0]),
         .wb_dither(r_fbw_ctrl[3]), .wb_athr(r_fbw_ctrl[23:16]), .wb_k(r_fbw_ctrl[15]), .wo_valid, .wo_pix, .wo_data,
         .ao_valid, .ao_pix, .ao_pass, .idle(tsp_idle));

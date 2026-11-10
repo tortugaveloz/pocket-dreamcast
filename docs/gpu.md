@@ -413,7 +413,30 @@ two planes, the U/V and colour data of the three vertices (`tsp_front.sv`'s head
 * **Mip level offsets** (level of side 2^k, T(k) = (4^k - 1) / 3 texels before it, the smallest level first): 16-bit
   6 + 2 T(k) bytes, 8-bit 3 + T(k), 4-bit 3 + (T(k) + 1) / 2, VQ index bytes 0 for 1 x 1, else 1 + T(k - 1).
   **Unconfirmed** (from memory of public descriptions; one function in `tsp_front.sv` to change).
-* **Fog**: vertex fog (fog mode 1: the factor is the offset colour's alpha). Table fog is **not built yet** (no fog).
+* **Fog** (TSP word 23:22; the colour is blended in `tsp_shade`, `col + (fog - col) * f`, alpha untouched):
+  * mode 1, vertex fog: the factor is the offset colour's alpha, the colour FOG_COL_VERT (0x0B4);
+  * mode 0, table fog (built 2026-11-10), the colour FOG_COL_RAM (0x0B0): `s = 1/w * FOG_DENSITY` (0x0B8: mantissa
+    15:8 with 0x80 = 1.0, times two to the signed exponent 7:0), clamped to [1, 256); the entry of FOG_TABLE (0x200-0x3FC,
+    128 x 16 bits) is `{floor(log2 s) (3 bits), the next 4 bits of s}`, and the 8 bits of s after those go from the
+    entry's high byte to its low byte (which software sets to the next entry's value):
+    `f = hi + floor((lo - hi) * frac / 256)`. Below 1 (or a density of zero): entry 0's high byte; from 256 up: entry
+    127 with frac 255. `gpu_top` normalises the density when it is written (leading one at bit 7, the exponent less the
+    shift); the front end multiplies it by the top 13 bits of 1/w's mantissa (stage 3; `frac` is then low by at
+    most two of its 256 steps against the full mantissa), reads the table (a block RAM, stage 4) and
+    interpolates (one 9 x 8 multiplication, stages 6-8); a delay line carries the factor to stage 15;
+  * mode 2: no fog; mode 3 (the table's value as the pixel's alpha): **not built**, no fog;
+  * the colour clamp (TSP word bit 21, FOG_CLAMP_MAX/MIN): **not built**.
+  The table's layout and the density's format follow the public register descriptions (KallistiOS `pvr_fog.c` sets
+  both; from memory, to be checked against it); the rounding of the interpolation and what happens outside [1, 256)
+  are this design's and **unconfirmed**.
+  Tests: the testbenches draw the density (any mantissa, one seed in sixteen zero; exponents that put the scene's 1/w
+  below, inside and above the table), the table and both colours at random, and the TSP words have every fog mode.
+  `tb_front`, 100 seeds x 20,000 pixels: 1,416,064 table look-ups by the model (808,631 below the table, 309,423 in it,
+  298,010 above); `tb_gpu`, 100 seeds in each of its four modes (`gput` with `+ta=1` and `+walker=1`, `gpu` alone and
+  with `+walker=1`): 2,486,209 look-ups, 806,936 of them inside the table; `tb_tsp`, 100 seeds, picks the fog colour
+  at random per pixel. All pass. 31 mutations (the product's bits, the exponent, the clamps, the table's bytes, the
+  interpolation's sign and rounding, the delay, the mode decode, the colour select, the registers' addresses and the
+  density's normalisation): all caught.
   Punch-through's alpha test: section 5.6.
 * Background pixels (opaque pass, no tag) take the background plane's base colour (all 32 bits) and its use-alpha bit
   and blend factors, which the walker read at STARTRENDER (5e.4): no texture, no offset colour, no fog.
@@ -858,7 +881,7 @@ PSRAMs' maximum synchronous clock.**
 | ISP additions: modifier volumes, pre-sort | 200-350 | 0 | 0-2 | estimate |
 | TA (parser, conversions, per-triangle setup of the ISP and TSP records, binning; section 5f) | 2,131 (1,908 in `gpu_top`) | 2 | 9 | **measured**, closes 100 MHz (+0.44 ns) |
 | `gpu_top` with the TA (round 5) | 8,952 | 46 | 129 | **measured**, closes 100 MHz on one seed of two (+0.064 ns) |
-| TSP remainder: table fog (the background plane and the punch-through path are built) | 80-150 | 0-1 | 1 | estimate |
+| Table fog (section 5d's fog; built 2026-11-10): in `dc_top`, seed 1 before and after | +79 (`tsp_front` +60, `gpu_top`'s registers and density normaliser +12) | 2 | 2 (the table, a delay line) | **measured**, `dc_top` closes on two seeds of six, no failing path in the fog (docs/soc.md 6.13) |
 | SPG and frame-buffer read-out (`gpu_video`, section 5g; scaler and flicker filter not built) | 451 (331 in `gpu_top`: read-out 227, SPG 103) | 0 | 2 | **measured**, closes 100 MHz (+2.45 ns) |
 | `gpu_top` with the read-out and the complete write formats (round 6) | 9,363 | 46 | 131 | **measured**, closes 100 MHz on one seed of two (+0.319 ns) |
 | YUV converter (YUV420 input) | 150-250 | 1-2 | 1 | estimate |
@@ -971,6 +994,9 @@ first run of this list did not catch `gt_wb_clip_xmax` either, which it had caug
 no seed of its test had the clip's right edge inside a rendered tile any more. The testbench now renders the tiles
 with the clip's corners (5e.3) and the list was run again whole.
 
+With table fog (the same day; 31 more, 262 in all): the 31 new ones are caught, and the whole list was run again
+because the testbench's scenes changed with the fog's random registers: **259 of 262 caught**. Not caught: the same three (`gt_pass_drain`, `gt_inval`, `gt_pt_drain_ao`).
+
 Round 6's mutations (`tools/gpu_mutations.txt`, 50: sync generator 16, read-out 23, `gpu_top`'s arbiter 3 and write-back
 8): all 50 caught.
 
@@ -1036,7 +1062,7 @@ The GPU as one block for the combined CPU + GPU design: plain synchronous ports 
 | Port | Signals | Protocol |
 |---|---|---|
 | Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM (now inside the TSP front end; a register access to it while a palette texture is being looked up replays that quad). Used by the hardware: STARTRENDER (0x014, a write starts the object-list walker), REGION_BASE (0x02C), FPU_PARAM_CFG
-(0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T and PARAM_BASE (the background plane, 5e.4), FOG_COL_RAM, TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
+(0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T and PARAM_BASE (the background plane, 5e.4), FOG_COL_RAM, FOG_COL_VERT, FOG_DENSITY and FOG_TABLE (0x200-0x3FC, also kept in a RAM of the front end), TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
 | TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Round 5: area 0 (polygon) goes to the tile accelerator, 32 bytes a parameter, whatever `ta_last` says (section 5f); areas 1 and 2 are accepted and dropped; area 3 is dropped too unless the simulation parameter `INTERIM` is 1, when a burst on it is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. `ta_ready` is low while the object-list walker renders (round 4). |
 | Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst, vm_rd_v32; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB, in the view `vm_rd_v32` says (1 = the 32-bit view: everything but texture reads; section 6); one request at a time, `vm_rd_last` on its last beat. Shared (round 4) by the object-list walker (region entries as single beats, list blocks and ISP records as bursts) and the TSP front end (first): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
 | Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last, vm_wr_v32; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order; `vm_wr_v32` = the address is in the 32-bit view (the TA's output, the frame buffer unless FB_W_SOF has bit 24). |

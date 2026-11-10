@@ -131,7 +131,25 @@ static void ta_tsp(const FVert vt[3], uint32_t tsp, uint32_t tex, int texon, int
 }
 
 // ---- per pixel
-struct Out { uint32_t t[4]; int fu, fv; uint32_t base, off; int fogf, tex, inst, ita, ua, offs, fog, sf, df; };
+struct Out { uint32_t t[4]; int fu, fv; uint32_t base, off; int fogf, tex, inst, ita, ua, offs, fog, fogv, sf, df; };
+// table fog: FOG_DENSITY and FOG_TABLE as the registers hold them (the testbench sets them)
+struct FogCfg { uint32_t den = 0; uint16_t tab[128] = {}; };
+static FogCfg fogcfg;
+static long fogstat[3];                         // table fog pixels: below the table, in it, above it
+// the table's factor for a pixel's 1/w (the ISP's float): s = 1/w * density clamped to [1, 256), the entry by
+// {log2 s, 4 bits}, 8 more bits between the entry's two bytes
+static int fog_table(uint32_t z) {
+    int m = (fogcfg.den >> 8) & 0xFF, E = (int8_t)(fogcfg.den & 0xFF), lz = 0, idx, fr;
+    if (m) while (!(m & 0x80)) { m <<= 1; lz++; }
+    int e = z >> 23; uint32_t f = z & 0x7FFFFF;
+    int64_t P = (int64_t)(0x1000 | (f >> 11)) * m;              // Q2.19
+    int X = e - 127 + E - lz, mant;
+    if (P >> 20) { X++; mant = (int)(P >> 8) & 0xFFF; } else mant = (int)(P >> 7) & 0xFFF;
+    if (!m || X < 0) { idx = 0; fr = 0; fogstat[0]++; } else if (X > 7) { idx = 127; fr = 255; fogstat[2]++; }
+    else { idx = X << 4 | mant >> 8; fr = mant & 0xFF; fogstat[1]++; }
+    int hi = fogcfg.tab[idx] >> 8, lo = fogcfg.tab[idx] & 0xFF, d = (lo - hi) * fr;
+    return hi + (d >= 0 ? d >> 8 : -((-d + 255) >> 8));         // floor
+}
 static int64_t sx(int64_t v, int bits) { return (v << (64 - bits)) >> (64 - bits); }
 static int recip(uint32_t f) {
     auto T0 = [](int i) { return (int64_t)((((1ll << 28) / (512 + i)) + 1) >> 1); };
@@ -169,8 +187,8 @@ static Out front(const TRec &r, int X, int Y, uint32_t z, const Mem &mem, const 
         o.base |= (uint32_t)cl8(cb) << (8 * j); o.off |= (uint32_t)cl8(co) << (8 * j);
     }
     uint32_t tsp = r.tsp, tex = r.tex;
-    o.fogf = o.off >> 24; o.tex = r.texon; o.offs = r.offon; o.inst = (tsp >> 6) & 3; o.ita = (tsp >> 19) & 1; o.ua = (tsp >> 20) & 1;
-    o.fog = ((tsp >> 22) & 3) == 1; o.sf = tsp >> 29; o.df = (tsp >> 26) & 7;
+    o.fogv = ((tsp >> 22) & 3) == 1; o.fogf = o.fogv ? o.off >> 24 : fog_table(z); o.tex = r.texon; o.offs = r.offon; o.inst = (tsp >> 6) & 3; o.ita = (tsp >> 19) & 1; o.ua = (tsp >> 20) & 1;
+    o.fog = ((tsp >> 22) & 2) == 0; o.sf = tsp >> 29; o.df = (tsp >> 26) & 7;
     // level
     static const int DADJ[16] = {0, -32, -16, -7, 0, 5, 9, 13, 16, 19, 21, 23, 25, 27, 29, 31};
     int usz = ((tsp >> 3) & 7) + 3, vsz = (tsp & 7) + 3, mip = tex >> 31, lvl = 0;
