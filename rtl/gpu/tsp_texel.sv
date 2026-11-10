@@ -37,17 +37,23 @@ module tsp_texel (
     output logic [1:0]  out_sub  [4]            // VQ: the texel's place in its 2 x 2 code
 );
     // ---- 1: wrap, clamp, flip
-    function automatic logic [10:0] fold(input logic signed [16:0] c, input logic [3:0] sz, input logic cl, input logic fl);
-        logic [11:0] s; logic signed [16:0] m;
-        s = 12'(1) << sz;
-        if (cl) return (c < 0) ? 11'd0 : (c >= $signed({5'd0, s})) ? 11'(s - 1'b1) : 11'(c);
-        m = c & $signed({4'd0, s, 1'b0} - 1);                       // c mod 2s (s a power of two)
-        if (fl && m >= $signed({5'd0, s})) return 11'({s, 1'b0} - 1'b1 - 12'(m));
-        return 11'(m) & 11'(s - 1'b1);
+    // The size s is a power of two, so the fold is masks alone: m2 = 2s - 1 comes registered with the coordinate.
+    // Clamped: 0 below, s - 1 from s up (any bit above the mask). Else c mod 2s, mirrored (2s - 1 - c: the low bits
+    // inverted) when flipped and bit s of c is set.
+    function automatic logic [10:0] fold(input logic signed [16:0] c, input logic [11:0] m2, input logic cl, input logic fl);
+        logic [10:0] mk; logic hi;
+        mk = m2[11:1];                                              // s - 1
+        hi = |(c[11:0] & m2 & ~{1'b0, mk});                         // bit s of c
+        if (cl) return c[16] ? 11'd0 : (|(c[15:0] & ~{5'd0, mk})) ? mk : c[10:0];
+        return ((fl && hi) ? ~c[10:0] : c[10:0]) & mk;
+    endfunction
+    function automatic logic [11:0] mask2(input logic [3:0] sz);
+        logic [11:0] r; for (int j = 0; j < 12; j++) r[j] = 4'(j) <= sz; return r;
     endfunction
     logic        v0, uc0, vc0, uf0, vf0, twid0, strd0, vq0;
     logic [15:0] u0, vv0;
     logic [3:0]  usz0, vsz0;
+    logic [11:0] um0, vm0;                     // 2 * size - 1
     logic [2:0]  fmt0;
     logic [4:0]  stride0;
     logic [20:0] base0;
@@ -57,7 +63,7 @@ module tsp_texel (
     always_ff @(posedge clk) begin
         v0 <= in_valid; u0 <= in_u; vv0 <= in_v; usz0 <= in_usz; vsz0 <= in_vsz; uc0 <= in_uclamp; vc0 <= in_vclamp;
         uf0 <= in_uflip; vf0 <= in_vflip; fmt0 <= in_fmt; twid0 <= in_twid; strd0 <= in_strd; stride0 <= in_stride;
-        vq0 <= in_vq; base0 <= in_base; mip0 <= in_mip;
+        vq0 <= in_vq; base0 <= in_base; mip0 <= in_mip; um0 <= mask2(in_usz); vm0 <= mask2(in_vsz);
     end
     // the twiddle's controls depend on the sizes only: made here, a stage ahead of their use (lu, lv the log2 sizes of
     // the grid -- VQ: of the 2 x 2 blocks --, m the smaller: the square block's side; msk its mask; the row width)
@@ -75,8 +81,8 @@ module tsp_texel (
         m  = (lu < lv) ? lu : lv;
         v1 <= v0;
         for (int i = 0; i < 2; i++) begin
-            u1[i] <= fold($signed({u0[15], u0}) + 17'(i), usz0, uc0, uf0);
-            w1[i] <= fold($signed({vv0[15], vv0}) + 17'(i), vsz0, vc0, vf0);
+            u1[i] <= fold($signed({u0[15], u0}) + 17'(i), um0, uc0, uf0);
+            w1[i] <= fold($signed({vv0[15], vv0}) + 17'(i), vm0, vc0, vf0);
         end
         fmt1 <= fmt0; tw1 <= vq0 || twid0; vq1 <= vq0;
         m1 <= m; msk1 <= 11'((12'(1) << m) - 1'b1); ualong1 <= lu > lv; valong1 <= lu < lv;
