@@ -25,7 +25,7 @@ module dc_top #(
     parameter bit FPU        = 1'b1,
     parameter bit FIPR_SER   = 1'b0,
     parameter bit OBS        = 1'b0,
-    parameter bit TA_INTERIM = 1'b1
+    parameter bit TA_INTERIM = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst_n,

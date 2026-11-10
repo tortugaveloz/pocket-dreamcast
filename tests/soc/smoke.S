@@ -7,6 +7,10 @@
  *   C  the PVR set up from the parameter block; IML6NRM = render done (TSP), IML4NRM = V-blank in; interrupts on; the
  *      command packets sent through the store queues to the TA area (64 bytes each: SQ0 then SQ1); the handler (VBR +
  *      0x600) acknowledges in SB_ISTNRM and counts; wait for one render done and two V-blanks
+ *      Even seeds (PAR + 0x40 not zero): the scene is the PowerVR2's parameter stream at CMDS, 32 bytes a parameter. The
+ *      TA registers are written, TA_LIST_INIT, IML2NRM = the five list ends; the stream goes through the store queues
+ *      to 0x10000000 (SQ0, SQ1, then the two PREFs back to back); the program waits for the list-end interrupts (level
+ *      2, INTEVT 0x3A0), reads TA_NEXT_OPB and TA_ITP_CURRENT and starts the render with STARTRENDER
  *   D  part of the frame buffer read back through both views into the result block (checked by the testbench)
  * Exit: store to physical 0x1FFF0000 (0 = pass, else the number of the failed check).
  */
@@ -15,7 +19,8 @@
 #define CMDS  0x8C200000        /* command packets, 64 bytes each */
 #define PALT  0x8C1F1000        /* palette, 1024 words */
 #define ST    0xAC1E0000        /* state and results, uncached: +0 render-done count, +4 V-blank count, +8 INTEVT seen
-                                   (bit 0 = 0x320, bit 1 = 0x360), +12 an unexpected INTEVT, +16 ISTNRM at render done,
+                                   (bit 0 = 0x320, bit 1 = 0x360, bit 2 = 0x3A0), +12 an unexpected INTEVT, +16 ISTNRM at
+                                   render done, +20 list ends counted, +24 TA_NEXT_OPB, +28 TA_ITP_CURRENT as read,
                                    +32 16 words read in the 64-bit view, +96 8 words read in the 32-bit view */
 #define PVR   0xA05F8000
 #define SB    0xA05F6800
@@ -77,6 +82,13 @@ irq_h:  LIT32   r3,SB+0x100
         or      #2,r0
         bra     3f
         mov.l   r0,@(8,r6)
+2:      LIT32   r5,0x3A0
+        cmp/eq  r5,r2
+        bf      2f
+        mov.l   @(8,r6),r0
+        or      #4,r0
+        bra     3f
+        mov.l   r0,@(8,r6)
 2:      mov.l   r2,@(12,r6)
 3:      mov     r4,r0
         tst     #4,r0
@@ -91,7 +103,27 @@ irq_h:  LIT32   r3,SB+0x100
         mov.l   @(4,r6),r5
         add     #1,r5
         mov.l   r5,@(4,r6)
-5:      rte
+5:      mov.l   @(20,r6),r5             /* list ends: ISTNRM bits 7-10 and 21 */
+        mov     r4,r0
+        tst     #0x80,r0
+        bt      6f
+        add     #1,r5
+6:      shlr8   r0
+        tst     #1,r0
+        bt      6f
+        add     #1,r5
+6:      tst     #2,r0
+        bt      6f
+        add     #1,r5
+6:      tst     #4,r0
+        bt      6f
+        add     #1,r5
+6:      shlr8   r0
+        tst     #0x20,r0
+        bt      6f
+        add     #1,r5
+6:      mov.l   r5,@(20,r6)
+        rte
         nop
 
         .org 0x800
@@ -215,6 +247,70 @@ start:  LIT32   r14,0xBFFF0000
         ldc     r0,vbr
         LIT32   r0,0x40000000           /* MD = 1, BL = 0, IMASK = 0 */
         ldc     r0,sr
+        /* the tile accelerator: its registers, the parameter stream through the store queues, the list ends */
+        LIT32   r8,PAR+0x40
+        mov.l   @(0,r8),r0
+        tst     r0,r0
+        bf      40f
+        bra     49f
+        nop
+40:     mov.l   @(8,r8),r3
+        WR32    PVR+0x124,r3            /* TA_OL_BASE */
+        mov.l   @(12,r8),r3
+        WR32    PVR+0x128,r3            /* TA_ISP_BASE */
+        mov.l   @(16,r8),r3
+        WR32    PVR+0x12C,r3            /* TA_OL_LIMIT */
+        mov.l   @(20,r8),r3
+        WR32    PVR+0x130,r3            /* TA_ISP_LIMIT */
+        mov.l   @(24,r8),r3
+        WR32    PVR+0x13C,r3            /* TA_GLOB_TILE_CLIP */
+        mov.l   @(28,r8),r3
+        WR32    PVR+0x140,r3            /* TA_ALLOC_CTRL */
+        mov.l   @(32,r8),r3
+        WR32    PVR+0x164,r3            /* TA_NEXT_OPB_INIT */
+        WRI     SB+0x110,0x00200780     /* IML2NRM: the five list ends */
+        WRI     PVR+0x144,0x80000000    /* TA_LIST_INIT */
+        LIT32   r12,CMDS
+        LIT32   r10,0xE0000000          /* TA FIFO, polygon area */
+        mov.l   @(4,r8),r11             /* parameters, 32 bytes each */
+        mov     r11,r6
+        shlr    r11                     /* pairs: SQ0 and SQ1 filled, then the two PREFs back to back */
+        tst     r11,r11
+        bt      42f
+41:     bsr     sqcopy
+        nop
+        bsr     sqcopy
+        nop
+        mov     r10,r3
+        add     #-64,r3
+        mov     r10,r13
+        add     #-32,r13
+        pref    @r3
+        pref    @r13
+        dt      r11
+        bf      41b
+42:     mov     r6,r0
+        tst     #1,r0
+        bt      43f
+        bsr     sqcopy                  /* an odd parameter at the end */
+        nop
+        mov     r10,r3
+        add     #-32,r3
+        pref    @r3
+43:     LIT32   r13,ST
+        LIT32   r3,300000
+        mov.l   @(36,r8),r4             /* list ends expected */
+44:     mov.l   @(20,r13),r0
+        cmp/eq  r0,r4
+        bt      45f
+        dt      r3
+        bf      44b
+        fail    30
+45:     RD32    PVR+0x134,r0            /* TA_NEXT_OPB */
+        mov.l   r0,@(24,r13)
+        RD32    PVR+0x138,r0            /* TA_ITP_CURRENT */
+        mov.l   r0,@(28,r13)
+49:
         mov.l   @(40,r9),r11            /* packets (none when the walker is used) */
         tst     r11,r11
         bf      34f
@@ -289,7 +385,13 @@ start:  LIT32   r14,0xBFFF0000
 7:      LIT32   r0,0x40000000|0xF0      /* IMASK = 15 */
         ldc     r0,sr
         mov.l   @(8,r13),r0
-        ckI     r0,3,21                 /* both levels taken: INTEVT 0x320 and 0x360 */
+        mov.l   @(0,r8),r1
+        shll2   r1
+        add     #3,r1                   /* levels taken: INTEVT 0x320 and 0x360, and 0x3A0 with the tile accelerator */
+        cmp/eq  r1,r0
+        bt      71f
+        fail    21
+71:
         mov.l   @(12,r13),r0
         ckI     r0,0,22                 /* nothing else */
         mov.l   @r13,r0
@@ -316,6 +418,15 @@ start:  LIT32   r14,0xBFFF0000
         bf      9b
         pass
 
+/* sqcopy: 8 words from r12 to r10, both advanced. r0, r4 clobbered */
+sqcopy: mov     #8,r4
+1:      mov.l   @r12+,r0
+        mov.l   r0,@r10
+        add     #4,r10
+        dt      r4
+        bf      1b
+        rts
+        nop
 /* sqfill: SQ at r10 = 8 words r5 + i ; ckseq: words at r3 (stride 4) must be r5 + i. r0, r2, r4, r6 clobbered */
 sqfill: mov     r10,r6
         mov     #8,r4
