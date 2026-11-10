@@ -1029,3 +1029,20 @@ Not changed, and seen while testing: the mutations `gt_pass_drain` and `gt_inval
 bits of the front end's parameter slots after a sweep (`sv[i] &&` in the look-up) are not exercised either. `tb_front`
 did not notice a level sum taking K a stage late (its K rarely changes between neighbouring pixels); `tb_gpu +ta=1`
 seeds 10-12 do, and the mutation `fr_k_stage` runs those.
+
+**Area round of 2026-11-10 (after the tile accelerator; ports, formats and results unchanged, all bit-exact):**
+
+- `gpu_ta`: the micro-program is a block RAM (2 M10K more in `gpu_top`; its output register is the micro-word
+  register, so no clock is added) and the normaliser and the fix shifter are one shifter (section 5f).
+- `gpu_top`'s tile sequencer: the two-entry queue of tag words read from the ISP (2 x 232 bits at L = 4, part of it
+  inferred as a RAM) is one register. The second word waits at the ISP's read port: `tsp_addr` repeats the last address
+  read until the next read, the port's two-stage pipeline then holds that word (`tw_pend`), and the set is not released
+  while a word waits there. At most two words are out at a time, as before, so the render rate does not change
+  (measured: within 0.1 % over seeds 1..20 in the three modes of `tb_gpu`). `isp_tile` is untouched: it only needs its
+  tag RAM of the set being read not written, which was already the rule until `tsp_release`.
+- `tb_gpu`'s read-out check after the render compared a picture that the sync generator armed while the testbench was
+  still rewriting the read-out's registers (the model takes FB_R_SOF at the line event, the read-out when its last
+  burst has ended, and no memory is served during those writes). It showed on walker seed 6 when the render's length
+  moved by 183 clocks; the RTL of before fails the old check the same way with a delay inserted at that point. The
+  check now starts with the first picture armed after the writes; it still requires two complete pictures.
+
