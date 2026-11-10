@@ -11,13 +11,16 @@ echo "== CPU regression, FIPR_SER=0";  tools/regress.sh $q > $S/cpu0.log 2>&1 ||
 echo "== CPU regression, FIPR_SER=1";  FIPR_SER=1 tools/regress.sh $q > $S/cpu1.log 2>&1 || rc=1; grep -E 'FAILED|REGRESSION' $S/cpu1.log
 echo "== GPU tests"
 if [ $q = quick ]; then GS="1 2 3"; else GS="1 2 3 4 5 6 7 8 9 10"; fi
-( cd sim/gpu && make -s isp L=4 AUTOSORT=1 && make -s tsp && make -s gpu && make -s tex && make -s tcache && make -s front ) > $S/gpu_build.log 2>&1 || { echo "sim/gpu build failed"; rc=1; }
+( cd sim/gpu && make -s isp L=4 AUTOSORT=1 && make -s tsp && make -s gpu && make -s tex && make -s tcache && make -s front && make -s gput && make -s ta ) > $S/gpu_build.log 2>&1 || { echo "sim/gpu build failed"; rc=1; }
 g=0
 for s in $GS; do
   sim/gpu/build_isp_L4_A1/Visp_tile +seed=$s +tiles=60 > $S/isp$s.log 2>&1 || { g=1; echo "tb_isp seed $s FAILED"; tail -2 $S/isp$s.log; }
   sim/gpu/build_tsp/Vtsp_shade +seed=$s > $S/tsp$s.log 2>&1 || { g=1; echo "tb_tsp seed $s FAILED"; tail -2 $S/tsp$s.log; }
   sim/gpu/build_gpu/Vgpu_top +seed=$s +tiles=12 > $S/gpu$s.log 2>&1 || { g=1; echo "tb_gpu seed $s FAILED"; tail -2 $S/gpu$s.log; }
   sim/gpu/build_gpu/Vgpu_top +seed=$s +tiles=12 +walker=1 > $S/gpuw$s.log 2>&1 || { g=1; echo "tb_gpu (walker) seed $s FAILED"; tail -2 $S/gpuw$s.log; }
+  sim/gpu/build_gput/Vgpu_top +seed=$s +ta=1 > $S/gput$s.log 2>&1 || { g=1; echo "tb_gpu (TA) seed $s FAILED"; tail -2 $S/gput$s.log; }
+  sim/gpu/build_gput/Vgpu_top +seed=$s +walker=1 > $S/gputw$s.log 2>&1 || { g=1; echo "tb_gpu (as built, walker) seed $s FAILED"; tail -2 $S/gputw$s.log; }
+  sim/gpu/build_tart/Vgpu_ta 25 $s 60 80 > $S/ta$s.log 2>&1 || { g=1; echo "tb_ta seed $s FAILED"; tail -2 $S/ta$s.log; }
   sim/gpu/build_front/Vtsp_front +seed=$s > $S/front$s.log 2>&1 || { g=1; echo "tb_front seed $s FAILED"; tail -2 $S/front$s.log; }
   sim/gpu/build_tcache/Vtsp_tcache +seed=$s +n=3000 > $S/tcache$s.log 2>&1 || { g=1; echo "tb_tcache seed $s FAILED"; tail -2 $S/tcache$s.log; }
   sim/gpu/build_texel/Vtsp_texel +seed=$s > $S/texel$s.log 2>&1 || { g=1; echo "tb_tex (texel) seed $s FAILED"; tail -2 $S/texel$s.log; }

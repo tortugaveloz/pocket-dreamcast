@@ -133,7 +133,7 @@ module dc_top #(
     logic        rsp_last;
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank;
     logic [4:0]  irq_list_end;
-    gpu_top u_gpu (
+    gpu_top #(.INTERIM(TA_INTERIM)) u_gpu (
         .clk, .rst,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,
