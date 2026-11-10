@@ -254,3 +254,18 @@ One read channel with one request outstanding (the arbiter gives the data cache 
 * Cache arrays through P4 (`F0xxxxxx`), cache RAM mode (`ORA`), index modes (`OIX`, `IIX`).
 * User break controller, standby modes, `SLEEP` is the plain sleep.
 * FSCA / FSRRA (SH-4A; illegal here), FPU: docs/fpu.md.
+
+## Timing changes for the combined design (`24d4143`, `96ce1c8`)
+
+Measured in dc_top (docs/soc.md 6.7, 6.8 on branch `soc`); no cycle-count change (`tools/bench.sh` identical before and
+after, with and without `+dwait=10`), no area growth (sh4_top inside dc_top 5,233-5,241 / 6,224-6,234 ALMs).
+
+* **R0 port of the register file**: its read index is known a clock early ({0, bank, 000} when the issue register loads,
+  `ib0.pr` when it holds), so the LVT set select and the W-stage bypass hits of that port are registered (`r_ld`, `r_h0l`,
+  `r_h1l`, `r_lsl` and the held versions) and `bvr` is built from them. `sh4_regfile` has the ports `ls_ext`, `ls`,
+  `lvt_nx` for it. A Verilator-only reference register file checks every read.
+* **ISS redirect target**: taken from `e.va` when the redirect comes from ISS; `rr_id_tgt` is only the DEC target. This
+  removed `ib0.pa -> LVT mux -> bypass -> rr_id_tgt`, the path that failed in the combined design.
+* **`w_full`** (`sh4_dcache`): two registered flags (`wf_hi` = write buffer at 5 or more, `sq_nz` = store queue busy)
+  computed with the state they describe, instead of compares of `wf_n` and `sq_st` in front of the core's stall. A
+  Verilator assertion compares them with the state every clock.
