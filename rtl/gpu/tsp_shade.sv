@@ -12,8 +12,12 @@
 //   blend(a, b, f) = lerp(a, b, f + f[7])               decal alpha, fog: f = 255 gives exactly b
 //   mul(x, y)     = (x * (y + y[7])) >> 8               modulate, blend factors: y = 255 is exactly 1
 // The colour buffer is read at the end of stage 8 and written at the end of stage 13: a pixel in stages 1-5 holds the
-// input back (a translucent layer of the same pixel right behind it).
-module tsp_shade (
+// input back (a translucent layer of the same pixel right behind it). HOLD = 0 leaves that check out (in_ready is 1):
+// for a producer that never sends a pixel twice within five clocks (gpu_top's sequencer starts a layer on an empty
+// TSP); the simulation still reports a pixel that would have been held.
+module tsp_shade #(
+    parameter bit HOLD = 1'b1
+) (
     input  logic        clk,
     input  logic        rst,
     // ---- a pixel to shade
@@ -88,8 +92,11 @@ module tsp_shade (
         hit = 1'b0;
         for (int s = 1; s <= 5; s++) if (qv[s] && qp[s] == in_pix && qb[s] == in_buf) hit = 1'b1;
     end
-    assign in_ready = !hit;
+    assign in_ready = !(HOLD && hit);
     wire take = in_valid && in_ready;
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst && !HOLD && in_valid && hit) $error("tsp_shade: a pixel that needed holding back (HOLD = 0)");
+`endif
 
     // control carried as far as it is needed, in delay lines (block RAM): the value of input field X at stage k is X_k
     logic [31:0] base4, base6, off6;

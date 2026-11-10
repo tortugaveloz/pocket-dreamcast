@@ -346,8 +346,9 @@ module gpu_top #(
     logic        wb_valid, wo_valid;
     logic [9:0]  wb_pix, wo_pix;
     logic [31:0] wo_data;
-    // the sequencer starts a layer only on an empty TSP, so tsp_shade never holds its input back (in_ready is 1)
-    tsp_shade u_tsp (
+    // the sequencer starts a layer only on an empty TSP, so tsp_shade never has to hold its input back: built without
+    // that check (it reports the case in simulation)
+    tsp_shade #(.HOLD(1'b0)) u_tsp (
         .clk, .rst, .in_valid(f_valid), .in_ready(tsp_in_ready), .in_buf(f_buf), .in_pix(f_pix),
         .in_t00(f_t[0]), .in_t10(f_t[1]), .in_t01(f_t[2]), .in_t11(f_t[3]), .in_fu(f_fu), .in_fv(f_fv),
         .in_base(f_base), .in_off(f_off), .in_fogf(f_fogf), .in_tex(f_tex), .in_inst(f_inst),
@@ -356,9 +357,6 @@ module gpu_top #(
         .wb_valid, .wb_buf(wbr_buf), .wb_pix, .wb_mode(r_fbw_ctrl[2:0] == 3'd4 ? 3'd5 : r_fbw_ctrl[2:0]),
         .wb_dither(r_fbw_ctrl[3]), .wb_athr(r_fbw_ctrl[23:16]), .wb_k(r_fbw_ctrl[15]), .wo_valid, .wo_pix, .wo_data,
         .idle(tsp_idle));
-`ifndef SYNTHESIS
-    always_ff @(posedge clk) if (!rst && f_valid && !tsp_in_ready) $error("gpu_top: tsp_shade held a pixel back");
-`endif
 `ifdef TRACE
     always_ff @(posedge clk) if (i_v && isp_ready) begin
         $write("CMD op %0d tx %0d ty %0d", i_op, i_tx, i_ty);
