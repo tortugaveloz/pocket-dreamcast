@@ -59,3 +59,55 @@ tx_fold_mask @@ tsp_texel.sv @@ r[j] = 4'(j) <= sz; return r; @@ r[j] = 4'(j) < 
 tc_fill_left @@ tsp_tcache.sv @@ mnx[j]  <= mm[j] && ml[j] != ml[fk]; @@ mnx[j]  <= mm[j] && ml[j] == ml[fk]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
 tc_fill_set @@ tsp_tcache.sv @@ mset[j] <= ml[j][5:0] == ml[fk][5:0]; @@ mset[j] <= ml[j][4:0] == ml[fk][4:0]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
 tc_cb_left @@ tsp_tcache.sv @@ cnx[j] <= cm[j] && ce[j] != ce[fkc]; @@ cnx[j] <= cm[j] && ce[j] == ce[fkc]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
+# round 5: tile accelerator (tb_ta against ta_model.h) and its place in gpu_top (tb_gpu +ta=1)
+ta_ready_vdone @@ gpu_ta.sv @@ && drained && !seq_vdone && !seq_reset @@ && drained && !seq_reset @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_fourth_corner @@ gpu_ta.sv @@ (u0.sp == 3'(SP_EZ) || w0p[4:3] == 2'd3) @@ (u0.sp == 3'(SP_EZ)) @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_flat @@ gpu_ta.sv @@ && flat) slot = rs2; @@ && 1'b0) slot = rs2; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_swap_role @@ gpu_ta.sv @@ role == 2'd1 ? (sw ? rs2 : rs1) @@ role == 2'd1 ? rs1 @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_fltz @@ gpu_ta.sv @@ (f_neg && c[1].am == 3'(AM_FLTZ)) @@ 1'b0 @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_cen @@ gpu_ta.sv @@ ax = {12'd0, a_cen, 4'b1000}; @@ ax = {12'd0, a_cen, 4'b0000}; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_exp @@ gpu_ta.sv @@ ea1 = $signed({2'b0, fw[30:23]}) - 10'sd150; @@ ea1 = $signed({2'b0, fw[30:23]}) - 10'sd149; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_ez_max @@ gpu_ta.sv @@ if (c[2].sp == 3'(SP_EZ)) begin ez <= ez_max; @@ if (c[2].sp == 3'(SP_EZ)) begin ez <= ez_e[0][7:0]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_box_max @@ gpu_ta.sv @@ if ($signed(bx_x) > mxx) mxx <= bx_x; @@ if ($signed(bx_x) > mxx) mxx <= mxx; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_acc_sub @@ gpu_ta.sv @@ 2'(AC_SUB):  acc <= acc - 56'(prod); @@ 2'(AC_SUB):  acc <= acc + 56'(prod); @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_round @@ gpu_ta.sv @@ r7 <= (t6 + 57'sd1) >>> 1; @@ r7 <= t6 >>> 1; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_div_init @@ gpu_ta.sv @@ drem <= 26'h1FFFFFF; dd <= nm6[25:0]; @@ drem <= 26'h2000000; dd <= nm6[25:0]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_sat_xy @@ gpu_ta.sv @@ fx_os[1] && ovf(r7, 20) @@ 1'b0 @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_sat_dz @@ gpu_ta.sv @@ fx_os[6] && ovf(r7, 34) @@ 1'b0 @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_uv_clamp @@ gpu_ta.sv @@ 4'(FX_U):  begin fx_wrap <= !clampu; @@ 4'(FX_U):  begin fx_wrap <= 1'b1; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_int_256 @@ gpu_ta.sv @@  || (r7[8] && (|r7[7:0])) @@  || 1'b0 @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_shneg @@ gpu_ta.sv @@ if (shneg7) fixv = vz7 ? 36'd0 : vs7 ? fx_lo : fx_hi; @@ if (shneg7) fixv = 36'd0; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_log_valid @@ gpu_ta.sv @@ 3'(PO_LOG):  if (l7v && l7 > lm) lm <= l7; @@ 3'(PO_LOG):  if (l7 > lm) lm <= l7; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_k_centre @@ gpu_ta.sv @@ + $signed({10'b0, m0r}) + 14'sd3; @@ + $signed({10'b0, m0r}) + 14'sd2; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_cull @@ gpu_ta.sv @@ wire         d_neg_eff = dneg != par_t; @@ wire         d_neg_eff = dneg; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_uclip_out @@ gpu_ta.sv @@ kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1) @@ kill_box <= bempty @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_uclip_in @@ gpu_ta.sv @@ lx1 <= g_uc == 2'd2 ? smin({6'b0, r_clip_x}, ux1) @@ lx1 <= g_uc == 2'd3 ? smin({6'b0, r_clip_x}, ux1) @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_isp_limit @@ gpu_ta.sv @@ || ({1'b0, itp} + 18'd1 > {1'b0, r_isp_limit}) || itp[16]; @@ || itp[16]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_bias @@ gpu_ta.sv @@ bias[1] = !incl(!dy12n && !dy12z, dy12z, dx12n); @@ bias[1] = !incl(!dy12n && !dy12z, dy12z, !dx12n); @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_umask @@ gpu_ta.sv @@ wire  [24:0] u0m = clampu ? qa[24:0] : (qa[24:0] & umask); @@ wire  [24:0] u0m = qa[24:0]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_off_zero @@ gpu_ta.sv @@ 4'd11: eb <= {offon ? qb[31:0] : 32'd0, qa[31:0]}; @@ 4'd11: eb <= {qb[31:0], qa[31:0]}; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_burst_addr @@ gpu_ta.sv @@ if (emit_start) wbi <= '0; @@ if (emit_start) wbi <= wbi; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_open_base @@ gpu_ta.sv @@ if (ok_code != 0) obase <= obase + (21'(ntiles) << (ok_code + 3'd2)); @@ if (ok_code != 0) obase <= obase + (21'(ntiles) << (ok_code + 3'd1)); @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_link_room @@ gpu_ta.sv @@ else if (!nb_ok) bst <= B_ADV; @@ else if (1'b0) bst <= B_ADV; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_grow_down @@ gpu_ta.sv @@ wire  [20:0] nb = r_alloc_down ? nb_dn : next_opb; @@ wire  [20:0] nb = next_opb; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_entry_half @@ gpu_ta.sv @@ assign vm_be    = wburst ? 8'hFF : s_ptr[0] ? 8'hF0 : 8'h0F; @@ assign vm_be    = wburst ? 8'hFF : s_ptr[0] ? 8'h0F : 8'hF0; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_uclip_tile @@ gpu_ta.sv @@ bst <= uc_in ? B_ADV : B_CHK; @@ bst <= B_CHK; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_sprite_second @@ gpu_ta.sv @@ rs0 <= 2'd0; rs1 <= 2'd2; rs2 <= 2'd3; mst <= M_TRI; @@ rs0 <= 2'd0; rs1 <= 2'd1; rs2 <= 2'd3; mst <= M_TRI; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_close_empty @@ gpu_ta.sv @@ if (opb_n == 0) bst <= B_CHK; else bst <= B_ADDR; @@ bst <= B_ADDR; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_irq_list @@ gpu_ta.sv @@ irq_list_end[list] <= 1'b1; @@ irq_list_end[0] <= 1'b1; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_strip_parity @@ gpu_ta.sv @@ if (nvc >= 2'd2) par <= !par; @@ if (nvc >= 2'd1) par <= !par; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_itp_align @@ gpu_ta.sv @@ itp <= 17'((24'(r_isp_base) + 24'd127) >> 7); @@ itp <= 17'(24'(r_isp_base) >> 7); @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_fzero_lo @@ gpu_ta.sv @@ wword[14:7] == 8'd0 @@ wword[30:23] == 8'd0 @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_fzero_sel @@ gpu_ta.sv @@ c[1].am == 3'(AM_FLO) ? qa[33] : qa[32] @@ qa[32] @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_w25 @@ gpu_ta.sv @@ pb[26:25] <= {2{pb_d[24]}}; @@ pb[26:25] <= pb_d[26:25]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_lempty @@ gpu_ta.sv @@ || lempty || tx0 > lx1 @@ || tx0 > lx1 @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_clip_lo @@ gpu_ta.sv @@ || lx0 > tx1 || @@ || @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_ntiles @@ gpu_ta.sv @@ ntiles <= ({5'b0, r_clip_x} + 11'd1) @@ ntiles <= ({5'b0, r_clip_x}) @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_ready_init @@ gpu_ta.sv @@  && !seq_reset && !list_init && !list_cont; @@  && !seq_reset; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_ta_wsel @@ gpu_top.sv @@ wire  pop = wb_req && !wsel_ta && vm_wr_ready; @@ wire  pop = wb_req && vm_wr_ready; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_ta_owner @@ gpu_top.sv @@ if (tw_req && (wr_end || (!wb_req && !wb_mid))) wsel_ta <= 1'b1; @@ if (tw_req) wsel_ta <= 1'b1; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_ta_release @@ gpu_top.sv @@ else if (wb_req && (wr_end || !tw_req)) wsel_ta <= 1'b0; @@ else if (wb_req) wsel_ta <= 1'b0; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_ta_alloc @@ gpu_top.sv @@ r_ta_alloc <= {reg_wdata[17:16], reg_wdata[13:12], reg_wdata[9:8], reg_wdata[5:4], reg_wdata[1:0]}; @@ r_ta_alloc <= {reg_wdata[17:16], reg_wdata[13:12], reg_wdata[5:4], reg_wdata[9:8], reg_wdata[1:0]}; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_ta_itp_read @@ gpu_top.sv @@ rd_itp ? {8'b0, ta_itp, 7'b0} @@ rd_itp ? {9'b0, ta_itp, 6'b0} @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_ta_init_bit @@ gpu_top.sv @@ reg_addr[8:0] == 9'h051 && reg_wdata[31]; @@ reg_addr[8:0] == 9'h051 && reg_wdata[30]; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_ta_area @@ gpu_top.sv @@ .ta_valid(ta_valid && ta_area == 2'd0) @@ .ta_valid(ta_valid) @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done

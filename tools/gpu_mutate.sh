@@ -21,9 +21,10 @@ s = open(p).read()
 if old not in s: sys.exit(1)
 open(p, 'w').write(s.replace(old, new, 1))
 PY
-  ( cd $d/sim/gpu && make $tgt > make.log 2>&1 ) || { echo "$name: build failed"; continue; }
+  ( cd $d/sim/gpu && make $tgt > make.log 2>&1 ) || { echo "$name: build failed"; rm -rf $d; continue; }
   total=$((total+1))
   out=$( cd $d/sim/gpu && timeout 600 bash -c "$cmd" 2>&1 ); st=$?
   if [ $st -ne 0 ] || echo "$out" | grep -q FAIL; then echo "$name: CAUGHT"; caught=$((caught+1)); else echo "$name: NOT CAUGHT"; fi
+  rm -rf $d                                    # a copy with its build is about 100 MB: do not keep them
 done < ${1:-$T/tools/gpu_mutations.txt}
 echo "caught $caught of $total"
