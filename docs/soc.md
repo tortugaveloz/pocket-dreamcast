@@ -609,6 +609,79 @@ within 0.2 ns before:
 So the margin of 6.10 was the luck of two seeds, and the first two are being shortened in the blocks (the flat `wd0_of`
 in `sh4_pkg.sv`, the empty test of `isp_tile` written from the unclamped box); the numbers with both are in 6.12.
 
+### 6.12 2026-11-10: with the background plane and punch-through
+
+Three rounds of `dc_top` (FIPR_SER = 1, OBS = 0, TA_INTERIM = 0, `quartus/soc.sdc`, 10.000 ns never relaxed, balanced,
+six seeds each; DSP 51 and M10K 166 in all of them). "Worst setup" is the worse of the slow 85 C and 0 C corners.
+
+**(a) `eb6edff`: the two shortened paths of 6.11 and the background plane (docs/gpu.md 5e.4). All six seeds fail.**
+
+| seed | ALMs | registers | LABs | worst setup | worst hold | closes |
+|---|---|---|---|---|---|---|
+| 1 | 14,303 | 15,600 | 1,719 | -3.347 | +0.018 | no |
+| 2 | 14,291 | 15,598 | 1,727 | -3.954 | +0.095 | no |
+| 3 | 14,288 | 15,583 | 1,722 | -3.324 | +0.014 | no |
+| 4 | 14,321 | 15,524 | 1,724 | -3.916 | +0.102 | no |
+| 5 | 14,308 | 15,561 | 1,735 | -3.325 | +0.092 | no |
+| 6 | 14,275 | 15,542 | 1,709 | -3.495 | +0.050 | no |
+
+One path, and it was new: `gpu_top` `r_bg_cfg -> gpu_olw lp` (-2.77 at 85 C on seed 1), the address of the background
+plane's colour word, written as ISP_BACKGND_T's skipped-vertex count times the vertex size, plus the plane's address,
+plus the texture coordinates' words, all in one clock. The other endpoints of those fits were between -0.5 and -1.0 ns
+(the ISP's `m_a`, the CPU's `qh`, the texel cache's `rd`): the fitter's effort went to the one path that could not be
+met. The background plane had been merged with simulations only, no fit: that was the mistake. Since then a block
+change is fitted in `dc_top` before it is merged.
+
+**(b) `a7cff19`: the address in three registered steps (`gpu_olw`, gpu `8d5cf14`). Four seeds of six close.**
+
+| seed | ALMs | registers | LABs | worst setup | worst hold | closes |
+|---|---|---|---|---|---|---|
+| 1 | 14,367 | 15,818 | 1,719 | **+0.301** | +0.020 | **yes** |
+| 2 | 14,316 | 15,813 | 1,718 | **+0.278** | +0.011 | **yes** |
+| 3 | 14,361 | 15,802 | 1,723 | -0.115 | +0.076 | no |
+| 4 | 14,340 | 15,894 | 1,716 | **+0.071** | +0.096 | **yes** |
+| 5 | 14,326 | 15,848 | 1,720 | **+0.377** | +0.068 | **yes** |
+| 6 | 14,341 | 15,767 | 1,728 | -0.297 | +0.038 | no |
+
+The product is a register of its own (ISP_BACKGND_T does not change during a render), its sum with the plane's
+address is taken when the plane's first word arrives and the last term is added a clock later, where the walker
+already waited: same addresses, same clocks. With the two paths of 6.11 shortened as well (`wd0_of`, the ISP's empty
+test), four seeds close where two did. The two that miss do so only at 0 C, by one endpoint each: seed 3 the
+instruction cache's tag RAM to `sh4_core` `qt` (-0.115), seed 6 the ISP's candidate RAM to its key compare `s4_bet`
+(-0.297; `e.vba` from the register file -0.110 behind it). The background plane and the two timing changes together
+cost about 50 ALMs (the means: 14,295 in 6.11, 14,342 here).
+
+**(c) `21eaf5a`: with punch-through (docs/gpu.md 5.6; gpu `c5aa2da`). Four seeds of six close.**
+
+| seed | ALMs | registers | LABs | worst setup | worst hold | closes |
+|---|---|---|---|---|---|---|
+| 1 | 14,411 | 15,868 | 1,738 | **+0.072** | +0.002 | **yes** |
+| 2 | 14,410 | 15,901 | 1,733 | **+0.259** | +0.063 | **yes** |
+| 3 | 14,414 | 15,894 | 1,718 | **+0.158** | +0.051 | **yes** |
+| 4 | 14,394 | 15,850 | 1,727 | -0.185 | +0.061 | no |
+| 5 | 14,389 | 15,916 | 1,733 | **+0.075** | +0.081 | **yes** |
+| 6 | 14,395 | 15,850 | 1,720 | -0.104 | +0.117 | no |
+
+Punch-through costs **60 ALMs** in the total (means 14,342 -> 14,402) and about 100 inside `gpu_top` (8,072 -> 8,172 on
+seeds 1 and 2: `isp_tile` 2,155 -> 2,245, `gpu_olw` 248 -> 271, the sequencer the rest, `tsp_shade` unchanged); no DSP
+block, no block RAM. Its logic is on the tightest GPU path -- the candidate RAM's output through the key compare, now
+with an equality beside it, into `s4_bet` / `s4_gtp` -- which is the worst endpoint of seed 6 (-0.104; +0.073 on seed
+4, whose failing endpoints are the CPU's: the instruction cache's tags to `f_stale` -0.185, `dq_ir -> qc` -0.140). Seed
+1's hold margin of +0.002 ns is positive and nothing more.
+
+Where this leaves the two blocks together: **14,400 ALMs (78 %), 1,718-1,738 LABs (93-94 %)**, closing on four seeds of
+six with at most +0.26 ns. The margin is the fitter's, not the design's: a dozen endpoints of both blocks sit within
+0.3 ns of the clock (the instruction cache's tags into the fetch stage, the ISP's candidate compare, `dq_ir` into the
+rename, the TA's record RAM into `pa`, the texel cache's `rd`), and which of them fails changes with the seed. Checks
+on `21eaf5a`: `tools/soc_check.sh full` passes (CPU regression with both FIPR_SER, the GPU's tests, the smoke test);
+the smoke test's program does not submit a punch-through list yet.
+
+Against section 7's ceiling of about 18,000 ALMs: 3,600 are left. Still to build, **estimates**: the GPU's remainder
+(modifier volumes, pre-sort, table fog, YUV converter, the video-memory arbitration: 580-1,050, docs/gpu.md 8.1), the
+SH-4's peripherals (300-600), and the AICA, Holly's system side, the memory controllers and the APF side (6,100-8,100,
+of which the 650 ALMs of glue here are already built): **about 20,700-23,500 ALMs, 2,700-5,500 over**. Section 7's
+conclusion stands with a better-known first term: the two blocks fit and close, the console does not fit without cuts.
+
 ## 7. Headroom for the rest of the console
 
 Measured floor: 9,646 ALMs (FIPR_SER = 1) / 10,653 (FIPR_SER = 0), 27 / 31 DSP, 79 / 82 M10K. Practical ceiling about
