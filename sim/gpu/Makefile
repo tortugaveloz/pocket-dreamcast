@@ -45,3 +45,11 @@ build_front/Vtsp_front: $(FR) tb_front.cpp front_model.h
 tacheck: build_ta/ta_check
 build_ta/ta_check: ta_check.cpp ta_model.h isp_model.h front_model.h
 	mkdir -p build_ta && g++ -O2 -std=c++17 -o $@ ta_check.cpp
+
+# the tile accelerator against ta_model.h
+TA = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_ta.sv
+ta: build_tart/Vgpu_ta
+build_tart/Vgpu_ta: $(TA) ../../rtl/gpu/gpu_ta_ucode.svh tb_ta.cpp ta_model.h isp_model.h front_model.h
+	$(VERILATOR) $(VFLAGS) -I../../rtl/gpu --top-module gpu_ta --Mdir build_tart $(TA) tb_ta.cpp
+tatrace: $(TA) tb_ta.cpp ta_model.h
+	$(VERILATOR) $(VFLAGS) -DTA_TRACE -I../../rtl/gpu --top-module gpu_ta --Mdir build_tatr $(TA) tb_ta.cpp

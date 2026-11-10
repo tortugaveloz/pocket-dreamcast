@@ -36,7 +36,7 @@ static i64 f2i_wrap(uint32_t f, int s, int n) { return fixwrap(f2v(f), f2sh(f, s
 static int col8(uint32_t f) { i64 v = f2i_sat(f, 8, 12); return v < 0 ? 0 : v > 255 ? 255 : (int)v; }   // unconfirmed rounding
 static int int9(uint32_t f) { i64 v = f2i_sat(f, 8, 12); return v < 0 ? 0 : v > 256 ? 256 : (int)v; }
 static int log16(i64 g) {                       // 16 log2 |g|, the mantissa's log taken as linear; 0 -> -2048
-    if (g < 0) g = -g;
+    if (g < 0) g = ~g;                          // the normaliser's view of a negative value
     if (g == 0) return -2048;
     int p = 63; while (!((g >> p) & 1)) p--;
     return 16 * p + (int)(((p >= 4) ? (g >> (p - 4)) : (g << (4 - p))) & 15);
@@ -46,23 +46,21 @@ struct Vtx { int32_t x, y; uint32_t zf; int32_t u, v; uint32_t base, off; };   /
 struct Setup { bool keep; bool sw; Rec isp; fm::TRec tsp; int tx0, tx1, ty0, ty1; };
 
 // culling (ISP word 28:27: 0 none, 1 small, 2 and 3 by orientation) -- unconfirmed senses, isolated here.
-// d: the determinant in 1/256 pixel^2 as submitted; par: odd triangle of a strip
-static bool culled(int mode, i64 d, int par, uint32_t cull_val) {
+// d: the determinant as submitted; par: odd triangle of a strip. "Small" culling (FPU_CULL_VAL) is not done: it only
+// spares work on triangles that almost never cover a pixel centre.
+static bool culled(int mode, i64 d, int par) {
     bool neg = (d < 0) != (par != 0);
-    if (mode == 2) return neg;
-    if (mode == 3) return !neg;
-    if (mode == 1) return (d < 0 ? -d : d) < f2i_sat(cull_val, 8, 27);
-    return false;
+    return mode == 2 ? neg : mode == 3 ? !neg : false;
 }
 
 // one triangle: v[0..2] in role order (v[0] the oldest vertex). zb3: >= 0 gives role 2's block-fixed depth directly
 // (a sprite's fourth corner); ezf: >= 0 forces the block exponent (the sprite's)
 // um, vm: the mask that brings U0, V0 into the texture's period (wrap, flip), -1 when clamped
-static void setup(const Vtx vin[3], int par, int cullmode, uint32_t cull_val, i64 zb3, int ezf, int32_t um, int32_t vm, Setup &s) {
+static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int32_t um, int32_t vm, Setup &s) {
     Vtx v[3] = {vin[0], vin[1], vin[2]};
     s.keep = false;
     i64 d = (i64)(v[1].x - v[0].x) * (v[2].y - v[0].y) - (i64)(v[1].y - v[0].y) * (v[2].x - v[0].x);
-    if (d == 0 || culled(cullmode, d, par, cull_val)) return;
+    if (d == 0 || culled(cullmode, d, par)) return;
     s.sw = d < 0;
     // block-fixed 1/w: 26 bits on the largest exponent
     int e[3], ez = 0; i64 Z[3];
@@ -118,11 +116,11 @@ static void setup(const Vtx vin[3], int par, int cullmode, uint32_t cull_val, i6
 }
 
 // ---- the whole TA: registers, parser, binning; writes video memory (64-bit view, byte addresses)
-struct Tri { int list, blk; Setup s; int cmp, zwd; };
+struct Tri { int list, blk; Setup s; int cmp, zwd, frame; };
 struct TA {
     std::vector<uint8_t> *mem = nullptr;
     // registers
-    uint32_t ol_base = 0, isp_base = 0, ol_limit = 0, isp_limit = 0, glob_clip = 0, alloc = 0, next_opb_init = 0, cull_val = 0;
+    uint32_t ol_base = 0, isp_base = 0, ol_limit = 0, isp_limit = 0, glob_clip = 0, alloc = 0, next_opb_init = 0;
     // state
     uint32_t next_opb = 0, itp = 0;             // words; 128-byte blocks
     int list = -1;                              // the open list
@@ -136,7 +134,7 @@ struct TA {
     int irq[5] = {0, 0, 0, 0, 0};
     std::vector<Tri> tris;                      // every triangle written, in order
     std::vector<uint32_t> lists[5][1024];       // the blocks appended per list and tile ({ty, tx})
-    long dropped = 0;
+    long dropped = 0; int frame = 0; bool dbg = false;
 
     void w32(uint32_t a, uint32_t v) { for (int b = 0; b < 4; b++) (*mem)[(a + b) & 0x7FFFFF] = (uint8_t)(v >> (8 * b)); }
     int tw() const { return (glob_clip & 63) + 1; }
@@ -157,8 +155,10 @@ struct TA {
     void append(int tile, uint32_t blk) {
         int n = opbn(list);
         if (left[tile] == 1) {
-            if ((next_opb + n) * 4 > ol_limit) { dropped++; return; }    // no room for another block: the entry is lost
-            w32(ptr[tile] * 4, 0x80000000u | (next_opb << 2)); ptr[tile] = next_opb; left[tile] = n; next_opb += n;
+            uint32_t nb;                        // the new block: upwards from TA_NEXT_OPB_INIT, or downwards (TA_ALLOC_CTRL bit 20)
+            if ((alloc >> 20) & 1) { if (next_opb < n + (ol_limit >> 2)) { dropped++; return; } nb = next_opb - n; next_opb = nb; }
+            else { if ((next_opb + n) * 4 > ol_limit) { dropped++; return; } nb = next_opb; next_opb += n; }
+            w32(ptr[tile] * 4, 0x80000000u | (nb << 2)); ptr[tile] = nb; left[tile] = n;
         }
         w32(ptr[tile] * 4, blk); ptr[tile]++; left[tile]--;
         lists[list][tile].push_back(blk);
@@ -182,7 +182,8 @@ struct TA {
         have = 0; param(buf);
     }
     void emit(const Vtx v[3], int par, i64 zb3, int ezf) {
-        Setup s; setup(v, par, (isp >> 27) & 3, cull_val, zb3, ezf, uvmask(false), uvmask(true), s);
+        Setup s; setup(v, par, (isp >> 27) & 3, zb3, ezf, uvmask(false), uvmask(true), s);
+        size_t n0 = tris.size(); struct G { TA *t; size_t n; const Vtx *v; ~G() { if (t->dbg) printf("D %d x %d %d %d y %d %d %d\n", (int)(t->tris.size() > n), v[0].x, v[1].x, v[2].x, v[0].y, v[1].y, v[2].y); } } g{this, n0, v};
         if (!s.keep) return;
         bool mv = list == 1 || list == 3;
         s.tsp.tsp = tsp; s.tsp.tex = tex; s.tsp.texon = (pcw >> 3) & 1; s.tsp.offon = ((pcw >> 3) & 1) && ((pcw >> 2) & 1);
@@ -207,8 +208,8 @@ struct TA {
         put(163, 34, r.dzx & 0x3FFFFFFFFull); put(197, 34, r.dzy & 0x3FFFFFFFFull); put(231, 3, r.cmp); put(234, 1, r.zwd);
         uint64_t tb[12]; fm::pack(s.tsp, tb);
         for (int i = 0; i < 4; i++) for (int k = 0; k < 8; k++) (*mem)[(a + i * 8 + k) & 0x7FFFFF] = (uint8_t)(iw[i] >> (8 * k));
-        for (int i = 0; i < 12; i++) for (int k = 0; k < 8; k++) (*mem)[(a + 32 + i * 8 + k) & 0x7FFFFF] = (uint8_t)(mv ? 0 : tb[i] >> (8 * k));
-        tris.push_back({list, (int)blk, s, r.cmp, r.zwd});
+        if (!mv) for (int i = 0; i < 12; i++) for (int k = 0; k < 8; k++) (*mem)[(a + 32 + i * 8 + k) & 0x7FFFFF] = (uint8_t)(tb[i] >> (8 * k));
+        tris.push_back({list, (int)blk, s, r.cmp, r.zwd, frame});
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
             if (uc == 3 && x >= ucx0 && x <= ucx1 && y >= ucy0 && y <= ucy1) continue;
             append(y * 64 + x, blk);
@@ -216,7 +217,7 @@ struct TA {
     }
     static uint32_t argb(const int c[4]) { return (uint32_t)c[0] << 24 | c[1] << 16 | c[2] << 8 | c[3]; }
     uint32_t inten(const int f[4], uint32_t fi) const {
-        int i = int9(fi); int c[4] = {f[0], (f[1] * i) >> 8, (f[2] * i) >> 8, (f[3] * i) >> 8}; return argb(c);
+        int i = int9(fi); int c[4] = {f[0], (f[1] * i + 128) >> 8, (f[2] * i + 128) >> 8, (f[3] * i + 128) >> 8}; return argb(c);
     }
     int32_t uvfix(uint32_t f, bool isv) const {
         int usz = ((tsp >> 3) & 7) + 3, vsz = (tex >> 31) ? usz : (tsp & 7) + 3, sz = isv ? vsz : usz;
@@ -232,6 +233,7 @@ struct TA {
         if (pt == 0) { if (list >= 0) close(); return; }
         if (pt == 1) { ucx0 = w[4] & 63; ucy0 = w[5] & 15; ucx1 = w[6] & 63; ucy1 = w[7] & 15; return; }
         if (pt == 2 || pt == 3 || pt == 6) return;
+        if (pt == 7 && list < 0) return;
         if (list < 0) { int l = (w[0] >> 24) & 7; if (l > 4) return; open(l); }
         bool mv = list == 1 || list == 3;
         if (pt == 4 || pt == 5) {
@@ -253,7 +255,7 @@ struct TA {
             Vtx q[4];
             for (int k = 0; k < 4; k++) {
                 q[k].x = (int32_t)f2i_sat(w[1 + 3 * k], 4, 20); q[k].y = (int32_t)f2i_sat(w[2 + 3 * k], 4, 20);
-                q[k].zf = k < 3 ? w[3 + 3 * k] : 0; q[k].u = q[k].v = 0; q[k].base = spr_base; q[k].off = spr_off;
+                q[k].zf = k < 3 ? w[3 + 3 * k] : 0; q[k].u = q[k].v = 0; q[k].base = spr_base; q[k].off = (((pcw >> 3) & 1) && ((pcw >> 2) & 1)) ? spr_off : 0;
             }
             if (mv) { for (auto &x : q) x.base = x.off = 0; emit(q, 0, -1, -1); return; }
             if ((pcw >> 3) & 1) for (int k = 0; k < 3; k++) { q[k].u = uvfix(w[13 + k] & 0xFFFF0000u, false); q[k].v = uvfix(w[13 + k] << 16, true); }
@@ -280,7 +282,7 @@ struct TA {
             for (int j = 0; j < 4; j++) { b[j] = col8(w[(texb ? 8 : 4) + j]); if (texb) o[j] = col8(w[12 + j]); }
             v.base = argb(b); v.off = argb(o);
         } else { v.base = inten(fb, w[cw]); v.off = inten(fo, w[7]); }
-        if (!texb) v.off = 0;
+        if (!(texb && ((pcw >> 2) & 1))) v.off = 0;
         vs[nv % 3] = v; nv++;
         if (nv >= 3) {
             int i = nv - 3; Vtx t[3] = {vs[i % 3], vs[(i + 1) % 3], vs[(i + 2) % 3]};

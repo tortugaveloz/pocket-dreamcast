@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
             double wx = std::floor((double)fx[k] * 16 + 0.5); wx = std::max(-524288.0, std::min(524287.0, wx));
             chk(v[k].x == wx, "x", i, v[k].x, wx, 0);
         }
-        tam::Setup s; tam::setup(v, 0, 0, 0, -1, -1, t.uvmask(false), t.uvmask(true), s);
+        tam::Setup s; tam::setup(v, 0, 0, -1, -1, t.uvmask(false), t.uvmask(true), s);
         // ---- the ISP record against isp_model's ta()
         FTri ft; Rec ir;
         for (int k = 0; k < 3; k++) { ft.x[k] = v[k].x / 16.0; ft.y[k] = v[k].y / 16.0; ft.z[k] = fz[k]; }
