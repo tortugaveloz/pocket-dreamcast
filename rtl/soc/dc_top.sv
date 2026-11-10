@@ -7,7 +7,7 @@
 //           0x005F6900-0x005F693F  SB_ISTNRM/EXT/ERR, IML2/4/6       -> dc_sb (drives the IRL inputs at levels 6, 4, 2)
 //           the rest (boot ROM, flash, the other Holly blocks, G1, G2, AICA ...)          -> ext_*
 //   area 1  0x04000000-0x047FFFFF  video memory, 64-bit view   (0x06000000 mirror)       -> dc_vram_arb -> vram_*
-//           0x05000000-0x057FFFFF  video memory, 32-bit view   (0x07000000 mirror)       -> the same, address converted
+//           0x05000000-0x057FFFFF  video memory, 32-bit view   (0x07000000 mirror)       -> the same (vram_*_v32)
 //           x800000-xFFFFFF of each: unused (reads all ones, writes ignored)
 //   area 3  0x0C000000-0x0CFFFFFF  main RAM, 16 MiB (mirrored through 0x0FFFFFFF)       -> ram_*
 //   area 4  0x10000000-0x107FFFFF  TA FIFO, polygons      (store-queue / DMA bursts)     -> gpu_top's TA port, area 0
@@ -45,10 +45,13 @@ module dc_top #(
     output logic        ram_wr_burst,
     output logic        ram_wr_last,
     input  logic        ram_wr_ready,
-    // ---- video memory, 8 MiB, 64-bit view (CPU and GPU through the arbiter)
+    // ---- video memory, 8 MiB (CPU and GPU through the arbiter). A request's address is in the 64-bit view, or with
+    //      v32 in the 32-bit view: byte A of the 32-bit view is byte {A[21:2], A[22], A[1:0]} of the 64-bit view (two
+    //      4 MiB banks interleaved by 32-bit word), and a beat is 8 bytes that follow each other in its own view
     output logic        vram_rd_req,
     output logic [22:3] vram_rd_addr,
     output logic        vram_rd_burst,
+    output logic        vram_rd_v32,
     input  logic        vram_rd_ready,
     input  logic        vram_rd_valid,
     input  logic [63:0] vram_rd_data,
@@ -59,6 +62,7 @@ module dc_top #(
     output logic [7:0]  vram_wr_be,
     output logic        vram_wr_burst,
     output logic        vram_wr_last,
+    output logic        vram_wr_v32,
     input  logic        vram_wr_ready,
     // ---- everything else: boot ROM, flash, the rest of area 0, areas 2, 5, 6, 7 (full physical address)
     output logic        ext_rd_req,
@@ -126,9 +130,9 @@ module dc_top #(
     logic        ta_valid, ta_ready, ta_last;
     logic [1:0]  ta_area;
     logic [63:0] ta_data;
-    logic        g_rd_req, g_rd_burst, g_rd_ready, g_rd_valid;
+    logic        g_rd_req, g_rd_burst, g_rd_v32, g_rd_ready, g_rd_valid;
     logic [22:3] g_rd_addr;
-    logic        g_wr_req, g_wr_burst, g_wr_last, g_wr_ready;
+    logic        g_wr_req, g_wr_burst, g_wr_last, g_wr_v32, g_wr_ready;
     logic [22:3] g_wr_addr;
     logic [63:0] g_wr_data, rsp_data;
     logic [7:0]  g_wr_be;
@@ -139,10 +143,10 @@ module dc_top #(
         .clk, .rst,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,
-        .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_ready(g_rd_ready),
+        .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_v32(g_rd_v32), .vm_rd_ready(g_rd_ready),
         .vm_rd_valid(g_rd_valid), .vm_rd_data(rsp_data), .vm_rd_last(rsp_last),
         .vm_wr_req(g_wr_req), .vm_wr_addr(g_wr_addr), .vm_wr_data(g_wr_data), .vm_wr_be(g_wr_be),
-        .vm_wr_burst(g_wr_burst), .vm_wr_last(g_wr_last), .vm_wr_ready(g_wr_ready),
+        .vm_wr_burst(g_wr_burst), .vm_wr_last(g_wr_last), .vm_wr_v32(g_wr_v32), .vm_wr_ready(g_wr_ready),
         .irq_render_done, .irq_list_end, .irq_vblank_in, .irq_vblank_out, .irq_hblank,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il);
 
@@ -192,39 +196,23 @@ module dc_top #(
     rst_t        rs;
     tgt_t        rs_t;
     logic [28:3] rs_a;
-    logic        rs_burst, rs_v32, rs_sub, rs_subdone, rs_half;
+    logic        rs_burst, rs_v32;
     logic [1:0]  rs_cnt;
     logic        out_v, out_last;
     logic [63:0] out_d;
     assign rd_ready = rs == R_IDLE && wq_n == 2'd0 && !wr_req;
     assign rd_valid = out_v; assign rd_data = out_d; assign rd_last = out_last;
 
-    // the 32-bit view: byte offset A of the 32-bit view is byte {A[21:2], A[22], A[1:0]} of the 64-bit view
-    // (the two 4 MiB banks interleaved by 32-bit word)
+    // the view of a video-memory access: the 32-bit area, or the texture path with its SB_LMMODE bit set
     wire h_tex = h.a[28:26] == 3'd4;
     wire h_v32 = h_tex ? lmmode[h.a[25]] : h.a[24];
 
     // ---- CPU side of the video-memory arbiter
     logic        c_rd_req, c_rd_burst, c_rd_ready, c_rd_valid;
     logic [22:3] c_rd_addr;
-    logic        c_wr_req, c_wr_burst, c_wr_last, c_wr_ready;
-    logic [22:3] c_wr_addr;
-    logic [63:0] c_wr_data;
-    logic [7:0]  c_wr_be;
-    logic        wph;                       // 32-bit view: the low word of the head beat has been written
-    wire  need_lo = |h.be[3:0], need_hi = |h.be[7:4];
-    wire  cur_hi  = wph || !need_lo;
-    wire  [3:0]  cbe = cur_hi ? h.be[7:4] : h.be[3:0];
-    wire  [31:0] cwd = cur_hi ? h.d[63:32] : h.d[31:0];
+    logic        c_wr_req, c_wr_ready;
     assign c_wr_req   = h_v && h.t == T_VRAM;
-    assign c_wr_addr  = h_v32 ? {h.a[21:3], cur_hi} : h.a[22:3];
-    assign c_wr_data  = h_v32 ? {cwd, cwd} : h.d;
-    assign c_wr_be    = h_v32 ? (h.a[22] ? {cbe, 4'd0} : {4'd0, cbe}) : h.be;
-    assign c_wr_burst = h_v32 ? 1'b0 : h.burst;
-    assign c_wr_last  = h_v32 ? 1'b1 : h.last;
     wire  c_wr_go     = c_wr_req && c_wr_ready;
-    always_ff @(posedge clk)
-        if (rst || pop) wph <= 1'b0; else if (c_wr_go && h_v32 && !cur_hi && need_hi) wph <= 1'b1;
 
     // ---- write dispatch from the head of the queue (not to a target whose read request is still waiting)
     wire rd_wait_ram = rs == R_REQ && rs_t == T_RAM;
@@ -256,7 +244,7 @@ module dc_top #(
             T_EXT:   pop = ext_wr_req && ext_wr_ready;
             T_TA:    pop = ta_valid && ta_ready;
             T_PVR:   pop = reg_we;
-            T_VRAM:  pop = c_wr_go && (!h_v32 || cur_hi || !need_hi);
+            T_VRAM:  pop = c_wr_go;
             default: pop = h_v;                 // T_SB (written now), T_NUL (dropped)
         endcase
     end
@@ -276,24 +264,25 @@ module dc_top #(
 
     // ============================================================================================ video-memory arbiter
     dc_vram_arb u_arb (.clk, .rst,
-        .c_rd_req, .c_rd_addr, .c_rd_burst, .c_rd_ready, .c_rd_valid,
-        .c_wr_req, .c_wr_addr, .c_wr_data, .c_wr_be, .c_wr_burst, .c_wr_last, .c_wr_ready,
-        .g_rd_req, .g_rd_addr, .g_rd_burst, .g_rd_ready, .g_rd_valid,
-        .g_wr_req, .g_wr_addr, .g_wr_data, .g_wr_be, .g_wr_burst, .g_wr_last, .g_wr_ready,
+        .c_rd_req, .c_rd_addr, .c_rd_burst, .c_rd_v32(rs_v32), .c_rd_ready, .c_rd_valid,
+        .c_wr_req, .c_wr_addr(h.a[22:3]), .c_wr_data(h.d), .c_wr_be(h.be), .c_wr_burst(h.burst), .c_wr_last(h.last),
+        .c_wr_v32(h_v32), .c_wr_ready,
+        .g_rd_req, .g_rd_addr, .g_rd_burst, .g_rd_v32, .g_rd_ready, .g_rd_valid,
+        .g_wr_req, .g_wr_addr, .g_wr_data, .g_wr_be, .g_wr_burst, .g_wr_last, .g_wr_v32, .g_wr_ready,
         .rsp_data, .rsp_last,
-        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
-        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_ready);
+        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_ready, .vram_rd_valid, .vram_rd_data,
+        .vram_rd_last,
+        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32,
+        .vram_wr_ready);
 
     // ============================================================================================ reads
     // read requests to the targets, from the read state's registers
     assign ram_rd_req  = rs == R_REQ && rs_t == T_RAM;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst;
     assign ext_rd_req  = rs == R_REQ && rs_t == T_EXT;  assign ext_rd_addr = rs_a;       assign ext_rd_burst = rs_burst;
-    // video memory: the 64-bit view as asked; the 32-bit view as two requests of the 64-bit view (two single beats, or two
-    // bursts of four), the word of the bank A[22] taken from each beat, two words a beat for the CPU
+    // video memory: in the view of the area the CPU read (bit 24 of the address)
     assign c_rd_req    = rs == R_REQ && rs_t == T_VRAM;
-    assign c_rd_addr   = !rs_v32 ? rs_a[22:3] : rs_burst ? {rs_a[21:5], rs_sub, 2'b00} : {rs_a[21:3], rs_sub};
+    assign c_rd_addr   = rs_a[22:3];
     assign c_rd_burst  = rs_burst;
-    wire   [31:0] v_w  = rs_a[22] ? rsp_data[63:32] : rsp_data[31:0];
 
     always_ff @(posedge clk) begin
         out_v <= 1'b0; out_last <= 1'b0;
@@ -302,15 +291,12 @@ module dc_top #(
             case (rs)
                 R_IDLE: if (rd_req && rd_ready) begin
                     rs <= R_REQ; rs_t <= dec(rd_addr[28:3], 1'b0, rd_burst); rs_a <= rd_addr[28:3]; rs_burst <= rd_burst;
-                    rs_v32 <= rd_addr[24]; rs_sub <= 1'b0; rs_subdone <= 1'b0; rs_half <= 1'b0; rs_cnt <= '0;
+                    rs_v32 <= rd_addr[24]; rs_cnt <= '0;
                 end
                 R_REQ: case (rs_t)
                     T_RAM:  if (ram_rd_ready) rs <= R_WAIT;
                     T_EXT:  if (ext_rd_ready) rs <= R_WAIT;
-                    T_VRAM: if (c_rd_ready) begin
-                                if (rs_v32 && !rs_sub) rs_sub <= 1'b1;      // second request when the arbiter is free again
-                                else rs <= R_WAIT;
-                            end
+                    T_VRAM: if (c_rd_ready) rs <= R_WAIT;
                     T_PVR:  rs <= R_PVR1;
                     T_SB:   begin out_d <= sb_rdata; rs <= R_RET; end
                     default: begin out_d <= '1; rs <= R_RET; end
@@ -333,17 +319,7 @@ module dc_top #(
                     out_v <= 1'b1; out_d <= ext_rd_data; out_last <= ext_rd_last; if (ext_rd_last) rs <= R_IDLE;
                 end
                 T_VRAM: if (c_rd_valid) begin
-                    if (!rs_v32) begin
-                        out_v <= 1'b1; out_d <= rsp_data; out_last <= rsp_last; if (rsp_last) rs <= R_IDLE;
-                    end else begin
-                        rs_half <= ~rs_half;
-                        if (!rs_half) out_d[31:0] <= v_w;
-                        else begin
-                            out_v <= 1'b1; out_d[63:32] <= v_w;
-                            if (rsp_last && rs_subdone) begin out_last <= 1'b1; rs <= R_IDLE; end
-                        end
-                        if (rsp_last) rs_subdone <= 1'b1;
-                    end
+                    out_v <= 1'b1; out_d <= rsp_data; out_last <= rsp_last; if (rsp_last) rs <= R_IDLE;
                 end
                 default: ;
             endcase

@@ -30,8 +30,8 @@ therefore a **floor** for CPU + GPU, not the total; section 7 adds the estimates
                  |   |                                 +--> dc_sb (0x005F6880-8F, 0x005F6900-3F)         |
                  |  dc_sb <--- gpu_top irq pulses      +--> gpu_top TA port (area 4 bursts)              |
                  |   ^ sb_nrm_in / sb_ext_in / sb_err_in (blocks not built)                              |
-                 |                                     +--> 32-bit view conversion --> dc_vram_arb --+   |
-                 |  gpu_top (u_gpu) --vm_wr/vm_rd------------------------------------> dc_vram_arb --+-->| vram_* -> video-memory controller
+                 |                                     +--> (address, view) ---------> dc_vram_arb --+   |
+                 |  gpu_top (u_gpu) --vm_wr/vm_rd (address, view) -------------------> dc_vram_arb --+-->| vram_* -> video-memory controller
                  |          --vid_*----------------------------------------------------------------------| -> video out / APF bridge
                  +---------------------------------------------------------------------------------------+
 ```
@@ -64,7 +64,7 @@ registers) never reaches the bus. Sources (public only; no emulator code, no Seg
 | `0x005F6900-0x005F693F` | `dc_sb` | **ISTNRM, ISTEXT, ISTERR, IML2/4/6 NRM/EXT/ERR** |
 | rest of area 0 (`0x00000000-0x03FFFFFF`) | `ext_*` | boot ROM, flash, the other Holly system registers (DMA, Maple, G1, G2, PDT ...), AICA, RTC, the expansion |
 | `0x04000000-0x047FFFFF` (mirror `0x06000000`) | video memory, 64-bit view | [WIKI] |
-| `0x05000000-0x057FFFFF` (mirror `0x07000000`) | video memory, 32-bit view | converted (2.2) |
+| `0x05000000-0x057FFFFF` (mirror `0x07000000`) | video memory, 32-bit view | the same port, `v32` set (2.2) |
 | `0x04800000-0x04FFFFFF` etc. | none | reads all ones, writes ignored (the holes of [WIKI]) |
 | area 2 `0x08000000-0x0BFFFFFF` | `ext_*` | |
 | area 3 `0x0C000000-0x0FFFFFFF` | `ram_*` (16 MiB, address bits 23:3) | mirror at +16 MiB [KOS startup.S]; the mirrors at `0x0E000000/0x0F000000` are inferred, not confirmed |
@@ -77,16 +77,23 @@ registers) never reaches the bus. Sources (public only; no emulator code, no Seg
 
 ### 2.2 Video memory: the two views
 
-8 MiB in two 4 MiB banks. The 64-bit view (`0x04000000`) is the memory as the GPU sees it, 8 bytes a beat; in the 32-bit
-view (`0x05000000`) the banks follow each other. Byte offset `A` of the 32-bit view is byte
-`{A[21:2], A[22], A[1:0]}` of the 64-bit view ([WIKI] "Example Address Mapping": 64-bit `0x04000004` = 32-bit
-`0x05400000`, 64-bit `0x04000008` = 32-bit `0x05000004`; [MC] pvr.html). The external port is the 64-bit view only;
-the glue converts:
+8 MiB in two 4 MiB banks. In the 32-bit view (`0x05000000`) the banks follow each other; in the 64-bit view
+(`0x04000000`) they alternate by 32-bit word. Byte offset `A` of the 32-bit view is byte `{A[21:2], A[22], A[1:0]}` of
+the 64-bit view ([WIKI] "Example Address Mapping": 64-bit `0x04000004` = 32-bit `0x05400000`, 64-bit `0x04000008` =
+32-bit `0x05000004`; [MC] pvr.html).
 
-* a write beat of the 32-bit view becomes one single-beat write of the 64-bit view per 32-bit word with byte enables
-  (a store-queue burst: 8 single writes);
-* a read of the 32-bit view becomes two requests of the 64-bit view (two single beats for an uncached read, two 4-beat
-  bursts for a cache-line fill), the word of bank `A[22]` taken from each beat, two words a beat for the CPU.
+Both views are used by the CPU and by the GPU: software writes textures through the 64-bit view (or the texture path),
+and the tile accelerator's output, the region array and the frame buffers through the 32-bit view (docs/gpu.md 6; until
+2026-11-10 `gpu_top` addressed all of it linearly in the 64-bit view, which no real program's data would have matched).
+So nothing in `dc_top` converts an address. Every request of the video-memory port carries its view (`vram_rd_v32`,
+`vram_wr_v32`): the address is the byte offset in that view, and a beat is the 8 bytes that follow each other in that
+view. A beat of the 64-bit view is one word of each bank at the same offset; a beat of the 32-bit view is two
+consecutive words of one bank. A burst is four such beats (a cache line or a store queue, 32 bytes of the view).
+
+The permutation is the memory controller's. With one bank in each of the Pocket's two cellular-RAM chips, a beat of the
+64-bit view reads or writes both chips at once at the same address, and a beat of the 32-bit view is two words of one
+chip; with the memory in SDRAM it is one address multiplexer. The CPU's view is bit 24 of the address (area 1) or the
+SB_LMMODE bit of the texture path (area 4), the GPU's comes from `gpu_top` (`vm_rd_v32`, `vm_wr_v32`).
 
 ### 2.3 Holly interrupts (`rtl/soc/dc_sb.sv`)
 
@@ -133,7 +140,7 @@ framing above is still built with `TA_INTERIM = 1` and the smoke test covers bot
   block an active-high copy.
 * **Write queue** (2 entries, ~110 bits each): CPU write beats, decoded at entry (target, TA area, TA packet end).
   `wr_ready` = not full (a register), one beat a clock. The head is dispatched to its target: main RAM, ext, the GPU's
-  register port, `dc_sb`, the TA port, the video-memory arbiter (through the 32-bit-view converter; the view of the texture
+  register port, `dc_sb`, the TA port, the video-memory arbiter (with the view of the access; the view of the texture
   path is taken at the head, so a write of LMMODE applies to the bursts behind it), or dropped.
 * **Read engine**: one read at a time (as `sh4_top`). A read is taken only when the write queue is empty and no write is
   offered, so a read sees every earlier write (the SH-4 drains its own write buffer first, docs/cpu.md 3.3); a write is not
@@ -145,8 +152,8 @@ framing above is still built with `TA_INTERIM = 1` and the smoke test covers bot
 * **Video-memory arbiter** (`rtl/soc/dc_vram_arb.sv`): CPU side and GPU, read channel and write channel. Writes: a two-entry
   queue drives the external port from registers; a burst keeps the grant to its last beat, otherwise the two alternate.
   Reads: one outstanding; taken only when the write queue is empty and no write is taken in the same clock, and no write is
-  presented while a read request waits, so the external slave sees the accesses in the arbiter's order. GPU reads exist on
-  the port but `gpu_top` does not issue any yet (no object-list walker, no TSP front end).
+  presented while a read request waits, so the external slave sees the accesses in the arbiter's order. The view of a
+  request (2.2) goes through with its address.
 * **External ports** (virtual pins in the fit): `ram_*`, `vram_*`, `ext_*` with `sh4_top`'s channel protocol, driven from
   registers or from one gate after a register; `sb_nrm_in`, `sb_ext_in`, `sb_err_in`, `nmi_in` (registered); `vid_*` from
   `gpu_top`; `ret_n`, `dbg_pc`, `sleeping` for a testbench (`OBS = 0` ties the first two off in the fit).
@@ -159,7 +166,7 @@ framing above is still built with `TA_INTERIM = 1` and the smoke test covers bot
   stub turns the caches on), runs from main RAM at `0x8C010000` and
   * A: reads the PVR ID, writes and reads FB_W_SOF1 and a palette entry, writes and reads IML6NRM / IML4NRM, reads ISTEXT;
   * B: writes through the 32-bit view and reads through the 64-bit view and back (both banks), reads 8 words written in the
-    64-bit view through the **cached** 32-bit view (one line fill = two 4-beat bursts), sends a store-queue burst to the
+    64-bit view through the **cached** 32-bit view (one line fill = one 4-beat burst of that view), sends a store-queue burst to the
     texture path in the 64-bit view, then with LMMODE0 = 1 in the 32-bit view, and checks both;
   * C: sets the PVR up (frame-buffer format, stride, address, background, texture stride, palette format, the palette, a
     short frame from SPG_LOAD), copies the data the render reads (6.7) from main RAM into video memory, clears ISTNRM, unmasks render done (TSP) on level 6 and V-blank in on level 4, sets VBR and opens SR.IMASK,
@@ -167,6 +174,12 @@ framing above is still built with `TA_INTERIM = 1` and the smoke test covers bot
     INTEVT and ISTNRM, acknowledges, reads back and counts; the program waits for one render done and two V-blanks and
     checks that both INTEVT values (0x320, 0x360) were seen and that ISTNRM had bits 0-2 at render done;
   * D: reads part of the first tile back through both views into main RAM.
+
+  The video-memory model is an array by the address in the 32-bit view, each request served in the view it carries; the
+  scene keeps the layout software keeps (the 32-bit view's users low in each bank, textures from `0x500000` of the 64-bit
+  view; the tile accelerator's output in bank 1, the frame buffer in bank 0 or, one seed in four without the tile
+  accelerator, a render to a texture in the 64-bit view). `tools/soc_mutate.sh` (`tools/soc_mutations.txt`) injects
+  wrong views on each side of the glue and the arbiter and checks that this test notices.
 
   The testbench builds the frame (random tiles of opaque and translucent triangles, a random frame-buffer format, dither,
   shading registers) with the GPU's C++ models (`sim/gpu/isp_model.h`, `tsp_model.h`), and checks the whole frame buffer
@@ -567,6 +580,35 @@ docs/gpu-area.md (each 15-40, all with a visible or rate cost). Together they do
 remaining 14,356 are the CPU (5,250), the ISP (2,184), the TSP front end with its cache (2,535), the tile accelerator
 (1,692), the glue with its pins (1,085) and 1,610 for the shader, the read-out, the walker and `gpu_top`'s sequencer.
 
+### 6.11 2026-11-10: with the view on the video-memory port (2.2)
+
+The glue's 32-bit-view converter is gone and every video-memory request carries its view. `dc_top`, FIPR_SER = 1,
+OBS = 0, TA_INTERIM = 0, `quartus/soc.sdc` (10.000 ns, never relaxed), balanced, six seeds; `gpu_top` alone, two seeds:
+
+| | seed | ALMs | registers | LABs | DSP | M10K | worst setup | worst hold | closes |
+|---|---|---|---|---|---|---|---|---|---|
+| dc_top | 1 | 14,302 | 15,739 | 1,741 | 50 | 166 | -0.274 | +0.087 | no |
+| dc_top | 2 | 14,272 | 15,753 | 1,719 | 50 | 166 | -0.428 | +0.076 | no |
+| dc_top | 3 | 14,296 | 15,718 | 1,721 | 50 | 166 | **+0.109** | +0.008 | **yes** |
+| dc_top | 4 | 14,303 | 15,719 | 1,715 | 50 | 166 | -0.045 | +0.070 | no |
+| dc_top | 5 | 14,283 | 15,704 | 1,721 | 50 | 166 | -0.059 | +0.016 | no |
+| dc_top | 6 | 14,311 | 15,701 | 1,737 | 50 | 166 | **+0.306** | +0.070 | **yes** |
+| gpu_top | 1 | 8,435 | 10,596 | 1,224 | 46 | 141 | +0.551 | +0.041 | yes |
+| gpu_top | 2 | 8,431 | 10,580 | 1,209 | 46 | 141 | +0.651 | +0.018 | yes |
+
+About 55-85 ALMs less than 6.10 (the converter), and **two seeds of six close**: seeds 1 and 2, which closed in 6.10 by
++0.156 and +0.052, do not. Nothing of the new logic is on a failing path. The paths that fail are the ones that were
+within 0.2 ns before:
+
+* `sh4_core` `dq_ir -> ib0.pw0` (seed 1 -0.131 at 85 C, seed 2 -0.428 at 0 C, seed 5 the worst endpoint): the decoded
+  instruction, the sequence kind (`up.seqk`, fan-out 67), the micro-op's destination, `phys()`; 9 LUT levels;
+* `isp_tile` `iy0 / ix0 -> cst` (seed 1 -0.221): the box clamped to the tile, then the empty test, two 16-bit compares
+  in series;
+* `sh4_core` `e.va -> m_p0.data` (seed 2 -0.029 at 0 C).
+
+So the margin of 6.10 was the luck of two seeds, and the first two are being shortened in the blocks (the flat `wd0_of`
+in `sh4_pkg.sv`, the empty test of `isp_tile` written from the unclamped box); the numbers with both are in 6.12.
+
 ## 7. Headroom for the rest of the console
 
 Measured floor: 9,646 ALMs (FIPR_SER = 1) / 10,653 (FIPR_SER = 0), 27 / 31 DSP, 79 / 82 M10K. Practical ceiling about
@@ -592,6 +634,7 @@ ALMs (one return register instead of two, fewer error-mask bits) but is not wher
 ```
 tools/soc_check.sh            # CPU regression (both FIPR_SER), GPU tests, dc_top smoke test; 'quick' for fewer seeds
 tools/soc_smoke.sh "1 2 3"    # only the smoke test (SOCARGS="+tiles=20 +lat=12" for bigger frames)
+tools/soc_mutate.sh           # deliberate bugs in the glue (tools/soc_mutations.txt): the smoke test must notice each
 tools/soc_fits.sh "1 2" 4     # snapshot rtl/, rtl/gpu, rtl/soc; dc_top FIPR_SER=1/0, sh4_top FIPR_SER=1/0, gpu_top; table
 python3 tools/soc_table.py    # the table and the per-entity split again ($FITROOT)
 ```

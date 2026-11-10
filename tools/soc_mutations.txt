@@ -1,0 +1,12 @@
+# the view of a video-memory request (docs/soc.md 2.2)
+vw_cpu_rd_64 @@ dc_top.sv @@ .c_rd_v32(rs_v32) @@ .c_rd_v32(1'b0)
+vw_cpu_rd_32 @@ dc_top.sv @@ .c_rd_v32(rs_v32) @@ .c_rd_v32(1'b1)
+vw_cpu_wr_64 @@ dc_top.sv @@ .c_wr_v32(h_v32) @@ .c_wr_v32(1'b0)
+vw_cpu_wr_32 @@ dc_top.sv @@ .c_wr_v32(h_v32) @@ .c_wr_v32(1'b1)
+vw_cpu_wr_lmmode @@ dc_top.sv @@ wire h_v32 = h_tex ? lmmode[h.a[25]] : h.a[24]; @@ wire h_v32 = h.a[24];
+vw_gpu_rd_64 @@ dc_top.sv @@ .g_rd_v32, @@ .g_rd_v32(1'b0),
+vw_gpu_rd_32 @@ dc_top.sv @@ .g_rd_v32, @@ .g_rd_v32(1'b1),
+vw_gpu_wr_64 @@ dc_top.sv @@ .g_wr_v32, @@ .g_wr_v32(1'b0),
+vw_gpu_wr_32 @@ dc_top.sv @@ .g_wr_v32, @@ .g_wr_v32(1'b1),
+vw_arb_rd_side @@ dc_vram_arb.sv @@ vram_rd_v32  <= rsel_g ? g_rd_v32 : c_rd_v32; @@ vram_rd_v32  <= rsel_g ? c_rd_v32 : g_rd_v32;
+vw_arb_wr_side @@ dc_vram_arb.sv @@ sel_g ? {g_wr_v32, @@ sel_g ? {c_wr_v32,

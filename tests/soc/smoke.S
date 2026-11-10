@@ -230,7 +230,8 @@ start:  LIT32   r14,0xBFFF0000
         dt      r5
         bf      31b
         /* the regions of video memory the render reads: TSP records, a texture; for the walker also the ISP records,
-           the object lists and the region array. Table at PAR + 0x100: destination (P2, 64-bit view), source, words */
+           the object lists and the region array. Table at PAR + 0x100: destination (P2: the texture in the 64-bit view,
+           the rest in the 32-bit view), source, words */
         mov.l   @(60,r9),r6
         LIT32   r7,PAR+0x100
 32:     mov.l   @r7+,r4
@@ -252,7 +253,7 @@ start:  LIT32   r14,0xBFFF0000
         WRI     PVR+0x0EC,0x0000000C    /* VO_STARTX */
         WRI     PVR+0x0F0,0x00040004    /* VO_STARTY */
         WRI     PVR+0x0E8,0x00000000    /* VO_CONTROL */
-        WRI     PVR+0x050,0x00480000    /* FB_R_SOF1: the block this program wrote */
+        WRI     PVR+0x050,0x002C0000    /* FB_R_SOF1: the block this program wrote (64-bit view 0x580000: its words of bank 0) */
         WRI     PVR+0x05C,0x0010641D    /* FB_R_SIZE: 30 words by 26 lines, modulus 1 */
         WRI     PVR+0x044,0x00800005    /* FB_R_CTRL: enable, 565, the fast pixel clock */
         WRI     SB+0x100,0xFFFFFFFF     /* ISTNRM: clear */
@@ -415,7 +416,7 @@ start:  LIT32   r14,0xBFFF0000
         and     #7,r0
         ckI     r0,7,24                 /* render done: video, ISP and TSP bits */
 /* ---- D: frame buffer read back */
-        mov.l   @(36,r9),r3             /* the first tile's first pixel, 64-bit view (P2) */
+        mov.l   @(36,r9),r3             /* the first tile's first pixel, its word in the 64-bit view (P2): 16 words */
         mov     r13,r4
         add     #32,r4
         mov     #16,r5
@@ -424,7 +425,7 @@ start:  LIT32   r14,0xBFFF0000
         add     #4,r4
         dt      r5
         bf      8b
-        mov.l   @(44,r9),r3             /* the same place's word in the 32-bit view (P2): 8 words from there */
+        mov.l   @(44,r9),r3             /* the same pixel where the render wrote it, the 32-bit view (P2): 8 words */
         mov     #8,r5
 9:      mov.l   @r3+,r0
         mov.l   r0,@r4
