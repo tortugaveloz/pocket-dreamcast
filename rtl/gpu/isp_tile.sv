@@ -177,7 +177,8 @@ module isp_tile #(
         c_y0 = (iy0 > ty0) ? iy0 : ty0;
         c_y1 = (iy1 < ty0 + 16'sd31) ? iy1 : ty0 + 16'sd31;
     end
-    wire c_empty = (c_x0 > c_x1) || (c_y0 > c_y1);
+    // the clamped box is empty (c_x0 > c_x1 or c_y0 > c_y1), written from the box and the tile without the clamps in series
+    wire c_empty = (ix0 > ix1) || (ix0 > tx0 + 16'sd31) || (ix1 < tx0) || (iy0 > iy1) || (iy0 > ty0 + 16'sd31) || (iy1 < ty0);
     wire start   = p0_v && cst == 2'd3 && !issuing && !ro_busy;    // the products begin
     wire p0_done = issuing && k == 3'd4;
 
