@@ -19,7 +19,7 @@ tsp: build_tsp/Vtsp_shade
 build_tsp/Vtsp_shade: $(TSP) tb_tsp.cpp tsp_model.h
 	$(VERILATOR) $(VFLAGS) --top-module tsp_shade --Mdir build_tsp $(TSP) tb_tsp.cpp
 
-GPU = ../../rtl/gpu/gpu_spg.sv ../../rtl/gpu/gpu_fbread.sv ../../rtl/gpu/gpu_video.sv ../../rtl/gpu/gpu_olw.sv ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_tdpram.sv ../../rtl/gpu/gpu_delay.sv ../../rtl/gpu/isp_tile.sv ../../rtl/gpu/tsp_shade.sv ../../rtl/gpu/tsp_texel.sv ../../rtl/gpu/tsp_tcache.sv ../../rtl/gpu/tsp_front.sv ../../rtl/gpu/gpu_ta_pkg.sv ../../rtl/gpu/gpu_ta.sv ../../rtl/gpu/gpu_top.sv
+GPU = ../../rtl/gpu/gpu_spg.sv ../../rtl/gpu/gpu_fbread.sv ../../rtl/gpu/gpu_video.sv ../../rtl/gpu/gpu_olw.sv ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_tdpram.sv ../../rtl/gpu/gpu_delay.sv ../../rtl/gpu/isp_tile.sv ../../rtl/gpu/tsp_shade.sv ../../rtl/gpu/tsp_texel.sv ../../rtl/gpu/tsp_tcache.sv ../../rtl/gpu/tsp_front.sv ../../rtl/gpu/gpu_ta_pkg.sv ../../rtl/gpu/gpu_ta.sv ../../rtl/gpu/gpu_yuv.sv ../../rtl/gpu/gpu_top.sv
 GPUDEP = $(GPU) tb_gpu.cpp isp_model.h tsp_model.h front_model.h ta_model.h video_model.h
 # gpu: with the interim ISP commands (simulation only; the tile-centric tests). gput: as built for the chip (+walker=1, +ta=1)
 gpu: build_gpu/Vgpu_top
