@@ -285,6 +285,8 @@ class Gen:
             return ['.word 0x%08x' % (0xE0000000 | w)]
         if k == 3:
             return ['.word 0x%08x' % (0xF0000000 | r.getrandbits(28))]
+        if k == 4 and not priv:                                 # user mode: the control field stays
+            return ['msr CPSR_c, #0x%x' % self.newmode()]
         if k == 4 and priv:
             m = self.newmode()
             self.mode = m & 0x1F
@@ -296,17 +298,22 @@ class Gen:
         if k == 5 and priv:                                     # return from exception by MOVS / SUBS pc, or the old TEQP
             m = self.newmode()
             out = ['msr SPSR_c, #0x%x' % m, 'msr SPSR_f, #0x%x0000000' % r.randrange(16)]
+            if r.random() < 0.5:                                # either field first: each write keeps the other
+                out.reverse()
             self.mode = m & 0x1F
             if r.random() < 0.3:
                 return out + ['.word 0x%08x' % (0xE110F000 | r.randrange(4) << 21 | self.reg() << 16 | self.reg()), base]
             if r.random() < 0.35:                               # by a block load with S and r15: the registers of the mode it leaves
                 rb = self.reg()
                 rx = self.reg([rb])
-                regs = sorted(r.sample([x for x in POOL if x != rb], r.randint(1, 5)))
+                regs = set(r.sample([x for x in POOL if x != rb], r.randint(1, 4)))
+                if r.random() < 0.7:                            # mostly with a register the mode has of its own
+                    regs.add(r.choice([x for x in (14, 14, 8, 9, 11, 12) if x != rb]))
+                regs = sorted(regs)
                 return out + [self.based(rb, True), 'add %s, pc, #8' % rn(rx), 'str %s, [%s, #%d]' % (rn(rx), rn(rb), 4 * len(regs)),
                               'ldmia %s, {%s, pc}^' % (rn(rb), ', '.join(rn(x) for x in regs)), 'mvn r2, r2', base]
             return out + ['add lr, pc, #4', r.choice(['movs pc, lr', 'subs pc, lr, #0', 'adds pc, lr, #0']), 'mvn r2, r2', base]
-        if k == 6 and priv:
+        if k == 6:                                              # in user mode: no SPSR, the write does nothing, the read gives 0
             out = []
             if r.random() < 0.5:
                 out.append('msr SPSR_f, %s' % rn(self.reg()))

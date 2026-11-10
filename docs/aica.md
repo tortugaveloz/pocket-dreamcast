@@ -86,6 +86,7 @@ divider that holds the core back to the original's rate belongs to the integrati
 | LDM / STM with an empty list | r15 is transferred and the base moves by zero (the data sheet: unpredictable; the ARM7 moves the base by 0x40) - not tested |
 | Word access at an unaligned address | the store goes to the aligned word; the load rotates the word right by 8 times the low two address bits |
 | MSR | the field mask's bits 19 (flags) and 16 (control); the control field only in a privileged mode; the SPSR keeps bits 31:28 and 7:0 |
+| SPSR in user mode | MRS reads zero, MSR does nothing (the data sheet: must not be used) |
 | Interrupts | sampled when a fetch is answered; FIQ before IRQ; link = the address of the instruction not run + 4 |
 | Aborts | none: there is no abort input (the AICA's bus does not fault) |
 | Multiply with r15 or with Rd = Rm, SWP with r15, r15 as shift amount, write-back to r15, a byte load to r15, base r15 in a block transfer, a user-bank block transfer with write-back | unpredictable in the data sheet, whatever the data path gives here, **not tested** (the simulator stops on them, the generator does not emit them) |
@@ -116,11 +117,17 @@ Simulation, 2026-11-10, on the core of this commit:
 | `tools/run_arm.sh 1 300 300` | seeds 1-300, both kinds, both memory timings: all match (the user kind also equal to `qemu-arm`) |
 | `tools/arm_check_decode.py` | ARM DECODE PASS (200,000 words; accepted differences: 355 MSR with other bits in its fixed fields, 17,137 compares without S that are neither MRS nor MSR, 941 shifts by register with bit 7 set, all three trap here) |
 | `tools/run_arm_sys.sh` | six directed tests pass (`block_banks` added: the registers a block load with S writes, rotations by a register amount of 32 and its multiples) |
-| `tools/arm_mutate.sh` | 86 mutations. **Not complete**: 80 caught and 3 not caught when this was written, 3 still running. Not caught: `msr_user_changes_mode` (the directed test `exceptions` has the case, the line names the random test), `msr_spsr_flags_mask_ignored` and `msr_spsr_user_writes` (the generator always writes the SPSR's control field before its flags, and has no SPSR access in user mode). The generator additions for them are pending |
+| `tools/arm_mutate.sh` | 86 mutations, 86 caught: 73 by the random programs (seeds 1-20), 7 by the directed tests, 6 by the decoder check, each mutation run against the test its line names |
 
-An earlier run on the first version of the core found two more gaps, closed since: a rotation by a register amount of
-32 (the generator now also uses the amounts 0, 1, 31, 32, 33, 64, 96, 128, 224, 255, 256, 288) and a block load with S
-and r15 that must write the current mode's registers (the generator now returns from a mode by such a load too).
+The mutation runs found six gaps in the tests, none in the core; each is closed by an addition to the generator
+(`tools/gen_arm.py`) or by the directed test `block_banks`:
+
+* a rotation by a register amount of 32: the amounts 0, 1, 31, 32, 33, 64, 96, 128, 224, 255, 256, 288 are now used;
+* a block load with S and r15 writes the current mode's registers: modes are now also left by such a load, mostly with
+  a register the mode has of its own in the list;
+* MSR to the CPSR's control field in user mode (must do nothing): now emitted;
+* the two fields of the SPSR written in either order (each write keeps the other field);
+* MSR and MRS of the SPSR in user mode: now emitted (the write does nothing, the read gives 0).
 
 Fits of `arm7_core` alone (`tools/aica_fits.sh arm7_core "" arm7w "1 2 3" "balanced techarea"`, 5CEBA4F23C8, 100 MHz,
 Quartus 25.1 Lite), all with 2 M10K and no DSP block:

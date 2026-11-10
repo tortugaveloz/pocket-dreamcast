@@ -53,6 +53,19 @@ branch when DQ holds one; a branch predicted in a delay slot is slot-illegal and
 `dec_pred_keeps_fallthrough` was listed with the random test, which does not produce the case: `tests/asm/wrongpath1.S` (last
 block) catches it and the mutant now runs the system tests. `sq_conflict_ignored` was added afterwards; `tests/asm/sq2.S` catches it.
 
+## The sound CPU (ARM7, `rtl/aica/arm7_core.sv`)
+
+Same method, its own tools; the detail and the measured results are in docs/aica.md 2.5 and 2.6.
+
+* Reference: `tools/arm_iss.py`, written from the ARM7DI data sheet; the user-mode programs are also run by `qemu-arm`.
+* `tools/run_arm.sh 1 300 300`: random programs (user and with modes, exceptions and interrupts), with a memory that answers at
+  once and one that waits; the final registers, flags, banked registers and memory must be equal.
+* `tools/arm_check_decode.py`: 200,000 random words, the decoder's class against the disassembler's.
+* `tools/run_arm_sys.sh`: six directed tests (`tests/arm`).
+* `tools/arm_mutate.sh`: 86 mutations (`tools/arm_mutations.txt`), all caught.
+* Not verified: block transfers with an empty list, the data sheet's unpredictable cases (docs/aica.md 2.4), no abort input, no
+  comparison with a real ARM7DI or an AICA program, timing only as a fit of the core alone.
+
 ## Not verified
 
 * No test on a real Dreamcast program or on hardware; no comparison with a real SH7750/SH7091.
