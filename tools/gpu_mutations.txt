@@ -2,7 +2,7 @@
 tc_tag_compare @@ tsp_tcache.sv @@ h1 = tg_q[k][25] && tg_q[k][24:13] == a2[k][22:11]; @@ h1 = tg_q[k][25]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_rewind @@ tsp_tcache.sv @@ else if (sq2)  rd <= e2; @@ else if (sq2)  rd <= e3; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_pal_conflict @@ tsp_tcache.sv @@ sq4 = v4 && pq4 && pal_acc; @@ sq4 = 1'b0; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
-tc_oldest_fill @@ tsp_tcache.sv @@ end else if (sq2 && !v3 && !v4 && !v5) begin @@ end else if (sq2) begin @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
+tc_oldest_fill @@ tsp_tcache.sv @@ else if (sq2 && !v3 && !v4 && !v5) begin @@ else if (sq2) begin @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
 tc_nibble @@ tsp_tcache.sv @@ nb = n3[k] ? by[7:4] : by[3:0]; @@ nb = n3[k] ? by[3:0] : by[7:4]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_cb_bank @@ tsp_tcache.sv @@ t16[k] = cd_q[s5[k]]; @@ t16[k] = cd_q[k]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_cb_entry @@ tsp_tcache.sv @@ w4[k] <= 32'(cb3 + 20'(by)); @@ w4[k] <= 32'(cb3 + 20'(by) + 1'b1); @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
@@ -53,3 +53,9 @@ td_yuv_table @@ tsp_texel.sv @@ tv[i] = {18'(d * 18'sd359), 18'(d * 18'sd183)}; 
 sh_dst_buf @@ tsp_shade.sv @@ wire  [31:0] s10_dst = cq_r[buf8_rr]; @@ wire  [31:0] s10_dst = cq_r[~buf8_rr]; @@ tsp @@ ./build_tsp/Vtsp_shade +seed=1
 sh_wb_buf @@ tsp_shade.sv @@ wire  [31:0] wb_c2   = cq_r[wb_buf_rr]; @@ wire  [31:0] wb_c2   = cq_r[~wb_buf_rr]; @@ tsp @@ ./build_tsp/Vtsp_shade +seed=1
 isp_tsp_set @@ isp_tile.sv @@ wire [63:0] tq = tsp_set_rr ? tq1_r : tq0_r; @@ wire [63:0] tq = tsp_set_rr ? tq0_r : tq1_r; @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
+tx_fold_clamp @@ tsp_texel.sv @@ (|(c[15:0] & ~{5'd0, mk})) ? mk : c[10:0]; @@ (|(c[10:0] & ~mk)) ? mk : c[10:0]; @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tx_fold_flip @@ tsp_texel.sv @@ hi = |(c[11:0] & m2 & ~{1'b0, mk}); @@ hi = |(c[11:0] & m2 & {1'b0, mk}); @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tx_fold_mask @@ tsp_texel.sv @@ r[j] = 4'(j) <= sz; return r; @@ r[j] = 4'(j) < sz; return r; @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tc_fill_left @@ tsp_tcache.sv @@ mnx[j]  <= mm[j] && ml[j] != ml[fk]; @@ mnx[j]  <= mm[j] && ml[j] == ml[fk]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
+tc_fill_set @@ tsp_tcache.sv @@ mset[j] <= ml[j][5:0] == ml[fk][5:0]; @@ mset[j] <= ml[j][4:0] == ml[fk][4:0]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
+tc_cb_left @@ tsp_tcache.sv @@ cnx[j] <= cm[j] && ce[j] != ce[fkc]; @@ cnx[j] <= cm[j] && ce[j] == ce[fkc]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000

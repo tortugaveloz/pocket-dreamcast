@@ -292,6 +292,7 @@ module tsp_tcache #(
     logic        fway;
     logic [1:0]  beat;
     logic [3:0]  cm;                            // code book: texels whose entry is still to be read
+    logic [3:0]  mnx, cnx, mset;                // made while the request waits: the masks after it, the line's set
     logic [19:0] ce [4];
     // the lowest texel still to be served
     function automatic logic [1:0] first(input logic [3:0] m);
@@ -326,34 +327,35 @@ module tsp_tcache #(
                 // the way: not the one another texel of the quad hits on; else an invalid one, else the round-robin bit's
                 fway <= av[fk] ? !avw[fk] : !mw[fk][12] ? 1'b0 : !mw[fk][25] ? 1'b1 : mw[fk][26];
                 beat <= '0;
+                // what is left after this line, and the texels of its set: ready before the last beat
+                for (int j = 0; j < 4; j++) begin
+                    mset[j] <= ml[j][5:0] == ml[fk][5:0];
+                    mnx[j]  <= mm[j] && ml[j] != ml[fk];
+                end
                 if (vm_ready) fs <= F_MDAT;
             end
             F_MDAT: if (vm_valid) begin
                 dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], beat}; dt_wd <= vm_data;
                 beat <= beat + 1'b1;
                 if (vm_last) begin
-                    logic [26:0] nw; logic [3:0] m;
+                    logic [26:0] nw;
                     nw = mw[fk];
                     if (fway) nw[25:13] = {1'b1, ml[fk][17:6]}; else nw[12:0] = {1'b1, ml[fk][17:6]};
                     nw[26] = !fway;
                     tg_we <= 1'b1; tg_wa <= ml[fk][5:0]; tg_wd <= nw;
-                    m = mm;
-                    for (int j = 0; j < 4; j++) begin
-                        if (ml[j][5:0] == ml[fk][5:0]) mw[j] <= nw;
-                        if (ml[j] == ml[fk]) m[j] = 1'b0;
-                    end
-                    mm <= m; fk <= first(m);
-                    if (m == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_MREQ;
+                    for (int j = 0; j < 4; j++) if (mset[j]) mw[j] <= nw;
+                    mm <= mnx; fk <= first(mnx);
+                    if (mnx == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_MREQ;
                 end
             end
-            F_CREQ: if (vm_ready) fs <= F_CDAT;
+            F_CREQ: begin
+                for (int j = 0; j < 4; j++) cnx[j] <= cm[j] && ce[j] != ce[fkc];     // what is left after this entry
+                if (vm_ready) fs <= F_CDAT;
+            end
             F_CDAT: if (vm_valid) begin
-                logic [3:0] m;
                 cb_we <= 1'b1; cb_wa <= ce[fkc][7:0]; cb_wt <= {1'b1, ce[fkc][19:8]}; cb_wd <= vm_data;
-                m = cm;
-                for (int j = 0; j < 4; j++) if (ce[j] == ce[fkc]) m[j] = 1'b0;
-                cm <= m; fkc <= first(m);
-                if (m == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_CREQ;
+                cm <= cnx; fkc <= first(cnx);
+                if (cnx == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_CREQ;
             end
             F_SWEEP: begin
                 tg_we <= 1'b1; tg_wa <= swc[5:0]; tg_wd <= '0;
