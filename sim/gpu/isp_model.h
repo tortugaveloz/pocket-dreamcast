@@ -99,5 +99,5 @@ template <class F> static void raster(const Rec &r, int tx, int ty, F f) {
 }
 
 // ---- the expected result of a pass
-struct PassRes { bool trans, more; std::vector<uint32_t> tag; std::vector<uint8_t> hit; std::vector<uint32_t> z; };
+struct PassRes { bool trans, more; std::vector<uint32_t> tag; std::vector<uint8_t> hit; std::vector<uint32_t> z; bool pt = false; };
 
