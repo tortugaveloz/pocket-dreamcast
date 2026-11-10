@@ -771,6 +771,27 @@ the router left short.
 Checks on `9f849c1`: `tools/soc_check.sh full` passes (the CPU regression in both FIPR builds, the GPU tests, the
 `dc_top` smoke test).
 
+### 6.16 2026-11-10: with pre-sorted translucency
+
+`bf84534` (gpu `b4ee136`, docs/gpu.md 5.5b), fitted before the merge from a snapshot that is this tree file for file.
+Same build as 6.13; DSP 56 and M10K 171 in all six.
+
+| seed | ALMs | registers | LABs | setup 85 C | setup 0 C | worst hold | closes |
+|---|---|---|---|---|---|---|---|
+| 1 | 14,643 | 16,229 | 1,738 | +0.383 | **+0.374** | +0.080 | **yes** |
+| 2 | 14,687 | 16,233 | 1,729 | +0.544 | **+0.502** | +0.076 | **yes** |
+| 3 | 14,640 | 16,179 | 1,732 | +0.305 | **+0.180** | +0.052 | **yes** |
+| 4 | 14,687 | 16,220 | 1,742 | +0.361 | **-0.082** | +0.023 | no |
+| 5 | 14,682 | 16,305 | 1,722 | +0.338 | **+0.319** | +0.028 | **yes** |
+| 6 | 14,645 | 16,225 | 1,741 | +0.582 | +0.410 | **-0.005** | no |
+
+**Four seeds of six close**, as in 6.15, and not the same four. Mean 14,664 ALMs (+0), 16,232 registers (-34): the
+pre-sort is one more input of a LUT in the ISP's key compare and a bit from the walker, below what the seeds differ by
+(seed 1: `isp_tile` 2,272 -> 2,253, `gpu_olw` 295 -> 288). Neither failure is in the new logic. Seed 4 misses setup at
+0 C on the CPU path that failed on seed 3 in 6.15 (the instruction cache's tag RAM -> `qt[1]` in `sh4_core`): it is
+the path to work on if more seeds are wanted. Seed 6 misses hold by 5 ps at the fast 0 C corner on one bit of the
+frame-buffer read-out's FIFO (`fw_d[60]` -> the RAM's input register, clock skew 0.382 ns).
+
 ## 7. Headroom for the rest of the console
 
 Measured floor: 9,646 ALMs (FIPR_SER = 1) / 10,653 (FIPR_SER = 0), 27 / 31 DSP, 79 / 82 M10K. Practical ceiling about
