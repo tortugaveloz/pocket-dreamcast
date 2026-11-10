@@ -146,8 +146,10 @@ static int bsh(int64_t q, int s) {
     return t > (1 << 20) ? 1 << 20 : (int)t;
 }
 static uint32_t tri4(int k) { return (uint32_t)(((1ull << (2 * k)) - 1) / 3); }
-// mem: video memory (bytes); pal: palette entries; pf: PAL_RAM_CTRL; stride: TEXT_CONTROL
-static Out front(const TRec &r, int X, int Y, uint32_t z, const std::vector<uint8_t> &mem, const std::vector<uint32_t> &pal,
+// mem: video memory in the 64-bit view (bytes; anything with [] and size()); pal: palette entries; pf: PAL_RAM_CTRL;
+// stride: TEXT_CONTROL
+template <class Mem>
+static Out front(const TRec &r, int X, int Y, uint32_t z, const Mem &mem, const std::vector<uint32_t> &pal,
                  int pf, int stride) {
     Out o{};
     int e = z >> 23; uint32_t f = z & 0x7FFFFF;

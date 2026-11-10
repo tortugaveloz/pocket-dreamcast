@@ -7,7 +7,10 @@
 //                   ** Until the TA is built ** a burst on ta_area 3 is one ISP command in the interim format below;
 //                   the other areas are taken and dropped.
 //   Video memory    a read channel and a write channel like sh4_top's bus (docs/cpu.md 3.6): 8-byte-aligned addresses
-//                   of the 8 MiB (64-bit view), bursts of four beats; one beat per vm_*_ready.
+//                   of the 8 MiB, bursts of four beats; one beat per vm_*_ready. Each request says which view its
+//                   address is in (vm_*_v32): the 64-bit view for textures (and a render to a texture, FB_W_SOF bit
+//                   24), the 32-bit view (two 4 MiB banks, a beat = two consecutive words of one bank) for the rest:
+//                   region array, object lists, parameter records, frame buffers (docs/gpu.md 6).
 //   Interrupts      one-clock pulses: render done, the five list ends (zero until the TA exists), V-blank in and out,
 //                   H-blank.
 //   Video           pixel enable (27 or 13.5 MHz as 27 or 13.5 enables in 100 clocks), syncs, display enable, field,
@@ -50,6 +53,7 @@ module gpu_top #(
     output logic        vm_rd_req,
     output logic [22:3] vm_rd_addr,
     output logic        vm_rd_burst,
+    output logic        vm_rd_v32,
     input  logic        vm_rd_ready,
     input  logic        vm_rd_valid,
     input  logic [63:0] vm_rd_data,
@@ -61,6 +65,7 @@ module gpu_top #(
     output logic [7:0]  vm_wr_be,
     output logic        vm_wr_burst,
     output logic        vm_wr_last,
+    output logic        vm_wr_v32,
     input  logic        vm_wr_ready,
     // ---- interrupts
     output logic        irq_render_done,
@@ -84,7 +89,7 @@ module gpu_top #(
     // Registers
     // =====================================================================================================
     logic [31:0] r_fbw_ctrl, r_fbw_mod, r_fbw_sof, r_bg_z, r_bg_cfg, r_fog_col, r_pt_ref, r_border;
-    logic [22:0] r_fbw_sof2;
+    logic [24:0] r_fbw_sof2;
     logic [10:0] r_xclip_min, r_xclip_max;
     logic [9:0]  r_yclip_min, r_yclip_max;
     logic        r_wfield2;
@@ -127,7 +132,7 @@ module gpu_top #(
             9'h022: r_bg_z     <= reg_wdata;    // 0x088 ISP_BACKGND_D
             9'h023: r_bg_cfg   <= reg_wdata;    // 0x08C ISP_BACKGND_T (interim: the background colour)
             9'h02C: r_fog_col  <= reg_wdata;    // 0x0B0 FOG_COL_RAM
-            9'h019: r_fbw_sof2 <= reg_wdata[22:0];  // 0x064 FB_W_SOF2
+            9'h019: r_fbw_sof2 <= reg_wdata[24:0];  // 0x064 FB_W_SOF2
             9'h01A: begin r_xclip_min <= reg_wdata[10:0]; r_xclip_max <= reg_wdata[26:16]; end      // 0x068 FB_X_CLIP
             9'h01B: begin r_yclip_min <= reg_wdata[9:0];  r_yclip_max <= reg_wdata[25:16]; end      // 0x06C FB_Y_CLIP
             9'h03D: r_wfield2  <= reg_wdata[17] && reg_wdata[18];   // 0x0F4 SCALER_CTL: interlace and field select
@@ -346,7 +351,7 @@ module gpu_top #(
     logic [31:0] f_base, f_off;
     logic [1:0]  f_inst;
     logic [2:0]  f_sf, f_df;
-    logic        f_vm_req, f_vm_burst, f_vm_ready, f_vm_valid;
+    logic        f_vm_req, f_vm_burst, f_vm_v32, f_vm_ready, f_vm_valid;
     logic [22:3] f_vm_addr;
     // the read channel: one request at a time, the TSP front end first; the beats go to the request's owner
     // the read-out goes first when its FIFO runs low, and last otherwise
@@ -359,6 +364,7 @@ module gpu_top #(
     assign vm_rd_req   = g_f || g_w || g_v;
     assign vm_rd_addr  = g_v ? v_vm_addr : g_f ? f_vm_addr : w_vm_addr;
     assign vm_rd_burst = g_v ? 1'b1 : g_f ? f_vm_burst : w_vm_burst;
+    assign vm_rd_v32   = !g_f || f_vm_v32;             // textures alone are read in the 64-bit view
     assign f_vm_ready  = g_f && vm_rd_ready;
     assign w_vm_ready  = g_w && vm_rd_ready;
     assign f_vm_valid  = rd_own == 2'd1 && vm_rd_valid;
@@ -373,8 +379,8 @@ module gpu_top #(
         .in_tx(fe_tx), .in_ty(fe_ty), .in_buf(cbuf), .in_bg(fe_bg),
         .bg_col(r_bg_cfg), .stride(r_txctl), .pal_fmt(r_palctl),
         .pal_we(reg_we && pal_sel), .pal_re(reg_re && pal_sel), .pal_a(reg_addr[9:0]), .pal_wd(reg_wdata), .pal_q,
-        .vm_req(f_vm_req), .vm_addr(f_vm_addr), .vm_burst(f_vm_burst), .vm_ready(f_vm_ready), .vm_valid(f_vm_valid),
-        .vm_data(vm_rd_data), .vm_last(vm_rd_last),
+        .vm_req(f_vm_req), .vm_addr(f_vm_addr), .vm_burst(f_vm_burst), .vm_v32(f_vm_v32), .vm_ready(f_vm_ready),
+        .vm_valid(f_vm_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .out_valid(f_valid), .out_buf(f_buf), .out_pix(f_pix), .out_t(f_t), .out_fu(f_fu), .out_fv(f_fv),
         .out_base(f_base), .out_off(f_off), .out_fogf(f_fogf), .out_tex(f_tex), .out_inst(f_inst), .out_ita(f_ita),
         .out_ua(f_ua), .out_offs(f_offs), .out_fog(f_fog), .out_sf(f_sf), .out_df(f_df), .idle(fe_idle));
@@ -491,7 +497,8 @@ module gpu_top #(
     // comes out many clocks later), then stepped: 8 bytes a beat, the line stride at the end of a row
     wire [22:0] stride  = 23'({r_fbw_mod[8:0], 3'b0});
     logic [22:0] ty_off, x_off, row_a, wa;
-    wire  [22:0] sof_w = r_wfield2 ? r_fbw_sof2 : r_fbw_sof[22:0];
+    wire  [22:0] sof_w = r_wfield2 ? r_fbw_sof2[22:0] : r_fbw_sof[22:0];
+    wire         sof_tex = r_wfield2 ? r_fbw_sof2[24] : r_fbw_sof[24];      // a render to a texture: the 64-bit view
     logic        wb_s1, wb_s2;
     always_ff @(posedge clk) begin
         wb_s1 <= wb_start; wb_s2 <= wb_s1;
@@ -534,6 +541,7 @@ module gpu_top #(
     assign vm_wr_be    = wsel_ta ? tw_be : bq_q[71:64];
     assign vm_wr_burst = wsel_ta ? tw_burst : 1'b1;
     assign vm_wr_last  = wsel_ta ? tw_last : bt_n[1:0] == 2'd3;
+    assign vm_wr_v32   = wsel_ta || !sof_tex;
 
     // =====================================================================================================
     // Sync generator and frame-buffer read-out (docs/gpu.md 5g)

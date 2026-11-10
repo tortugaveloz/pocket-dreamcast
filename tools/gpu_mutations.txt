@@ -177,3 +177,12 @@ gt_tw_pend_rel @@ gpu_top.sv @@ && !rd_v1 && !rd_v2 && !tw_pend && !rel_sent @@ 
 gt_tw_out @@ gpu_top.sv @@ tw_out < 3'd2; @@ tw_out < 3'd3; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done
 gt_tw_pend @@ gpu_top.sv @@ wire         tw_load  = (rd_v2 || tw_pend) && @@ wire         tw_load  = rd_v2 && @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done
 gt_tw_keep @@ gpu_top.sv @@ if (tw_pop) tw_v <= 1'b0;\n                if (rd_v2) tw_pend <= 1'b1; @@ if (rd_v2) tw_pend <= 1'b1; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done
+# the view of video memory a request is in (docs/gpu.md 6)
+vw_front_all32 @@ tsp_front.sv @@ assign vm_v32   = grant_p; @@ assign vm_v32   = 1'b1; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1 +walker=1
+vw_front_all64 @@ tsp_front.sv @@ assign vm_v32   = grant_p; @@ assign vm_v32   = 1'b0; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1 +walker=1
+vw_walker_view @@ gpu_top.sv @@ assign vm_rd_v32   = !g_f || f_vm_v32; @@ assign vm_rd_v32   = g_v || f_vm_v32; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1 +walker=1
+vw_readout_view @@ gpu_top.sv @@ assign vm_rd_v32   = !g_f || f_vm_v32; @@ assign vm_rd_v32   = g_w || f_vm_v32; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1 +walker=1
+vw_fb_view @@ gpu_top.sv @@ assign vm_wr_v32   = wsel_ta || !sof_tex; @@ assign vm_wr_v32   = wsel_ta; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +walker=1 | tail -1; done
+vw_fb_to_texture @@ gpu_top.sv @@ assign vm_wr_v32   = wsel_ta || !sof_tex; @@ assign vm_wr_v32   = 1'b1; @@ gpu @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gpu/Vgpu_top +seed=$s +walker=1 | tail -1; done
+vw_fb_view_field2 @@ gpu_top.sv @@ wire         sof_tex = r_wfield2 ? r_fbw_sof2[24] : r_fbw_sof[24]; @@ wire         sof_tex = r_fbw_sof[24]; @@ gpu @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gpu/Vgpu_top +seed=$s +walker=1 | tail -1; done
+vw_ta_view @@ gpu_top.sv @@ assign vm_wr_v32   = wsel_ta || !sof_tex; @@ assign vm_wr_v32   = !wsel_ta; @@ gput @@ ./build_gput/Vgpu_top +seed=1 +ta=1

@@ -65,6 +65,7 @@ module tsp_front #(
     output logic        vm_req,
     output logic [22:3] vm_addr,
     output logic        vm_burst,
+    output logic        vm_v32,                 // the request is in the 32-bit view (a parameter record), else a texture
     input  logic        vm_ready,
     input  logic        vm_valid,
     input  logic [63:0] vm_data,
@@ -471,6 +472,7 @@ module tsp_front #(
     assign vm_req   = grant_p || grant_t;
     assign vm_addr  = grant_p ? {tag1[17:0], 2'b00} + 20'({pb, 2'b00}) : tvm_addr;
     assign vm_burst = grant_p ? 1'b1 : tvm_burst;
+    assign vm_v32   = grant_p;
     assign tvm_ready = grant_t && vm_ready;
     assign tvm_valid = own == 2'd2 && vm_valid;
     always_ff @(posedge clk) begin
