@@ -129,13 +129,17 @@ module tsp_front #(
     logic [9:0]  pix1;
     logic [5:0]  tx1;
     logic [4:0]  ty1;
-    logic [NS-1:0] hv;
+    // The look-up is made on the way in (the tag offered against the slots) and kept: hit1 and slot1 are registers.
+    // While a pixel waits here on a miss nothing else is loaded, so the only changes are the fill's end (its slot now
+    // holds this tag) and a sweep.
     logic [2:0]  slot1;
     logic        hit1, credit;
+    logic [2:0]  rr, victim;
+    logic        fill_end;
+    logic        hit_in; logic [2:0] slot_in;
     always_comb begin
-        hv = '0; slot1 = '0;
-        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == tag1) begin hv[i] = 1'b1; slot1 = 3'(i); end
-        hit1 = |hv;
+        hit_in = 1'b0; slot_in = '0;
+        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == in_tag) begin hit_in = 1'b1; slot_in = 3'(i); end
     end
     wire adv1 = v1 && (bg1 || hit1);
     assign in_ready = (!v1 || adv1) && credit;
@@ -145,7 +149,10 @@ module tsp_front #(
         else if (adv1) v1 <= 1'b0;
         if (in_valid && in_ready) begin
             tag1 <= in_tag; z1 <= in_z; pix1 <= in_pix; tx1 <= in_tx; ty1 <= in_ty; buf1 <= in_buf; bg1 <= in_bg;
+            hit1 <= hit_in; slot1 <= slot_in;
         end
+        if (inval) hit1 <= 1'b0;
+        if (fill_end) begin hit1 <= 1'b1; slot1 <= victim; end
     end
     assign ra_123 = slot1;
     always_ff @(posedge clk) rq <= rtab[z1[22:14]];
@@ -234,10 +241,9 @@ module tsp_front #(
     // stage 7: the barycentrics; the U, V differences arrive
     logic [20:0] b1_7, b2_7;
     logic signed [24:0] dU1_7, dU2_7, dV1_7, dV2_7, U0_7, V0_7, U0_8, V0_8;
-    logic signed [11:0] K7;
     always_ff @(posedge clk) begin
         b1_7 <= bfin(qa1, big1, zero1, satl, shf); b2_7 <= bfin(qa2, big2, zero2, satl, shf);
-        U0_7 <= bq[4][24:0]; dU1_7 <= bq[4][49:25]; K7 <= bq[4][61:50];
+        U0_7 <= bq[4][24:0]; dU1_7 <= bq[4][49:25];
         dU2_7 <= bq[5][24:0]; V0_7 <= bq[5][49:25]; dV1_7 <= bq[6][24:0]; dV2_7 <= bq[6][49:25];
     end
 
@@ -256,9 +262,9 @@ module tsp_front #(
     end
     assign ra_0 = sl[8];
     // log2 w in 1/16 from the pixel's float, carried from stage 2
-    logic [7:0]  e7;
-    logic [3:0]  fh7;
-    gpu_delay #(.W(12), .N(6)) u_dlw (.clk, .d({e2, f2[22:19]}), .q({e7, fh7}));
+    logic [7:0]  e6;
+    logic [3:0]  fh6;
+    gpu_delay #(.W(12), .N(5)) u_dlw (.clk, .d({e2, f2[22:19]}), .q({e6, fh6}));
     function automatic logic signed [6:0] dadj(input logic [3:0] d);
         case (d)
             4'd1: return -7'sd32;  4'd2: return -7'sd16; 4'd3: return -7'sd7;  4'd5: return 7'sd5;
@@ -272,22 +278,32 @@ module tsp_front #(
     // word itself and registered. With the level known, the filter's half texel (128 << level, before the level's
     // shift) goes into the sum that makes U and V, and stage 9 is left with the shift alone.
     // lod = K + 2 * (16 * (127 - e) - fh) + adjust + 8 = K + (adjust + 4072) - {e, fh, 0}
-    logic [18:0] lq, lq7;
+    // The sum is registered (lod7) and the clamp and the half texel's decode have the next clock: same latency, the
+    // buffer and the logarithm are just read a clock sooner.
+    logic [18:0] lq, lq6;
+    logic signed [15:0] lod7;
+    logic [5:0]  lf7;                                         // mipmapped, filtered, the U size
+    // the sum's K is in the record's word 4, which arrives a stage too late for this: a copy in its own small buffer
+    logic [11:0] kq; logic signed [11:0] K6;
+    gpu_sdpram_m #(.W(12), .D(8)) u_bk (.clk, .we(bw_we && bw_beat == 4'd4), .wa(bw_slot), .wd(bw_d[61:50]),
+        .ra(sl[5]), .q(kq));
     gpu_sdpram_m #(.W(19), .D(8)) u_bl (.clk, .we(bw_we && bw_beat == 4'd0), .wa(bw_slot),
         .wd({bw_d[63], bw_d[14:13] != 2'd0, 13'(13'sd4072 + 13'(dadj(bw_d[11:8]))), {1'b0, bw_d[5:3]} + 4'd3}),
-        .ra(sl[6]), .q(lq));
+        .ra(sl[5]), .q(lq));
     logic [3:0]  lvl8, lvl9;
     logic [10:0] half8;                                       // the half texel's bit, at 7 + level
     always_ff @(posedge clk) begin
         logic signed [15:0] lod; logic [3:0] usz, lvl;
-        lq7 <= lq;
-        lod = 16'(K7) + $signed({3'd0, lq7[16:4]}) - $signed({3'd0, e7, fh7, 1'b0});
-        usz = lq7[3:0];
-        if (!lq7[18] || lod < 0) lvl = 4'd0;                  // texture control bit 31: mipmapped
+        lq6 <= lq; K6 <= kq;
+        lod7 <= 16'(K6) + $signed({3'd0, lq6[16:4]}) - $signed({3'd0, e6, fh6, 1'b0});
+        lf7 <= {lq6[18:17], lq6[3:0]};
+        lod = lod7;
+        usz = lf7[3:0];
+        if (!lf7[5] || lod < 0) lvl = 4'd0;                  // texture control bit 31: mipmapped
         else if ((lod >>> 4) > 16'(usz)) lvl = usz;
         else lvl = 4'(lod >>> 4);
         lvl8 <= lvl;
-        half8 <= lq7[17] ? 11'(11'd1 << lvl) : 11'd0;
+        half8 <= lf7[4] ? 11'(11'd1 << lvl) : 11'd0;
     end
     // stage 8: U, V less the half texel (modulo 2^26); the texture words arrive.
     // The model takes the half texel off without wrapping. The 26 bits wrap only when U is within the half texel of
@@ -441,7 +457,6 @@ module tsp_front #(
     pst_t        ps;
     logic [1:0]  pb;                            // burst of the record
     logic [1:0]  pcnt;
-    logic [2:0]  rr, victim;
     logic [NS-1:0] inuse;
     always_comb begin
         inuse = '0;
@@ -450,6 +465,7 @@ module tsp_front #(
     // channel owner: 0 none, 1 parameters, 2 texel cache
     logic [1:0]  own;
     wire         p_req = ps == P_REQ;
+    assign       fill_end = !rst && ps == P_DATA && vm_valid && own == 2'd1 && vm_last && pb == 2'd2;
     wire         grant_p = own == 2'd0 && p_req;
     wire         grant_t = own == 2'd0 && !p_req && tvm_req;
     assign vm_req   = grant_p || grant_t;
