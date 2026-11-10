@@ -3,6 +3,7 @@
 #   the CPU's regression (tools/regress.sh, FIPR_SER = 0 and 1), the GPU's block and end-to-end tests (sim/gpu: tb_isp,
 #   tb_tsp, tb_tex, tb_tcache, tb_front, tb_video, tb_gpu with the commands and with the walker), and the combined design's
 #   smoke test (tools/soc_smoke.sh). Exit code 0 = everything passed.
+#   First of all tools/mut_patterns.py: a mutation whose pattern the RTL has left behind is a test that no longer runs.
 #   full also runs the texel cache's contract check (sim/gpu/tcache_sets.cpp, exhaustive) and tb_gpu over seeds 1..240
 #   in its three modes (TA, walker, interim commands), each run under a time limit: a render that never ends (the texel
 #   cache's hang of 2026-11-10 showed in 2 of 240 TA seeds) is a failure, not a wait. SWEEP=n changes the 240.
@@ -11,6 +12,7 @@ T=$(cd "$(dirname "$0")/.." && pwd)
 cd $T; rc=0; q=${1:-full}
 S=${SCRATCH:-${DC_SCRATCH:-/tmp/pocket-dreamcast}}/check_$(echo $T | md5sum | cut -c1-8)
 mkdir -p $S
+echo "== mutation lists (every mutation's old text must still be in the RTL)"; python3 tools/mut_patterns.py > $S/mut.log 2>&1 || rc=1; grep -v 'mutations$' $S/mut.log
 echo "== CPU regression, FIPR_SER=0";  tools/regress.sh $q > $S/cpu0.log 2>&1 || rc=1; grep -E 'FAILED|REGRESSION' $S/cpu0.log
 echo "== CPU regression, FIPR_SER=1";  FIPR_SER=1 tools/regress.sh $q > $S/cpu1.log 2>&1 || rc=1; grep -E 'FAILED|REGRESSION' $S/cpu1.log
 echo "== GPU tests"
