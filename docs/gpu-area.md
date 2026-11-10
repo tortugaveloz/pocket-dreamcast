@@ -15,6 +15,8 @@ Current versions (rounds 4 and 5; all close at 100 MHz by the criterion above):
 
 | Block | Configuration | ALMs | Registers | M10K | DSP | Setup slack 85 C / 0 C (ns), s1; s2 | Hold, worst (ns) | Fmax 85 C (MHz) | Closes |
 |---|---|---|---|---|---|---|---|---|---|
+| **`gpu_top` with the read-out** (round 6, commit `adb32a0`: the row below plus `gpu_video` on the read channel, 888 packed, K value, clip and FB_W_SOF2 in the write-back) | balanced, YUV in logic | **9,363 (9,341-9,385)** | 12,049 (11,998-12,099) | **131** | **46** | +0.083 / +0.037; +0.455 / +0.319 | s1 -0.031, s2 +0.046 | 102.8 (100.8-104.8) | yes (s2) |
+| Sync generator and frame-buffer read-out (`gpu_video`: `gpu_spg`, `gpu_fbread`, 256-beat line FIFO) | `POL` = 0 | 451 | 690 (684-696) | 2 | 0 | +2.702 / +2.857; +2.452 / +2.519 | s1 -0.015, s2 +0.076 | 158.2 (156.9-159.5) | yes (s2) |
 | **`gpu_top` with the tile accelerator** (round 5: ISP, walker, TSP front and back end, TA, registers, sequencer, write-back, sync generator; `INTERIM` = 0) | balanced, YUV in logic | **8,952 (8,947-8,957)** | 11,374 (11,343-11,404) | **129** | **46** | +0.064 / +0.240; +0.006 / -0.007 | s1 +0.001, s2 -0.011 | 100.4 (100.1-100.6) | yes (s1) |
 | Tile accelerator (`gpu_ta`) | | 2,131 (2,126-2,136) | 1,852 (1,845-1,859) | 9 | 2 | +0.684 / +0.446; +0.759 / +0.436 | s1 +0.110, s2 +0.035 | 107.8 (107.3-108.2) | yes (both) |
 | `gpu_top` before the TA (commit `231ec50`; ISP, object-list walker, TSP front end, TSP back end, registers, sequencer, write-back, sync generator) | balanced, YUV in logic | **7,255 (7,248-7,261)** | 9,525 (9,504-9,546) | **120** | **44** | +0.134 / +0.265; +0.394 / +0.453 | +0.016 | 102.7 (101.4-104.1) | **yes (both)** |
@@ -38,6 +40,24 @@ walker cost 406 ALMs in `gpu_top` (7,255 against 6,849): its own 184 and about 2
 20, front end 21 (texel addressing's row multiply 2, the barycentric planes 4, the reciprocal 1, b = S r 2, U and V 4,
 colours 8), write-back 1. M10K: ISP 36, front end 62 (texel cache 33, parameter cache 21, reciprocal table and delay
 lines 8), back end 14, the rest 8.
+
+**checkpoint with read-out: `adb32a0`** (branch `gpu`). `gpu_top` with the sync generator, the frame-buffer read-out
+and the complete write formats closes 100 MHz standalone on seed 2 of 2 (worst setup +0.319 ns at 0 C, worst hold +0.046
+ns). Seed 1 has positive setup (+0.037 ns) and one hold miss of 0.031 ns in the fast 0 C corner, `wb_end[3]` to
+`wb_ty[3]` in `gpu_top` (a register-to-register hop the fitter left short; the next path, +0.025, is the texel cache's
+tag write). Seed 2's worst setup paths are `tsp_texel` (`vq1` / `usz1` to `g2`, +0.455 to +0.540) and `isp_tile`
+(`s4_tag` to a candidate RAM's write enable, +0.542); no path of `gpu_video` is among the 24 worst. Standalone,
+`gpu_video` has +2.45 ns of setup or more on both seeds; its seed 1 misses hold by 0.015 ns (fast 0 C, `fw_d[47]` into
+the line FIFO's RAM), seed 2 is clean. Inside `gpu_top` (seed 2): `gpu_video` 331 ALMs (read-out 227, sync generator
+103; 451 standalone, where the registers' read-back and the ports are not shared), TA 1,931, ISP 2,423, TSP front end
+2,966, back end 517, walker 178. Round 6 added 411 ALMs and 2 M10K (the line FIFO) to `gpu_top`, no DSP: 331 for
+`gpu_video`, about 80 for the 888 packing, the clip's byte enables, the second write address and the third reader in
+the arbiter. Tests at this commit and the mutations: docs/gpu.md 9. Interface changes: docs/gpu.md 11 (two outputs
+added, `vid_field` and `vid_il`; no existing port changed).
+
+Options to shrink the read-out, none applied (estimates, not measured): the line FIFO's two M10K come from its width (68 bits; an M10K is 40 wide at 256 deep), not its depth, so a shallower
+FIFO saves nothing and one M10K would need the beats pushed as two halves (-1 M10K, about +30 ALMs); no 888 packed read-out (about -40 ALMs; the console's own modes are 565, 0555 and 0888); `POL` = 0 already drops
+the polarity bits; counters narrowed from 10 to the bits the modes use (under -10).
 
 **checkpoint with TA: `8b4f792`** (branch `gpu`). `gpu_top` with the tile accelerator closes 100 MHz standalone on seed
 1 of 2 (worst setup +0.064 ns at 85 C, worst hold +0.001 ns; seed 2 misses by 0.007 ns of setup and 0.011 ns of hold).
@@ -119,7 +139,8 @@ ALMs, back to ~5 clocks a pair), L = 2 (about -900).
 | ISP additions: punch-through (the TSP's alpha test answering the ISP), modifier volumes, pre-sort | 300-550 | 0 | 0-2 | logic counted from the design of docs/gpu.md 5.6 |
 | TA: **built in round 5, measured 1,908 ALMs in `gpu_top` (2,131 standalone), 2 DSP, 9 M10K**; the estimate was | 1,200-2,000 | 2-4 | 6-10 | one shared multiplier, sequenced; the TSP record needs more setup than round 1 assumed |
 | TSP remainder: table fog (density product, 128-entry table, interpolation), background plane, punch-through path | 150-300 | 0-1 | 1 | |
-| SPG and frame-buffer read-out | 300-450 | 0 | 2-4 | |
+| SPG and frame-buffer read-out: **built in round 6, measured 331 ALMs in `gpu_top` (451 standalone), 0 DSP, 2 M10K**, without the scaler and the flicker filter; the estimate was | 300-450 | 0 | 2-4 | |
+| Frame-buffer scaler and flicker filter (not built; a line buffer and three taps) | 150-300 | 0-1 | 2 | *estimate*, not designed |
 | YUV converter (TA's YUV420 -> YUV422 path) | 150-250 | 1-2 | 1 | |
 | Video-memory ports and arbitration (several readers) | 150-300 | 0 | 0 | the write-back exists |
 
@@ -127,7 +148,7 @@ ALMs, back to ~5 clocks a pair), L = 2 (about -900).
 
 | | ALMs | DSP | M10K |
 |---|---|---|---|
-| Measured: `gpu_top` (ISP L = 4 with autosort, object-list walker, TSP front end and back end, tile accelerator, registers, palette, sequencer, write-back, SPG) | 8,952 | 46 | 129 |
+| Measured: `gpu_top` (ISP L = 4 with autosort, object-list walker, TSP front end and back end, tile accelerator, registers, palette, sequencer, write-back, SPG and read-out) | 9,363 | 46 | 131 |
 | Estimated: the blocks not built (table above, without the TA; modifier volumes and punch-through in the TA and walker +100-200) | 1,150-2,050 | 1-3 | 4-8 |
 | **GPU, complete (estimate)** | **10,100-11,000** | **47-49** | **133-137** |
 
@@ -135,6 +156,10 @@ Round 5 measured the TA at 1,908 ALMs in `gpu_top`, at the top of its 1,200-2,00
 micro-program ROM in logic and the 36-bit scratch RAM's four read ports are the bulk): the complete GPU moves from
 9,500-11,100 to 10,100-11,000, before whatever branch `gpu-opt` saves in the older blocks. The chip-level paragraph
 below still uses the round-4 figure; add about 300 ALMs to its mid-point.
+
+Round 6: the read-out is measured (row above), so the measured part is 9,363 ALMs and 131 M10K; the two rows below it
+were not recomputed (the read-out's 300-450 estimate is replaced by its 331 measured plus about 80 around it, and the
+scaler row is new: the total stays inside 10,100-11,000 give or take 200).
 
 Round 4 measured the TSP front end at 3,019 ALMs inside `gpu_top` (3,319 standalone), against round 1's 1,800-2,800 for
 it: the texel cache with its four decoders is about half of it. The walker measured 406 ALMs in `gpu_top` against 300-400

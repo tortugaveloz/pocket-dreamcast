@@ -90,3 +90,54 @@ gt_ta_alloc @@ gpu_top.sv @@ r_ta_alloc <= {reg_wdata[17:16], reg_wdata[13:12], 
 gt_ta_itp_read @@ gpu_top.sv @@ rd_itp ? {8'b0, ta_itp, 7'b0} @@ rd_itp ? {9'b0, ta_itp, 6'b0} @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
 gt_ta_init_bit @@ gpu_top.sv @@ reg_addr[8:0] == 9'h051 && reg_wdata[31]; @@ reg_addr[8:0] == 9'h051 && reg_wdata[30]; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
 gt_ta_area @@ gpu_top.sv @@ .ta_valid(ta_valid && ta_area == 2'd0) @@ .ta_valid(ta_valid) @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+# the sync generator and the frame-buffer read-out (gpu_spg, gpu_fbread: the block test), and their use in gpu_top
+spg_rate @@ gpu_spg.sv @@ wire  [7:0] accs = {1'b0, acc} + 8'd27; @@ wire  [7:0] accs = {1'b0, acc} + 8'd28; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_vclk @@ gpu_spg.sv @@ ce  <= t27 && (r_vclk || ph); @@ ce  <= t27 && (!r_vclk || ph); @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_hmax @@ gpu_spg.sv @@ f_hmax <= hc == r_hcount; @@ f_hmax <= hc == r_hcount - 1'b1; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_half @@ gpu_spg.sv @@ wire vstep = f_hmax || (r_il && f_half); @@ wire vstep = f_hmax; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_field @@ gpu_spg.sv @@ assign field_nx = r_il && !field; @@ assign field_nx = !field; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_hbl_set @@ gpu_spg.sv @@ wire hbl_n = f_hbs ? 1'b1 : f_hbe ? 1'b0 : hbl; @@ wire hbl_n = f_hbe ? 1'b0 : f_hbs ? 1'b1 : hbl; @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
+spg_vbl @@ gpu_spg.sv @@ f_vbs <= vc == r_vbs; @@ f_vbs <= vc == r_vbe; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_hs @@ gpu_spg.sv @@ f_hs   <= hc <= {3'b0, r_hsw}; @@ f_hs   <= hc < {3'b0, r_hsw}; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_vs_il @@ gpu_spg.sv @@ wire  [4:0] vsw = r_il ? {r_vsw, 1'b0} : {1'b0, r_vsw}; @@ wire  [4:0] vsw = {1'b0, r_vsw}; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_pol @@ gpu_spg.sv @@ o_vs <= POL ? ~(f_vs ^ r_vpol) : f_vs; @@ o_vs <= POL ? ~(f_vs ^ r_hpol) : f_vs; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_vin_first @@ gpu_spg.sv @@ irq_vin <= vnew && f_vin; @@ irq_vin <= f_vin; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_vout @@ gpu_spg.sv @@ f_vout <= vc == r_vout; @@ f_vout <= vc == r_vin; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_hbi_mode1 @@ gpu_spg.sv @@ (r_hmode == 2'd1 && f_c1) @@ (r_hmode == 2'd1 && f_lcv) @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_hbi_reload @@ gpu_spg.sv @@ if (ev_field || (f_hbi && f_c1)) cnt <= r_lcv; @@ if (f_hbi && f_c1) cnt <= r_lcv; @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
+spg_status @@ gpu_spg.sv @@ status <= {16'd0, f_vs, f_hs, vbl_n, hbl_n, hbl_n || vbl_n, field, vc}; @@ status <= {16'd0, f_vs, f_hs, hbl_n, vbl_n, hbl_n || vbl_n, field, vc}; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+spg_lc @@ gpu_spg.sv @@ else if (f_hmax) lc <= lc + 1'b1; @@ else if (vstep) lc <= lc + 1'b1; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_starty_field @@ gpu_fbread.sv @@ m_cur <= lc + 10'd2 == (field ? r_sy2 : r_sy1); @@ m_cur <= lc + 10'd2 == r_sy1; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_starty_first @@ gpu_fbread.sv @@ m_f0  <= (field_nx ? r_sy2 : r_sy1) == 10'd1; @@ m_f0  <= 1'b0; @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
+fb_field_mode @@ gpu_fbread.sv @@ fsel <= r_fmode == 4'd1 ? !f_new : @@ fsel <= r_fmode == 4'd1 ? f_new : @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
+fb_sof2 @@ gpu_fbread.sv @@ la <= fsel ? r_sof2 : r_sof1; @@ la <= r_sof1; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_modulus @@ gpu_fbread.sv @@ la <= le + 21'(r_mod); @@ la <= le + 21'd1; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_line_double @@ gpu_fbread.sv @@ if (r_ld && !rep) begin rep <= 1'b1; st <= F_LINE; end @@ if (1'b0) begin rep <= 1'b1; st <= F_LINE; end @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_first_half @@ gpu_fbread.sv @@ !(first && la[0]), vm_data}; @@ 1'b1, vm_data}; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_last_half @@ gpu_fbread.sv @@ !(b_last && !le[0]), @@ 1'b1, @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_room @@ gpu_fbread.sv @@ room  <= cnt_n <= 9'd252; @@ room  <= cnt_n <= 9'd254; @@ video @@ ./build_video_p1/Vgpu_video +n=20
+fb_count_push @@ gpu_fbread.sv @@ wire [8:0] cnt_n = cnt + (push ? 9'd1 : 9'd0) @@ wire [8:0] cnt_n = cnt + (fw_we ? 9'd1 : 9'd0) @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
+fb_avail @@ gpu_fbread.sv @@ avail <= avail + (fw_we1 ? 9'd1 : 9'd0) @@ avail <= avail + (fw_we ? 9'd1 : 9'd0) @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
+fb_565_green @@ gpu_fbread.sv @@ p16[10:5], r_concat[1:0], @@ p16[10:6], r_concat, @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_555_red @@ gpu_fbread.sv @@ : {p16[14:10], r_concat, @@ : {p16[15:11], r_concat, @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_888_phase @@ gpu_fbread.sv @@ ph == 2'd1 ? {wd[15:0], keep[7:0]} @@ ph == 2'd1 ? {wd[15:0], keep[15:8]} @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_888_take @@ gpu_fbread.sv @@ r_depth[0] ? 1'b1 : ph != 2'd2; @@ r_depth[0] ? 1'b1 : ph != 2'd1; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_pixel_double @@ gpu_fbread.sv @@ wire        take = ce && show && (!r_pd || pdp); @@ wire        take = ce && show; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_startx @@ gpu_fbread.sv @@ f_sx  <= hc == r_startx; @@ f_sx  <= hc == r_startx + 1'b1; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_blank_video @@ gpu_fbread.sv @@ rgb <= (blank_n || r_blankv) ? 24'd0 @@ rgb <= blank_n ? 24'd0 @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
+fb_border @@ gpu_fbread.sv @@ : show ? px : r_border; @@ : show ? px : 24'd0; @@ video @@ ./build_video_p1/Vgpu_video +n=60 +directed=0
+fb_cut_drain @@ gpu_fbread.sv @@ else begin drain <= 1'b1; pv <= 1'b0; sub <= 1'b0; ph <= '0; end @@ else begin pv <= 1'b0; sub <= 1'b0; ph <= '0; end @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
+fb_field_end @@ gpu_fbread.sv @@ if (ev_field) begin vact <= 1'b0; armed <= 1'b0; end @@ if (1'b0) begin vact <= 1'b0; armed <= 1'b0; end @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
+fb_eof @@ gpu_fbread.sv @@ if (p_last) begin lact <= 1'b0; ldone <= 1'b1; if (p_eof) vact <= 1'b0; end @@ if (p_last) begin lact <= 1'b0; ldone <= 1'b1; end @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
+fb_underflow_flag @@ gpu_fbread.sv @@ if (!show) underflow <= 1'b1; @@ if (!show) underflow <= 1'b0; @@ video @@ ./build_video_p1/Vgpu_video +n=5
+gt_vid_priority @@ gpu_top.sv @@ v_vm_req && (v_vm_urgent || (!f_vm_req && !w_vm_req)); @@ v_vm_req && (!f_vm_req && !w_vm_req) && !v_vm_urgent; @@ gput @@ for s in 1 2 3 4 5 6; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_vid_owner @@ gpu_top.sv @@ rd_own <= g_v ? 2'd3 : g_f ? 2'd1 : 2'd2; @@ rd_own <= g_f ? 2'd1 : 2'd2; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_vid_addr @@ gpu_top.sv @@ assign vm_rd_addr  = g_v ? v_vm_addr : g_f ? f_vm_addr : w_vm_addr; @@ assign vm_rd_addr  = g_f ? f_vm_addr : w_vm_addr; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_wb_888_beat2 @@ gpu_top.sv @@ bq_wd <= {wc, acc_e[6:0], w24[7:0], acc[55:0]}; acc[15:0] <= w24[23:8]; @@ bq_wd <= {wc, acc_e[6:0], w24[7:0], acc[55:0]}; acc[15:0] <= w24[15:0]; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_wb_888_rows @@ gpu_top.sv @@ wire        row_end = bt_c == (wb24 ? 4'd11 : wb32 ? 4'd15 : 4'd7); @@ wire        row_end = bt_c == (wb24 ? 4'd12 : wb32 ? 4'd15 : 4'd7); @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_wb_888_xoff @@ gpu_top.sv @@ x_off  <= wb24 ? 23'({wb_tx, 6'b0}) + 23'({wb_tx, 5'b0}) : @@ x_off  <= wb24 ? 23'({wb_tx, 7'b0}) : @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_wb_kval @@ gpu_top.sv @@ {r_fbw_ctrl[15:8], wo_data[23:0]} : wo_data; @@ {wo_data[31:24], wo_data[23:0]} : wo_data; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_wb_clip_xmax @@ gpu_top.sv @@ wo_x <= r_xclip_max && @@ wo_x < r_xclip_max && @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_wb_clip_y @@ gpu_top.sv @@ wo_y >= r_yclip_min && wo_y <= r_yclip_max; @@ wo_y >= r_yclip_min; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_wb_sof2 @@ gpu_top.sv @@ wire  [22:0] sof_w = r_wfield2 ? r_fbw_sof2 : r_fbw_sof[22:0]; @@ wire  [22:0] sof_w = r_fbw_sof[22:0]; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_wb_sof2_bits @@ gpu_top.sv @@ r_wfield2  <= reg_wdata[17] && reg_wdata[18]; @@ r_wfield2  <= reg_wdata[17]; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
