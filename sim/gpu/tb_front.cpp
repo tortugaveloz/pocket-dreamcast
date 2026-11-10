@@ -53,6 +53,7 @@ int main(int argc, char **argv) {
         if (fmt >= 5) tex |= (uint32_t)I(0, 63) << 21;
         else tex |= (uint32_t)scan << 26 | (uint32_t)(scan && I(0, 1)) << 25;
         fm::ta_tsp(T.v, tsp, tex, I(0, 5) != 0, I(0, 1), T.r);
+        T.r.shd = I(0, 1);
         if (I(1, edge) == 1) {
             // U, V at the ends of their 26 bits, mostly the negative one (the first weight saturated, the second zero): the
             // filter's half texel takes them below it
@@ -75,7 +76,7 @@ int main(int argc, char **argv) {
     }
     tris.erase(std::remove_if(tris.begin(), tris.end(), [](const Tri &t) { return t.tag == 0xFFFFFFFF; }), tris.end());
     // pixels
-    struct Px { int X, Y, bg, buf; uint32_t z, tag; int tri; };
+    struct Px { int X, Y, bg, buf, shd; uint32_t z, tag; int tri; };
     std::vector<Px> px;
     while ((int)px.size() < n) {
         int t = I(0, (int)tris.size() - 1), run = I(1, 40); const Tri &T = tris[t];
@@ -84,7 +85,7 @@ int main(int argc, char **argv) {
         double y = T.v[0].y + a * (T.v[1].y - T.v[0].y) + bb * (T.v[2].y - T.v[0].y);
         for (int k = 0; k < run && (int)px.size() < n; k++) {
             Px p; p.X = std::max(0, std::min(1279, (int)x + k)); p.Y = std::max(0, std::min(1023, (int)y));
-            p.bg = I(0, 15) == 0; p.buf = I(0, 1); p.tri = t; p.tag = T.tag;
+            p.bg = I(0, 15) == 0; p.buf = I(0, 1); p.shd = I(0, 1); p.tri = t; p.tag = T.tag;
             // 1/w at the pixel's centre (the plane through the three vertices' 1/w)
             double x0 = T.v[0].x, y0 = T.v[0].y, x1 = T.v[1].x, y1 = T.v[1].y, x2 = T.v[2].x, y2 = T.v[2].y, cx = p.X + 0.5, cy = p.Y + 0.5;
             double D = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
@@ -119,7 +120,7 @@ int main(int argc, char **argv) {
         if (push) {
             const Px &p = px[pi];
             m->in_tag = p.tag; m->in_z = p.z; m->in_pix = (p.Y & 31) << 5 | (p.X & 31); m->in_tx = p.X >> 5; m->in_ty = p.Y >> 5;
-            m->in_buf = p.buf; m->in_bg = p.bg;
+            m->in_buf = p.buf; m->in_bg = p.bg; m->in_shd = p.shd;
         }
         m->vm_ready = I(0, 1); m->vm_valid = 0; m->vm_last = 0;
         if (rq.on && rq.wait == 0 && I(0, 3)) {
@@ -136,7 +137,8 @@ int main(int argc, char **argv) {
             fm::Out e = p.bg ? fm::front_bg(bg, bgtsp) : fm::front(tris[p.tri].r, p.X, p.Y, p.z, mem, pal, pf, stride);
             int pix = (p.Y & 31) << 5 | (p.X & 31);
             bool bad = m->out_pix != pix || m->out_buf != p.buf || m->out_base != e.base || m->out_tex != e.tex ||
-                       m->out_offs != e.offs || m->out_fog != e.fog || m->out_sf != e.sf || m->out_df != e.df;
+                       m->out_offs != e.offs || m->out_fog != e.fog || m->out_sf != e.sf || m->out_df != e.df ||
+                       m->out_shd != (p.shd && e.shd && !p.bg);
             if (!p.bg) {
                 bad |= m->out_off != e.off || m->out_inst != e.inst || m->out_ita != e.ita || m->out_ua != e.ua;
                 if (e.fog) bad |= m->out_fogf != e.fogf || m->out_fogv != e.fogv;

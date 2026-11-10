@@ -140,9 +140,13 @@ int main(int argc, char **argv) {
     wreg(0x0B0, fogc); wreg(0x0B4, fogcv | (uint32_t)I(0, 255) << 24); wreg(0x0B8, fm::fogcfg.den | (uint32_t)I(0, 65535) << 16);
     for (int i = 0; i < 128; i++) wreg(0x200 + 4 * i, fm::fogcfg.tab[i] | (uint32_t)I(0, 65535) << 16);
     wreg(0x11C, aref); wreg(0x0E4, txstride); wreg(0x108, pf);
+    // FPU_SHAD_SCALE: the modifier volumes' shadow (intensity mode on or off, the scale; 255 is 1)
+    int shen = I(0, 3) != 0, shsc = I(0, 3) ? I(0, 255) : 255, shadf = shsc + (shsc >> 7);
+    wreg(0x074, (uint32_t)I(0, 65535) << 9 | shen << 8 | shsc);
+    long nvolw = 0, nvface = 0, nvoid = 0, nshd = 0, ninvol = 0;
     for (int i = 0; i < 1024; i++) wreg(0x1000 + 4 * i, pal[i]);
-    auto mkpx = [&](const fm::Out &o, int p) {
-        Px x{};
+    auto mkpx = [&](const fm::Out &o, int p, int shf = 256) {
+        Px x{}; x.shf = shf;
         for (int k = 0; k < 4; k++) x.t[k] = o.t[k];
         x.fu = o.fu; x.fv = o.fv; x.base = o.base; x.off = o.off; x.fogf = o.fogf; x.tex = o.tex; x.inst = o.inst;
         x.ita = o.ita; x.ua = o.ua; x.offs = o.offs; x.fog = o.fog; x.fogv = o.fogv; x.sf = o.sf; x.df = o.df; x.at = 0; x.pix = p;
@@ -167,6 +171,7 @@ int main(int argc, char **argv) {
         int tag = next_tag; next_tag += 3 + I(0, 2); nrec++;         // a record is 96 bytes: three tags
         if (walker) { tag = next_blk * 4 + 1; next_blk++; }         // a 128-byte block: ISP record, then the TSP record
         fm::ta_tsp(v, tsp, tex, getenv("NOTEX") ? 0 : I(0, 5) != 0, I(0, 1), recs[tag]);
+        recs[tag].shd = I(0, 1);
         uint64_t b[12]; fm::pack(recs[tag], b);
         for (int i = 0; i < 12; i++) for (int k = 0; k < 8; k++) vram[tag * 32 + i * 8 + k] = (uint8_t)(b[i] >> (8 * k));
         return (uint32_t)tag;
@@ -190,7 +195,7 @@ int main(int argc, char **argv) {
         cmds.push_back(c);
     };
     int nrender = 0;
-    struct TW { int tx, ty; std::vector<uint32_t> o, t, pt; };
+    struct TW { int tx, ty; std::vector<uint32_t> o, t, pt, mv, dmv; };
     // the region array's entries: six words (with a punch-through list) or five. The tile accelerator's scene has
     // punch-through polygons: six words
     int type2 = tamode ? 1 : I(0, 1);
@@ -221,12 +226,44 @@ int main(int argc, char **argv) {
     auto gen_scene = [&](tam::TA &T, std::vector<uint32_t> &st, uint32_t ispb, uint32_t olb, bool pt) {
         T.mem = &tamem; T.glob_clip = 19 | 14 << 16; T.alloc = 0;
         int words = 0;
-        for (int l = 0; l < 5; l++) { int c = (l == 1 || l == 3) ? I(0, 1) : I(1, 3); T.alloc |= c << (4 * l); words += (4 << c) * (c ? 300 : 0); }
+        for (int l = 0; l < 5; l++) { int c = l == 1 ? (I(0, 3) ? I(1, 3) : 0) : l == 3 ? I(0, 1) : I(1, 3); T.alloc |= c << (4 * l); words += (4 << c) * (c ? 300 : 0); }
         T.ol_base = olb; T.next_opb_init = olb + words * 4; T.ol_limit = T.next_opb_init + 0x30000;
         T.isp_base = ispb; T.isp_limit = ispb + 0x38000; T.list_init();
-        int lists[3] = {0, 2, 4}; if (I(0, 1)) std::swap(lists[0], lists[1]);
-        for (int li = 0; li < (pt ? 3 : 2); li++) {
-            int l = lists[li];
+        // the opaque modifier-volume list in most streams, anywhere among the others (its object pointer blocks are
+        // missing in a scene of four: without them the list is not built)
+        std::vector<int> lists = {0, 2}; if (I(0, 1)) std::swap(lists[0], lists[1]);
+        if (pt) lists.push_back(4);
+        if (I(0, 5)) lists.insert(lists.begin() + I(0, (int)lists.size()), 1);
+        for (int l : lists) {
+            if (l == 1) {
+                // a volume: its faces but the last under global parameters with instruction 0, the last under its own
+                // (1 inside last polygon, 2 outside last polygon; 3 now and then); three vertices a vertex parameter
+                for (auto &tl : ttile) {
+                    int nvl = I(0, 2);
+                    for (int k = 0; k < nvl; k++) {
+                        int nf = I(1, 4), instr = I(0, 7) == 0 ? 3 : I(0, 3) ? 1 : 2;
+                        double cx = tl.first * 32 + U(-8, 40), cy = tl.second * 32 + U(-8, 40);
+                        for (int f = 0; f < nf; f++) {
+                            bool lastf = f == nf - 1;
+                            if (f == 0 || lastf) {
+                                uint32_t g[8];
+                                for (auto &x : g) x = fbits(U(0, 1));
+                                g[0] = 4u << 29 | 1u << 24 | ((uint32_t)rng() & 0x7F);
+                                g[1] = (uint32_t)(lastf ? instr : 0) << 29 | (I(0, 7) ? 0 : I(2, 3)) << 27 | ((uint32_t)rng() & 0x7FFFFFF);
+                                st.insert(st.end(), g, g + 8);
+                            }
+                            uint32_t v[16]; double sz = std::pow(2.0, U(3, 6.5));
+                            for (auto &x : v) x = fbits(U(0, 1));
+                            v[0] = 7u << 29 | (uint32_t)I(0, 1) << 28;
+                            for (int i = 0; i < 3; i++) { v[1 + 3 * i] = fbits(cx + U(-sz, sz)); v[2 + 3 * i] = fbits(cy + U(-sz, sz)); v[3 + 3 * i] = fbits(std::pow(10.0, U(-3, 0.3))); }
+                            if (I(0, 9) == 0) { v[4] = v[1]; v[5] = v[2]; }      // no area: not kept
+                            st.insert(st.end(), v, v + 16);
+                        }
+                    }
+                }
+                uint32_t e[8] = {0, 0, 0, 0, 0, 0, 0, 0}; st.insert(st.end(), e, e + 8);
+                continue;
+            }
             for (auto &tl : ttile) {
                 int ns = l == 0 ? I(0, 6) : l == 4 ? I(0, 3) : I(0, 2);
                 if (getenv("NOTRANS") && l == 2) ns = 0;
@@ -241,7 +278,7 @@ int main(int argc, char **argv) {
                     int cmp = I(0, 4) ? 6 : I(0, 7), zwd = I(0, 7) == 0, cull = I(0, 7) ? I(0, 1) : I(2, 3);
                     uint32_t g[16];
                     for (auto &x : g) x = fbits(U(0, 1));
-                    g[0] = 4u << 29 | (uint32_t)l << 24 | ct << 4 | tex << 3 | off << 2 | gour << 1 | u16;
+                    g[0] = 4u << 29 | (uint32_t)l << 24 | I(0, 1) << 7 | ct << 4 | tex << 3 | off << 2 | gour << 1 | u16;
                     g[1] = (uint32_t)cmp << 29 | cull << 27 | zwd << 26 | ((uint32_t)rng() & 0x3FFFFFF); g[2] = tsp; g[3] = texw;
                     bool big = ct == 2 && tex && off;
                     st.insert(st.end(), g, g + (big ? 16 : 8));
@@ -306,6 +343,43 @@ int main(int argc, char **argv) {
             mk(2, 0, 0, tx, ty, 0, 0, &r);
             raster(r, tx, ty, [&](int p, uint32_t z) { if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; zf[p] = z; hit[p] = 1; } });
         }
+        // modifier volumes of the opaque pass (docs/gpu.md 5.7): a face in front of the pixel's depth, or at it, flips
+        // the pixel's parity; the volume's end puts the parity into the shadow (or takes it out) and clears it
+        std::vector<uint8_t> par(1024, 0), shd(1024, 0); std::vector<uint32_t> vlist, dlist;
+        auto vface = [&](const Rec &r) { raster(r, tx, ty, [&](int p, uint32_t z) { if (zcmp(6, z, zb[p])) par[p] ^= 1; }); };
+        auto vend = [&](int instr) { for (int p = 0; p < 1024; p++) { shd[p] = (instr & 2) ? (shd[p] & ~par[p]) : (shd[p] | par[p]); par[p] = 0; } };
+        if (tamode) {
+            // every triangle of the list in the stream's order, whatever tiles the tile accelerator entered it in
+            for (auto &ev : tam1.mvlog) { if (ev.first >= 0) vface(ta_rec(tam1, ev.first)); if (ev.second) vend(ev.second); if (ev.second && t == 0) nvolw++; }
+            for (uint32_t w : tam1.lists[1][ty * 64 + tx]) { if ((w >> 16) & 1) nvoid++; else nvface++; }
+        } else if (walker && !getenv("NOVOL")) {
+            int nvl = I(0, 3);
+            for (int k = 0; k < nvl; k++) {
+                int nf = I(1, 4), instr = I(0, 7) == 0 ? 3 : I(0, 3) ? 1 : 2; nvolw++;
+                for (int f = 0; f < nf; f++) {
+                    FTri ft; double sz = std::pow(2.0, U(3, 6.5)), cx = ox + U(-8, 40), cy = oy + U(-8, 40);
+                    for (int i = 0; i < 3; i++) { ft.x[i] = cx + U(-sz, sz); ft.y[i] = cy + U(-sz, sz); ft.z[i] = std::pow(10.0, U(-3, 0.3)); }
+                    if (I(0, 9) == 0) { ft.x[1] = ft.x[0]; ft.y[1] = ft.y[0]; }     // no area: not kept
+                    ft.tag = 0; ft.cmp = 0; ft.zwd = I(0, 1);
+                    Rec r; bool kept = ta(ft, r), lastf = f == nf - 1, own = kept && I(0, 3) != 0;
+                    // the last face carries the instruction, or a void entry behind it does (always when it is not kept);
+                    // the record's third compare bit means nothing in a volume
+                    if (kept) {
+                        r.tag = next_blk * 4 + 1; next_blk++; r.cmp = (lastf && own ? instr : 0) | I(0, 1) << 2;
+                        isp_rec(r); vlist.push_back((r.tag - 1) / 4); vface(r); nvface++;
+                    }
+                    if (lastf) { if (!own) { vlist.push_back(1u << 16 | (uint32_t)instr << 17); nvoid++; } vend(instr); }
+                }
+            }
+            // no volume in the tile: half the time the empty pointer's address is a list all the same, of one volume in
+            // front of the whole tile, which must not be walked
+            if (vlist.empty() && I(0, 1)) {
+                FTri ft; ft.x[0] = ox - 40; ft.y[0] = oy - 40; ft.x[1] = ox + 120; ft.y[1] = oy - 40; ft.x[2] = ox - 40; ft.y[2] = oy + 120;
+                for (int i = 0; i < 3; i++) ft.z[i] = 2.0;
+                ft.tag = 0; ft.cmp = 0; ft.zwd = 0;
+                Rec r; if (ta(ft, r)) { r.tag = next_blk * 4 + 1; next_blk++; r.cmp = 1; isp_rec(r); dlist.push_back((r.tag - 1) / 4); }
+            }
+        }
         std::vector<Rec> trs; int nt = I(0, 12); if (getenv("NOTRANS")) nt = 0;
         if (tamode) { nt = 0; for (uint32_t blk : tam1.lists[2][ty * 64 + tx]) trs.push_back(ta_rec(tam1, blk)); }
         for (int k = 0; k < nt; k++) { Rec r; if (ta(rtri(true), r)) { trs.push_back(r); if (walker) { isp_rec(r); tlist.push_back((r.tag - 1) / 4); } } }
@@ -316,7 +390,8 @@ int main(int argc, char **argv) {
             return fm::front(recs[tag], tx * 32 + p % 32, ty * 32 + p / 32, z, tex64, pal, pf, txstride);
         };
         for (int p = 0; p < 1024; p++) {
-            Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : bgout, p); bool pass;
+            bool insh = hit[p] && shd[p] && !ops.empty(), sh = insh && shen && recs[tg[p]].shd; ninvol += insh; nshd += sh;
+            Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : bgout, p, sh ? shadf : 256); bool pass;
             if (getenv("DBGT") && t == atoi(getenv("DBGT")) && p == atoi(getenv("DBGP")))
                 printf("EXP tile %d pix %d tag %d base %08x off %08x tex %d inst %d ita %d ua %d offs %d fog %d sf %d df %d fogf %02x fu %d fv %d t %08x %08x %08x %08x dst %08x\n",
                        t, p, hit[p] ? (int)tg[p] : -1, x.base, x.off, x.tex, x.inst, x.ita, x.ua, x.offs, x.fog, x.sf, x.df, x.fogf, x.fu, x.fv, x.t[0], x.t[1], x.t[2], x.t[3], cb[p]);
@@ -384,7 +459,7 @@ int main(int argc, char **argv) {
             pinfo[fa(a)] = {t, p, hit[p] ? (int)tg[p] : -1, cb[p]};
         }
         nrender += last_tile;
-        if (walker) tiles_w.push_back({tx, ty, olist, tlist, plist});
+        if (walker) tiles_w.push_back({tx, ty, olist, tlist, plist, vlist, dlist});
     }
     if (walker) {
         // object lists at 0x0C0000 (blocks of eight entries, links, a random start inside the first block), region array
@@ -394,7 +469,7 @@ int main(int argc, char **argv) {
         // a list in blocks of 64 bytes: entries from a random word of the block, a link to a new block when the block
         // is full or at random
         auto mklist = [&](const std::vector<uint32_t> &l) {
-            if (l.empty()) return 0x80000000u;
+            if (l.empty()) return 0x80000000u | (uint32_t)I(0, 0x7FFFFF);          // an empty list's address means nothing
             uint32_t start = lp + 4 * I(0, 7), a = start, end = lp + 64; lp += 64;
             for (size_t i = 0; i < l.size(); i++) {
                 if (a + 8 > end || I(0, 5) == 0) { uint32_t nb = lp + 4 * I(0, 7); w32(a, 0x80000000u | nb); a = nb; end = lp + 64; lp += 64; }
@@ -409,15 +484,15 @@ int main(int argc, char **argv) {
             w32(ra, (uint32_t)w.ty << 8 | (uint32_t)w.tx << 2 | (t + 1 == tiles_w.size() ? 0x80000000u : 0));
             if (tamode) {                       // the lists the tile accelerator made: list-major blocks from TA_OL_BASE
                 auto lp0 = [&](int l) {
-                    if (!tam1.opbn(l)) return 0x80000000u;
+                    if (!tam1.opbn(l)) return 0x80000000u | (uint32_t)I(0, 0x7FFFFF);
                     uint32_t a = tam1.ol_base;
                     for (int k = 0; k < l; k++) a += tam1.opbn(k) * 300 * 4;
                     return a + (uint32_t)(w.ty * 20 + w.tx) * tam1.opbn(l) * 4;
                 };
-                w32(ra + 4, lp0(0)); w32(ra + 8, 0x80000000u); w32(ra + 12, lp0(2)); w32(ra + 16, 0x80000000u);
+                w32(ra + 4, lp0(0)); w32(ra + 8, lp0(1)); w32(ra + 12, lp0(2)); w32(ra + 16, 0x80000000u);
                 w32(ra + 20, lp0(4));
             } else {
-            w32(ra + 4, mklist(w.o)); w32(ra + 8, 0x80000000u); w32(ra + 12, mklist(w.t)); w32(ra + 16, 0x80000000u);
+            w32(ra + 4, mklist(w.o)); w32(ra + 8, w.dmv.empty() ? mklist(w.mv) : 0x80000000u | mklist(w.dmv)); w32(ra + 12, mklist(w.t)); w32(ra + 16, 0x80000000u);
             if (type2) w32(ra + 20, mklist(w.pt));
             }
             ra += type2 ? 24 : 20;
@@ -559,6 +634,8 @@ int main(int argc, char **argv) {
     if (tamode) printf("tile accelerator: %zu + %zu triangles, the first stream %ld clocks\n", tam1.tris.size(), tam2.tris.size(), ta_clk);
     printf("video: %ld pixel enables, %ld picture pixels while rendering and %ld of the rendered frame (%ld bursts), %ld errors\n",
            vticks, vpics0, vpics - vpics0, rd_v, verr);
+    if (walker) printf("modifier volumes: %ld volumes, %ld faces and %ld void entries in the lists, %ld opaque pixels inside, %ld shaded as shadow (scale %d, %s)\n",
+                       nvolw, nvface, nvoid, ninvol, nshd, shsc, shen ? "on" : "off");
     if (walker) printf("punch-through: %d passes (up to %d a tile), %ld pixels shaded, %ld failed the alpha test, %ld written after the first pass\n", nptpass, maxpt, nptpix, nptfail, nptlate);
     printf("table fog: %ld pixels below the table, %ld in it, %ld above\n", fm::fogstat[0], fm::fogstat[1], fm::fogstat[2]);
     printf("gpu_top seed %d: mode %d dither %d, %d tiles, %d triangles, %ld cycles, %ld memory reads, %d render-done, %d vblank-in: %s (%ld bytes differ)\n",

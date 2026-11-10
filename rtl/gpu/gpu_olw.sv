@@ -1,16 +1,19 @@
 // gpu_olw: the object-list walker (docs/gpu.md 5e). STARTRENDER -> the background plane's colour and blend factors, then
 // for every entry of the region array, the ISP commands of the tile: TILE, the opaque pass (PASS, a TRI per triangle of
-// the opaque list, END), the punch-through list once per layer (PASS, TRIs, END, then a wait for the alpha test's
+// the opaque list, then, when that list is not empty, one per entry of the opaque modifier-volume list, marked as a
+// volume's: docs/gpu.md 5.7; END), the punch-through list once per layer (PASS, TRIs, END, then a wait for the alpha test's
 // answers: pt_done, and pt_more decides another walk), then the translucent list once per autosort layer (PASS, TRIs,
 // END; the ISP's "more layers" answer decides another walk).
 //   Region array (PowerVR2 format, REGION_BASE, KallistiOS pvr_buffers.c): per tile a control word -- tile x 7:2, y 13:8,
 //   pre-sort 29, last tile 31 (z-keep 30 and bit 28 are not honoured: depth is cleared, the tile written back) -- then
 //   the list pointers: opaque, opaque modifier volume, translucent, translucent modifier volume (and, type 2, punch-
 //   through); bit 31 set = empty, 23:2 the list's word address. Type 2 (six words) when FPU_PARAM_CFG bit 21 is set, else
-//   type 1 (five: no punch-through list). Modifier-volume lists are not walked yet.
+//   type 1 (five: no punch-through list). The translucent modifier-volume list is not walked.
 //   Object lists (private, written by the TA): 32-bit entries read in 32-byte blocks; [31:30] 00 a triangle whose
 //   128-byte block is at [15:0] * 128 (ISP record, then the TSP record 32 bytes on: the tag is [15:0] * 4 + 1),
-//   10 a link to the word address [22:2], 11 the end of the list.
+//   10 a link to the word address [22:2], 11 the end of the list. In a modifier-volume list, a triangle entry with
+//   bit 16 set has no triangle: it is the end of a volume alone, in a tile the volume's last triangle does not touch
+//   ([18:17] the volume instruction: 1 inside last polygon, 2 outside last polygon); it becomes a TRI with cmd_void.
 //   ISP record (private, 32 bytes): the interim command's fields from x0 to dzy in its order (231 bits), then the depth
 //   compare mode (3) and depth-write disable (1).
 //   Background plane (PowerVR2 format, as software writes it at PARAM_BASE + 4 * ISP_BACKGND_T[23:3], KallistiOS
@@ -53,6 +56,8 @@ module gpu_olw (
     output logic [23:0] cmd_tag,
     output logic [2:0]  cmd_cmp,
     output logic        cmd_zwd,
+    output logic        cmd_mv,                 // TRI: of a modifier volume (cmd_cmp is the volume instruction)
+    output logic        cmd_void,               //      and without a triangle: the volume's end alone
     // ---- the ISP's pass ends
     input  logic        done_valid,
     input  logic        done_more,
@@ -68,6 +73,7 @@ module gpu_olw (
     logic [1:0]  rb;                            // beats of the region entry read
     logic [1:0]  ph;                            // the list being walked: 0 opaque, 1 punch-through, 2 translucent
     logic        first_l;                       // first layer
+    logic        mvl;                           // the opaque pass is in its modifier-volume list
     logic        last_t;                        // the region entry's last-tile bit
     logic [22:2] lp, lstart;                    // list pointer (word), the list's start (for another layer)
     logic [31:0] lw [8];                        // the list block
@@ -89,7 +95,7 @@ module gpu_olw (
     wire  [31:0] b_w  = lp[2] ? vm_data[63:32] : vm_data[31:0];
     // the region entry's words, relative to the 8-byte-aligned start
     wire  [2:0]  ro = {2'b0, rp[2]};
-    wire  [31:0] ctrl = rw[ro], p_opq = rw[ro + 3'd1], p_trn = rw[ro + 3'd3];
+    wire  [31:0] ctrl = rw[ro], p_opq = rw[ro + 3'd1], p_omv = rw[ro + 3'd2], p_trn = rw[ro + 3'd3];
     wire         no_trn = p_trn[31];
     wire         no_pt  = !type2 || rw[ro + 3'd5][31];                     // the punch-through list (type 2's sixth word)
     wire  [22:0] rp_nx  = rp + (type2 ? 23'd24 : 23'd20);
@@ -135,6 +141,7 @@ module gpu_olw (
                 W_PASS: if (!cmd_v) begin
                     logic [31:0] p; p = ph == 2'd2 ? p_trn : ph == 2'd1 ? rw[ro + 3'd5] : p_opq;
                     cmd_v <= 1'b1; cmd_op <= 2'd1; cmd_trans <= ph == 2'd2; cmd_pt <= ph == 2'd1; cmd_first <= ph != 2'd0 && first_l;
+                    mvl <= 1'b0;
                     if (p[31]) st <= W_END;
                     else begin lp <= p[22:2]; lstart <= p[22:2]; st <= W_LREQ; end
                 end
@@ -146,8 +153,16 @@ module gpu_olw (
                 end
                 W_ENTRY: begin
                     logic [31:0] e; e = lw[li];
-                    if (e[31:30] == 2'b00) begin blk <= e[15:0]; bc <= '0; st <= W_TREQ; end
+                    if (e[31:30] == 2'b00 && e[16]) begin          // a volume's end without a triangle
+                        if (!cmd_v) begin
+                            cmd_v <= 1'b1; cmd_op <= 2'd2; cmd_mv <= 1'b1; cmd_void <= 1'b1; cmd_cmp <= {1'b0, e[18:17]};
+                            li <= li + 1'b1; lp <= lp + 1'b1;
+                            if (li == 3'd7) st <= W_LREQ;
+                        end
+                    end
+                    else if (e[31:30] == 2'b00) begin blk <= e[15:0]; bc <= '0; st <= W_TREQ; end
                     else if (e[31:30] == 2'b10) begin lp <= e[22:2]; st <= W_LREQ; end
+                    else if (ph == 2'd0 && !mvl && !p_omv[31]) begin mvl <= 1'b1; lp <= p_omv[22:2]; st <= W_LREQ; end
                     else st <= W_END;
                 end
                 W_TREQ: if (vm_ready && !cmd_v) st <= W_TDAT;     // the buffer is free before its beats are written
@@ -157,7 +172,7 @@ module gpu_olw (
                     if (vm_last) st <= W_TRI;
                 end
                 W_TRI: begin
-                    cmd_v <= 1'b1; cmd_op <= 2'd2; cmd_tag <= {6'd0, blk, 2'b01};
+                    cmd_v <= 1'b1; cmd_op <= 2'd2; cmd_tag <= {6'd0, blk, 2'b01}; cmd_mv <= mvl; cmd_void <= 1'b0;
                     li <= li + 1'b1; lp <= lp + 1'b1;
                     st <= (li == 3'd7) ? W_LREQ : W_ENTRY;
                 end

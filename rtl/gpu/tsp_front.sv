@@ -14,6 +14,7 @@
 //   beat 8   [35:0] base d1 (four 9-bit signed differences vertex 1 - vertex 0, B G R A from bit 0)
 //            [37:36] instruction [38] ignore texture alpha [39] use alpha [41:40] fog mode [44:42] blend destination
 //            [47:45] blend source [48] texture [49] offset colour       (copies of the TSP word's fields)
+//            [50] the polygon takes the modifier volumes' shadow
 //   beat 9   [35:0] base d2 (vertex 2 - vertex 0)     beat 10  [35:0] offset d1     beat 11  [35:0] offset d2
 // Arithmetic (the model in sim/gpu/front_model.h is the specification):
 //   X, Y      the pixel (tile * 32 + place); dx = X - Xr, dy = Y - Yr (12 bits signed)
@@ -56,6 +57,7 @@ module tsp_front #(
     input  logic [4:0]  in_ty,
     input  logic        in_buf,
     input  logic        in_bg,                  // no polygon: the background plane
+    input  logic        in_shd,                 // the pixel is inside a modifier volume
     // ---- registers
     input  logic [31:0] bg_col,                 // the background plane: base colour,
     input  logic [6:0]  bg_bl,                  // use alpha, source factor, destination factor
@@ -93,10 +95,11 @@ module tsp_front #(
     output logic        out_ita, out_ua, out_offs, out_fog,
     output logic        out_fogv,               // the fog is vertex fog (FOG_COL_VERT), else the table's (FOG_COL_RAM)
     output logic [2:0]  out_sf, out_df,
+    output logic        out_shd,                // in a volume, and the polygon takes the shadow
     output logic        idle
 );
     localparam int NS = 8;                      // parameter-cache slots
-    localparam int PW = 113;                    // payload through the texel cache
+    localparam int PW = 114;                    // payload through the texel cache
 
     // =================================================================================================
     // Parameter cache: tags in registers, the beats in RAMs
@@ -111,7 +114,7 @@ module tsp_front #(
     logic [63:0] bq [12];
     genvar g;
     generate for (g = 0; g < 12; g++) begin : beat
-        localparam int BWID = (g == 5 || g == 6) ? 50 : (g >= 9) ? 36 : (g == 8) ? 50 : 64;
+        localparam int BWID = (g == 5 || g == 6) ? 50 : (g >= 9) ? 36 : (g == 8) ? 51 : 64;
         logic [2:0] ra;
         logic [BWID-1:0] q;
         assign ra = (g >= 1 && g <= 3) ? ra_123 : (g >= 4 && g <= 6) ? ra_456 : (g == 0) ? ra_0 : (g == 7) ? ra_7 : ra_8b;
@@ -135,7 +138,7 @@ module tsp_front #(
     // =================================================================================================
     // Stage 1: the pixel; the parameter look-up
     // =================================================================================================
-    logic        v1, bg1, buf1;
+    logic        v1, bg1, buf1, shd1;
     logic [23:0] tag1;
     logic [30:0] z1;
     logic [9:0]  pix1;
@@ -160,7 +163,7 @@ module tsp_front #(
         else if (in_valid && in_ready) v1 <= 1'b1;
         else if (adv1) v1 <= 1'b0;
         if (in_valid && in_ready) begin
-            tag1 <= in_tag; z1 <= in_z; pix1 <= in_pix; tx1 <= in_tx; ty1 <= in_ty; buf1 <= in_buf; bg1 <= in_bg;
+            tag1 <= in_tag; z1 <= in_z; pix1 <= in_pix; tx1 <= in_tx; ty1 <= in_ty; buf1 <= in_buf; bg1 <= in_bg; shd1 <= in_shd;
             hit1 <= hit_in; slot1 <= slot_in;
         end
         if (inval) hit1 <= 1'b0;
@@ -180,8 +183,8 @@ module tsp_front #(
         for (int s = 3; s <= 15; s++) sl[s] <= sl[s-1];
     end
     // the pixel's place and buffer, stage 1 -> 15 (block-RAM delay line)
-    logic [11:0] pinfo15;
-    gpu_delay #(.W(12), .N(14)) u_dpix (.clk, .d({bg1, buf1, pix1}), .q(pinfo15));
+    logic [12:0] pinfo15;
+    gpu_delay #(.W(13), .N(14)) u_dpix (.clk, .d({shd1, bg1, buf1, pix1}), .q(pinfo15));
 
     // =================================================================================================
     // Stages 2-6: planes, reciprocal, barycentrics
@@ -407,7 +410,7 @@ module tsp_front #(
     gpu_delay #(.W(18), .N(3)) u_dcw (.clk, .d({c1_8, c2_8}), .q({c1_12, c2_12}));
     logic [26:0] ca [8], cb_;
     logic [8:0]  csum13;
-    logic [13:0] fl13, fl14, fl15;
+    logic [14:0] fl13, fl14, fl15;
     always_ff @(posedge clk) begin
         for (int j = 0; j < 4; j++) begin
             ca[j]   <= {9'({bq[9][9*j +: 9]} + 9'd256), 9'd0, 9'({bq[8][9*j +: 9]} + 9'd256)};
@@ -415,7 +418,7 @@ module tsp_front #(
         end
         cb_ <= {c1_12, 9'd0, c2_12};
         csum13 <= c1_12 + c2_12;
-        fl13 <= bq[8][49:36];
+        fl13 <= bq[8][50:36];
     end
     logic [53:0] cp [8];
     logic signed [10:0] ck [8];
@@ -459,7 +462,7 @@ module tsp_front #(
         fg_t8 <= fg_h7 + fg_m7[15:8];
     end
     gpu_delay #(.W(8), .N(7)) u_dfog (.clk, .d(fg_t8), .q(fg_t15));
-    // the payload: {pix, buf, fu, fv, base, off, fogf, tex, inst, ita, ua, offs, fog, fogv, sf, df}
+    // the payload: {pix, buf, fu, fv, base, off, fogf, tex, inst, ita, ua, offs, fog, fogv, sf, df, shd}
     logic [PW-1:0] pay;
     logic        bg15;
     always_comb begin
@@ -468,7 +471,7 @@ module tsp_front #(
         tex = fl15[12] && !bg15; offs = fl15[13] && !bg15; fog = !fl15[5] && !bg15;
         pay = {pinfo15[9:0], pinfo15[10], fu15, fv15, base15, off15, fl15[4] ? offr15[31:24] : fg_t15,
                tex, fl15[1:0], fl15[2], bg15 ? bg_bl[6] : fl15[3], offs, fog, fl15[4],
-               bg15 ? bg_bl[5:3] : fl15[11:9], bg15 ? bg_bl[2:0] : fl15[8:6]};
+               bg15 ? bg_bl[5:3] : fl15[11:9], bg15 ? bg_bl[2:0] : fl15[8:6], pinfo15[12] && fl15[14] && !bg15};
     end
     logic [PW-1:0] opay;
     logic        tc_ready;
@@ -483,7 +486,7 @@ module tsp_front #(
         .vm_data, .vm_last, .out_valid, .out_argb(out_t), .out_pay(opay), .idle(tc_idle));
     assign credit = tc_ready;
     assign {out_pix, out_buf, out_fu, out_fv, out_base, out_off, out_fogf, out_tex, out_inst, out_ita, out_ua, out_offs,
-            out_fog, out_fogv, out_sf, out_df} = opay;
+            out_fog, out_fogv, out_sf, out_df, out_shd} = opay;
 
     // =================================================================================================
     // Parameter fetch, and the video-memory read channel shared with the texel cache

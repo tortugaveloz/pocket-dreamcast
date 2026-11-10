@@ -1,5 +1,5 @@
 // tb_isp.cpp : isp_tile against a C++ model of the same arithmetic (docs/gpu.md 5).
-//   Vtb +seed=N +tiles=N +tris=N +ttris=N +lat=0|1 +mesh +chase=1
+//   Vtb +seed=N +tiles=N +tris=N +ttris=N +lat=0|1 +mesh +chase=1 +vols=N
 // The model is the specification: integer edge functions, the block-fixed depth plane, the float conversion, the depth
 // compare modes, the autosort layer order and the punch-through layers (the TSP's alpha test is played by a hash of
 // tag and pixel; the pixels that pass are sent back as cm_valid). The model itself is checked against an ideal computation (an exact
@@ -33,10 +33,10 @@ static uint64_t bits(uint64_t w, int lo, int n) { return (w >> lo) & ((1ull << n
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    int seed = 1, ntiles = 40, ntris = 60, nttris = 30, lat = 1, mesh = 0; double fsize = 0; long pairs = 0, frags = 0; int sparse = 0, chase = 0; long nchase = 0;
+    int seed = 1, ntiles = 40, ntris = 60, nttris = 30, lat = 1, mesh = 0; double fsize = 0; long pairs = 0, frags = 0; int sparse = 0, chase = 0, nvols = 3; long nchase = 0, nvol = 0, nvtri = 0, nshd = 0;
     for (int i = 1; i < argc; i++) {
         sscanf(argv[i], "+seed=%d", &seed); sscanf(argv[i], "+tiles=%d", &ntiles); sscanf(argv[i], "+tris=%d", &ntris);
-        sscanf(argv[i], "+ttris=%d", &nttris); sscanf(argv[i], "+lat=%d", &lat); sscanf(argv[i], "+size=%lf", &fsize); sscanf(argv[i], "+sparse=%d", &sparse); sscanf(argv[i], "+chase=%d", &chase);
+        sscanf(argv[i], "+ttris=%d", &nttris); sscanf(argv[i], "+lat=%d", &lat); sscanf(argv[i], "+size=%lf", &fsize); sscanf(argv[i], "+sparse=%d", &sparse); sscanf(argv[i], "+chase=%d", &chase); sscanf(argv[i], "+vols=%d", &nvols);
         if (!strcmp(argv[i], "+mesh")) mesh = 1;
     }
     std::mt19937_64 rng(seed);
@@ -174,8 +174,34 @@ int main(int argc, char **argv) {
                     printf("dbg: tri %d tag %06x cmp %d zwd %d z %08x zb %08x -> %d\n", k, r.tag, r.cmp, r.zwd, z, zb[p], zcmp(r.cmp, z, zb[p]));
                 if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; zf[p] = z; hit[p] = 1; } });
         }
+        // modifier volumes (up to +vols=N a tile), after the pass's triangles: a face flips the parity of the pixels it
+        // is at or in front of; the volume's last triangle folds the parity into the shadow bit. One volume in ten has
+        // no last triangle (it runs into the next one); one last triangle in four is outside the tile
+        std::vector<uint8_t> par(1024, 0), shd(1024, 0);
+        int nv = (skip || getenv("ONLY")) ? 0 : I(0, nvols);
+        for (int v = 0; v < nv; v++) {
+            std::vector<Rec> vt; int nvt = I(1, 8);
+            for (int k = 0; k < nvt; k++) {
+                if (chase && I(0, 1)) { rpair(false, vt); continue; }
+                FTri f = rtri(false);
+                if (k == nvt - 1 && I(0, 3) == 0) for (int i = 0; i < 3; i++) f.x[i] += 200;
+                Rec r; if (ta(f, r)) vt.push_back(r);
+            }
+            if (vt.empty()) continue;
+            int instr = I(0, 9) == 0 ? 0 : I(0, 3) ? 1 : 2; nvol++;
+            // one volume in four ends with a TRI that has no triangle (mv = 2: in_void)
+            if (instr && I(0, 3) == 0) { Rec r = vt.back(); r.mv = 2; vt.push_back(r); }
+            for (size_t k = 0; k < vt.size(); k++) {
+                Rec r = vt[k]; r.cmp = k + 1 == vt.size() ? instr : 0; if (!r.mv) r.mv = 1;
+                cmds.push_back({2, 0, 0, 0, 0, 0, r}); ntri_total++; nvtri++;
+                if (r.mv == 1 && !tsetup(r, tx, ty).empty) pairs++;
+                if (r.mv == 1) raster(r, tx, ty, [&](int p, uint32_t z) { frags++; if (zcmp(6, z, zb[p])) par[p] ^= 1; });
+                if (r.cmp) for (int p = 0; p < 1024; p++) { shd[p] = r.cmp == 2 ? (shd[p] & ~par[p]) : (shd[p] | par[p]); par[p] = 0; }
+            }
+        }
+        for (int p = 0; p < 1024; p++) nshd += shd[p];
         cmds.push_back({3, 0, 0, 0, 0, 0, {}});
-        expect.push_back({false, false, tg, hit, zf}); npass++;
+        { PassRes e{false, false, tg, hit, zf}; e.shd = shd; expect.push_back(e); } npass++;
         if (!AUTOSORT) continue;
         // punch-through passes: the nearest layer first; a pixel whose alpha test passes takes the layer's depth and
         // leaves the later passes; another pass while a pixel failed and a layer is left
@@ -267,7 +293,7 @@ int main(int argc, char **argv) {
             m->in_x0 = c.r.x[0] & 0xFFFFF; m->in_y0 = c.r.y[0] & 0xFFFFF; m->in_x1 = c.r.x[1] & 0xFFFFF;
             m->in_y1 = c.r.y[1] & 0xFFFFF; m->in_x2 = c.r.x[2] & 0xFFFFF; m->in_y2 = c.r.y[2] & 0xFFFFF;
             m->in_bias = c.r.bias[0] | c.r.bias[1] << 1 | c.r.bias[2] << 2; m->in_ze = c.r.ze; m->in_z0 = c.r.z0;
-            m->in_dzx = c.r.dzx & 0x3FFFFFFFFull; m->in_dzy = c.r.dzy & 0x3FFFFFFFFull; m->in_tag = c.r.tag; m->in_cmp = c.r.cmp; m->in_zwd = c.r.zwd;
+            m->in_dzx = c.r.dzx & 0x3FFFFFFFFull; m->in_dzy = c.r.dzy & 0x3FFFFFFFFull; m->in_tag = c.r.tag; m->in_cmp = c.r.cmp; m->in_zwd = c.r.zwd; m->in_mv = c.r.mv != 0; m->in_void = c.r.mv == 2;
         } else m->in_valid = 0;
         // the alpha test's answers: a pixel a cycle at most
         m->cm_valid = 0;
@@ -279,7 +305,7 @@ int main(int argc, char **argv) {
             if (--hold == 0) { cur_set = done_sets.front(); done_sets.pop_front(); cur = done_exp.front(); done_exp.pop_front(); cur_addr = 0; }
         }
         bool issue = cur_set >= 0 && cur_addr < D;
-        m->tsp_set = cur_set < 0 ? 0 : cur_set; m->tsp_addr = cur_addr;
+        m->tsp_set = issue ? cur_set : I(0, 1); m->tsp_addr = cur_addr;      // the set goes with the address: any value without one
         bool in_acc = m->in_valid && m->in_ready;
         m->eval();
         in_acc = m->in_valid && m->in_ready;
@@ -292,6 +318,11 @@ int main(int argc, char **argv) {
                 uint64_t zz = bits(m->tsp_z, i * 31, 31);
                 if (h != cur.hit[p] || (h && (tg != cur.tag[p] || zz != cur.z[p]))) {
                     if (errors < 10) printf("pass %d pixel %d: hit %d tag %06llx, expected hit %d tag %06x\n", checked, p, h, (unsigned long long)tg, cur.hit[p], cur.tag[p]);
+                    errors++;
+                }
+                int sh = (int)bits((uint64_t)m->tsp_shd, i, 1), shx = cur.shd.empty() ? 0 : cur.shd[p];
+                if (sh != shx) {
+                    if (errors < 10) printf("pass %d pixel %d: shadow %d, expected %d\n", checked, p, sh, shx);
                     errors++;
                 }
                 if (cur.pt && cur.hit[p] && apass(cur.tag[p], p)) cmq.push_back(p);
@@ -319,6 +350,7 @@ int main(int argc, char **argv) {
     printf("  %ld triangle-tile pairs, %ld covered pixels: %.2f busy cycles a pair, %.2f pixels a pair\n", pairs, frags,
            (double)busy_cycles / std::max(1L, pairs), (double)frags / std::max(1L, pairs));
     if (chase) printf("  %ld chasing pairs\n", nchase);
+    printf("  %ld modifier volumes, %ld triangles, %ld pixels in shadow\n", nvol, nvtri, nshd);
     delete m;
     return errors ? 1 : 0;
 }

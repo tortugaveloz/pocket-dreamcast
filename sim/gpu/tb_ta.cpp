@@ -49,9 +49,11 @@ static void gen_list(int l, int nprim) {
         if (r == 1) { g[0] = (rng() % 2 ? 2u : rng() % 2 ? 3u : 6u) << 29 | (rng() & 0x1FFFFFFF); put(g, 8); continue; }
         bool spr = !mvl && rng() % 5 == 0;
         int ct = rng() % 4, tex = rng() % 2, off = rng() % 2, gour = rng() % 2, u16 = rng() % 2, vol = rng() % 8 == 0, uc = rng() % 4 == 0 ? 2 + rng() % 2 : rng() % 2;
-        uint32_t pcw = (spr ? 5u : 4u) << 29 | (uint32_t)(rng() % 8 == 0 ? rng() % 8 : l) << 24 | uc << 16 | vol << 6 | ct << 4 | tex << 3 | off << 2 | gour << 1 | u16;
-        if (mvl) pcw = 4u << 29 | (uint32_t)l << 24 | uc << 16 | (rng() & 0x7F);
+        uint32_t pcw = (spr ? 5u : 4u) << 29 | (uint32_t)(rng() % 8 == 0 ? rng() % 8 : l) << 24 | uc << 16 | (rng() % 2) << 7 | vol << 6 | ct << 4 | tex << 3 | off << 2 | gour << 1 | u16;
+        if (mvl) pcw = 4u << 29 | (uint32_t)l << 24 | uc << 16 | (rng() & 0xFF);
         g[0] = pcw; g[1] = rng() & ~(rng() % 2 ? 0x18000000u : 0u);
+        // a volume's instruction: mostly 0 (its triangles), then 1 or 2 (its last); any value now and then
+        if (mvl) g[1] = (g[1] & 0x1FFFFFFFu) | (uint32_t)(rng() % 3 == 0 ? 1 + rng() % 2 : rng() % 8 == 0 ? rng() % 8 : 0) << 29;
         g[2] = rng(); g[3] = rng();
         if (rng() % 4) g[2] = (g[2] & ~0x3Fu) | (rng() % 6 + 1) << 3 | (rng() % 6 + 1);
         bool big = !mvl && !spr && ct == 2 && ((tex && off) || vol);
@@ -200,8 +202,8 @@ int main(int argc, char **argv) {
         (void)t0;
     }
     tris = (long)m.tris.size();
-    printf("tb_ta: %d frames, %ld triangles written, %ld dropped at a limit, %ld clocks busy (%.1f a triangle): %s\n",
-           frames, tris, m.dropped, busy_clk, tris ? (double)busy_clk / tris : 0.0, fails ? "FAIL" : "PASS");
+    printf("tb_ta: %d frames, %ld triangles written, %ld dropped at a limit, %ld void entries (%ld of a triangle not kept), %ld clocks busy (%.1f a triangle): %s\n",
+           frames, tris, m.dropped, m.voids, m.voids_nk, busy_clk, tris ? (double)busy_clk / tris : 0.0, fails ? "FAIL" : "PASS");
     delete d;
     return fails ? 1 : 0;
 }

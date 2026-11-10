@@ -24,6 +24,8 @@ int main(int argc, char **argv) {
     Vtsp_shade *m = new Vtsp_shade;
     auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
     uint32_t fogc = R32() & 0xFFFFFF, fogcv = R32() & 0xFFFFFF; int aref = I(0, 255);
+    int shsc = I(0, 3) ? I(0, 255) : 255, shadf = shsc + (shsc >> 7);     // FPU_SHAD_SCALE's factor: 255 is exactly 1
+    m->shad_f = shadf;
     m->fog_col = fogc; m->fog_col_vert = fogcv; m->at_ref = aref; m->rst = 1; m->in_valid = 0; m->wb_valid = 0; tick(); tick(); m->rst = 0;
     std::vector<uint32_t> buf[2] = {std::vector<uint32_t>(1024), std::vector<uint32_t>(1024)};
     // first fill both buffers with opaque writes (one, zero) of known colours, then random pixels
@@ -36,7 +38,7 @@ int main(int argc, char **argv) {
         for (int j = 0; j < 4; j++) x.t[j] = R32();
         x.fu = I(0, 255); x.fv = I(0, 255); x.base = R32(); x.off = R32(); x.fogf = I(0, 255);
         x.tex = I(0, 4) != 0; x.inst = I(0, 3); x.ita = I(0, 3) == 0; x.ua = I(0, 3) != 0; x.offs = I(0, 1); x.fog = I(0, 2) == 0; x.fogv = I(0, 1);
-        x.sf = I(0, 7); x.df = I(0, 7); x.at = I(0, 3) == 0;
+        x.sf = I(0, 7); x.df = I(0, 7); x.at = I(0, 3) == 0; x.shf = I(0, 2) ? 256 : shadf;
         q.push_back(x);
     }
     long cycles = 0; int errors = 0;
@@ -45,7 +47,7 @@ int main(int argc, char **argv) {
         bool drive = I(0, 7) != 0;
         m->in_valid = drive; m->in_buf = x.buf; m->in_pix = x.pix; m->in_t00 = x.t[0]; m->in_t10 = x.t[1]; m->in_t01 = x.t[2]; m->in_t11 = x.t[3];
         m->in_fu = x.fu; m->in_fv = x.fv; m->in_base = x.base; m->in_off = x.off; m->in_fogf = x.fogf; m->in_tex = x.tex; m->in_inst = x.inst;
-        m->in_ita = x.ita; m->in_ua = x.ua; m->in_offs = x.offs; m->in_fog = x.fog; m->in_fogv = x.fogv; m->in_sf = x.sf; m->in_df = x.df; m->in_at = x.at;
+        m->in_ita = x.ita; m->in_ua = x.ua; m->in_offs = x.offs; m->in_fog = x.fog; m->in_fogv = x.fogv; m->in_sf = x.sf; m->in_df = x.df; m->in_at = x.at; m->in_shd = x.shf != 256;
         m->eval();
         bool acc = drive && m->in_ready;
         tick(); cycles++;
