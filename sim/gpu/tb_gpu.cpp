@@ -195,7 +195,7 @@ int main(int argc, char **argv) {
         cmds.push_back(c);
     };
     int nrender = 0;
-    struct TW { int tx, ty; std::vector<uint32_t> o, t, pt, mv, dmv; int rps; };
+    struct TW { int tx, ty; std::vector<uint32_t> o, t, pt, mv, dmv; int rps, kp, nfb; };
     // the region array's entries: six words (with a punch-through list) or five. The tile accelerator's scene has
     // punch-through polygons: six words
     int type2 = tamode ? 1 : I(0, 1);
@@ -321,9 +321,22 @@ int main(int argc, char **argv) {
         gen_scene(tam1, strm1, 0x100000, 0x180000, true);       // bank 0, below the textures' image (from 0x280000)
         nrec = (int)tam1.tris.size();
     }
+    // the region entry's bits 30 and 28 (the walker's renders of this testbench's own lists; docs/gpu.md 5.5c): a tile
+    // whose depth is kept goes on from the depth buffer of the tile before, and its opaque pass draws its polygons
+    // alone, over what the colour buffer holds; a tile that is not written back leaves its colours in the buffer, which
+    // the next tile then uses. Half of the tiles after one that is not written back are its second pass: the same
+    // tile, depth kept. Bit 28 means nothing in the last tile
+    std::vector<uint32_t> zbk(1024, bgz); int cbi = 0, ptx = 0, pty = 0, nkeep = 0, nnf = 0, n2nd = 0; bool pnf = false;
     for (int t = 0; t < ntiles; t++) {
         int tx = tamode ? ttile[t].first : I(0, 19), ty = tamode ? ttile[t].second : I(0, 14);
         corner(t, tx, ty);
+        bool keep = false, nfb = false;
+        if (walker && !tamode && !getenv("NOFLAGS")) {
+            keep = t > 0 && I(0, 3) == 0; nfb = I(0, 3) == 0;
+            if (pnf && t >= 2 && I(0, 1)) { keep = true; tx = ptx; ty = pty; n2nd++; }
+        }
+        bool nf = nfb && t != ntiles - 1;
+        nkeep += keep; nnf += nf; pnf = nf; ptx = tx; pty = ty;
         std::vector<uint32_t> olist, tlist, plist;
         double ox = tx * 32, oy = ty * 32;
         auto rtri = [&](bool trans, bool big = false) {
@@ -334,7 +347,8 @@ int main(int argc, char **argv) {
             return f;
         };
         mk(0, 0, 0, tx, ty, 0, 0, nullptr);
-        std::vector<uint32_t> zb(1024, bgz), tg(1024, 0), zf(1024, 0); std::vector<uint8_t> hit(1024, 0);
+        std::vector<uint32_t> &zb = zbk, tg(1024, 0), zf(1024, 0); std::vector<uint8_t> hit(1024, 0);
+        if (!keep) zb.assign(1024, bgz);
         mk(1, 0, 0, tx, ty, 0, 0, nullptr);
         std::vector<Rec> ops;
         if (tamode) for (uint32_t blk : tam1.lists[0][ty * 64 + tx]) ops.push_back(ta_rec(tam1, blk));
@@ -353,11 +367,12 @@ int main(int argc, char **argv) {
         // modifier volumes of the opaque pass (docs/gpu.md 5.7): a face in front of the pixel's depth, or at it, flips
         // the pixel's parity; the volume's end puts the parity into the shadow (or takes it out) and clears it
         std::vector<uint8_t> par(1024, 0), shd(1024, 0); std::vector<uint32_t> vlist, dlist;
-        auto vface = [&](const Rec &r) { raster(r, tx, ty, [&](int p, uint32_t z) {
+        // (the volume list of a tile whose depth is kept is not walked)
+        auto vface = [&](const Rec &r) { if (keep) return; raster(r, tx, ty, [&](int p, uint32_t z) {
             if (getenv("DBGT") && t == atoi(getenv("DBGT")) && p == atoi(getenv("DBGP")))
                 printf("EXP tile %d pix %d volume face tag %u z %08x against %08x: %s\n", t, p, r.tag, z, zb[p], zcmp(6, z, zb[p]) ? "counts" : "behind");
             if (zcmp(6, z, zb[p])) par[p] ^= 1; }); };
-        auto vend = [&](int instr) { for (int p = 0; p < 1024; p++) { shd[p] = (instr & 2) ? (shd[p] & ~par[p]) : (shd[p] | par[p]); par[p] = 0; } };
+        auto vend = [&](int instr) { if (keep) return; for (int p = 0; p < 1024; p++) { shd[p] = (instr & 2) ? (shd[p] & ~par[p]) : (shd[p] | par[p]); par[p] = 0; } };
         if (tamode) {
             // every triangle of the list in the stream's order, whatever tiles the tile accelerator entered it in
             for (auto &ev : tam1.mvlog) { if (ev.first >= 0) vface(ta_rec(tam1, ev.first)); if (ev.second) vend(ev.second); if (ev.second && t == 0) nvolw++; }
@@ -395,11 +410,12 @@ int main(int argc, char **argv) {
         for (int k = 0; k < nt; k++) { Rec r; if (ta(rtri(true), r)) { trs.push_back(r); if (walker) { isp_rec(r); tlist.push_back((r.tag - 1) / 4); } } }
         bool last_tile = t == ntiles - 1;
         // colour buffer of the tile: opaque pass
-        std::vector<uint32_t> &cb = cbm[t & 1];
+        std::vector<uint32_t> &cb = cbm[cbi];
         auto tsp_out = [&](int p, uint32_t tag, uint32_t z) {
             return fm::front(recs[tag], tx * 32 + p % 32, ty * 32 + p / 32, z, tex64, pal, pf, txstride);
         };
         for (int p = 0; p < 1024; p++) {
+            if (keep && !hit[p]) continue;
             bool insh = hit[p] && shd[p] && !ops.empty(), sh = insh && shen && recs[tg[p]].shd; ninvol += insh; nshd += sh;
             Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : bgout, p, sh ? shadf : 256); bool pass;
             if (getenv("DBGT") && t == atoi(getenv("DBGT")) && p == atoi(getenv("DBGP")))
@@ -471,7 +487,8 @@ int main(int argc, char **argv) {
             }
         }
         // the tile in the frame buffer
-        for (int p = 0; p < 1024; p++) {
+        if (!nf) cbi ^= 1;
+        for (int p = 0; p < 1024 && !nf; p++) {
             uint32_t v = pack(cb[p], p, mode, dither, athr, kbit);
             if (mode == 5) v = (v & 0xFFFFFF) | (uint32_t)kval << 24;
             int px = tx * 32 + p % 32, py = ty * 32 + p / 32;
@@ -482,7 +499,7 @@ int main(int argc, char **argv) {
             pinfo[fa(a)] = {t, p, hit[p] ? (int)tg[p] : -1, cb[p]};
         }
         nrender += last_tile;
-        if (walker) tiles_w.push_back({tx, ty, olist, tlist, plist, vlist, dlist, rps});
+        if (walker) tiles_w.push_back({tx, ty, olist, tlist, plist, vlist, dlist, rps, keep, nfb});
     }
     if (walker) {
         // object lists at 0x0C0000 (blocks of eight entries, links, a random start inside the first block), region array
@@ -512,7 +529,7 @@ int main(int argc, char **argv) {
         uint32_t base = ra;
         for (size_t t = 0; t < tiles_w.size(); t++) {
             const TW &w = tiles_w[t];
-            w32(ra, (uint32_t)w.ty << 8 | (uint32_t)w.tx << 2 | (uint32_t)w.rps << 29 | (t + 1 == tiles_w.size() ? 0x80000000u : 0));
+            w32(ra, (uint32_t)w.ty << 8 | (uint32_t)w.tx << 2 | (uint32_t)w.rps << 29 | (uint32_t)w.kp << 30 | (uint32_t)w.nfb << 28 | (t + 1 == tiles_w.size() ? 0x80000000u : 0));
             if (tamode) {                       // the lists the tile accelerator made: list-major blocks from TA_OL_BASE
                 // (a list the stream never sent has no end marks in its blocks: its pointer says empty too)
                 auto lp0 = [&](int l) {
@@ -676,6 +693,7 @@ int main(int argc, char **argv) {
            vticks, vpics0, vpics - vpics0, rd_v, verr);
     if (walker) printf("modifier volumes: %ld volumes, %ld faces and %ld void entries in the lists, %ld opaque pixels inside, %ld shaded as shadow (scale %d, %s)\n",
                        nvolw, nvface, nvoid, ninvol, nshd, shsc, shen ? "on" : "off");
+    if (walker) printf("region flags: %d tiles with the depth kept (%d the second pass of the tile before), %d not written back\n", nkeep, n2nd, nnf);
     if (walker) printf("pre-sorted translucency: %d tiles, %ld pixels shaded\n", npstiles, npspix);
     if (walker) printf("punch-through: %d passes (up to %d a tile), %ld pixels shaded, %ld failed the alpha test, %ld written after the first pass\n", nptpass, maxpt, nptpix, nptfail, nptlate);
     printf("table fog: %ld pixels below the table, %ld in it, %ld above\n", fm::fogstat[0], fm::fogstat[1], fm::fogstat[2]);

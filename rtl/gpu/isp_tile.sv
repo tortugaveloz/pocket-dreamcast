@@ -42,6 +42,7 @@ module isp_tile #(
     input  logic [5:0]  in_tx,                  // TILE: tile column (0-39), row (0-31), background depth
     input  logic [4:0]  in_ty,
     input  logic [30:0] in_bgz,
+    input  logic        in_keep,                //       the depth buffer is not cleared: the tile goes on from the one before
     input  logic        in_trans,               // PASS: translucent layer pass
     input  logic        in_pt,                  //       punch-through layer pass
     input  logic        in_presort,             //       translucent, pre-sorted: the layers in the order of the tags
@@ -131,7 +132,8 @@ module isp_tile #(
             if (acc) case (in_op)
                 OP_TILE: begin
                     tx <= in_tx; ty <= in_ty; bgz <= in_bgz;
-                    if (tc == 9'd511) begin
+                    if (in_keep) ;              // the depth of the tile before stays
+                    else if (tc == 9'd511) begin
                         tc <= 9'd1; sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b1; sw_set <= 2'b00;
                     end else tc <= tc + 1'b1;
                 end
