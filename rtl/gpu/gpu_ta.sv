@@ -1,0 +1,719 @@
+// gpu_ta: the tile accelerator (docs/gpu.md 5f). Takes the parameter stream written to the TA FIFO area (32-byte
+// parameters, 64-bit beats), assembles strips, sprites and modifier volumes into triangles, computes each triangle's
+// record (ISP part 32 bytes, TSP part 96 bytes; the private formats of docs/gpu.md 5d) and writes it to video memory at
+// TA_ISP_BASE upwards, and appends the record's block number to the object list of every tile the triangle touches
+// (object pointer blocks at TA_OL_BASE, list-major; new blocks from TA_NEXT_OPB_INIT). sim/gpu/ta_model.h is the
+// specification, bit for bit.
+//
+// The arithmetic is one sequential datapath: a scratch RAM of 128 words of 36 bits ({exponent 9, mantissa 27}, or a raw
+// word) read on four ports, P = (a - b) * (c - d) on one 27 x 27 multiplier, a 56-bit accumulator, and a normaliser or a
+// rounding shift with saturation that writes the result back; a serial divider gives the reciprocal of the triangle's
+// determinant. A micro-program (tools/gen_ta_ucode.py -> gpu_ta_pkg.sv) issues one operation a clock; a result is
+// readable TA_DEP clocks after its operation.
+module gpu_ta import gpu_ta_pkg::*; (
+    input  logic        clk,
+    input  logic        rst,
+    // registers (already cut to the 8 MiB)
+    input  logic [20:0] r_ol_base,              // TA_OL_BASE in words
+    input  logic [20:0] r_ol_limit,             // TA_OL_LIMIT in words
+    input  logic [22:0] r_isp_base,             // TA_ISP_BASE
+    input  logic [16:0] r_isp_limit,            // TA_ISP_LIMIT in 128-byte blocks
+    input  logic [20:0] r_next_opb_init,        // TA_NEXT_OPB_INIT in words
+    input  logic [5:0]  r_clip_x,               // TA_GLOB_TILE_CLIP: the last tile column and row
+    input  logic [3:0]  r_clip_y,
+    input  logic [9:0]  r_alloc,                // TA_ALLOC_CTRL: two bits a list (0 none, 1 8 words, 2 16, 3 32)
+    input  logic        r_alloc_down,           // TA_ALLOC_CTRL bit 20: new blocks downwards
+    input  logic        list_init,              // a write of bit 31 to TA_LIST_INIT
+    input  logic        list_cont,              // TA_LIST_CONT
+    output logic [20:0] next_opb,               // TA_NEXT_OPB in words
+    output logic [16:0] itp,                    // TA_ITP_CURRENT in 128-byte blocks
+    // the parameter stream
+    input  logic        ta_valid,
+    output logic        ta_ready,
+    input  logic [63:0] ta_data,
+    // video memory, write
+    output logic        vm_req,
+    output logic [22:3] vm_addr,
+    output logic [63:0] vm_data,
+    output logic [7:0]  vm_be,
+    output logic        vm_burst,
+    output logic        vm_last,
+    input  logic        vm_ready,
+    output logic [4:0]  irq_list_end,
+    output logic        busy
+);
+    localparam int F_X = 0, F_Y = 1, F_Z = 2, F_U = 3, F_V = 4, F_BASE = 5, F_OFF = 6, F_ZB = 7;
+
+    // ---------------------------------------------------------------- parser state
+    logic        list_open;
+    logic [2:0]  list;
+    logic [1:0]  g_uc, g_ct, i_cull;            // the last global parameter's bits
+    logic        g_vol, g_tex, g_off, g_gour, g_uv16, i_zwd, is_sprite;
+    logic [2:0]  i_cmp;
+    logic [31:0] tsp, tex;
+    logic [5:0]  ucx0, ucx1;
+    logic [3:0]  ucy0, ucy1;
+    logic [1:0]  vslot, nvc;                    // the incoming vertex's slot; vertices of the strip so far (saturating)
+    logic        par;
+    wire         mv_list = list_open && (list == 3'd1 || list == 3'd3);
+    wire  [1:0]  opb_code = r_alloc[2 * list +: 2];
+    logic [5:0]  opb_n;                         // registered: a clock after the list is chosen (M_OPEN0 comes before any use)
+    always_ff @(posedge clk) opb_n <= opb_code == 0 ? 6'd0 : (6'd4 << opb_code);
+
+    // ---------------------------------------------------------------- input: a word a clock into the scratch RAM
+    typedef enum logic [3:0] { M_IN, M_GO, M_OPEN0, M_OPEN1, M_OPEN2, M_PROG, M_PWAIT, M_TRI, M_TWAIT, M_EMIT, M_EWAIT, M_BIN, M_NEXT, M_CLOSE } mst_t;
+    mst_t        mst;
+    logic [2:0]  bcnt;                          // beats of the parameter taken
+    logic        hi_pend, p64, pk_done;
+    logic [31:0] hi_word;
+    logic [2:0]  c_pt;                          // the parameter being taken
+    logic        c_eos, c_gok, c_gtsp, c_sv, c_first;
+    logic [2:0]  c_list;
+    logic        drained, seq_vdone, seq_reset;
+    wire  [31:0] w0 = ta_data[31:0];
+    wire  [2:0]  w0_pt = w0[31:29], w0_list = w0[26:24];
+    wire         w0_mv = list_open ? mv_list : (w0_list == 3'd1 || w0_list == 3'd3);
+    wire         w0_64 = w0_pt == 3'd4 ? (!w0_mv && w0[5:4] == 2'd2 && ((w0[3] && w0[2]) || w0[6])) :
+                         w0_pt == 3'd7 ? (mv_list || is_sprite || (g_tex && (g_ct == 2'd1 || g_vol))) : 1'b0;
+    assign ta_ready = mst == M_IN && !hi_pend && !pk_done && drained && !seq_vdone && !seq_reset && !list_init && !list_cont;
+    wire         beat = ta_valid && ta_ready;
+    wire         first = beat && bcnt == 3'd0;
+    wire  [3:0]  widx = hi_pend ? {bcnt - 3'd1, 1'b1} : {bcnt, 1'b0};      // the word being written
+    wire  [31:0] wword = hi_pend ? hi_word : ta_data[31:0];
+    wire         in_v = beat || hi_pend;
+    wire         c_vtx = c_pt == 3'd7;
+    wire  [2:0]  cw = (!g_tex && g_vol) ? 3'd4 : 3'd6;
+    logic        in_we;
+    logic [6:0]  in_wa;
+    always_comb begin
+        in_we = in_v && !(beat && bcnt == 3'd0);            // word 0 is decoded, not stored
+        in_wa = {3'b010, widx};
+        if (c_vtx && c_sv) begin
+            if (widx == 4'd3) in_wa = {2'b00, 2'd0, 3'(F_Z)};
+            if (widx == 4'd6) in_wa = {2'b00, 2'd1, 3'(F_Z)};
+            if (widx == 4'd9) in_wa = {2'b00, 2'd2, 3'(F_Z)};
+        end else if (c_vtx) begin
+            if (widx == 4'd3) in_wa = {2'b00, vslot, 3'(F_Z)};
+            if (g_ct == 2'd0 && widx == {1'b0, cw}) in_wa = {2'b00, vslot, 3'(F_BASE)};
+            if (g_ct == 2'd0 && widx == 4'd7) in_wa = {2'b00, vslot, 3'(F_OFF)};
+        end else if (c_pt == 3'd5 && c_gtsp) begin
+            if (widx == 4'd4) in_wa = SR_SB;
+            if (widx == 4'd5) in_wa = SR_SO;
+        end
+    end
+    always_ff @(posedge clk) begin
+        pk_done <= 1'b0;
+        if (beat) begin
+            hi_pend <= 1'b1; hi_word <= ta_data[63:32]; bcnt <= bcnt + 3'd1;
+            if (bcnt == 3'd0) begin
+                c_pt <= w0_pt; c_eos <= w0[28]; c_list <= w0_list; p64 <= w0_64;
+                c_sv <= mv_list || is_sprite;
+                c_gok <= (w0_pt == 3'd4 || w0_pt == 3'd5) && (list_open || w0_list <= 3'd4);
+                c_gtsp <= (w0_pt == 3'd4 || w0_pt == 3'd5) && (list_open || w0_list <= 3'd4) && !w0_mv;
+                if ((w0_pt == 3'd4 || w0_pt == 3'd5) && (list_open || w0_list <= 3'd4)) begin
+                    g_uc <= w0[17:16]; g_vol <= w0[6]; g_ct <= w0[5:4]; g_tex <= w0[3]; g_off <= w0[2]; g_gour <= w0[1]; g_uv16 <= w0[0];
+                    is_sprite <= w0_pt == 3'd5 && !w0_mv; nvc <= '0; vslot <= '0; par <= 1'b0;
+                end
+            end
+            if (bcnt == 3'd1 && c_gtsp) tsp <= ta_data[31:0];
+            if (bcnt == 3'd2 && c_pt == 3'd1) ucx0 <= ta_data[5:0];
+            if (bcnt == 3'd3 && c_pt == 3'd1) ucx1 <= ta_data[5:0];
+        end
+        if (hi_pend) begin
+            hi_pend <= 1'b0;
+            if (bcnt == 3'd1 && c_gok) begin i_cmp <= hi_word[31:29]; i_cull <= hi_word[28:27]; i_zwd <= hi_word[26]; end
+            if (bcnt == 3'd2 && c_gtsp) tex <= hi_word;
+            if (bcnt == 3'd3 && c_pt == 3'd1) ucy0 <= hi_word[3:0];
+            if (bcnt == 3'd4 && c_pt == 3'd1) ucy1 <= hi_word[3:0];
+            if (bcnt == (p64 ? 3'd0 : 3'd4)) begin pk_done <= 1'b1; bcnt <= '0; end
+        end
+        // the strip's bookkeeping, when a vertex is finished (seq_vdone) or the list state changes
+        if (seq_vdone) begin
+            if (c_eos) begin nvc <= '0; vslot <= '0; par <= 1'b0; end
+            else begin
+                vslot <= vslot == 2'd2 ? 2'd0 : vslot + 2'd1;
+                if (nvc != 2'd3) nvc <= nvc + 2'd1;
+                if (nvc >= 2'd2) par <= !par;
+            end
+        end
+        if (seq_reset) begin nvc <= '0; vslot <= '0; par <= 1'b0; end
+        if (rst || list_init || list_cont) begin
+            hi_pend <= 1'b0; bcnt <= '0; pk_done <= 1'b0; nvc <= '0; vslot <= '0; par <= 1'b0; is_sprite <= 1'b0;
+        end
+        if (rst) begin
+            g_uc <= '0; g_ct <= '0; g_vol <= 1'b0; g_tex <= 1'b0; g_off <= 1'b0; g_gour <= 1'b0; g_uv16 <= 1'b0;
+            i_cmp <= '0; i_cull <= '0; i_zwd <= 1'b0; tsp <= '0; tex <= '0; ucx0 <= '0; ucx1 <= '0; ucy0 <= '0; ucy1 <= '0;
+        end
+    end
+
+    // ---------------------------------------------------------------- the micro-program's fetch
+    logic        pg_start, running, rq_v, tri_init;
+    logic [7:0]  pg_entry, pc;
+    logic [6:0]  wcnt;
+    logic [UW-1:0] rq_bits;
+    uop_t        u0;
+    assign u0 = uop_t'(rq_bits);
+    logic [1:0]  rs0, rs1, rs2;                 // the triangle's vertex slots by role
+    logic        spr_t2, sw, kill;
+    wire         mv = mv_list;
+    wire         texon = g_tex && !mv, offon = g_tex && g_off && !mv;
+    wire         is_wait = rq_v && u0.kind == 3'(UK_WAIT);
+    wire         hold = is_wait ? (u0.a != 0) : (wcnt != 0);
+    wire         chk_stop = rq_v && u0.kind == 3'(UK_CHK) && kill && (u0.lane[0] || !(is_sprite && !spr_t2));
+    wire         lastc_hit = u0.lastc && (u0.kind == 3'(UK_EMIT) ? mv : !texon);
+    wire         pg_done = rq_v && (u0.last || lastc_hit || chk_stop);
+    wire         pg_abort = chk_stop;
+    wire         fe = running && !hold && !pg_done;
+    always_ff @(posedge clk) begin
+        if (fe) begin rq_bits <= ta_rom(pc); pc <= pc + 8'd1; end
+        rq_v <= fe;
+        if (is_wait) wcnt <= u0.a == 0 ? 7'd0 : u0.a - 7'd1;
+        else if (wcnt != 0) wcnt <= wcnt - 7'd1;
+        if (pg_done) running <= 1'b0;
+        if (pg_start) begin running <= 1'b1; pc <= pg_entry; wcnt <= '0; end
+        if (rst || list_init || list_cont) begin running <= 1'b0; rq_v <= 1'b0; wcnt <= '0; end
+    end
+
+    // ---------------------------------------------------------------- E0: the scratch RAM's addresses
+    wire         flat = !mv && !is_sprite && !g_gour;
+    function automatic logic [6:0] phys(input logic [6:0] s);
+        logic [1:0] role, slot;
+        role = s[4:3];
+        slot = role == 2'd0 ? rs0 : role == 2'd1 ? (sw ? rs2 : rs1) : role == 2'd2 ? (sw ? rs1 : rs2) : vslot;
+        phys = s;
+        if (s[6:5] == 2'b11) phys = {2'b00, s[4:0]};
+        else if (s[6:5] == 2'b00) begin
+            if (role != 2'd3 && (s[2:0] == 3'(F_BASE) || s[2:0] == 3'(F_OFF)) && flat) slot = rs2;
+            phys = {2'b00, slot, s[2:0]};
+            if (role != 2'd3 && is_sprite && s[2:0] == 3'(F_BASE)) phys = SR_SB;
+            if (role != 2'd3 && is_sprite && s[2:0] == 3'(F_OFF)) phys = SR_SO;
+        end
+    endfunction
+    wire         nop0 = u0.cond == 2'(CO_SPR1) && !(is_sprite && !spr_t2);
+    wire  [6:0]  w0p = phys(u0.w);
+    wire         sup0 = u0.cond == 2'(CO_NOT_T2) && spr_t2 && (u0.sp == 3'(SP_EZ) || w0p[4:3] == 2'd3);   // the fourth corner's depth is kept
+    wire         op0 = rq_v && u0.kind == 3'(UK_OP) && !nop0;
+    wire         em0 = rq_v && u0.kind == 3'(UK_EMIT);
+    logic        sr_we;
+    logic [6:0]  sr_wa;
+    logic [35:0] sr_wd, qa, qb, qc, qd;
+    logic        eb_v;
+    wire         ram_we = sr_we || in_we;
+    wire  [6:0]  ram_wa = sr_we ? sr_wa : in_wa;
+    // an input word carries, in bits 33:32, "the exponent is zero" of its low half and of the word as floats
+    wire  [35:0] ram_wd = sr_we ? sr_wd : {2'b0, wword[14:7] == 8'd0, wword[30:23] == 8'd0, wword};
+    gpu_sdpram #(.W(36), .D(128)) u_sra (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.a)), .q(qa));
+    gpu_sdpram #(.W(36), .D(128)) u_srb (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.b)), .q(qb));
+    gpu_sdpram #(.W(36), .D(128)) u_src (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.c)), .q(qc));
+    gpu_sdpram #(.W(36), .D(128)) u_srd (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.d)), .q(qd));
+
+    // the control that travels with an operation: stage k's copy is c[k]
+    typedef struct packed {
+        logic v, wr, ben, den; logic [2:0] am; logic [1:0] cm, acc; logic [2:0] post; logic [3:0] fx; logic [6:0] w;
+        logic [1:0] lane; logic [2:0] sp; logic box, em;
+    } ctl_t;
+    ctl_t c [1:8];
+    ctl_t c0;
+    always_comb begin
+        c0 = '0;
+        c0.v = op0; c0.ben = u0.ben; c0.den = u0.den; c0.am = u0.am; c0.cm = u0.cm; c0.acc = u0.acc;
+        c0.post = (op0 && !sup0) ? u0.post : 3'(PO_NONE); c0.fx = u0.fx; c0.w = phys(u0.w); c0.lane = u0.lane;
+        c0.sp = (op0 && !sup0) ? u0.sp : 3'(SP_NONE); c0.box = op0 && u0.box; c0.em = em0;
+        c0.wr = op0;
+    end
+    always_ff @(posedge clk) begin
+        c[1] <= c0;
+        for (int k = 2; k <= 8; k++) c[k] <= c[k - 1];
+        if (rst) for (int k = 1; k <= 8; k++) c[k] <= '0;
+    end
+    always_comb begin
+        drained = !running && !rq_v && !c[1].em && !eb_v;      // a record's beat is done two stages in
+        for (int k = 1; k <= 8; k++) if (c[k].wr) drained = 1'b0;
+    end
+
+    // ---------------------------------------------------------------- E1: operands, the pre-adders, the exponent
+    logic [31:0] fw;                            // port a as a float
+    always_comb begin
+        fw = qa[31:0];
+        if (c[1].am == 3'(AM_FHI)) fw = {qa[31:16], 16'b0};
+        if (c[1].am == 3'(AM_FLO)) fw = {qa[15:0], 16'b0};
+    end
+    wire         f_neg = fw[31];
+    wire         f_ez = c[1].am == 3'(AM_FLO) ? qa[33] : qa[32];
+    wire  [23:0] f_m = (f_ez || (f_neg && c[1].am == 3'(AM_FLTZ))) ? 24'd0 : {1'b1, fw[22:0]};
+    wire  [7:0]  a_byte = qa[8 * c[1].lane +: 8];
+    wire signed [15:0] a_pix = $signed(qa[19:4]);
+    wire  [10:0] a_cen = a_pix < 0 ? 11'd0 : a_pix > 16'sd2047 ? 11'd2047 : a_pix[10:0];
+    logic signed [26:0] ax, ay, cx, cy;
+    logic signed [9:0]  ea1;
+    always_comb begin
+        ax = '0; ay = '0; ea1 = '0;
+        case (c[1].am)
+            3'(AM_INT): begin ax = qa[26:0]; ay = c[1].ben ? qb[26:0] : 27'd0; ea1 = 10'($signed(qa[35:27])); end
+            3'(AM_BYTE): ax = {19'd0, a_byte};
+            3'(AM_CEN): begin ax = {12'd0, a_cen, 4'b1000}; ay = 27'($signed(qa[19:0])); end
+            default: begin ax = f_neg ? 27'd0 : {3'd0, f_m}; ay = f_neg ? {3'd0, f_m} : 27'd0; ea1 = $signed({2'b0, fw[30:23]}) - 10'sd150; end
+        endcase
+        cx = '0; cy = '0;
+        case (c[1].cm)
+            2'(CM_INT): begin cx = qc[26:0]; cy = c[1].den ? qd[26:0] : 27'd0; ea1 = ea1 + 10'($signed(qc[35:27])); end
+            2'(CM_ONE): cx = 27'sd1;
+            2'(CM_FOUR): cx = 27'sd4;
+            default: begin cx = qc[26:0]; cy = qd[26:0]; end      // 25 bits modulo: wrapped below
+        endcase
+    end
+    logic signed [26:0] pa, pb;
+    wire  signed [26:0] pb_d = cx - cy;
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic signed [9:0] ea [2:6];   // plain registers: the first is late
+    logic [8:0]  ez_e [3];                      // EZ: the three exponents (0 for a negative or zero 1/w)
+    logic [3:0]  ez_m0;
+    logic [19:0] bx_x, bx_y;
+    always_ff @(posedge clk) begin
+        pa <= ax - ay; pb <= cx - cy; ea[2] <= ea1;
+        if (c[1].cm == 2'(CM_W25)) pb[26:25] <= {2{pb_d[24]}};
+        for (int k = 3; k <= 6; k++) ea[k] <= ea[k - 1];
+        ez_e[0] <= qa[31] ? 9'd0 : {1'b0, qa[30:23]}; ez_e[1] <= qb[31] ? 9'd0 : {1'b0, qb[30:23]}; ez_e[2] <= qc[31] ? 9'd0 : {1'b0, qc[30:23]};
+        ez_m0 <= qa[22:19];
+        bx_x <= qc[19:0]; bx_y <= qd[19:0];
+    end
+
+    // ---------------------------------------------------------------- E2: the product; edge signs, exponent, box
+    logic signed [53:0] prod;
+    logic [7:0]  ez, e0r;
+    logic [3:0]  m0r;
+    logic [5:0]  capf [3];                      // {pa < 0, pa == 0, pb < 0, pb == 0} of the three edge operations
+    logic signed [19:0] mnx, mxx, mny, mxy;
+    wire  [7:0]  ez_max = (ez_e[0][7:0] >= ez_e[1][7:0] ? (ez_e[0][7:0] >= ez_e[2][7:0] ? ez_e[0][7:0] : ez_e[2][7:0])
+                                                        : (ez_e[1][7:0] >= ez_e[2][7:0] ? ez_e[1][7:0] : ez_e[2][7:0]));
+    always_ff @(posedge clk) begin
+        prod <= pa * pb;
+        if (c[2].sp == 3'(SP_CAPA)) capf[0] <= {2'b0, pa[26], pa == 0, pb[26], pb == 0};
+        if (c[2].sp == 3'(SP_CAPB)) capf[1] <= {2'b0, pa[26], pa == 0, pb[26], pb == 0};
+        if (c[2].sp == 3'(SP_CAPC)) capf[2] <= {2'b0, pa[26], pa == 0, pb[26], pb == 0};
+        if (c[2].sp == 3'(SP_EZ)) begin ez <= ez_max; e0r <= ez_e[0][7:0]; m0r <= ez_m0; end
+        if (c[2].box) begin
+            if ($signed(bx_x) < mnx) mnx <= bx_x;
+            if ($signed(bx_x) > mxx) mxx <= bx_x;
+            if ($signed(bx_y) < mny) mny <= bx_y;
+            if ($signed(bx_y) > mxy) mxy <= bx_y;
+        end
+        if (tri_init) begin mnx <= 20'sh7FFFF; mny <= 20'sh7FFFF; mxx <= 20'sh80000; mxy <= 20'sh80000; end
+    end
+
+    // ---------------------------------------------------------------- E3: the accumulator
+    logic signed [55:0] acc, v1;
+    logic        dneg;
+    always_ff @(posedge clk) begin
+        if (c[3].v) case (c[3].acc)
+            2'(AC_LOAD): acc <= 56'(prod);
+            2'(AC_ADD):  acc <= acc + 56'(prod);
+            2'(AC_SUB):  acc <= acc - 56'(prod);
+            default:     acc <= acc[55] ? -acc : acc;
+        endcase
+        if (c[3].sp == 3'(SP_SWAP)) begin sw <= acc[55]; dneg <= acc[55]; end
+        if (tri_init) sw <= 1'b0;
+    end
+
+    // ---------------------------------------------------------------- E4: the shift counts
+    function automatic logic [5:0] lsc(input logic [55:0] v);   // redundant sign bits, 0..55
+        lsc = 6'd55;
+        for (int i = 0; i <= 54; i++) if (v[i] != v[55]) lsc = 6'(54 - i);
+    endfunction
+    wire  [2:0]  usz = tsp[5:3], vsz = tex[31] ? tsp[5:3] : tsp[2:0];
+    logic signed [10:0] kfix;
+    always_comb case (c[4].fx)
+        4'(FX_XY):  kfix = -11'sd4;
+        4'(FX_U):   kfix = -11'sd11 - $signed({8'b0, usz});
+        4'(FX_V):   kfix = -11'sd11 - $signed({8'b0, vsz});
+        4'(FX_COL), 4'(FX_INT): kfix = -11'sd8;
+        4'(FX_B8):  kfix = 11'sd8;
+        4'(FX_ZB):  kfix = $signed({3'b0, ez}) - 11'sd150;
+        4'(FX_DZ):  kfix = 11'sd41;
+        4'(FX_AB):  kfix = 11'sd48;
+        4'(FX_C):   kfix = 11'sd52;
+        default:    kfix = 11'sd0;
+    endcase
+    wire signed [10:0] sh4 = kfix - 11'(ea[4]);
+    logic [5:0]  nc5, sh5;
+    logic        shneg5;
+    always_ff @(posedge clk) begin
+        v1 <= acc; nc5 <= lsc(acc);
+        shneg5 <= sh4 < 0; sh5 <= sh4 > 11'sd56 ? 6'd56 : sh4[5:0];
+    end
+
+    // ---------------------------------------------------------------- E5: the shifts
+    logic signed [26:0] nm6;
+    logic signed [9:0]  ne6;
+    logic signed [56:0] t6;
+    logic        vz6, vs6, shneg6;
+    wire  [55:0] nsh = v1 << nc5;
+    always_ff @(posedge clk) begin
+        nm6 <= nsh[55:29]; ne6 <= v1 == 0 ? 10'sd0 : 10'sd29 - $signed({4'b0, nc5}) + ea[5];
+        t6 <= $signed({v1, 1'b0}) >>> sh5;
+        vz6 <= v1 == 0; vs6 <= v1[55]; shneg6 <= shneg5;
+    end
+
+    // ---------------------------------------------------------------- E6: rounding; the log; the divider starts
+    logic signed [56:0] r7;
+    logic signed [26:0] nm7;
+    logic signed [9:0]  ne7;
+    logic        vz7, vs7, shneg7, l7v, dzero;
+    logic signed [11:0] l7;
+    logic [25:0] drem, dd, dq;
+    logic [4:0]  dcnt;
+    logic signed [8:0] ed;
+    wire  [26:0] dtry = {drem, 1'b1};
+    always_ff @(posedge clk) begin
+        r7 <= (t6 + 57'sd1) >>> 1;
+        nm7 <= nm6; ne7 <= ne6; vz7 <= vz6; vs7 <= vs6; shneg7 <= shneg6;
+        l7 <= ((12'(ne6) + 12'sd25) <<< 4) + $signed({8'b0, nm6[24:21] ^ {4{nm6[26]}}});
+        l7v <= nm6[25] != nm6[26];
+        if (dcnt != 0) begin
+            dcnt <= dcnt - 5'd1;
+            if (dtry >= {1'b0, dd}) begin drem <= 26'(dtry - {1'b0, dd}); dq <= {dq[24:0], 1'b1}; end
+            else begin drem <= dtry[25:0]; dq <= {dq[24:0], 1'b0}; end
+        end
+        if (c[6].sp == 3'(SP_SWAP)) begin
+            drem <= 26'h1FFFFFF; dd <= nm6[25:0]; dq <= '0; dcnt <= 5'd26; ed <= ne6[8:0]; dzero <= vz6;
+        end
+        if (rst) dcnt <= '0;
+    end
+
+    // ---------------------------------------------------------------- E7: saturation, the write, the level constant
+    wire         clampu = tsp[16], clampv = tsp[15];
+    function automatic logic ovf(input logic signed [56:0] r, input int n);    // r does not fit n bits signed
+        ovf = 1'b0;
+        for (int i = n - 1; i < 56; i++) if (r[i] != r[56]) ovf = 1'b1;
+    endfunction
+    logic [35:0] fixv;
+    // the mode's limits and its overflow test are decoded a stage ahead (from c[6]); stage 7 only applies them
+    logic        fx_wrap, fx_c7, fx_dz7;
+    logic signed [35:0] fx_hi, fx_lo;
+    logic [6:0]  fx_os;                         // one-hot: which test tells an overflow
+    always_ff @(posedge clk) begin
+        fx_wrap <= 1'b0; fx_hi <= 36'sh3FFFFFF; fx_lo <= -36'sh4000000; fx_os <= 7'b0000001;
+        fx_c7 <= c[6].fx == 4'(FX_C); fx_dz7 <= c[6].fx == 4'(FX_DZ);
+        case (c[6].fx)
+            4'(FX_XY): begin fx_hi <= 36'sh7FFFF; fx_lo <= -36'sh80000; fx_os <= 7'b0000010; end
+            4'(FX_U):  begin fx_wrap <= !clampu; fx_hi <= 36'sh0FFFFFF; fx_lo <= -36'sh1000000; fx_os <= 7'b0000100; end
+            4'(FX_V):  begin fx_wrap <= !clampv; fx_hi <= 36'sh0FFFFFF; fx_lo <= -36'sh1000000; fx_os <= 7'b0000100; end
+            4'(FX_UD): fx_wrap <= 1'b1;
+            4'(FX_C):  fx_wrap <= 1'b1;
+            4'(FX_COL): begin fx_hi <= 36'sd255; fx_lo <= 36'sd0; fx_os <= 7'b0001000; end
+            4'(FX_INT): begin fx_hi <= 36'sd256; fx_lo <= 36'sd0; fx_os <= 7'b0010000; end
+            4'(FX_ZD): begin fx_hi <= 36'sh3FFFFFF; fx_lo <= 36'sd0; fx_os <= 7'b0100000; end
+            4'(FX_DZ): begin fx_hi <= 36'sh1FFFFFFFF; fx_lo <= -36'sh200000000; fx_os <= 7'b1000000; end
+            default: ;
+        endcase
+    end
+    wire         fx_ov = (fx_os[0] && ovf(r7, 27)) || (fx_os[1] && ovf(r7, 20)) || (fx_os[2] && ovf(r7, 25)) ||
+                         (fx_os[3] && (r7[56] || (|r7[55:8]))) || (fx_os[4] && (r7[56] || (|r7[55:9]) || (r7[8] && (|r7[7:0])))) ||
+                         (fx_os[5] && (r7[56] || (|r7[55:26]))) || (fx_os[6] && ovf(r7, 34));
+    always_comb begin
+        if (fx_wrap) begin
+            fixv = shneg7 ? 36'd0 : fx_c7 ? {9'd0, r7[26:0]} : {9'd0, {2{r7[24]}}, r7[24:0]};
+        end else begin
+            if (shneg7) fixv = vz7 ? 36'd0 : vs7 ? fx_lo : fx_hi;
+            else fixv = fx_ov ? (r7[56] ? fx_lo : fx_hi) : r7[35:0];
+            if (!fx_dz7) fixv[35:27] = '0;
+        end
+    end
+    logic [31:0] creg;
+    logic signed [11:0] lm, kreg;
+    wire  signed [8:0]  sp_w = $signed({1'b0, ez}) - 9'sd151 < -9'sd128 ? -9'sd128 : $signed({1'b0, ez}) - 9'sd151;
+    wire  signed [13:0] kexp = 14'(sp_w) + $signed({6'b0, e0r}) - 14'sd135;
+    logic signed [13:0] kbase;                  // registered: ez, e0r and m0r are set by the triangle's first operations
+    always_ff @(posedge clk) kbase <= (kexp <<< 4) + $signed({10'b0, m0r}) + 14'sd3;
+    wire  signed [13:0] ksum = 14'(lm) + kbase;
+    always_ff @(posedge clk) begin
+        sr_we <= 1'b0; sr_wa <= c[7].w;
+        case (c[7].post)
+            3'(PO_NORM): begin sr_we <= 1'b1; sr_wd <= {ne7[8:0], nm7}; end
+            3'(PO_FIX):  begin sr_we <= 1'b1; sr_wd <= fixv; end
+            3'(PO_FIXC): creg[8 * c[7].lane +: 8] <= fixv[7:0];
+            3'(PO_CREG): begin sr_we <= 1'b1; sr_wd <= {4'b0, creg}; end
+            3'(PO_DIV):  begin sr_we <= 1'b1; sr_wd <= {-ed, 1'b0, dq}; end
+            3'(PO_LOG):  if (l7v && l7 > lm) lm <= l7;
+            3'(PO_KFIN): kreg <= ksum < -14'sd2048 ? -12'sd2048 : ksum > 14'sd2047 ? 12'sd2047 : ksum[11:0];
+            default: ;
+        endcase
+        if (tri_init) lm <= -12'sd2048;
+        if (rst) sr_we <= 1'b0;
+    end
+
+    // ---------------------------------------------------------------- the triangle's box in tiles, and whether to keep it
+    logic        par_t;
+    logic signed [16:0] px0, px1, py0, py1;
+    logic signed [11:0] bx0, bx1, by0, by1;
+    logic        bempty, kill_box;
+    function automatic logic signed [11:0] smax(input logic signed [11:0] a, input logic signed [11:0] b); smax = a > b ? a : b; endfunction
+    function automatic logic signed [11:0] smin(input logic signed [11:0] a, input logic signed [11:0] b); smin = a < b ? a : b; endfunction
+    wire signed [11:0] tx0 = 12'(px0 >>> 5), tx1 = 12'(px1 >>> 5), ty0 = 12'(py0 >>> 5), ty1 = 12'(py1 >>> 5);
+    wire signed [11:0] ux0 = {6'b0, ucx0}, ux1 = {6'b0, ucx1}, uy0 = {8'b0, ucy0}, uy1 = {8'b0, ucy1};
+    // the clip window (tile clip, and the user clip when "inside"), registered: it is set parameters before its use
+    logic signed [11:0] lx0, lx1, ly0, ly1;
+    logic        lempty;
+    always_ff @(posedge clk) begin
+        lx0 <= g_uc == 2'd2 ? ux0 : 12'sd0; lx1 <= g_uc == 2'd2 ? smin({6'b0, r_clip_x}, ux1) : {6'b0, r_clip_x};
+        ly0 <= g_uc == 2'd2 ? uy0 : 12'sd0; ly1 <= g_uc == 2'd2 ? smin({8'b0, r_clip_y}, uy1) : {8'b0, r_clip_y};
+        lempty <= lx0 > lx1 || ly0 > ly1;
+    end
+    wire signed [11:0] nx0 = smax(tx0, lx0), nx1 = smin(tx1, lx1), ny0 = smax(ty0, ly0), ny1 = smin(ty1, ly1);
+    always_ff @(posedge clk) begin
+        px0 <= 17'((21'(mnx) + 21'sd7) >>> 4); px1 <= 17'((21'(mxx) - 21'sd8) >>> 4);
+        py0 <= 17'((21'(mny) + 21'sd7) >>> 4); py1 <= 17'((21'(mxy) - 21'sd8) >>> 4);
+        bx0 <= nx0; bx1 <= nx1; by0 <= ny0; by1 <= ny1;
+        bempty <= px0 > px1 || py0 > py1 || lempty || tx0 > lx1 || lx0 > tx1 || ty0 > ly1 || ly0 > ty1;
+        kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1)
+                    || ({1'b0, itp} + 18'd1 > {1'b0, r_isp_limit}) || itp[16];
+    end
+    wire         d_neg_eff = dneg != par_t;
+    assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box;
+
+    // ---------------------------------------------------------------- the record's beats (E1 of an EMIT)
+    function automatic logic [10:0] pixc(input logic [19:0] x);
+        logic signed [15:0] p;
+        p = $signed(x[19:4]);
+        pixc = p < 0 ? 11'd0 : p > 16'sd2047 ? 11'd2047 : p[10:0];
+    endfunction
+    function automatic logic incl(input logic apos, input logic azero, input logic bpos); incl = apos || (azero && bpos); endfunction
+    // capf: [3] pa < 0, [2] pa == 0, [1] pb < 0, [0] pb == 0.  A: dx01, dy02.  B: dy01, dx02.  C: dx12, dy12
+    wire dx01n = capf[0][3], dx01z = capf[0][2], dy02n = capf[0][1], dy02z = capf[0][0];
+    wire dy01n = capf[1][3], dy01z = capf[1][2], dx02n = capf[1][1], dx02z = capf[1][0];
+    wire dx12n = capf[2][3], dx12z = capf[2][2], dy12n = capf[2][1], dy12z = capf[2][0];
+    logic [2:0] bias;
+    always_comb begin
+        if (!sw) begin
+            bias[0] = !incl(dy01n, dy01z, !dx01n && !dx01z);
+            bias[1] = !incl(dy12n, dy12z, !dx12n && !dx12z);
+            bias[2] = !incl(!dy02n && !dy02z, dy02z, dx02n);
+        end else begin
+            bias[0] = !incl(dy02n, dy02z, !dx02n && !dx02z);
+            bias[1] = !incl(!dy12n && !dy12z, dy12z, dx12n);
+            bias[2] = !incl(!dy01n && !dy01z, dy01z, dx01n);
+        end
+    end
+    wire  [24:0] dba = qb[24:0] - qa[24:0], dcd = qc[24:0] - qd[24:0];
+    wire  [24:0] umask = 25'((26'd1 << (5'd12 + usz)) - 26'd1), vmask = 25'((26'd1 << (5'd12 + vsz)) - 26'd1);
+    wire  [24:0] u0m = clampu ? qa[24:0] : (qa[24:0] & umask);
+    wire  [24:0] v0m = clampv ? qc[24:0] : (qc[24:0] & vmask);
+    logic [35:0] cdel;                          // four 9-bit colour differences, b - a
+    always_comb for (int j = 0; j < 4; j++) cdel[9 * j +: 9] = {1'b0, qb[8 * j +: 8]} - {1'b0, qa[8 * j +: 8]};
+    wire  [10:0] xr_c = pixc(qc[19:0]), yr_d = pixc(qd[19:0]);
+    logic [63:0] eb;
+    always_ff @(posedge clk) begin
+        eb_v <= c[1].em;
+        case (c[1].fx)
+            4'd0: eb <= {qd[3:0], qc[19:0], qb[19:0], qa[19:0]};
+            4'd1: eb <= {ez[4:0], bias, qc[19:0], qb[19:0], qa[19:4]};
+            4'd2: eb <= {qb[28:0], qa[25:0], 6'b0, ez[7:5]};
+            4'd3: eb <= {21'b0, i_zwd, i_cmp, qb[33:0], qa[33:29]};
+            4'd4: eb <= {tex, tsp};
+            4'd5: eb <= {xr_c[9:0], qb[26:0], qa[26:0]};
+            4'd6: eb <= {yr_d[9:0], qb[26:0], qa[26:0]};
+            4'd7: eb <= {yr_d[10], xr_c[10], sp_w[7:0], qb[26:0], qa[26:0]};
+            4'd8: eb <= {offon, texon, kreg, texon ? {dba, u0m} : 50'd0};
+            4'd9: eb <= {14'b0, texon ? {v0m, dba} : 50'd0};
+            4'd10: eb <= {14'b0, texon ? {dcd, dba} : 50'd0};
+            4'd11: eb <= {offon ? qb[31:0] : 32'd0, qa[31:0]};
+            4'd12: eb <= {14'b0, offon, texon, tsp[31:29], tsp[28:26], tsp[23:22], tsp[20], tsp[19], tsp[7:6], cdel};
+            4'd13: eb <= {28'b0, cdel};
+            default: eb <= {28'b0, offon ? cdel : 36'd0};
+        endcase
+    end
+
+    // ---------------------------------------------------------------- the record's beats to video memory (bursts of four)
+    logic [3:0]  f_wp, f_rp, wbi;
+    logic [4:0]  f_cnt;
+    logic [63:0] f_q;
+    logic        wburst;
+    logic [1:0]  wbn;
+    logic [15:0] eblk;                          // the record's block
+    logic        s_req;                         // a single word: a list entry, a link, an end
+    logic [20:0] s_ptr;
+    logic [31:0] s_word;
+    wire         f_pop = wburst && vm_ready;
+    gpu_sdpram #(.W(64), .D(16)) u_fifo (.clk(clk), .we(eb_v), .wa(f_wp), .wd(eb), .ra(f_pop ? f_rp + 4'd1 : f_rp), .q(f_q));
+    logic        emit_start;
+    always_ff @(posedge clk) begin
+        if (eb_v) f_wp <= f_wp + 4'd1;
+        if (f_pop) begin f_rp <= f_rp + 4'd1; wbi <= wbi + 4'd1; wbn <= wbn + 2'd1; if (wbn == 2'd3) wburst <= 1'b0; end
+        f_cnt <= f_cnt + {4'b0, eb_v} - {4'b0, f_pop};
+        if (!wburst && f_cnt >= 5'd4) begin wburst <= 1'b1; wbn <= '0; end
+        if (emit_start) wbi <= '0;
+        if (rst || list_init || list_cont) begin f_wp <= '0; f_rp <= '0; f_cnt <= '0; wburst <= 1'b0; wbi <= '0; wbn <= '0; end
+    end
+    assign vm_req   = wburst || s_req;
+    assign vm_addr  = wburst ? {eblk, wbi} : s_ptr[20:1];
+    assign vm_data  = wburst ? f_q : {s_word, s_word};
+    assign vm_be    = wburst ? 8'hFF : s_ptr[0] ? 8'hF0 : 8'h0F;
+    assign vm_burst = wburst;
+    assign vm_last  = wburst ? wbn == 2'd3 : 1'b1;
+
+    // ---------------------------------------------------------------- the sequencer; the lists
+    typedef enum logic [2:0] { B_START, B_ADDR, B_RD, B_CHK, B_LINK, B_ENT, B_ADV } bst_t;
+    bst_t        bst;
+    logic [14:0] todo;
+    logic [5:0]  tx;
+    logic [3:0]  ty;
+    logic [20:0] cp, obase;
+    logic [5:0]  cl;
+    logic [2:0]  ok;
+    logic        t_we;
+    logic [26:0] t_wd, t_q;
+    logic        vdone_pend;
+    gpu_sdpram #(.W(27), .D(1024)) u_tile (.clk(clk), .we(t_we), .wa({ty, tx}), .wd(t_wd), .ra({ty, tx}), .q(t_q));
+    logic [10:0] ntiles;                        // registered: the tile clip is written long before a list opens
+    always_ff @(posedge clk) ntiles <= ({5'b0, r_clip_x} + 11'd1) * ({7'b0, r_clip_y} + 11'd1);
+    wire  [1:0]  ok_code = r_alloc[2 * ok +: 2];
+    logic [20:0] nb_dn;                         // registered: NEXT_OPB moves at most once in the five clocks of a tile
+    logic        nb_ok;
+    always_ff @(posedge clk) begin
+        nb_dn <= next_opb - {15'b0, opb_n};
+        nb_ok <= r_alloc_down ? next_opb >= {15'b0, opb_n} + r_ol_limit : next_opb + {15'b0, opb_n} <= r_ol_limit;
+    end
+    wire  [20:0] nb = r_alloc_down ? nb_dn : next_opb;
+    wire         uc_in = g_uc == 2'd3 && tx >= ucx0 && tx <= ucx1 && ty >= ucy0 && ty <= ucy1;
+    wire         tri_due = mv_list || is_sprite || nvc >= 2'd2;
+    wire         strip_v = c_vtx && !mv_list && !is_sprite;
+    function automatic logic [7:0] pg_of(input logic [3:0] i);
+        case (i)
+            4'd0: pg_of = PG_XY;       4'd1: pg_of = PG_UVF;    4'd2: pg_of = PG_UV16;  4'd3: pg_of = PG_COLF_NT;
+            4'd4: pg_of = PG_COLF_T;   4'd5: pg_of = PG_OFFF_T; 4'd6: pg_of = PG_INT6;  4'd7: pg_of = PG_INT4;
+            4'd8: pg_of = PG_INTO;     4'd9: pg_of = PG_FACE4;  4'd10: pg_of = PG_FACE8; 4'd11: pg_of = PG_FACEO;
+            4'd12: pg_of = PG_SPRXY;   4'd13: pg_of = PG_SPRUV; default: pg_of = PG_MVXY;
+        endcase
+    endfunction
+    logic [3:0]  todo_i;
+    always_comb begin
+        todo_i = 4'd0;
+        for (int i = 14; i >= 0; i--) if (todo[i]) todo_i = 4'(i);
+    end
+    logic [14:0] todo_n;
+    wire         g_big = (g_tex && g_off) || g_vol;
+    always_comb begin
+        todo_n = '0;
+        if (c_gok) begin
+            if (c_gtsp && c_pt == 3'd4 && g_ct == 2'd2) begin todo_n[9] = !g_big; todo_n[10] = g_big; todo_n[11] = g_big && !g_vol; end
+        end else if (mv_list) todo_n[14] = 1'b1;
+        else if (is_sprite) begin todo_n[12] = 1'b1; todo_n[13] = g_tex; end
+        else begin
+            todo_n[0] = 1'b1; todo_n[1] = g_tex && !g_uv16; todo_n[2] = g_tex && g_uv16;
+            if (g_ct == 2'd1) begin todo_n[3] = !g_tex; todo_n[4] = g_tex; todo_n[5] = g_tex && g_off; end
+            if (g_ct[1]) begin todo_n[6] = cw == 3'd6; todo_n[7] = cw == 3'd4; todo_n[8] = g_tex && g_off; end
+        end
+    end
+    always_comb begin
+        pg_start = 1'b0; pg_entry = PG_TRI; tri_init = 1'b0; emit_start = 1'b0;
+        if (mst == M_PROG && todo != 0) begin pg_start = 1'b1; pg_entry = pg_of(todo_i); end
+        if (mst == M_TRI && drained) begin pg_start = 1'b1; tri_init = 1'b1; end
+        if (mst == M_EMIT && drained && f_cnt == 0 && !wburst) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end
+    end
+    assign s_req  = (mst == M_BIN && (bst == B_LINK || bst == B_ENT)) || (mst == M_CLOSE && bst == B_ENT);
+    assign s_ptr  = cp;
+    assign s_word = mst == M_CLOSE ? 32'hC0000000 : bst == B_LINK ? {1'b1, 8'b0, nb, 2'b0} : {16'b0, eblk};
+    wire         tile_last = tx == bx1[5:0] && ty == by1[3:0];
+    wire         sweep_last = tx == r_clip_x && ty == r_clip_y;
+    always_ff @(posedge clk) begin
+        seq_vdone <= 1'b0; seq_reset <= 1'b0; irq_list_end <= '0; t_we <= 1'b0;
+        case (mst)
+            M_IN: if (pk_done) mst <= M_GO;
+            M_GO: begin
+                todo <= todo_n; vdone_pend <= 1'b0;
+                if (c_pt == 3'd0) begin mst <= list_open ? M_CLOSE : M_IN; bst <= B_START; end
+                else if (c_gok) begin
+                    if (!list_open) begin list_open <= 1'b1; list <= c_list; mst <= M_OPEN0; ok <= '0; obase <= r_ol_base; end
+                    else mst <= M_PROG;
+                end else if (c_vtx && list_open && opb_n != 0) begin mst <= M_PROG; vdone_pend <= strip_v; end
+                else mst <= M_IN;
+            end
+            M_OPEN0: begin                      // the list's first blocks start after those of the lists before it
+                if (ok == list) begin mst <= M_OPEN1; tx <= '0; ty <= '0; cp <= obase; end
+                else begin
+                    ok <= ok + 3'd1;
+                    if (ok_code != 0) obase <= obase + (21'(ntiles) << (ok_code + 3'd2));
+                end
+            end
+            M_OPEN1: begin
+                t_we <= 1'b1; t_wd <= {cp, opb_n}; cp <= cp + {15'b0, opb_n};
+                mst <= M_OPEN2;
+            end
+            M_OPEN2: begin
+                if (sweep_last) mst <= M_PROG;
+                else begin
+                    mst <= M_OPEN1;
+                    if (tx == r_clip_x) begin tx <= '0; ty <= ty + 4'd1; end else tx <= tx + 6'd1;
+                end
+            end
+            M_PROG: begin
+                if (todo != 0) begin todo[todo_i] <= 1'b0; mst <= M_PWAIT; end
+                else if (c_vtx && !c_gok && tri_due) begin
+                    mst <= M_TRI; spr_t2 <= 1'b0; par_t <= strip_v && par;
+                    if (strip_v) begin rs0 <= vslot == 2'd2 ? 2'd0 : vslot + 2'd1; rs1 <= vslot == 2'd0 ? 2'd2 : vslot - 2'd1; rs2 <= vslot; end
+                    else begin rs0 <= 2'd0; rs1 <= 2'd1; rs2 <= 2'd2; end
+                end else begin mst <= M_IN; seq_vdone <= vdone_pend; end
+            end
+            M_PWAIT: if (pg_done) mst <= M_PROG;
+            M_TRI: if (drained) mst <= M_TWAIT;
+            M_TWAIT: if (pg_done) mst <= pg_abort ? M_NEXT : M_EMIT;
+            M_EMIT: if (pg_start) begin mst <= M_EWAIT; eblk <= itp[15:0]; itp <= itp + 17'd1; end
+            M_EWAIT: if (pg_done) begin mst <= M_BIN; bst <= B_START; end
+            M_BIN: case (bst)
+                B_START: if (drained && f_cnt == 0 && !wburst) begin tx <= bx0[5:0]; ty <= by0[3:0]; bst <= B_ADDR; end
+                B_ADDR: bst <= B_RD;
+                B_RD: begin cp <= t_q[26:6]; cl <= t_q[5:0]; bst <= uc_in ? B_ADV : B_CHK; end
+                B_CHK: begin
+                    if (cl != 6'd1) bst <= B_ENT;
+                    else if (!nb_ok) bst <= B_ADV;
+                    else bst <= B_LINK;
+                end
+                B_LINK: if (vm_ready) begin cp <= nb; cl <= opb_n; next_opb <= r_alloc_down ? nb_dn : next_opb + {15'b0, opb_n}; bst <= B_ENT; end
+                B_ENT: if (vm_ready) begin t_we <= 1'b1; t_wd <= {cp + 21'd1, cl - 6'd1}; bst <= B_ADV; end
+                default: begin
+                    if (tile_last) mst <= M_NEXT;
+                    else begin
+                        bst <= B_ADDR;
+                        if (tx == bx1[5:0]) begin tx <= bx0[5:0]; ty <= ty + 4'd1; end else tx <= tx + 6'd1;
+                    end
+                end
+            endcase
+            M_NEXT: begin
+                if (is_sprite && !spr_t2) begin spr_t2 <= 1'b1; rs0 <= 2'd0; rs1 <= 2'd2; rs2 <= 2'd3; mst <= M_TRI; end
+                else begin mst <= M_IN; seq_vdone <= vdone_pend; end
+            end
+            M_CLOSE: case (bst)                 // an end marker in every tile's list
+                B_START: begin
+                    tx <= '0; ty <= '0;
+                    if (opb_n == 0) bst <= B_CHK; else bst <= B_ADDR;
+                end
+                B_ADDR: bst <= B_RD;
+                B_RD: begin cp <= t_q[26:6]; bst <= B_ENT; end
+                B_ENT: if (vm_ready) bst <= B_ADV;
+                B_ADV: begin
+                    if (sweep_last) bst <= B_CHK;
+                    else begin
+                        bst <= B_ADDR;
+                        if (tx == r_clip_x) begin tx <= '0; ty <= ty + 4'd1; end else tx <= tx + 6'd1;
+                    end
+                end
+                default: begin irq_list_end[list] <= 1'b1; list_open <= 1'b0; seq_reset <= 1'b1; mst <= M_IN; end
+            endcase
+            default: mst <= M_IN;
+        endcase
+        if (list_init) begin next_opb <= r_next_opb_init; itp <= 17'((24'(r_isp_base) + 24'd127) >> 7); end
+        if (rst || list_init || list_cont) begin mst <= M_IN; list_open <= 1'b0; t_we <= 1'b0; bst <= B_START; spr_t2 <= 1'b0; end
+        if (rst) begin next_opb <= '0; itp <= '0; list <= '0; irq_list_end <= '0; end
+    end
+`ifdef TA_TRACE
+    always_ff @(posedge clk) begin
+        if (sr_we) $display("W %0d %09x", sr_wa, sr_wd);
+        if (list_init || list_cont) $display("FRAME");
+        if (mst == M_GO) $display("PKT pt %0d list %0d open %0d", c_pt, list, list_open);
+        if (tri_init) $display("TRI rs %0d %0d %0d par %0d", rs0, rs1, rs2, par_t);
+        if (c[3].sp == 3'(SP_SWAP)) $display("SWAP %0d", acc[55]);
+        if (emit_start) $display("EMIT %0d ez %0d", itp, ez);
+        if (pg_done && pg_abort) $display("KILL dz %0d kb %0d", dzero, kill_box);
+    end
+`endif
+    assign busy = mst != M_IN || hi_pend || pk_done || !drained || wburst || f_cnt != 0;
+endmodule

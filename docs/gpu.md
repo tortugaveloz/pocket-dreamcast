@@ -404,6 +404,129 @@ commands the interim decoder produces (which still works while the walker is idl
   word) and a region array of type 1 or 2, then writes STARTRENDER: 24 seeds and a 60-tile run pass with the same
   expected frames as the interim mode.
 
+## 5f. The tile accelerator (`rtl/gpu/gpu_ta.sv`, `rtl/gpu/gpu_ta_pkg.sv`, round 5)
+
+The TA takes the PowerVR2's parameter stream on the TA port's polygon area (`ta_area` 0), 32 bytes a parameter (four
+64-bit beats; `ta_last` is not looked at), and writes this design's private records and object lists to video memory.
+Specification: `sim/gpu/ta_model.h` (integer arithmetic, exactly the RTL's); `sim/gpu/ta_check.cpp` holds that
+specification against ideal arithmetic in doubles.
+
+**Parameters understood** (formats from KallistiOS `pvr.h` / `pvr_header.h`, section 10):
+
+* Control word (word 0): parameter type 31:29 (0 end of list, 1 user clip, 2 object-list set, 4 polygon or modifier
+  volume, 5 sprite, 7 vertex), end of strip 28, list type 26:24 (0 opaque, 1 opaque modifier volume, 2 translucent,
+  3 translucent modifier volume, 4 punch-through), user clip 17:16 (2 inside, 3 outside), two-volume 6, colour type 5:4
+  (0 packed, 1 float, 2 intensity, 3 intensity with the previous face colour), texture 3, offset 2, Gouraud 1, 16-bit
+  UV 0.
+* Global parameters: polygon (ISP word: depth compare, culling, depth write disable; TSP and texture words; intensity
+  face colours as floats, in the 64-byte form when there is an offset colour), modifier volume (ISP word only), sprite
+  (packed base and offset colours).
+* Vertex parameters: packed colour, float colour (32 bytes untextured, 64 textured), intensity, each with and without
+  texture and with float or 16-bit UV; the sprite's 64-byte vertex (four corners, three UV pairs); the modifier volume's
+  64-byte triangle.
+* A list opens with the first global parameter after TA_LIST_INIT, TA_LIST_CONT or an end of list, by that parameter's
+  list type (later ones' list bits are ignored; types 5-7 open nothing and their vertices are dropped), and closes with
+  end of list: `irq_list_end[l]` when its last word is in the write queue. User-clip parameters set the rectangle (in
+  tiles); object-list-set parameters and types 3 and 6 are swallowed.
+* Two-volume parameters are parsed for their length only: the second volume's words are ignored (the renderer has no
+  second volume).
+
+**Registers** (byte offsets; all read back): TA_OL_BASE `0x124`, TA_ISP_BASE `0x128`, TA_OL_LIMIT `0x12C`, TA_ISP_LIMIT
+`0x130`, TA_NEXT_OPB `0x134` (read only: the next free block for a grown list), TA_ITP_CURRENT `0x138` (read only: the
+next free record's address), TA_GLOB_TILE_CLIP `0x13C` (last tile x 5:0, y 19:16), TA_ALLOC_CTRL `0x140` (block size of
+the five lists in bits 1:0, 5:4, 9:8, 13:12, 17:16: 0 none, 1/2/3 = 8/16/32 words; bit 20: lists grow downwards),
+TA_LIST_INIT `0x144` (bit 31 starts a frame's lists), TA_LIST_CONT `0x160` (bit 31: more lists for the same frame),
+TA_NEXT_OPB_INIT `0x164`. The port is not ready in the clock of a LIST_INIT / LIST_CONT pulse.
+
+**What it writes**
+
+* Object pointer blocks where the PowerVR2 puts them: from TA_OL_BASE, list after list (only those with a block size),
+  tile after tile (row major, up to the tile clip), so a region array built by software for the PowerVR2 points at them
+  unchanged. Entries are 32 bits, in the format the walker reads (section 5e): `00` + the record's number (its address
+  / 128) for a triangle, `10` + address for a link to the next block, `0xC0000000` for the end. A block's last word is
+  the link: when a tile's block is full the next one is taken at TA_NEXT_OPB (upwards, or downwards with bit 20), unless
+  it would pass TA_OL_LIMIT: then the triangle is dropped from that tile. The end word is written to every tile of the
+  list when the list closes (a sweep of about 4 clocks a tile), not when it opens, so each tile costs one write per
+  triangle and one at the end.
+* One record per triangle that survives, 128 bytes, at TA_ISP_BASE rounded up to 128 (records count up; none is written
+  past TA_ISP_LIMIT, and the triangle is dropped): the ISP record (32 bytes, section 4.3: vertices 6 x 20 bits, bias,
+  depth exponent, z0 32 bits, slopes 2 x 34, compare mode, depth write disable) then the TSP record (12 beats, section
+  5d). Modifier-volume triangles write the ISP part only. A strip's triangles are separate records (no triangle mask);
+  a sprite is two triangles sharing the plane of its first three corners.
+* A triangle is dropped when its determinant is zero, when it is culled by orientation, when its bounding box holds no
+  pixel centre, or when no tile is left after the tile clip and the user clip (inside: the box is cut to the rectangle;
+  outside: tiles inside the rectangle are skipped). The bounding box is of pixel centres, so a small triangle goes to
+  one tile.
+
+**Fixed point** (all in `ta_model.h`; IEEE single in, denormals taken as zero, no infinities or NaN handled specially:
+they saturate)
+
+| Quantity | Width | Notes |
+|---|---|---|
+| x, y | 20 bits signed, 1/16 pixel | rounded half up, saturated (+-32768 pixels) |
+| 1/w per vertex | 26 bits on the triangle's largest exponent (8 bits) | negative or zero 1/w is zero |
+| determinant | 41 bits, exact | |
+| 1 / determinant | 26-bit mantissa (serial divider, 26 iterations) and an exponent | |
+| depth z0, slopes | 32 bits; 34 bits signed, saturated | the ISP's format |
+| TSP planes A, B / C | 27 bits signed saturated / 27 bits modulo | section 5d |
+| U, V | 25 bits (texel 1/256 at the texture's size), wrapped to the period unless clamped; saturated when clamped | |
+| colours | 8 bits a channel | packed: as sent. Float: round(256 f) held to 0..255 (unconfirmed). Intensity: round(256 i) held to 0..256, colour = (face x i + 128) >> 8, alpha not scaled |
+| LOD constant | 1/16 level, from 16 log2 of the texel gradients (4-bit linear mantissa) | within 4/16 level of ideal |
+| datapath | 36-bit scratch words, one 27 x 27 multiply of two differences, 56-bit accumulator | |
+
+**Datapath** (`gpu_ta.sv`). A scratch RAM of 128 words x 36 bits holds the three vertices' fields, the polygon's and
+the triangle's intermediate values (four read copies in block RAM: operands a, b, c, d). One operation a clock enters a
+nine-stage pipeline: read; the differences a - b and c - d (floats are aligned by their exponent here); the 27 x 27
+product (2 DSP blocks); a 56-bit accumulator (load, add, subtract); normalisation or the shift to the result's fixed
+point; rounding; saturation or wrap; the write. A result can be read nine clocks after its operation was issued
+(`TA_DEP`). The one division (1 / determinant) is serial, 26 clocks, beside the pipeline. A micro-program ROM (146
+operations of 64 bits, `gpu_ta_pkg.sv`, generated by `tools/gen_ta_ucode.py`, which schedules each operation as early
+as its operands allow and checks the dependences) holds a program per vertex format and one for the triangle; flags
+skip the texture, offset and Gouraud parts. The record's 16 beats come out of the same pipeline (a 16-entry queue in
+block RAM, bursts of four); the tile state (pointer 21 bits, entries left 6) is a 1024-word block RAM. The static
+registers' derived values (tiles in the clip, the clip window, the block size, the room for a new block) are
+registered, so no register-to-RAM-address or compare path is longer than one adder.
+
+**Throughput** (measured in simulation, video memory and input always ready, long strips of small triangles): **121
+clocks a triangle untextured, 139 textured** Gouraud with packed colours, of which about 8 take the vertex in, 4 its
+program, 54 (68 textured) the triangle's program, 18 the two waits for the pipeline to drain, 16 the record's beats and
+5 a tile for the list entry. That is 0.72-0.83 million triangles a second, above what the SH-4 at this clock sends (a
+store-queue burst per vertex and the game's own transform: a vertex every 150-300 clocks at best). The 50-100 clocks
+asked for are not met; what would bring it down, none of it built (estimates):
+
+| Change | Clocks a triangle | ALMs |
+|---|---|---|
+| Radix-4 divider (13 iterations) | -13 | +40 |
+| Start the record's beats when stages 1-5 are empty, not all nine | -3 | +10 |
+| The record's beats as the tail of the triangle's program (no second drain) | -9 | +20 |
+| Take the next vertex in while the record and the list entries are written | -10 to -20 | +60 (a second input buffer) |
+| Forwarding from the last two stages (dependence 7 clocks instead of 9) | -8 | +80 |
+| A second multiplier lane (two operations a clock) | -25 | +350, +2 DSP |
+
+A list's opening costs a clock a tile (the tile RAM's start pointers) and its closing about 4 clocks a tile (the end
+words): 300 tiles, five lists, about 7,500 clocks a frame.
+
+**Unconfirmed** (each isolated in one function of `ta_model.h` and one place of the RTL):
+
+* Culling senses (`culled()`): mode 2 drops triangles whose determinant, as submitted and corrected for the strip's
+  parity, is negative; mode 3 the others. Mode 1 ("small", FPU_CULL_VAL) culls nothing: it only spares work on
+  triangles that seldom cover a pixel centre.
+* Float colour rounding (`col8()`), intensity (`int9()`, `inten()`): above.
+* Lists growing downwards (TA_ALLOC_CTRL bit 20): a new block is taken at TA_NEXT_OPB - size, and the limit is a lower
+  bound. No software seen uses it.
+* The sprite: the fourth corner's depth and texture coordinates from the plane of the first three (the parallelogram),
+  two triangles (0, 1, 2) and (0, 2, 3) with one depth plane.
+* The LOD constant is taken at vertex 0 and the triangle's exponent (exact when the depths are equal; elsewhere the
+  per-pixel term of section 5d corrects it).
+* TA_ISP_LIMIT and TA_OL_LIMIT stop the writes silently; the real chip also raises error interrupts (not built: no
+  port for them yet).
+* Vertices before any accepted global parameter are dropped; a global parameter naming list 5-7 is ignored; LIST_INIT
+  and LIST_CONT forget an open list and a sprite's vertex format.
+* The records are this design's (128 bytes a triangle), not the PowerVR2's strips: software that reads the TA's output
+  back, or renders parameters it wrote itself to video memory without the TA, is not served.
+* Not built: the second volume of two-volume parameters, the object-list-set parameter, the YUV converter and
+  direct-texture areas of the TA port (areas 1 and 2 are accepted and dropped as before).
+
 ## 5b. The TSP back end as built (`rtl/gpu/tsp_shade.sv`)
 
 One pixel a clock: four texels (ARGB8888, already decoded) and the bilinear fractions, base and offset colours, the fog
@@ -485,9 +608,10 @@ PSRAMs' maximum synchronous clock.**
 | TSP front end (parameter cache, interpolation, mip level, texel addressing, texel cache, four decoders) | 3,319 (3,019 in `gpu_top`) | 21 | 62 | **measured**, closes 100 MHz |
 | TSP back end (filter, instruction, offset, fog, alpha test, blend, colour buffers, packing) | 712 (522 in `gpu_top`) | 20 | 14 | **measured**, closes 100 MHz |
 | Object-list walker (region array, object lists, ISP records) | 325 (406 with its wiring in `gpu_top`) | 0 | 0 | **measured**, closes 100 MHz |
-| `gpu_top`: the above with registers, interim command input, sequencer, write-back, SPG | 7,255 | 44 | 120 | **measured**, closes 100 MHz |
+| `gpu_top` before the TA: the above with registers, interim command input, sequencer, write-back, SPG | 7,255 | 44 | 120 | **measured**, closes 100 MHz |
 | ISP additions: punch-through, modifier volumes, pre-sort | 300-550 | 0 | 0-2 | estimate |
-| TA (FIFO, parser, conversions, per-triangle setup of the ISP and TSP records, binning) | 1,200-2,000 | 2-4 | 6-10 | estimate |
+| TA (parser, conversions, per-triangle setup of the ISP and TSP records, binning; section 5f) | 2,131 (1,908 in `gpu_top`) | 2 | 9 | **measured**, closes 100 MHz (+0.44 ns) |
+| `gpu_top` with the TA (round 5) | 8,952 | 46 | 129 | **measured**, closes 100 MHz on one seed of two (+0.064 ns) |
 | TSP remainder: table fog, background plane, punch-through path | 150-300 | 0-1 | 1 | estimate |
 | SPG and frame-buffer read-out | 300-450 | 0 | 2-4 | estimate |
 | YUV converter (YUV420 input) | 150-250 | 1-2 | 1 | estimate |
@@ -495,7 +619,7 @@ PSRAMs' maximum synchronous clock.**
 
 ### 8.2 Against the device
 
-GPU total (gpu-area.md): 9,500-11,100 ALMs, 47-51 DSP, 130-138 M10K, of which 7,255 ALMs, 44 DSP and 120 M10K are measured
+GPU total (gpu-area.md): 10,100-11,000 ALMs, 47-49 DSP, 133-137 M10K, of which 8,952 ALMs, 46 DSP and 129 M10K are measured
 (`gpu_top`). The chip-level estimate: CPU 5,500 (FIPR/FTRV serial on the FMA unit) to 6,490 (parallel dot unit), intermediate fits,
 AICA (ARM7 1,500-2,000, 64 channels 1,000-1,500, DSP 800-1,000), Holly's system side (bus, DMA, interrupts, GD-ROM, Maple)
 1,000-1,500, memory controllers (SDRAM + synchronous PSRAM: MIRLO64 measured +389 ALMs for the synchronous PSRAM controller
@@ -556,7 +680,10 @@ Round 4's mutations are scripted: `tools/gpu_mutate.sh` with `tools/gpu_mutation
 front end 12, ISP 1, `gpu_top` 5): all caught but two in `gpu_top` -- dropping the wait for an empty TSP before a
 translucent layer (the hazard needs a texel-cache miss on the previous layer's last pixel when the next layer starts
 with the same pixel; the testbench never produced it, and the simulation's check that `tsp_shade` never holds a pixel
-back would report it) and the caches' invalidation at a render's start (one render per test). Three mutants were
+back would report it) and the caches' invalidation at a render's start (one render per test).
+
+MUTPARA
+ Three mutants were
 equivalent and replaced (a square block's "along" rule, a shift whose difference is truncated away). Earlier rounds'
 deliberate bugs, checked by hand: the hazard window shortened (ISP and TSP), a compare
 mode's equality, the autosort key order, the "more layers" rule, the top-left bias, a slot freed early, the leading-zero
@@ -600,6 +727,13 @@ Clean room. Read for behaviour and register/format names only; no code or tables
   tile, an empty list as `0x80000000`; `pvr_regs.h`: ISP_START `0x014` (written `0xFFFFFFFF`), ISP_VERTBUF_ADDR `0x020`,
   ISP_TILEMAT_ADDR `0x02C`, FPU_PARAM_CFG `0x07C` (written `0x0027df77`: bit 21 taken as region type 2 -- the bit's
   meaning is from memory, unconfirmed). Bits 30 (z-keep) and 28 are not interpreted.
+* Round 5 (tile accelerator): KallistiOS `pvr.h`, `pvr_header.h`, `pvr_regs.h` (BSD): the parameter control word, the
+  polygon, sprite and modifier-volume headers, the vertex layouts (`pvr_vertex_t` and its packed-colour, float-colour,
+  intensity, 16-bit UV, sprite and modifier-volume variants: 32 or 64 bytes), end of list, user clip, the TA registers'
+  offsets and TA_ALLOC_CTRL's fields; `pvr_buffers.c`: where software expects each list's object pointer blocks (list
+  after list from TA_OL_BASE, tile after tile) and TA_NEXT_OPB_INIT after them. The arithmetic, the records and the
+  micro-programmed datapath are this design's own. The points listed as unconfirmed in section 5f are from memory of
+  public descriptions (Marcus Comstedt's pages, the dcemulation wiki) or plain guesses, and are marked as such.
 * Not looked at: emulator sources (flycast, reicast, redream) and any Sega SDK document.
 * MIRLO64 (same author): `docs/rdp.md`, `docs/psram.md`, `docs/mips.md` for the Pocket's measured memory figures and area
   ceiling. No code taken.
@@ -612,14 +746,15 @@ The GPU as one block for the combined CPU + GPU design: plain synchronous ports 
 |---|---|---|
 | Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM (now inside the TSP front end; a register access to it while a palette texture is being looked up replays that quad). Used by the hardware: STARTRENDER (0x014, a write starts the object-list walker), REGION_BASE (0x02C), FPU_PARAM_CFG
 (0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T (the background colour until the background plane exists), FOG_COL_RAM, TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
-| TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Until the TA is built, a burst on area 3 is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. `ta_ready` is low while the object-list walker renders (round 4). |
+| TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Round 5: area 0 (polygon) goes to the tile accelerator, 32 bytes a parameter, whatever `ta_last` says (section 5f); areas 1 and 2 are accepted and dropped; area 3 is dropped too unless the simulation parameter `INTERIM` is 1, when a burst on it is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. `ta_ready` is low while the object-list walker renders (round 4). |
 | Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB 64-bit view; one request at a time, `vm_rd_last` on its last beat. Shared (round 4) by the object-list walker (region entries as single beats, list blocks and ISP records as bursts) and the TSP front end (first): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
 | Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order. |
-| Interrupts | `irq_render_done, irq_list_end[4:0], irq_vblank_in, irq_vblank_out, irq_hblank` | one-clock pulses; the list ends are zero until the TA exists. |
+| Interrupts | `irq_render_done, irq_list_end[4:0], irq_vblank_in, irq_vblank_out, irq_hblank` | one-clock pulses; round 5: `irq_list_end[l]` when the TA has closed list l (0 opaque, 1 opaque modifier volume, 2 translucent, 3 translucent modifier volume, 4 punch-through). |
 | Video | `vid_ce, vid_hs, vid_vs, vid_de, vid_rgb[23:0]` | a pixel every four clocks (25 MHz); line and frame lengths from SPG_LOAD (800 x 525 when zero), blanking from SPG_HBLANK / SPG_VBLANK; the picture is the border colour until the frame-buffer read-out is built. |
 
 Parameters: `L` (ISP pixels a clock, 4), `AUTOSORT` (1), `YUV` (round 4: the texel decoders' YUV conversion, 1 logic, 0 DSP
-blocks). The tag of an interim TRI command is the address of the triangle's TSP record in 32-byte units (section 5d): the
+blocks), `INTERIM` (round 5, new, default 0: 1 keeps the interim ISP commands on area 3, for the tile-centric simulations
+only). The tag of an interim TRI command is the address of the triangle's TSP record in 32-byte units (section 5d): the
 testbench (and later the TA) writes the record to video memory.
 
 Inside, besides the ISP and the TSP back end: the register RAM (512 words), the interim command decoder, a tile sequencer
@@ -632,6 +767,23 @@ FB_W_SOF1 with FB_W_LINESTRIDE; the 888-packed format is written as 0888 until t
 sync generator. `sim/gpu/tb_gpu.cpp` runs it end to end against the models (random tiles of opaque and translucent
 triangles with their TSP records and textures, every pack mode, dither, random latency and stalls of the video memory): 24
 seeds pass.
+
+**Round 5 changes to this interface** (for whoever instantiates `gpu_top`):
+
+* No port added, removed or resized. New parameter `INTERIM` (default 0; the chip is built with 0).
+* The TA port's area 0 is now consumed by the tile accelerator: `ta_ready` for area 0 is the TA's (low while it works
+  on a parameter: 120-140 clocks after a vertex that completes a triangle, plus the list sweeps). `ta_ready` depends
+  on `ta_area` combinationally (one multiplexer), as it already depended on nothing else of the port.
+* New registers: TA_OL_BASE `0x124`, TA_ISP_BASE `0x128`, TA_OL_LIMIT `0x12C`, TA_ISP_LIMIT `0x130`, TA_NEXT_OPB `0x134`
+  and TA_ITP_CURRENT `0x138` (read only), TA_GLOB_TILE_CLIP `0x13C`, TA_ALLOC_CTRL `0x140`, TA_LIST_INIT `0x144`,
+  TA_LIST_CONT `0x160`, TA_NEXT_OPB_INIT `0x164`.
+* The video memory write channel now also carries the TA's writes: single beats with four byte enables (an object-list
+  word) and bursts of four full beats (a record's quarter), besides the write-back's bursts. The owner changes only
+  between bursts.
+* `irq_list_end[4:0]` now pulses.
+* Private formats: unchanged (object-list entries, ISP record, TSP record: sections 5e, 4.3, 5d). The record number in
+  a list entry is the record's address / 128; the walker and `isp_tile`, `tsp_front` were not touched.
+* Files added: `rtl/gpu/gpu_ta.sv`, `rtl/gpu/gpu_ta_pkg.sv` (generated; the package must be compiled first).
 
 ### 11.1 2026-11-10: timing and area inside `dc_top` (branch `gpu-opt`)
 

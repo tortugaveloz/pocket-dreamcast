@@ -11,11 +11,13 @@ Everything in this file is **measured** unless the row says *estimate*.
 
 ## Blocks built
 
-Current versions (round 4; all close at 100 MHz by the criterion above):
+Current versions (rounds 4 and 5; all close at 100 MHz by the criterion above):
 
 | Block | Configuration | ALMs | Registers | M10K | DSP | Setup slack 85 C / 0 C (ns), s1; s2 | Hold, worst (ns) | Fmax 85 C (MHz) | Closes |
 |---|---|---|---|---|---|---|---|---|---|
-| **`gpu_top`** (ISP, object-list walker, TSP front end, TSP back end, registers, sequencer, write-back, sync generator) | balanced, YUV in logic | **7,255 (7,248-7,261)** | 9,525 (9,504-9,546) | **120** | **44** | +0.134 / +0.265; +0.394 / +0.453 | +0.016 | 102.7 (101.4-104.1) | **yes (both)** |
+| **`gpu_top` with the tile accelerator** (round 5: ISP, walker, TSP front and back end, TA, registers, sequencer, write-back, sync generator; `INTERIM` = 0) | balanced, YUV in logic | **8,952 (8,947-8,957)** | 11,374 (11,343-11,404) | **129** | **46** | +0.064 / +0.240; +0.006 / -0.007 | s1 +0.001, s2 -0.011 | 100.4 (100.1-100.6) | yes (s1) |
+| Tile accelerator (`gpu_ta`) | | 2,131 (2,126-2,136) | 1,852 (1,845-1,859) | 9 | 2 | +0.684 / +0.446; +0.759 / +0.436 | s1 +0.110, s2 +0.035 | 107.8 (107.3-108.2) | yes (both) |
+| `gpu_top` before the TA (commit `231ec50`; ISP, object-list walker, TSP front end, TSP back end, registers, sequencer, write-back, sync generator) | balanced, YUV in logic | **7,255 (7,248-7,261)** | 9,525 (9,504-9,546) | **120** | **44** | +0.134 / +0.265; +0.394 / +0.453 | +0.016 | 102.7 (101.4-104.1) | **yes (both)** |
 | `gpu_top` before the walker (commit `e64b9bc`) | balanced, YUV in logic | 6,849 (6,848-6,850) | 8,950 (8,931-8,969) | 120 | 44 | +0.358 / +0.433; +0.716 / +0.498 | s1 -0.003, s2 +0.042 | 105.7 (103.7-107.7) | yes (s2) |
 | Object-list walker (`gpu_olw`) | | 325 (324-325) | 514 (512-516) | 0 | 0 | +3.291 / +3.613; +3.403 / +3.683 | +0.161 | 180.4 | yes (both) |
 | ISP (`isp_tile`): 1/w in the tag sets, stage control in flip-flops | L = 4, autosort | 2,849 (2,848-2,850) | 3,452 (3,446-3,457) | 36 | 2 | -0.427 / -0.307; +0.712 / +0.704 | +0.147 | 101.8 (95.9-107.7) | yes (s2) |
@@ -37,7 +39,22 @@ walker cost 406 ALMs in `gpu_top` (7,255 against 6,849): its own 184 and about 2
 colours 8), write-back 1. M10K: ISP 36, front end 62 (texel cache 33, parameter cache 21, reciprocal table and delay
 lines 8), back end 14, the rest 8.
 
-**Latest checkpoint for the combined CPU + GPU fit: commit `231ec50` on branch `gpu`** (`rtl/gpu/gpu_top.sv` with
+**checkpoint with TA: `8b4f792`** (branch `gpu`). `gpu_top` with the tile accelerator closes 100 MHz standalone on seed
+1 of 2 (worst setup +0.064 ns at 85 C, worst hold +0.001 ns; seed 2 misses by 0.007 ns of setup and 0.011 ns of hold).
+The margin is thin and it is not the TA's: in seed 1 the twelve worst path groups are `isp_tile`'s `s4_tag` / `s4_z` /
+`s4_cp` / `s4_zb` into the candidate RAMs (+0.06 to +0.56) and `tsp_texel` (+0.41, +0.60), which the timing work on
+branch `gpu-opt` addresses; no path of `gpu_ta` is under +0.6 ns there, and standalone the TA has +0.44 ns (0 C) on
+both seeds (aim was +0.5). Inside `gpu_top` (seed 1): TA 1,908 ALMs, ISP 2,426, TSP front end 2,957, back end 518,
+walker 187, the rest 952. The TA added 1,697 ALMs, 2 DSP and 9 M10K to `gpu_top` (the interim decoder's capture is gone
+with `INTERIM` = 0, but its 384-bit buffer stays: the walker fills it). Tests at this commit: `tb_ta` 12 seeds, `tb_gpu`
+`+ta=1` 8 seeds (the TA's real parameter stream in, the frame buffer predicted by the models), interim (`make gpu`,
+`INTERIM` = 1) and `+walker=1` 8 seeds each; mutations in docs/gpu.md 9. New since `231ec50`: `rtl/gpu/gpu_ta.sv`,
+`rtl/gpu/gpu_ta_pkg.sv`; interface changes in docs/gpu.md 11 (no port changed).
+
+The TA's rate, measured in simulation: 121 clocks a triangle untextured, 139 textured (docs/gpu.md 5f, with the
+options to lower it).
+
+Earlier checkpoint for the combined CPU + GPU fit: commit `231ec50` on branch `gpu` (`rtl/gpu/gpu_top.sv` with
 `gpu_olw`, `isp_tile`, `tsp_front`, `tsp_tcache`, `tsp_texel` (and `tsp_texdec`), `tsp_shade`, `gpu_delay`, `gpu_sdpram`,
 `gpu_tdpram`): `gpu_top` closes 100 MHz standalone on both seeds (no negative setup or hold slack in any corner), its
 end-to-end test passes in both modes (`sim/gpu`, `make gpu`; interim commands and `+walker=1`: 24 seeds each and 60-tile
@@ -100,7 +117,7 @@ ALMs, back to ~5 clocks a pair), L = 2 (about -900).
 | Block | ALMs | DSP | M10K | Basis |
 |---|---|---|---|---|
 | ISP additions: punch-through (the TSP's alpha test answering the ISP), modifier volumes, pre-sort | 300-550 | 0 | 0-2 | logic counted from the design of docs/gpu.md 5.6 |
-| TA: FIFO, parser, conversions, per-triangle setup (ISP record and the TSP record of 5d: planes, U/V, colours, K), binning | 1,200-2,000 | 2-4 | 6-10 | one shared multiplier, sequenced; the TSP record needs more setup than round 1 assumed |
+| TA: **built in round 5, measured 1,908 ALMs in `gpu_top` (2,131 standalone), 2 DSP, 9 M10K**; the estimate was | 1,200-2,000 | 2-4 | 6-10 | one shared multiplier, sequenced; the TSP record needs more setup than round 1 assumed |
 | TSP remainder: table fog (density product, 128-entry table, interpolation), background plane, punch-through path | 150-300 | 0-1 | 1 | |
 | SPG and frame-buffer read-out | 300-450 | 0 | 2-4 | |
 | YUV converter (TA's YUV420 -> YUV422 path) | 150-250 | 1-2 | 1 | |
@@ -110,9 +127,14 @@ ALMs, back to ~5 clocks a pair), L = 2 (about -900).
 
 | | ALMs | DSP | M10K |
 |---|---|---|---|
-| Measured: `gpu_top` (ISP L = 4 with autosort, object-list walker, TSP front end and back end, registers, palette, sequencer, write-back, SPG) | 7,255 | 44 | 120 |
-| Estimated: the blocks not built (table above) | 2,250-3,850 | 3-7 | 10-18 |
-| **GPU, complete (estimate)** | **9,500-11,100** | **47-51** | **130-138** |
+| Measured: `gpu_top` (ISP L = 4 with autosort, object-list walker, TSP front end and back end, tile accelerator, registers, palette, sequencer, write-back, SPG) | 8,952 | 46 | 129 |
+| Estimated: the blocks not built (table above, without the TA; modifier volumes and punch-through in the TA and walker +100-200) | 1,150-2,050 | 1-3 | 4-8 |
+| **GPU, complete (estimate)** | **10,100-11,000** | **47-49** | **133-137** |
+
+Round 5 measured the TA at 1,908 ALMs in `gpu_top`, at the top of its 1,200-2,000 estimate (the TSP record's planes, the
+micro-program ROM in logic and the 36-bit scratch RAM's four read ports are the bulk): the complete GPU moves from
+9,500-11,100 to 10,100-11,000, before whatever branch `gpu-opt` saves in the older blocks. The chip-level paragraph
+below still uses the round-4 figure; add about 300 ALMs to its mid-point.
 
 Round 4 measured the TSP front end at 3,019 ALMs inside `gpu_top` (3,319 standalone), against round 1's 1,800-2,800 for
 it: the texel cache with its four decoders is about half of it. The walker measured 406 ALMs in `gpu_top` against 300-400
@@ -126,3 +148,21 @@ parallel dot unit; AICA, Holly's system side, the memory controllers and the APF
 6,100-8,100 ALMs. With the CPU at 5,500 the console comes to about **20,900-24,600 ALMs** (21,900-25,600 with the parallel
 dot unit) against a practical ceiling of about 18,000: **2,900-7,600 ALMs too many**. DSP blocks: GPU 47-51 + CPU 4-8 +
 AICA 3-5 = 54-64 of 66: **tight**. Block RAM (about 200-230 of 308) fits.
+
+## Tile accelerator: options to make it smaller or faster (none applied; estimates unless marked)
+
+| Option | ALMs | Other | Cost |
+|---|---|---|---|
+| Micro-program ROM in a block RAM instead of logic (146 x 64 bits; needs its address a clock early) | -150 to -200 | +2 M10K | one more clock per program start |
+| Scratch RAM with two read ports and two clocks an operation | -40 | -2 M10K | about +50 clocks a triangle: not wanted |
+| Offset colour flat per polygon (no d/dx, d/dy of the offset colour) | -30 | -6 clocks a triangle with offset | specular loses its gradient; saves 4 DSP in the TSP front end (docs/gpu.md 8.3) |
+| 16-bit packed tile state (pointer relative to TA_OL_BASE) | -15 | 0 | lists limited to 512 KB |
+| Drop the "lists grow downwards" option | -25 | | unconfirmed feature unused by known software |
+| Drop intensity colours' face-colour multiply in the TA (do it per vertex in the shared multiplier: already so) | 0 | | - |
+| Drop the user clip's "outside" mode | -20 | | rare, visible when used |
+| Serial divider shared with a narrower (20-bit) quotient | -15 | -6 clocks | planes lose 6 bits: visible on large triangles, not advised |
+| Record's beats straight from the scratch RAM without the 16-entry queue | -30 | -1 M10K | write channel must take four beats without a stall |
+
+Faster (docs/gpu.md 5f): radix-4 divider -13 clocks (+40 ALMs), earlier record start -3 (+10), record as the program's
+tail -9 (+20), next vertex taken in during the record -10 to -20 (+60), forwarding -8 (+80), second multiplier lane
+-25 (+350, +2 DSP).
