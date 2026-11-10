@@ -11,6 +11,12 @@
 // Punch-through (docs/gpu.md 5.6): a layer's pixels are decided by the TSP's alpha test. cm_valid says that the pixel
 // cm_pix of the last pass passed it: its depth is written and the pixel takes no part in the tile's later punch-through
 // passes. No command is sent between a punch-through pass's END and the last of its cm_valid.
+// Modifier volumes (docs/gpu.md 5.7, MODVOL = 1): a TRI with in_mv, in an opaque pass after the pass's own triangles,
+// is a face of a volume: it writes no depth and no tag; where it is at or in front of the pixel's depth it flips the
+// pixel's parity. in_cmp is the volume instruction: 1 (2) = the last triangle of an inclusion (exclusion) volume --
+// once it has gone through, the parity is folded into the pixel's shadow bit (set where the parity is odd; cleared
+// for an exclusion volume) and cleared. in_void: the TRI has no triangle, it is a volume's end alone (the tile holds
+// faces of the volume but not its last triangle). The shadow bits are read by the TSP with the pass's tags (tsp_shd).
 // Triangle record (written by the TA, docs/gpu.md 4.3): vertices x,y in 1/16 pixel (signed 20 bits), ordered so that the
 // edge functions are >= 0 inside; bias[e] = 1 excludes the pixels exactly on edge e (top-left rule decided by the TA);
 // depth (1/w) as a block-fixed plane: ze = the exponent field of the largest vertex depth, z0 = vertex 0's depth as a
@@ -24,6 +30,7 @@
 module isp_tile #(
     parameter int L        = 4,                 // pixels a clock: 2, 4 or 8
     parameter bit AUTOSORT = 1'b1,              // translucent autosort passes (candidate buffers)
+    parameter bit MODVOL   = 1'b1,              // modifier volumes (the parity and shadow buffers)
     parameter int AW       = $clog2(1024 / L)   // address bits of a lane's bank
 ) (
     input  logic        clk,
@@ -46,6 +53,8 @@ module isp_tile #(
     input  logic [23:0] in_tag,
     input  logic [2:0]  in_cmp,
     input  logic        in_zwd,
+    input  logic        in_mv,                  //       a modifier volume's triangle (in_cmp: the volume instruction)
+    input  logic        in_void,                //       ... without a triangle: the volume's end alone
     // ---- end of a pass
     output logic        done_valid,
     output logic        done_set,
@@ -61,6 +70,7 @@ module isp_tile #(
     output logic [L*24-1:0] tsp_tag,
     output logic [L-1:0] tsp_hit,               // the pixel has a tag from this pass (else: background / no layer)
     output logic [L*31-1:0] tsp_z,              // the fragment's depth (1/w as a float without the sign), for the TSP
+    output logic [L-1:0] tsp_shd,               // the pixel is inside the pass's modifier volumes
     input  logic        tsp_release,
     input  logic        tsp_release_set,
     output logic        idle
@@ -92,13 +102,14 @@ module isp_tile #(
     logic [1:0]  sw_set;
     logic        pipe_idle;
     logic        p0_free;
+    logic        cmb_pend;                      // a volume's last triangle is in: nothing is taken until it is folded
 
     always_comb begin
         case (in_op)
-            OP_TILE: in_ready = !sweeping && pipe_idle;
-            OP_PASS: in_ready = !sweeping && pipe_idle && !set_busy[~s];
-            OP_TRI:  in_ready = !sweeping && p0_free;
-            default: in_ready = !sweeping && pipe_idle;
+            OP_TILE: in_ready = !sweeping && pipe_idle && !cmb_pend;
+            OP_PASS: in_ready = !sweeping && pipe_idle && !cmb_pend && !set_busy[~s];
+            OP_TRI:  in_ready = !sweeping && p0_free && !cmb_pend;
+            default: in_ready = !sweeping && pipe_idle && !cmb_pend;
         endcase
     end
     wire acc = in_valid && in_ready;
@@ -147,7 +158,7 @@ module isp_tile #(
     //   input (RO) is built in place and the next triangle's products start when the walker has taken it.
     // =====================================================================================================
     localparam int MW = 8 + 32 + 34 + 34 + 24 + 3 + 1;     // ze, z0, dzx, dzy, tag, cmp, zwd
-    logic p0_v;
+    logic p0_v, p0_mv, ro_mv;
     logic signed [19:0] p0_x [3], p0_y [3];
     logic [2:0]  p0_bias;
     logic [MW-1:0] p0_meta;
@@ -197,7 +208,7 @@ module isp_tile #(
             p0_v <= 1'b0; cst <= '0; issuing <= 1'b0; k <= '0;
         end else begin
             if (tri_acc) begin
-                p0_v <= 1'b1; cst <= 2'd0; p0_bias <= in_bias;
+                p0_v <= !(in_mv && in_void && MODVOL); cst <= 2'd0; p0_bias <= in_bias; p0_mv <= in_mv && MODVOL && !kind;
                 p0_x[0] <= in_x0; p0_y[0] <= in_y0; p0_x[1] <= in_x1; p0_y[1] <= in_y1; p0_x[2] <= in_x2; p0_y[2] <= in_y2;
                 p0_meta <= {in_ze, in_z0, in_dzx, in_dzy, in_tag, in_cmp, in_zwd};
             end else if (p0_v) case (cst)
@@ -291,7 +302,7 @@ module isp_tile #(
             m2_s <= 45'(m1_p1) + 45'(m1_p2) + 45'(m1_add);
             if (start) begin
                 ro_busy <= 1'b1;
-                ro_seg0 <= bseg0; ro_seg1 <= bseg1; ro_by0 <= bby0; ro_by1 <= bby1; ro_meta <= p0_meta;
+                ro_seg0 <= bseg0; ro_seg1 <= bseg1; ro_by0 <= bby0; ro_by1 <= bby1; ro_meta <= p0_meta; ro_mv <= p0_mv;
             end
             if (m2_v) case (m2_k)
                 3'd3: zlo <= m2_s;
@@ -326,6 +337,7 @@ module isp_tile #(
     logic [23:0] w_tag;
     logic [2:0]  w_cmp;
     logic        w_zwd;
+    logic        w_mv, s1_mv, s2_mv, s3_mv, s4_mv;      // the segment is a modifier volume's
 
     logic s1_v, s2_v, s3_v, s4_v;
     logic s2_cm, s3_cm, s4_cm;                  // the stage holds a punch-through pixel that passed the alpha test (cm_valid)
@@ -359,6 +371,10 @@ module isp_tile #(
             for (int e = 0; e < 3; e++) begin w_edx[e] <= {ro_ea[e], 4'b0}; w_edy[e] <= {ro_eb[e], 4'b0}; end
             {w_ze, w_dzx, w_dzy, w_tag, w_cmp, w_zwd} <= {ro_meta[MW-1 -: 8], ro_meta[MW-41 -: 34], ro_meta[MW-75 -: 34],
                                                           ro_meta[27:4], ro_meta[3:1], ro_meta[0]};
+            // a volume's face counts where it is at or in front of the pixel's depth (compare mode 6); its compare
+            // field is the volume instruction
+            w_mv <= ro_mv;
+            if (ro_mv) w_cmp <= 3'd6;
         end else if (w_adv) begin
             if (w_last) w_v <= 1'b0;
             else if (w_rowend) begin
@@ -382,7 +398,7 @@ module isp_tile #(
         if (rst) s1_v <= 1'b0;
         else begin
             s1_v <= w_adv;
-            s1_a <= w_a; s1_ze <= w_ze; s1_tag <= w_tag; s1_cmp <= w_cmp; s1_zwd <= w_zwd;
+            s1_a <= w_a; s1_ze <= w_ze; s1_tag <= w_tag; s1_cmp <= w_cmp; s1_zwd <= w_zwd; s1_mv <= w_mv;
             for (int i = 0; i < L; i++) begin
                 logic signed [EW-1:0] e0, e1, e2, z;
                 e0 = w_e[0] + EW'(w_edx[0]) * i;
@@ -405,7 +421,7 @@ module isp_tile #(
         else begin
             s2_v <= s1_v || cm_valid; s2_cm <= cm_valid;
             s2_a <= rd_a; s2_in <= cm_valid ? L'(1) << cm_pix[LG-1:0] : s1_in;
-            s2_ze <= s1_ze; s2_tag <= s1_tag; s2_cmp <= s1_cmp; s2_zwd <= s1_zwd;
+            s2_ze <= s1_ze; s2_tag <= s1_tag; s2_cmp <= s1_cmp; s2_zwd <= s1_zwd; s2_mv <= s1_mv && !cm_valid;
             for (int i = 0; i < L; i++) begin
                 logic [5:0] lz;
                 lz = 6'd32;
@@ -452,12 +468,17 @@ module isp_tile #(
     logic [63:0] cq0 [L], cq1 [L];              // candidates: {stamp, z, tag}
     logic [L-1:0] s4_dok;                       // inside the triangle and the depth test passed
     logic [L-1:0] s4_gtp, s4_bet, s4_ccv;       // layers: beyond the previous pass's key; before the current candidate
+    logic [2*L+8:0] mq;                         // modifier volumes: {tile stamp, parity, shadow} of the segment
+    logic [L-1:0] s4_mpar, s4_mres;
     always_ff @(posedge clk) begin
         if (rst) begin s3_v <= 1'b0; s4_v <= 1'b0; s3_cm <= 1'b0; s4_cm <= 1'b0; end
         else begin
             s3_v <= s2_v; s4_v <= s3_v; s3_cm <= s2_cm; s4_cm <= s3_cm;
             s3_a <= s2_a; s3_in <= s2_in; s3_tag <= s2_tag; s3_cmp <= s2_cmp; s3_zwd <= s2_zwd;
             s4_a <= s3_a; s4_tag <= s3_tag; s4_zwd <= s3_zwd;
+            s3_mv <= s2_mv; s4_mv <= s3_mv;
+            s4_mpar <= (mq[2*L+8:2*L] == tc) ? mq[2*L-1:L] : '0;
+            s4_mres <= (mq[2*L+8:2*L] == tc) ? mq[L-1:0] : '0;
             for (int i = 0; i < L; i++) begin
                 logic [31:0] n; logic [8:0] e;
                 n = s2_z[i] << s2_lz[i][4:0];
@@ -488,6 +509,8 @@ module isp_tile #(
 
     // ---- S4: the buffers are written at the end of this cycle
     logic [L-1:0] we_d, we_t, we_c;
+    wire we_mv = s4_v && s4_mv && (|s4_dok);    // a volume's face: the parity of the pixels it counts for flips
+    wire [2*L+8:0] wd_mv = {tc, s4_mpar ^ s4_dok, s4_mres};
     logic [39:0] wd_d [L];
     logic [63:0] wd_t [L];
     logic [63:0] wd_c [L];
@@ -509,9 +532,9 @@ module isp_tile #(
                 we_t[i] = s4_v && cok && s4_bet[i];
                 if (s4_v && cok && (!s4_bet[i] || s4_ccv[i])) more_c = 1'b1;
             end else begin
-                we_d[i] = s4_v && s4_dok[i] && !s4_zwd;
+                we_d[i] = s4_v && s4_dok[i] && !s4_zwd && !s4_mv;
                 we_c[i] = 1'b0;
-                we_t[i] = s4_v && s4_dok[i];
+                we_t[i] = s4_v && s4_dok[i] && !s4_mv;
             end
             wd_d[i] = {tc, s4_z[i]};
             wd_t[i] = {ps[s], s4_z[i], s4_tag};
@@ -524,10 +547,54 @@ module isp_tile #(
         else if (more_c) more <= 1'b1;
     end
 
+    // ---- modifier volumes: a volume's last triangle is in (cmb_pend). Once the pipeline is empty every word of the
+    //      parity buffer is read (two clocks from the address to the word) and, where its parity is not zero, written
+    //      back with the parity folded into the shadow bits; the shadow bits go to the set's shadow buffer as well
+    logic cmb_excl, cmb_run, mv_dirty, cb_v1, cb_v2;
+    logic [AW-1:0] cb_cnt, cb_a1, cb_a2;
+    wire  cb_fresh = mq[2*L+8:2*L] == tc;
+    wire  cb_we    = cb_v2 && cb_fresh && (|mq[2*L-1:L]);
+    wire [L-1:0] cb_res = cmb_excl ? (mq[L-1:0] & ~mq[2*L-1:L]) : (mq[L-1:0] | mq[2*L-1:L]);
+    always_ff @(posedge clk) begin
+        if (rst || !MODVOL) begin
+            cmb_pend <= 1'b0; cmb_run <= 1'b0; mv_dirty <= 1'b0; cb_v1 <= 1'b0; cb_v2 <= 1'b0;
+        end else begin
+            cb_v1 <= cmb_run; cb_a1 <= cb_cnt; cb_v2 <= cb_v1; cb_a2 <= cb_a1;
+            if (we_mv) mv_dirty <= 1'b1;
+            if (acc && in_op == OP_PASS) mv_dirty <= 1'b0;
+            if (tri_acc && in_mv && !kind && in_cmp[1:0] != 2'd0) begin cmb_pend <= 1'b1; cmb_excl <= in_cmp[1]; end
+            if (cmb_run) begin
+                cb_cnt <= cb_cnt + 1'b1;
+                if (cb_cnt == AW'(D - 1)) cmb_run <= 1'b0;
+            end else if (cmb_pend && pipe_idle && !cb_v1 && !cb_v2) begin
+                if (mv_dirty) begin cmb_run <= 1'b1; cb_cnt <= '0; end
+                else cmb_pend <= 1'b0;
+            end
+            if (cb_v2 && !cb_v1) begin cmb_pend <= 1'b0; mv_dirty <= 1'b0; end
+        end
+    end
+    logic [L+8:0] sq0, sq1, sq0_r, sq1_r;       // shadow buffers: {pass stamp, shadow} of the segment
+    generate if (MODVOL) begin : g_mv
+        gpu_sdpram #(.W(2*L+9), .D(D), .OREG(1'b1)) u_par (.clk, .we(sweeping ? sw_depth : cb_v2 ? cb_we : we_mv),
+            .wa(sweeping ? sw_cnt : cb_v2 ? cb_a2 : s4_a),
+            .wd(sweeping ? (2*L+9)'(0) : cb_v2 ? {tc, L'(0), cb_res} : wd_mv),
+            .ra(cmb_run ? cb_cnt : s1_a), .q(mq));
+        gpu_sdpram #(.W(L+9), .D(D)) u_shd0 (.clk, .we(sweeping ? sw_set[0] : (cb_we && !s)), .wa(sweeping ? sw_cnt : cb_a2),
+            .wd(sweeping ? (L+9)'(0) : {ps[0], cb_res}), .ra(tsp_addr), .q(sq0));
+        gpu_sdpram #(.W(L+9), .D(D)) u_shd1 (.clk, .we(sweeping ? sw_set[1] : (cb_we && s)), .wa(sweeping ? sw_cnt : cb_a2),
+            .wd(sweeping ? (L+9)'(0) : {ps[1], cb_res}), .ra(tsp_addr), .q(sq1));
+    end else begin : g_nomv
+        assign mq = '0;
+        assign sq0 = '0;
+        assign sq1 = '0;
+    end endgenerate
+
     // ---- the buffers: one bank per lane. The TSP's reads come out two clocks after the address.
     logic [63:0] tq0 [L], tq1 [L];
     logic tsp_set_r, tsp_set_rr;
-    always_ff @(posedge clk) begin tsp_set_r <= tsp_set; tsp_set_rr <= tsp_set_r; end
+    always_ff @(posedge clk) begin tsp_set_r <= tsp_set; tsp_set_rr <= tsp_set_r; sq0_r <= sq0; sq1_r <= sq1; end
+    wire [L+8:0] sq = tsp_set_rr ? sq1_r : sq0_r;
+    assign tsp_shd = (sq[L+8:L] == ps[tsp_set_rr]) ? sq[L-1:0] : '0;
 
     genvar i;
     generate for (i = 0; i < L; i++) begin : bank
@@ -558,5 +625,5 @@ module isp_tile #(
     end endgenerate
 
     assign pipe_idle = !p0_v && !issuing && !m0_v && !m1_v && !m2_v && !ro_busy && !w_v && !s1_v && !s2_v && !s3_v && !s4_v;
-    assign idle = pipe_idle && !sweeping;
+    assign idle = pipe_idle && !sweeping && !cmb_pend;
 endmodule

@@ -6,7 +6,9 @@
 #include <vector>
 #include <algorithm>
 static const int L = LANES, LG = (L == 2 ? 1 : L == 4 ? 2 : 3), D = 1024 / L;
-struct Rec { int32_t x[3], y[3]; int bias[3]; int ze; uint32_t z0; int64_t dzx, dzy; uint32_t tag; int cmp, zwd; };
+// mv: a modifier volume's triangle (cmp is then the volume instruction: 1 / 2 = last of an inclusion / exclusion volume);
+// mv = 2: no triangle, the volume's end alone
+struct Rec { int32_t x[3], y[3]; int bias[3]; int ze; uint32_t z0; int64_t dzx, dzy; uint32_t tag; int cmp, zwd; int mv = 0; };
 struct FTri { double x[3], y[3], z[3]; uint32_t tag; int cmp, zwd; };
 
 static int64_t sext(int64_t v, int b) { return (v << (64 - b)) >> (64 - b); }
@@ -99,5 +101,6 @@ template <class F> static void raster(const Rec &r, int tx, int ty, F f) {
 }
 
 // ---- the expected result of a pass
-struct PassRes { bool trans, more; std::vector<uint32_t> tag; std::vector<uint8_t> hit; std::vector<uint32_t> z; bool pt = false; };
+struct PassRes { bool trans, more; std::vector<uint32_t> tag; std::vector<uint8_t> hit; std::vector<uint32_t> z; bool pt = false;
+                 std::vector<uint8_t> shd; };      // shd: the pixel is inside the pass's modifier volumes (empty: none)
 

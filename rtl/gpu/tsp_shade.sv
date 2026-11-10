@@ -11,6 +11,8 @@
 //   lerp(a, b, f) = a + (((b - a) * f + 128) >> 8)      bilinear: f = 0..255 (in 256ths)
 //   blend(a, b, f) = lerp(a, b, f + f[7])               decal alpha, fog: f = 255 gives exactly b
 //   mul(x, y)     = (x * (y + y[7])) >> 8               modulate, blend factors: y = 255 is exactly 1
+// A pixel in a modifier volume's shadow (in_shd) has its base and offset colours' R, G and B multiplied by shad_f first:
+// (c * shad_f) >> 8 (docs/gpu.md 5.7), the products made at stage 2, ahead of the instruction's operands.
 // The colour buffer is read at the end of stage 8 and written at the end of stage 13: a pixel in stages 1-5 holds the
 // input back (a translucent layer of the same pixel right behind it). HOLD = 0 leaves that check out (in_ready is 1):
 // for a producer that never sends a pixel twice within five clocks (gpu_top's sequencer starts a layer on an empty
@@ -38,10 +40,12 @@ module tsp_shade #(
     input  logic        in_fogv,                // its colour: fog_col_vert, else fog_col
     input  logic [2:0]  in_sf, in_df,           // blend factors
     input  logic        in_at,                  // alpha test (punch-through)
+    input  logic        in_shd,                 // in a modifier volume's shadow
     // ---- global registers
     input  logic [23:0] fog_col,                // FOG_COL_RAM
     input  logic [23:0] fog_col_vert,           // FOG_COL_VERT
     input  logic [7:0]  at_ref,
+    input  logic [8:0]  shad_f,                 // the shadow's factor, 0..256 (FPU_SHAD_SCALE's 7:0, 255 made 256)
     // ---- a pixel has left the last stage: its place, and whether it was written (the alpha test)
     output logic        ao_valid,
     output logic [9:0]  ao_pix,
@@ -105,7 +109,8 @@ module tsp_shade #(
 `endif
 
     // control carried as far as it is needed, in delay lines (block RAM): the value of input field X at stage k is X_k
-    logic [31:0] base4, base6, off6;
+    logic [7:0]  base4a, base6a;                // alpha; R, G and B come scaled from stage 2 (s4_b, b6, o6)
+    logic [23:0] b6, o6;
     logic [1:0]  inst4, inst6;
     logic        tex6, ua6, offs6;
     logic [7:0]  fogf6, fogf7;
@@ -115,9 +120,9 @@ module tsp_shade #(
     logic        at8, at9, at10;
     logic [9:0]  pix8, pix13;
     logic        buf8, buf13;
-    gpu_delay #(.W(34), .N(4))  u_d4  (.clk, .d({in_base, in_inst}), .q({base4, inst4}));
-    gpu_delay #(.W(78), .N(6))  u_d6  (.clk, .d({in_base, in_off, in_tex, in_inst, in_ua, in_offs, in_fogf, in_fogv}),
-                                       .q({base6, off6, tex6, inst6, ua6, offs6, fogf6, fogv6}));
+    gpu_delay #(.W(10), .N(4))  u_d4  (.clk, .d({in_base[31:24], in_inst}), .q({base4a, inst4}));
+    gpu_delay #(.W(22), .N(6))  u_d6  (.clk, .d({in_base[31:24], in_tex, in_inst, in_ua, in_offs, in_fogf, in_fogv}),
+                                       .q({base6a, tex6, inst6, ua6, offs6, fogf6, fogv6}));
     gpu_delay #(.W(19), .N(8))  u_d8  (.clk, .d({in_fog, in_sf, in_df, in_at, in_pix, in_buf}),
                                        .q({fog8, sf8, df8, at8, pix8, buf8}));
     gpu_delay #(.W(11), .N(13)) u_d13 (.clk, .d({in_pix, in_buf}), .q({pix13, buf13}));
@@ -128,6 +133,9 @@ module tsp_shade #(
     wire [23:0] fogc7 = fogv7 ? fog_col_vert : fog_col;
 
     // datapath registers
+    logic [23:0]         s1_bc, s1_oc, s2_b, s2_o, s3_b, s4_b;     // base and offset R, G, B; from stage 2 on, scaled
+    logic [8:0]          s1_sf;
+    gpu_delay #(.W(48), .N(4))  u_s6  (.clk, .d({s2_b, s2_o}), .q({b6, o6}));
     logic [7:0]          s1_a [8];          // left texels by channel (0-3 top row, 4-7 bottom row)
     logic signed [26:0]  s1_x [4];          // packed: (ch 0, 1), (ch 2, 3) of the top row, then of the bottom row
     logic [7:0]          s1_fu, s1_fv;
@@ -198,7 +206,14 @@ module tsp_shade #(
             s1_x[j+2] <= pk(c0, d0, c1, d1);
         end
         s1_fu <= in_fu; s1_fv <= in_fv;
-        // 2: products along u
+        s1_bc <= in_base[23:0]; s1_oc <= in_off[23:0]; s1_sf <= in_shd ? shad_f : 9'd256;
+        // 2: products along u; the shadow's
+        for (int i = 0; i < 3; i++) begin
+            logic [32:0] pp;                    // base and offset in one multiplication (a product is below 2^16)
+            pp = {s1_bc[i*8 +: 8], 8'b0, s1_oc[i*8 +: 8]} * s1_sf;
+            s2_b[i*8 +: 8] <= pp[31:24]; s2_o[i*8 +: 8] <= pp[15:8];
+        end
+        s3_b <= s2_b; s4_b <= s3_b;
         for (int j = 0; j < 4; j++) s2_p[j] <= s1_x[j] * s10({1'b0, s1_fu});
         for (int i = 0; i < 8; i++) s2_A[i] <= pa(s1_a[i], {1'b0, s1_fu}, !i[0]);
         s2_fv <= s1_fv;
@@ -220,11 +235,11 @@ module tsp_shade #(
             for (int i = 0; i < 4; i++) tex[i] = pr(s4_A[i], s4_p[i/2], !i[0]);
             ta = tex[3];
             for (int i = 0; i < 3; i++) begin
-                bs = ch(base4, i);
+                bs = s4_b[i*8 +: 8];
                 if (inst4 == 2'd2) begin s5_x[i] <= dif(tex[i], bs); s5_y[i] <= s10({1'b0, ta} + ta[7]); end
                 else begin s5_x[i] <= s10({1'b0, tex[i]}); s5_y[i] <= s10({1'b0, bs} + bs[7]); end
             end
-            s5_x[3] <= s10({1'b0, ta}); s5_y[3] <= s10({1'b0, base4[31:24]} + base4[31]);
+            s5_x[3] <= s10({1'b0, ta}); s5_y[3] <= s10({1'b0, base4a} + base4a[7]);
             for (int i = 0; i < 4; i++) s5_tex[i] <= tex[i];
         end
         // 6: products of the instruction
@@ -233,17 +248,17 @@ module tsp_shade #(
         begin
             logic [7:0] c [4];
             for (int i = 0; i < 3; i++) begin
-                logic [7:0] bs; bs = ch(base6, i);
+                logic [7:0] bs; bs = b6[i*8 +: 8];
                 if (!tex6) c[i] = bs;
                 else case (inst6)
                     2'd0: c[i] = s6_tex[i];
                     2'd2: c[i] = fin(bs, s6_p[i]);
                     default: c[i] = s6_p[i][15:8];
                 endcase
-                s7_col[i] <= sat({1'b0, c[i]} + (offs6 ? {1'b0, ch(off6, i)} : 9'd0));
+                s7_col[i] <= sat({1'b0, c[i]} + (offs6 ? {1'b0, o6[i*8 +: 8]} : 9'd0));
             end
             if (!ua6) s7_col[3] <= 8'hFF;
-            else if (!tex6 || inst6 == 2'd2) s7_col[3] <= base6[31:24];
+            else if (!tex6 || inst6 == 2'd2) s7_col[3] <= base6a;
             else if (inst6 == 2'd3) s7_col[3] <= s6_p[3][15:8];
             else s7_col[3] <= s6_tex[3];
         end

@@ -92,6 +92,7 @@ module gpu_top #(
     logic [31:0] r_fbw_ctrl, r_fbw_mod, r_fbw_sof, r_bg_z, r_fog_col, r_pt_ref, r_border;
     logic [23:0] r_fog_colv;
     logic [15:0] r_fog_den;
+    logic [8:0]  r_shad;                        // FPU_SHAD_SCALE: intensity shadow on (8), the shadow's scale (7:0)
     logic [7:0]  fog_m;                         // FOG_DENSITY's mantissa with its leading one at bit 7,
     logic signed [8:0] fog_e;                   // and its exponent less the shift
     logic [26:0] r_bg_cfg;
@@ -133,7 +134,7 @@ module gpu_top #(
         rd_pal <= pal_sel; rd_id <= reg_addr == 11'h000; rd_rev <= reg_addr == 11'h001; rd_sync <= reg_addr == 11'h043;
         if (rst) begin
             r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_param_base <= '0; r_fog_col <= '0; r_pt_ref <= '0;
-            r_fog_colv <= '0; r_fog_den <= '0;
+            r_fog_colv <= '0; r_fog_den <= '0; r_shad <= '0;
             r_border <= '0; r_txctl <= '0;
             r_fbw_sof2 <= '0; r_xclip_min <= '0; r_xclip_max <= '0; r_yclip_min <= '0; r_yclip_max <= '0; r_wfield2 <= 1'b0;
             r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0;
@@ -155,6 +156,7 @@ module gpu_top #(
             9'h01B: begin r_yclip_min <= reg_wdata[9:0];  r_yclip_max <= reg_wdata[25:16]; end      // 0x06C FB_Y_CLIP
             9'h03D: r_wfield2  <= reg_wdata[17] && reg_wdata[18];   // 0x0F4 SCALER_CTL: interlace and field select
             9'h00B: r_region   <= reg_wdata[22:0];  // 0x02C REGION_BASE
+            9'h01D: r_shad     <= reg_wdata[8:0];   // 0x074 FPU_SHAD_SCALE
             9'h01F: r_rtype2   <= reg_wdata[21];    // 0x07C FPU_PARAM_CFG: region array type 2
             9'h039: r_txctl    <= reg_wdata[4:0];   // 0x0E4 TEXT_CONTROL (stride)
             9'h042: r_palctl   <= reg_wdata[1:0];   // 0x108 PAL_RAM_CTRL
@@ -186,7 +188,7 @@ module gpu_top #(
     logic [4:0]  cur_ty;
     logic        isp_ready;
     wire  [383:0] cw = {cb[5], cb[4], cb[3], cb[2], cb[1], cb[0]};
-    logic        w_busy, w_rec_we, w_cmd_v, w_trans, w_pt, w_first, w_tl, w_fl, w_zwd;
+    logic        w_busy, w_rec_we, w_cmd_v, w_trans, w_pt, w_first, w_tl, w_fl, w_zwd, w_mv, w_void;
     logic [1:0]  w_rec_k, w_op;
     logic [63:0] w_rec_d;
     logic [5:0]  w_tx;
@@ -211,7 +213,7 @@ module gpu_top #(
         .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .rec_we(w_rec_we), .rec_k(w_rec_k), .rec_d(w_rec_d), .cmd_v(w_cmd_v), .cmd_take(!cmd_v && isp_ready),
         .cmd_op(w_op), .cmd_tx(w_tx), .cmd_ty(w_ty), .cmd_trans(w_trans), .cmd_pt(w_pt), .cmd_first(w_first), .cmd_tl(w_tl), .cmd_fl(w_fl),
-        .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .done_valid, .done_more, .pt_done, .pt_more);
+        .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .cmd_mv(w_mv), .cmd_void(w_void), .done_valid, .done_more, .pt_done, .pt_more);
     logic        tap_ready;                     // the tile accelerator takes the polygon area's beats
     assign ta_ready = ta_area == 2'd0 ? tap_ready : (!cmd_v && !w_busy);
     wire        i_v     = cmd_v || w_cmd_v;
@@ -249,7 +251,7 @@ module gpu_top #(
     logic        tsp_set, tsp_release, tsp_release_set;
     logic [AW-1:0] tsp_addr;
     logic [L*24-1:0] tsp_tag;
-    logic [L-1:0] tsp_hit;
+    logic [L-1:0] tsp_hit, tsp_shd;             // shd: the pixel is inside a modifier volume (opaque pass)
     logic [L*31-1:0] tsp_z;
     logic        ao_valid, ao_pass;             // the TSP's answer for a pixel: written (the alpha test)
     logic [9:0]  ao_pix;
@@ -260,9 +262,10 @@ module gpu_top #(
         .in_x0(cw[67:48]), .in_y0(cw[87:68]), .in_x1(cw[107:88]), .in_y1(cw[127:108]), .in_x2(cw[147:128]), .in_y2(cw[167:148]),
         .in_bias(cw[170:168]), .in_ze(cw[178:171]), .in_z0(cw[210:179]), .in_dzx(cw[244:211]), .in_dzy(cw[278:245]),
         .in_tag(i_w ? w_tag : cw[302:279]), .in_cmp(i_w ? w_cmp : cw[305:303]), .in_zwd(i_w ? w_zwd : cw[306]),
+        .in_mv(i_w && w_mv), .in_void(i_w && w_void),
         .done_valid, .done_set, .done_trans, .done_pt, .done_more,
         .cm_valid(ao_valid && ao_pass && sh_v && sh_pt), .cm_pix(ao_pix),
-        .tsp_set, .tsp_addr, .tsp_tag, .tsp_hit, .tsp_z, .tsp_release, .tsp_release_set, .idle(isp_idle));
+        .tsp_set, .tsp_addr, .tsp_tag, .tsp_hit, .tsp_shd, .tsp_z, .tsp_release, .tsp_release_set, .idle(isp_idle));
 
     // =====================================================================================================
     // Tile sequencer: each finished pass's tags and 1/w, L pixels a read, to the TSP one pixel a clock
@@ -285,7 +288,7 @@ module gpu_top #(
     // until the register is free. At most two words are out at a time: offered, waiting at the port or on their way.
     logic [L*24-1:0] tw_tag;
     logic [L*31-1:0] tw_z;
-    logic [L-1:0]  tw_hit;
+    logic [L-1:0]  tw_hit, tw_shd;
     logic [AW-1:0] tw_a;
     logic        tw_v, tw_pend;
     logic [LG-1:0] lane;
@@ -301,7 +304,7 @@ module gpu_top #(
     logic [9:0]  fe_pix;
     logic [5:0]  fe_tx;
     logic [4:0]  fe_ty;
-    logic        fe_bg;
+    logic        fe_bg, fe_shd;
     logic [L*31-1:0] tsp_zw;
 
     wire [2:0] tw_out = {2'b0, tw_v} + {2'b0, tw_pend} + {2'b0, rd_v1} + {2'b0, rd_v2};
@@ -351,7 +354,7 @@ module gpu_top #(
                 if (sh_addr == AW'((1024 / L) - 1)) sh_rd_done <= 1'b1;
             end
             if (tw_load) begin
-                tw_tag <= tsp_tag; tw_z <= tsp_zw; tw_hit <= tsp_hit; tw_a <= rd_a2;
+                tw_tag <= tsp_tag; tw_z <= tsp_zw; tw_hit <= tsp_hit; tw_shd <= tsp_shd; tw_a <= rd_a2;
                 tw_v <= 1'b1; tw_pend <= 1'b0;
             end else begin
                 if (tw_pop) tw_v <= 1'b0;
@@ -377,7 +380,7 @@ module gpu_top #(
             if (!fe_v || fe_ready) begin
                 fe_v   <= tw_v && (!(sh_trans || sh_pt) || lane_hit);
                 fe_pix <= {tw_a[AW-1 -: 5], tw_a[AW-6:0], lane};
-                fe_tag <= lane_tag; fe_z <= lane_z; fe_bg <= !lane_hit;
+                fe_tag <= lane_tag; fe_z <= lane_z; fe_bg <= !lane_hit; fe_shd <= tw_shd[lane] && r_shad[8];
                 fe_tx  <= sh_end[10:5]; fe_ty <= sh_end[4:0];
             end
         end
@@ -393,6 +396,7 @@ module gpu_top #(
     logic [31:0] f_base, f_off;
     logic [1:0]  f_inst;
     logic [2:0]  f_sf, f_df;
+    logic        f_shd;
     logic        f_vm_req, f_vm_burst, f_vm_v32, f_vm_ready, f_vm_valid;
     logic [22:3] f_vm_addr;
     // the read channel: one request at a time, the TSP front end first; the beats go to the request's owner
@@ -418,7 +422,7 @@ module gpu_top #(
     end
     tsp_front #(.YUV(YUV)) u_front (
         .clk, .rst, .inval(render_end), .in_valid(fe_v), .in_ready(fe_ready), .in_tag(fe_tag), .in_z(fe_z), .in_pix(fe_pix),
-        .in_tx(fe_tx), .in_ty(fe_ty), .in_buf(cbuf), .in_bg(fe_bg),
+        .in_tx(fe_tx), .in_ty(fe_ty), .in_buf(cbuf), .in_bg(fe_bg), .in_shd(fe_shd),
         .bg_col, .bg_bl, .stride(r_txctl), .pal_fmt(r_palctl),
         .fog_m, .fog_e, .fog_we(reg_we && reg_addr[10:7] == 4'b0001), .fog_wa(reg_addr[6:0]), .fog_wd(reg_wdata[15:0]),
         .pal_we(reg_we && pal_sel), .pal_re(reg_re && pal_sel), .pal_a(reg_addr[9:0]), .pal_wd(reg_wdata), .pal_q,
@@ -426,7 +430,7 @@ module gpu_top #(
         .vm_valid(f_vm_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .out_valid(f_valid), .out_buf(f_buf), .out_pix(f_pix), .out_t(f_t), .out_fu(f_fu), .out_fv(f_fv),
         .out_base(f_base), .out_off(f_off), .out_fogf(f_fogf), .out_tex(f_tex), .out_inst(f_inst), .out_ita(f_ita),
-        .out_ua(f_ua), .out_offs(f_offs), .out_fog(f_fog), .out_fogv(f_fogv), .out_sf(f_sf), .out_df(f_df), .idle(fe_idle));
+        .out_ua(f_ua), .out_offs(f_offs), .out_fog(f_fog), .out_fogv(f_fogv), .out_sf(f_sf), .out_df(f_df), .out_shd(f_shd), .idle(fe_idle));
     assign tsp_zw = tsp_z;
     logic        wb_valid, wo_valid;
     logic [9:0]  wb_pix, wo_pix;
@@ -438,6 +442,7 @@ module gpu_top #(
         .in_t00(f_t[0]), .in_t10(f_t[1]), .in_t01(f_t[2]), .in_t11(f_t[3]), .in_fu(f_fu), .in_fv(f_fv),
         .in_base(f_base), .in_off(f_off), .in_fogf(f_fogf), .in_tex(f_tex), .in_inst(f_inst),
         .in_ita(f_ita), .in_ua(f_ua), .in_offs(f_offs), .in_fog(f_fog), .in_fogv(f_fogv), .in_sf(f_sf), .in_df(f_df), .in_at(sh_v && sh_pt),
+        .in_shd(f_shd), .shad_f({1'b0, r_shad[7:0]} + 9'(r_shad[7])),
         .fog_col(r_fog_col[23:0]), .fog_col_vert(r_fog_colv), .at_ref(r_pt_ref[7:0]),
         .wb_valid, .wb_buf(wbr_buf), .wb_pix, .wb_mode(r_fbw_ctrl[2:0] == 3'd4 ? 3'd5 : r_fbw_ctrl[2:0]),
         .wb_dither(r_fbw_ctrl[3]), .wb_athr(r_fbw_ctrl[23:16]), .wb_k(r_fbw_ctrl[15]), .wo_valid, .wo_pix, .wo_data,

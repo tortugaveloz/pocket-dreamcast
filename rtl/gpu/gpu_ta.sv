@@ -48,7 +48,7 @@ module gpu_ta import gpu_ta_pkg::*; (
     logic        list_open;
     logic [2:0]  list;
     logic [1:0]  g_uc, g_ct, i_cull;            // the last global parameter's bits
-    logic        g_vol, g_tex, g_off, g_gour, g_uv16, i_zwd, is_sprite;
+    logic        g_vol, g_shd, g_tex, g_off, g_gour, g_uv16, i_zwd, is_sprite;
     logic [2:0]  i_cmp;
     logic [31:0] tsp, tex;
     logic [5:0]  ucx0, ucx1;
@@ -111,7 +111,7 @@ module gpu_ta import gpu_ta_pkg::*; (
                 c_gok <= (w0_pt == 3'd4 || w0_pt == 3'd5) && (list_open || w0_list <= 3'd4);
                 c_gtsp <= (w0_pt == 3'd4 || w0_pt == 3'd5) && (list_open || w0_list <= 3'd4) && !w0_mv;
                 if ((w0_pt == 3'd4 || w0_pt == 3'd5) && (list_open || w0_list <= 3'd4)) begin
-                    g_uc <= w0[17:16]; g_vol <= w0[6]; g_ct <= w0[5:4]; g_tex <= w0[3]; g_off <= w0[2]; g_gour <= w0[1]; g_uv16 <= w0[0];
+                    g_uc <= w0[17:16]; g_shd <= w0[7]; g_vol <= w0[6]; g_ct <= w0[5:4]; g_tex <= w0[3]; g_off <= w0[2]; g_gour <= w0[1]; g_uv16 <= w0[0];
                     is_sprite <= w0_pt == 3'd5 && !w0_mv; nvc <= '0; vslot <= '0; par <= 1'b0;
                 end
             end
@@ -141,7 +141,7 @@ module gpu_ta import gpu_ta_pkg::*; (
             hi_pend <= 1'b0; bcnt <= '0; pk_done <= 1'b0; nvc <= '0; vslot <= '0; par <= 1'b0; is_sprite <= 1'b0;
         end
         if (rst) begin
-            g_uc <= '0; g_ct <= '0; g_vol <= 1'b0; g_tex <= 1'b0; g_off <= 1'b0; g_gour <= 1'b0; g_uv16 <= 1'b0;
+            g_uc <= '0; g_ct <= '0; g_vol <= 1'b0; g_shd <= 1'b0; g_tex <= 1'b0; g_off <= 1'b0; g_gour <= 1'b0; g_uv16 <= 1'b0;
             i_cmp <= '0; i_cull <= '0; i_zwd <= 1'b0; tsp <= '0; tex <= '0; ucx0 <= '0; ucx1 <= '0; ucy0 <= '0; ucy1 <= '0;
         end
     end
@@ -531,7 +531,7 @@ module gpu_ta import gpu_ta_pkg::*; (
             4'd9: eb <= {14'b0, texon ? {v0m, dba} : 50'd0};
             4'd10: eb <= {14'b0, texon ? {dcd, dba} : 50'd0};
             4'd11: eb <= {offon ? qb[31:0] : 32'd0, qa[31:0]};
-            4'd12: eb <= {14'b0, offon, texon, tsp[31:29], tsp[28:26], tsp[23:22], tsp[20], tsp[19], tsp[7:6], cdel};
+            4'd12: eb <= {13'b0, g_shd, offon, texon, tsp[31:29], tsp[28:26], tsp[23:22], tsp[20], tsp[19], tsp[7:6], cdel};
             4'd13: eb <= {28'b0, cdel};
             default: eb <= {28'b0, offon ? cdel : 36'd0};
         endcase
@@ -577,6 +577,16 @@ module gpu_ta import gpu_ta_pkg::*; (
     logic        t_we;
     logic [26:0] t_wd, t_q;
     logic        vdone_pend;
+    // a modifier volume ends with the triangle whose instruction (i_cmp) is not 0; the end must reach every tile that
+    // holds one of the volume's triangles. v*: the box of the open volume's kept triangles. Its last triangle is
+    // entered in every tile of that box: as itself where it lies, as a void entry elsewhere (bit 16; 18:17 the
+    // instruction) -- and in all of them when it is not kept (bin_void). i*: the box the entries go through
+    logic        v_any, bin_last, bin_void, ent_void;
+    logic [5:0]  vx0, vx1, ix0, ix1;
+    logic [3:0]  vy0, vy1, iy0, iy1;
+    wire         mv_last = mv_list && i_cmp[1:0] != 2'd0;
+    wire  [5:0]  wx0 = (v_any && vx0 < bx0[5:0]) ? vx0 : bx0[5:0], wx1 = (v_any && vx1 > bx1[5:0]) ? vx1 : bx1[5:0];
+    wire  [3:0]  wy0 = (v_any && vy0 < by0[3:0]) ? vy0 : by0[3:0], wy1 = (v_any && vy1 > by1[3:0]) ? vy1 : by1[3:0];
     gpu_sdpram #(.W(27), .D(1024)) u_tile (.clk(clk), .we(t_we), .wa({ty, tx}), .wd(t_wd), .ra({ty, tx}), .q(t_q));
     logic [10:0] ntiles;                        // registered: the tile clip is written long before a list opens
     always_ff @(posedge clk) ntiles <= ({5'b0, r_clip_x} + 11'd1) * ({7'b0, r_clip_y} + 11'd1);
@@ -626,8 +636,10 @@ module gpu_ta import gpu_ta_pkg::*; (
     end
     assign s_req  = (mst == M_BIN && (bst == B_LINK || bst == B_ENT)) || (mst == M_CLOSE && bst == B_ENT);
     assign s_ptr  = cp;
-    assign s_word = mst == M_CLOSE ? 32'hC0000000 : bst == B_LINK ? {1'b1, 8'b0, nb, 2'b0} : {16'b0, eblk};
-    wire         tile_last = tx == bx1[5:0] && ty == by1[3:0];
+    assign s_word = mst == M_CLOSE ? 32'hC0000000 : bst == B_LINK ? {1'b1, 8'b0, nb, 2'b0} :
+                    ent_void ? {13'b0, i_cmp[1:0], 1'b1, 16'b0} : {16'b0, eblk};
+    wire         tile_last = tx == ix1 && ty == iy1;
+    wire         own_tile = !bin_void && tx >= bx0[5:0] && tx <= bx1[5:0] && ty >= by0[3:0] && ty <= by1[3:0] && !uc_in;
     wire         sweep_last = tx == r_clip_x && ty == r_clip_y;
     always_ff @(posedge clk) begin
         seq_vdone <= 1'b0; seq_reset <= 1'b0; irq_list_end <= '0; t_we <= 1'b0;
@@ -637,7 +649,7 @@ module gpu_ta import gpu_ta_pkg::*; (
                 todo <= todo_n; vdone_pend <= 1'b0;
                 if (c_pt == 3'd0) begin mst <= list_open ? M_CLOSE : M_IN; bst <= B_START; end
                 else if (c_gok) begin
-                    if (!list_open) begin list_open <= 1'b1; list <= c_list; mst <= M_OPEN0; ok <= '0; obase <= r_ol_base; end
+                    if (!list_open) begin list_open <= 1'b1; list <= c_list; mst <= M_OPEN0; ok <= '0; obase <= r_ol_base; v_any <= 1'b0; end
                     else mst <= M_PROG;
                 end else if (c_vtx && list_open && opb_n != 0) begin mst <= M_PROG; vdone_pend <= strip_v; end
                 else mst <= M_IN;
@@ -670,13 +682,30 @@ module gpu_ta import gpu_ta_pkg::*; (
             end
             M_PWAIT: if (pg_done) mst <= M_PROG;
             M_TRI: if (drained) mst <= M_TWAIT;
-            M_TWAIT: if (pg_done) mst <= pg_abort ? M_NEXT : M_EMIT;
+            M_TWAIT: if (pg_done) begin
+                if (!pg_abort) mst <= M_EMIT;
+                else begin                      // not kept: a volume's end goes to the volume's tiles all the same
+                    mst <= M_NEXT;
+                    if (mv_last) begin
+                        v_any <= 1'b0;
+                        if (v_any) begin
+                            mst <= M_BIN; bst <= B_START; bin_void <= 1'b1; bin_last <= 1'b1;
+                            ix0 <= vx0; ix1 <= vx1; iy0 <= vy0; iy1 <= vy1;
+                        end
+                    end
+                end
+            end
             M_EMIT: if (pg_start) begin mst <= M_EWAIT; eblk <= itp[15:0]; itp <= itp + 17'd1; end
-            M_EWAIT: if (pg_done) begin mst <= M_BIN; bst <= B_START; end
+            M_EWAIT: if (pg_done) begin
+                mst <= M_BIN; bst <= B_START; bin_void <= 1'b0; bin_last <= mv_last;
+                ix0 <= bx0[5:0]; ix1 <= bx1[5:0]; iy0 <= by0[3:0]; iy1 <= by1[3:0];
+                if (mv_last) begin ix0 <= wx0; ix1 <= wx1; iy0 <= wy0; iy1 <= wy1; v_any <= 1'b0; end
+                else if (mv_list) begin vx0 <= wx0; vx1 <= wx1; vy0 <= wy0; vy1 <= wy1; v_any <= 1'b1; end
+            end
             M_BIN: case (bst)
-                B_START: if (drained && f_cnt == 0 && !wburst) begin tx <= bx0[5:0]; ty <= by0[3:0]; bst <= B_ADDR; end
+                B_START: if (drained && f_cnt == 0 && !wburst) begin tx <= ix0; ty <= iy0; bst <= B_ADDR; end
                 B_ADDR: bst <= B_RD;
-                B_RD: begin cp <= t_q[26:6]; cl <= t_q[5:0]; bst <= uc_in ? B_ADV : B_CHK; end
+                B_RD: begin cp <= t_q[26:6]; cl <= t_q[5:0]; ent_void <= !own_tile; bst <= (own_tile || bin_last) ? B_CHK : B_ADV; end
                 B_CHK: begin
                     if (cl != 6'd1) bst <= B_ENT;
                     else if (!nb_ok) bst <= B_ADV;
@@ -688,7 +717,7 @@ module gpu_ta import gpu_ta_pkg::*; (
                     if (tile_last) mst <= M_NEXT;
                     else begin
                         bst <= B_ADDR;
-                        if (tx == bx1[5:0]) begin tx <= bx0[5:0]; ty <= ty + 4'd1; end else tx <= tx + 6'd1;
+                        if (tx == ix1) begin tx <= ix0; ty <= ty + 4'd1; end else tx <= tx + 6'd1;
                     end
                 end
             endcase
@@ -716,7 +745,7 @@ module gpu_ta import gpu_ta_pkg::*; (
             default: mst <= M_IN;
         endcase
         if (list_init) begin next_opb <= r_next_opb_init; itp <= 17'((24'(r_isp_base) + 24'd127) >> 7); end
-        if (rst || list_init || list_cont) begin mst <= M_IN; list_open <= 1'b0; t_we <= 1'b0; bst <= B_START; spr_t2 <= 1'b0; end
+        if (rst || list_init || list_cont) begin mst <= M_IN; list_open <= 1'b0; t_we <= 1'b0; bst <= B_START; spr_t2 <= 1'b0; ent_void <= 1'b0; end
         if (rst) begin next_opb <= '0; itp <= '0; list <= '0; irq_list_end <= '0; end
     end
 `ifdef TA_TRACE

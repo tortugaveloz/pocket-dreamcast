@@ -116,8 +116,8 @@ end, list end, V/H blank.
 | Punch-through list | common (foliage, fences, text) | **built** (2026-11-10): layers nearest first, the TSP's alpha test answers the ISP (section 5.6) |
 | Translucent autosort | the default of the Kamui library and of KallistiOS; most games | kept (measured) |
 | Translucent pre-sort | some games | kept: one pass, fragments in submission order (cheaper than autosort) |
-| Modifier volumes, cheap shadow | many (character shadows) | kept: two bits a pixel, estimate 150-250 ALMs |
-| Two-volume polygons (second parameter set) | few | kept with modifier volumes (the TSP reads the second set) |
+| Modifier volumes, cheap shadow | many (character shadows) | **built** (2026-11-10) for the opaque list, intensity mode (section 5.7); not on punch-through or translucent polygons yet |
+| Two-volume polygons (second parameter set) | few | not built (the record has no second set; FPU_SHAD_SCALE bit 8 clear means no shadow) |
 | Texture formats 1555/565/4444, twiddled, stride, mipmaps | every game | kept |
 | VQ textures | very common in Sega's own games | kept (codebook cache) |
 | 4/8-bit palette textures | common | kept; bilinear on palette textures at half rate |
@@ -322,12 +322,77 @@ loses the failure of the pass's very last pixel when no other pixel failed: no r
 
 ### 5.6b Not yet built in the ISP
 
-* **Modifier volumes**: a 2-bit counter per pixel in the tag word (spare bits), toggled by each volume triangle in front of
-  the opaque depth; include/exclude at the volume's last polygon. Estimate +150-250 ALMs.
 * **Pre-sort translucency**: one pass, a fragment stream (pixel, tag) to the TSP in submission order. Estimate +50-100 ALMs.
 * The object-list walker: built in round 4 (section 5e).
 
-### 5.7 Precision
+### 5.7 Modifier volumes (built 2026-11-10; opaque pass, intensity shadow)
+
+A modifier volume is a closed mesh of triangles sent in a list of its own (list 1, after the opaque list). A pixel of the
+opaque pass that lies inside a volume, of a polygon that asked for it, is drawn darker: the "cheap shadow". The chain:
+
+* **The stream** (TA, 5f): a volume's triangles are 64-byte vertex parameters (three corners) after a global parameter
+  whose ISP word carries the volume instruction in bits 31:29: 0 for a face, 1 for the last triangle of an inclusion
+  volume, 2 of an exclusion volume (the low two bits are used; 3 is taken as an exclusion). A polygon of another list
+  takes the shadow when bit 7 of its parameter control word is set: the TA copies it to bit 50 of the TSP record's
+  beat 8.
+* **The lists**: a face goes into the tiles it lies in, like any triangle. The last triangle goes into **every tile of
+  the volume's box** (the box of the volume's triangles that were entered): with its triangle where it lies, and
+  as a **void entry** elsewhere, and in all of them when the triangle itself was dropped (no area, outside the clip,
+  a limit). A void entry is the object list's word with bit 16 set and the instruction in 18:17 (bits 31:30 = 00, no
+  block). So every tile that holds a face of a volume also holds the volume's end, in the stream's order.
+* **The walker** (5e): in the opaque pass, when the opaque list ends and the tile's opaque modifier-volume list
+  (the region array's second pointer) is not empty, it walks that list in the same pass: triangles are marked `cmd_mv`
+  (the record's compare field is the volume instruction), void entries become a TRI with `cmd_void` and the instruction.
+  A tile whose opaque list is empty has no pass of volumes (nothing to shade but the background, which takes no shadow).
+* **The ISP**: a volume's face is rasterised like any triangle and compared with the pixel's opaque depth, always with
+  "greater or equal" (in front of the pixel, or at it); where it passes, the pixel's **parity** bit flips. It writes
+  neither depth nor tag. When a volume's last triangle (or void entry) has gone through the pipeline, the parity is folded
+  into the pixel's **shadow** bit -- inclusion: `shadow |= parity`; exclusion: `shadow &= ~parity` -- and cleared. Parity
+  and shadow are one more buffer (256 words of {tile stamp, 4 parity, 4 shadow}); the fold is a sweep of its 256 words
+  (about 260 clocks a volume, and only when one of its faces flipped a pixel), which also copies the shadow bits to a
+  buffer per tag set ({pass stamp, 4 shadow}), read by the TSP with the tags (`tsp_shd`). The pass stamp makes the
+  shadow of an opaque pass invisible to the punch-through and translucent passes that reuse the set.
+* **The registers**: FPU_SHAD_SCALE (`0x074`): bit 8 enables the intensity shadow, bits 7:0 are the scale. With bit 8
+  clear no pixel is shaded as shadow (the original then picks the second parameter set of a two-volume polygon:
+  not built).
+* **The TSP**: `tsp_front` hands the pixel's shadow bit on when the polygon's record asks for it and the pixel is not the
+  background's; `tsp_shade` then multiplies the base and the offset colour's R, G and B (not the alphas) by the scale
+  before the texture instruction: `c * (scale + scale[7]) >> 8`, so 255 leaves the colour as it is. Six 8 x 9 products
+  at stage 2, two to a DSP block (5b).
+
+**Not confirmed against the console** (no public description at this level; the model in `sim/gpu` is this design's
+specification):
+
+* the void entry is a private format (the object lists are private anyway, 4.3); what the CLX2's TA does with a
+  volume's last triangle that misses a tile is not documented, only that volumes work per tile;
+* the shadow flag taken as the control word's bit 7, and the depth rule "in front of or at the pixel";
+* the arithmetic of the scale (`scale + scale[7]`, truncation), and that it applies to the offset colour too;
+* an exclusion volume clears the shadow of the volumes before it in the list, an inclusion adds to it: the order is the
+  stream's.
+
+**Not built**: shadow on punch-through and translucent polygons (the translucent modifier-volume list is not walked, and
+no volume pass is made after those lists), two-volume polygons (the second parameter set), volumes over the background
+alone.
+
+Tests. `tb_isp +vols=N`: up to N volumes a tile, of up to 8 triangles, void ends, volumes without an end, inclusion and
+exclusion, against the model's parity and shadow per pixel. `tb_ta`: volumes in list 1 with triangles dropped at every
+stage, the void entries compared with the model's lists word for word. `tb_front` and `tb_tsp`: the flag and the scale
+at random. `tb_gpu +walker=1` (the testbench writes the lists, void entries included; in half the tiles without a
+volume the empty pointer's address is a list with a volume over the whole tile, which must not be walked) and `+ta=1`
+(the TA writes them; the expected image comes from the stream's volumes replayed on every tile, not from the lists, so
+a void entry in the wrong tile or a missing one shows): 40 seeds of each, in both builds of the walker mode and with the
+interim mode beside them, 160 runs pass. TA mode had 779 volumes (1,864 faces, 402 void entries) in the rendered tiles
+and 11,643 pixels shaded as shadow of 32,315 inside a volume, in 16 of the 40 scenes; walker mode 1,792 volumes, 3,958
+faces, 580 void entries, 12,556 of 38,450, in 27 scenes. Mutations (`tools/gpu_mutations.txt`): 31 in the ISP (with the
+buffers' sweeps) and 57 in the TA, the walker, `gpu_top`, the front end and the back end, all caught. Two things the
+first run of them found in the tests, not in the design: `tb_ta` never set the shadow bit, and a walker that followed
+an empty modifier-volume pointer read random memory and was seldom noticed (hence the decoy list above).
+
+Time: a volume's face costs what a triangle costs in the ISP (9-17 clocks a tile for small ones) plus its record's read;
+a volume that changed a pixel's parity costs about 260 clocks more for the fold. A tile with three such volumes spends
+about 800 clocks on the folds, against 1,024 for the opaque pass's pixels through the TSP.
+
+### 5.8 Precision
 
 The model (`sim/gpu/tb_isp.cpp`) is checked against ideal arithmetic: a jittered mesh of triangles sharing edges covers every
 pixel exactly once (top-left rule); over 2,000 random triangles the stored 1/w is within 1.2e-7 of the triangle's largest 1/w
@@ -459,15 +524,17 @@ commands the interim decoder produces (which still works while the walker is idl
   modifier volume and (type 2, FPU_PARAM_CFG `0x07C` bit 21) punch-through; bit 31 set means empty, 23:2 the list's word
   address. Read as four single beats from the entry's 8-byte-aligned start. **Not honoured yet**: z-keep (bit 30: the
   depth is always cleared), bit 28 (KallistiOS's leading dummy tile sets it; the tile is written back), pre-sort (autosort
-  is used), the modifier-volume lists (not walked).
-* Per tile: TILE (background depth from ISP_BACKGND_D), the opaque pass (always: the background needs it), then, if the
+  is used), the translucent modifier-volume list (not walked).
+* Per tile: TILE (background depth from ISP_BACKGND_D), the opaque pass (always: the background needs it; when the
+  opaque list is not empty, the opaque modifier-volume list is walked after it in the same pass, 5.7), then, if the
   punch-through list is not empty (type 2 only), one walk of it per layer: after each END the walker waits for
   `gpu_top`'s `pt_done` (the layer shaded, its answers in the ISP) and walks again when `pt_more` is set (5.6); then, if the
   translucent list is not empty, one walk of it per autosort layer: the walker waits for the ISP's end of the layer and
   walks again while the ISP says more layers exist. A translucent END is marked "last" and `gpu_top` clears that flag when
   the ISP reports more layers (so the write-back starts after the last layer).
 * **Object lists** (private, written by the TA): 32-bit entries read in 32-byte blocks from any word: `[31:30]` 00 a
-  triangle whose 128-byte block is at `[15:0] * 128`, 10 a link to the word address `[22:2]`, 11 the end. The block holds
+  triangle whose 128-byte block is at `[15:0] * 128` (with bit 16 set: no triangle, the end of a modifier volume whose
+  instruction is in 18:17, section 5.7), 10 a link to the word address `[22:2]`, 11 the end. The block holds
   the ISP record (32 bytes: the interim command's fields from x0 to dzy in its order, then the compare mode and the
   depth-write disable) and the TSP record 32 bytes on, so the tag is `[15:0] * 4 + 1`. The record's four beats go
   straight into the command buffer (no second copy).
@@ -535,9 +602,9 @@ specification against ideal arithmetic in doubles.
 
 * Control word (word 0): parameter type 31:29 (0 end of list, 1 user clip, 2 object-list set, 4 polygon or modifier
   volume, 5 sprite, 7 vertex), end of strip 28, list type 26:24 (0 opaque, 1 opaque modifier volume, 2 translucent,
-  3 translucent modifier volume, 4 punch-through), user clip 17:16 (2 inside, 3 outside), two-volume 6, colour type 5:4
-  (0 packed, 1 float, 2 intensity, 3 intensity with the previous face colour), texture 3, offset 2, Gouraud 1, 16-bit
-  UV 0.
+  3 translucent modifier volume, 4 punch-through), user clip 17:16 (2 inside, 3 outside), shadow 7 (5.7),
+  two-volume 6, colour type 5:4 (0 packed, 1 float, 2 intensity, 3 intensity with the previous face colour), texture 3,
+  offset 2, Gouraud 1, 16-bit UV 0.
 * Global parameters: polygon (ISP word: depth compare, culling, depth write disable; TSP and texture words; intensity
   face colours as floats, in the 64-byte form when there is an offset colour), modifier volume (ISP word only), sprite
   (packed base and offset colours).
@@ -791,7 +858,8 @@ key of the border.
 One pixel a clock: four texels (ARGB8888, already decoded) and the bilinear fractions, base and offset colours, the fog
 factor, the polygon's instruction and blend modes. 13 stages, each multiplication alone in its stage: filter along u, along
 v; the texture/shading instruction (decal, modulate, decal alpha, modulate alpha; texture off: the base colour; ignore
-texture alpha; use alpha); the offset colour (saturating); fog (`col + (fog - col) * f`); the alpha test; the blend factors
+texture alpha; use alpha), with the base and offset colours darkened first where the pixel is in a modifier volume's
+shadow (5.7); the offset colour (saturating); fog (`col + (fog - col) * f`); the alpha test; the blend factors
 (zero, one, other colour, inverse, source alpha, inverse, destination alpha, inverse) and the saturated sum into one of the two
 32 x 32 colour buffers (one being shaded while the write-back reads the other). The write-back port reads a buffer a pixel a
 clock and packs it: 0555 (K bit), 565, 4444, 1555 (alpha threshold), 888, 0888, 8888, with a 4 x 4 ordered dither for the
@@ -799,7 +867,8 @@ clock and packs it: 0555 (K bit), 565, 4444, 1555 (alpha threshold), 888, 0888, 
 (`f + f[7]`). The PowerVR2's own rounding is not documented; this is the specification of this design (the model in
 `sim/gpu/tb_tsp.cpp`). The colour buffer is read 5 stages before it is written; a pixel still in those stages holds the
 input back. Products that share a factor (filter, fog) are made two at a time in one multiplication, because Quartus gives
-every inferred multiplication its own DSP block: 20 DSP blocks (27 without). The control fields each stage needs (base
+every inferred multiplication its own DSP block: 20 DSP blocks (27 without), and 3 more for the shadow's six products
+(base and offset of a channel in one multiplication: `{base, 8'b0, offset} * factor`, each product below 2^16). The control fields each stage needs (base
 and offset colours, modes, the pixel's address for the colour buffer's read and write) travel in delay lines in block RAM
 (`gpu_delay`: a 16-entry circular buffer read N - 1 entries behind the write; the pipeline never stops, so it is exactly N
 registers): 200 registers fewer, one more M10K, 15 ALMs fewer.
@@ -881,7 +950,8 @@ PSRAMs' maximum synchronous clock.**
 | Object-list walker (region array, object lists, ISP records) | 325 (406 with its wiring in `gpu_top`) | 0 | 0 | **measured**, closes 100 MHz |
 | `gpu_top` before the TA: the above with registers, interim command input, sequencer, write-back, SPG | 7,255 | 44 | 120 | **measured**, closes 100 MHz |
 | Punch-through (section 5.6): in `dc_top`, means of two seeds before and after | +100 (ISP +90, walker +23, sequencer the rest; `tsp_shade` +0) | 0 | 0 | **measured**, `dc_top` closes on four seeds of six (docs/soc.md 6.12) |
-| ISP additions: modifier volumes, pre-sort | 200-350 | 0 | 0-2 | estimate |
+| Modifier volumes (section 5.7; built 2026-11-10): in `dc_top`, means of six seeds before and after | +185 (seed 1: ISP +76, TA +51, `gpu_top`'s own +49, walker +27; `tsp_shade` -9) | 3 (`tsp_shade`) | 3 (ISP: parity and two shadow buffers) | **measured**, `dc_top` closes on four seeds of six (docs/soc.md 6.15) |
+| ISP addition: pre-sort | 50-100 | 0 | 0 | estimate |
 | TA (parser, conversions, per-triangle setup of the ISP and TSP records, binning; section 5f) | 2,131 (1,908 in `gpu_top`) | 2 | 9 | **measured**, closes 100 MHz (+0.44 ns) |
 | `gpu_top` with the TA (round 5) | 8,952 | 46 | 129 | **measured**, closes 100 MHz on one seed of two (+0.064 ns) |
 | Table fog (section 5d's fog; built 2026-11-10): in `dc_top`, seed 1 before and after | +79 (`tsp_front` +60, `gpu_top`'s registers and density normaliser +12) | 2 | 2 (the table, a delay line) | **measured**, `dc_top` closes on two seeds of six, no failing path in the fog (docs/soc.md 6.13) |
@@ -927,7 +997,7 @@ Measured or estimated savings, in order of least harm (none is applied in the fi
 modes, autosort order) is the specification; the testbench sends random tiles (random triangles of 1 to 1000 pixels across
 the tile edges, random compare modes and depth-write disable, 0-60 opaque and 0-30 translucent triangles a tile), acts as a
 TSP that takes each pass after a random delay (so the ISP must wait for the tag sets), and compares every pixel's tag and hit
-of every pass and the "more layers" flag. The model itself is checked against exact arithmetic (5.7).
+of every pass and the "more layers" flag. The model itself is checked against exact arithmetic (5.8).
 
 ```
 cd sim/gpu && make isp L=4 AUTOSORT=1 && ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
@@ -1075,7 +1145,7 @@ The GPU as one block for the combined CPU + GPU design: plain synchronous ports 
 | Port | Signals | Protocol |
 |---|---|---|
 | Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM (now inside the TSP front end; a register access to it while a palette texture is being looked up replays that quad). Used by the hardware: STARTRENDER (0x014, a write starts the object-list walker), REGION_BASE (0x02C), FPU_PARAM_CFG
-(0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T and PARAM_BASE (the background plane, 5e.4), FOG_COL_RAM, FOG_COL_VERT, FOG_DENSITY and FOG_TABLE (0x200-0x3FC, also kept in a RAM of the front end), TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
+(0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T and PARAM_BASE (the background plane, 5e.4), FPU_SHAD_SCALE (0x074: the modifier volumes' shadow, 5.7), FOG_COL_RAM, FOG_COL_VERT, FOG_DENSITY and FOG_TABLE (0x200-0x3FC, also kept in a RAM of the front end), TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
 | TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Round 5: area 0 (polygon) goes to the tile accelerator, 32 bytes a parameter, whatever `ta_last` says (section 5f); areas 1 and 2 are accepted and dropped; area 3 is dropped too unless the simulation parameter `INTERIM` is 1, when a burst on it is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. `ta_ready` is low while the object-list walker renders (round 4). |
 | Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst, vm_rd_v32; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB, in the view `vm_rd_v32` says (1 = the 32-bit view: everything but texture reads; section 6); one request at a time, `vm_rd_last` on its last beat. Shared (round 4) by the object-list walker (region entries as single beats, list blocks and ISP records as bursts) and the TSP front end (first): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
 | Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last, vm_wr_v32; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order; `vm_wr_v32` = the address is in the 32-bit view (the TA's output, the frame buffer unless FB_W_SOF has bit 24). |

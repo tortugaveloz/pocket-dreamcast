@@ -142,10 +142,10 @@ struct TA {
     int opbn(int l) const { int c = (alloc >> (4 * l)) & 3; return c ? 4 << c : 0; }
     // (the vertex format of the last global parameter stays, but not its being a sprite: only seen with vertices sent
     // before any accepted global parameter)
-    void list_init() { next_opb = next_opb_init >> 2; itp = (isp_base + 127) >> 7; list = -1; nv = 0; have = 0; is_sprite = false; }
-    void list_cont() { list = -1; nv = 0; have = 0; is_sprite = false; }
+    void list_init() { next_opb = next_opb_init >> 2; itp = (isp_base + 127) >> 7; list = -1; nv = 0; have = 0; is_sprite = false; v_any = false; }
+    void list_cont() { list = -1; nv = 0; have = 0; is_sprite = false; v_any = false; }
     void open(int l) {
-        list = l; nv = 0;
+        list = l; nv = 0; v_any = false;
         uint32_t p = ol_base >> 2;
         for (int k = 0; k < l; k++) p += opbn(k) * tw() * th();
         for (int y = 0; y < th(); y++) for (int x = 0; x < tw(); x++) { ptr[y * 64 + x] = p; left[y * 64 + x] = opbn(l); p += opbn(l); }
@@ -186,21 +186,56 @@ struct TA {
     void emit(const Vtx v[3], int par, i64 zb3, int ezf) {
         Setup s; setup(v, par, (isp >> 27) & 3, zb3, ezf, uvmask(false), uvmask(true), s);
         size_t n0 = tris.size(); struct G { TA *t; size_t n; const Vtx *v; ~G() { if (t->dbg) printf("D %d x %d %d %d y %d %d %d\n", (int)(t->tris.size() > n), v[0].x, v[1].x, v[2].x, v[0].y, v[1].y, v[2].y); } } g{this, n0, v};
-        if (!s.keep) return;
-        bool mv = list == 1 || list == 3;
-        s.tsp.tsp = tsp; s.tsp.tex = tex; s.tsp.texon = (pcw >> 3) & 1; s.tsp.offon = ((pcw >> 3) & 1) && ((pcw >> 2) & 1);
-        int x0 = std::max(s.tx0, 0), x1 = std::min(s.tx1, tw() - 1), y0 = std::max(s.ty0, 0), y1 = std::min(s.ty1, th() - 1);
+        // a modifier volume ends with the triangle whose instruction (the ISP word's 31:29) is not 0. The volume's
+        // triangles reach the tiles of their own boxes; the end must reach every tile that holds one of them, so the
+        // last triangle is entered in every tile of the volume's box (the union of its kept triangles' boxes): as
+        // itself where it lies, as a void entry elsewhere (bit 16; 18:17 the instruction) -- also when it is not kept
+        bool mv = list == 1 || list == 3, last = mv && ((isp >> 29) & 3);
         int uc = (pcw >> 16) & 3;
+        auto ucin = [&](int x, int y) { return uc == 3 && x >= ucx0 && x <= ucx1 && y >= ucy0 && y <= ucy1; };
+        int x0 = 0, x1 = 0, y0 = 0, y1 = 0; uint32_t blk = 0;
+        bool kept = record(s, mv, uc, x0, x1, y0, y1, blk);
+        if (list == 1) mvlog.push_back({kept ? (int)blk : -1, (int)((isp >> 29) & 3)});
+        if (!last) {
+            if (!kept) return;
+            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (!ucin(x, y)) append(y * 64 + x, blk);
+            if (mv) vbox(x0, x1, y0, y1);
+            return;
+        }
+        if (kept) vbox(x0, x1, y0, y1);
+        if (!v_any) return;
+        v_any = false;
+        for (int y = vy0; y <= vy1; y++) for (int x = vx0; x <= vx1; x++) {
+            bool own = kept && x >= x0 && x <= x1 && y >= y0 && y <= y1 && !ucin(x, y);
+            append(y * 64 + x, own ? blk : (1u << 16 | ((isp >> 29) & 3) << 17));
+            if (!own) { voids++; if (!kept) voids_nk++; }
+        }
+    }
+    long voids = 0, voids_nk = 0;               // void entries; those of a last triangle that was not kept
+    // the opaque modifier list's triangles in the stream's order: {block or -1 (not kept), volume instruction}. A
+    // testbench works the volumes out from this, without the object lists
+    std::vector<std::pair<int, int>> mvlog;
+    bool v_any = false; int vx0 = 0, vx1 = 0, vy0 = 0, vy1 = 0;     // the open volume's box
+    void vbox(int x0, int x1, int y0, int y1) {
+        if (!v_any) { vx0 = x0; vx1 = x1; vy0 = y0; vy1 = y1; v_any = true; return; }
+        vx0 = std::min(vx0, x0); vx1 = std::max(vx1, x1); vy0 = std::min(vy0, y0); vy1 = std::max(vy1, y1);
+    }
+    // the triangle's record, if it is kept: its box in tiles and its block
+    bool record(Setup &s, bool mv, int uc, int &x0, int &x1, int &y0, int &y1, uint32_t &blk) {
+        if (!s.keep) return false;
+        s.tsp.tsp = tsp; s.tsp.tex = tex; s.tsp.texon = (pcw >> 3) & 1; s.tsp.offon = ((pcw >> 3) & 1) && ((pcw >> 2) & 1);
+        s.tsp.shd = !mv && ((pcw >> 7) & 1);
+        x0 = std::max(s.tx0, 0); x1 = std::min(s.tx1, tw() - 1); y0 = std::max(s.ty0, 0); y1 = std::min(s.ty1, th() - 1);
         if (uc == 2) { x0 = std::max(x0, ucx0); x1 = std::min(x1, ucx1); y0 = std::max(y0, ucy0); y1 = std::min(y1, ucy1); }
-        if (x0 > x1 || y0 > y1) return;
-        if ((itp + 1) * 128 > isp_limit || itp > 0xFFFF) { dropped++; return; }
-        uint32_t blk = itp, a = blk * 128;
+        if (x0 > x1 || y0 > y1) return false;
+        if ((itp + 1) * 128 > isp_limit || itp > 0xFFFF) { dropped++; return false; }
+        blk = itp; uint32_t a = blk * 128;
         bool any = false;
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
             if (uc == 3 && x >= ucx0 && x <= ucx1 && y >= ucy0 && y <= ucy1) continue;
             any = true;
         }
-        if (!any) return;
+        if (!any) return false;
         itp++;
         Rec &r = s.isp; r.tag = blk * 4 + 1; r.cmp = isp >> 29; r.zwd = (isp >> 26) & 1;
         uint64_t iw[4] = {0, 0, 0, 0};
@@ -212,10 +247,7 @@ struct TA {
         for (int i = 0; i < 4; i++) for (int k = 0; k < 8; k++) (*mem)[(a + i * 8 + k) & 0x7FFFFF] = (uint8_t)(iw[i] >> (8 * k));
         if (!mv) for (int i = 0; i < 12; i++) for (int k = 0; k < 8; k++) (*mem)[(a + 32 + i * 8 + k) & 0x7FFFFF] = (uint8_t)(tb[i] >> (8 * k));
         tris.push_back({list, (int)blk, s, r.cmp, r.zwd, frame});
-        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
-            if (uc == 3 && x >= ucx0 && x <= ucx1 && y >= ucy0 && y <= ucy1) continue;
-            append(y * 64 + x, blk);
-        }
+        return true;
     }
     static uint32_t argb(const int c[4]) { return (uint32_t)c[0] << 24 | c[1] << 16 | c[2] << 8 | c[3]; }
     uint32_t inten(const int f[4], uint32_t fi) const {

@@ -42,6 +42,7 @@ static uint32_t decode(int fmt, int pf, uint32_t t16, uint32_t p16, int odd, uin
 struct TRec {
     uint32_t tsp, tex;
     int xr, yr, sp, k, texon, offon;
+    int shd = 0;                                // the polygon takes the modifier volumes' shadow
     int64_t C[2], A[2], B[2];                   // 27-bit signed
     int64_t U0, dU1, dU2, V0, dV1, dV2;         // 25-bit signed
     uint32_t c0, o0;                            // ARGB8888
@@ -65,7 +66,7 @@ static void pack(const TRec &r, uint64_t b[12]) {
     uint32_t t = r.tsp;
     b[8] |= (uint64_t)((t >> 6) & 3) << 36 | (uint64_t)((t >> 19) & 1) << 38 | (uint64_t)((t >> 20) & 1) << 39 |
             (uint64_t)((t >> 22) & 3) << 40 | (uint64_t)((t >> 26) & 7) << 42 | (uint64_t)((t >> 29) & 7) << 45 |
-            (uint64_t)r.texon << 48 | (uint64_t)r.offon << 49;
+            (uint64_t)r.texon << 48 | (uint64_t)r.offon << 49 | (uint64_t)r.shd << 50;
 }
 
 // ---- a float triangle -> the record (the TA's job)
@@ -131,7 +132,7 @@ static void ta_tsp(const FVert vt[3], uint32_t tsp, uint32_t tex, int texon, int
 }
 
 // ---- per pixel
-struct Out { uint32_t t[4]; int fu, fv; uint32_t base, off; int fogf, tex, inst, ita, ua, offs, fog, fogv, sf, df; };
+struct Out { uint32_t t[4]; int fu, fv; uint32_t base, off; int fogf, tex, inst, ita, ua, offs, fog, fogv, sf, df, shd; };
 // table fog: FOG_DENSITY and FOG_TABLE as the registers hold them (the testbench sets them)
 struct FogCfg { uint32_t den = 0; uint16_t tab[128] = {}; };
 static FogCfg fogcfg;
@@ -187,7 +188,7 @@ static Out front(const TRec &r, int X, int Y, uint32_t z, const Mem &mem, const 
         o.base |= (uint32_t)cl8(cb) << (8 * j); o.off |= (uint32_t)cl8(co) << (8 * j);
     }
     uint32_t tsp = r.tsp, tex = r.tex;
-    o.fogv = ((tsp >> 22) & 3) == 1; o.fogf = o.fogv ? o.off >> 24 : fog_table(z); o.tex = r.texon; o.offs = r.offon; o.inst = (tsp >> 6) & 3; o.ita = (tsp >> 19) & 1; o.ua = (tsp >> 20) & 1;
+    o.fogv = ((tsp >> 22) & 3) == 1; o.fogf = o.fogv ? o.off >> 24 : fog_table(z); o.tex = r.texon; o.offs = r.offon; o.shd = r.shd; o.inst = (tsp >> 6) & 3; o.ita = (tsp >> 19) & 1; o.ua = (tsp >> 20) & 1;
     o.fog = ((tsp >> 22) & 2) == 0; o.sf = tsp >> 29; o.df = (tsp >> 26) & 7;
     // level
     static const int DADJ[16] = {0, -32, -16, -7, 0, 5, 9, 13, 16, 19, 21, 23, 25, 27, 29, 31};
