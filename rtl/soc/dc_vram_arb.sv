@@ -4,10 +4,12 @@
 //
 //   Writes   a two-entry queue drives the external write channel from registers; a burst keeps the grant until its last
 //            beat; otherwise the masters alternate (round robin per transaction).
-//   Reads    one outstanding at the external port; a read is accepted only when the write queue is empty and no write is
-//            accepted in the same clock, and no write is presented while a read request waits, so the external slave sees
-//            every access in the order the arbiter took it (each master's own order is kept). The response is registered
-//            and returned to the master that asked.
+//   Reads    one outstanding at the external port; a read is accepted only when the write queue is empty, and no write is
+//            presented while a read request waits, so the external slave sees every access in the order the arbiter took
+//            it; a write accepted in the same clock as a read goes after it (neither master asks for a read while an
+//            older write of its own is still on its way here: dc_top takes a CPU read only with its write queue empty,
+//            and the GPU's reads and writes are of different data). The response is registered and returned to the
+//            master that asked.
 module dc_vram_arb (
     input  logic        clk,
     input  logic        rst,
@@ -88,7 +90,9 @@ module dc_vram_arb (
 
     // ---------------------------------------------------------------- reads
     logic        rbusy, r_g, rpref_g, rsp_v, rsp_g;
-    wire  rd_free = !rq_v && !rbusy && wq_n == 2'd0 && !w_acc;
+    // (from registers only: gpu_top's texel cache uses its ready late in the clock. A write accepted in the same clock
+    // is queued behind the read: it is not presented while the read request waits)
+    wire  rd_free = !rq_v && !rbusy && wq_n == 2'd0;
     wire  rsel_g  = g_rd_req && (!c_rd_req || rpref_g);
     assign c_rd_ready = rd_free && !rsel_g;
     assign g_rd_ready = rd_free &&  rsel_g;

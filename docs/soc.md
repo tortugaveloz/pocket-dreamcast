@@ -157,8 +157,8 @@ area goes to `ta_area` 0 with `ta_last` at each burst's end.
   * B: writes through the 32-bit view and reads through the 64-bit view and back (both banks), reads 8 words written in the
     64-bit view through the **cached** 32-bit view (one line fill = two 4-beat bursts), sends a store-queue burst to the
     texture path in the 64-bit view, then with LMMODE0 = 1 in the 32-bit view, and checks both;
-  * C: sets the PVR up (frame-buffer format, stride, address, background, the interim shading registers, a short frame from
-    SPG_LOAD), clears ISTNRM, unmasks render done (TSP) on level 6 and V-blank in on level 4, sets VBR and opens SR.IMASK,
+  * C: sets the PVR up (frame-buffer format, stride, address, background, texture stride, palette format, the palette, a
+    short frame from SPG_LOAD), copies the data the render reads (6.7) from main RAM into video memory, clears ISTNRM, unmasks render done (TSP) on level 6 and V-blank in on level 4, sets VBR and opens SR.IMASK,
     and sends the frame's interim command packets **through the store queues to `0x10000000`**; the interrupt handler reads
     INTEVT and ISTNRM, acknowledges, reads back and counts; the program waits for one render done and two V-blanks and
     checks that both INTEVT values (0x320, 0x360) were seen and that ISTNRM had bits 0-2 at render done;
@@ -300,6 +300,87 @@ The failing paths of FIPR_SER=0 are inside the CPU's issue stage (slow 85 C): `i
 `dq_ir[14] -> sh4_regfile g_rd[0] rdaddr_reg[2]` (-0.015, seed 1); the same CPU closes on 3/3 seeds standalone (+0.2 to +0.6).
 The tightest path of FIPR_SER=1 is the GPU's (`isp_tile` `s1_in` delay line, inferred as a RAM, to the tag RAMs' ports,
 +0.041). `tools/soc_check.sh full` passes on this tree with the work-around of 5.1 removed.
+
+### 6.7 With the GPU's checkpoint `231ec50` (real TSP: texel cache, front end, object-list walker) and CPU `96ce1c8`
+
+Merged: `231ec50` (branch `gpu`) and main `96ce1c8` (the R0 port's bypass selects prepared a clock early, the ISS redirect
+target taken from `e.va`, `w_full` from two registered flags; no cycle-count change in `tools/bench.sh`). `gpu_top`'s ports
+did not change, so dc_top did not either. The smoke test did (section 4): the interim shading registers are gone, the tag is
+the address of a TSP record, and the render reads video memory, so the SH-4 program now copies the TSP records, an 8 KiB
+texture block, the palette (1024 entries, register port) and, on odd seeds, the walker's ISP records, object lists and region
+array from main RAM into video memory, and starts the render either with interim packets through the store queues (even
+seeds) or with REGION_BASE / FPU_PARAM_CFG / STARTRENDER (odd seeds). The testbench predicts the whole of video memory with
+`sim/gpu/front_model.h` + `tsp_model.h`. `tools/soc_check.sh` now also runs tb_tex, tb_tcache, tb_front and tb_gpu with
+`+walker=1`. Result: full check **PASS**.
+
+All measured (Quartus 25.1, balanced, 5CEBA4F23C8; setup and hold are the worst over the four corners):
+
+| Design | seed | ALMs | LABs | DSP | M10K | worst setup | worst hold | closes |
+|---|---|---|---|---|---|---|---|---|
+| dc_top FIPR_SER=1, `ce27044` | 1 | 13,097 | 1,678 | 48 | 145 | -0.048 | +0.086 | no |
+| dc_top FIPR_SER=1, `ce27044` | 2 | 13,092 | 1,672 | 48 | 145 | +0.210 | +0.086 | yes |
+| dc_top FIPR_SER=0, `ce27044` | 1 | 14,056 | 1,714 | 52 | 147 | -0.081 | +0.083 | no |
+| dc_top FIPR_SER=0, `ce27044` | 2 | 14,085 | 1,721 | 52 | 147 | -0.284 | +0.063 | no |
+| dc_top FIPR_SER=1, + arbiter read grant (below) | 1 | 13,105 | 1,665 | 48 | 145 | -0.051 | +0.090 | no |
+| dc_top FIPR_SER=1, + arbiter read grant | 2 | 13,140 | 1,676 | 48 | 145 | -0.284 | +0.087 | no |
+| dc_top FIPR_SER=0, + arbiter read grant | 1 | 14,082 | 1,715 | 52 | 147 | -0.323 | +0.068 | no |
+| dc_top FIPR_SER=0, + arbiter read grant | 2 | 14,119 | 1,711 | 52 | 147 | -0.419 | +0.057 | no |
+| sh4_top FIPR_SER=1 alone | 1 / 2 | 5,520 / 5,513 | 743 / 742 | 4 | 26 | +0.134 / -0.058 | +0.098 / +0.083 | yes / no |
+| sh4_top FIPR_SER=0 alone | 1 / 2 | 6,531 / 6,524 | 871 / 865 | 8 | 28 | +0.588 / +0.367 | -0.026 / +0.010 | no / yes |
+| gpu_top alone | 1 / 2 | 7,261 / 7,248 | 1,070 / 1,071 | 44 | 120 | +0.134 / +0.394 | +0.034 / +0.016 | yes / yes |
+
+The device has 18,480 ALMs and 1,848 LABs: the design uses 71 % / 76 % of the ALMs but **91 % / 93 % of the LABs**.
+Combined against the parts: +324 ALMs (FIPR_SER=1) and +288 (FIPR_SER=0); most of it is the glue.
+
+Inside dc_top (`ce27044`, ALMs of the subtree, the two seeds): sh4_top 5,233-5,241 (FIPR_SER=1) / 6,224-6,234 (FIPR_SER=0);
+gpu_top 6,808-6,837 (isp_tile 2,469-2,496, tsp_shade 524); dc_vram_arb 190-194; dc_sb 133-137; dc_top's own logic 690-706
+(of which about 348 are not logic: the fitter charges the 693 virtual pins of this pin-less fit to the top entity).
+
+Critical paths (`tools/soc_paths.sh`, 300 endpoints, slow 85 C and 0 C):
+
+* `ce27044`: one path from the glue into the GPU failed: dc_top's write-queue count `wq_n` -> `c_wr_req` -> the arbiter's
+  write accept -> its read grant -> `tsp_tcache` `fs.F_MREQ` (-0.284 at 85 C, FIPR_SER=0 seed 2). The arbiter refused a read
+  in a clock in which it accepted a write. It no longer does (`dc_vram_arb`: the read grant comes from registers only; a
+  write accepted in the same clock is queued behind the read, which is the order the masters asked in). After that **no
+  path through the glue or between the blocks is among the 300 worst with negative slack in any of the four fits**.
+* Every failing path of the four fits after that change is inside gpu_top:
+  `tsp_front` `cp[..]` -> `tsp_tcache` `u_fp` RAM data input (-0.323, -0.284, -0.051 at 0 C),
+  `tsp_texel` `usz1` / `vq1` -> `g2[..]` (-0.419 at 0 C, -0.194 at 85 C),
+  `isp_tile` `s4_zb[..]` -> tag / candidate RAM write enables (-0.380 at 85 C; -0.269 before),
+  `tsp_front` `lvl9` -> `tsp_shade` `wb_v1` delay line (-0.013 before). They close in gpu_top alone (+0.134 / +0.394) and
+  lose 0.4-0.8 ns in the fuller device. For the GPU's owner; not touched here.
+* The CPU's worst path in each fit after the change: `e.sa2 -> m.rsel` +0.027, `dq_ir -> qc` +0.181 (FIPR_SER=0);
+  `e.sbl -> m.t_val` +0.239, `dstep -> ib0.pa` +0.106 (FIPR_SER=1). In the `ce27044` fits it was -0.058
+  (`w_p1.data -> m.t_val`, 7 levels, 2.0 ns of its first net is routing), -0.012 (`ib0.pa -> e.va`), -0.001 (icache tag RAM
+  -> `qt`) and +0.036. So the CPU is within +-0.1 ns of zero in this design, seed dependent, where it had +0.1 to +0.4 with
+  the partial GPU (section 6.8); the issue-stage paths that failed in 6.6 (`ib0.pa -> rr_id_tgt`, `dq_ir -> regfile`) are no
+  longer the worst, and `sq_st -> w_full -> stall` is gone.
+
+### 6.8 CPU margin and glue area with the partial GPU (before 6.7; GPU `a37a01b`)
+
+| dc_top | seed | ALMs | LABs | worst setup | worst hold | worst path |
+|---|---|---|---|---|---|---|
+| FIPR_SER=0, CPU `24d4143` | 1 | 10,647 | 1,450 | -0.121 | +0.093 | GPU: `isp_tile` `s4_z` -> tag RAM (CPU worst +0.105) |
+| FIPR_SER=0, CPU `24d4143` | 2 | 10,635 | 1,424 | +0.209 | +0.070 | CPU worst +0.396 |
+| FIPR_SER=1, CPU `24d4143` | 1 | 9,641 | 1,330 | -0.064 | +0.096 | CPU: dcache `sq_st -> w_full -> stall -> qc` (fixed in `96ce1c8`) |
+| FIPR_SER=1, CPU `24d4143` | 2 | 9,630 | 1,333 | +0.138 | +0.097 | CPU: FMA `eff4 -> lz6` |
+| FIPR_SER=0, + glue `46556da` | 1 / 2 | 10,648 / 10,628 | 1,445 / 1,434 | +0.392 / -0.223 | +0.068 / +0.095 | seed 2: GPU `s1_in` delay line |
+| FIPR_SER=1, + glue `46556da` | 1 / 2 | 9,664 / 9,647 | 1,330 / 1,342 | +0.433 / -0.102 | +0.112 / +0.104 | seed 2: CPU `e.pw1 -> dq_pc` |
+
+Glue (`46556da`: both write queues as a head register plus one waiting entry, the read values put together in the return
+register, dc_sb's read value combinational):
+
+| Block | ALMs before | ALMs after | ALUTs before -> after | registers before -> after |
+|---|---|---|---|---|
+| dc_top own | 632 | 689-697 | 527 -> 491 | 432 -> 332-348 |
+| dc_sb | 189 | 139-142 | 278 -> 197 | 307 -> 262 |
+| dc_vram_arb | 150 | 155-158 | 243 -> 150 | 286 -> 285 |
+| total | 971 | about 988 | 1,048 -> 838 | 1,025 -> about 885 |
+
+210 ALUTs and about 140 registers fewer, but the fitter's "ALMs needed" did not move (probably because the fitter does not
+pack registers and ALUTs tightly while the device has room; not verified), and neither did the design's total. About 348 of dc_top's own ALMs are the virtual pins
+(above), so the glue's logic is about 620-640 ALMs; the 600 target for the table's figure is not reachable while the top
+level has virtual pins. With the new GPU the arbiter is 189-196 (the GPU now also reads).
 
 ## 7. Headroom for the rest of the console
 
