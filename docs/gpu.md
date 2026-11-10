@@ -632,3 +632,35 @@ FB_W_SOF1 with FB_W_LINESTRIDE; the 888-packed format is written as 0888 until t
 sync generator. `sim/gpu/tb_gpu.cpp` runs it end to end against the models (random tiles of opaque and translucent
 triangles with their TSP records and textures, every pack mode, dither, random latency and stalls of the video memory): 24
 seeds pass.
+
+### 11.1 2026-11-10: timing and area inside `dc_top` (branch `gpu-opt`)
+
+**What changed at `gpu_top`'s boundary: nothing in the ports, nothing in the record or list formats in video memory, no
+latency of any block.** Two things differ in how `gpu_top` builds its blocks:
+
+- **the parameter `YUV` now defaults to 3** (was 1): the texel decoders take the YUV products from two 256-word tables in
+  block RAM (2 M10K a decoder standalone) instead of shift-and-add logic. Same results bit for
+  bit (the tables hold the model's products); `YUV = 1` (logic) and `YUV = 0` (DSP blocks) remain.
+- **`tsp_shade` is built with `HOLD = 0`**: the back end's same-pixel hold (a pixel waits while the same pixel of the tile
+  is still in the blend stages) is never needed behind `gpu_top`'s sequencer, which hands a layer over only once the TSP
+  is empty and never repeats a pixel within a layer. The block's default stays `HOLD = 1`, which is what its own testbench runs; `HOLD = 0` is checked only end to end,
+  by `tb_gpu`.
+
+The numbers are in docs/gpu-area.md ("2026-11-10") for the blocks alone and docs/soc.md 6.9 for the combined design. The
+changes, by block (every one bit-exact against the block's model; mutations in `tools/gpu_mutations.txt`):
+
+| Block | Change | Why |
+|---|---|---|
+| `isp_tile` | The depth and autosort compares start at the buffers' registered outputs; the 32-bit key compares are made in three parts and joined a stage later; the tag read-out registers both sets' words straight from the RAM and picks the set behind | The buffer's read data crossed a set select before the compare (candidate RAM -> `s4_gtp`); the tag select sat between the RAM and its output register |
+| `tsp_shade` | `HOLD` parameter; the colour buffer's two sets registered straight from the RAM, the set picked behind (same latency: the register existed) | RAM -> select -> blend was the back end's longest path in `dc_top` |
+| `tsp_texel` | The twiddle controls and the row multiply's operands come from registers a stage early; the fold (clamp, repeat, mirror) works on masks registered with the coordinate (`um0`, `vm0` = 2 * size - 1) instead of the size decoded in the stage; the mip offset's register is kept out of shift-register inference | `vsz0 -> w1` was the GPU's worst path; the mip offset had been merged into the shared delay-line RAM on the far side of the device |
+| `tsp_texdec` | YUV products from tables (`YUV = 3`) | area: 220 -> 160 ALMs a decoder (standalone) |
+| `tsp_tcache` | What is left to fill after the line (or code book entry) being read is worked out while the request waits (`mnx`, `cnx`, `mset`) instead of on the last beat | `fkc -> busy` compared four 20-bit addresses and then chose the next texel, in one clock |
+| `tsp_front` | The mip level is made a stage earlier (stage 7, from a small second parameter RAM written with the constants folded in) and the bilinear half texel goes inside the U, V sum of stage 8, so stage 9 is a shift and a saturate; the colours are registered before the texel cache; one delay line less | level -> shift -> half texel subtract -> saturate was a chain in one clock |
+
+The U, V sum now follows the model's unwrapped subtraction also at the ends of the 26-bit range (`wrapped()` in
+tsp_front.sv); `sim/gpu/tb_front.cpp` has `+edge=N` (default 8: one triangle in N with coordinates at the ends of the
+range) to reach it.
+
+Not changed, and seen while testing: the mutations `gt_pass_drain` and `gt_inval` (`gpu_top`) are not caught by
+`tb_gpu`, before or after these changes.
