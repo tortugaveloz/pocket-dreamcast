@@ -20,10 +20,17 @@ fr_shift @@ tsp_front.sv @@ sh3 <= $signed({2'b0, e2}) - 10'(sp) - 10'sd129; @@ 
 fr_bclamp @@ tsp_front.sv @@ return (t > 28'h100000) ? 21'h100000 : 21'(t); @@ return 21'(t); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_c2_clamp @@ tsp_front.sv @@ c2_8 <= (b > 9'd256 - a) ? 9'd256 - a : b; @@ c2_8 <= b; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_colour_round @@ tsp_front.sv @@ + $signed({11'd0, cp[j][25]}); @@ ; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
-fr_lod @@ tsp_front.sv @@ lod = 16'(K8) + (l2w <<< 1) @@ lod = 16'(K8) + l2w @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
-fr_dadj @@ tsp_front.sv @@ + 16'(dadj(bq[0][11:8])) @@ + 16'sd0 @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
+fr_lod @@ tsp_front.sv @@ - $signed({3'd0, e7, fh7, 1'b0}); @@ - $signed({4'd0, e7, fh7}); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
+fr_dadj @@ tsp_front.sv @@ 13'(13'sd4072 + 13'(dadj(bw_d[11:8]))) @@ 13'sd4072 @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_mip16 @@ tsp_front.sv @@ else ti_mip = 23'd6 + {t[21:0], 1'b0}; @@ else ti_mip = 23'd4 + {t[21:0], 1'b0}; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
-fr_bil_bias @@ tsp_front.sv @@ uq = bil ? ul - 26'sd128 : ul; @@ uq = bil ? ul - 26'sd127 : ul; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
+fr_bil_bias @@ tsp_front.sv @@ tu = 27'(U0_8) - 27'({half8, 7'd0}); @@ tu = 27'(U0_8) - 27'({half8, 6'd0}); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
+fr_half_level @@ tsp_front.sv @@ half8 <= lq7[17] ? 11'(11'd1 << lvl) : 11'd0; @@ half8 <= lq7[17] ? 11'd1 : 11'd0; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
+fr_wrap_u @@ tsp_front.sv @@ ti_u = (bil && wrapped(U9, um9)) ? uc9 : sat16(uq >>> 8); @@ ti_u = sat16(uq >>> 8); @@ front @@ for s in 1 2 3 4 5 6; do ./build_front/Vtsp_front +seed=$s +n=20000 +edge=1 || exit 1; done
+fr_wrap_v @@ tsp_front.sv @@ ti_v = (bil && wrapped(V9, um9)) ? uc9 : sat16(vq >>> 8); @@ ti_v = sat16(vq >>> 8); @@ front @@ for s in 1 2 3 4 5 6; do ./build_front/Vtsp_front +seed=$s +n=20000 +edge=1 || exit 1; done
+fr_wrap_mask @@ tsp_front.sv @@ um9[j] <= lvl8 > 4'(j); @@ um9[j] <= lvl8 >= 4'(j); @@ front @@ for s in 1 2 3 4 5 6; do ./build_front/Vtsp_front +seed=$s +n=20000 +edge=1 || exit 1; done
+fr_wrap_top @@ tsp_front.sv @@ return !x[25] && (&x[24:17]) && (&(x[16:7] | m)); @@ return !x[25] && (&x[24:18]) && (&(x[16:7] | m)); @@ front @@ for s in 1 2 3 4 5 6; do ./build_front/Vtsp_front +seed=$s +n=20000 +edge=1 || exit 1; done
+fr_wrap_value @@ tsp_front.sv @@ uc9 <= (lvl8 <= 4'd2) ? 16'h8000 : @@ uc9 <= (lvl8 <= 4'd3) ? 16'h8000 : @@ front @@ for s in 1 2 3 4 5 6; do ./build_front/Vtsp_front +seed=$s +n=20000 +edge=1 || exit 1; done
+fr_level_fields @@ tsp_front.sv @@ .ra(sl[6]), .q(lq)); @@ .ra(sl[7]), .q(lq)); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_victim_inuse @@ tsp_front.sv @@ if (!inuse[rr]) begin victim <= rr; @@ if (1'b1) begin victim <= rr; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=20000
 fr_uv_term @@ tsp_front.sv @@ pu2 <= $signed({1'b0, b2_7}) * dU2_7; @@ pu2 <= $signed({1'b0, b2_7}) * dU1_7; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 isp_tag_z @@ isp_tile.sv @@ wd_t[i] = {ps[s], s4_z[i], s4_tag}; @@ wd_t[i] = {ps[s], s4_z[i] ^ 31'd1, s4_tag}; @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
@@ -43,3 +50,6 @@ olw_rec_beat @@ gpu_top.sv @@ cb[3'(w_rec_k) + 3'd1][47:0] <= w_rec_d[63:16]; @@
 olw_type2 @@ gpu_olw.sv @@ else begin\n                        rp <= rp + (type2 ? 23'd24 : 23'd20); @@ else begin\n                        rp <= rp + 23'd24; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
 isp_klt_mid @@ isp_tile.sv @@ return l2 || (e2 && (l1 || (e1 && l0))); @@ return l2 || (e2 && l1); @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
 td_yuv_table @@ tsp_texel.sv @@ tv[i] = {18'(d * 18'sd359), 18'(d * 18'sd183)}; @@ tv[i] = {18'(d * 18'sd359), 18'(d * 18'sd182)}; @@ tex @@ ./build_texdec/Vtsp_texdec +seed=1
+sh_dst_buf @@ tsp_shade.sv @@ wire  [31:0] s10_dst = cq_r[buf8_rr]; @@ wire  [31:0] s10_dst = cq_r[~buf8_rr]; @@ tsp @@ ./build_tsp/Vtsp_shade +seed=1
+sh_wb_buf @@ tsp_shade.sv @@ wire  [31:0] wb_c2   = cq_r[wb_buf_rr]; @@ wire  [31:0] wb_c2   = cq_r[~wb_buf_rr]; @@ tsp @@ ./build_tsp/Vtsp_shade +seed=1
+isp_tsp_set @@ isp_tile.sv @@ wire [63:0] tq = tsp_set_rr ? tq1_r : tq0_r; @@ wire [63:0] tq = tsp_set_rr ? tq0_r : tq1_r; @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60

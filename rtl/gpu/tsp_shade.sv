@@ -12,8 +12,12 @@
 //   blend(a, b, f) = lerp(a, b, f + f[7])               decal alpha, fog: f = 255 gives exactly b
 //   mul(x, y)     = (x * (y + y[7])) >> 8               modulate, blend factors: y = 255 is exactly 1
 // The colour buffer is read at the end of stage 8 and written at the end of stage 13: a pixel in stages 1-5 holds the
-// input back (a translucent layer of the same pixel right behind it).
-module tsp_shade (
+// input back (a translucent layer of the same pixel right behind it). HOLD = 0 leaves that check out (in_ready is 1):
+// for a producer that never sends a pixel twice within five clocks (gpu_top's sequencer starts a layer on an empty
+// TSP); the simulation still reports a pixel that would have been held.
+module tsp_shade #(
+    parameter bit HOLD = 1'b1
+) (
     input  logic        clk,
     input  logic        rst,
     // ---- a pixel to shade
@@ -88,8 +92,11 @@ module tsp_shade (
         hit = 1'b0;
         for (int s = 1; s <= 5; s++) if (qv[s] && qp[s] == in_pix && qb[s] == in_buf) hit = 1'b1;
     end
-    assign in_ready = !hit;
+    assign in_ready = !(HOLD && hit);
     wire take = in_valid && in_ready;
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!rst && !HOLD && in_valid && hit) $error("tsp_shade: a pixel that needed holding back (HOLD = 0)");
+`endif
 
     // control carried as far as it is needed, in delay lines (block RAM): the value of input field X at stage k is X_k
     logic [31:0] base4, base6, off6;
@@ -136,7 +143,6 @@ module tsp_shade (
     logic signed [18:0]  s9_A [3];
     logic [7:0]          s9_col [4];
     logic [7:0]          s10_src [4];
-    logic [31:0]         s10_dst;
     logic signed [9:0]   s11_s [4], s11_fs [4], s11_d [4], s11_fd [4];
     logic                s11_pass;
     logic signed [19:0]  s12_ps [4], s12_pd [4];
@@ -144,10 +150,14 @@ module tsp_shade (
     logic [31:0]         s13_out;
 
     // ---- colour buffers: read at the end of stage 8 (registered with stage 10), written at the end of stage 13's
-    logic [31:0] cq [2];
-    logic        buf8_r;                     // the buffer of the word read at the end of stage 8
-    always_ff @(posedge clk) buf8_r <= buf8;
-    logic        wb_buf_r;
+    // both buffers' words go through a register with nothing in front of it (the RAM's own output register); the
+    // shading and the write-back pick theirs behind it
+    logic [31:0] cq [2], cq_r [2];
+    logic        buf8_r, buf8_rr;            // the buffer of the word read at the end of stage 8
+    always_ff @(posedge clk) begin buf8_r <= buf8; buf8_rr <= buf8_r; cq_r <= cq; end
+    logic        wb_buf_r, wb_buf_rr;
+    wire  [31:0] s10_dst = cq_r[buf8_rr];
+    wire  [31:0] wb_c2   = cq_r[wb_buf_rr];
     genvar b;
     generate for (b = 0; b < 2; b++) begin : cbuf
         wire wr_here = qv[NS] && s13_pass && buf13 == b;
@@ -243,7 +253,6 @@ module tsp_shade (
         s10_src[1] <= fog9 ? pr(s9_A[1], s9_p[0], 1'b0) : s9_col[1];
         s10_src[2] <= fog9 ? pr(s9_A[2], s9_p[1], 1'b1) : s9_col[2];
         s10_src[3] <= s9_col[3];
-        s10_dst <= cq[buf8_r];
         // 11: the blend factors
         begin
             logic [7:0] sa, da; sa = s10_src[3]; da = s10_dst[31:24];
@@ -279,7 +288,7 @@ module tsp_shade (
     logic [7:0]  wb_t1;
     always_ff @(posedge clk) begin
         wb_v1 <= wb_valid && !rst; wb_p1 <= wb_pix; wb_m1 <= wb_mode; wb_d1 <= wb_dither; wb_k1 <= wb_k; wb_t1 <= wb_athr;
-        wb_buf_r <= wb_buf;
+        wb_buf_r <= wb_buf; wb_buf_rr <= wb_buf_r;
     end
     // 4 x 4 ordered dither, added before truncation to 5, 6 or 4 bits (in sixteenths of the 4-bit LSB)
     function automatic logic [3:0] bayer(input logic [1:0] x, input logic [1:0] y);
@@ -296,13 +305,12 @@ module tsp_shade (
         return t[8] ? 8'hFF : t[7:0];
     endfunction
     // the buffer's word is registered first (the RAM's output is not on the packing's path)
-    logic [31:0] wb_c2;
     logic        wb_v2, wb_d2, wb_k2;
     logic [9:0]  wb_p2;
     logic [2:0]  wb_m2;
     logic [7:0]  wb_t2;
     always_ff @(posedge clk) begin
-        wb_c2 <= cq[wb_buf_r]; wb_v2 <= wb_v1; wb_p2 <= wb_p1; wb_m2 <= wb_m1; wb_d2 <= wb_d1; wb_k2 <= wb_k1; wb_t2 <= wb_t1;
+        wb_v2 <= wb_v1; wb_p2 <= wb_p1; wb_m2 <= wb_m1; wb_d2 <= wb_d1; wb_k2 <= wb_k1; wb_t2 <= wb_t1;
     end
     always_ff @(posedge clk) begin
         logic [31:0] c; logic [7:0] r, g, bl, a, r5, g5, b5, g6, a4, r4, g4, b4; logic [3:0] d;

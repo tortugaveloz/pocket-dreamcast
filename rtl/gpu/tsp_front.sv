@@ -234,7 +234,7 @@ module tsp_front #(
     // stage 7: the barycentrics; the U, V differences arrive
     logic [20:0] b1_7, b2_7;
     logic signed [24:0] dU1_7, dU2_7, dV1_7, dV2_7, U0_7, V0_7, U0_8, V0_8;
-    logic signed [11:0] K7, K8;
+    logic signed [11:0] K7;
     always_ff @(posedge clk) begin
         b1_7 <= bfin(qa1, big1, zero1, satl, shf); b2_7 <= bfin(qa2, big2, zero2, satl, shf);
         U0_7 <= bq[4][24:0]; dU1_7 <= bq[4][49:25]; K7 <= bq[4][61:50];
@@ -252,13 +252,13 @@ module tsp_front #(
         pv1 <= $signed({1'b0, b1_7}) * dV1_7; pv2 <= $signed({1'b0, b2_7}) * dV2_7;
         a = 9'(b1_7 >> 12); b = 9'(b2_7 >> 12);
         c1_8 <= a; c2_8 <= (b > 9'd256 - a) ? 9'd256 - a : b;
-        U0_8 <= U0_7; V0_8 <= V0_7; K8 <= K7;
+        U0_8 <= U0_7; V0_8 <= V0_7;
     end
     assign ra_0 = sl[8];
     // log2 w in 1/16 from the pixel's float, carried from stage 2
-    logic [7:0]  e8;
-    logic [3:0]  fh8;
-    gpu_delay #(.W(12), .N(7)) u_dlw (.clk, .d({e2, f2[22:19]}), .q({e8, fh8}));
+    logic [7:0]  e7;
+    logic [3:0]  fh7;
+    gpu_delay #(.W(12), .N(6)) u_dlw (.clk, .d({e2, f2[22:19]}), .q({e7, fh7}));
     function automatic logic signed [6:0] dadj(input logic [3:0] d);
         case (d)
             4'd1: return -7'sd32;  4'd2: return -7'sd16; 4'd3: return -7'sd7;  4'd5: return 7'sd5;
@@ -267,20 +267,44 @@ module tsp_front #(
             4'd14: return 7'sd29;  4'd15: return 7'sd31; default: return 7'sd0;
         endcase
     endfunction
-    // stage 8: U, V, the level; the texture words arrive
-    logic signed [25:0] U9, V9;
-    logic [3:0]  lvl9;
-    logic [31:0] tsp9, tex9;
+    // stage 7: the level, a stage ahead of U and V. What it needs of the record's word 0 (mipmapped, filtered, the
+    // level's adjust with the sum's constants, the U size) is in a second small buffer, read two stages before the
+    // word itself and registered. With the level known, the filter's half texel (128 << level, before the level's
+    // shift) goes into the sum that makes U and V, and stage 9 is left with the shift alone.
+    // lod = K + 2 * (16 * (127 - e) - fh) + adjust + 8 = K + (adjust + 4072) - {e, fh, 0}
+    logic [18:0] lq, lq7;
+    gpu_sdpram_m #(.W(19), .D(8)) u_bl (.clk, .we(bw_we && bw_beat == 4'd0), .wa(bw_slot),
+        .wd({bw_d[63], bw_d[14:13] != 2'd0, 13'(13'sd4072 + 13'(dadj(bw_d[11:8]))), {1'b0, bw_d[5:3]} + 4'd3}),
+        .ra(sl[6]), .q(lq));
+    logic [3:0]  lvl8, lvl9;
+    logic [10:0] half8;                                       // the half texel's bit, at 7 + level
     always_ff @(posedge clk) begin
-        logic signed [47:0] su, sv_; logic signed [15:0] l2w, lod; logic [3:0] usz;
-        su = 48'(pu1) + 48'(pu2); sv_ = 48'(pv1) + 48'(pv2);
-        U9 <= 26'(U0_8) + 26'(su >>> 20); V9 <= 26'(V0_8) + 26'(sv_ >>> 20);
-        l2w = $signed(16'd16) * ($signed(16'd127) - $signed({8'd0, e8})) - $signed({12'd0, fh8});
-        lod = 16'(K8) + (l2w <<< 1) + 16'(dadj(bq[0][11:8])) + 16'sd8;
-        usz = {1'b0, bq[0][5:3]} + 4'd3;
-        if (!bq[0][63] || lod < 0) lvl9 <= 4'd0;              // texture control bit 31: mipmapped
-        else if ((lod >>> 4) > 16'(usz)) lvl9 <= usz;
-        else lvl9 <= 4'(lod >>> 4);
+        logic signed [15:0] lod; logic [3:0] usz, lvl;
+        lq7 <= lq;
+        lod = 16'(K7) + $signed({3'd0, lq7[16:4]}) - $signed({3'd0, e7, fh7, 1'b0});
+        usz = lq7[3:0];
+        if (!lq7[18] || lod < 0) lvl = 4'd0;                  // texture control bit 31: mipmapped
+        else if ((lod >>> 4) > 16'(usz)) lvl = usz;
+        else lvl = 4'(lod >>> 4);
+        lvl8 <= lvl;
+        half8 <= lq7[17] ? 11'(11'd1 << lvl) : 11'd0;
+    end
+    // stage 8: U, V less the half texel (modulo 2^26); the texture words arrive.
+    // The model takes the half texel off without wrapping. The 26 bits wrap only when U is within the half texel of
+    // the most negative value: then the difference has bit 25 clear and ones from there down to the half texel's bit
+    // (um9 covers the bits below it), and the texel coordinate is known from the level alone (uc9).
+    logic signed [25:0] U9, V9;
+    logic [31:0] tsp9, tex9;
+    logic [9:0]  um9;
+    logic [15:0] uc9;
+    always_ff @(posedge clk) begin
+        logic signed [47:0] su, sv_; logic signed [26:0] tu, tv;
+        tu = 27'(U0_8) - 27'({half8, 7'd0}); tv = 27'(V0_8) - 27'({half8, 7'd0});
+        su = 48'(pu1) + 48'(pu2) + (48'(tu) <<< 20); sv_ = 48'(pv1) + 48'(pv2) + (48'(tv) <<< 20);
+        U9 <= 26'(su >>> 20); V9 <= 26'(sv_ >>> 20);
+        lvl9 <= lvl8;
+        for (int j = 0; j < 10; j++) um9[j] <= lvl8 > 4'(j);
+        uc9 <= (lvl8 <= 4'd2) ? 16'h8000 : ~(16'd1 << (5'd17 - 5'(lvl8)));
         tsp9 <= bq[0][31:0]; tex9 <= bq[0][63:32];
     end
 
@@ -289,6 +313,9 @@ module tsp_front #(
     // =================================================================================================
     function automatic logic [15:0] sat16(input logic signed [25:0] x);
         return (x > 26'sd32767) ? 16'h7FFF : (x < -26'sd32768) ? 16'h8000 : 16'(x);
+    endfunction
+    function automatic logic wrapped(input logic signed [25:0] x, input logic [9:0] m);
+        return !x[25] && (&x[24:17]) && (&(x[16:7] | m));
     endfunction
     function automatic logic [22:0] tri4(input logic [3:0] k);      // (4^k - 1) / 3
         return 23'(22'h155555 & ((22'd1 << (2 * k)) - 1'b1));
@@ -300,12 +327,12 @@ module tsp_front #(
     logic        ti_twid, ti_strd, ti_vq;
     logic [2:0]  ti_fmt;
     always_comb begin
-        logic signed [25:0] ul, vl, uq, vq; logic [3:0] usz, vsz, k; logic [22:0] t;
+        logic signed [25:0] uq, vq; logic [3:0] usz, vsz, k; logic [22:0] t;
         logic bil;
-        ul = U9 >>> lvl9; vl = V9 >>> lvl9;
+        uq = U9 >>> lvl9; vq = V9 >>> lvl9;
         bil = tsp9[14:13] != 2'd0;
-        uq = bil ? ul - 26'sd128 : ul; vq = bil ? vl - 26'sd128 : vl;
-        ti_u = sat16(uq >>> 8); ti_v = sat16(vq >>> 8);
+        ti_u = (bil && wrapped(U9, um9)) ? uc9 : sat16(uq >>> 8);
+        ti_v = (bil && wrapped(V9, um9)) ? uc9 : sat16(vq >>> 8);
         ti_fu = bil ? uq[7:0] : 8'd0; ti_fv = bil ? vq[7:0] : 8'd0;
         usz = {1'b0, tsp9[5:3]} + 4'd3; vsz = {1'b0, tsp9[2:0]} + 4'd3;
         if (tex9[31]) vsz = usz;                            // mipmapped textures are square
@@ -328,15 +355,13 @@ module tsp_front #(
         .in_uclamp(tsp9[16]), .in_vclamp(tsp9[15]), .in_uflip(tsp9[18]), .in_vflip(tsp9[17]), .in_fmt(ti_fmt),
         .in_twid(ti_twid), .in_strd(ti_strd), .in_stride(stride), .in_vq(ti_vq), .in_base(tex9[20:0]), .in_mip(ti_mip),
         .out_valid(tx_v), .out_addr(tx_a), .out_nib(tx_n), .out_sub(tx_s));
-    // the quad's texture fields and fractions, stage 10 -> 15; the fractions (behind the level's shift) through a
-    // register first: the delay line's RAM is not at the end of that path
-    logic [7:0]  fu11, fv11, fu15, fv15;
+    // the quad's texture fields and fractions, stage 10 -> 15
+    logic [7:0]  fu15, fv15;
     logic [2:0]  fmt15;
     logic        vq15;
     logic [19:0] cb15;
     logic [5:0]  ps15;
-    always_ff @(posedge clk) begin fu11 <= ti_fu; fv11 <= ti_fv; end
-    gpu_delay #(.W(16), .N(4)) u_dfr (.clk, .d({fu11, fv11}), .q({fu15, fv15}));
+    gpu_delay #(.W(16), .N(5)) u_dfr (.clk, .d({ti_fu, ti_fv}), .q({fu15, fv15}));
     gpu_delay #(.W(30), .N(5)) u_dtex (.clk, .d({ti_fmt, ti_vq, tex9[19:0], tex9[26:21]}),
                                        .q({fmt15, vq15, cb15, ps15}));
 

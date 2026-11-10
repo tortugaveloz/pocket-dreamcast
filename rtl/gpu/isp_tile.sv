@@ -492,8 +492,8 @@ module isp_tile #(
 
     // ---- the buffers: one bank per lane. The TSP's reads come out two clocks after the address.
     logic [63:0] tq0 [L], tq1 [L];
-    logic tsp_set_r;
-    always_ff @(posedge clk) tsp_set_r <= tsp_set;
+    logic tsp_set_r, tsp_set_rr;
+    always_ff @(posedge clk) begin tsp_set_r <= tsp_set; tsp_set_rr <= tsp_set_r; end
 
     genvar i;
     generate for (i = 0; i < L; i++) begin : bank
@@ -513,13 +513,14 @@ module isp_tile #(
             assign cq0[i] = '0;
             assign cq1[i] = '0;
         end
-        always_ff @(posedge clk) begin
-            logic [63:0] tq;
-            tq = tsp_set_r ? tq1[i] : tq0[i];
-            tsp_tag[i*24 +: 24] <= tq[23:0];
-            tsp_z[i*31 +: 31] <= tq[54:24];
-            tsp_hit[i] <= tq[63:55] == ps[tsp_set_r];
-        end
+        // both sets' words through a register with nothing in front of it (the RAM's own output register); the set
+        // is picked behind it
+        logic [63:0] tq0_r, tq1_r;
+        always_ff @(posedge clk) begin tq0_r <= tq0[i]; tq1_r <= tq1[i]; end
+        wire [63:0] tq = tsp_set_rr ? tq1_r : tq0_r;
+        assign tsp_tag[i*24 +: 24] = tq[23:0];
+        assign tsp_z[i*31 +: 31]   = tq[54:24];
+        assign tsp_hit[i]          = tq[63:55] == ps[tsp_set_rr];
     end endgenerate
 
     assign pipe_idle = !p0_v && !issuing && !m0_v && !m1_v && !m2_v && !ro_busy && !w_v && !s1_v && !s2_v && !s3_v && !s4_v;
