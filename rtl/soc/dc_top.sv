@@ -137,7 +137,7 @@ module dc_top #(
     logic [63:0] g_wr_data, rsp_data;
     logic [7:0]  g_wr_be;
     logic        rsp_last;
-    logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank;
+    logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
     gpu_top #(.INTERIM(TA_INTERIM)) u_gpu (
         .clk, .rst,
@@ -147,7 +147,7 @@ module dc_top #(
         .vm_rd_valid(g_rd_valid), .vm_rd_data(rsp_data), .vm_rd_last(rsp_last),
         .vm_wr_req(g_wr_req), .vm_wr_addr(g_wr_addr), .vm_wr_data(g_wr_data), .vm_wr_be(g_wr_be),
         .vm_wr_burst(g_wr_burst), .vm_wr_last(g_wr_last), .vm_wr_v32(g_wr_v32), .vm_wr_ready(g_wr_ready),
-        .irq_render_done, .irq_list_end, .irq_vblank_in, .irq_vblank_out, .irq_hblank,
+        .irq_render_done, .irq_list_end, .irq_yuv, .irq_vblank_in, .irq_vblank_out, .irq_hblank,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il);
 
     // ============================================================================================ address decode
@@ -254,7 +254,7 @@ module dc_top #(
     logic        irl_req;
     logic [3:0]  irl_lvl;
     logic [11:0] irl_code;
-    wire  [21:0] ev_nrm = sb_nrm_in | {irq_list_end[4], 10'd0, irq_list_end[3:0], 1'b0, irq_hblank, irq_vblank_out,
+    wire  [21:0] ev_nrm = sb_nrm_in | {irq_list_end[4], 10'd0, irq_list_end[3:0], irq_yuv, irq_hblank, irq_vblank_out,
                                        irq_vblank_in, {3{irq_render_done}}};
     dc_sb u_sb (.clk, .rst, .we(sb_we), .w_pg(h.a[8]), .w_o({h.a[7:3], h_hi}), .w_data(h_word),
                 .r_pg(rs_a[8]), .r_o(rs_a[7:3]), .r_data(sb_rdata),

@@ -71,6 +71,7 @@ module gpu_top #(
     // ---- interrupts
     output logic        irq_render_done,
     output logic [4:0]  irq_list_end,
+    output logic        irq_yuv,                // the YUV converter has done its last macroblock
     output logic        irq_vblank_in,
     output logic        irq_vblank_out,
     output logic        irq_hblank,
@@ -110,6 +111,10 @@ module gpu_top #(
     logic [3:0]  r_ta_clip_y;
     logic [9:0]  r_ta_alloc;
     logic        r_ta_down, ta_list_init, ta_list_cont, rd_opb, rd_itp;
+    logic [22:3] r_yuv_base;                    // the YUV converter's
+    logic [5:0]  r_yuv_usz, r_yuv_vsz;
+    logic        r_yuv_tex, yuv_restart, rd_ycnt;
+    logic [12:0] yuv_count;
     logic [20:0] ta_next_opb;
     logic [16:0] ta_itp;
     logic [31:0] reg_q, pal_q;
@@ -130,7 +135,9 @@ module gpu_top #(
         start_render <= reg_we && !pal_sel && reg_addr[8:0] == 9'h005;      // 0x014 STARTRENDER
         ta_list_init <= reg_we && !pal_sel && reg_addr[8:0] == 9'h051 && reg_wdata[31];     // 0x144 TA_LIST_INIT
         ta_list_cont <= reg_we && !pal_sel && reg_addr[8:0] == 9'h058 && reg_wdata[31];     // 0x160 TA_LIST_CONT
+        yuv_restart  <= reg_we && !pal_sel && reg_addr[8:1] == 8'h29;                       // 0x148, 0x14C: the converter starts over
         rd_opb <= reg_addr == 11'h04D; rd_itp <= reg_addr == 11'h04E;                       // 0x134, 0x138
+        rd_ycnt <= reg_addr == 11'h054;                                                     // 0x150 TA_YUV_TEX_CNT
         rd_pal <= pal_sel; rd_id <= reg_addr == 11'h000; rd_rev <= reg_addr == 11'h001; rd_sync <= reg_addr == 11'h043;
         if (rst) begin
             r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_param_base <= '0; r_fog_col <= '0; r_pt_ref <= '0;
@@ -140,6 +147,7 @@ module gpu_top #(
             r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0; r_presort <= 1'b0;
             r_ta_ol_base <= '0; r_ta_isp_base <= '0; r_ta_ol_limit <= '0; r_ta_isp_limit <= '0; r_ta_opb_init <= '0;
             r_ta_clip_x <= '0; r_ta_clip_y <= '0; r_ta_alloc <= '0; r_ta_down <= 1'b0;
+            r_yuv_base <= '0; r_yuv_usz <= '0; r_yuv_vsz <= '0; r_yuv_tex <= 1'b0;
         end else if (reg_we && !pal_sel) case (reg_addr[8:0])
             9'h010: r_border   <= reg_wdata;    // 0x040 BORDER_COLOR
             9'h012: r_fbw_ctrl <= reg_wdata;    // 0x048 FB_W_CTRL (pack mode 2:0, dither 3, K value 15:8, alpha threshold 23:16)
@@ -172,11 +180,13 @@ module gpu_top #(
                 r_ta_down  <= reg_wdata[20];
             end
             9'h059: r_ta_opb_init  <= reg_wdata[22:0];  // 0x164 TA_NEXT_OPB_INIT
+            9'h052: r_yuv_base <= reg_wdata[22:3];      // 0x148 TA_YUV_TEX_BASE
+            9'h053: begin r_yuv_usz <= reg_wdata[5:0]; r_yuv_vsz <= reg_wdata[13:8]; r_yuv_tex <= reg_wdata[16]; end    // 0x14C TA_YUV_TEX_CTRL
             default: ;
         endcase
     end
     assign reg_rdata = rd_pal ? pal_q : rd_id ? 32'h17FD11DB : rd_rev ? 32'h0000_0011 : rd_sync ? sync_status :
-                       rd_opb ? {9'b0, ta_next_opb, 2'b0} : rd_itp ? {8'b0, ta_itp, 7'b0} : reg_q;
+                       rd_opb ? {9'b0, ta_next_opb, 2'b0} : rd_itp ? {8'b0, ta_itp, 7'b0} : rd_ycnt ? {19'b0, yuv_count} : reg_q;
 
     // =====================================================================================================
     // Commands for the ISP: the object-list walker (STARTRENDER), or the interim decoder (a burst on area 3 is one
@@ -216,7 +226,8 @@ module gpu_top #(
         .cmd_op(w_op), .cmd_tx(w_tx), .cmd_ty(w_ty), .cmd_trans(w_trans), .cmd_pt(w_pt), .cmd_ps(w_ps), .cmd_first(w_first), .cmd_tl(w_tl), .cmd_fl(w_fl), .cmd_kp(w_kp), .cmd_nf(w_nf),
         .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .cmd_mv(w_mv), .cmd_void(w_void), .done_valid, .done_more, .pt_done, .pt_more);
     logic        tap_ready;                     // the tile accelerator takes the polygon area's beats
-    assign ta_ready = ta_area == 2'd0 ? tap_ready : (!cmd_v && !w_busy);
+    logic        y_ready;                       // the YUV converter takes its area's
+    assign ta_ready = ta_area == 2'd0 ? tap_ready : ta_area == 2'd1 ? y_ready : (!cmd_v && !w_busy);
     wire        i_v     = cmd_v || w_cmd_v;
     wire        i_w     = !cmd_v;               // the command comes from the walker
     wire [1:0]  i_op    = i_w ? w_op : cw[1:0];
@@ -232,7 +243,7 @@ module gpu_top #(
     always_ff @(posedge clk) begin
         if (rst) begin cmd_v <= 1'b0; cbn <= '0; endq_w <= '0; end
         else begin
-            if (INTERIM && ta_valid && ta_ready && ta_area != 2'd0) begin
+            if (INTERIM && ta_valid && ta_ready && ta_area[1]) begin
                 if (ta_area == 2'd3 && cbn < 3'd6) cb[cbn] <= ta_data;
                 if (ta_last) begin cbn <= '0; cmd_v <= ta_area == 2'd3; end
                 else cbn <= cbn + 1'b1;
@@ -568,7 +579,8 @@ module gpu_top #(
         end
     end
     // =====================================================================================================
-    // The tile accelerator (gpu_ta). It shares the write channel with the write-back: the owner changes between bursts
+    // The tile accelerator (gpu_ta). It shares the write channel with the write-back: the owner changes between bursts.
+    // The YUV converter (gpu_yuv) writes on the tile accelerator's side, single beats, while that one is idle.
     // =====================================================================================================
     logic        tw_req, tw_burst, tw_last, ta_busy;
     logic [22:3] tw_addr;
@@ -580,21 +592,29 @@ module gpu_top #(
         .list_cont(ta_list_cont), .next_opb(ta_next_opb), .itp(ta_itp),
         .ta_valid(ta_valid && ta_area == 2'd0), .ta_ready(tap_ready), .ta_data(ta_data),
         .vm_req(tw_req), .vm_addr(tw_addr), .vm_data(tw_data), .vm_be(tw_be), .vm_burst(tw_burst), .vm_last(tw_last),
-        .vm_ready(wsel_ta && vm_wr_ready), .irq_list_end, .busy(ta_busy));
+        .vm_ready(wsel_ta && !y_req && vm_wr_ready), .irq_list_end, .busy(ta_busy));
+    logic        y_req;
+    logic [22:3] y_addr;
+    logic [63:0] y_data;
+    gpu_yuv u_yuv (.clk, .rst, .restart(yuv_restart), .r_base(r_yuv_base), .r_usz(r_yuv_usz), .r_vsz(r_yuv_vsz),
+        .r_tex(r_yuv_tex), .in_valid(ta_valid && ta_area == 2'd1), .in_ready(y_ready), .in_data(ta_data), .hold(ta_busy),
+        .vm_req(y_req), .vm_addr(y_addr), .vm_data(y_data), .vm_ready(wsel_ta && vm_wr_ready), .count(yuv_count),
+        .irq_done(irq_yuv));
+    wire t_req = tw_req || y_req;
     wire wb_mid = bt_n[1:0] != 2'd0;            // the write-back is inside a burst
     wire wr_end = vm_wr_req && vm_wr_ready && vm_wr_last;
     always_ff @(posedge clk) begin
-        if (!wsel_ta) begin if (tw_req && (wr_end || (!wb_req && !wb_mid))) wsel_ta <= 1'b1; end
-        else if (wb_req && (wr_end || !tw_req)) wsel_ta <= 1'b0;
+        if (!wsel_ta) begin if (t_req && (wr_end || (!wb_req && !wb_mid))) wsel_ta <= 1'b1; end
+        else if (wb_req && (wr_end || !t_req)) wsel_ta <= 1'b0;
         if (rst) wsel_ta <= 1'b0;
     end
-    assign vm_wr_req   = wsel_ta ? tw_req : wb_req;
-    assign vm_wr_addr  = wsel_ta ? tw_addr : wa[22:3];
-    assign vm_wr_data  = wsel_ta ? tw_data : bq_q[63:0];
-    assign vm_wr_be    = wsel_ta ? tw_be : bq_q[71:64];
-    assign vm_wr_burst = wsel_ta ? tw_burst : 1'b1;
-    assign vm_wr_last  = wsel_ta ? tw_last : bt_n[1:0] == 2'd3;
-    assign vm_wr_v32   = wsel_ta || !sof_tex;
+    assign vm_wr_req   = wsel_ta ? t_req : wb_req;
+    assign vm_wr_addr  = !wsel_ta ? wa[22:3] : y_req ? y_addr : tw_addr;
+    assign vm_wr_data  = !wsel_ta ? bq_q[63:0] : y_req ? y_data : tw_data;
+    assign vm_wr_be    = !wsel_ta ? bq_q[71:64] : y_req ? 8'hFF : tw_be;
+    assign vm_wr_burst = wsel_ta ? tw_burst : 1'b1;             // the converter writes while the TA is idle:
+    assign vm_wr_last  = wsel_ta ? tw_last : bt_n[1:0] == 2'd3; // no burst, every beat a last one
+    assign vm_wr_v32   = wsel_ta ? !y_req : !sof_tex;       // the converter's texture is in the 64-bit view
 
     // =====================================================================================================
     // Sync generator and frame-buffer read-out (docs/gpu.md 5g)

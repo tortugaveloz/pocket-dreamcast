@@ -37,6 +37,31 @@ static void put(std::vector<uint64_t> &w, int lo, int n, uint64_t v) {
     for (int b = 0; b < n; b++) if ((v >> b) & 1) w[(lo + b) >> 6] |= 1ull << ((lo + b) & 63);
 }
 
+// the YUV converter (gpu_yuv): YUV420 macroblocks, 48 beats each (U, V, four blocks of Y), to UYVY texture data in the
+// 64-bit view; TA_YUV_TEX_BASE, TA_YUV_TEX_CTRL (macroblocks a row - 1, rows - 1, bit 16: a texture a macroblock)
+struct YuvModel {
+    uint32_t base = 0; int usz = 0, vsz = 0, tex = 0, n = 0, mx = 0, my = 0, idx = 0, cnt = 0, irqs = 0; bool fin = false;
+    uint8_t u[64], v[64];
+    void restart() { n = mx = my = idx = cnt = 0; fin = false; }
+    void beat(uint64_t d, std::vector<uint8_t> &mem) {
+        if (n < 16) { if (fin) { fin = false; cnt = 0; } for (int b = 0; b < 8; b++) (n < 8 ? u : v)[(n & 7) * 8 + b] = (uint8_t)(d >> (8 * b)); }
+        else {
+            int blk = (n - 16) / 8, r = (n - 16) % 8 + (blk / 2) * 8, h = blk & 1;
+            uint32_t rowb = tex ? 32 : (usz + 1) * 32;
+            uint32_t a = (tex ? base + idx * 512 : base + my * 16 * rowb + mx * 32) + r * rowb + h * 16;
+            for (int j = 0; j < 8; j++) {
+                int c = (r / 2) * 8 + h * 4 + j / 2;
+                mem[v64to32((a + 2 * j) & 0x7FFFFF)] = (j & 1) ? v[c] : u[c];
+                mem[v64to32((a + 2 * j + 1) & 0x7FFFFF)] = (uint8_t)(d >> (8 * j));
+            }
+        }
+        if (++n < 48) return;
+        n = 0; cnt++; idx++;
+        if (mx != usz) mx++;
+        else { mx = 0; if (my != vsz) my++; else { my = 0; idx = 0; fin = true; irqs++; } }
+    }
+};
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     int seed = 1, ntiles = 12, walker = 0, tamode = 0;
@@ -577,6 +602,30 @@ int main(int argc, char **argv) {
     // run: commands in (with a junk burst on the polygon area now and then), video memory writes taken at random
     expect = tamode ? tamem : vram;             // records, textures; the frame buffer is written below
     for (int t = 0; t < (int)fb_bytes.size(); t++) expect[fb_bytes[t].first] = fb_bytes[t].second;
+    // the YUV converter's work, among everything else on the port: a few frames of macroblocks to a part of the 64-bit
+    // view that nothing else uses (0x480000-0x4FFFFF: below the textures, above the 32-bit view's users in both banks).
+    // A frame may follow the one before without a register write (the converter starts over by itself), and a frame
+    // may be cut short by the next one's registers, in the middle of a macroblock too
+    struct YEv { bool reg; uint32_t off, val; uint64_t data; };
+    std::vector<YEv> yev; YuvModel ym; size_t ypos = 0; bool yhold = false; int yirq = 0, yframes = 0; long ymb = 0;
+    if (!getenv("NOYUV")) {
+        int nfr = I(1, 3); bool whole = false;
+        for (int f = 0; f < nfr; f++) {
+            if (f == 0 || !whole || I(0, 1)) {
+                bool wb = f == 0 || I(0, 2) != 0, wc = f == 0 || !wb || I(0, 1);
+                if (wb) { ym.base = 0x480000 + 8 * I(0, 0x8000); yev.push_back({true, 0x148, ym.base | (uint32_t)I(0, 7) | 0xFF000000u, 0}); ym.restart(); }
+                if (wc) {
+                    ym.usz = I(0, 3) ? I(0, 4) : I(0, 9); ym.vsz = I(0, 3); ym.tex = I(0, 2) == 0;
+                    yev.push_back({true, 0x14C, (uint32_t)ym.usz | (uint32_t)ym.vsz << 8 | (uint32_t)ym.tex << 16 | ((uint32_t)rng() & 0xFEFEC0C0u), 0}); ym.restart();
+                }
+            }
+            int total = (ym.usz + 1) * (ym.vsz + 1) * 48;
+            whole = I(0, 3) != 0;
+            int nb = whole ? total : I(0, total - 1);
+            for (int b = 0; b < nb; b++) { uint64_t d = (uint64_t)rng() << 32 | (uint32_t)rng(); yev.push_back({false, 0, 0, d}); ym.beat(d, expect); }
+            yframes++; ymb += nb / 48;
+        }
+    }
     struct RQ { uint32_t addr; int beats, wait, sent; bool on, v32; } rq{0, 0, 0, 0, false, false};
     auto vidx = [](bool v32, uint32_t a) { a &= 0x7FFFFF; return v32 ? a : v64to32(a); };
     long reads = 0;
@@ -586,7 +635,16 @@ int main(int argc, char **argv) {
     long ta_c0 = 0, ta_clk = 0;
     int wbn = 0, wperr = 0; uint32_t wba = 0;
     while (cyc < 20000000) {
-        bool busy_in = !cmds.empty(), junk = false;
+        // a register of the YUV converter: between its beats, with the port and the memory channels quiet for the clock
+        if (ypos < yev.size() && yev[ypos].reg && I(0, 7) == 0) {
+            m->ta_valid = 0; m->vm_wr_ready = 0; m->vm_rd_ready = 0; m->vm_rd_valid = 0;
+            wreg(yev[ypos].off, yev[ypos].val); ypos++;
+            if (m->irq_yuv) yirq++;
+            if (m->irq_render_done) irqs++;
+            if (m->irq_vblank_in) vbl++;
+            for (int l = 0; l < 5; l++) if ((m->irq_list_end >> l) & 1) lirq++;
+        }
+        bool busy_in = !cmds.empty(), junk = false, ybeat = false;
         if (busy_in) {
             Cmd &c = cmds.front();
             m->ta_valid = I(0, 7) != 0; m->ta_area = 3; m->ta_data = c.beats[beat]; m->ta_last = beat == (int)c.beats.size() - 1;
@@ -595,10 +653,13 @@ int main(int argc, char **argv) {
             std::vector<uint32_t> &st = phase == 1 ? strm1 : strm2;
             m->ta_valid = spos < st.size() && I(0, 7) != 0; m->ta_area = 0; m->ta_last = (spos & 7) == 6;
             m->ta_data = spos < st.size() ? ((uint64_t)st[spos + 1] << 32 | st[spos]) : 0;
-            // now and then a beat for the YUV converter or the direct-texture area: accepted, never the TA's
+            // now and then a beat for the direct-texture area: accepted, never the TA's
             junk = I(0, 15) == 0;
-            if (junk) { m->ta_valid = 1; m->ta_area = I(1, 2); m->ta_data = (uint64_t)rng() << 32 | rng(); m->ta_last = I(0, 1); }
+            if (junk) { m->ta_valid = 1; m->ta_area = 2; m->ta_data = (uint64_t)rng() << 32 | rng(); m->ta_last = I(0, 1); }
         }
+        // a beat for the YUV converter: between the others (not inside an interim command), and held until it is taken
+        if (ypos < yev.size() && !yev[ypos].reg && !yhold && beat == 0 && I(0, 3) == 0) yhold = true;
+        if (yhold) { ybeat = true; junk = false; m->ta_valid = 1; m->ta_area = 1; m->ta_data = yev[ypos].data; m->ta_last = I(0, 1); }
         m->vm_wr_ready = I(0, 3) != 0;
         m->vm_rd_ready = I(0, 1); m->vm_rd_valid = 0; m->vm_rd_last = 0;
         if (rq.on && rq.wait == 0 && I(0, 3)) {
@@ -622,10 +683,12 @@ int main(int argc, char **argv) {
         if (rbeat) { rq.sent++; if (rq.sent == rq.beats) rq.on = false; } else if (rq.on && rq.wait > 0) rq.wait--;
         if (m->irq_render_done) irqs++;
         if (m->irq_vblank_in) vbl++;
-        if (tacc && phase) { if (!junk) spos += 2; }
+        if (m->irq_yuv) yirq++;
+        if (ybeat) { if (tacc) { yhold = false; ypos++; } }
+        else if (tacc && phase) { if (!junk) spos += 2; }
         else if (tacc) { if (m->ta_last) { cmds.pop_front(); beat = 0; } else beat++; }
         for (int l = 0; l < 5; l++) if ((m->irq_list_end >> l) & 1) lirq++;
-        if (phase == 1 && spos == strm1.size() && lirq == lwant) {      // the lists are closed: render, and the next frame's stream
+        if (phase == 1 && spos == strm1.size() && lirq == lwant && !yhold) {      // the lists are closed: render, and the next frame's stream
             ta_clk = cyc - ta_c0;
             m->vm_wr_ready = 0; m->vm_rd_ready = 0; m->vm_rd_valid = 0; m->ta_valid = 0;     // before the register reads' clocks
             if (rreg(0x134) != tam1.next_opb * 4 || rreg(0x138) != tam1.itp * 128) { printf("TA_NEXT_OPB %08x (model %08x), TA_ITP_CURRENT %08x (model %08x)\n", rreg(0x134), tam1.next_opb * 4, rreg(0x138), tam1.itp * 128); errors++; }
@@ -634,7 +697,7 @@ int main(int argc, char **argv) {
             phase = 2; spos = 0; for (int l = 0; l < 5; l++) lwant += tam2.irq[l];
         }
         if (phase == 2 && !(spos == strm2.size() && lirq == lwant)) continue;
-        if (cmds.empty() && irqs == nrender && ++tail > 2000) break;
+        if (cmds.empty() && irqs == nrender && ypos == yev.size() && ++tail > 2000) break;
     }
     // the rendered frame read out: FB_R_SOF1 at the first tile, 160 pixels by 26 lines in the format it was written in
     bool uf = m->rootp->gpu_top__DOT__vid_underflow;
@@ -667,6 +730,14 @@ int main(int argc, char **argv) {
             if (rbeat) { rq.sent++; if (rq.sent == rq.beats) rq.on = false; } else if (rq.on && rq.wait > 0) rq.wait--;
         }
     }
+    if (!yev.empty()) {
+        uint32_t ycnt = rreg(0x150), ybase = rreg(0x148) & 0xFFFFF8;
+        if (ypos != yev.size() || yirq != ym.irqs || ycnt != (uint32_t)ym.cnt || ybase != ym.base) {
+            printf("YUV converter: %zu of %zu events, %d interrupts (model %d), TA_YUV_TEX_CNT %u (model %d), TA_YUV_TEX_BASE %06x (model %06x)\n",
+                   ypos, yev.size(), yirq, ym.irqs, ycnt, ym.cnt, ybase, ym.base);
+            errors++;
+        }
+    }
     if (uf) { printf("video: underflow while rendering\n"); errors++; }
     if (verr) errors++;
     if (vpics0 == 0 || vpics - vpics0 < 2 * 160 * 26) { printf("video: %ld + %ld picture pixels compared\n", vpics0, vpics - vpics0); errors++; }
@@ -693,6 +764,7 @@ int main(int argc, char **argv) {
            vticks, vpics0, vpics - vpics0, rd_v, verr);
     if (walker) printf("modifier volumes: %ld volumes, %ld faces and %ld void entries in the lists, %ld opaque pixels inside, %ld shaded as shadow (scale %d, %s)\n",
                        nvolw, nvface, nvoid, ninvol, nshd, shsc, shen ? "on" : "off");
+    printf("YUV converter: %d frames, %ld macroblocks, %d interrupts\n", yframes, ymb, yirq);
     if (walker) printf("region flags: %d tiles with the depth kept (%d the second pass of the tile before), %d not written back\n", nkeep, n2nd, nnf);
     if (walker) printf("pre-sorted translucency: %d tiles, %ld pixels shaded\n", npstiles, npspix);
     if (walker) printf("punch-through: %d passes (up to %d a tile), %ld pixels shaded, %ld failed the alpha test, %ld written after the first pass\n", nptpass, maxpt, nptpix, nptfail, nptlate);

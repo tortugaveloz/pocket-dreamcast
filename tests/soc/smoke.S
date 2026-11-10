@@ -4,6 +4,9 @@
  *   A  PVR registers (ID, a register, the palette) and SB registers read back
  *   B  video memory: the 64-bit and 32-bit views against each other (single accesses and a cached line fill in the
  *      32-bit view), the texture-memory direct path through a store queue in both views (SB_LMMODE0)
+ *   B2 the YUV converter: TA_YUV_TEX_BASE and TA_YUV_TEX_CTRL from the parameter block, the macroblocks at YUVD through
+ *      the store queues to 0x10800000 (a burst a PREF); ISTNRM bit 6 when the last one is converted (polled: no
+ *      level has it), TA_YUV_TEX_CNT. The testbench checks the texture
  *   C  the PVR set up from the parameter block; IML6NRM = render done (TSP), IML4NRM = V-blank in; interrupts on; the
  *      command packets sent through the store queues to the TA area (64 bytes each: SQ0 then SQ1); the handler (VBR +
  *      0x600) acknowledges in SB_ISTNRM and counts; wait for one render done and two V-blanks
@@ -18,6 +21,7 @@
 #define PAR   0x8C1F0000        /* parameter block (testbench) */
 #define CMDS  0x8C200000        /* command packets, 64 bytes each */
 #define PALT  0x8C1F1000        /* palette, 1024 words */
+#define YUVD  0x8C1F2000        /* YUV420 macroblocks, 384 bytes each */
 #define ST    0xAC1E0000        /* state and results, uncached: +0 render-done count, +4 V-blank count, +8 INTEVT seen
                                    (bit 0 = 0x320, bit 1 = 0x360, bit 2 = 0x3A0), +12 an unexpected INTEVT, +16 ISTNRM at
                                    render done, +20 list ends counted, +24 TA_NEXT_OPB, +28 TA_ITP_CURRENT as read,
@@ -198,6 +202,40 @@ start:  LIT32   r14,0xBFFF0000
         mov     #0x40,r5
         CKA     0xA4000800,0x40,12      /* 32-bit view 0x400 is byte 0x800 of the 64-bit view */
         CKA     0xA4000808,0x41,13
+/* ---- B2: the YUV converter */
+        LIT32   r8,PAR+0x84
+        mov.l   @(0,r8),r3
+        WR32    PVR+0x148,r3            /* TA_YUV_TEX_BASE */
+        mov.l   @(4,r8),r3
+        WR32    PVR+0x14C,r3            /* TA_YUV_TEX_CTRL */
+        LIT32   r12,YUVD
+        LIT32   r10,0xE0800000          /* TA FIFO, YUV area */
+        mov.l   @(8,r8),r11             /* bursts of 32 bytes */
+20:     bsr     sqcopy
+        nop
+        mov     r10,r3
+        add     #-32,r3
+        pref    @r3
+        dt      r11
+        bf      20b
+        LIT32   r3,100000
+21:     RD32    SB+0x100,r0
+        tst     #0x40,r0                /* ISTNRM bit 6: the last macroblock is in the texture */
+        bf      22f
+        dt      r3
+        bf      21b
+        fail    14
+22:     WRI     SB+0x100,0x40
+        RD32    SB+0x100,r0
+        tst     #0x40,r0
+        bt      23f
+        fail    15
+23:     RD32    PVR+0x150,r2            /* TA_YUV_TEX_CNT */
+        mov.l   @(12,r8),r3
+        cmp/eq  r2,r3
+        bt      24f
+        fail    16
+24:
 /* ---- C: render, with interrupts */
         mov.l   @(0,r9),r3
         WR32    PVR+0x048,r3            /* FB_W_CTRL */

@@ -122,7 +122,7 @@ end, list end, V/H blank.
 | Texture formats 1555/565/4444, twiddled, stride, mipmaps | every game | kept |
 | VQ textures | very common in Sega's own games | kept (codebook cache) |
 | 4/8-bit palette textures | common | kept; bilinear on palette textures at half rate |
-| YUV422 textures, YUV converter | FMV (Sofdec) in many games | kept |
+| YUV422 textures, YUV converter | FMV (Sofdec) in many games | **built** (the converter 2026-11-10, section 5h; YUV420 input only) |
 | Bump map format | very few | **deferred** (texel reads as opaque white until then) |
 | Bilinear filter | most games | kept |
 | Trilinear filter | some | **deferred**: bilinear on the nearest mip level until then (the original's trilinear is half rate, two passes; a second pass through the same filter, estimate +200-300 ALMs) |
@@ -796,8 +796,9 @@ words): 300 tiles, five lists, about 7,500 clocks a frame.
   and LIST_CONT forget an open list and a sprite's vertex format.
 * The records are this design's (128 bytes a triangle), not the PowerVR2's strips: software that reads the TA's output
   back, or renders parameters it wrote itself to video memory without the TA, is not served.
-* Not built: the second volume of two-volume parameters, the object-list-set parameter, the YUV converter and
-  direct-texture areas of the TA port (areas 1 and 2 are accepted and dropped as before).
+* Not built: the second volume of two-volume parameters, the object-list-set parameter. The port's YUV area is the
+  converter's (5h); the direct-texture area is not `gpu_top`'s (`dc_top` writes those straight to video memory), and
+  beats on it are accepted and dropped as before.
 
 ## 5g. The sync generator and the frame-buffer read-out (`rtl/gpu/gpu_spg.sv`, `gpu_fbread.sv`, `gpu_video.sv`, round 6)
 
@@ -934,6 +935,61 @@ The frame-buffer scaler and the flicker filter (SCALER_CTL's scale fields are st
 latches, composite sync and the equalising / broad pulses, VO_CONTROL's pixel-clock delay and blank polarity, chroma
 key of the border.
 
+## 5h. The YUV converter (`rtl/gpu/gpu_yuv.sv`, built 2026-11-10)
+
+Full-motion video on the console is decoded by the SH-4 to YUV420 macroblocks, which the program writes to the TA
+FIFO's second area (`0x10800000`, store queues or DMA, as polygons go to the first); the converter turns them into a
+YUV422 texture in video memory, which a polygon of texture format 3 then shows (5c).
+
+| Register | Fields |
+|---|---|
+| `0x148` TA_YUV_TEX_BASE | 22:3 where the texture starts (64-bit view) |
+| `0x14C` TA_YUV_TEX_CTRL | 5:0 macroblocks a row - 1, 13:8 rows of macroblocks - 1, 16: every macroblock a 16 x 16 texture of its own, one after the other, instead of one texture of them all; 24: the input is YUV422 (**not built**: read as 0) |
+| `0x150` TA_YUV_TEX_CNT | 12:0 macroblocks converted (read only) |
+
+A macroblock is 16 x 16 pixels in 384 bytes, 48 beats of the port: U (8 x 8, a row a beat), V, then Y in four 8 x 8
+blocks (top left, top right, bottom left, bottom right). The U and V rows wait in two 8-word RAMs. A beat of Y is eight
+pixels of one row; with four U and four V of the row pair's chroma row it makes sixteen bytes of texture (U Y V Y for
+every two pixels), two words written to video memory as single beats. **The beat of Y stays on the port until its two
+words are written**: the converter keeps the word it is writing and nothing else of the beat, and the port's sender
+(`dc_top`'s bus FIFO) holds it anyway. The address is one running word pointer and one adder: plus one after a word,
+plus a row less the two words done after a beat, back to the block pair's first row (kept) for the right-hand block,
+and after the macroblock to the word after its last one (the next texture, or the next row of macroblocks) or to the
+macroblock's own address plus 32 bytes (kept too). TA_YUV_TEX_BASE's low three bits are ignored and nothing asks for
+more alignment than that.
+
+* **The write channel**: the converter writes on the tile accelerator's side of it (11), single beats in the 64-bit
+  view, and only starts a beat of Y when the tile accelerator has nothing left to write. Both take their input from the
+  one port, so while the beat of Y waits there the tile accelerator gets nothing new: the two never write together.
+* **Start**: a write to either register starts over at the first macroblock (a beat that follows the write at once
+  waits for it). After the last macroblock the converter raises its interrupt (Holly's normal interrupt 6) and starts
+  over by itself at TA_YUV_TEX_BASE: a program sets the registers once and sends a frame after another.
+* **TA_YUV_TEX_CNT** counts up to the frame's macroblocks and keeps that value until the next frame's first beat.
+* Rate: a beat of Y takes five clocks and two single writes; a 320 x 240 frame (300 macroblocks: 14,400 beats in,
+  19,200 words out) is about half a millisecond of the converter's own time, the rest being the memory's.
+
+Cost, in `dc_top` (means of six seeds, docs/soc.md 6.18): 14,663 -> 14,877 ALMs (+214), 16,266 -> 16,471 registers,
+4 M10K (the two RAMs of chroma rows: 8 x 64 bits each, two blocks for the width). `gpu_yuv` itself is 158 ALMs; the
+write channel's third source is about 45 more, which the fit counts in `dc_vram_arb` (213 -> 259 in seed 1: the data
+and address multiplexer merges with the arbiter's). `dc_top` closes on three seeds of six, and none of the three
+failing paths is the converter's.
+
+Unconfirmed against the console: that the converter starts over by itself after the last macroblock; what
+TA_YUV_TEX_CNT reads between two frames; whether a write to TA_YUV_TEX_CTRL alone starts over. Not built: YUV422
+input (bit 24), which no library the sources name uses.
+
+Tests: `tb_gpu` sends one to three frames to the converter in every run, among the polygons, the interim commands and
+the renders: macroblock counts of 1 to 40, both texture layouts, any base address, a frame after another with and
+without register writes, frames cut short by the next one's registers in the middle of a macroblock. The model
+(`YuvModel` in `tb_gpu.cpp`) writes the expected bytes; the interrupts, TA_YUV_TEX_CNT and the register's read-back are
+compared at the end. The regression's 160 runs pass (331 frames, 2,132 macroblocks, 242 interrupts: the frames cut
+short give none). Mutations: 23 (`yuv_*` in `tools/gpu_mutations.txt`; 17 in the converter: the chroma row and its
+half, the word, the steps of row, block and macroblock in both layouts, the wrap at the end, the count, the start over
+and the beat right behind it, the wait for the tile accelerator, the interrupt; 6 in `gpu_top`: the view, the byte
+enables, the start over on TA_YUV_TEX_CTRL, the register's fields, the count's read-back), all caught. A twenty-fourth
+found two terms of the write multiplexer that did nothing (the converter writes only while the tile accelerator is
+idle, when that one's burst flag is 0 and its last flag 1): they were taken out.
+
 ## 5b. The TSP back end as built (`rtl/gpu/tsp_shade.sv`)
 
 One pixel a clock: four texels (ARGB8888, already decoded) and the bilinear fractions, base and offset colours, the fog
@@ -1039,7 +1095,7 @@ PSRAMs' maximum synchronous clock.**
 | Table fog (section 5d's fog; built 2026-11-10): in `dc_top`, seed 1 before and after | +79 (`tsp_front` +60, `gpu_top`'s registers and density normaliser +12) | 2 | 2 (the table, a delay line) | **measured**, `dc_top` closes on two seeds of six, no failing path in the fog (docs/soc.md 6.13) |
 | SPG and frame-buffer read-out (`gpu_video`, section 5g; scaler and flicker filter not built) | 451 (331 in `gpu_top`: read-out 227, SPG 103) | 0 | 2 | **measured**, closes 100 MHz (+2.45 ns) |
 | `gpu_top` with the read-out and the complete write formats (round 6) | 9,363 | 46 | 131 | **measured**, closes 100 MHz on one seed of two (+0.319 ns) |
-| YUV converter (YUV420 input) | 150-250 | 1-2 | 1 | estimate |
+| YUV converter (section 5h; built 2026-11-10; YUV420 input): in `dc_top`, means of six seeds before and after | +214 (`gpu_yuv` 158, the write channel's third source about 45) | 0 | 4 | **measured**, `dc_top` closes on three seeds of six (docs/soc.md 6.18) |
 | Video-memory ports and arbitration | 150-300 | 0 | 0 | estimate |
 
 ### 8.2 Against the device
@@ -1231,10 +1287,10 @@ The GPU as one block for the combined CPU + GPU design: plain synchronous ports 
 |---|---|---|
 | Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM (now inside the TSP front end; a register access to it while a palette texture is being looked up replays that quad). Used by the hardware: STARTRENDER (0x014, a write starts the object-list walker), REGION_BASE (0x02C), FPU_PARAM_CFG
 (0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T and PARAM_BASE (the background plane, 5e.4), FPU_SHAD_SCALE (0x074: the modifier volumes' shadow, 5.7), ISP_FEED_CFG (0x098, bit 0: pre-sorted translucency with five-word region entries, 5.5b), FOG_COL_RAM, FOG_COL_VERT, FOG_DENSITY and FOG_TABLE (0x200-0x3FC, also kept in a RAM of the front end), TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
-| TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Round 5: area 0 (polygon) goes to the tile accelerator, 32 bytes a parameter, whatever `ta_last` says (section 5f); areas 1 and 2 are accepted and dropped; area 3 is dropped too unless the simulation parameter `INTERIM` is 1, when a burst on it is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. `ta_ready` is low while the object-list walker renders (round 4). |
+| TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Round 5: area 0 (polygon) goes to the tile accelerator, 32 bytes a parameter, whatever `ta_last` says (section 5f); area 1 is the YUV converter's (section 5h: a beat is taken when its texture words are written, and must stay on the port until then); area 2 is accepted and dropped; area 3 is dropped too unless the simulation parameter `INTERIM` is 1, when a burst on it is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. `ta_ready` is low while the object-list walker renders (round 4). |
 | Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst, vm_rd_v32; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB, in the view `vm_rd_v32` says (1 = the 32-bit view: everything but texture reads; section 6); one request at a time, `vm_rd_last` on its last beat. Shared (round 4) by the object-list walker (region entries as single beats, list blocks and ISP records as bursts) and the TSP front end (first): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
 | Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last, vm_wr_v32; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order; `vm_wr_v32` = the address is in the 32-bit view (the TA's output, the frame buffer unless FB_W_SOF has bit 24). |
-| Interrupts | `irq_render_done, irq_list_end[4:0], irq_vblank_in, irq_vblank_out, irq_hblank` | one-clock pulses; round 5: `irq_list_end[l]` when the TA has closed list l (0 opaque, 1 opaque modifier volume, 2 translucent, 3 translucent modifier volume, 4 punch-through). |
+| Interrupts | `irq_render_done, irq_list_end[4:0], irq_yuv, irq_vblank_in, irq_vblank_out, irq_hblank` | one-clock pulses; `irq_yuv` when the YUV converter has written a frame's last macroblock (section 5h); round 5: `irq_list_end[l]` when the TA has closed list l (0 opaque, 1 opaque modifier volume, 2 translucent, 3 translucent modifier volume, 4 punch-through). |
 | Video | `vid_ce, vid_hs, vid_vs, vid_de, vid_rgb[23:0], vid_field, vid_il` | round 6 (section 5g): `vid_ce` is the pixel enable, 27 or 13.5 in 100 clocks (FB_R_CTRL bit 23), 3-4 or 7-8 clocks apart; every video output changes only with it. Syncs active high, `vid_de` = not blanked, `vid_field` the field shown (0 when not interlaced), `vid_il` SPG_CONTROL's interlace bit. The picture is the frame buffer inside the VO_STARTX / VO_STARTY window, the border colour around it, black while blanked. |
 
 Parameters: `L` (ISP pixels a clock, 4), `AUTOSORT` (1), `YUV` (round 4: the texel decoders' YUV conversion, 1 logic, 0 DSP

@@ -11,8 +11,9 @@
 // vertex parameters, 32 bytes each) through the store queues to the TA FIFO area: the tile accelerator writes the records
 // and the object lists (sim/gpu/ta_model.h), the program waits for the list-end interrupts, reads TA_NEXT_OPB and
 // TA_ITP_CURRENT and starts the render (+ta=0/1, +walker=0/1 override; +ta=0 +walker=0 sends the interim command
-// packets and needs a build with TA_INTERIM=1). After the program exits: the exit code, all of video memory against the
-// expected contents, and the words the program read back.
+// packets and needs a build with TA_INTERIM=1). Before any of that the program sends one or two YUV420 macroblocks to
+// the TA FIFO's YUV area: the converter's texture is among those the render reads. After the program exits: the exit
+// code, all of video memory against the expected contents, and the words the program read back.
 //   Vdc_top <smoke.bin> [+seed=N] [+tiles=N] [+ta=0|1] [+walker=0|1] [+maxcyc=N] [+lat=N] [+v]
 #include "Vdc_top.h"
 #include "verilated.h"
@@ -93,6 +94,23 @@ int main(int argc, char **argv) {
     std::vector<uint8_t> vfin(8 << 20, 0);
     View64 tex64{vfin};
     for (size_t a = 0; a < vfin.size(); a += 8) { uint64_t v = rng(); memcpy(&vfin[a], &v, 8); }
+    // the YUV converter: one or two macroblocks of YUV420 (384 bytes each: U, V, four blocks of Y) and the YUV422 texture
+    // they must become (U Y V Y for every two pixels; one texture two macroblocks wide, or a texture a macroblock), in
+    // the 64-bit view among the textures. Its own generator: the scene of a seed is the one it was. (The four layouts
+    // go by the seed, so that seeds 1 to 7 have them all, with the walker and with the tile accelerator)
+    std::mt19937_64 yrng(0x59555600u + (uint32_t)seed);
+    int yusz = (seed >> 1) & 1, ytex = (seed >> 2) & 1;
+    uint32_t yuva = 0x570000 + 8 * (uint32_t)(yrng() % 0x1000);
+    std::vector<uint8_t> ymb(384 * (yusz + 1));
+    for (auto &b : ymb) b = (uint8_t)yrng();
+    std::vector<uint32_t> ywhere;
+    for (int mb = 0; mb <= yusz; mb++) for (int r = 0; r < 16; r++) for (int x = 0; x < 16; x++) {
+        const uint8_t *d = &ymb[384 * mb];
+        uint32_t a = yuva + (ytex ? mb * 512 + r * 32 : r * 32 * (yusz + 1) + mb * 32) + 2 * x;
+        vfin[v64to32(a)] = d[(x & 1 ? 64 : 0) + (r / 2) * 8 + x / 2];
+        vfin[v64to32(a + 1)] = d[128 + ((r / 8) * 2 + x / 8) * 64 + (r % 8) * 8 + x % 8];
+        ywhere.push_back(v64to32(a)); ywhere.push_back(v64to32(a + 1));
+    }
     std::vector<uint32_t> pal(1024);
     for (auto &q : pal) q = (uint32_t)rng();
     int pf = I(0, 3), txstride = I(1, 31);
@@ -382,6 +400,7 @@ int main(int argc, char **argv) {
     } else regions.push_back({0x2000, (uint32_t)next_tag * 32 - 0x2000, true});
     vram = vfin;
     expect = vfin;
+    for (uint32_t x : ywhere) vram[x] = 0;      // (the converter's texture is not there before the program sends it)
     int lwant = 0;
     if (tamode) {       // what the tile accelerator must leave: its records and lists (the region array is the testbench's)
         for (uint32_t a = 0; a < (8u << 20); a++) if (a < 0x0F0000 || a >= 0x0F8000) expect[a] = tamem[a];
@@ -400,6 +419,11 @@ int main(int argc, char **argv) {
     w32(ram, 0x1F007C, fogcv | (uint32_t)I(0, 255) << 24); w32(ram, 0x1F0080, fm::fogcfg.den | (uint32_t)I(0, 65535) << 16);
     for (int i = 0; i < 128; i++) w32(ram, 0x1F0C00 + 4 * i, fm::fogcfg.tab[i] | (uint32_t)I(0, 65535) << 16);
     for (int i = 0; i < 1024; i++) w32(ram, 0x1F1000 + 4 * i, pal[i]);
+    // the YUV converter's part (PAR + 0x84): TA_YUV_TEX_BASE and TA_YUV_TEX_CTRL (with bits they ignore), the bursts of
+    // 32 bytes to send from 0x8C1F2000, the macroblocks TA_YUV_TEX_CNT must count
+    w32(ram, 0x1F0084, yuva | ((uint32_t)yrng() & 0xFF000007)); w32(ram, 0x1F0088, (uint32_t)(yusz | ytex << 16) | ((uint32_t)yrng() & 0xFEFEC0C0));
+    w32(ram, 0x1F008C, (uint32_t)ymb.size() / 32); w32(ram, 0x1F0090, (uint32_t)yusz + 1);
+    memcpy(&ram[0x1F2000], ymb.data(), ymb.size());
     uint32_t src = 0x400000; long copied = 0;
     for (size_t k = 0; k < regions.size(); k++) {
         uint32_t a = regions[k].a, nw = (regions[k].len + 3) / 4; bool v32 = regions[k].v32;
