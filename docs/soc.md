@@ -745,6 +745,32 @@ that the fitter no longer spends its effort on the ISP's paths).
 
 Checks on `984852c`: `tools/soc_check.sh full` passes.
 
+### 6.15 2026-11-10: with modifier volumes
+
+`9f849c1` (gpu `8772754`, docs/gpu.md 5.7), fitted before the merge from a snapshot that is this tree file for file.
+Same build as 6.13; DSP 56 and M10K 171 in all six.
+
+| seed | ALMs | registers | LABs | setup 85 C | setup 0 C | worst hold | closes |
+|---|---|---|---|---|---|---|---|
+| 1 | 14,682 | 16,284 | 1,741 | **+0.282** | +0.551 | +0.087 | **yes** |
+| 2 | 14,693 | 16,282 | 1,741 | +0.560 | **+0.422** | +0.076 | **yes** |
+| 3 | 14,655 | 16,314 | 1,729 | +0.108 | **-0.084** | +0.012 | no |
+| 4 | 14,669 | 16,216 | 1,748 | +0.272 | **+0.003** | +0.080 | **yes** |
+| 5 | 14,627 | 16,269 | 1,738 | +0.446 | **+0.201** | +0.037 | **yes** |
+| 6 | 14,655 | 16,232 | 1,732 | +0.135 | +0.126 | **-0.042** | no |
+
+**Four seeds of six close** (six in 6.14). Mean 14,664 ALMs (+185), 16,266 registers (+203), 3 DSP and 3 M10K more.
+On seed 1: `isp_tile` 2,196 -> 2,272 (the parity and shadow buffers, the fold's sweep), `gpu_ta` 1,687 -> 1,738 (the
+volume's box, the void entries), `gpu_top`'s own logic 625 -> 674, `gpu_olw` 268 -> 295, `tsp_shade` 519 -> 510 with 3
+DSP blocks more (the six products of the shadow's scale, two to a block; six blocks before they were paired, a fit
+that closed on five seeds). Neither failure is in the new logic: seed 3 misses setup at 0 C on a CPU path (the
+instruction cache's tag RAM -> `qt[0]` in `sh4_core`), seed 6 misses hold at the fast 0 C corner on one path of
+`gpu_top` that was there before (`cur_ty[0]` -> the input register of the end queue's RAM, clock skew 0.379 ns), which
+the router left short.
+
+Checks on `9f849c1`: `tools/soc_check.sh full` passes (the CPU regression in both FIPR builds, the GPU tests, the
+`dc_top` smoke test).
+
 ## 7. Headroom for the rest of the console
 
 Measured floor: 9,646 ALMs (FIPR_SER = 1) / 10,653 (FIPR_SER = 0), 27 / 31 DSP, 79 / 82 M10K. Practical ceiling about
