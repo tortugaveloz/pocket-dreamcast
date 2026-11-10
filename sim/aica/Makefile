@@ -11,5 +11,10 @@ build_arm/Varm7_core: $(ARM) tb_arm.cpp
 armdec: build_armdec/Varm7_dec
 build_armdec/Varm7_dec: $(ARM) tb_armdec.cpp
 	$(VERILATOR) $(VFLAGS) --top-module arm7_dec --Mdir build_armdec $(ARM) tb_armdec.cpp
+# the 64 channels against the model (aica_model.h)
+CHAN = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_chan.sv
+chan: build_chan/Vaica_chan
+build_chan/Vaica_chan: $(CHAN) tb_chan.cpp aica_model.h
+	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module aica_chan --Mdir build_chan $(CHAN) tb_chan.cpp
 clean:
 	rm -rf build_*

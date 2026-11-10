@@ -26,6 +26,7 @@ struct AicaModel {
     bool     kyonex = false;                            // a write of KYONEX waits for the next sample
     unsigned mvol = 0xf; bool mono = false;
     int      out_l = 0, out_r = 0;                      // the sample's output, 16 bits
+    bool     trace = false;                             // print each active channel's numbers
     int      mixs[16];                                  // the sample's sends to the effects' inputs
 
     AicaModel() : ram(1 << 21, 0) { memset(reg, 0, sizeof reg); memset(mixs, 0, sizeof mixs); }
@@ -77,15 +78,15 @@ struct AicaModel {
         if (step > 24576) step = 24576;
     }
 
-    // the sample at position p of channel c (PCM), or one ADPCM step with the nibble at p
+    // the sample at position p of channel c (PCM; to_prev: the one before it, into prev), or one ADPCM step with the nibble at p
     void fetch(unsigned c, Chan &s, unsigned p, bool to_prev) {
         const uint16_t *R = reg[c];
         unsigned fmt = (R[0] >> 7) & 3, sa = (R[0] & 0x7f) << 16 | R[1];
         bool noise = R[0] & 0x400;
         int v = 0;
-        if (fmt == 0) v = (int16_t)(noise ? lfsr & 0xffff : mem16(sa + 2 * p));
+        if (fmt == 0) v = (int16_t)(noise ? lfsr & 0xffff : mem16(sa + 2 * p - (to_prev ? 2 : 0)));
         else if (fmt == 1) {
-            unsigned a = sa + p, w = mem16(a);
+            unsigned a = sa + p - (to_prev ? 1 : 0), w = mem16(a);
             v = (int16_t)((noise ? lfsr & 0xff : (a & 1 ? w >> 8 : w & 0xff)) << 8);
         } else if (fmt == 2) {
             unsigned a = sa + (p >> 1), w = mem16(a), b = a & 1 ? w >> 8 : w & 0xff;
@@ -99,7 +100,7 @@ struct AicaModel {
     void key_on(unsigned c, Chan &s) {
         s.active = true; s.eg_state = 0; s.eg = 0x280;
         s.feg_state = 0; s.feg = reg[c][11] & 0x1fff;
-        s.pos = 0; s.frac = 0; s.prev = s.cur = 0; s.adstep = 127; s.lcur = 0; s.lstep = 127; s.y1 = s.y2 = 0;
+        s.pos = 0; s.frac = 0; s.prev = s.cur = 0; s.adstep = 127; s.y1 = s.y2 = 0;      // the loop's saved decoder state stays
     }
 
     void channel(unsigned c, bool kx, int64_t &al, int64_t &ar) {
@@ -157,7 +158,7 @@ struct AicaModel {
                 }
                 if (s.active) {
                     s.pos = p & 0xffff;
-                    if (adv == 1) s.prev = s.cur; else fetch(c, s, (s.pos - 1) & 0xffff, true);
+                    if (adv == 1) s.prev = s.cur; else fetch(c, s, s.pos, true);
                     fetch(c, s, s.pos, false);
                 }
             }
@@ -167,6 +168,7 @@ struct AicaModel {
         if ((R[5] & 0x4000) && s.eg_state == 0 && s.pos >= lsa) s.eg_state = 1;   // LPSLNK
 
         int smp = s.prev + asr((int64_t)(s.cur - s.prev) * (int)s.frac, 18);
+        if (trace) fprintf(stderr, "  model ch %u: pos %x frac %x prev %d cur %d smp %d eg %x feg %x lfo %u\n", c, s.pos, s.frac, s.prev, s.cur, smp, s.eg, s.feg, lfo);
 
         // the envelopes: the sample uses the levels before their step
         unsigned eg = s.eg, feg = s.feg;
@@ -214,6 +216,7 @@ struct AicaModel {
             if (att > 0x3ff) att = 0x3ff;
         }
         int64_t p = (int64_t)smp * (int)(0x7f - (att & 0x3f));
+        if (trace) fprintf(stderr, "  model ch %u: filtered %d att %x p %lld\n", c, smp, att, (long long)p);
         unsigned base = 7 + (att >> 6);
         unsigned dl = (R[9] >> 8) & 15, pan = R[9] & 31, il = (R[8] >> 4) & 15;
         if (dl) {
