@@ -51,7 +51,9 @@ module tsp_texel (
     logic [2:0]  fmt0;
     logic [4:0]  stride0;
     logic [20:0] base0;
-    logic [22:0] mip0;
+    // mip0's low bits go on unchanged through base1 and base2: left alone, Quartus makes that a shift register in a
+    // block RAM shared with other blocks' chains, with the mip offset's logic in front of the RAM's input
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [22:0] mip0;
     always_ff @(posedge clk) begin
         v0 <= in_valid; u0 <= in_u; vv0 <= in_v; usz0 <= in_usz; vsz0 <= in_vsz; uc0 <= in_uclamp; vc0 <= in_vclamp;
         uf0 <= in_uflip; vf0 <= in_vflip; fmt0 <= in_fmt; twid0 <= in_twid; strd0 <= in_strd; stride0 <= in_stride;
