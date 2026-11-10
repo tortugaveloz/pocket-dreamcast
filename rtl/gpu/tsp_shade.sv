@@ -40,6 +40,10 @@ module tsp_shade #(
     // ---- global registers
     input  logic [23:0] fog_col,
     input  logic [7:0]  at_ref,
+    // ---- a pixel has left the last stage: its place, and whether it was written (the alpha test)
+    output logic        ao_valid,
+    output logic [9:0]  ao_pix,
+    output logic        ao_pass,
     // ---- write-back: read a finished buffer, one pixel a clock, packed
     input  logic        wb_valid,
     input  logic        wb_buf,
@@ -278,6 +282,7 @@ module tsp_shade #(
         // 13: the sum, saturated; written at the end of the next cycle
         for (int i = 0; i < 4; i++) s13_out[i*8 +: 8] <= sat({1'b0, s12_ps[i][15:8]} + {1'b0, s12_pd[i][15:8]});
         s13_pass <= s12_pass;
+        ao_valid <= qv[NS] && !rst; ao_pix <= pix13; ao_pass <= s13_pass;
     end
 
     // ---- write-back: packing (the packed word three clocks after the read)

@@ -136,7 +136,7 @@ ALMs, back to ~5 clocks a pair), L = 2 (about -900).
 
 | Block | ALMs | DSP | M10K | Basis |
 |---|---|---|---|---|
-| ISP additions: punch-through (the TSP's alpha test answering the ISP), modifier volumes, pre-sort | 300-550 | 0 | 0-2 | logic counted from the design of docs/gpu.md 5.6 |
+| ISP additions: punch-through (the TSP's alpha test answering the ISP; **built 2026-11-10**, docs/gpu.md 5.6), modifier volumes, pre-sort | 300-550 | 0 | 0-2 | logic counted from the design of docs/gpu.md 5.6 |
 | TA: **built in round 5, measured 1,908 ALMs in `gpu_top` (2,131 standalone), 2 DSP, 9 M10K**; the estimate was | 1,200-2,000 | 2-4 | 6-10 | one shared multiplier, sequenced; the TSP record needs more setup than round 1 assumed |
 | TSP remainder: table fog (density product, 128-entry table, interpolation), background plane, punch-through path | 150-300 | 0-1 | 1 | |
 | SPG and frame-buffer read-out: **built in round 6, measured 331 ALMs in `gpu_top` (451 standalone), 0 DSP, 2 M10K**, without the scaler and the flicker filter; the estimate was | 300-450 | 0 | 2-4 | |

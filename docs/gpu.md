@@ -113,7 +113,7 @@ end, list end, V/H blank.
 |---|---|---|
 | TA with all vertex types, strips, sprites, user clip | every game (Kamui, KallistiOS, Windows CE all go through it) | kept |
 | Opaque, translucent lists | every game | kept |
-| Punch-through list | common (foliage, fences, text) | kept; the ISP asks the TSP for the alpha (section 5.6) |
+| Punch-through list | common (foliage, fences, text) | **built** (2026-11-10): layers nearest first, the TSP's alpha test answers the ISP (section 5.6) |
 | Translucent autosort | the default of the Kamui library and of KallistiOS; most games | kept (measured) |
 | Translucent pre-sort | some games | kept: one pass, fragments in submission order (cheaper than autosort) |
 | Modifier volumes, cheap shadow | many (character shadows) | kept: two bits a pixel, estimate 150-250 ALMs |
@@ -230,9 +230,10 @@ cache: a missing 32-byte line costs the memory's latency (four beats) and about 
 
 ### 5.1 Interface
 
-A command stream (`in_valid/in_ready`, in order): `TILE` (tile column and row, background depth), `PASS` (opaque, or a
-translucent layer; first layer of the tile), `TRI` (one record), `END` (the pass is complete). At the end of a pass,
-`done_*` pulses with the set the pass was written to and, for a translucent pass, whether another layer exists. The TSP then
+A command stream (`in_valid/in_ready`, in order): `TILE` (tile column and row, background depth), `PASS` (opaque, a
+punch-through layer or a translucent layer; first layer of the tile), `TRI` (one record), `END` (the pass is complete).
+At the end of a pass, `done_*` pulses with the set the pass was written to, its kind and, for a layer pass, whether
+another layer exists. After a punch-through pass, `cm_valid/cm_pix` name the pixels that passed the alpha test (5.6). The TSP then
 reads that set (`tsp_set`, `tsp_addr`: L pixels a read, one clock of latency: tag and hit per pixel) and gives it back with
 `tsp_release`. The ISP works on the other set meanwhile; a `PASS` waits for its set to be free.
 
@@ -277,10 +278,47 @@ that displaces an earlier candidate, proves that another layer exists: `done_mor
 empty pass is run. Equal depths are ordered by tag (the original's order for equal depths is not documented; this is
 deterministic).
 
-### 5.6 Not yet built in the ISP
+### 5.6 Punch-through (built 2026-11-10)
 
-* **Punch-through**: the pass's fragments that pass the depth test go to the TSP for the alpha test, which answers with a
-  mask; the ISP then writes depth and tag of the passing ones. Estimate +100-200 ALMs (a fragment FIFO, the answer path).
+The punch-through list is drawn after the opaque list and before the translucent one, in layers, **the nearest first**:
+the same machinery as the autosort with the order turned round, plus the alpha test's answer.
+
+* A punch-through pass (`in_pt`) keeps, per pixel, the **largest** key (1/w, tag) below the key chosen in the pass before
+  (no limit in the first pass) among the fragments that pass the depth test (the polygon's own compare mode). It writes
+  candidates and tags only, like a translucent layer; the two key compares are the autosort's with an equality term
+  beside them ("above" is "neither below nor equal": no second comparator).
+* The TSP shades the layer's pixels with the alpha test on (`in_at`: written when the alpha, after texture and shading,
+  is at least PT_ALPHA_REF, `0x11C`), blending with the polygon's own factors as in the opaque pass. `tsp_shade` reports
+  every pixel that leaves its last stage (`ao_valid`, `ao_pix`, `ao_pass`).
+* A pixel that **passed** comes back to the ISP as `cm_valid/cm_pix`. It enters the ISP's stage 2 (the rasteriser is idle
+  then: the walker waits), reads its candidate, writes the candidate's depth into the depth buffer and withdraws the
+  candidate (stamp 0, never valid): the pixel then has no limit and no candidate in the tile's later punch-through
+  passes, and the layers behind it fail the depth test in the translucent passes. A pixel that **failed** keeps its
+  candidate, which is the next pass's limit: the next pass finds the layer behind it.
+* Another pass is walked when the ISP reported another layer (`done_more`) **and** a pixel failed (`gpu_top`'s
+  `pt_fail`); without the second condition the result would be the same, with a pass that finds no candidate.
+* The sequencer starts a punch-through pass on an empty TSP (the alpha test applies to that pass's pixels alone) and
+  ends it on one; then it tells the walker (`pt_done`, `pt_more`). The ISP holds a command back while an answer is in
+  its stages, so the next pass sees every answer.
+
+Cost in time: a layer is one walk of the tile's punch-through list and up to 1,024 pixels through the TSP, as for a
+translucent layer, plus the TSP's latency (about 30 clocks) before the next pass can start.
+
+**Different from the original, deliberately:** a punch-through polygon's depth-write disable is ignored (a pixel that
+passes always writes its depth: the layer scheme needs it); equal depths are ordered by tag, the larger tag first (as for
+the autosort, the original's order is not documented). **Not the original's cost:** the CLX2 resolves punch-through in
+passes of its own; how many it needs for a scene is not published, so the pace of punch-through-heavy scenes against
+the console is unknown.
+
+Tests: `tb_isp` drives punch-through passes with a hash of (tag, pixel) as the alpha test and sends the answers back
+with random gaps (100 seeds x 60 tiles, up to 5 passes a tile); `tb_gpu +walker=1` (type-2 region arrays) and `+ta=1`
+(the tile accelerator's list 4) render punch-through polygons end to end against the model: 100 seeds each, 1,574
+punch-through passes, 315,040 pixels shaded, 71,473 failed the alpha test, 5,423 pixels written in a second or later
+pass. 28 mutations (`tools/gpu_mutations.txt`); one is not caught, `gt_pt_drain_ao` (the pass ending one clock early, which
+loses the failure of the pass's very last pixel when no other pixel failed: no random scene has that).
+
+### 5.6b Not yet built in the ISP
+
 * **Modifier volumes**: a 2-bit counter per pixel in the tag word (spare bits), toggled by each volume triangle in front of
   the opaque depth; include/exclude at the volume's last polygon. Estimate +150-250 ALMs.
 * **Pre-sort translucency**: one pass, a fragment stream (pixel, tag) to the TSP in submission order. Estimate +50-100 ALMs.
@@ -376,7 +414,7 @@ two planes, the U/V and colour data of the three vertices (`tsp_front.sv`'s head
   6 + 2 T(k) bytes, 8-bit 3 + T(k), 4-bit 3 + (T(k) + 1) / 2, VQ index bytes 0 for 1 x 1, else 1 + T(k - 1).
   **Unconfirmed** (from memory of public descriptions; one function in `tsp_front.sv` to change).
 * **Fog**: vertex fog (fog mode 1: the factor is the offset colour's alpha). Table fog is **not built yet** (no fog).
-  Punch-through's alpha test is not connected yet (section 5.6).
+  Punch-through's alpha test: section 5.6.
 * Background pixels (opaque pass, no tag) take the background plane's base colour (all 32 bits) and its use-alpha bit
   and blend factors, which the walker read at STARTRENDER (5e.4): no texture, no offset colour, no fog.
 * Pipeline: 15 stages to the texel cache, which writes them into its FIFO; out of it one pixel a clock to `tsp_shade`.
@@ -395,8 +433,10 @@ commands the interim decoder produces (which still works while the walker is idl
   modifier volume and (type 2, FPU_PARAM_CFG `0x07C` bit 21) punch-through; bit 31 set means empty, 23:2 the list's word
   address. Read as four single beats from the entry's 8-byte-aligned start. **Not honoured yet**: z-keep (bit 30: the
   depth is always cleared), bit 28 (KallistiOS's leading dummy tile sets it; the tile is written back), pre-sort (autosort
-  is used), the modifier-volume and punch-through lists (not walked).
+  is used), the modifier-volume lists (not walked).
 * Per tile: TILE (background depth from ISP_BACKGND_D), the opaque pass (always: the background needs it), then, if the
+  punch-through list is not empty (type 2 only), one walk of it per layer: after each END the walker waits for
+  `gpu_top`'s `pt_done` (the layer shaded, its answers in the ISP) and walks again when `pt_more` is set (5.6); then, if the
   translucent list is not empty, one walk of it per autosort layer: the walker waits for the ISP's end of the layer and
   walks again while the ISP says more layers exist. A translucent END is marked "last" and `gpu_top` clears that flag when
   the ISP reports more layers (so the write-back starts after the last layer).
@@ -413,7 +453,10 @@ commands the interim decoder produces (which still works while the walker is idl
   on-chip copy per tile would remove that, section 7).
 * `tb_gpu +walker=1`: the testbench writes ISP records, object lists (blocks of 64 bytes, random links, a random first
   word) and a region array of type 1 or 2, then writes STARTRENDER: 24 seeds and a 60-tile run pass with the same
-  expected frames as the interim mode.
+  expected frames as the interim mode. With type 2, two tiles in three have a punch-through list (5.6). With a clip
+  rectangle (one seed in three), the first two tiles are the ones holding its corners: until 2026-11-10 the clip's
+  edges were inside a rendered tile only by luck (7 or 8 seeds in 100), and the mutation of the right edge passed or not
+  with the scenes; now the four edges have a mutation each.
 
 ### 5e.4 The background plane
 
@@ -811,10 +854,11 @@ PSRAMs' maximum synchronous clock.**
 | TSP back end (filter, instruction, offset, fog, alpha test, blend, colour buffers, packing) | 712 (522 in `gpu_top`) | 20 | 14 | **measured**, closes 100 MHz |
 | Object-list walker (region array, object lists, ISP records) | 325 (406 with its wiring in `gpu_top`) | 0 | 0 | **measured**, closes 100 MHz |
 | `gpu_top` before the TA: the above with registers, interim command input, sequencer, write-back, SPG | 7,255 | 44 | 120 | **measured**, closes 100 MHz |
-| ISP additions: punch-through, modifier volumes, pre-sort | 300-550 | 0 | 0-2 | estimate |
+| Punch-through (section 5.6): in `dc_top`, means of two seeds before and after | +100 (ISP +90, walker +23, sequencer the rest; `tsp_shade` +0) | 0 | 0 | **measured**, `dc_top` closes on four seeds of six (docs/soc.md 6.12) |
+| ISP additions: modifier volumes, pre-sort | 200-350 | 0 | 0-2 | estimate |
 | TA (parser, conversions, per-triangle setup of the ISP and TSP records, binning; section 5f) | 2,131 (1,908 in `gpu_top`) | 2 | 9 | **measured**, closes 100 MHz (+0.44 ns) |
 | `gpu_top` with the TA (round 5) | 8,952 | 46 | 129 | **measured**, closes 100 MHz on one seed of two (+0.064 ns) |
-| TSP remainder: table fog, background plane, punch-through path | 150-300 | 0-1 | 1 | estimate |
+| TSP remainder: table fog (the background plane and the punch-through path are built) | 80-150 | 0-1 | 1 | estimate |
 | SPG and frame-buffer read-out (`gpu_video`, section 5g; scaler and flicker filter not built) | 451 (331 in `gpu_top`: read-out 227, SPG 103) | 0 | 2 | **measured**, closes 100 MHz (+2.45 ns) |
 | `gpu_top` with the read-out and the complete write formats (round 6) | 9,363 | 46 | 131 | **measured**, closes 100 MHz on one seed of two (+0.319 ns) |
 | YUV converter (YUV420 input) | 150-250 | 1-2 | 1 | estimate |
@@ -921,6 +965,12 @@ the new frame before it rewrites the registers (`380847a`).
 The whole mutation list on the merged tree (2026-11-10): 165 of 167 caught; the two not caught are `gt_pass_drain` and
 `gt_inval` (section 11.1: no test renders twice over the same record addresses).
 
+With punch-through (later the same day; the list has the background plane's 16, punch-through's 28 and the clip
+rectangle's four edges, 231 in all): **228 of 231 caught**. Not caught: the same two, and `gt_pt_drain_ao` (5.6). The
+first run of this list did not catch `gt_wb_clip_xmax` either, which it had caught before: the scenes had changed and
+no seed of its test had the clip's right edge inside a rendered tile any more. The testbench now renders the tiles
+with the clip's corners (5e.3) and the list was run again whole.
+
 Round 6's mutations (`tools/gpu_mutations.txt`, 50: sync generator 16, read-out 23, `gpu_top`'s arbiter 3 and write-back
 8): all 50 caught.
 
@@ -1000,7 +1050,8 @@ testbench (and later the TA) writes the record to video memory.
 
 Inside, besides the ISP and the TSP back end: the register RAM (512 words), the interim command decoder, a tile sequencer
 (it reads each finished pass's tags and 1/w, L pixels a read, and offers them to the TSP front end one a clock; pixels
-without a tag in the opaque pass are the background plane's, 5e.4; a translucent layer starts only once the TSP is empty,
+without a tag in the opaque pass are the background plane's, 5e.4; a translucent or punch-through layer starts only once
+the TSP is empty, a punch-through layer also ends on an empty TSP and its alpha answers go back to the ISP (5.6),
 and a render's first pass starts on an idle front end, which then forgets the previous render's parameters and texels),
 the TSP front end (`tsp_front`, sections 5c and 5d, with the palette RAM),
 the write-back (each finished tile packed by FB_W_CTRL into 64-bit beats, a 16-beat queue in block RAM, bursts of four to

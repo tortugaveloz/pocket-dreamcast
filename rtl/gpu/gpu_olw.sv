@@ -1,11 +1,13 @@
 // gpu_olw: the object-list walker (docs/gpu.md 5e). STARTRENDER -> the background plane's colour and blend factors, then
-// for every entry of the region array, the ISP commands of the tile: TILE, the opaque pass (PASS, a TRI per triangle of the opaque list, END), then the translucent list once
-// per autosort layer (PASS, TRIs, END; the ISP's "more layers" answer decides another walk).
+// for every entry of the region array, the ISP commands of the tile: TILE, the opaque pass (PASS, a TRI per triangle of
+// the opaque list, END), the punch-through list once per layer (PASS, TRIs, END, then a wait for the alpha test's
+// answers: pt_done, and pt_more decides another walk), then the translucent list once per autosort layer (PASS, TRIs,
+// END; the ISP's "more layers" answer decides another walk).
 //   Region array (PowerVR2 format, REGION_BASE, KallistiOS pvr_buffers.c): per tile a control word -- tile x 7:2, y 13:8,
 //   pre-sort 29, last tile 31 (z-keep 30 and bit 28 are not honoured: depth is cleared, the tile written back) -- then
 //   the list pointers: opaque, opaque modifier volume, translucent, translucent modifier volume (and, type 2, punch-
 //   through); bit 31 set = empty, 23:2 the list's word address. Type 2 (six words) when FPU_PARAM_CFG bit 21 is set, else
-//   type 1 (five). Modifier-volume and punch-through lists are not walked yet.
+//   type 1 (five: no punch-through list). Modifier-volume lists are not walked yet.
 //   Object lists (private, written by the TA): 32-bit entries read in 32-byte blocks; [31:30] 00 a triangle whose
 //   128-byte block is at [15:0] * 128 (ISP record, then the TSP record 32 bytes on: the tag is [15:0] * 4 + 1),
 //   10 a link to the word address [22:2], 11 the end of the list.
@@ -46,22 +48,25 @@ module gpu_olw (
     output logic [1:0]  cmd_op,                 // 0 TILE, 1 PASS, 2 TRI, 3 END
     output logic [5:0]  cmd_tx,
     output logic [4:0]  cmd_ty,
-    output logic        cmd_trans, cmd_first,
-    output logic        cmd_tl, cmd_fl,         // END: last pass of the tile (translucent: unless more layers), of the render
+    output logic        cmd_trans, cmd_pt, cmd_first,
+    output logic        cmd_tl, cmd_fl,         // END: last pass of the tile (a layer pass: unless more layers), of the render
     output logic [23:0] cmd_tag,
     output logic [2:0]  cmd_cmp,
     output logic        cmd_zwd,
     // ---- the ISP's pass ends
     input  logic        done_valid,
-    input  logic        done_more
+    input  logic        done_more,
+    // ---- a punch-through pass is over (shaded, the alpha test's answers back in the ISP): another layer is needed
+    input  logic        pt_done,
+    input  logic        pt_more
 );
     typedef enum logic [3:0] {W_IDLE, W_BREQ, W_BDAT, W_RREQ, W_RDAT, W_TILE, W_PASS, W_LREQ, W_LDAT, W_ENTRY, W_TREQ, W_TDAT, W_TRI,
-                              W_END, W_WAIT} st_t;
+                              W_END, W_WAIT, W_PTW} st_t;
     st_t         st;
     logic [22:0] rp;                            // the region entry
     logic [31:0] rw [8];                        // the 32 bytes read from the entry's 8-byte-aligned start
     logic [1:0]  rb;                            // beats of the region entry read
-    logic        trans_ph;                      // walking the translucent list
+    logic [1:0]  ph;                            // the list being walked: 0 opaque, 1 punch-through, 2 translucent
     logic        first_l;                       // first layer
     logic        last_t;                        // the region entry's last-tile bit
     logic [22:2] lp, lstart;                    // list pointer (word), the list's start (for another layer)
@@ -85,6 +90,9 @@ module gpu_olw (
     // the region entry's words, relative to the 8-byte-aligned start
     wire  [2:0]  ro = {2'b0, rp[2]};
     wire  [31:0] ctrl = rw[ro], p_opq = rw[ro + 3'd1], p_trn = rw[ro + 3'd3];
+    wire         no_trn = p_trn[31];
+    wire         no_pt  = !type2 || rw[ro + 3'd5][31];                     // the punch-through list (type 2's sixth word)
+    wire  [22:0] rp_nx  = rp + (type2 ? 23'd24 : 23'd20);
     assign vm_req   = st == W_BREQ || st == W_RREQ || st == W_LREQ || (st == W_TREQ && !cmd_v);
     assign vm_burst = st != W_RREQ && st != W_BREQ;
     always_comb begin
@@ -122,11 +130,11 @@ module gpu_olw (
                 end
                 W_TILE: if (!cmd_v) begin
                     cmd_v <= 1'b1; cmd_op <= 2'd0; cmd_tx <= ctrl[7:2]; cmd_ty <= ctrl[12:8]; last_t <= ctrl[31];
-                    trans_ph <= 1'b0; first_l <= 1'b1; st <= W_PASS;
+                    ph <= 2'd0; first_l <= 1'b1; st <= W_PASS;
                 end
                 W_PASS: if (!cmd_v) begin
-                    logic [31:0] p; p = trans_ph ? p_trn : p_opq;
-                    cmd_v <= 1'b1; cmd_op <= 2'd1; cmd_trans <= trans_ph; cmd_first <= trans_ph && first_l;
+                    logic [31:0] p; p = ph == 2'd2 ? p_trn : ph == 2'd1 ? rw[ro + 3'd5] : p_opq;
+                    cmd_v <= 1'b1; cmd_op <= 2'd1; cmd_trans <= ph == 2'd2; cmd_pt <= ph == 2'd1; cmd_first <= ph != 2'd0 && first_l;
                     if (p[31]) st <= W_END;
                     else begin lp <= p[22:2]; lstart <= p[22:2]; st <= W_LREQ; end
                 end
@@ -154,21 +162,37 @@ module gpu_olw (
                     st <= (li == 3'd7) ? W_LREQ : W_ENTRY;
                 end
                 W_END: if (!cmd_v) begin
-                    // opaque: the tile's last pass when the translucent list is empty; translucent: unless more layers
-                    cmd_v <= 1'b1; cmd_op <= 2'd3;
-                    cmd_tl <= trans_ph || p_trn[31]; cmd_fl <= (trans_ph || p_trn[31]) && last_t;
+                    // the tile's last pass -- opaque: when the other two lists are empty; punch-through: when the
+                    // translucent list is, and no layer is left; translucent: unless more layers
+                    logic tl; tl = ph == 2'd2 || (no_trn && (ph == 2'd1 || no_pt));
+                    cmd_v <= 1'b1; cmd_op <= 2'd3; cmd_tl <= tl; cmd_fl <= tl && last_t;
                     pend <= pend + 1'b1 - (done_valid ? 1'b1 : 1'b0);
-                    if (!trans_ph && p_trn[31]) st <= last_t ? W_IDLE : W_RREQ;
-                    else st <= W_WAIT;
-                    if (!trans_ph && !p_trn[31]) begin trans_ph <= 1'b1; first_l <= 1'b1; st <= W_PASS; end
-                    if (!trans_ph && p_trn[31] && last_t) busy <= 1'b0;
-                    if (!trans_ph && p_trn[31]) begin rp <= rp + (type2 ? 23'd24 : 23'd20); rb <= '0; end
+                    first_l <= 1'b1;
+                    case (ph)
+                        2'd0: if (!no_pt) begin ph <= 2'd1; st <= W_PASS; end
+                              else if (!no_trn) begin ph <= 2'd2; st <= W_PASS; end
+                              else begin
+                                  rp <= rp_nx; rb <= '0;
+                                  if (last_t) begin st <= W_IDLE; busy <= 1'b0; end else st <= W_RREQ;
+                              end
+                        2'd1: st <= W_PTW;
+                        default: st <= W_WAIT;
+                    endcase
                 end
                 // translucent: wait for the ISP's answer to this layer
                 W_WAIT: if (!cmd_v && pend == 3'd0 && !done_valid) begin
                     if (more_r) begin first_l <= 1'b0; st <= W_PASS; end
                     else begin
-                        rp <= rp + (type2 ? 23'd24 : 23'd20); rb <= '0;
+                        rp <= rp_nx; rb <= '0;
+                        if (last_t) begin st <= W_IDLE; busy <= 1'b0; end else st <= W_RREQ;
+                    end
+                end
+                // punch-through: wait for the layer to be shaded and its alpha answers to be back in the ISP
+                W_PTW: if (pt_done) begin
+                    if (pt_more) begin first_l <= 1'b0; st <= W_PASS; end
+                    else if (!no_trn) begin ph <= 2'd2; st <= W_PASS; end
+                    else begin
+                        rp <= rp_nx; rb <= '0;
                         if (last_t) begin st <= W_IDLE; busy <= 1'b0; end else st <= W_RREQ;
                     end
                 end

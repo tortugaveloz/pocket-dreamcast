@@ -3,10 +3,14 @@
 //
 // Input: a stream of commands (in order, valid/ready):
 //   TILE  tile coordinates and the background depth: starts a tile (the depth buffer reads as the background from now on)
-//   PASS  starts a pass: opaque (depth test, depth and tag written) or translucent (one autosort layer, AUTOSORT = 1)
+//   PASS  starts a pass: opaque (depth test, depth and tag written), translucent (one autosort layer, AUTOSORT = 1) or
+//         punch-through (one layer, the nearest first; AUTOSORT = 1)
 //   TRI   one triangle in the TA's private format (below)
 //   END   ends the pass: once the pipeline is empty, done_* pulses and the pass's tag set belongs to the TSP until
 //         tsp_release
+// Punch-through (docs/gpu.md 5.6): a layer's pixels are decided by the TSP's alpha test. cm_valid says that the pixel
+// cm_pix of the last pass passed it: its depth is written and the pixel takes no part in the tile's later punch-through
+// passes. No command is sent between a punch-through pass's END and the last of its cm_valid.
 // Triangle record (written by the TA, docs/gpu.md 4.3): vertices x,y in 1/16 pixel (signed 20 bits), ordered so that the
 // edge functions are >= 0 inside; bias[e] = 1 excludes the pixels exactly on edge e (top-left rule decided by the TA);
 // depth (1/w) as a block-fixed plane: ze = the exponent field of the largest vertex depth, z0 = vertex 0's depth as a
@@ -32,7 +36,8 @@ module isp_tile #(
     input  logic [4:0]  in_ty,
     input  logic [30:0] in_bgz,
     input  logic        in_trans,               // PASS: translucent layer pass
-    input  logic        in_first,               //       first translucent pass of the tile
+    input  logic        in_pt,                  //       punch-through layer pass
+    input  logic        in_first,               //       first translucent (or punch-through) pass of the tile
     input  logic [19:0] in_x0, in_y0, in_x1, in_y1, in_x2, in_y2,   // TRI (signed)
     input  logic [2:0]  in_bias,
     input  logic [7:0]  in_ze,
@@ -45,7 +50,11 @@ module isp_tile #(
     output logic        done_valid,
     output logic        done_set,
     output logic        done_trans,
-    output logic        done_more,              // translucent: at least one more layer exists in this tile
+    output logic        done_pt,
+    output logic        done_more,              // translucent, punch-through: at least one more layer exists in this tile
+    // ---- punch-through: a pixel of the last pass passed the alpha test
+    input  logic        cm_valid,
+    input  logic [9:0]  cm_pix,                 // {row, column}
     // ---- the TSP's reads of a finished pass (the data two clocks after the address)
     input  logic        tsp_set,
     input  logic [AW-1:0] tsp_addr,             // {row, segment}: L pixels
@@ -72,7 +81,8 @@ module isp_tile #(
     logic [8:0]  tc;                            // tile stamp, 1..511 (0: never valid)
     logic [8:0]  ps [2];                        // pass stamp of each tag / candidate set
     logic        s;                             // the set of the current pass
-    logic        kind;                          // 1: translucent pass
+    logic        kind;                          // 1: a layer pass (translucent or punch-through): candidates, no depth write
+    logic        kpt;                           // the layer pass is punch-through: the nearest layer first
     logic        first;
     logic        more;
     logic [1:0]  set_busy;                      // the TSP owns the set
@@ -97,9 +107,9 @@ module isp_tile #(
         done_valid <= 1'b0;
         if (tsp_release) set_busy[tsp_release_set] <= 1'b0;
         if (rst) begin
-            tc <= '0; ps[0] <= '0; ps[1] <= '0; s <= 1'b1; kind <= 1'b0; first <= 1'b0; set_busy <= '0;
+            tc <= '0; ps[0] <= '0; ps[1] <= '0; s <= 1'b1; kind <= 1'b0; kpt <= 1'b0; first <= 1'b0; set_busy <= '0;
             sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b1; sw_set <= 2'b11;
-            tx <= '0; ty <= '0; bgz <= '0; done_set <= 1'b0; done_trans <= 1'b0; done_more <= 1'b0;
+            tx <= '0; ty <= '0; bgz <= '0; done_set <= 1'b0; done_trans <= 1'b0; done_pt <= 1'b0; done_more <= 1'b0;
         end else begin
             if (sweeping) begin
                 sw_cnt <= sw_cnt + 1'b1;
@@ -113,14 +123,14 @@ module isp_tile #(
                     end else tc <= tc + 1'b1;
                 end
                 OP_PASS: begin
-                    s <= ~s; kind <= in_trans && AUTOSORT; first <= in_first;
+                    s <= ~s; kind <= (in_trans || in_pt) && AUTOSORT; kpt <= in_pt && AUTOSORT; first <= in_first;
                     if (ps[~s] == 9'd511) begin
                         ps[~s] <= 9'd1; sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b0;
                         sw_set <= s ? 2'b01 : 2'b10;
                     end else ps[~s] <= ps[~s] + 1'b1;
                 end
                 OP_END: begin
-                    done_valid <= 1'b1; done_set <= s; done_trans <= kind; done_more <= more;
+                    done_valid <= 1'b1; done_set <= s; done_trans <= kind && !kpt; done_pt <= kpt; done_more <= more;
                     set_busy[s] <= 1'b1;
                 end
                 default: ;
@@ -318,6 +328,7 @@ module isp_tile #(
     logic        w_zwd;
 
     logic s1_v, s2_v, s3_v, s4_v;
+    logic s2_cm, s3_cm, s4_cm;                  // the stage holds a punch-through pixel that passed the alpha test (cm_valid)
     // the stages' control in flip-flops: as a shift register in block RAM its output was the worst path of the combined
     // CPU + GPU fit (into the buffers' address and data ports)
     (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [AW-1:0] s1_a, s2_a, s3_a, s4_a;
@@ -384,12 +395,15 @@ module isp_tile #(
         end
     end
 
-    // ---- S2: leading zeros of each lane's depth; the buffers' read address is taken at the end of this cycle
+    // ---- S2: leading zeros of each lane's depth; the buffers' read address is taken at the end of this cycle.
+    //      A punch-through pixel that passed the alpha test enters here (the rasteriser is idle then): its word is read
+    //      for the depth of its candidate
     always_ff @(posedge clk) begin
-        if (rst) s2_v <= 1'b0;
+        if (rst) begin s2_v <= 1'b0; s2_cm <= 1'b0; end
         else begin
-            s2_v <= s1_v;
-            s2_a <= s1_a; s2_in <= s1_in; s2_ze <= s1_ze; s2_tag <= s1_tag; s2_cmp <= s1_cmp; s2_zwd <= s1_zwd;
+            s2_v <= s1_v || cm_valid; s2_cm <= cm_valid;
+            s2_a <= cm_valid ? cm_pix[9:LG] : s1_a; s2_in <= cm_valid ? L'(1) << cm_pix[LG-1:0] : s1_in;
+            s2_ze <= s1_ze; s2_tag <= s1_tag; s2_cmp <= s1_cmp; s2_zwd <= s1_zwd;
             for (int i = 0; i < L; i++) begin
                 logic [5:0] lz;
                 lz = 6'd32;
@@ -424,14 +438,22 @@ module isp_tile #(
         l0 = a[17:0]  < b[17:0];
         return l2 || (e2 && (l1 || (e1 && l0)));
     endfunction
+    // the same with a == b beside it: {a == b, a < b} (a > b is neither: the punch-through order needs no compare of its own)
+    function automatic logic [1:0] kcmp(input logic [54:0] a, input logic [54:0] b);
+        logic l2, l1, l0, e2, e1, e0;
+        l2 = a[54:36] < b[54:36]; e2 = a[54:36] == b[54:36];
+        l1 = a[35:18] < b[35:18]; e1 = a[35:18] == b[35:18];
+        l0 = a[17:0]  < b[17:0];  e0 = a[17:0]  == b[17:0];
+        return {e2 && e1 && e0, l2 || (e2 && (l1 || (e1 && l0)))};
+    endfunction
     logic [39:0] dq [L];                        // depth: {stamp, z}
     logic [63:0] cq0 [L], cq1 [L];              // candidates: {stamp, z, tag}
     logic [L-1:0] s4_dok;                       // inside the triangle and the depth test passed
-    logic [L-1:0] s4_gtp, s4_bet, s4_ccv;       // autosort: above the previous pass's key; below the current candidate
+    logic [L-1:0] s4_gtp, s4_bet, s4_ccv;       // layers: beyond the previous pass's key; before the current candidate
     always_ff @(posedge clk) begin
-        if (rst) begin s3_v <= 1'b0; s4_v <= 1'b0; end
+        if (rst) begin s3_v <= 1'b0; s4_v <= 1'b0; s3_cm <= 1'b0; s4_cm <= 1'b0; end
         else begin
-            s3_v <= s2_v; s4_v <= s3_v;
+            s3_v <= s2_v; s4_v <= s3_v; s3_cm <= s2_cm; s4_cm <= s3_cm;
             s3_a <= s2_a; s3_in <= s2_in; s3_tag <= s2_tag; s3_cmp <= s2_cmp; s3_zwd <= s2_zwd;
             s4_a <= s3_a; s4_tag <= s3_tag; s4_zwd <= s3_zwd;
             for (int i = 0; i < L; i++) begin
@@ -439,21 +461,24 @@ module isp_tile #(
                 n = s2_z[i] << s2_lz[i][4:0];
                 e = {1'b0, s2_ze} - {3'b0, s2_lz[i]};
                 s3_zn[i] <= (s2_lz[i][5] || e[8] || e == 9'd0) ? 31'd0 : {e[7:0], n[30:8]};
-                s4_z[i]  <= s3_zn[i];
                 begin
-                    logic [63:0] cc, cp; logic fresh, lt, eq, ccv, cpv;
+                    logic [63:0] cc, cp; logic fresh, lt, eq, ccv, cpv; logic [1:0] kp, kc;
                     // the opaque depth: the entry's, or the background's where the entry is stale (both compared,
                     // the stamp picks)
                     fresh = dq[i][39:31] == tc;
                     lt = fresh ? klt(55'(s3_zn[i]), 55'(dq[i][30:0])) : (s3_zn[i] <  bgz);
                     eq = fresh ? (s3_zn[i] == dq[i][30:0]) : (s3_zn[i] == bgz);
-                    s4_dok[i] <= s3_in[i] && zmode(s3_cmp, lt, eq);
-                    // translucent: the smallest key above the previous pass's, keys (depth, tag) in increasing order
+                    s4_dok[i] <= s3_in[i] && (s3_cm || zmode(s3_cmp, lt, eq));
+                    // layers, keys (depth, tag). Translucent: the smallest key above the previous pass's (the farthest
+                    // layer first); punch-through: the largest key below it (the nearest first)
                     cc = s ? cq1[i] : cq0[i]; cp = s ? cq0[i] : cq1[i];
                     ccv = cc[63:55] == ps[s]; cpv = cp[63:55] == ps[~s];
+                    kp = kcmp(cp[54:0], {s3_zn[i], s3_tag}); kc = kcmp({s3_zn[i], s3_tag}, cc[54:0]);
                     s4_ccv[i] <= ccv;
-                    s4_gtp[i] <= first || (cpv && klt(cp[54:0], {s3_zn[i], s3_tag}));
-                    s4_bet[i] <= !ccv || klt({s3_zn[i], s3_tag}, cc[54:0]);
+                    s4_gtp[i] <= first || (cpv && (kpt ? kp == 2'b00 : kp[0]));
+                    s4_bet[i] <= !ccv || (kpt ? kc == 2'b00 : kc[0]);
+                    // the depth to write: the fragment's, or the candidate's of a pixel that passed the alpha test
+                    s4_z[i]  <= s3_cm ? cc[54:24] : s3_zn[i];
                 end
             end
         end
@@ -470,7 +495,13 @@ module isp_tile #(
         for (int i = 0; i < L; i++) begin
             logic cok;
             cok = s4_dok[i] && s4_gtp[i];
-            if (kind) begin
+            if (s4_cm) begin
+                // punch-through, the alpha test passed: the candidate's depth is the pixel's, and its entry is
+                // withdrawn (stamp 0 is never valid), so the pixel has no limit and no candidate in the next passes
+                we_d[i] = s4_v && s4_dok[i];
+                we_c[i] = s4_v && s4_dok[i];
+                we_t[i] = 1'b0;
+            end else if (kind) begin
                 we_d[i] = 1'b0;
                 we_c[i] = s4_v && cok && s4_bet[i];
                 we_t[i] = s4_v && cok && s4_bet[i];
@@ -482,7 +513,7 @@ module isp_tile #(
             end
             wd_d[i] = {tc, s4_z[i]};
             wd_t[i] = {ps[s], s4_z[i], s4_tag};
-            wd_c[i] = {ps[s], s4_z[i], s4_tag};
+            wd_c[i] = {s4_cm ? 9'd0 : ps[s], s4_z[i], s4_tag};
         end
     end
     always_ff @(posedge clk) begin
