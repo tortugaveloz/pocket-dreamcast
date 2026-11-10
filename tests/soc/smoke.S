@@ -1,5 +1,5 @@
 /* smoke.S: dc_top end to end (sim/soc/tb_soc.cpp). Linked at 0x8C010000 (main RAM, cached); the boot ROM model turns
- * the caches on and jumps here. The testbench fills a parameter block and a list of interim ISP command packets in main
+ * the caches on and jumps here. The testbench fills a parameter block, the data the render reads from video memory and (even seeds) interim ISP command packets in main
  * RAM before reset, and checks the frame buffer in video memory against the GPU's C++ models when the program exits.
  *   A  PVR registers (ID, a register, the palette) and SB registers read back
  *   B  video memory: the 64-bit and 32-bit views against each other (single accesses and a cached line fill in the
@@ -13,6 +13,7 @@
 #include "sys.inc"
 #define PAR   0x8C1F0000        /* parameter block (testbench) */
 #define CMDS  0x8C200000        /* command packets, 64 bytes each */
+#define PALT  0x8C1F1000        /* palette, 1024 words */
 #define ST    0xAC1E0000        /* state and results, uncached: +0 render-done count, +4 V-blank count, +8 INTEVT seen
                                    (bit 0 = 0x320, bit 1 = 0x360), +12 an unexpected INTEVT, +16 ISTNRM at render done,
                                    +32 16 words read in the 64-bit view, +96 8 words read in the 32-bit view */
@@ -175,13 +176,36 @@ start:  LIT32   r14,0xBFFF0000
         mov.l   @(16,r9),r3
         WR32    PVR+0x08C,r3            /* ISP_BACKGND_T */
         mov.l   @(20,r9),r3
-        WR32    PVR+0x7F8,r3            /* interim shading control */
+        WR32    PVR+0x0E4,r3            /* TEXT_CONTROL: stride */
         mov.l   @(24,r9),r3
-        WR32    PVR+0x7FC,r3
+        WR32    PVR+0x108,r3            /* PAL_RAM_CTRL */
         mov.l   @(28,r9),r3
         WR32    PVR+0x0B0,r3            /* FOG_COL_RAM */
         mov.l   @(32,r9),r3
         WR32    PVR+0x11C,r3            /* PT_ALPHA_REF */
+        /* the palette (1024 entries through the register port) */
+        LIT32   r3,PALT
+        LIT32   r4,PVR+0x1000
+        LIT32   r5,1024
+31:     mov.l   @r3+,r0
+        mov.l   r0,@r4
+        add     #4,r4
+        dt      r5
+        bf      31b
+        /* the regions of video memory the render reads: TSP records, a texture; for the walker also the ISP records,
+           the object lists and the region array. Table at PAR + 0x100: destination (P2, 64-bit view), source, words */
+        mov.l   @(60,r9),r6
+        LIT32   r7,PAR+0x100
+32:     mov.l   @r7+,r4
+        mov.l   @r7+,r3
+        mov.l   @r7+,r5
+33:     mov.l   @r3+,r0
+        mov.l   r0,@r4
+        add     #4,r4
+        dt      r5
+        bf      33b
+        dt      r6
+        bf      32b
         WRI     PVR+0x0D8,0x003B0063    /* SPG_LOAD: 100 x 60 (a short frame: 24,000 clocks) */
         WRI     PVR+0x0CC,0x0014000A    /* SPG_VBLANK_INT: in at line 10, out at 20 */
         WRI     SB+0x100,0xFFFFFFFF     /* ISTNRM: clear */
@@ -191,7 +215,12 @@ start:  LIT32   r14,0xBFFF0000
         ldc     r0,vbr
         LIT32   r0,0x40000000           /* MD = 1, BL = 0, IMASK = 0 */
         ldc     r0,sr
-        mov.l   @(40,r9),r11            /* packets */
+        mov.l   @(40,r9),r11            /* packets (none when the walker is used) */
+        tst     r11,r11
+        bf      34f
+        bra     35f
+        nop
+34:
         LIT32   r12,CMDS
         LIT32   r10,0xE0000000          /* TA FIFO, polygon area */
         mov     r10,r13
@@ -235,6 +264,15 @@ start:  LIT32   r14,0xBFFF0000
         pref    @r13                    /* last 32 bytes: address bit 5 set, the packet ends */
         dt      r11
         bf      4b
+35:     mov.l   @(48,r9),r0             /* the object-list walker: region array, parameter config, STARTRENDER */
+        tst     r0,r0
+        bt      36f
+        mov.l   @(52,r9),r3
+        WR32    PVR+0x02C,r3            /* REGION_BASE */
+        mov.l   @(56,r9),r3
+        WR32    PVR+0x07C,r3            /* FPU_PARAM_CFG (region array type) */
+        WRI     PVR+0x014,0xFFFFFFFF    /* STARTRENDER */
+36:
         /* wait for one render done and two V-blanks */
         LIT32   r13,ST
         LIT32   r3,300000

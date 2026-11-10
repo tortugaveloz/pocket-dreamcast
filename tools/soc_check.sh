@@ -1,7 +1,7 @@
 #!/bin/bash
 # soc_check.sh [quick] : every functional check of the combined tree, unchanged from the branches it merges:
 #   the CPU's regression (tools/regress.sh, FIPR_SER = 0 and 1), the GPU's block and end-to-end tests (sim/gpu: tb_isp,
-#   tb_tsp, tb_gpu), and the combined design's smoke test (tools/soc_smoke.sh). Exit code 0 = everything passed.
+#   tb_tsp, tb_tex, tb_tcache, tb_front, tb_gpu with the commands and with the walker), and the combined design's smoke test (tools/soc_smoke.sh). Exit code 0 = everything passed.
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
 cd $T; rc=0; q=${1:-full}
@@ -11,14 +11,19 @@ echo "== CPU regression, FIPR_SER=0";  tools/regress.sh $q > $S/cpu0.log 2>&1 ||
 echo "== CPU regression, FIPR_SER=1";  FIPR_SER=1 tools/regress.sh $q > $S/cpu1.log 2>&1 || rc=1; grep -E 'FAILED|REGRESSION' $S/cpu1.log
 echo "== GPU tests"
 if [ $q = quick ]; then GS="1 2 3"; else GS="1 2 3 4 5 6 7 8 9 10"; fi
-( cd sim/gpu && make -s isp L=4 AUTOSORT=1 && make -s tsp && make -s gpu ) > $S/gpu_build.log 2>&1 || { echo "sim/gpu build failed"; rc=1; }
+( cd sim/gpu && make -s isp L=4 AUTOSORT=1 && make -s tsp && make -s gpu && make -s tex && make -s tcache && make -s front ) > $S/gpu_build.log 2>&1 || { echo "sim/gpu build failed"; rc=1; }
 g=0
 for s in $GS; do
   sim/gpu/build_isp_L4_A1/Visp_tile +seed=$s +tiles=60 > $S/isp$s.log 2>&1 || { g=1; echo "tb_isp seed $s FAILED"; tail -2 $S/isp$s.log; }
   sim/gpu/build_tsp/Vtsp_shade +seed=$s > $S/tsp$s.log 2>&1 || { g=1; echo "tb_tsp seed $s FAILED"; tail -2 $S/tsp$s.log; }
   sim/gpu/build_gpu/Vgpu_top +seed=$s +tiles=12 > $S/gpu$s.log 2>&1 || { g=1; echo "tb_gpu seed $s FAILED"; tail -2 $S/gpu$s.log; }
+  sim/gpu/build_gpu/Vgpu_top +seed=$s +tiles=12 +walker=1 > $S/gpuw$s.log 2>&1 || { g=1; echo "tb_gpu (walker) seed $s FAILED"; tail -2 $S/gpuw$s.log; }
+  sim/gpu/build_front/Vtsp_front +seed=$s > $S/front$s.log 2>&1 || { g=1; echo "tb_front seed $s FAILED"; tail -2 $S/front$s.log; }
+  sim/gpu/build_tcache/Vtsp_tcache +seed=$s +n=3000 > $S/tcache$s.log 2>&1 || { g=1; echo "tb_tcache seed $s FAILED"; tail -2 $S/tcache$s.log; }
+  sim/gpu/build_texel/Vtsp_texel +seed=$s > $S/texel$s.log 2>&1 || { g=1; echo "tb_tex (texel) seed $s FAILED"; tail -2 $S/texel$s.log; }
+  sim/gpu/build_texdec/Vtsp_texdec +seed=$s > $S/texdec$s.log 2>&1 || { g=1; echo "tb_tex (texdec) seed $s FAILED"; tail -2 $S/texdec$s.log; }
 done
-[ $g = 0 ] && echo "GPU tests PASS (tb_isp, tb_tsp, tb_gpu; seeds $GS)" || rc=1
+[ $g = 0 ] && echo "GPU tests PASS (tb_isp, tb_tsp, tb_tex, tb_tcache, tb_front, tb_gpu in both modes; seeds $GS)" || rc=1
 echo "== dc_top smoke test"
 if [ $q = quick ]; then SOCARGS= tools/soc_smoke.sh "1 2 3" > $S/soc.log 2>&1 || rc=1
 else SOCARGS="+tiles=20 +lat=12" tools/soc_smoke.sh "1 2 3 4 5 6 7 8 9 10" > $S/soc.log 2>&1 || rc=1; fi

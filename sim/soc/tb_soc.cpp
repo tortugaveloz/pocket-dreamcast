@@ -1,10 +1,13 @@
 // tb_soc.cpp : dc_top end to end (tests/soc/smoke.S). Models behind the external ports: main RAM (16 MiB), video memory
 // (8 MiB, 64-bit view) and the external channel (a boot ROM stub at 0 that turns the caches on and jumps to 0x8C010000;
 // the exit register at 0x1FFF0000), each with random latency and random ready. Before reset the testbench builds a
-// frame of random tiles (opaque and translucent triangles) with the GPU's models (sim/gpu/isp_model.h, tsp_model.h),
-// writes the interim command packets and the parameters into main RAM, and computes the expected frame buffer. After
-// the program exits: the exit code, the frame buffer in video memory, and the words the program read back.
-//   Vdc_top <smoke.bin> [+seed=N] [+tiles=N] [+maxcyc=N] [+lat=N] [+v]
+// frame of random tiles (opaque and translucent triangles) with the GPU's models (sim/gpu/isp_model.h, front_model.h,
+// tsp_model.h): every triangle's TSP record, a texture block, the palette and - for the object-list walker - the ISP
+// records, the object lists and the region array are written to main RAM with the parameters, and the program copies
+// them into video memory and the palette before it starts the render. Odd seeds render with the walker (REGION_BASE,
+// STARTRENDER), even seeds send interim command packets through the store queues (+walker=0/1 overrides). After the
+// program exits: the exit code, all of video memory against the expected contents, and the words the program read back.
+//   Vdc_top <smoke.bin> [+seed=N] [+tiles=N] [+walker=0|1] [+maxcyc=N] [+lat=N] [+v]
 #include "Vdc_top.h"
 #include "verilated.h"
 #ifdef TBDBG
@@ -19,6 +22,7 @@
 #define LANES 4
 #include "isp_model.h"
 #include "tsp_model.h"
+#include "front_model.h"
 static vluint64_t main_time = 0;
 double sc_time_stamp() { return main_time; }
 static void put(std::vector<uint64_t> &w, int lo, int n, uint64_t v) {
@@ -32,16 +36,18 @@ struct RdChan {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    std::string img; int seed = 1, ntiles = 6, lat = 6; uint64_t maxcyc = 3000000; bool verbose = false;
+    std::string img; int seed = 1, ntiles = 6, lat = 6, walker = -1; uint64_t maxcyc = 3000000; bool verbose = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a.rfind("+seed=", 0) == 0) seed = atoi(a.c_str() + 6);
         else if (a.rfind("+tiles=", 0) == 0) ntiles = atoi(a.c_str() + 7);
         else if (a.rfind("+maxcyc=", 0) == 0) maxcyc = strtoull(a.c_str() + 8, 0, 10);
         else if (a.rfind("+lat=", 0) == 0) lat = atoi(a.c_str() + 5);
+        else if (a.rfind("+walker=", 0) == 0) walker = atoi(a.c_str() + 8);
         else if (a == "+v") verbose = true;
         else if (a[0] != '+') img = a;
     }
+    if (walker < 0) walker = seed & 1;          // odd seeds: the object-list walker; even: interim commands on the TA port
     std::mt19937_64 rng(seed);
     auto U = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
     auto I = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
@@ -64,24 +70,63 @@ int main(int argc, char **argv) {
         memcpy(&rom[0x20], lit, 12);
     }
 
-    // ---- the frame (as sim/gpu/tb_gpu.cpp builds it)
+    // ---- the frame (as sim/gpu/tb_gpu.cpp builds it): every triangle's ISP side and its TSP record from one float triangle
+    // vfin = video memory as the GPU must find it when the render starts (random bytes: any address is a texture); the
+    // program copies the regions listed below from main RAM (they are zero in video memory before that)
+    std::vector<uint8_t> vfin(8 << 20, 0);
+    for (size_t a = 0; a < vfin.size(); a += 8) { uint64_t v = rng(); memcpy(&vfin[a], &v, 8); }
+    std::vector<uint32_t> pal(1024);
+    for (auto &q : pal) q = (uint32_t)rng();
+    int pf = I(0, 3), txstride = I(1, 31);
     int modes[] = {0, 1, 2, 3, 5, 6};
     int mode = modes[I(0, 5)], dither = I(0, 1), kbit = I(0, 1), athr = I(0, 255);
     int bpp = mode >= 4 ? 4 : 2;
     uint32_t stride8 = 640 * bpp / 8 + I(0, 4), sof = 0x100000 + 8 * I(0, 1000);
     uint32_t bgcol = (uint32_t)rng() & 0xFFFFFF;
     float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
-    uint32_t tctl = I(0, 1) ? 0 : ((uint32_t)rng() & 0x7FFFF), toff = (uint32_t)rng(), fogc = (uint32_t)rng() & 0xFFFFFF;
+    uint32_t fogc = (uint32_t)rng() & 0xFFFFFF;
     int aref = I(0, 255);
-    auto mkpx = [&](uint32_t col, int p, bool trans) {
-        Px x{}; uint32_t c = col & 0xFFFFFF;
-        x.t[0] = 0xFF000000u | c; x.t[1] = 0xC0000000u | (c & 0xFFFF) << 8 | c >> 16; x.t[2] = 0x40000000u | (~c & 0xFFFFFF);
-        x.t[3] = (c >> 16) << 24 | (c & 0xFF) << 16 | ((c >> 8) & 0xFF) << 8 | (c >> 16);
-        x.fu = (p % 32) << 3; x.fv = (p / 32) << 3; x.base = col; x.off = toff; x.fogf = ((c >> 16) ^ c) & 0xFF;
-        x.tex = (tctl >> 2) & 1; x.inst = tctl & 3; x.ita = (tctl >> 3) & 1; x.ua = 1; x.offs = (tctl >> 4) & 1; x.fog = (tctl >> 5) & 1;
-        x.sf = trans ? ((tctl >> 12) & 7) ^ 4 : ((tctl >> 6) & 7) ^ 1; x.df = trans ? ((tctl >> 15) & 7) ^ 5 : (tctl >> 9) & 7;
-        x.at = (tctl >> 18) & 1;
+    const uint32_t TEXA = 0x480000, TEXL = 0x2000;     // the texture block the program writes
+    auto mkpx = [&](const fm::Out &o, int p) {
+        Px x{};
+        for (int k = 0; k < 4; k++) x.t[k] = o.t[k];
+        x.fu = o.fu; x.fv = o.fv; x.base = o.base; x.off = o.off; x.fogf = o.fogf; x.tex = o.tex; x.inst = o.inst;
+        x.ita = o.ita; x.ua = o.ua; x.offs = o.offs; x.fog = o.fog; x.sf = o.sf; x.df = o.df; x.at = 0; x.pix = p;
         return x;
+    };
+    std::vector<fm::TRec> recs(1 << 15);
+    int next_tag = 0x100, nrec = 0, next_blk = 0x40;   // (records from 0x2000: the program's own checks write below)
+    int gouraud = 0, textured = 0;
+    auto mkrec = [&](const FTri &f) {
+        fm::FVert v[3];
+        for (int i = 0; i < 3; i++) {
+            v[i].x = f.x[i]; v[i].y = f.y[i]; v[i].w1 = f.z[i]; v[i].u = U(-2, 2); v[i].v = U(-2, 2);
+            v[i].base = (uint32_t)rng(); v[i].off = (uint32_t)rng();
+        }
+        if (I(0, 3) == 0) for (int i = 1; i < 3; i++) { v[i].base = v[0].base; v[i].off = v[0].off; }
+        int mipm = I(0, 2) == 0, fmt = I(0, 6), vq = fmt <= 4 && I(0, 3) == 0, usz = I(0, 7), vsz = mipm ? usz : I(0, 7);
+        int scan = !vq && fmt <= 4 && I(0, 3) == 0;
+        if (scan) mipm = 0;
+        uint32_t tsp = ((uint32_t)rng() & ~0x3Fu) | usz << 3 | vsz;
+        uint32_t ta_ = I(0, 1) ? TEXA + 8 * I(0, 0x1000 / 8) : 0x400000 + 8 * I(0, 0x100000 / 8);
+        uint32_t tex = (uint32_t)(ta_ / 8) | (uint32_t)fmt << 27 | (uint32_t)vq << 30 | (uint32_t)mipm << 31;
+        if (fmt >= 5) tex |= (uint32_t)I(0, 63) << 21; else tex |= (uint32_t)scan << 26 | (uint32_t)(scan && I(0, 1)) << 25;
+        int tag = next_tag; next_tag += 3 + I(0, 2); nrec++;         // a record is 96 bytes: three tags
+        if (walker) { tag = next_blk * 4 + 1; next_blk++; }         // a 128-byte block: ISP record, then the TSP record
+        int texon = I(0, 5) != 0;
+        if (texon) textured++; else gouraud++;
+        fm::ta_tsp(v, tsp, tex, texon, I(0, 1), recs[tag]);
+        uint64_t b[12]; fm::pack(recs[tag], b);
+        for (int i = 0; i < 12; i++) memcpy(&vfin[tag * 32 + i * 8], &b[i], 8);
+        return (uint32_t)tag;
+    };
+    auto isp_rec = [&](const Rec &r) {
+        std::vector<uint64_t> w(4, 0);
+        for (int i = 0; i < 3; i++) { put(w, 40 * i, 20, r.x[i] & 0xFFFFF); put(w, 40 * i + 20, 20, r.y[i] & 0xFFFFF); }
+        put(w, 120, 3, r.bias[0] | r.bias[1] << 1 | r.bias[2] << 2); put(w, 123, 8, r.ze); put(w, 131, 32, r.z0);
+        put(w, 163, 34, r.dzx & 0x3FFFFFFFFull); put(w, 197, 34, r.dzy & 0x3FFFFFFFFull); put(w, 231, 3, r.cmp); put(w, 234, 1, r.zwd);
+        uint32_t a = (r.tag - 1) / 4 * 128;
+        memcpy(&vfin[a], w.data(), 32);
     };
     std::vector<uint32_t> cbm[2] = {std::vector<uint32_t>(1024, 0), std::vector<uint32_t>(1024, 0)};
     std::vector<std::vector<uint64_t>> cmds;
@@ -97,6 +142,9 @@ int main(int argc, char **argv) {
         }
         cmds.push_back(c);
     };
+    struct TW { int tx, ty; std::vector<uint32_t> o, t; };
+    std::vector<TW> tiles_w;
+    std::vector<std::pair<uint32_t, uint8_t>> fb_bytes;
     int tx0 = 0, ty0 = 0;
     std::vector<int> used(20 * 15, 0);
     for (int t = 0; t < ntiles; t++) {
@@ -104,28 +152,35 @@ int main(int argc, char **argv) {
         do { tx = I(0, 19); ty = I(0, 14); } while (used[ty * 20 + tx]);
         used[ty * 20 + tx] = 1;
         if (t == 0) { tx0 = tx; ty0 = ty; }
+        std::vector<uint32_t> olist, tlist;
         double ox = tx * 32, oy = ty * 32;
         auto rtri = [&](bool trans) {
             FTri f; double sz = std::pow(2.0, U(0, I(0, 9) < 7 ? 5 : 9)), cx = ox + U(-8, 40), cy = oy + U(-8, 40);
             for (int i = 0; i < 3; i++) { f.x[i] = cx + U(-sz, sz); f.y[i] = cy + U(-sz, sz); f.z[i] = std::pow(10.0, U(-3, 0.3)); }
-            f.tag = (uint32_t)I(0, 0xFFFFFF); f.cmp = I(0, 4) ? 6 : I(0, 7); f.zwd = I(0, 7) == 0;
+            f.cmp = I(0, 4) ? 6 : I(0, 7); f.zwd = I(0, 7) == 0;
+            f.tag = mkrec(f);
+            (void)trans;
             return f;
         };
         mk(0, 0, 0, tx, ty, 0, 0, nullptr);
-        std::vector<uint32_t> zb(1024, bgz), tg(1024, 0); std::vector<uint8_t> hit(1024, 0);
+        std::vector<uint32_t> zb(1024, bgz), tg(1024, 0), zf(1024, 0); std::vector<uint8_t> hit(1024, 0);
         mk(1, 0, 0, tx, ty, 0, 0, nullptr);
-        int nt = I(0, 20);
+        int nt = I(1, 10);
         for (int k = 0; k < nt; k++) {
             Rec r; if (!ta(rtri(false), r)) continue;
+            if (walker) { isp_rec(r); olist.push_back((r.tag - 1) / 4); }
             mk(2, 0, 0, tx, ty, 0, 0, &r);
-            raster(r, tx, ty, [&](int p, uint32_t z) { if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; hit[p] = 1; } });
+            raster(r, tx, ty, [&](int p, uint32_t z) { if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; zf[p] = z; hit[p] = 1; } });
         }
-        std::vector<Rec> trs; int ntr = I(0, 6);
-        for (int k = 0; k < ntr; k++) { Rec r; if (ta(rtri(true), r)) { r.tag = ((uint32_t)k * 7919u + 13) & 0xFFFFFF; trs.push_back(r); } }
+        std::vector<Rec> trs; int ntr = I(0, 4);
+        for (int k = 0; k < ntr; k++) { Rec r; if (ta(rtri(true), r)) { trs.push_back(r); if (walker) { isp_rec(r); tlist.push_back((r.tag - 1) / 4); } } }
         bool last_tile = t == ntiles - 1;
         std::vector<uint32_t> &cb = cbm[t & 1];
+        auto tsp_out = [&](int p, uint32_t tag, uint32_t z) {
+            return fm::front(recs[tag], tx * 32 + p % 32, ty * 32 + p / 32, z, vfin, pal, pf, txstride);
+        };
         for (int p = 0; p < 1024; p++) {
-            Px x = mkpx(0xFF000000u | (hit[p] ? tg[p] : bgcol), p, false); bool pass;
+            Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : fm::front_bg(bgcol), p); bool pass;
             uint32_t o = shade(x, cb[p], fogc, aref, pass); if (pass) cb[p] = o;
         }
         mk(3, trs.empty(), trs.empty() && last_tile, tx, ty, 0, 0, nullptr);
@@ -143,7 +198,7 @@ int main(int argc, char **argv) {
                     });
                 }
                 for (int p = 0; p < 1024; p++) if (cv[p]) {
-                    Px x = mkpx(0x80000000u | (uint32_t)(ck[p] & 0xFFFFFF), p, true); bool ps;
+                    Px x = mkpx(tsp_out(p, (uint32_t)(ck[p] & 0xFFFFFF), (uint32_t)(ck[p] >> 24)), p); bool ps;
                     uint32_t o = shade(x, cb[p], fogc, aref, ps); if (ps) cb[p] = o;
                 }
                 mk(3, !more, !more && last_tile, tx, ty, 0, 0, nullptr);
@@ -154,15 +209,61 @@ int main(int argc, char **argv) {
         for (int p = 0; p < 1024; p++) {
             uint32_t v = pack(cb[p], p, mode, dither, athr, kbit);
             uint32_t a = sof + ((ty * 32 + p / 32) * stride8 * 8) + (tx * 32 + p % 32) * bpp;
-            for (int b = 0; b < bpp; b++) expect[a + b] = (v >> (8 * b)) & 0xFF;
+            for (int b = 0; b < bpp; b++) fb_bytes.push_back({a + b, (uint8_t)((v >> (8 * b)) & 0xFF)});
         }
+        if (walker) tiles_w.push_back({tx, ty, olist, tlist});
     }
-    // parameters and packets in main RAM
+    // the regions the program copies into video memory: {first byte, length}
+    std::vector<std::pair<uint32_t, uint32_t>> regions;
+    regions.push_back({TEXA, TEXL});
+    uint32_t rbase = 0, pcfg = 0;
+    if (walker) {
+        // object lists at 0x300000 (blocks of 64 bytes, links, a random start inside the first block), region array
+        uint32_t lp = 0x300000, ra = 0x0F0000 + 4 * I(0, 15);
+        int type2 = I(0, 1);
+        auto v32 = [&](uint32_t a, uint32_t v) { memcpy(&vfin[a], &v, 4); };
+        auto mklist = [&](const std::vector<uint32_t> &l) {
+            if (l.empty()) return 0x80000000u;
+            uint32_t start = lp + 4 * I(0, 7), a = start, end = lp + 64; lp += 64;
+            for (size_t i = 0; i < l.size(); i++) {
+                if (a + 8 > end || I(0, 5) == 0) { uint32_t nb = lp + 4 * I(0, 7); v32(a, 0x80000000u | nb); a = nb; end = lp + 64; lp += 64; }
+                v32(a, l[i]); a += 4;
+            }
+            v32(a, 0xC0000000u);
+            return start;
+        };
+        rbase = ra;
+        for (size_t t = 0; t < tiles_w.size(); t++) {
+            const TW &w = tiles_w[t];
+            v32(ra, (uint32_t)w.ty << 8 | (uint32_t)w.tx << 2 | (t + 1 == tiles_w.size() ? 0x80000000u : 0));
+            v32(ra + 4, mklist(w.o)); v32(ra + 8, 0x80000000u); v32(ra + 12, mklist(w.t)); v32(ra + 16, 0x80000000u);
+            if (type2) v32(ra + 20, 0x80000000u);
+            ra += type2 ? 24 : 20;
+        }
+        pcfg = type2 ? 0x0027df77u : 0;
+        cmds.clear();
+        regions.push_back({0x2000, (uint32_t)next_blk * 128 - 0x2000});
+        regions.push_back({0x300000, lp - 0x300000});
+        regions.push_back({rbase, ra - rbase});
+    } else regions.push_back({0x2000, (uint32_t)next_tag * 32 - 0x2000});
+    vram = vfin;
+    expect = vfin;
+    for (auto &q : fb_bytes) expect[q.first] = q.second;
+    // parameters, palette, regions and packets in main RAM
     uint32_t fb0 = sof + ty0 * 32 * stride8 * 8 + tx0 * 32 * bpp;      // the first tile's first pixel, 64-bit view
     uint32_t fb0_32 = ((fb0 & 4) << 20) | ((fb0 >> 1) & 0x3FFFFC);       // the same byte's word in the 32-bit view
-    uint32_t par[12] = {(uint32_t)(mode | dither << 3 | kbit << 15 | athr << 16), stride8, sof, bgz, bgcol, tctl, toff, fogc,
-                        (uint32_t)aref, 0xA4000000u + fb0, (uint32_t)cmds.size(), 0xA5000000u + fb0_32};
-    for (int i = 0; i < 12; i++) w32(ram, 0x1F0000 + 4 * i, par[i]);
+    uint32_t par[16] = {(uint32_t)(mode | dither << 3 | kbit << 15 | athr << 16), stride8, sof, bgz, bgcol, (uint32_t)txstride,
+                        (uint32_t)pf, fogc, (uint32_t)aref, 0xA4000000u + fb0, (uint32_t)cmds.size(), 0xA5000000u + fb0_32,
+                        (uint32_t)walker, rbase, pcfg, (uint32_t)regions.size()};
+    for (int i = 0; i < 16; i++) w32(ram, 0x1F0000 + 4 * i, par[i]);
+    for (int i = 0; i < 1024; i++) w32(ram, 0x1F1000 + 4 * i, pal[i]);
+    uint32_t src = 0x400000; long copied = 0;
+    for (size_t k = 0; k < regions.size(); k++) {
+        uint32_t a = regions[k].first, nw = (regions[k].second + 3) / 4;
+        w32(ram, 0x1F0100 + 12 * k, 0xA4000000u + a); w32(ram, 0x1F0104 + 12 * k, 0x8C000000u + src); w32(ram, 0x1F0108 + 12 * k, nw);
+        memcpy(&ram[src], &vfin[a], 4 * nw); memset(&vram[a], 0, 4 * nw);
+        src += 4 * nw; copied += 4 * nw;
+    }
     for (size_t k = 0; k < cmds.size(); k++) memcpy(&ram[0x200000 + 64 * k], cmds[k].data(), 64);
 
     // ---- run
@@ -232,7 +333,7 @@ int main(int argc, char **argv) {
     if (!done) { printf("timeout\n"); errors++; }
     else if (exit_code) { printf("program failed check %u\n", exit_code); errors++; }
     long bad = 0;
-    for (uint32_t a = 0x100000; a < (8u << 20); a++) if (vram[a] != expect[a]) {
+    for (uint32_t a = 0x2000; a < (8u << 20); a++) if (vram[a] != expect[a]) {
         if (bad < 8) printf("vram %06x: %02x, expected %02x\n", a, vram[a], expect[a]);
         bad++;
     }
@@ -246,9 +347,9 @@ int main(int argc, char **argv) {
     }
     if (rbad) { printf("%d words read back by the program differ\n", rbad); errors++; }
     uint32_t rcount = r32(ram, 0x1E0000), vcount = r32(ram, 0x1E0004);
-    printf("dc_top seed %d: mode %d, shading %05x, %d tiles, %zu packets, %llu cycles, render-done irq %u, vblank irq %u, "
+    printf("dc_top seed %d: mode %d, %s, %d tiles, %d triangles (%d textured), %ld bytes copied, %zu packets, %llu cycles, render-done irq %u, vblank irq %u, "
            "reads ram/vram/ext %ld/%ld/%ld, writes %ld/%ld/%ld, exit %u: %s (%ld bytes differ)\n",
-           seed, mode, tctl, ntiles, cmds.size(), (unsigned long long)cyc, rcount, vcount, nrd[0], nrd[1], nrd[2],
+           seed, mode, walker ? "walker" : "commands", ntiles, nrec, textured, copied, cmds.size(), (unsigned long long)cyc, rcount, vcount, nrd[0], nrd[1], nrd[2],
            nwr[0], nwr[1], nwr[2], exit_code, errors ? "FAIL" : "PASS", bad);
     delete m;
     return errors ? 1 : 0;
