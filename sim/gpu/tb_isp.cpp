@@ -109,9 +109,9 @@ int main(int argc, char **argv) {
     auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
     m->rst = 1; m->in_valid = 0; m->tsp_release = 0; tick(); tick(); m->rst = 0;
 
-    struct Cmd { int op; int tx, ty; uint32_t bgz; int trans, first; Rec r; int pt; };     // op 4: wait for a punch-through pass's answers
+    struct Cmd { int op; int tx, ty; uint32_t bgz; int trans, first; Rec r; int pt; int ps; };     // op 4: wait for a punch-through pass's answers
     auto apass = [](uint32_t tag, int p) { return (((tag * 2654435761u) ^ ((uint32_t)p * 0x9E3779B1u)) >> 15 & 1) != 0; };
-    int nptpass = 0, maxpt = 0; long ncommit = 0;
+    int nptpass = 0, maxpt = 0, npresort = 0; long ncommit = 0;
     std::deque<Cmd> cmds;
     std::deque<PassRes> expect;
     int npass = 0, ntri_total = 0, maxlayers = 0;
@@ -121,6 +121,8 @@ int main(int argc, char **argv) {
         float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
         double ox = tx * 32, oy = ty * 32;
         double flatz[2] = {std::pow(10.0, U(-3, 0.3)), std::pow(10.0, U(-3, 0.3))};
+        // half the tiles: the two shared depths are neighbours (keys that differ in the depth's last bit alone)
+        if (I(0, 1)) { float a = (float)flatz[0]; flatz[0] = a; flatz[1] = std::nextafterf(a, 2.0f * a); }
         auto rtri = [&](bool trans) {
             FTri f; double sz = fsize > 0 ? fsize : std::pow(2.0, U(0, I(0, 9) < 7 ? 5 : 10));
             double cx = ox + U(-8, 40), cy = oy + U(-8, 40);
@@ -154,7 +156,7 @@ int main(int argc, char **argv) {
         cmds.push_back({0, tx, ty, bgz, 0, 0, {}});
         // opaque pass
         std::vector<uint32_t> zb(1024, bgz), tg(1024, 0), zf(1024, 0); std::vector<uint8_t> hit(1024, 0);
-        cmds.push_back({1, 0, 0, 0, 0, 0, {}});
+        cmds.push_back({1, 0, 0, 0, 0, 0, {}, 0, I(0, 1)});        // (the pre-sort flag means nothing here)
         int n = I(0, ntris);
         bool skip = sparse && t % sparse != 0;     // +sparse=N: only every N-th tile has triangles (stale buffer entries)
         std::vector<Rec> ops;
@@ -215,7 +217,7 @@ int main(int argc, char **argv) {
             std::vector<uint8_t> pv(1024, 0); std::vector<uint64_t> pk(1024, 0);
             for (int pass = 0;; pass++) {
                 std::vector<uint8_t> cv(1024, 0); std::vector<uint64_t> ck(1024, 0); bool more = false, fail = false;
-                cmds.push_back({1, 0, 0, 0, 0, pass == 0, {}, 1});
+                cmds.push_back({1, 0, 0, 0, 0, pass == 0, {}, 1, I(0, 1)});
                 for (auto &r : pts) {
                     cmds.push_back({2, 0, 0, 0, 0, 0, r}); ntri_total++;
                     if (!tsetup(r, tx, ty).empty) pairs++;
@@ -246,25 +248,28 @@ int main(int argc, char **argv) {
             if (chase && I(0, 1)) rpair(true, trs);
             else { Rec r; if (ta(rtri(true), r)) trs.push_back(r); }
         }
-        for (size_t k = 0; k < trs.size(); k++) trs[k].tag = (uint32_t)k * 7919u & 0xFFFFFF;
+        // the tags: unique, in an order that is neither the list's nor the depths'
+        { uint32_t salt = (uint32_t)rng(); for (size_t k = 0; k < trs.size(); k++) trs[k].tag = ((uint32_t)k * 0x9E3779B1u ^ salt) & 0xFFFFFF; }
         if (trs.empty()) continue;
+        // pre-sorted (one tile in three): the layers in the order of the tags, whatever the depths
+        bool presort = I(0, 2) == 0; npresort += presort;
         std::vector<uint8_t> pv(1024, 0); std::vector<uint64_t> pk(1024, 0);
         for (int pass = 0;; pass++) {
-            std::vector<uint8_t> cv(1024, 0); std::vector<uint64_t> ck(1024, 0); bool more = false;
-            cmds.push_back({1, 0, 0, 0, 1, pass == 0, {}});
+            std::vector<uint8_t> cv(1024, 0); std::vector<uint64_t> ck(1024, 0); std::vector<uint32_t> cz(1024, 0); bool more = false;
+            cmds.push_back({1, 0, 0, 0, 1, pass == 0, {}, 0, presort});
             for (auto &r : trs) {
                 cmds.push_back({2, 0, 0, 0, 0, 0, r}); ntri_total++;
                 if (!tsetup(r, tx, ty).empty) pairs++;
                 raster(r, tx, ty, [&](int p, uint32_t z) { frags++;
-                    uint64_t key = ((uint64_t)z << 24) | r.tag;
+                    uint64_t key = (presort ? 0 : (uint64_t)z << 24) | r.tag;
                     bool dok = zcmp(r.cmp, z, zb[p]);
                     bool gtp = pass == 0 || (pv[p] && key > pk[p]);
                     bool bet = !cv[p] || key < ck[p];
-                    if (dok && gtp) { if (!bet || cv[p]) more = true; if (bet) { cv[p] = 1; ck[p] = key; } }
+                    if (dok && gtp) { if (!bet || cv[p]) more = true; if (bet) { cv[p] = 1; ck[p] = key; cz[p] = z; } }
                 });
             }
             cmds.push_back({3, 0, 0, 0, 0, 0, {}});
-            std::vector<uint32_t> t2(1024), z2(1024); for (int p = 0; p < 1024; p++) { t2[p] = (uint32_t)(ck[p] & 0xFFFFFF); z2[p] = (uint32_t)(ck[p] >> 24); }
+            std::vector<uint32_t> t2(1024), z2(1024); for (int p = 0; p < 1024; p++) { t2[p] = (uint32_t)(ck[p] & 0xFFFFFF); z2[p] = cz[p]; }
             expect.push_back({true, more, t2, cv, z2}); npass++;
             pv = cv; pk = ck;
             maxlayers = std::max(maxlayers, pass + 1);
@@ -289,7 +294,7 @@ int main(int argc, char **argv) {
         } else if (!cmds.empty() && (!lat || I(0, 7))) {
             Cmd &c = cmds.front();
             m->in_valid = 1; m->in_op = c.op; m->in_tx = c.tx; m->in_ty = c.ty; m->in_bgz = c.bgz & 0x7FFFFFFF;
-            m->in_trans = c.trans; m->in_pt = c.pt; m->in_first = c.first;
+            m->in_trans = c.trans; m->in_pt = c.pt; m->in_first = c.first; m->in_presort = c.ps;
             m->in_x0 = c.r.x[0] & 0xFFFFF; m->in_y0 = c.r.y[0] & 0xFFFFF; m->in_x1 = c.r.x[1] & 0xFFFFF;
             m->in_y1 = c.r.y[1] & 0xFFFFF; m->in_x2 = c.r.x[2] & 0xFFFFF; m->in_y2 = c.r.y[2] & 0xFFFFF;
             m->in_bias = c.r.bias[0] | c.r.bias[1] << 1 | c.r.bias[2] << 2; m->in_ze = c.r.ze; m->in_z0 = c.r.z0;
@@ -347,6 +352,7 @@ int main(int argc, char **argv) {
     printf("L=%d AUTOSORT=%d seed %d: %d tiles, %d passes (%d checked), %d triangles sent, up to %d layers, %ld cycles (%ld busy): %s (%d errors)\n",
            L, AUTOSORT, seed, ntiles, npass, checked, ntri_total, maxlayers, cycles, busy_cycles, errors ? "FAIL" : "PASS", errors);
     printf("  %d punch-through passes (up to %d a tile), %ld pixels passed the alpha test\n", nptpass, maxpt, ncommit);
+    printf("  %d tiles with pre-sorted translucency\n", npresort);
     printf("  %ld triangle-tile pairs, %ld covered pixels: %.2f busy cycles a pair, %.2f pixels a pair\n", pairs, frags,
            (double)busy_cycles / std::max(1L, pairs), (double)frags / std::max(1L, pairs));
     if (chase) printf("  %ld chasing pairs\n", nchase);

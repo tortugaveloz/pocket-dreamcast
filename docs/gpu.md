@@ -115,7 +115,7 @@ end, list end, V/H blank.
 | Opaque, translucent lists | every game | kept |
 | Punch-through list | common (foliage, fences, text) | **built** (2026-11-10): layers nearest first, the TSP's alpha test answers the ISP (section 5.6) |
 | Translucent autosort | the default of the Kamui library and of KallistiOS; most games | kept (measured) |
-| Translucent pre-sort | some games | kept: one pass, fragments in submission order (cheaper than autosort) |
+| Translucent pre-sort | some games | **built** (2026-11-10) on the autosort's layers, in the list's order (section 5.5b); a pre-sorted polygon's depth write is not built |
 | Modifier volumes, cheap shadow | many (character shadows) | **built** (2026-11-10) for the opaque list, intensity mode (section 5.7); not on punch-through or translucent polygons yet |
 | Two-volume polygons (second parameter set) | few | not built (the record has no second set; FPU_SHAD_SCALE bit 8 clear means no shadow) |
 | Texture formats 1555/565/4444, twiddled, stride, mipmaps | every game | kept |
@@ -281,6 +281,42 @@ that displaces an earlier candidate, proves that another layer exists: `done_mor
 empty pass is run. Equal depths are ordered by tag (the original's order for equal depths is not documented; this is
 deterministic).
 
+### 5.5b Pre-sorted translucency (built 2026-11-10)
+
+A tile whose translucent list is pre-sorted (the region entry's bit 29 with six-word entries, ISP_FEED_CFG `0x098` bit 0
+with five-word ones) is drawn with the same layer passes, **the key being the tag alone**: pass k keeps, per pixel, the
+smallest tag above the one chosen in pass k-1 among the fragments that pass the depth test. A tag is the address of the
+triangle's record, and the tile accelerator writes the records in the order the triangles arrive, so the layers come
+out in submission order, whatever their depths. The ISP's key compare is in three parts, of which the last is now the
+whole tag (19 + 12 bits of depth, 24 of tag): pre-sort takes that part's result alone, one more input of the LUT that
+joins the three. Cost: nothing that six fits can show (the mean of six seeds of `dc_top` is 14,664 ALMs before and
+after; section 8.1).
+
+* **Not the original's cost**: the CLX2 draws a pre-sorted list in one pass; here it takes one walk of the list per
+  layer, as the autosort does (a tile with n fragments on its deepest pixel is walked n times).
+* **Not built**: the depth write of a pre-sorted translucent polygon (on the console a pre-sorted polygon that writes
+  its depth hides the later ones behind it; here translucent fragments are tested against the opaque depth only, as in
+  the autosort). It needs the layer's depth written back between two walks, which the punch-through path does for the
+  pixels that pass the alpha test (5.6).
+* **Lists not written by the tile accelerator**: a list whose entries are not in the order of their records' addresses
+  is drawn in the addresses' order.
+* Not confirmed against the console: which of the two bits rules with each region array type.
+
+Tests: `tb_isp` draws one tile in three pre-sorted, with tags in an order that is neither the list's nor the depths';
+`tb_gpu`'s walker renders (lists by the testbench and by the TA) set the entry's bit and the register's at random, and
+the expected image takes the layers in the list's order. Mutations: 13 (`ps_*` in `tools/gpu_mutations.txt`: the ISP's
+key, the walker's two sources of the bit, the register and its wire), all caught.
+
+A hole the new scenes found in the testbench, not in the design: with the tile accelerator's lists, `tb_gpu`'s region
+array pointed at the opaque modifier-volume list even when the stream had not sent that list, whose blocks then hold no
+end marks but whatever the memory had (one seed in forty walked that as a list and shaded nine pixels as shadow). The
+pointer of a list the stream did not send now says empty. **This tile accelerator writes a list's end marks when the
+list ends, so a list that is not sent must not be pointed at** (the console's libraries send an empty list for every
+list they have enabled, which fits; not confirmed against the console). A second one: the mutation that makes
+the walker take a punch-through list with five-word entries (`ow_pt_type1`) was caught only by what the memory happened
+to hold where the next entry's control word points when read as an address; that room (below `0x1000`) now holds a list
+of one triangle in front of the whole screen, and the mutation is caught by construction.
+
 ### 5.6 Punch-through (built 2026-11-10)
 
 The punch-through list is drawn after the opaque list and before the translucent one, in layers, **the nearest first**:
@@ -322,8 +358,8 @@ loses the failure of the pass's very last pixel when no other pixel failed: no r
 
 ### 5.6b Not yet built in the ISP
 
-* **Pre-sort translucency**: one pass, a fragment stream (pixel, tag) to the TSP in submission order. Estimate +50-100 ALMs.
-* The object-list walker: built in round 4 (section 5e).
+* The depth write of pre-sorted translucent polygons (5.5b).
+* The region entry's z-keep bit: the depth buffer starts every tile at the background's depth (5e).
 
 ### 5.7 Modifier volumes (built 2026-11-10; opaque pass, intensity shadow)
 
@@ -523,8 +559,9 @@ commands the interim decoder produces (which still works while the walker is idl
   7:2, y 13:8, pre-sort 29, last 31 -- then the list pointers opaque, opaque modifier volume, translucent, translucent
   modifier volume and (type 2, FPU_PARAM_CFG `0x07C` bit 21) punch-through; bit 31 set means empty, 23:2 the list's word
   address. Read as four single beats from the entry's 8-byte-aligned start. **Not honoured yet**: z-keep (bit 30: the
-  depth is always cleared), bit 28 (KallistiOS's leading dummy tile sets it; the tile is written back), pre-sort (autosort
-  is used), the translucent modifier-volume list (not walked).
+  depth is always cleared), bit 28 (KallistiOS's leading dummy tile sets it; the tile is written back), the translucent
+  modifier-volume list (not walked). Pre-sort (bit 29, or ISP_FEED_CFG's bit 0 with five-word entries) goes to the ISP
+  with each translucent pass (5.5b).
 * Per tile: TILE (background depth from ISP_BACKGND_D), the opaque pass (always: the background needs it; when the
   opaque list is not empty, the opaque modifier-volume list is walked after it in the same pass, 5.7), then, if the
   punch-through list is not empty (type 2 only), one walk of it per layer: after each END the walker waits for
@@ -951,7 +988,7 @@ PSRAMs' maximum synchronous clock.**
 | `gpu_top` before the TA: the above with registers, interim command input, sequencer, write-back, SPG | 7,255 | 44 | 120 | **measured**, closes 100 MHz |
 | Punch-through (section 5.6): in `dc_top`, means of two seeds before and after | +100 (ISP +90, walker +23, sequencer the rest; `tsp_shade` +0) | 0 | 0 | **measured**, `dc_top` closes on four seeds of six (docs/soc.md 6.12) |
 | Modifier volumes (section 5.7; built 2026-11-10): in `dc_top`, means of six seeds before and after | +185 (seed 1: ISP +76, TA +51, `gpu_top`'s own +49, walker +27; `tsp_shade` -9) | 3 (`tsp_shade`) | 3 (ISP: parity and two shadow buffers) | **measured**, `dc_top` closes on four seeds of six (docs/soc.md 6.15) |
-| ISP addition: pre-sort | 50-100 | 0 | 0 | estimate |
+| Pre-sorted translucency (section 5.5b; built 2026-11-10): in `dc_top`, means of six seeds before and after | +0 (14,664 and 14,664; seed 1: ISP -19, walker -7, within the seeds' spread) | 0 | 0 | **measured**, `dc_top` closes on four seeds of six |
 | TA (parser, conversions, per-triangle setup of the ISP and TSP records, binning; section 5f) | 2,131 (1,908 in `gpu_top`) | 2 | 9 | **measured**, closes 100 MHz (+0.44 ns) |
 | `gpu_top` with the TA (round 5) | 8,952 | 46 | 129 | **measured**, closes 100 MHz on one seed of two (+0.064 ns) |
 | Table fog (section 5d's fog; built 2026-11-10): in `dc_top`, seed 1 before and after | +79 (`tsp_front` +60, `gpu_top`'s registers and density normaliser +12) | 2 | 2 (the table, a delay line) | **measured**, `dc_top` closes on two seeds of six, no failing path in the fog (docs/soc.md 6.13) |
@@ -988,7 +1025,8 @@ Measured or estimated savings, in order of least harm (none is applied in the fi
 3. TA's per-triangle setup as a microcoded sequence on the TSP's or TA's single multiplier (no dedicated datapath). 200-400.
 4. Modifier volumes cut (shadows disappear). 150-250.
 5. Autosort cut (pre-sort only: translucency drawn in submission order; wrong in games that rely on autosort). Saving
-   669 ALMs and 16 M10K (measured).
+   669 ALMs and 16 M10K (measured) less what a one-pass pre-sort then costs (the pre-sort built in 5.5b uses the
+   autosort's layers and goes with them: 50-100 ALMs for a fragment stream to the TSP, estimate).
 6. Outside the GPU: the AICA's DSP (reverb effects), the CPU's FPU double precision (already fp32), the MMU (not built).
 
 ## 9. Verification
@@ -1145,7 +1183,7 @@ The GPU as one block for the combined CPU + GPU design: plain synchronous ports 
 | Port | Signals | Protocol |
 |---|---|---|
 | Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM (now inside the TSP front end; a register access to it while a palette texture is being looked up replays that quad). Used by the hardware: STARTRENDER (0x014, a write starts the object-list walker), REGION_BASE (0x02C), FPU_PARAM_CFG
-(0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T and PARAM_BASE (the background plane, 5e.4), FPU_SHAD_SCALE (0x074: the modifier volumes' shadow, 5.7), FOG_COL_RAM, FOG_COL_VERT, FOG_DENSITY and FOG_TABLE (0x200-0x3FC, also kept in a RAM of the front end), TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
+(0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T and PARAM_BASE (the background plane, 5e.4), FPU_SHAD_SCALE (0x074: the modifier volumes' shadow, 5.7), ISP_FEED_CFG (0x098, bit 0: pre-sorted translucency with five-word region entries, 5.5b), FOG_COL_RAM, FOG_COL_VERT, FOG_DENSITY and FOG_TABLE (0x200-0x3FC, also kept in a RAM of the front end), TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
 | TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Round 5: area 0 (polygon) goes to the tile accelerator, 32 bytes a parameter, whatever `ta_last` says (section 5f); areas 1 and 2 are accepted and dropped; area 3 is dropped too unless the simulation parameter `INTERIM` is 1, when a burst on it is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. `ta_ready` is low while the object-list walker renders (round 4). |
 | Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst, vm_rd_v32; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB, in the view `vm_rd_v32` says (1 = the 32-bit view: everything but texture reads; section 6); one request at a time, `vm_rd_last` on its last beat. Shared (round 4) by the object-list walker (region entries as single beats, list blocks and ISP records as bursts) and the TSP front end (first): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
 | Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last, vm_wr_v32; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order; `vm_wr_v32` = the address is in the 32-bit view (the TA's output, the frame buffer unless FB_W_SOF has bit 24). |
