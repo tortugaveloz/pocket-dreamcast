@@ -214,11 +214,34 @@ colour channels (not possible at one pixel a clock without a faster clock); the 
 The stretch goal, `gpu_top` at 6,000 ALMs in `dc_top` with L = 4 and without the tile accelerator, was not reached
 (6,351).
 
-## Tile accelerator: options to make it smaller or faster (none applied; estimates unless marked)
+## 2026-11-10, second round: area with the tile accelerator and the read-out in `dc_top`
+
+Measured in `dc_top` (FIPR_SER = 1, TA_INTERIM = 0, ISP L = 4, balanced, seeds 1 / 2; the tables per block are in
+docs/soc.md 6.10):
+
+| Change (all bit-exact) | dc_top ALMs | Block | Other | Cost |
+|---|---|---|---|---|
+| Before (gpu-opt 30e3bc6 + 380847a) | 14,694 / 14,711 | `gpu_ta` 1,865, `gpu_top` own 695 | 165 M10K | |
+| `gpu_ta` micro-program in a block RAM | 14,568 / 14,605 | | +2 M10K | no clock added (the RAM's output register is the micro-word register) |
+| + one shifter for normalise and fix (c404009) | 14,463 / 14,481 | `gpu_ta` 1,672 | | none |
+| + one tag-word register in `gpu_top` (ba49562) | 14,356 / 14,360 | `gpu_top` own 603, registers 1,500 -> 1,285 | -1 M10K | none (rate within 0.1 %) |
+
+Upper bound for "YUV after the filter" (measured, seed 1, on the ROM step): with the decoders' conversion removed
+altogether (`YUV = 2`, YUV textures then wrong) dc_top is 14,365 against 14,568 ALMs and 159 against 167 M10K. One
+converter after the filter has to be paid back out of those 203 ALMs and 8 M10K, so the net saving is an **estimate of
+100-150 ALMs and 6 M10K**; it adds a stage to `tsp_front` for YUV textures (or to every texture) and filters Y, U, V
+instead of R, G, B (differences where the conversion clamps). Not built: the parameter does not exist.
+
+Looked at and not changed: `tsp_tcache`'s own 760 ALMs / 1,120 registers are miss and line-address registers used in
+parallel by the four lanes (a RAM would serialise them); `gpu_top`'s remaining 603 ALMs / 1,285 registers are the
+384-bit record buffer shared with the walker, the pass queue, the write-back and the register file's fields, read in
+parallel; no logic table and no multiplier outside a DSP block was found in either.
+
+## Tile accelerator: options to make it smaller or faster (the first row is done; estimates unless marked)
 
 | Option | ALMs | Other | Cost |
 |---|---|---|---|
-| Micro-program ROM in a block RAM instead of logic (146 x 64 bits; needs its address a clock early) | -150 to -200 | +2 M10K | one more clock per program start |
+| Micro-program ROM in a block RAM instead of logic: **done**, measured -126 / -106 in dc_top; with the shared shifter `gpu_ta` 1,865 -> 1,672 | (done) | +2 M10K | none |
 | Scratch RAM with two read ports and two clocks an operation | -40 | -2 M10K | about +50 clocks a triangle: not wanted |
 | Offset colour flat per polygon (no d/dx, d/dy of the offset colour) | -30 | -6 clocks a triangle with offset | specular loses its gradient; saves 4 DSP in the TSP front end (docs/gpu.md 8.3) |
 | 16-bit packed tile state (pointer relative to TA_OL_BASE) | -15 | 0 | lists limited to 512 KB |
