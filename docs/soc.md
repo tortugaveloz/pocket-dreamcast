@@ -190,7 +190,7 @@ framing above is still built with `TA_INTERIM = 1` and the smoke test covers bot
   exhaustive) and **`tb_gpu` over seeds 1 to 240 in each of its three modes** (720 runs, each under a 300 s limit: a
   render that never ends is a failure). 240 is the number that showed the texel cache's hang of 2026-11-10 (2 of 240
   seeds in TA mode, docs/gpu.md 5c); the contract check is what proves that class of hang gone, the sweep is the net
-  for others. A full run takes about 40 minutes on this machine.
+  for others. A full run took 11 minutes on this machine (measured twice, eight sweep runs at a time).
 
 ## 5. Problems found in the blocks
 
@@ -485,14 +485,87 @@ goal of 6,000 at L = 4 was not reached. `dc_vram_arb` grew by about 65 ALMs with
 
 L = 2 in the ISP is worth about 950 ALMs and 50 LABs in the combined design (half the ISP's pixel rate). "High
 Performance Effort" bought 0.02 to 0.5 ns for about 700 ALMs and 30 LABs: more margin while there is room, but it spends
-exactly what the rest of the console needs. "Aggressive Performance" costs 1,500 ALMs for no consistent gain. **Not run**:
-"Aggressive Area", register packing at its minimum-area setting, sparse placement, shift-register recognition off for
-the whole design, and higher placement effort (the fits were prepared, `EXTRA_QSF` in tools/fit.sh, and were stopped when
-the machine's disk filled).
+exactly what the rest of the console needs. "Aggressive Performance" costs 1,500 ALMs for no consistent gain. The other settings ("Aggressive Area", register
+packing, sparse placement, shift-register recognition off, higher effort) were run later: section 6.10.
 
-Not verified here: the tile accelerator driven by the CPU through dc_top (the smoke test still sends the interim
-commands, TA_INTERIM = 1; the tile accelerator is checked in the GPU's own testbenches, which soc_check now runs:
-`tb_gpu +ta=1`, `tb_gpu +walker=1` as built, `tb_ta`).
+The tile accelerator driven by the CPU through dc_top, not verified when this section was written, is now part of the
+smoke test (section 4).
+
+### 6.10 2026-11-10: with the read-out, closing baseline and the second area round
+
+All dc_top FIPR_SER = 1, TA_INTERIM = 0, ISP L = 4, 100 MHz, seeds 1 / 2, measured. "Closes" = worst setup and hold
+slack over the four corners are not negative.
+
+**Latest closing combination: soc = main `41e4c49` + gpu-opt `ba49562` (RTL), fitted balanced with no extra settings.**
+
+| | ALMs | Registers | LABs (of 1,848) | DSP | M10K | Setup (ns) | Hold (ns) |
+|---|---|---|---|---|---|---|---|
+| Baseline: with the read-out, before the area round (soc `f2b2e1e`), balanced | 14,694 / 14,711 | 16,035 / 16,135 | 1,731 / 1,729 | 50 | 165 | -0.107 / +0.108 | +0.034 / +0.033 |
+| Baseline with quartus/effort.qsf | 14,694 / 14,711 | | 1,732 / 1,742 | 50 | 165 | +0.137 / +0.313 | +0.096 / +0.050 |
+| `gpu_ta` ROM + one shifter (gpu-opt `c404009`), balanced | 14,463 / 14,481 | 15,991 / 15,995 | 1,727 / 1,730 | 50 | 167 | +0.274 / -0.095 | +0.078 / +0.045 |
+| same with quartus/effort.qsf | 14,463 / 14,481 | 15,899 / 16,005 | 1,731 / 1,743 | 50 | 167 | -0.073 / +0.137 | +0.092 / +0.027 |
+| **+ one tag-word register (gpu-opt `ba49562`), balanced** | **14,356 / 14,360** | 15,762 / 15,715 | 1,730 / 1,726 | 50 | 166 | **+0.156 / +0.052** | +0.082 / +0.056 |
+| same with quartus/effort.qsf | 14,356 / 14,360 | 15,830 / 15,710 | 1,726 / 1,727 | 50 | 166 | -0.146 / +0.011 | +0.093 / +0.109 |
+| FIPR_SER = 0 on the baseline (for reference) | 15,594 / 15,593 | | | | | -0.828 / -0.278 | |
+
+Read this table as: **the design sits within about 0.15 ns of 10 ns and which seed closes is placement noise.** The
+baseline closes on both seeds only with the effort settings, the final tree only without them, the step between on one
+seed with either. Every failing case is a few paths (total negative slack 0.19 to 0.29 ns) at the slow 0 C corner. On
+the baseline the failing paths are all inside the CPU (`sh4_core` `m.v` -> `x_spcv[25]` / `[31]`; at 0 C also
+`sh4_fpu_fma` `eff4` -> `lz6[2]` and `dq_ir[7]` -> `ib0.pw0[2]`); of the worst 300 endpoints 228 are CPU to CPU and 72
+GPU to GPU, none in the glue or between blocks. The failing paths of the later fits were not listed (their databases
+were deleted before the path report was run). Until the CPU has more margin, a release fit needs a seed sweep.
+
+Inside dc_top (seed 1; ALMs of each subtree):
+
+| Block | Baseline | Final | |
+|---|---|---|---|
+| `sh4_top` | 5,264 | 5,250 | unchanged RTL |
+| `gpu_top` | 8,342 | 8,021 | |
+| - own logic (sequencer, registers, write-back) | 695 | 603 | tag-word register |
+| - `gpu_ta` | 1,865 | 1,692 | ROM in block RAM, one shifter (1,672 in the fit of that step) |
+| - `isp_tile` | 2,239 | 2,184 | unchanged RTL |
+| - `tsp_front` (of it `tsp_tcache` 1,170, `tsp_texel` 505) | 2,530 | 2,535 | unchanged RTL |
+| - `tsp_shade` | 503 | 503 | |
+| - `gpu_video` (`gpu_fbread` 224, `gpu_spg` 101) | 330 | 325 | |
+| - `gpu_olw` | 180 | 180 | |
+| `dc_vram_arb` | 272 | 269 | |
+| `dc_sb` | 135 | 133 | |
+| dc_top's own | 682 | 683 | about 348 of it are the 693 virtual pins' registers |
+| **dc_top** | **14,694** | **14,356** | **-338 (seed 2: -351)**; +1 M10K |
+
+The stretch goal of 13,600 ALMs was not reached (756 short). What the area changes cost: 2 M10K for the micro-program,
+one M10K less for the tag words; no clock in any path, render rate within 0.1 % (docs/gpu.md 11.1); results bit-exact.
+
+**Glue** (target: under 600 ALMs without the pins; not reached, nothing changed): `dc_vram_arb` 269 (336 ALUTs, 314
+registers), `dc_sb` 133 (189 ALUTs, 266 registers), dc_top's own 683 (523 ALUTs, 356 registers) of which about 348 hold
+the virtual pins: about 335 + 269 + 133 = **about 740 ALMs of logic**. It is bound by registers, not by logic: the
+arbiter's two-entry write queue (2 x 94 bits) and 64-bit return register, the store-queue bridge's burst words. The
+two-entry queues are what gives a registered ready at one beat a clock. **Estimate, not built:** a one-entry queue
+(ready = empty) would save 60-100 ALMs in the arbiter and take a beat every other clock from a memory that is always
+ready (one extra clock a beat otherwise); deriving the queue's 3-bit target from the address a handful more.
+
+**Fitter settings** (on the baseline snapshot, 2 seeds each; adopt only if smaller and still closing):
+
+| Setting | ALMs | LABs | M10K | Setup (ns) | Verdict |
+|---|---|---|---|---|---|
+| Balanced (reference) | 14,694 / 14,711 | 1,731 / 1,729 | 165 | -0.107 / +0.108 | |
+| "Aggressive Area" | 14,536 / 14,533 | 1,719 / 1,726 | 165 | -0.414 / -0.277 | -160 ALMs, does not close: no |
+| Shift-register recognition off | 14,660 / 14,676 | 1,730 / 1,719 | 162 | -0.571 / -0.364 | -35 ALMs, -3 M10K, does not close: no |
+| Register packing at minimum area | 14,694 / 14,711 | 1,731 / 1,729 | 165 | -0.107 / +0.108 | no effect at all |
+| Sparse placement | 14,694 / 14,711 | 1,731 / 1,729 | 165 | -0.107 / +0.108 | no effect at all |
+| Effort (router timing maximum, placement effort 3, logic duplication; quartus/effort.qsf) | 14,694 / 14,711 | 1,732 / 1,742 | 165 | +0.137 / +0.313 | same area; helped here, hurt seed 1 on the two later trees: not a default |
+
+**YUV after the filter**: not built. Measured bound and estimate in docs/gpu-area.md (at most 203 ALMs and 8 M10K at
+stake, estimated net 100-150 ALMs; not bit-exact). **Not verified**: the pixel values of the read-out through dc_top
+(the smoke test counts non-black pixels and checks for underflow; values are checked in `tb_gpu` and `tb_video`);
+FIPR_SER = 0 does not close; closure on seeds other than 1 and 2.
+
+**What is left, as estimates**: ISP L = 2 about -950 (measured earlier, halves the ISP's rate); the ISP's key compares
+about -150; YUV after the filter 100-150; the arbiter's one-entry queue 60-100; the tile accelerator's rows in
+docs/gpu-area.md (each 15-40, all with a visible or rate cost). Together they do not reach 13,600 with L = 4: the
+remaining 14,356 are the CPU (5,250), the ISP (2,184), the TSP front end with its cache (2,535), the tile accelerator
+(1,692), the glue with its pins (1,085) and 1,610 for the shader, the read-out, the walker and `gpu_top`'s sequencer.
 
 ## 7. Headroom for the rest of the console
 
