@@ -57,33 +57,41 @@ module tsp_texel (
         uf0 <= in_uflip; vf0 <= in_vflip; fmt0 <= in_fmt; twid0 <= in_twid; strd0 <= in_strd; stride0 <= in_stride;
         vq0 <= in_vq; base0 <= in_base; mip0 <= in_mip;
     end
+    // the twiddle's controls depend on the sizes only: made here, a stage ahead of their use (lu, lv the log2 sizes of
+    // the grid -- VQ: of the 2 x 2 blocks --, m the smaller: the square block's side; msk its mask; the row width)
     logic        v1;
     logic [10:0] u1 [2], w1 [2];               // the two columns, the two rows
-    logic [3:0]  usz1, vsz1;
     logic [2:0]  fmt1;
-    logic        twid1, strd1, vq1;
-    logic [4:0]  stride1;
+    logic        tw1, vq1, ualong1, valong1;
+    logic [3:0]  m1;
+    logic [10:0] msk1, rw1;
     logic [22:0] base1;
     always_ff @(posedge clk) begin
+        logic [3:0] lu, lv, m;
+        lu = vq0 ? (usz0 == 0 ? 4'd0 : usz0 - 1'b1) : usz0;   // VQ: the 2 x 2 blocks' grid
+        lv = vq0 ? (vsz0 == 0 ? 4'd0 : vsz0 - 1'b1) : vsz0;
+        m  = (lu < lv) ? lu : lv;
         v1 <= v0;
         for (int i = 0; i < 2; i++) begin
             u1[i] <= fold($signed({u0[15], u0}) + 17'(i), usz0, uc0, uf0);
             w1[i] <= fold($signed({vv0[15], vv0}) + 17'(i), vsz0, vc0, vf0);
         end
-        usz1 <= usz0; vsz1 <= vsz0; fmt1 <= fmt0; twid1 <= twid0; strd1 <= strd0; vq1 <= vq0; stride1 <= stride0;
+        fmt1 <= fmt0; tw1 <= vq0 || twid0; vq1 <= vq0;
+        m1 <= m; msk1 <= 11'((12'(1) << m) - 1'b1); ualong1 <= lu > lv; valong1 <= lu < lv;
+        rw1 <= strd0 ? 11'({stride0, 5'd0}) : 11'(12'(1) << usz0);
         base1 <= {base0, 3'b0} + mip0 + (vq0 ? 23'd2048 : 23'd0);
     end
 
     // ---- 2: the column parts F(u_i) and the row parts G(v_j) of the index
     // twiddled: x's bits go to the odd places (y in the even ones) inside the square block of side 2^m, m the smaller
-    // side's log2; the blocks follow each other along the longer side, each 4^m texels
+    // side's log2; the blocks follow each other along the longer side, each 4^m texels: the bits of the coordinate
+    // above the block's, moved up by m more places
     function automatic logic [19:0] dil(input logic [9:0] x, input logic odd);
         logic [19:0] r; r = '0; for (int b = 0; b < 10; b++) r[2*b + (odd ? 1 : 0)] = x[b]; return r;
     endfunction
-    function automatic logic [19:0] twpart(input logic [10:0] c, input logic [3:0] m, input logic along, input logic odd);
-        logic [10:0] msk;
-        msk = 11'((12'(1) << m) - 1'b1);
-        return dil(10'(c & msk), odd) | (along ? 20'(20'(c >> m) << (2 * m)) : 20'd0);
+    function automatic logic [19:0] twpart(input logic [10:0] c, input logic [3:0] m, input logic [10:0] msk,
+                                           input logic along, input logic odd);
+        return dil(10'(c & msk), odd) | (along ? 20'(20'(c & ~msk) << m) : 20'd0);
     endfunction
     logic        v2;
     logic [19:0] f2 [2], g2 [2];
@@ -92,22 +100,17 @@ module tsp_texel (
     logic        vq2;
     logic [22:0] base2;
     always_ff @(posedge clk) begin
-        logic [3:0] lu, lv, m;
-        lu = vq1 ? (usz1 == 0 ? 4'd0 : usz1 - 1'b1) : usz1;   // VQ: the 2 x 2 blocks' grid
-        lv = vq1 ? (vsz1 == 0 ? 4'd0 : vsz1 - 1'b1) : vsz1;
-        m  = (lu < lv) ? lu : lv;
         v2 <= v1; fmt2 <= fmt1; vq2 <= vq1; base2 <= base1;
         for (int i = 0; i < 2; i++) begin
-            logic [10:0] u, v, w;
+            logic [10:0] u, v;
             u = vq1 ? u1[i] >> 1 : u1[i];
             v = vq1 ? w1[i] >> 1 : w1[i];
-            w = strd1 ? 11'({stride1, 5'd0}) : 11'(12'(1) << usz1);
-            if (vq1 || twid1) begin
-                f2[i] <= twpart(u, m, lu > lv, 1'b1);
-                g2[i] <= twpart(v, m, lu < lv, 1'b0);
+            if (tw1) begin
+                f2[i] <= twpart(u, m1, msk1, ualong1, 1'b1);
+                g2[i] <= twpart(v, m1, msk1, valong1, 1'b0);
             end else begin
                 f2[i] <= 20'(u);
-                g2[i] <= 20'(v * w);
+                g2[i] <= 20'(v * rw1);
             end
         end
         for (int k = 0; k < 4; k++) sub2[k] <= vq1 ? {u1[k & 1][0], w1[k >> 1][0]} : 2'd0;
