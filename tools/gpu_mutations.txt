@@ -186,3 +186,21 @@ vw_fb_view @@ gpu_top.sv @@ assign vm_wr_v32   = wsel_ta || !sof_tex; @@ assign 
 vw_fb_to_texture @@ gpu_top.sv @@ assign vm_wr_v32   = wsel_ta || !sof_tex; @@ assign vm_wr_v32   = 1'b1; @@ gpu @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gpu/Vgpu_top +seed=$s +walker=1 | tail -1; done
 vw_fb_view_field2 @@ gpu_top.sv @@ wire         sof_tex = r_wfield2 ? r_fbw_sof2[24] : r_fbw_sof[24]; @@ wire         sof_tex = r_fbw_sof[24]; @@ gpu @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gpu/Vgpu_top +seed=$s +walker=1 | tail -1; done
 vw_ta_view @@ gpu_top.sv @@ assign vm_wr_v32   = wsel_ta || !sof_tex; @@ assign vm_wr_v32   = !wsel_ta; @@ gput @@ ./build_gput/Vgpu_top +seed=1 +ta=1
+
+# the background plane (5e.4): the walker's three reads, the blend bits to the front end
+bg_word_sel @@ gpu_olw.sv @@ lp[2] ? vm_data[63:32] : vm_data[31:0]; @@ lp[2] ? vm_data[31:0] : vm_data[63:32]; @@ gput @@ for s in 1 2 3 4; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_param_base @@ gpu_olw.sv @@ {param_base + bg_tag[23:21], bg_tag[20:3]}; @@ {bg_tag[23:21], bg_tag[20:3]}; @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_skip @@ gpu_olw.sv @@ b_vs = 4'd3 + {1'b0, bg_tag[26:24]}, @@ b_vs = 4'd3, @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_first_vertex @@ gpu_olw.sv @@ b_vn = 4'd2 + {1'b0, bg_tag[2:0]}; @@ b_vn = 4'd2; @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_last_vertex @@ gpu_olw.sv @@ b_vn = 4'd2 + {1'b0, bg_tag[2:0]}; @@ b_vn = 4'd1 + {1'b0, bg_tag[2:0]}; @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_textured @@ gpu_olw.sv @@ (!b_tex ? 8'd0 : b_uv16 ? 8'd1 : 8'd2) @@ 8'd0 @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_uv16 @@ gpu_olw.sv @@ (!b_tex ? 8'd0 : b_uv16 ? 8'd1 : 8'd2) @@ (!b_tex ? 8'd0 : 8'd2) @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_tex_bit @@ gpu_olw.sv @@ b_tex <= b_w[25]; @@ b_tex <= b_w[24]; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_tsp_word @@ gpu_olw.sv @@ 2'd1: begin bg_bl <= {b_w[20], b_w[31:26]}; @@ 2'd0: begin bg_bl <= {b_w[20], b_w[31:26]}; end\n                        2'd1: begin @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_not_read @@ gpu_olw.sv @@ lp <= b_w0; bs <= '0; st <= W_BREQ; @@ lp <= b_w0; bs <= '0; st <= busy ? W_BREQ : W_RREQ; @@ gput @@ for s in 1 2 3 4; do ./build_gput/Vgpu_top +seed=$s +ta=1 | tail -1; done
+bg_use_alpha @@ tsp_front.sv @@ bg15 ? bg_bl[6] : fl15[3] @@ bg15 ? 1'b1 : fl15[3] @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_src_factor @@ tsp_front.sv @@ bg15 ? bg_bl[5:3] : fl15[11:9] @@ bg15 ? 3'd1 : fl15[11:9] @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_dst_factor @@ tsp_front.sv @@ bg15 ? bg_bl[2:0] : fl15[8:6] @@ bg15 ? 3'd0 : fl15[8:6] @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_alpha @@ tsp_front.sv @@ bgs[14] ? bg_col[8*j +: 8] : cc; @@ bgs[14] ? (j == 3 ? 8'hFF : bg_col[8*j +: 8]) : cc; @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_interim_after_start @@ gpu_top.sv @@ wire  [31:0] bg_col = (INTERIM && !w_seen) ? @@ wire  [31:0] bg_col = INTERIM ? @@ gpu @@ for s in 1 2 3 4; do ./build_gpu/Vgpu_top +seed=$s +walker=1 | tail -1; done
+bg_interim_colour @@ gpu_top.sv @@ {8'hFF, r_bg_cfg[23:0]} : w_bg_col; @@ {8'h00, r_bg_cfg[23:0]} : w_bg_col; @@ gpu @@ for s in 1 2 3 4; do ./build_gpu/Vgpu_top +seed=$s | tail -1; done

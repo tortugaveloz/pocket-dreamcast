@@ -1,5 +1,5 @@
-// gpu_olw: the object-list walker (docs/gpu.md 5e). STARTRENDER -> for every entry of the region array, the ISP commands
-// of the tile: TILE, the opaque pass (PASS, a TRI per triangle of the opaque list, END), then the translucent list once
+// gpu_olw: the object-list walker (docs/gpu.md 5e). STARTRENDER -> the background plane's colour and blend factors, then
+// for every entry of the region array, the ISP commands of the tile: TILE, the opaque pass (PASS, a TRI per triangle of the opaque list, END), then the translucent list once
 // per autosort layer (PASS, TRIs, END; the ISP's "more layers" answer decides another walk).
 //   Region array (PowerVR2 format, REGION_BASE, KallistiOS pvr_buffers.c): per tile a control word -- tile x 7:2, y 13:8,
 //   pre-sort 29, last tile 31 (z-keep 30 and bit 28 are not honoured: depth is cleared, the tile written back) -- then
@@ -11,6 +11,11 @@
 //   10 a link to the word address [22:2], 11 the end of the list.
 //   ISP record (private, 32 bytes): the interim command's fields from x0 to dzy in its order (231 bits), then the depth
 //   compare mode (3) and depth-write disable (1).
+//   Background plane (PowerVR2 format, as software writes it at PARAM_BASE + 4 * ISP_BACKGND_T[23:3], KallistiOS
+//   pvr_scene.c): the ISP/TSP instruction word, the TSP instruction word, the texture control word, then vertices of
+//   3 + skip words (ISP_BACKGND_T[26:24]): x, y, z, (u and v, or both in one word when the instruction word says 16-bit
+//   UV, when it says textured), base colour, ... The triangle is the vertices ISP_BACKGND_T[2:0] to + 2. Only what a
+//   flat untextured plane needs is read (docs/gpu.md 5e.4): the two instruction words and the last vertex's base colour.
 // Commands go out through the interim decoder's buffer (gpu_top): each record beat k is written to the command's bits
 // 48 + 64 k and up, the other fields come from this block's registers.
 module gpu_olw (
@@ -19,7 +24,11 @@ module gpu_olw (
     input  logic        start,
     input  logic [22:0] region_base,            // byte address
     input  logic        type2,
+    input  logic [22:20] param_base,            // PARAM_BASE (the megabyte: its low 20 bits are not kept)
+    input  logic [26:0] bg_tag,                 // ISP_BACKGND_T
     output logic        busy,
+    output logic [31:0] bg_col,                 // the background: base colour (ARGB),
+    output logic [6:0]  bg_bl,                  // use alpha, source factor, destination factor (TSP word 20, 31:29, 28:26)
     // ---- video memory read
     output logic        vm_req,
     output logic [22:3] vm_addr,
@@ -46,7 +55,7 @@ module gpu_olw (
     input  logic        done_valid,
     input  logic        done_more
 );
-    typedef enum logic [3:0] {W_IDLE, W_RREQ, W_RDAT, W_TILE, W_PASS, W_LREQ, W_LDAT, W_ENTRY, W_TREQ, W_TDAT, W_TRI,
+    typedef enum logic [3:0] {W_IDLE, W_BREQ, W_BDAT, W_RREQ, W_RDAT, W_TILE, W_PASS, W_LREQ, W_LDAT, W_ENTRY, W_TREQ, W_TDAT, W_TRI,
                               W_END, W_WAIT} st_t;
     st_t         st;
     logic [22:0] rp;                            // the region entry
@@ -62,13 +71,20 @@ module gpu_olw (
     logic [2:0]  pend;                          // ENDs whose pass has not ended in the ISP yet
     logic        more_r;
     logic [1:0]  bc;
+    logic [1:0]  bs;                            // the plane's word being read: 0, 1, then the colour (lp is its address)
+    logic        b_tex, b_uv16;
+    wire  [20:0] b_w0 = {param_base + bg_tag[23:21], bg_tag[20:3]};                    // the plane's word address
+    wire  [3:0]  b_vs = 4'd3 + {1'b0, bg_tag[26:24]}, b_vn = 4'd2 + {1'b0, bg_tag[2:0]};
+    wire  [7:0]  b_k  = 8'd6 + b_vs * b_vn + (!b_tex ? 8'd0 : b_uv16 ? 8'd1 : 8'd2);  // the colour's word in the plane
+    wire  [31:0] b_w  = lp[2] ? vm_data[63:32] : vm_data[31:0];
     // the region entry's words, relative to the 8-byte-aligned start
     wire  [2:0]  ro = {2'b0, rp[2]};
     wire  [31:0] ctrl = rw[ro], p_opq = rw[ro + 3'd1], p_trn = rw[ro + 3'd3];
-    assign vm_req   = st == W_RREQ || st == W_LREQ || (st == W_TREQ && !cmd_v);
-    assign vm_burst = st != W_RREQ;
+    assign vm_req   = st == W_BREQ || st == W_RREQ || st == W_LREQ || (st == W_TREQ && !cmd_v);
+    assign vm_burst = st != W_RREQ && st != W_BREQ;
     always_comb begin
         case (st)
+            W_BREQ:  vm_addr = lp[22:3];
             W_RREQ:  vm_addr = 20'({rp[22:3]} + 20'(rb));
             W_LREQ:  vm_addr = {lp[22:5], 2'b00};
             default: vm_addr = {blk, 4'b0000};             // 128-byte block -> 8-byte units
@@ -81,7 +97,17 @@ module gpu_olw (
             if (cmd_v && cmd_take) cmd_v <= 1'b0;
             if (done_valid) begin pend <= pend - 1'b1; more_r <= done_more; end
             case (st)
-                W_IDLE: if (start) begin rp <= region_base; busy <= 1'b1; rb <= '0; st <= W_RREQ; end
+                W_IDLE: if (start) begin rp <= region_base; busy <= 1'b1; rb <= '0; lp <= b_w0; bs <= '0; st <= W_BREQ; end
+                // the background plane: three words, a single beat each
+                W_BREQ: if (vm_ready) st <= W_BDAT;
+                W_BDAT: if (vm_valid) begin
+                    bs <= bs + 1'b1; st <= W_BREQ;
+                    case (bs)
+                        2'd0: begin b_tex <= b_w[25]; b_uv16 <= b_w[22]; lp <= lp + 1'b1; end
+                        2'd1: begin bg_bl <= {b_w[20], b_w[31:26]}; lp <= b_w0 + 21'(b_k); end
+                        default: begin bg_col <= b_w; st <= W_RREQ; end
+                    endcase
+                end
                 // the region entry: four single beats from its 8-byte-aligned start
                 W_RREQ: if (vm_ready) st <= W_RDAT;
                 W_RDAT: if (vm_valid) begin

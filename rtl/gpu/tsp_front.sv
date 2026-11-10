@@ -51,9 +51,10 @@ module tsp_front #(
     input  logic [5:0]  in_tx,
     input  logic [4:0]  in_ty,
     input  logic        in_buf,
-    input  logic        in_bg,                  // no polygon: the background colour
+    input  logic        in_bg,                  // no polygon: the background plane
     // ---- registers
-    input  logic [31:0] bg_col,
+    input  logic [31:0] bg_col,                 // the background plane: base colour,
+    input  logic [6:0]  bg_bl,                  // use alpha, source factor, destination factor
     input  logic [4:0]  stride,                 // TEXT_CONTROL
     input  logic [1:0]  pal_fmt,                // PAL_RAM_CTRL
     input  logic        pal_we,
@@ -421,7 +422,7 @@ module tsp_front #(
             logic signed [11:0] c; logic [7:0] cc;
             c = 12'(ck[j]) + $signed({2'b0, cp[j][35:26]}) + $signed({11'd0, cp[j][25]});
             cc = c < 0 ? 8'd0 : c > 255 ? 8'hFF : 8'(c);
-            if (j < 4) base15[8*j +: 8] <= bgs[14] ? (j == 3 ? 8'hFF : bg_col[8*j +: 8]) : cc;
+            if (j < 4) base15[8*j +: 8] <= bgs[14] ? bg_col[8*j +: 8] : cc;
             else begin off15[8*(j-4) +: 8] <= bgs[14] ? 8'd0 : cc; offr15[8*(j-4) +: 8] <= cc; end
         end
     end
@@ -433,8 +434,8 @@ module tsp_front #(
         bg15 = pinfo15[11];
         tex = fl15[12] && !bg15; offs = fl15[13] && !bg15; fog = fl15[5:4] == 2'd1 && !bg15;
         pay = {pinfo15[9:0], pinfo15[10], fu15, fv15, base15, off15, offr15[31:24],
-               tex, fl15[1:0], fl15[2], bg15 || fl15[3], offs, fog,
-               bg15 ? 3'd1 : fl15[11:9], bg15 ? 3'd0 : fl15[8:6]};
+               tex, fl15[1:0], fl15[2], bg15 ? bg_bl[6] : fl15[3], offs, fog,
+               bg15 ? bg_bl[5:3] : fl15[11:9], bg15 ? bg_bl[2:0] : fl15[8:6]};
     end
     logic [PW-1:0] opay;
     logic        tc_ready;

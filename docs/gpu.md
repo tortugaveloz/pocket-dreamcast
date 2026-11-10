@@ -21,7 +21,7 @@ reasoned figure that has not been built). Estimates are given with a range.
   single-issue SH-4.
 * The TA writes a **private triangle format** into video memory (the plane equations are set up once per triangle in the
   TA, not once per tile in the ISP). Software never reads the TA's output in practice; the one structure the CPU writes in
-  the PowerVR2's own format, the background plane, is converted at the start of a render.
+  the PowerVR2's own format, the background plane, is read at the start of a render (its colour and blend: 5e.4).
 * Kept in the first version: opaque, punch-through and translucent lists, autosort and pre-sort, modifier volumes (cheap
   shadow, two-volume polygons), all texture formats but bump, VQ, twiddled/stride/palette, mipmaps, bilinear filtering,
   perspective-correct Gouraud colour, offset colour, table and vertex fog, all blend modes, the YUV converter.
@@ -377,7 +377,8 @@ two planes, the U/V and colour data of the three vertices (`tsp_front.sv`'s head
   **Unconfirmed** (from memory of public descriptions; one function in `tsp_front.sv` to change).
 * **Fog**: vertex fog (fog mode 1: the factor is the offset colour's alpha). Table fog is **not built yet** (no fog).
   Punch-through's alpha test is not connected yet (section 5.6).
-* Background pixels (opaque pass, no tag) take ISP_BACKGND_T's colour (the background plane is not built).
+* Background pixels (opaque pass, no tag) take the background plane's base colour (all 32 bits) and its use-alpha bit
+  and blend factors, which the walker read at STARTRENDER (5e.4): no texture, no offset colour, no fog.
 * Pipeline: 15 stages to the texel cache, which writes them into its FIFO; out of it one pixel a clock to `tsp_shade`.
   A translucent layer starts only on an empty TSP (the sequencer waits), so `tsp_shade` never holds a pixel back.
 * The C++ model (`sim/gpu/front_model.h`) is the specification, including a TA-side builder of the record from a float
@@ -413,6 +414,46 @@ commands the interim decoder produces (which still works while the walker is idl
 * `tb_gpu +walker=1`: the testbench writes ISP records, object lists (blocks of 64 bytes, random links, a random first
   word) and a region array of type 1 or 2, then writes STARTRENDER: 24 seeds and a 60-tile run pass with the same
   expected frames as the interim mode.
+
+### 5e.4 The background plane
+
+The one structure of the PowerVR2's own format that software writes for the renderer: the polygon every pixel without
+an opaque triangle shows. KallistiOS (`pvr_scene.c`, `pvr_misc.c`) writes it after the scene's last vertex, through the
+32-bit view at TA_ITP_CURRENT, and points ISP_BACKGND_T at it:
+
+| Word | Content |
+|---|---|
+| 0 | ISP/TSP instruction word (`0x90800000`): textured 25, offset colour 24, gouraud 23, 16-bit UV 22 |
+| 1 | TSP instruction word (`0x20800440`): source factor 31:29, destination factor 28:26, use alpha 20 |
+| 2 | texture control word |
+| 3... | vertices of 3 + skip words: x, y, z, then (textured) u and v -- one word when 16-bit UV, else two --, the base colour (ARGB), (offset) the offset colour |
+
+ISP_BACKGND_T (`0x08C`): skip 26:24, the plane's word address relative to PARAM_BASE 23:3, the first of its three
+vertices 2:0 (bits 27, shadow, and 28, cache bypass, are ignored). ISP_BACKGND_D (`0x088`) is the plane's depth for every
+pixel: the vertices' x, y and z are not used by the console either.
+
+At STARTRENDER, before the region array, the walker reads three words in the 32-bit view, a single beat each (about 40
+clocks a frame): word 0 (textured, 16-bit UV: they say where the colour is), word 1 (the blend) and the **third
+vertex's base colour**, at word 3 + (first + 2) x (3 + skip) + 3 (+ 1 or 2 when textured). The plane is drawn **flat
+with that colour** -- what a flat-shaded plane shows, and every plane KallistiOS writes (three vertices of one colour).
+**Not built**: a gouraud plane's gradient, a textured plane, its offset colour and fog; they would need the plane's
+parameters set up like a triangle's (the TA's set-up, about 600 ALMs if it cannot be shared) for something no game is
+known to need. PARAM_BASE (`0x020`) is a new register: bits 22:20, the megabyte; the sum with the tag's address wraps in
+the 8 MiB.
+
+**PARAM_BASE and the object lists.** On the console the object lists' addresses are relative to PARAM_BASE too; here the
+TA writes absolute word addresses and the walker reads them as such (the lists are private, section 4.3), which is the
+same thing while a scene is rendered with PARAM_BASE in the megabyte TA_ISP_BASE had when the TA built it -- what
+KallistiOS does (both are the buffer's start, megabyte 0 or 4); a program that builds its own lists without the TA, or
+moves a scene, would not work (**unconfirmed** how the console's TA forms the address it stores). The background's tag
+is the one address software computes relative to PARAM_BASE, so it alone uses the register.
+
+With `INTERIM` = 1 and no STARTRENDER yet (the tile-centric simulations: interim commands have no plane),
+ISP_BACKGND_T's low 24 bits are the colour, opaque, as before.
+
+`tb_gpu +walker=1` and `+ta=1` write a plane the way software does -- instruction words at random (textured, 16-bit UV,
+blend, use alpha) or KallistiOS's, a random skip and first vertex, PARAM_BASE in any megabyte with the tag wrapping --
+and expect its colour and blend on every background pixel. Sixteen mutations (`bg_*` in `tools/gpu_mutations.txt`).
 
 ## 5f. The tile accelerator (`rtl/gpu/gpu_ta.sv`, `rtl/gpu/gpu_ta_pkg.sv`, round 5)
 
@@ -945,7 +986,7 @@ The GPU as one block for the combined CPU + GPU design: plain synchronous ports 
 | Port | Signals | Protocol |
 |---|---|---|
 | Registers (Holly PVR area `0x005F8000-0x005F9FFF`) | `reg_we, reg_re, reg_addr[10:0]` (byte offset 12:2), `reg_wdata[31:0]`, `reg_rdata[31:0]` | 32-bit; the read data one clock after `reg_re`. `0x000-0x7FF` read back what was written (ID `0x17FD11DB` and REVISION `0x11` constant, SYNC_STATUS live: line 9:0, H-blank 12, V-blank 13 in this version); `0x1000-0x1FFF` the palette RAM (now inside the TSP front end; a register access to it while a palette texture is being looked up replays that quad). Used by the hardware: STARTRENDER (0x014, a write starts the object-list walker), REGION_BASE (0x02C), FPU_PARAM_CFG
-(0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T (the background colour until the background plane exists), FOG_COL_RAM, TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
+(0x07C, bit 21: region array type 2), FB_W_CTRL, FB_W_LINESTRIDE, FB_W_SOF1, ISP_BACKGND_D, ISP_BACKGND_T and PARAM_BASE (the background plane, 5e.4), FOG_COL_RAM, TEXT_CONTROL (stride), PAL_RAM_CTRL, PT_ALPHA_REF, the SPG registers, BORDER_COLOR. The interim shading registers 0x7F8/0x7FC of round 2 are gone. The offsets follow KallistiOS's `pvr_regs.h`. |
 | TA FIFO area (`0x10000000-`) | `ta_valid, ta_ready, ta_area[1:0], ta_data[63:0], ta_last` | 64-bit beats of a store-queue / DMA burst, `ta_last` on the last. Round 5: area 0 (polygon) goes to the tile accelerator, 32 bytes a parameter, whatever `ta_last` says (section 5f); areas 1 and 2 are accepted and dropped; area 3 is dropped too unless the simulation parameter `INTERIM` is 1, when a burst on it is one ISP command in the interim format of the file's header (6 beats at most); bursts on the other areas are taken and dropped. `ta_ready` is low while the object-list walker renders (round 4). |
 | Video memory, read | `vm_rd_req, vm_rd_addr[22:3], vm_rd_burst, vm_rd_v32; vm_rd_ready; vm_rd_valid, vm_rd_data[63:0], vm_rd_last` | as `sh4_top`'s read channel (docs/cpu.md 3.6), 8-byte aligned in the 8 MiB, in the view `vm_rd_v32` says (1 = the 32-bit view: everything but texture reads; section 6); one request at a time, `vm_rd_last` on its last beat. Shared (round 4) by the object-list walker (region entries as single beats, list blocks and ISP records as bursts) and the TSP front end (first): parameter records (bursts of four beats, 32-byte aligned), texel lines (bursts, 32-byte aligned) and VQ code-book entries (single beats). |
 | Video memory, write | `vm_wr_req, vm_wr_addr[22:3], vm_wr_data[63:0], vm_wr_be[7:0], vm_wr_burst, vm_wr_last, vm_wr_v32; vm_wr_ready` | as `sh4_top`'s write channel: one beat per `vm_wr_ready`, bursts of four beats (32 bytes), in order; `vm_wr_v32` = the address is in the 32-bit view (the TA's output, the frame buffer unless FB_W_SOF has bit 24). |
@@ -959,7 +1000,7 @@ testbench (and later the TA) writes the record to video memory.
 
 Inside, besides the ISP and the TSP back end: the register RAM (512 words), the interim command decoder, a tile sequencer
 (it reads each finished pass's tags and 1/w, L pixels a read, and offers them to the TSP front end one a clock; pixels
-without a tag in the opaque pass take ISP_BACKGND_T's low 24 bits; a translucent layer starts only once the TSP is empty,
+without a tag in the opaque pass are the background plane's, 5e.4; a translucent layer starts only once the TSP is empty,
 and a render's first pass starts on an idle front end, which then forgets the previous render's parameters and texels),
 the TSP front end (`tsp_front`, sections 5c and 5d, with the palette RAM),
 the write-back (each finished tile packed by FB_W_CTRL into 64-bit beats, a 16-beat queue in block RAM, bursts of four to

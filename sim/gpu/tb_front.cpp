@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
     for (auto &b : mem) b = (uint8_t)rng();
     std::vector<uint32_t> pal(1024);
     for (auto &p : pal) p = (uint32_t)rng();
-    int pf = I(0, 3), stride = I(1, 31); uint32_t bg = (uint32_t)rng();
+    int pf = I(0, 3), stride = I(1, 31); uint32_t bg = (uint32_t)rng(), bgtsp = (uint32_t)rng();
     // triangles and their records
     struct Tri { fm::FVert v[3]; fm::TRec r; uint32_t tag; };
     std::vector<Tri> tris;
@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
             double D = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
             double l1 = ((cx - x0) * (y2 - y0) - (cy - y0) * (x2 - x0)) / D, l2 = ((x1 - x0) * (cy - y0) - (y1 - y0) * (cx - x0)) / D;
             double W = (1 - l1 - l2) * T.v[0].w1 + l1 * T.v[1].w1 + l2 * T.v[2].w1;
-            if (W < 1e-6) W = 1e-6;
+            if (!(W >= 1e-6)) W = 1e-6;         // also a triangle of no area (D = 0): the ISP never sends a NaN
             float wf = (float)W; uint32_t zb; memcpy(&zb, &wf, 4); p.z = zb & 0x7FFFFFFF;
             px.push_back(p);
         }
@@ -96,6 +96,7 @@ int main(int argc, char **argv) {
     auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
     m->rst = 1; m->in_valid = 0; m->pal_we = 0; m->pal_re = 0; m->vm_ready = 0; m->vm_valid = 0; m->inval = 0;
     m->pal_fmt = pf; m->stride = stride; m->bg_col = bg;
+    m->bg_bl = (bgtsp >> 20 & 1) << 6 | bgtsp >> 26;
     tick(); tick(); m->rst = 0;
     for (int i = 0; i < 1024; i++) { m->pal_we = 1; m->pal_a = i; m->pal_wd = pal[i]; tick(); }
     m->pal_we = 0; m->inval = 1; tick(); m->inval = 0;
@@ -122,7 +123,7 @@ int main(int argc, char **argv) {
         bool beat = m->vm_valid;
         if (m->out_valid) {
             const Px &p = px[got];
-            fm::Out e = p.bg ? fm::front_bg(bg) : fm::front(tris[p.tri].r, p.X, p.Y, p.z, mem, pal, pf, stride);
+            fm::Out e = p.bg ? fm::front_bg(bg, bgtsp) : fm::front(tris[p.tri].r, p.X, p.Y, p.z, mem, pal, pf, stride);
             int pix = (p.Y & 31) << 5 | (p.X & 31);
             bool bad = m->out_pix != pix || m->out_buf != p.buf || m->out_base != e.base || m->out_tex != e.tex ||
                        m->out_offs != e.offs || m->out_fog != e.fog || m->out_sf != e.sf || m->out_df != e.df;
@@ -133,7 +134,7 @@ int main(int argc, char **argv) {
                     bad |= m->out_fu != e.fu || m->out_fv != e.fv;
                     for (int k = 0; k < 4; k++) bad |= m->out_t[k] != e.t[k];
                 }
-            } else bad |= m->out_ua != 1;
+            } else bad |= m->out_ua != e.ua;
             if (bad) {
                 if (errs < 6) {
                     printf("pixel %zu (tri %d bg %d X %d Y %d z %08x): base %08x/%08x off %08x/%08x fu %d/%d fv %d/%d t0 %08x/%08x t3 %08x/%08x flags %d%d%d%d %d%d%d/%d%d%d%d %d%d%d\n",

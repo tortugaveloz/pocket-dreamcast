@@ -218,7 +218,21 @@ static Out front(const TRec &r, int X, int Y, uint32_t z, const Mem &mem, const 
     }
     return o;
 }
-static Out front_bg(uint32_t bg) {
-    Out o{}; o.base = 0xFF000000u | (bg & 0xFFFFFF); o.ua = 1; o.sf = 1; o.df = 0; return o;
+// the background plane (flat, untextured): its base colour and its TSP instruction word's alpha and blend fields
+static Out front_bg(uint32_t col, uint32_t tsp) {
+    Out o{}; o.base = col; o.ua = (tsp >> 20) & 1; o.sf = tsp >> 29; o.df = (tsp >> 26) & 7; return o;
+}
+// the plane as software writes it at word address w of mem (32-bit view), ISP_BACKGND_T = bgt: the colour's word
+template <class Mem>
+static uint32_t bg_word(const Mem &mem, uint32_t w, int i) {
+    uint32_t a = ((w + i) * 4) & 0x7FFFFF;
+    return mem[a] | mem[a + 1] << 8 | mem[a + 2] << 16 | (uint32_t)mem[a + 3] << 24;
+}
+template <class Mem>
+static Out front_bg_plane(const Mem &mem, uint32_t param_base, uint32_t bgt) {
+    uint32_t w = ((param_base & 0x700000) >> 2) + ((bgt >> 3) & 0x1FFFFF);
+    uint32_t i0 = bg_word(mem, w, 0), i1 = bg_word(mem, w, 1);
+    int vs = 3 + ((bgt >> 24) & 7), last = (bgt & 7) + 2, tex = (i0 >> 25) & 1, uv16 = (i0 >> 22) & 1;
+    return front_bg(bg_word(mem, w, 3 + vs * last + 3 + (tex ? (uv16 ? 1 : 2) : 0)), i1);
 }
 }  // namespace fm
