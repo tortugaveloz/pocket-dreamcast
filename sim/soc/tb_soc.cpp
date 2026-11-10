@@ -121,14 +121,16 @@ int main(int argc, char **argv) {
         bgout = fm::front_bg_plane(vfin, bgpb, bgcol);
     }
     float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
-    uint32_t fogc = (uint32_t)rng() & 0xFFFFFF;
+    uint32_t fogc = (uint32_t)rng() & 0xFFFFFF, fogcv = (uint32_t)rng() & 0xFFFFFF;
+    fm::fogcfg.den = (I(0, 15) ? I(1, 255) : 0) << 8 | (I(-3, 19) & 0xFF);      // FOG_DENSITY and FOG_TABLE, as tb_gpu draws them
+    for (auto &e : fm::fogcfg.tab) e = (uint16_t)rng();
     int aref = I(0, 255);
     const uint32_t TEXA = 0x580000, TEXL = 0x2000;     // the texture block the program writes (64-bit view)
     auto mkpx = [&](const fm::Out &o, int p) {
         Px x{};
         for (int k = 0; k < 4; k++) x.t[k] = o.t[k];
         x.fu = o.fu; x.fv = o.fv; x.base = o.base; x.off = o.off; x.fogf = o.fogf; x.tex = o.tex; x.inst = o.inst;
-        x.ita = o.ita; x.ua = o.ua; x.offs = o.offs; x.fog = o.fog; x.sf = o.sf; x.df = o.df; x.at = 0; x.pix = p;
+        x.ita = o.ita; x.ua = o.ua; x.offs = o.offs; x.fog = o.fog; x.fogv = o.fogv; x.sf = o.sf; x.df = o.df; x.at = 0; x.pix = p;
         return x;
     };
     std::vector<fm::TRec> recs(tamode ? 1 << 18 : 1 << 15);      // (by tag: the tile accelerator's records are in bank 1)
@@ -293,7 +295,7 @@ int main(int argc, char **argv) {
         };
         for (int p = 0; p < 1024; p++) {
             Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : bgout, p); bool pass;
-            uint32_t o = shade(x, cb[p], fogc, aref, pass); if (pass) cb[p] = o;
+            uint32_t o = shade(x, cb[p], fogc, fogcv, aref, pass); if (pass) cb[p] = o;
         }
         mk(3, trs.empty(), trs.empty() && last_tile, tx, ty, 0, 0, nullptr);
         if (!trs.empty()) {
@@ -311,7 +313,7 @@ int main(int argc, char **argv) {
                 }
                 for (int p = 0; p < 1024; p++) if (cv[p]) {
                     Px x = mkpx(tsp_out(p, (uint32_t)(ck[p] & 0xFFFFFF), (uint32_t)(ck[p] >> 24)), p); bool ps;
-                    uint32_t o = shade(x, cb[p], fogc, aref, ps); if (ps) cb[p] = o;
+                    uint32_t o = shade(x, cb[p], fogc, fogcv, aref, ps); if (ps) cb[p] = o;
                 }
                 mk(3, !more, !more && last_tile, tx, ty, 0, 0, nullptr);
                 pv = cv; pk = ck;
@@ -395,6 +397,8 @@ int main(int argc, char **argv) {
                         (uint32_t)walker, rbase, pcfg, (uint32_t)regions.size()};
     for (int i = 0; i < 16; i++) w32(ram, 0x1F0000 + 4 * i, par[i]);
     w32(ram, 0x1F0070, cx1 << 16 | cx0); w32(ram, 0x1F0074, cy1 << 16 | cy0); w32(ram, 0x1F0078, bgpb);
+    w32(ram, 0x1F007C, fogcv | (uint32_t)I(0, 255) << 24); w32(ram, 0x1F0080, fm::fogcfg.den | (uint32_t)I(0, 65535) << 16);
+    for (int i = 0; i < 128; i++) w32(ram, 0x1F0C00 + 4 * i, fm::fogcfg.tab[i] | (uint32_t)I(0, 65535) << 16);
     for (int i = 0; i < 1024; i++) w32(ram, 0x1F1000 + 4 * i, pal[i]);
     uint32_t src = 0x400000; long copied = 0;
     for (size_t k = 0; k < regions.size(); k++) {

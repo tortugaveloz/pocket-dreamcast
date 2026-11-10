@@ -220,6 +220,19 @@ start:  LIT32   r14,0xBFFF0000
         WR32    PVR+0x108,r3            /* PAL_RAM_CTRL */
         mov.l   @(28,r9),r3
         WR32    PVR+0x0B0,r3            /* FOG_COL_RAM */
+        LIT32   r2,PAR+0x7C
+        mov.l   @r2,r3
+        WR32    PVR+0x0B4,r3            /* FOG_COL_VERT */
+        mov.l   @(4,r2),r3
+        WR32    PVR+0x0B8,r3            /* FOG_DENSITY */
+        LIT32   r3,PAR+0xC00            /* FOG_TABLE: 128 entries */
+        LIT32   r4,PVR+0x200
+        LIT32   r5,128
+30:     mov.l   @r3+,r0
+        mov.l   r0,@r4
+        add     #4,r4
+        dt      r5
+        bf      30b
         mov.l   @(32,r9),r3
         WR32    PVR+0x11C,r3            /* PT_ALPHA_REF */
         /* the palette (1024 entries through the register port) */
