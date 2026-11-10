@@ -382,6 +382,97 @@ pack registers and ALUTs tightly while the device has room; not verified), and n
 (above), so the glue's logic is about 620-640 ALMs; the 600 target for the table's figure is not reachable while the top
 level has virtual pins. With the new GPU the arbiter is 189-196 (the GPU now also reads).
 
+### 6.9 2026-11-10: GPU timing and area work (`gpu-opt`), then with the tile accelerator
+
+**Latest closing combination: soc `106722b` = main `41e4c49` + gpu-opt `258e9b2`** (gpu-opt holds gpu `16794e5`: the tile
+accelerator in `gpu_top`). dc_top FIPR_SER = 1, TA_INTERIM = 0, closes 100 MHz on seeds 1 and 2; `tools/soc_check.sh full`
+passes on that tree. FIPR_SER = 0 closes on seed 1 only (the failing path of seed 2 is in the CPU).
+
+All rows measured (balanced, `NO_PARTS=1 tools/soc_fits.sh "1 2" 4`; setup and hold are the worst of the four corners;
+"GPU worst" is the smallest setup slack of a path ending in `gpu_top`, from `tools/soc_paths.sh`, slow corners).
+Device: 18,480 ALMs, 1,848 LABs, 66 DSP, 308 M10K.
+
+Without the tile accelerator (the GPU this work started from, a49a61d):
+
+| Tree | Config | Seed | ALMs | LABs | DSP | M10K | Setup | Hold | GPU worst | The worst path |
+|---|---|---|---|---|---|---|---|---|---|---|
+| before (soc c015c58) | FIPR_SER=1 | 1 | 13,105 | ~1,670 | 48 | 145 | -0.051 | +0.090 | | |
+| before | FIPR_SER=0 | 1 / 2 | 14,082-14,119 | | 52 | | -0.323 / -0.419 | | | |
+| soc 61a30de (gpu-opt 8876d30) | FIPR_SER=1 | 1 | 12,727 | 1,640 | 48 | 154 | +0.142 | +0.055 | +0.296 | CPU `dq_ir -> ib0.pw0` |
+| | FIPR_SER=1 | 2 | 12,749 | 1,638 | 48 | 154 | +0.247 | +0.098 | +0.631 | CPU icache tags `-> qc` |
+| | FIPR_SER=0 | 1 | 13,689 | 1,691 | 52 | 156 | -0.002 | +0.065 | +0.320 | CPU `dq_ir -> ib0.pw0` |
+| | FIPR_SER=0 | 2 | 13,678 | 1,695 | 52 | 156 | -0.335 | +0.074 | -0.335 | GPU `tsp_tcache fkc -> busy` (fixed next) |
+| soc e342c14 (gpu-opt 84e01f5) | FIPR_SER=1 | 1 | 12,655 | 1,636 | 48 | 154 | +0.319 | +0.116 | +0.352 | CPU `dq_ir -> ib0.pw0` |
+| | FIPR_SER=1 | 2 | 12,652 | 1,625 | 48 | 154 | **-0.094** | +0.072 | +0.843 | CPU `dq_ir -> ib0.pw0` |
+| | FIPR_SER=0 | 1 | 13,570 | 1,685 | 52 | 156 | +0.051 | +0.034 | +0.307 | CPU `dq_ir -> ib0.pw0` |
+| | FIPR_SER=0 | 2 | 13,544 | 1,691 | 52 | 156 | +0.033 | +0.091 | +0.033 | GPU texture cache tag `-> rd` |
+
+With the tile accelerator (TA_INTERIM = 0):
+
+| Tree | Config | Seed | ALMs | LABs | DSP | M10K | Setup | Hold | GPU worst | The worst path |
+|---|---|---|---|---|---|---|---|---|---|---|
+| soc 177701d (gpu-opt 14cc491) | FIPR_SER=1 | 1 | 14,389 | 1,728 | 50 | 163 | -0.254 | +0.097 | +0.118 | CPU `e.v -> qc`, `dq_ir -> ib0.pw0` |
+| | FIPR_SER=1 | 2 | 14,387 | 1,727 | 50 | 163 | +0.092 | +0.109 | +0.092 | CPU icache tags `-> qt`; GPU `lq7 -> half8` |
+| | FIPR_SER=0 | 1 | 15,372 | 1,740 | 54 | 165 | +0.197 | +0.041 | +0.197 | GPU `lq7 -> half8` |
+| | FIPR_SER=0 | 2 | 15,388 | 1,740 | 54 | 165 | -0.081 | +0.123 | +0.023 | CPU `rp_v -> dq_ir` |
+| **soc 106722b (gpu-opt 258e9b2)** | FIPR_SER=1 | 1 | 14,390 | 1,716 | 50 | 163 | **+0.258** | +0.037 | +0.713 | CPU `w_p1.data -> m.t_val` |
+| | FIPR_SER=1 | 2 | 14,408 | 1,710 | 50 | 163 | **+0.162** | +0.079 | +0.162 | GPU `isp_tile issuing -> m0_a1` |
+| | FIPR_SER=0 | 1 | 15,353 | 1,741 | 54 | 165 | +0.250 | +0.072 | +0.250 | GPU texture cache code-book tag `-> rd` |
+| | FIPR_SER=0 | 2 | 15,369 | 1,739 | 54 | 165 | -0.225 | +0.024 | +0.278 | CPU `e.vr -> m.creg` |
+
+What this says:
+
+- The GPU's own paths no longer fail in any of the fits of the last two trees. With the tile accelerator the device is
+  at 78 % of its ALMs and 93 % of its LABs, and the GPU's worst path is +0.16 to +0.71 ns in FIPR_SER = 1: the goal of
+  +0.3 ns on both seeds is met on seed 1 only (seed 2: `isp_tile issuing -> m0_a1`, the setup products' operand select).
+- The path that decides whether a seed closes is now in the CPU, and it moves by about 0.4 ns between seeds and trees
+  with no change in the CPU: `dq_ir -> ib0.pw0` (decode of the instruction register into the register file's write
+  port), `e.v / icache tags -> qc, qt`, `e.va / e.sal / w_p1.data -> m.t_val, m_p0.data`, `e.vr -> m.creg`,
+  `rp_v -> dq_ir`, and in FIPR_SER = 0 `ib0.pr -> e.sbl` and the FMA's `eff4 -> lz6` (seen in earlier trees). Soc
+  e342c14 is the example: the GPU at +0.84 and the fit failing by 0.09 on `dq_ir -> ib0.pw0`.
+- Equal-length register chains of the CPU and the GPU are merged by Quartus into shared shift-register RAMs
+  (`altshift_taps`), which ties distant registers to one block RAM; two GPU registers needed
+  `AUTO_SHIFT_REGISTER_RECOGNITION OFF` for that reason (docs/gpu.md 11.1). The CPU's FPU chain `qr[1][6]` is in such a
+  shared RAM as well.
+
+Inside dc_top, FIPR_SER = 1, seed 1 (ALMs of the subtree):
+
+| | before (c015c58, no TA) | e342c14 (no TA) | 106722b (with TA) |
+|---|---|---|---|
+| dc_top | 13,105 | 12,655 | 14,390 |
+| sh4_top | 5,237 | 5,272 | 5,259 |
+| gpu_top | 6,824 | 6,351 | 8,013 |
+| - isp_tile | 2,453 | 2,330 | 2,227 |
+| - tsp_front (with the texel cache) | 2,883 | 2,545 | 2,537 |
+| - tsp_shade | 525 | 504 | 496 |
+| - gpu_olw | 188 | 191 | 182 |
+| - gpu_ta | | | 1,882 |
+| - gpu_top's own | 775 | 782 | 688 |
+| dc_sb / dc_vram_arb / dc_top's own | 139 / 189 / 715 | 135 / 190 / 706 | 150 / 256 / 712 |
+
+The GPU without the tile accelerator went from 6,824 to 6,351 ALMs (-473) while its timing was being fixed; the stretch
+goal of 6,000 at L = 4 was not reached. `dc_vram_arb` grew by about 65 ALMs with the tile accelerator's writes.
+
+**Experiments (measured, not adopted).** All on dc_top FIPR_SER = 1 without the tile accelerator.
+
+| Experiment | Seed | ALMs | LABs | Setup | Hold |
+|---|---|---|---|---|---|
+| reference: balanced, soc 61a30de | 1 / 2 | 12,727 / 12,749 | 1,640 / 1,638 | +0.142 / +0.247 | +0.055 / +0.098 |
+| ISP with L = 2 (the default stays 4), on soc 2b0de52 | 1 / 2 | 11,800 / 11,802 | 1,596 / 1,583 | +0.434 / +0.391 | +0.107 / +0.044 |
+| Optimization mode "High Performance Effort", 61a30de | 1 / 2 | 13,451 / 13,406 | 1,669 / 1,668 | +0.666 / +0.268 | +0.116 / +0.107 |
+| Optimization mode "Aggressive Performance", 61a30de | 1 / 2 | 14,265 / 14,268 | 1,706 / 1,705 | +0.025 / +0.648 | +0.057 / +0.108 |
+
+L = 2 in the ISP is worth about 950 ALMs and 50 LABs in the combined design (half the ISP's pixel rate). "High
+Performance Effort" bought 0.02 to 0.5 ns for about 700 ALMs and 30 LABs: more margin while there is room, but it spends
+exactly what the rest of the console needs. "Aggressive Performance" costs 1,500 ALMs for no consistent gain. **Not run**:
+"Aggressive Area", register packing at its minimum-area setting, sparse placement, shift-register recognition off for
+the whole design, and higher placement effort (the fits were prepared, `EXTRA_QSF` in tools/fit.sh, and were stopped when
+the machine's disk filled).
+
+Not verified here: the tile accelerator driven by the CPU through dc_top (the smoke test still sends the interim
+commands, TA_INTERIM = 1; the tile accelerator is checked in the GPU's own testbenches, which soc_check now runs:
+`tb_gpu +ta=1`, `tb_gpu +walker=1` as built, `tb_ta`).
+
 ## 7. Headroom for the rest of the console
 
 Measured floor: 9,646 ALMs (FIPR_SER = 1) / 10,653 (FIPR_SER = 0), 27 / 31 DSP, 79 / 82 M10K. Practical ceiling about
