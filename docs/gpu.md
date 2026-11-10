@@ -116,6 +116,7 @@ end, list end, V/H blank.
 | Punch-through list | common (foliage, fences, text) | **built** (2026-11-10): layers nearest first, the TSP's alpha test answers the ISP (section 5.6) |
 | Translucent autosort | the default of the Kamui library and of KallistiOS; most games | kept (measured) |
 | Translucent pre-sort | some games | **built** (2026-11-10) on the autosort's layers, in the list's order (section 5.5b); a pre-sorted polygon's depth write is not built |
+| Several passes over a tile (region entry bits 30 and 28) | few (multi-pass rendering); KallistiOS writes a leading entry with bit 28 in every frame | **built** (2026-11-10): depth kept, no write-back (section 5.5c); no volumes in a pass that keeps the depth |
 | Modifier volumes, cheap shadow | many (character shadows) | **built** (2026-11-10) for the opaque list, intensity mode (section 5.7); not on punch-through or translucent polygons yet |
 | Two-volume polygons (second parameter set) | few | not built (the record has no second set; FPU_SHAD_SCALE bit 8 clear means no shadow) |
 | Texture formats 1555/565/4444, twiddled, stride, mipmaps | every game | kept |
@@ -317,6 +318,48 @@ the walker take a punch-through list with five-word entries (`ow_pt_type1`) was 
 to hold where the next entry's control word points when read as an address; that room (below `0x1000`) now holds a list
 of one triangle in front of the whole screen, and the mutation is caught by construction.
 
+### 5.5c Several passes over a tile: the region entry's bits 30 and 28 (built 2026-11-10)
+
+A region array may hold several entries for one tile (the console's libraries call it multi-pass rendering): all but
+the last with bit 28 (the tile is not written to the frame buffer), all but the first with bit 30 (the depth buffer is
+not cleared), so that, for instance, a pass's opaque polygons are drawn over the translucent ones of the pass before.
+KallistiOS sets bit 28 alone, in a leading entry of empty lists.
+
+* **Bit 30, depth kept**: the walker's TILE command says so and the ISP does not step its tile stamp (5.4): the depths
+  written in the tile before are still valid, and the pixels never written still compare against the background's
+  depth. The pass stamps are per pass as always, so the entry's opaque pass knows its own pixels, and the tile
+  sequencer offers the TSP those alone, as in a layer pass: no background, and the colour buffer keeps what the passes
+  before left wherever the entry draws nothing.
+* **Bit 28, no write-back**: the tile's last pass ends without a write-back and without changing colour buffers, so
+  the next entry draws into the same one. An entry without bit 30 after it starts over: its opaque pass writes every
+  pixel. (KallistiOS's leading entry costs a tile of background pixels and nothing else.)
+* Nothing checks that two entries name the same tile: the depths and the colours an entry finds are those the entry
+  before left, whatever its tile.
+
+Cost: nothing that six fits can show in the total (the mean of six seeds of `dc_top` is 14,664 ALMs before and 14,663
+after, 16,232 and 16,266 registers); in seed 1 the GPU is 27 ALMs larger (the tile sequencer +32, the walker +3, the
+TA +1, the ISP -9). `dc_top` closes on five seeds of six (docs/soc.md 6.17).
+
+Limits:
+
+* **Bit 28 means nothing in the last entry**: the render ends with the last tile's write-back.
+* **The opaque modifier-volume list of an entry with bit 30 is not walked**: the volumes' buffer shares the tile stamp
+  with the depth buffer, so it would start with the shadows of the pass before. Its own stamp is a counter, its wrap
+  and its sweep: not spent on a case no game is known to have.
+* **Translucent polygons write no depth** (5.5b), so a later pass's opaque polygon behind a translucent one of an
+  earlier pass is drawn over it.
+* Not confirmed against the console: that the opaque pass of an entry with bit 30 leaves the pixels it does not cover
+  alone (the other reading, the background drawn again, would make the bit useless for its purpose).
+
+Tests: `tb_gpu`'s walker renders of the testbench's own lists set both bits at random (one entry in four each), and
+half of the entries after one that is not written back are a second pass over the same tile, depth kept; the expected
+image keeps the depth buffer and the colour buffer the way the bits say. The regression's 160 runs pass (80 of them
+walker renders with the bits: 810 tiles with the depth kept, 526 not written back). Mutations: 15 (`rf_*` in
+`tools/gpu_mutations.txt`: the walker's two bits, the last entry's exception and the volume list, the ISP's stamp, the
+sequencer's queue, write-back, buffer change and background), all caught. A sixteenth, the two bits kept in a layer
+pass that has more layers, changes nothing (they are read in a tile's opaque pass and in its last one) and is not in
+the list.
+
 ### 5.6 Punch-through (built 2026-11-10)
 
 The punch-through list is drawn after the opaque list and before the translucent one, in layers, **the nearest first**:
@@ -359,7 +402,8 @@ loses the failure of the pass's very last pixel when no other pixel failed: no r
 ### 5.6b Not yet built in the ISP
 
 * The depth write of pre-sorted translucent polygons (5.5b).
-* The region entry's z-keep bit: the depth buffer starts every tile at the background's depth (5e).
+* In a tile whose depth is kept (the region entry's bit 30): its modifier volumes, and the depth of the translucent
+  polygons of the passes before (5.5c).
 
 ### 5.7 Modifier volumes (built 2026-11-10; opaque pass, intensity shadow)
 
@@ -556,12 +600,12 @@ A write to STARTRENDER (`0x014`) walks the region array at REGION_BASE (`0x02C`)
 commands the interim decoder produces (which still works while the walker is idle):
 
 * **Region array** (PowerVR2 format, written by the CPU; KallistiOS `pvr_buffers.c`): per tile a control word -- tile x
-  7:2, y 13:8, pre-sort 29, last 31 -- then the list pointers opaque, opaque modifier volume, translucent, translucent
-  modifier volume and (type 2, FPU_PARAM_CFG `0x07C` bit 21) punch-through; bit 31 set means empty, 23:2 the list's word
-  address. Read as four single beats from the entry's 8-byte-aligned start. **Not honoured yet**: z-keep (bit 30: the
-  depth is always cleared), bit 28 (KallistiOS's leading dummy tile sets it; the tile is written back), the translucent
-  modifier-volume list (not walked). Pre-sort (bit 29, or ISP_FEED_CFG's bit 0 with five-word entries) goes to the ISP
-  with each translucent pass (5.5b).
+  7:2, y 13:8, no write-back 28, pre-sort 29, depth kept 30, last 31 -- then the list pointers opaque, opaque modifier
+  volume, translucent, translucent modifier volume and (type 2, FPU_PARAM_CFG `0x07C` bit 21) punch-through; bit 31 set
+  means empty, 23:2 the list's word address. Read as four single beats from the entry's 8-byte-aligned start. **Not
+  honoured**: the translucent modifier-volume list (not walked). Bits 30 and 28 (several passes over a tile) are section
+  5.5c. Pre-sort (bit 29, or ISP_FEED_CFG's bit 0 with five-word entries) goes to the ISP with each translucent pass
+  (5.5b).
 * Per tile: TILE (background depth from ISP_BACKGND_D), the opaque pass (always: the background needs it; when the
   opaque list is not empty, the opaque modifier-volume list is walked after it in the same pass, 5.7), then, if the
   punch-through list is not empty (type 2 only), one walk of it per layer: after each END the walker waits for
@@ -989,6 +1033,7 @@ PSRAMs' maximum synchronous clock.**
 | Punch-through (section 5.6): in `dc_top`, means of two seeds before and after | +100 (ISP +90, walker +23, sequencer the rest; `tsp_shade` +0) | 0 | 0 | **measured**, `dc_top` closes on four seeds of six (docs/soc.md 6.12) |
 | Modifier volumes (section 5.7; built 2026-11-10): in `dc_top`, means of six seeds before and after | +185 (seed 1: ISP +76, TA +51, `gpu_top`'s own +49, walker +27; `tsp_shade` -9) | 3 (`tsp_shade`) | 3 (ISP: parity and two shadow buffers) | **measured**, `dc_top` closes on four seeds of six (docs/soc.md 6.15) |
 | Pre-sorted translucency (section 5.5b; built 2026-11-10): in `dc_top`, means of six seeds before and after | +0 (14,664 and 14,664; seed 1: ISP -19, walker -7, within the seeds' spread) | 0 | 0 | **measured**, `dc_top` closes on four seeds of six |
+| Several passes over a tile (section 5.5c; built 2026-11-10): in `dc_top`, means of six seeds before and after | -1 (14,664 and 14,663; seed 1: `gpu_top`'s own +32, walker +3, ISP -9) | 0 | 0 | **measured**, `dc_top` closes on five seeds of six (docs/soc.md 6.17) |
 | TA (parser, conversions, per-triangle setup of the ISP and TSP records, binning; section 5f) | 2,131 (1,908 in `gpu_top`) | 2 | 9 | **measured**, closes 100 MHz (+0.44 ns) |
 | `gpu_top` with the TA (round 5) | 8,952 | 46 | 129 | **measured**, closes 100 MHz on one seed of two (+0.064 ns) |
 | Table fog (section 5d's fog; built 2026-11-10): in `dc_top`, seed 1 before and after | +79 (`tsp_front` +60, `gpu_top`'s registers and density normaliser +12) | 2 | 2 (the table, a delay line) | **measured**, `dc_top` closes on two seeds of six, no failing path in the fog (docs/soc.md 6.13) |
@@ -1156,7 +1201,9 @@ Clean room. Read for behaviour and register/format names only; no code or tables
   control word (tile x << 2, y << 8, pre-sort << 29, last tile bit 31, a leading dummy tile with bit 28), six words a
   tile, an empty list as `0x80000000`; `pvr_regs.h`: ISP_START `0x014` (written `0xFFFFFFFF`), ISP_VERTBUF_ADDR `0x020`,
   ISP_TILEMAT_ADDR `0x02C`, FPU_PARAM_CFG `0x07C` (written `0x0027df77`: bit 21 taken as region type 2 -- the bit's
-  meaning is from memory, unconfirmed). Bits 30 (z-keep) and 28 are not interpreted.
+  meaning is from memory, unconfirmed). Bits 30 (depth kept) and 28 (no write-back): their meaning is from general
+  descriptions of the region array, and what an entry with bit 30 does with the pixels it does not cover is this
+  design's reading (5.5c).
 * Round 5 (tile accelerator): KallistiOS `pvr.h`, `pvr_header.h`, `pvr_regs.h` (BSD): the parameter control word, the
   polygon, sprite and modifier-volume headers, the vertex layouts (`pvr_vertex_t` and its packed-colour, float-colour,
   intensity, 16-bit UV, sprite and modifier-volume variants: 32 or 64 bytes), end of list, user clip, the TA registers'

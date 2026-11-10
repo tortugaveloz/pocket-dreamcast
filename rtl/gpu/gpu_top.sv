@@ -189,7 +189,7 @@ module gpu_top #(
     logic [4:0]  cur_ty;
     logic        isp_ready;
     wire  [383:0] cw = {cb[5], cb[4], cb[3], cb[2], cb[1], cb[0]};
-    logic        w_busy, w_rec_we, w_cmd_v, w_trans, w_pt, w_ps, w_first, w_tl, w_fl, w_zwd, w_mv, w_void;
+    logic        w_busy, w_rec_we, w_cmd_v, w_trans, w_pt, w_ps, w_first, w_tl, w_fl, w_kp, w_nf, w_zwd, w_mv, w_void;
     logic [1:0]  w_rec_k, w_op;
     logic [63:0] w_rec_d;
     logic [5:0]  w_tx;
@@ -213,7 +213,7 @@ module gpu_top #(
         .vm_req(w_vm_req), .vm_addr(w_vm_addr), .vm_burst(w_vm_burst), .vm_ready(w_vm_ready), .vm_valid(w_vm_valid),
         .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .rec_we(w_rec_we), .rec_k(w_rec_k), .rec_d(w_rec_d), .cmd_v(w_cmd_v), .cmd_take(!cmd_v && isp_ready),
-        .cmd_op(w_op), .cmd_tx(w_tx), .cmd_ty(w_ty), .cmd_trans(w_trans), .cmd_pt(w_pt), .cmd_ps(w_ps), .cmd_first(w_first), .cmd_tl(w_tl), .cmd_fl(w_fl),
+        .cmd_op(w_op), .cmd_tx(w_tx), .cmd_ty(w_ty), .cmd_trans(w_trans), .cmd_pt(w_pt), .cmd_ps(w_ps), .cmd_first(w_first), .cmd_tl(w_tl), .cmd_fl(w_fl), .cmd_kp(w_kp), .cmd_nf(w_nf),
         .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .cmd_mv(w_mv), .cmd_void(w_void), .done_valid, .done_more, .pt_done, .pt_more);
     logic        tap_ready;                     // the tile accelerator takes the polygon area's beats
     assign ta_ready = ta_area == 2'd0 ? tap_ready : (!cmd_v && !w_busy);
@@ -224,9 +224,10 @@ module gpu_top #(
     wire [4:0]  i_ty    = i_w ? w_ty : cw[14:10];
     wire        i_tl    = i_w ? w_tl : cw[2];
     wire        i_fl    = i_w ? w_fl : cw[3];
-    // what an END says about its pass, in pass order: {render last, tile last, tile x, tile y} (a translucent pass's
-    // "last" flags hold unless the ISP finds more layers; a punch-through pass's, unless another layer is needed)
-    logic [12:0] endq [4];
+    // what an END says about its pass, in pass order: {depth kept, no write-back, render last, tile last, tile x, tile y}
+    // (a translucent pass's "last" flags hold unless the ISP finds more layers; a punch-through pass's, unless another
+    // layer is needed; the first two are the tile's: the region entry's bits 30 and 28)
+    logic [14:0] endq [4];
     logic [1:0]  endq_w, endq_r;
     always_ff @(posedge clk) begin
         if (rst) begin cmd_v <= 1'b0; cbn <= '0; endq_w <= '0; end
@@ -241,7 +242,7 @@ module gpu_top #(
             if (i_v && isp_ready) begin
                 cmd_v <= 1'b0;
                 if (i_op == 2'd0) begin cur_tx <= i_tx; cur_ty <= i_ty; end
-                if (i_op == 2'd3) begin endq[endq_w] <= {i_fl, i_tl, cur_tx, cur_ty}; endq_w <= endq_w + 1'b1; end
+                if (i_op == 2'd3) begin endq[endq_w] <= {i_w && w_kp, i_w && w_nf, i_fl, i_tl, cur_tx, cur_ty}; endq_w <= endq_w + 1'b1; end
             end
         end
     end
@@ -259,7 +260,7 @@ module gpu_top #(
     logic        sh_v, sh_pt;
     isp_tile #(.L(L), .AUTOSORT(AUTOSORT)) u_isp (
         .clk, .rst, .in_valid(i_v), .in_ready(isp_ready), .in_op(i_op), .in_tx(i_tx), .in_ty(i_ty),
-        .in_bgz(i_w ? r_bg_z[30:0] : cw[47:17]), .in_trans(i_w ? w_trans : cw[15]), .in_pt(i_w && w_pt), .in_presort(i_w && w_ps), .in_first(i_w ? w_first : cw[16]),
+        .in_bgz(i_w ? r_bg_z[30:0] : cw[47:17]), .in_trans(i_w ? w_trans : cw[15]), .in_pt(i_w && w_pt), .in_presort(i_w && w_ps), .in_keep(i_w && w_kp), .in_first(i_w ? w_first : cw[16]),
         .in_x0(cw[67:48]), .in_y0(cw[87:68]), .in_x1(cw[107:88]), .in_y1(cw[127:108]), .in_x2(cw[147:128]), .in_y2(cw[167:148]),
         .in_bias(cw[170:168]), .in_ze(cw[178:171]), .in_z0(cw[210:179]), .in_dzx(cw[244:211]), .in_dzy(cw[278:245]),
         .in_tag(i_w ? w_tag : cw[302:279]), .in_cmp(i_w ? w_cmp : cw[305:303]), .in_zwd(i_w ? w_zwd : cw[306]),
@@ -274,12 +275,12 @@ module gpu_top #(
     // passes waiting to be shaded (at most two: the ISP has two tag sets)
     logic        pq_v [2];
     logic        pq_set [2], pq_trans [2], pq_pt [2], pq_more [2];
-    logic [12:0] pq_end [2];
+    logic [14:0] pq_end [2];
     logic        pq_r;
     // the pass being read
     logic        sh_trans, sh_set, rel_sent;
     logic        sh_more, pt_fail;              // punch-through: the ISP has more layers; a pixel failed the alpha test
-    logic [12:0] sh_end;
+    logic [14:0] sh_end;
     logic [AW-1:0] sh_addr;
     logic        sh_rd_done;
     logic        rd_v1, rd_v2;                  // reads in flight (two clocks)
@@ -339,7 +340,7 @@ module gpu_top #(
                 logic wsel; wsel = pq_v[pq_r] ? ~pq_r : pq_r;
                 pq_v[wsel] <= 1'b1; pq_set[wsel] <= done_set; pq_trans[wsel] <= done_trans;
                 pq_pt[wsel] <= done_pt; pq_more[wsel] <= done_more;
-                pq_end[wsel] <= endq[endq_r] & ~((done_trans && done_more) ? 13'h1800 : 13'h0);
+                pq_end[wsel] <= endq[endq_r] & ~((done_trans && done_more) ? 15'h1800 : 15'h0);
                 endq_r <= endq_r + 1'b1;
             end
             // the oldest pass starts when nothing is read; a new tile waits for its colour buffer's write-back
@@ -373,13 +374,16 @@ module gpu_top #(
                 pt_done <= sh_pt; pt_more <= sh_again;
             end
             if (tile_end && !fe_v && fe_idle && tsp_idle && !wbr_v && !wb_start) begin
-                tile_end <= 1'b0; wb_start <= 1'b1; wb_end <= sh_end; wb_sel <= cbuf; cbuf <= ~cbuf;
+                // (a tile that is not written back leaves its colours where they are, for the next tile: whose first
+                // pass, like any tile's, starts after this, on an empty TSP)
+                tile_end <= 1'b0;
+                if (!sh_end[13]) begin wb_start <= 1'b1; wb_end <= sh_end[12:0]; wb_sel <= cbuf; cbuf <= ~cbuf; end
                 if (sh_end[12]) new_r <= 1'b1;
             end
-            // the pixel offered to the TSP (opaque: every pixel, the background where there is no tag; translucent and
-            // punch-through: the layer's pixels only)
+            // the pixel offered to the TSP (opaque: every pixel, the background where there is no tag; translucent,
+            // punch-through and the opaque pass of a tile whose depth is kept: the pass's pixels only)
             if (!fe_v || fe_ready) begin
-                fe_v   <= tw_v && (!(sh_trans || sh_pt) || lane_hit);
+                fe_v   <= tw_v && (!(sh_trans || sh_pt || sh_end[14]) || lane_hit);
                 fe_pix <= {tw_a[AW-1 -: 5], tw_a[AW-6:0], lane};
                 fe_tag <= lane_tag; fe_z <= lane_z; fe_bg <= !lane_hit; fe_shd <= tw_shd[lane] && r_shad[8];
                 fe_tx  <= sh_end[10:5]; fe_ty <= sh_end[4:0];

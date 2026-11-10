@@ -5,10 +5,11 @@
 // answers: pt_done, and pt_more decides another walk), then the translucent list once per autosort layer (PASS, TRIs,
 // END; the ISP's "more layers" answer decides another walk).
 //   Region array (PowerVR2 format, REGION_BASE, KallistiOS pvr_buffers.c): per tile a control word -- tile x 7:2, y 13:8,
-//   pre-sort 29, last tile 31 (z-keep 30 and bit 28 are not honoured: depth is cleared, the tile written back) -- then
+//   no write-back 28 (not honoured in the last tile), pre-sort 29, depth kept 30, last tile 31 -- then
 //   the list pointers: opaque, opaque modifier volume, translucent, translucent modifier volume (and, type 2, punch-
 //   through); bit 31 set = empty, 23:2 the list's word address. Type 2 (six words) when FPU_PARAM_CFG bit 21 is set, else
-//   type 1 (five: no punch-through list). The translucent modifier-volume list is not walked.
+//   type 1 (five: no punch-through list). The translucent modifier-volume list is not walked, and neither is the opaque
+//   one of a tile whose depth is kept (docs/gpu.md 5.5c).
 //   Object lists (private, written by the TA): 32-bit entries read in 32-byte blocks; [31:30] 00 a triangle whose
 //   128-byte block is at [15:0] * 128 (ISP record, then the TSP record 32 bytes on: the tag is [15:0] * 4 + 1),
 //   10 a link to the word address [22:2], 11 the end of the list. In a modifier-volume list, a triangle entry with
@@ -55,6 +56,7 @@ module gpu_olw (
     output logic        cmd_trans, cmd_pt, cmd_first,
     output logic        cmd_ps,                 // PASS: pre-sorted, if translucent (type 2: the region entry's bit 29)
     output logic        cmd_tl, cmd_fl,         // END: last pass of the tile (a layer pass: unless more layers), of the render
+    output logic        cmd_kp, cmd_nf,         // the tile (from its TILE on): its depth is kept, it is not written back
     output logic [23:0] cmd_tag,
     output logic [2:0]  cmd_cmp,
     output logic        cmd_zwd,
@@ -138,6 +140,7 @@ module gpu_olw (
                 end
                 W_TILE: if (!cmd_v) begin
                     cmd_v <= 1'b1; cmd_op <= 2'd0; cmd_tx <= ctrl[7:2]; cmd_ty <= ctrl[12:8]; last_t <= ctrl[31];
+                    cmd_kp <= ctrl[30]; cmd_nf <= ctrl[28] && !ctrl[31];
                     ph <= 2'd0; first_l <= 1'b1; st <= W_PASS;
                 end
                 W_PASS: if (!cmd_v) begin
@@ -165,7 +168,7 @@ module gpu_olw (
                     end
                     else if (e[31:30] == 2'b00) begin blk <= e[15:0]; bc <= '0; st <= W_TREQ; end
                     else if (e[31:30] == 2'b10) begin lp <= e[22:2]; st <= W_LREQ; end
-                    else if (ph == 2'd0 && !mvl && !p_omv[31]) begin mvl <= 1'b1; lp <= p_omv[22:2]; st <= W_LREQ; end
+                    else if (ph == 2'd0 && !mvl && !p_omv[31] && !cmd_kp) begin mvl <= 1'b1; lp <= p_omv[22:2]; st <= W_LREQ; end
                     else st <= W_END;
                 end
                 W_TREQ: if (vm_ready && !cmd_v) st <= W_TDAT;     // the buffer is free before its beats are written
