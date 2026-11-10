@@ -149,6 +149,46 @@ parallel dot unit; AICA, Holly's system side, the memory controllers and the APF
 dot unit) against a practical ceiling of about 18,000: **2,900-7,600 ALMs too many**. DSP blocks: GPU 47-51 + CPU 4-8 +
 AICA 3-5 = 54-64 of 66: **tight**. Block RAM (about 200-230 of 308) fits.
 
+## 2026-11-10: timing and area inside `dc_top` (branch `gpu-opt`)
+
+What was changed and why is in docs/gpu.md 11.1; the combined design's tables are in docs/soc.md 6.9 (soc branch).
+Measured, standalone (flow of this file's head, seeds 1 / 2), before = a49a61d:
+
+| Block | ALMs before | ALMs after | Slack after (ns) | Measured at |
+|---|---|---|---|---|
+| `tsp_front` (with `tsp_tcache`, `tsp_texel`, four decoders) | 3,319 | 3,015 / 3,038 | +0.55 / +0.30 | 80ac64f |
+| `isp_tile` L = 4, autosort | 2,849 | 2,700 / 2,693 | +0.94 / +0.75 | f29891e |
+| `tsp_shade` (HOLD = 1) | 748-712 (rounds 1-2) | 714 | +1.33 (seed 1) | f29891e |
+| `tsp_texdec` | 220 (YUV = 1) | 160 + 2 M10K (YUV = 3) | | f18eabc |
+
+Not measured standalone: the last two commits (84e01f5 texel fold and cache fill masks, 258e9b2 front-end look-up and
+level sum) and `gpu_top` with the tile accelerator; they are measured in `dc_top` only.
+
+Inside `dc_top` (FIPR_SER = 1, seed 1, measured): `gpu_top` 6,824 -> 6,351 ALMs without the tile accelerator
+(`isp_tile` 2,453 -> 2,330, `tsp_front` 2,883 -> 2,545, `tsp_shade` 525 -> 504); 8,013 with it (`gpu_ta` 1,882,
+`isp_tile` 2,227, `tsp_front` 2,537 of which `tsp_tcache` 1,171 and `tsp_texel` 504, `tsp_shade` 496, `gpu_olw` 182,
+own 688), 46 DSP, 138 M10K.
+
+Where the savings came from (measured in `dc_top` between rounds, seed 1; the rounds mix several changes, so the split
+per change is an estimate):
+
+| Change | Saving | Cost |
+|---|---|---|
+| YUV products from tables (`YUV = 3`), ISP key compares in three parts, texel row multiply from registers | dc_top 12,974 -> 12,715 ALMs together with the next row | +8 M10K; none in latency, rate or results |
+| `tsp_shade` without the same-pixel hold in `gpu_top` (`HOLD = 0`) | part of the row above, about 20 ALMs | none: `gpu_top`'s sequencer never repeats a pixel within a layer |
+| `tsp_front`: level a stage early, one delay line less | standalone 3,319 -> about 3,030 with the rows above | +1 M10K; same latency |
+| Texel fold on registered masks; texture cache fill masks made while the request waits | dc_top 12,727 -> 12,655 | +24 and +12 registers; same sequence of fills |
+| Front-end look-up registered, level sum registered | none (timing only) | +1 M10K |
+
+ISP L = 2 (experiment, default unchanged): dc_top 12,750 -> 11,800 ALMs, measured (docs/soc.md 6.9).
+
+Not done (estimates, nothing measured): YUV converted once per pixel after the bilinear filter, behind a parameter
+(about -280 ALMs, changes the clamping order); the texture cache's registers (miss words 108, line addresses 72, the
+K5 words 128) into block RAM or narrower; `gpu_top`'s own 690-780 ALMs and 1,500 registers; multipliers shared between
+colour channels (not possible at one pixel a clock without a faster clock); the tile accelerator (docs below).
+The stretch goal, `gpu_top` at 6,000 ALMs in `dc_top` with L = 4 and without the tile accelerator, was not reached
+(6,351).
+
 ## Tile accelerator: options to make it smaller or faster (none applied; estimates unless marked)
 
 | Option | ALMs | Other | Cost |
