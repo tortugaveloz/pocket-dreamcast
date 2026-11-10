@@ -140,8 +140,10 @@ struct TA {
     int tw() const { return (glob_clip & 63) + 1; }
     int th() const { return ((glob_clip >> 16) & 15) + 1; }
     int opbn(int l) const { int c = (alloc >> (4 * l)) & 3; return c ? 4 << c : 0; }
-    void list_init() { next_opb = next_opb_init >> 2; itp = (isp_base + 127) >> 7; list = -1; nv = 0; have = 0; }
-    void list_cont() { list = -1; nv = 0; have = 0; }
+    // (the vertex format of the last global parameter stays, but not its being a sprite: only seen with vertices sent
+    // before any accepted global parameter)
+    void list_init() { next_opb = next_opb_init >> 2; itp = (isp_base + 127) >> 7; list = -1; nv = 0; have = 0; is_sprite = false; }
+    void list_cont() { list = -1; nv = 0; have = 0; is_sprite = false; }
     void open(int l) {
         list = l; nv = 0;
         uint32_t p = ol_base >> 2;

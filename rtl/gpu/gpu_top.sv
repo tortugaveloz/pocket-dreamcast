@@ -28,7 +28,8 @@
 module gpu_top #(
     parameter int L        = 4,
     parameter bit AUTOSORT = 1'b1,
-    parameter int YUV      = 1                  // the texel decoders' YUV conversion: 1 logic, 0 DSP blocks
+    parameter int YUV      = 1,                 // the texel decoders' YUV conversion: 1 logic, 0 DSP blocks
+    parameter bit INTERIM  = 1'b0               // simulation only: the interim ISP commands on ta_area 3
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -85,6 +86,13 @@ module gpu_top #(
     logic [1:0]  r_palctl;
     logic [22:0] r_region;
     logic        r_rtype2, start_render;
+    logic [22:0] r_ta_ol_base, r_ta_isp_base, r_ta_ol_limit, r_ta_isp_limit, r_ta_opb_init;     // the tile accelerator's
+    logic [5:0]  r_ta_clip_x;
+    logic [3:0]  r_ta_clip_y;
+    logic [9:0]  r_ta_alloc;
+    logic        r_ta_down, ta_list_init, ta_list_cont, rd_opb, rd_itp;
+    logic [20:0] ta_next_opb;
+    logic [16:0] ta_itp;
     logic [31:0] reg_q, pal_q;
     logic        rd_pal, rd_id, rd_rev, rd_sync;
     logic [31:0] sync_status;
@@ -94,11 +102,16 @@ module gpu_top #(
     // the palette RAM is in the TSP front end (tsp_front, ports pal_*)
     always_ff @(posedge clk) begin
         start_render <= reg_we && !pal_sel && reg_addr[8:0] == 9'h005;      // 0x014 STARTRENDER
+        ta_list_init <= reg_we && !pal_sel && reg_addr[8:0] == 9'h051 && reg_wdata[31];     // 0x144 TA_LIST_INIT
+        ta_list_cont <= reg_we && !pal_sel && reg_addr[8:0] == 9'h058 && reg_wdata[31];     // 0x160 TA_LIST_CONT
+        rd_opb <= reg_addr == 11'h04D; rd_itp <= reg_addr == 11'h04E;                       // 0x134, 0x138
         rd_pal <= pal_sel; rd_id <= reg_addr == 11'h000; rd_rev <= reg_addr == 11'h001; rd_sync <= reg_addr == 11'h043;
         if (rst) begin
             r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_fog_col <= '0; r_pt_ref <= '0;
             r_border <= '0; r_hpos <= '0; r_vpos <= '0; r_hblank <= '0; r_load <= '0; r_vblank <= '0; r_txctl <= '0;
             r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0;
+            r_ta_ol_base <= '0; r_ta_isp_base <= '0; r_ta_ol_limit <= '0; r_ta_isp_limit <= '0; r_ta_opb_init <= '0;
+            r_ta_clip_x <= '0; r_ta_clip_y <= '0; r_ta_alloc <= '0; r_ta_down <= 1'b0;
         end else if (reg_we && !pal_sel) case (reg_addr[8:0])
             9'h010: r_border   <= reg_wdata;    // 0x040 BORDER_COLOR
             9'h012: r_fbw_ctrl <= reg_wdata;    // 0x048 FB_W_CTRL (pack mode 2:0, dither 3, K value 15:8, alpha threshold 23:16)
@@ -117,10 +130,21 @@ module gpu_top #(
             9'h039: r_txctl    <= reg_wdata[4:0];   // 0x0E4 TEXT_CONTROL (stride)
             9'h042: r_palctl   <= reg_wdata[1:0];   // 0x108 PAL_RAM_CTRL
             9'h047: r_pt_ref   <= reg_wdata;    // 0x11C PT_ALPHA_REF
+            9'h049: r_ta_ol_base   <= reg_wdata[22:0];  // 0x124 TA_OL_BASE
+            9'h04A: r_ta_isp_base  <= reg_wdata[22:0];  // 0x128 TA_ISP_BASE
+            9'h04B: r_ta_ol_limit  <= reg_wdata[22:0];  // 0x12C TA_OL_LIMIT
+            9'h04C: r_ta_isp_limit <= reg_wdata[22:0];  // 0x130 TA_ISP_LIMIT
+            9'h04F: begin r_ta_clip_x <= reg_wdata[5:0]; r_ta_clip_y <= reg_wdata[19:16]; end       // 0x13C TA_GLOB_TILE_CLIP
+            9'h050: begin                       // 0x140 TA_ALLOC_CTRL
+                r_ta_alloc <= {reg_wdata[17:16], reg_wdata[13:12], reg_wdata[9:8], reg_wdata[5:4], reg_wdata[1:0]};
+                r_ta_down  <= reg_wdata[20];
+            end
+            9'h059: r_ta_opb_init  <= reg_wdata[22:0];  // 0x164 TA_NEXT_OPB_INIT
             default: ;
         endcase
     end
-    assign reg_rdata = rd_pal ? pal_q : rd_id ? 32'h17FD11DB : rd_rev ? 32'h0000_0011 : rd_sync ? sync_status : reg_q;
+    assign reg_rdata = rd_pal ? pal_q : rd_id ? 32'h17FD11DB : rd_rev ? 32'h0000_0011 : rd_sync ? sync_status :
+                       rd_opb ? {9'b0, ta_next_opb, 2'b0} : rd_itp ? {8'b0, ta_itp, 7'b0} : reg_q;
 
     // =====================================================================================================
     // Commands for the ISP: the object-list walker (STARTRENDER), or the interim decoder (a burst on area 3 is one
@@ -149,7 +173,8 @@ module gpu_top #(
         .rec_we(w_rec_we), .rec_k(w_rec_k), .rec_d(w_rec_d), .cmd_v(w_cmd_v), .cmd_take(!cmd_v && isp_ready),
         .cmd_op(w_op), .cmd_tx(w_tx), .cmd_ty(w_ty), .cmd_trans(w_trans), .cmd_first(w_first), .cmd_tl(w_tl), .cmd_fl(w_fl),
         .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .done_valid, .done_more);
-    assign ta_ready = !cmd_v && !w_busy;
+    logic        tap_ready;                     // the tile accelerator takes the polygon area's beats
+    assign ta_ready = ta_area == 2'd0 ? tap_ready : (!cmd_v && !w_busy);
     wire        i_v     = cmd_v || w_cmd_v;
     wire        i_w     = !cmd_v;               // the command comes from the walker
     wire [1:0]  i_op    = i_w ? w_op : cw[1:0];
@@ -164,7 +189,7 @@ module gpu_top #(
     always_ff @(posedge clk) begin
         if (rst) begin cmd_v <= 1'b0; cbn <= '0; endq_w <= '0; end
         else begin
-            if (ta_valid && ta_ready) begin
+            if (INTERIM && ta_valid && ta_ready && ta_area != 2'd0) begin
                 if (ta_area == 2'd3 && cbn < 3'd6) cb[cbn] <= ta_data;
                 if (ta_last) begin cbn <= '0; cmd_v <= ta_area == 2'd3; end
                 else cbn <= cbn + 1'b1;
@@ -388,7 +413,9 @@ module gpu_top #(
     logic        bq_we, bq_we1;
     logic [63:0] bq_wd, bq_q;
     logic [9:0]  bt_n;                          // beats of the tile written
-    wire  pop = vm_wr_req && vm_wr_ready;
+    logic wsel_ta;                              // the write channel is the tile accelerator's
+    wire  wb_req = bq_avail != 0;
+    wire  pop = wb_req && !wsel_ta && vm_wr_ready;
     gpu_sdpram #(.W(64), .D(16)) u_bq (.clk, .we(bq_we), .wa(bq_w), .wd(bq_wd), .ra(pop ? bq_r + 1'b1 : bq_r), .q(bq_q));
     wire rd_ok = wbr_v && !wbr_n[10] && (bq_n + bq_cred) < 5'd12;
     wire new_beat = rd_ok && (wb32 ? !wbr_n[0] : wbr_n[1:0] == 2'd0);
@@ -447,14 +474,33 @@ module gpu_top #(
             else wa <= wa + 23'd8;
         end
     end
-    assign vm_wr_req   = bq_avail != 0;
-    assign vm_wr_addr  = wa[22:3];
-    assign vm_wr_data  = bq_q;
-    assign vm_wr_be    = 8'hFF;
-    assign vm_wr_burst = 1'b1;
-    assign vm_wr_last  = bt_n[1:0] == 2'd3;
-
-    assign irq_list_end = '0;
+    // =====================================================================================================
+    // The tile accelerator (gpu_ta). It shares the write channel with the write-back: the owner changes between bursts
+    // =====================================================================================================
+    logic        tw_req, tw_burst, tw_last, ta_busy;
+    logic [22:3] tw_addr;
+    logic [63:0] tw_data;
+    logic [7:0]  tw_be;
+    gpu_ta u_ta (.clk, .rst, .r_ol_base(r_ta_ol_base[22:2]), .r_ol_limit(r_ta_ol_limit[22:2]), .r_isp_base(r_ta_isp_base),
+        .r_isp_limit({1'b0, r_ta_isp_limit[22:7]}), .r_next_opb_init(r_ta_opb_init[22:2]), .r_clip_x(r_ta_clip_x),
+        .r_clip_y(r_ta_clip_y), .r_alloc(r_ta_alloc), .r_alloc_down(r_ta_down), .list_init(ta_list_init),
+        .list_cont(ta_list_cont), .next_opb(ta_next_opb), .itp(ta_itp),
+        .ta_valid(ta_valid && ta_area == 2'd0), .ta_ready(tap_ready), .ta_data(ta_data),
+        .vm_req(tw_req), .vm_addr(tw_addr), .vm_data(tw_data), .vm_be(tw_be), .vm_burst(tw_burst), .vm_last(tw_last),
+        .vm_ready(wsel_ta && vm_wr_ready), .irq_list_end, .busy(ta_busy));
+    wire wb_mid = bt_n[1:0] != 2'd0;            // the write-back is inside a burst
+    wire wr_end = vm_wr_req && vm_wr_ready && vm_wr_last;
+    always_ff @(posedge clk) begin
+        if (!wsel_ta) begin if (tw_req && (wr_end || (!wb_req && !wb_mid))) wsel_ta <= 1'b1; end
+        else if (wb_req && (wr_end || !tw_req)) wsel_ta <= 1'b0;
+        if (rst) wsel_ta <= 1'b0;
+    end
+    assign vm_wr_req   = wsel_ta ? tw_req : wb_req;
+    assign vm_wr_addr  = wsel_ta ? tw_addr : wa[22:3];
+    assign vm_wr_data  = wsel_ta ? tw_data : bq_q;
+    assign vm_wr_be    = wsel_ta ? tw_be : 8'hFF;
+    assign vm_wr_burst = wsel_ta ? tw_burst : 1'b1;
+    assign vm_wr_last  = wsel_ta ? tw_last : bt_n[1:0] == 2'd3;
 
     // =====================================================================================================
     // Sync generator: a pixel every four clocks; line and frame lengths from SPG_LOAD (800 x 525 when zero)

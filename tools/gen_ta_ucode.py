@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The tile accelerator's micro-program (rtl/gpu/gpu_ta.sv, docs/gpu.md 5f) -> rtl/gpu/gpu_ta_ucode.svh.
+"""The tile accelerator's micro-program (rtl/gpu/gpu_ta.sv, docs/gpu.md 5f) -> rtl/gpu/gpu_ta_pkg.sv.
 
 One micro-operation is issued a clock; its result reaches the scratch RAM DEP clocks later, so an operation that reads
 a result must be at least DEP slots after the one that writes it: this script checks it inside every program.
-Usage: tools/gen_ta_ucode.py > rtl/gpu/gpu_ta_ucode.svh
+Usage: tools/gen_ta_ucode.py > rtl/gpu/gpu_ta_pkg.sv
 """
 import sys
 
@@ -179,5 +179,5 @@ for i, u in enumerate(rom):
         v = (v << n) | u[k]
     o.append(f"        8'd{i}: ta_rom = {WIDTH}'h{v:x};")
 o += ["        default: ta_rom = '0;", '    endcase', 'endfunction']
-print('\n'.join(o))
+print('package gpu_ta_pkg;\n' + '\n'.join(o) + '\nendpackage')
 print(f'{len(rom)} micro-operations, {WIDTH} bits', file=sys.stderr)

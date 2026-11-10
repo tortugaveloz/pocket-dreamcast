@@ -8,9 +8,9 @@
 // The arithmetic is one sequential datapath: a scratch RAM of 128 words of 36 bits ({exponent 9, mantissa 27}, or a raw
 // word) read on four ports, P = (a - b) * (c - d) on one 27 x 27 multiplier, a 56-bit accumulator, and a normaliser or a
 // rounding shift with saturation that writes the result back; a serial divider gives the reciprocal of the triangle's
-// determinant. A micro-program (tools/gen_ta_ucode.py -> gpu_ta_ucode.svh) issues one operation a clock; a result is
+// determinant. A micro-program (tools/gen_ta_ucode.py -> gpu_ta_pkg.sv) issues one operation a clock; a result is
 // readable TA_DEP clocks after its operation.
-module gpu_ta (
+module gpu_ta import gpu_ta_pkg::*; (
     input  logic        clk,
     input  logic        rst,
     // registers (already cut to the 8 MiB)
@@ -42,7 +42,6 @@ module gpu_ta (
     output logic [4:0]  irq_list_end,
     output logic        busy
 );
-`include "gpu_ta_ucode.svh"
     localparam int F_X = 0, F_Y = 1, F_Z = 2, F_U = 3, F_V = 4, F_BASE = 5, F_OFF = 6, F_ZB = 7;
 
     // ---------------------------------------------------------------- parser state
@@ -75,7 +74,7 @@ module gpu_ta (
     wire         w0_mv = list_open ? mv_list : (w0_list == 3'd1 || w0_list == 3'd3);
     wire         w0_64 = w0_pt == 3'd4 ? (!w0_mv && w0[5:4] == 2'd2 && ((w0[3] && w0[2]) || w0[6])) :
                          w0_pt == 3'd7 ? (mv_list || is_sprite || (g_tex && (g_ct == 2'd1 || g_vol))) : 1'b0;
-    assign ta_ready = mst == M_IN && !hi_pend && !pk_done && drained && !seq_vdone && !seq_reset;
+    assign ta_ready = mst == M_IN && !hi_pend && !pk_done && drained && !seq_vdone && !seq_reset && !list_init && !list_cont;
     wire         beat = ta_valid && ta_ready;
     wire         first = beat && bcnt == 3'd0;
     wire  [3:0]  widx = hi_pend ? {bcnt - 3'd1, 1'b1} : {bcnt, 1'b0};      // the word being written
@@ -197,6 +196,7 @@ module gpu_ta (
     logic        sr_we;
     logic [6:0]  sr_wa;
     logic [35:0] sr_wd, qa, qb, qc, qd;
+    logic        eb_v;
     wire         ram_we = sr_we || in_we;
     wire  [6:0]  ram_wa = sr_we ? sr_wa : in_wa;
     wire  [35:0] ram_wd = sr_we ? sr_wd : {4'b0, wword};
@@ -217,7 +217,7 @@ module gpu_ta (
         c0.v = op0; c0.ben = u0.ben; c0.den = u0.den; c0.am = u0.am; c0.cm = u0.cm; c0.acc = u0.acc;
         c0.post = (op0 && !sup0) ? u0.post : 3'(PO_NONE); c0.fx = u0.fx; c0.w = phys(u0.w); c0.lane = u0.lane;
         c0.sp = (op0 && !sup0) ? u0.sp : 3'(SP_NONE); c0.box = op0 && u0.box; c0.em = em0;
-        c0.wr = op0 || em0;
+        c0.wr = op0;
     end
     always_ff @(posedge clk) begin
         c[1] <= c0;
@@ -225,7 +225,7 @@ module gpu_ta (
         if (rst) for (int k = 1; k <= 8; k++) c[k] <= '0;
     end
     always_comb begin
-        drained = !running && !rq_v;
+        drained = !running && !rq_v && !c[1].em && !eb_v;      // a record's beat is done two stages in
         for (int k = 1; k <= 8; k++) if (c[k].wr) drained = 1'b0;
     end
 
@@ -483,7 +483,6 @@ module gpu_ta (
     always_comb for (int j = 0; j < 4; j++) cdel[9 * j +: 9] = {1'b0, qb[8 * j +: 8]} - {1'b0, qa[8 * j +: 8]};
     wire  [10:0] xr_c = pixc(qc[19:0]), yr_d = pixc(qd[19:0]);
     logic [63:0] eb;
-    logic        eb_v;
     always_ff @(posedge clk) begin
         eb_v <= c[1].em;
         case (c[1].fx)

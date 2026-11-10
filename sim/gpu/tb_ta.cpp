@@ -26,7 +26,7 @@ static uint32_t anyf() {                        // a float as software might sen
 static double cx, cy, ext, zc, zr;
 static void place() {
     int kind = rng() % 8;
-    cx = uni(-40, 680); cy = uni(-40, 520); ext = kind == 0 ? uni(0.2, 4) : kind == 1 ? uni(300, 5000) : uni(4, 150);
+    cx = uni(-40, 680); cy = uni(-40, 520); ext = kind == 0 ? uni(0.2, 4) : kind == 1 ? (rng() % 4 == 0 ? uni(20000, 80000) : uni(300, 5000)) : uni(4, 150);
     zc = std::ldexp(uni(1, 2), (int)(rng() % 20) - 14); zr = rng() % 4 == 0 ? 0 : uni(0, 0.9);
 }
 static void xyz(uint32_t *w) {
@@ -34,6 +34,7 @@ static void xyz(uint32_t *w) {
     if (rng() % 64 == 0) w[2] = rng() % 2 ? 0 : fb(-1.0);
     if (rng() % 256 == 0) w[rng() % 3] = rng();
 }
+static double uvr() { return uni(-3, 3) * (rng() % 12 == 0 ? std::ldexp(1.0, rng() % 20) : 1.0); }   // sometimes past the clamp's range
 static uint32_t uv16() { return (fb(uni(-3, 3)) & 0xFFFF0000u) | (fb(uni(-3, 3)) >> 16); }
 
 // one list: global parameters and their vertices, then the end of the list
@@ -81,7 +82,7 @@ static void gen_list(int l, int nprim) {
                 for (auto &x : v) x = anyf();
                 v[0] = 7u << 29 | (uint32_t)(i == n - 1 && rng() % 8) << 28;
                 xyz(v + 1);
-                if (tex) { if (u16) v[4] = uv16(); else { v[4] = fb(uni(-3, 3)); v[5] = fb(uni(-3, 3)); } }
+                if (tex) { if (u16) v[4] = uv16(); else { v[4] = fb(uvr()); v[5] = fb(uvr()); } }
                 if (ct == 0) { v[4] = tex ? v[4] : rng(); v[6] = rng(); v[7] = rng(); }
                 put(v, v64 ? 16 : 8);
             }
@@ -160,7 +161,7 @@ int main(int argc, char **argv) {
             uint32_t e[8] = {0, 0, 0, 0, 0, 0, 0, 0}; put(e, 8);
         } else
         for (int i = 0; i < nl; i++) gen_list(order[i], 1 + rng() % 12);
-        if (!perf && rng() % 4 == 0) strm.resize(strm.size() - 8 * (1 + rng() % 6));     // a frame cut short (then TA_LIST_INIT)
+        if (!perf && rng() % 4 == 0 && strm.size() > 64) strm.resize(strm.size() - 8 * (1 + rng() % 6));     // a frame cut short (then TA_LIST_INIT)
         for (size_t i = 0; i + 8 <= strm.size(); i += 8) m.feed(&strm[i]);
         size_t pos = 0; long t0 = clk, guard = 0;
         while ((pos < strm.size() || d->busy) && guard < 50000000) {

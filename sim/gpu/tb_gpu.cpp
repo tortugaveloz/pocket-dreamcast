@@ -15,6 +15,7 @@
 #include "isp_model.h"
 #include "tsp_model.h"
 #include "front_model.h"
+#include "ta_model.h"
 static vluint64_t main_time = 0;
 double sc_time_stamp() { return main_time; }
 
@@ -25,8 +26,12 @@ static void put(std::vector<uint64_t> &w, int lo, int n, uint64_t v) {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    int seed = 1, ntiles = 12, walker = 0;
-    for (int i = 1; i < argc; i++) { sscanf(argv[i], "+seed=%d", &seed); sscanf(argv[i], "+tiles=%d", &ntiles); sscanf(argv[i], "+walker=%d", &walker); }
+    int seed = 1, ntiles = 12, walker = 0, tamode = 0;
+    for (int i = 1; i < argc; i++) { sscanf(argv[i], "+seed=%d", &seed); sscanf(argv[i], "+tiles=%d", &ntiles); sscanf(argv[i], "+walker=%d", &walker); sscanf(argv[i], "+ta=%d", &tamode); }
+    if (tamode) walker = 1;
+    // +ta=1: the scene is a parameter stream on the TA port's polygon area; the tile accelerator (gpu_ta, against
+    // ta_model.h) writes the records and the object lists, the testbench the region array, then STARTRENDER. A second
+    // stream, to other addresses, goes in while the first frame is rendered (the two share the write channel)
     // +walker=1: the testbench writes ISP records, object lists and the region array to video memory and starts the
     // render with STARTRENDER (the object-list walker); else it sends interim ISP commands on the TA port
     std::mt19937_64 rng(seed);
@@ -65,7 +70,7 @@ int main(int argc, char **argv) {
         return x;
     };
     // the TSP side of a triangle: its record (tag = address / 32), the float triangle it came from
-    std::vector<fm::TRec> recs(1 << 15);
+    std::vector<fm::TRec> recs(tamode ? 1 << 17 : 1 << 15);
     int next_tag = 1, nrec = 0, next_blk = 1;
     auto mkrec = [&](const FTri &f) {
         fm::FVert v[3];
@@ -120,8 +125,72 @@ int main(int argc, char **argv) {
     std::vector<std::pair<uint32_t, uint8_t>> fb_bytes;
     struct PI { int tile, pix, tag; uint32_t col; };
     std::map<uint32_t, PI> pinfo;
+    // ---- +ta=1: the scene as the tile accelerator's parameters
+    std::vector<uint8_t> tamem;
+    tam::TA tam1, tam2;
+    std::vector<uint32_t> strm1, strm2;
+    std::vector<std::pair<int, int>> ttile;
+    auto fbits = [](double d) { float f = (float)d; uint32_t u; memcpy(&u, &f, 4); return u; };
+    auto gen_scene = [&](tam::TA &T, std::vector<uint32_t> &st, uint32_t ispb, uint32_t olb, bool pt) {
+        T.mem = &tamem; T.glob_clip = 19 | 14 << 16; T.alloc = 0;
+        int words = 0;
+        for (int l = 0; l < 5; l++) { int c = (l == 1 || l == 3) ? I(0, 1) : I(1, 3); T.alloc |= c << (4 * l); words += (4 << c) * (c ? 300 : 0); }
+        T.ol_base = olb; T.next_opb_init = olb + words * 4; T.ol_limit = T.next_opb_init + 0x30000;
+        T.isp_base = ispb; T.isp_limit = ispb + 0x38000; T.list_init();
+        int lists[3] = {0, 2, 4}; if (I(0, 1)) std::swap(lists[0], lists[1]);
+        for (int li = 0; li < (pt ? 3 : 2); li++) {
+            int l = lists[li];
+            for (auto &tl : ttile) {
+                int ns = l == 0 ? I(0, 6) : I(0, 2);
+                if (getenv("NOTRANS") && l == 2) ns = 0;
+                for (int k = 0; k < ns; k++) {
+                    int ct = I(0, 2), tex = getenv("NOTEX") ? 0 : I(0, 5) != 0, off = I(0, 1), gour = I(0, 3) != 0, u16 = I(0, 3) == 0;
+                    int mipm = I(0, 2) == 0, fmt = I(0, 6), vq = fmt <= 4 && I(0, 3) == 0, usz = I(0, 7), vsz = mipm ? usz : I(0, 7);
+                    int scan = !vq && fmt <= 4 && I(0, 3) == 0;
+                    if (scan) mipm = 0;
+                    uint32_t tsp = ((uint32_t)rng() & ~0x3Fu) | usz << 3 | vsz;
+                    uint32_t texw = (uint32_t)((0x400000 + 8 * I(0, 0x100000 / 8)) / 8) | (uint32_t)fmt << 27 | (uint32_t)vq << 30 | (uint32_t)mipm << 31;
+                    if (fmt >= 5) texw |= (uint32_t)I(0, 63) << 21; else texw |= (uint32_t)scan << 26 | (uint32_t)(scan && I(0, 1)) << 25;
+                    int cmp = I(0, 4) ? 6 : I(0, 7), zwd = I(0, 7) == 0, cull = I(0, 7) ? I(0, 1) : I(2, 3);
+                    uint32_t g[16];
+                    for (auto &x : g) x = fbits(U(0, 1));
+                    g[0] = 4u << 29 | (uint32_t)l << 24 | ct << 4 | tex << 3 | off << 2 | gour << 1 | u16;
+                    g[1] = (uint32_t)cmp << 29 | cull << 27 | zwd << 26 | ((uint32_t)rng() & 0x3FFFFFF); g[2] = tsp; g[3] = texw;
+                    bool big = ct == 2 && tex && off;
+                    st.insert(st.end(), g, g + (big ? 16 : 8));
+                    double sz = std::pow(2.0, U(0, I(0, 9) < 7 ? 5 : 9)), cx = tl.first * 32 + U(-8, 40), cy = tl.second * 32 + U(-8, 40);
+                    int nv = I(3, 6);
+                    for (int i = 0; i < nv; i++) {
+                        uint32_t v[16];
+                        for (auto &x : v) x = fbits(U(0, 1));
+                        v[0] = 7u << 29 | (uint32_t)(i == nv - 1) << 28;
+                        v[1] = fbits(cx + U(-sz, sz)); v[2] = fbits(cy + U(-sz, sz)); v[3] = fbits(std::pow(10.0, U(-3, 0.3)));
+                        if (tex) { if (u16) v[4] = (fbits(U(-2, 2)) & 0xFFFF0000u) | fbits(U(-2, 2)) >> 16; else { v[4] = fbits(U(-2, 2)); v[5] = fbits(U(-2, 2)); } }
+                        if (ct == 0) { v[6] = (uint32_t)rng(); v[7] = (uint32_t)rng(); }
+                        st.insert(st.end(), v, v + ((tex && ct == 1) ? 16 : 8));
+                    }
+                }
+            }
+            uint32_t e[8] = {0, 0, 0, 0, 0, 0, 0, 0}; st.insert(st.end(), e, e + 8);
+        }
+        for (size_t i = 0; i + 8 <= st.size(); i += 8) T.feed(&st[i]);
+    };
+    auto ta_regs = [&](tam::TA &T) {
+        wreg(0x124, T.ol_base); wreg(0x128, T.isp_base); wreg(0x12C, T.ol_limit); wreg(0x130, T.isp_limit); wreg(0x13C, T.glob_clip);
+        wreg(0x140, T.alloc); wreg(0x164, T.next_opb_init); wreg(0x144, 0x80000000u);
+    };
+    auto ta_rec = [&](tam::TA &T, uint32_t blk) {
+        const tam::Tri &q = T.tris[blk - ((T.isp_base + 127) >> 7)];
+        Rec r = q.s.isp; r.tag = blk * 4 + 1; r.cmp = q.cmp; r.zwd = q.zwd; recs[r.tag] = q.s.tsp; return r;
+    };
+    if (tamode) {
+        for (int t = 0; t < ntiles; t++) ttile.push_back({I(0, 19), I(0, 14)});
+        tamem = vram;
+        gen_scene(tam1, strm1, 0x240000, 0x2C0000, true);       // clear of the frame buffer (to 0x22E000)
+        nrec = (int)tam1.tris.size();
+    }
     for (int t = 0; t < ntiles; t++) {
-        int tx = I(0, 19), ty = I(0, 14);
+        int tx = tamode ? ttile[t].first : I(0, 19), ty = tamode ? ttile[t].second : I(0, 14);
         std::vector<uint32_t> olist, tlist;
         double ox = tx * 32, oy = ty * 32;
         auto rtri = [&](bool trans) {
@@ -134,14 +203,22 @@ int main(int argc, char **argv) {
         mk(0, 0, 0, tx, ty, 0, 0, nullptr);
         std::vector<uint32_t> zb(1024, bgz), tg(1024, 0), zf(1024, 0); std::vector<uint8_t> hit(1024, 0);
         mk(1, 0, 0, tx, ty, 0, 0, nullptr);
-        int n = I(0, 30);
-        for (int k = 0; k < n; k++) {
-            Rec r; if (!ta(rtri(false), r)) continue;
-            if (walker) { isp_rec(r); olist.push_back((r.tag - 1) / 4); }
+        std::vector<Rec> ops;
+        if (tamode) for (uint32_t blk : tam1.lists[0][ty * 64 + tx]) ops.push_back(ta_rec(tam1, blk));
+        else {
+            int n = I(0, 30);
+            for (int k = 0; k < n; k++) {
+                Rec r; if (!ta(rtri(false), r)) continue;
+                if (walker) { isp_rec(r); olist.push_back((r.tag - 1) / 4); }
+                ops.push_back(r);
+            }
+        }
+        for (auto &r : ops) {
             mk(2, 0, 0, tx, ty, 0, 0, &r);
             raster(r, tx, ty, [&](int p, uint32_t z) { if (zcmp(r.cmp, z, zb[p])) { if (!r.zwd) zb[p] = z; tg[p] = r.tag; zf[p] = z; hit[p] = 1; } });
         }
         std::vector<Rec> trs; int nt = I(0, 12); if (getenv("NOTRANS")) nt = 0;
+        if (tamode) { nt = 0; for (uint32_t blk : tam1.lists[2][ty * 64 + tx]) trs.push_back(ta_rec(tam1, blk)); }
         for (int k = 0; k < nt; k++) { Rec r; if (ta(rtri(true), r)) { trs.push_back(r); if (walker) { isp_rec(r); tlist.push_back((r.tag - 1) / 4); } } }
         bool last_tile = t == ntiles - 1;
         // colour buffer of the tile: opaque pass
@@ -210,7 +287,17 @@ int main(int argc, char **argv) {
         for (size_t t = 0; t < tiles_w.size(); t++) {
             const TW &w = tiles_w[t];
             w32(ra, (uint32_t)w.ty << 8 | (uint32_t)w.tx << 2 | (t + 1 == tiles_w.size() ? 0x80000000u : 0));
+            if (tamode) {                       // the lists the tile accelerator made: list-major blocks from TA_OL_BASE
+                auto lp0 = [&](int l) {
+                    if (!tam1.opbn(l)) return 0x80000000u;
+                    uint32_t a = tam1.ol_base;
+                    for (int k = 0; k < l; k++) a += tam1.opbn(k) * 300 * 4;
+                    return a + (uint32_t)(w.ty * 20 + w.tx) * tam1.opbn(l) * 4;
+                };
+                w32(ra + 4, lp0(0)); w32(ra + 8, 0x80000000u); w32(ra + 12, lp0(2)); w32(ra + 16, 0x80000000u);
+            } else {
             w32(ra + 4, mklist(w.o)); w32(ra + 8, 0x80000000u); w32(ra + 12, mklist(w.t)); w32(ra + 16, 0x80000000u);
+            }
             if (type2) w32(ra + 20, 0x80000000u);
             ra += type2 ? 24 : 20;
         }
@@ -225,20 +312,35 @@ int main(int argc, char **argv) {
             printf("\n");
         }
         cmds.clear();
-        wreg(0x02C, base); wreg(0x07C, type2 ? 0x0027df77u : 0); wreg(0x014, 0xFFFFFFFFu);
+        wreg(0x02C, base); wreg(0x07C, type2 ? 0x0027df77u : 0);
+        if (!tamode) wreg(0x014, 0xFFFFFFFFu);
+    }
+    if (tamode) {
+        for (uint32_t a = 0x0F0000; a < 0x0F8000; a++) tamem[a] = vram[a];      // the region array
+        gen_scene(tam2, strm2, 0x280000, 0x340000, true);
+        ta_regs(tam1);
+        if (rreg(0x124) != tam1.ol_base || rreg(0x134) != tam1.next_opb_init) { printf("TA registers read %08x %08x\n", rreg(0x124), rreg(0x134)); errors++; }
     }
     // run: commands in (with a junk burst on the polygon area now and then), video memory writes taken at random
-    expect = vram;                              // records, textures; the frame buffer is written below
+    expect = tamode ? tamem : vram;             // records, textures; the frame buffer is written below
     for (int t = 0; t < (int)fb_bytes.size(); t++) expect[fb_bytes[t].first] = fb_bytes[t].second;
     struct RQ { uint32_t addr; int beats, wait, sent; bool on; } rq{0, 0, 0, 0, false};
     long reads = 0;
     long cyc = 0; int beat = 0, irqs = 0, vbl = 0;
+    int phase = tamode ? 1 : 0, lirq = 0, lwant = 0; size_t spos = 0;     // 1: the first stream, 2: the render and the second
+    for (int l = 0; l < 5; l++) lwant += tam1.irq[l];
+    long ta_c0 = 0, ta_clk = 0;
     while (cyc < 20000000) {
         bool busy_in = !cmds.empty();
         if (busy_in) {
             Cmd &c = cmds.front();
             m->ta_valid = I(0, 7) != 0; m->ta_area = 3; m->ta_data = c.beats[beat]; m->ta_last = beat == (int)c.beats.size() - 1;
         } else m->ta_valid = 0;
+        if (phase) {
+            std::vector<uint32_t> &st = phase == 1 ? strm1 : strm2;
+            m->ta_valid = spos < st.size() && I(0, 7) != 0; m->ta_area = 0; m->ta_last = (spos & 7) == 6;
+            m->ta_data = spos < st.size() ? ((uint64_t)st[spos + 1] << 32 | st[spos]) : 0;
+        }
         m->vm_wr_ready = I(0, 3) != 0;
         m->vm_rd_ready = I(0, 1); m->vm_rd_valid = 0; m->vm_rd_last = 0;
         if (rq.on && rq.wait == 0 && I(0, 3)) {
@@ -258,7 +360,18 @@ int main(int argc, char **argv) {
         if (rbeat) { rq.sent++; if (rq.sent == rq.beats) rq.on = false; } else if (rq.on && rq.wait > 0) rq.wait--;
         if (m->irq_render_done) irqs++;
         if (m->irq_vblank_in) vbl++;
-        if (tacc) { if (m->ta_last) { cmds.pop_front(); beat = 0; } else beat++; }
+        if (tacc && phase) spos += 2;
+        else if (tacc) { if (m->ta_last) { cmds.pop_front(); beat = 0; } else beat++; }
+        for (int l = 0; l < 5; l++) if ((m->irq_list_end >> l) & 1) lirq++;
+        if (phase == 1 && spos == strm1.size() && lirq == lwant) {      // the lists are closed: render, and the next frame's stream
+            ta_clk = cyc - ta_c0;
+            if (rreg(0x134) != tam1.next_opb * 4 || rreg(0x138) != tam1.itp * 128) { printf("TA_NEXT_OPB %08x (model %08x), TA_ITP_CURRENT %08x (model %08x)\n", rreg(0x134), tam1.next_opb * 4, rreg(0x138), tam1.itp * 128); errors++; }
+            m->vm_wr_ready = 0; m->vm_rd_ready = 0; m->vm_rd_valid = 0; m->ta_valid = 0;
+            if (!getenv("NORENDER")) wreg(0x014, 0xFFFFFFFFu);
+            ta_regs(tam2);
+            phase = 2; spos = 0; for (int l = 0; l < 5; l++) lwant += tam2.irq[l];
+        }
+        if (phase == 2 && !(spos == strm2.size() && lirq == lwant)) continue;
         if (cmds.empty() && irqs == nrender) { for (int k = 0; k < 2000; k++) tick(); break; }
     }
     long bad = 0;
@@ -271,7 +384,14 @@ int main(int argc, char **argv) {
         }
         bad++;
     }
+    if (bad && getenv("DIFFMAP")) {
+        long a0 = -1, last = -1;
+        for (size_t a = 0; a <= vram.size(); a++) { bool d = a < vram.size() && vram[a] != expect[a];
+            if (d) { if (a0 < 0) a0 = a; last = a; } else if (a0 >= 0 && (long)a - last > 4096) { printf("differ %06lx..%06lx\n", a0, last); a0 = -1; } }
+        printf("phase %d spos %zu lirq %d lwant %d irqs %d nrender %d\n", phase, spos, lirq, lwant, irqs, nrender);
+    }
     if (bad) errors++;
+    if (tamode) printf("tile accelerator: %zu + %zu triangles, the first stream %ld clocks\n", tam1.tris.size(), tam2.tris.size(), ta_clk);
     printf("gpu_top seed %d: mode %d dither %d, %d tiles, %d triangles, %ld cycles, %ld memory reads, %d render-done, %d vblank-in: %s (%ld bytes differ)\n",
            seed, mode, dither, ntiles, nrec, cyc, reads, irqs, vbl, errors ? "FAIL" : "PASS", bad);
     delete m;
