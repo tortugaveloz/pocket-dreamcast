@@ -4,6 +4,8 @@
 // triangle's ISP command and its TSP record come from the same float triangle (random u, v, colours, TSP and texture
 // words).    Vgpu_top +seed=N +tiles=N
 #include "Vgpu_top.h"
+#include "Vgpu_top___024root.h"
+#include "video_model.h"
 #include "verilated.h"
 #include <cstdio>
 #include <deque>
@@ -43,21 +45,62 @@ int main(int argc, char **argv) {
     std::vector<uint32_t> pal(1024);
     for (auto &p : pal) p = (uint32_t)rng();
     int pf = I(0, 3), txstride = I(1, 31);
-    auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
+    // the sync generator and the frame-buffer read-out against video_model.h, on every clock
+    VideoModel vmod; vmod.vram = vram.data();
+    long verr = 0, vpics = 0, vticks = 0; bool rgb_ok = true;
+    auto vfail = [&](const char *what, uint32_t got, uint32_t exp) {
+        if (verr++ < 8) printf("video: %s %x, expected %x (pixel enable %ld, hc %u vc %u)\n", what, got, exp, vticks, vmod.hc, vmod.vc);
+    };
+    auto tick = [&]() {
+        m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++;
+        if (m->rst) return;
+        bool ce = vmod.ce, armed0 = vmod.armed;
+        vmod.clock();
+        if (ce) { vmod.tick(); vticks++; if (vmod.armed && !armed0) rgb_ok = true; }
+        if (m->vid_ce != ce) vfail("vid_ce", m->vid_ce, ce);
+        if (m->irq_vblank_in != (ce && vmod.o_vin)) vfail("irq_vblank_in", m->irq_vblank_in, ce && vmod.o_vin);
+        if (m->irq_vblank_out != (ce && vmod.o_vout)) vfail("irq_vblank_out", m->irq_vblank_out, ce && vmod.o_vout);
+        if (m->irq_hblank != (ce && vmod.o_hbi)) vfail("irq_hblank", m->irq_hblank, ce && vmod.o_hbi);
+        if (!ce) return;
+        if (m->vid_hs != vmod.o_hs || m->vid_vs != vmod.o_vs || m->vid_de != vmod.o_de || m->vid_field != vmod.o_field || m->vid_il != vmod.o_il)
+            vfail("syncs {hs, vs, de, field, il}", m->vid_hs << 4 | m->vid_vs << 3 | m->vid_de << 2 | m->vid_field << 1 | m->vid_il,
+                  vmod.o_hs << 4 | vmod.o_vs << 3 | vmod.o_de << 2 | vmod.o_field << 1 | vmod.o_il);
+        if (rgb_ok) { if (m->vid_rgb != vmod.o_rgb) vfail(vmod.o_pic ? "picture pixel" : "pixel", m->vid_rgb, vmod.o_rgb); vpics += vmod.o_pic; }
+    };
     m->rst = 1; m->ta_valid = 0; m->reg_we = 0; m->reg_re = 0; m->vm_wr_ready = 0; tick(); tick(); m->rst = 0;
     for (int k = 0; k < 300; k++) tick();       // the ISP's sweep after reset
     auto wreg = [&](int off, uint32_t v) { m->reg_we = 1; m->reg_addr = off >> 2; m->reg_wdata = v; tick(); m->reg_we = 0; };
+    // a register of the sync generator or the read-out: written in the clock after a pixel enable (docs/gpu.md 5g)
+    auto wregv = [&](int off, uint32_t v) { while (!m->vid_ce) tick(); vmod.write(off, v); wreg(off, v); };
     auto rreg = [&](int off) { m->reg_re = 1; m->reg_addr = off >> 2; tick(); m->reg_re = 0; m->eval(); return (uint32_t)m->reg_rdata; };
     int errors = 0;
     if (rreg(0) != 0x17FD11DB) { printf("ID register %08x\n", rreg(0)); errors++; }
-    int modes[] = {0, 1, 2, 3, 5, 6};
-    int mode = modes[I(0, 5)], dither = I(0, 1), kbit = I(0, 1), athr = I(0, 255);
-    int bpp = mode >= 4 ? 4 : 2;
-    uint32_t stride8 = 640 * bpp / 8 + I(0, 4), sof = 0x100000 + 8 * I(0, 1000);
+    int mode = I(0, 6), dither = I(0, 1), kval = I(0, 255), kbit = kval >> 7, athr = I(0, 255);
+    int bpp = mode >= 5 ? 4 : mode == 4 ? 3 : 2;
+    // the clip rectangle of the frame buffer: everything, or part of it
+    int cx0 = 0, cx1 = 2047, cy0 = 0, cy1 = 1023;
+    if (I(0, 2) == 0) { cx0 = I(0, 400); cx1 = cx0 + I(0, 400); cy0 = I(0, 300); cy1 = cy0 + I(0, 300); }
+    int ftx = 0, fty = 0, tail = 0;
+    int wf2 = I(0, 3) == 0;                     // the render goes to FB_W_SOF2
+    uint32_t stride8 = 640 * bpp / 8 + I(0, 4), sof = 0x100000 + 8 * I(0, 1000), sof_other = 0x600000 + 8 * I(0, 1000);
     uint32_t bgcol = (uint32_t)rng() & 0xFFFFFF;
     float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
-    wreg(0x048, mode | dither << 3 | kbit << 15 | athr << 16);
-    wreg(0x04C, stride8); wreg(0x060, sof); wreg(0x088, bgz); wreg(0x08C, bgcol);
+    wreg(0x048, mode | dither << 3 | kval << 8 | athr << 16);
+    wreg(0x068, cx1 << 16 | cx0); wreg(0x06C, cy1 << 16 | cy0);
+    wreg(0x0F4, wf2 ? 0x60400 : I(0, 1) ? 0x20400 : 0x400);
+    wreg(0x04C, stride8); wreg(0x060, wf2 ? sof_other : sof); wreg(0x064, wf2 ? sof : sof_other);
+    // a small video mode (200 x 40 pixels a frame, or two fields of 20.5 lines) showing 160 pixels by 26 lines of a part
+    // of the memory that nothing writes, while the scene is rendered: the read-out shares the read channel
+    int vil = I(0, 2) == 0, vdepth = I(0, 3), vclk = I(0, 3) != 0, vpd = !vclk && I(0, 1);
+    uint32_t vsof = 0x700000 + 4 * I(0, 10000);
+    int vxs = (vdepth == 3 ? 160 : vdepth == 2 ? 120 : 80) / (vpd ? 2 : 1) - 1;
+    wregv(0x0D8, (vil ? 40 : 39) << 16 | 199); wregv(0x0D0, 0x100 | vil << 4); wregv(0x0D4, 20 << 16 | 190);
+    wregv(0x0DC, (vil ? 6 : 3) << 16 | (vil ? 36 : 36)); wregv(0x0E0, 0x07F1930F); wregv(0x0CC, 3 << 16 | 36);
+    wregv(0x0C8, 190 << 16 | I(0, 2) << 12 | I(1, 30)); wregv(0x040, (uint32_t)rng() & 0xFFFFFF);
+    wregv(0x0E8, vpd << 8); wregv(0x0EC, 25); wregv(0x0F0, 4 << 16 | 4);
+    wregv(0x050, vsof); wregv(0x054, vsof + 4 * (vxs + 1)); wregv(0x05C, (vil ? vxs + 2 : 1) << 20 | (vil ? 12 : 25) << 10 | vxs);
+    wregv(0x044, vclk << 23 | I(0, 7) << 4 | vdepth << 2 | 1);
+    wreg(0x088, bgz); wreg(0x08C, bgcol);
     uint32_t fogc = (uint32_t)rng() & 0xFFFFFF;
     int aref = I(0, 255);
     wreg(0x0B0, fogc); wreg(0x11C, aref); wreg(0x0E4, txstride); wreg(0x108, pf);
@@ -93,7 +136,7 @@ int main(int argc, char **argv) {
         return (uint32_t)tag;
     };
     std::vector<uint32_t> cbm[2] = {std::vector<uint32_t>(1024, 0), std::vector<uint32_t>(1024, 0)};
-    if (rreg(0x060) != sof) { printf("RENDER_ADDR reads %08x\n", rreg(0x060)); errors++; }
+    if (rreg(0x060) != (wf2 ? sof_other : sof)) { printf("RENDER_ADDR reads %08x\n", rreg(0x060)); errors++; }
     if (rreg(0x1000 + 4 * 7) != pal[7]) { printf("palette entry 7 reads %08x\n", rreg(0x1000 + 4 * 7)); errors++; }
 
     std::deque<Cmd> cmds;
@@ -259,8 +302,12 @@ int main(int argc, char **argv) {
         // the tile in the frame buffer
         for (int p = 0; p < 1024; p++) {
             uint32_t v = pack(cb[p], p, mode, dither, athr, kbit);
+            if (mode == 5) v = (v & 0xFFFFFF) | (uint32_t)kval << 24;
+            int px = tx * 32 + p % 32, py = ty * 32 + p / 32;
+            if (px < cx0 || px > cx1 || py < cy0 || py > cy1) continue;
             uint32_t a = sof + ((ty * 32 + p / 32) * stride8 * 8) + (tx * 32 + p % 32) * bpp;
             for (int b = 0; b < bpp; b++) fb_bytes.push_back({a + b, (uint8_t)((v >> (8 * b)) & 0xFF)});
+            if (t == 0 && p == 0) { ftx = tx; fty = ty; }
             pinfo[a] = {t, p, hit[p] ? (int)tg[p] : -1, cb[p]};
         }
         nrender += last_tile;
@@ -373,15 +420,43 @@ int main(int argc, char **argv) {
         for (int l = 0; l < 5; l++) if ((m->irq_list_end >> l) & 1) lirq++;
         if (phase == 1 && spos == strm1.size() && lirq == lwant) {      // the lists are closed: render, and the next frame's stream
             ta_clk = cyc - ta_c0;
+            m->vm_wr_ready = 0; m->vm_rd_ready = 0; m->vm_rd_valid = 0; m->ta_valid = 0;     // before the register reads' clocks
             if (rreg(0x134) != tam1.next_opb * 4 || rreg(0x138) != tam1.itp * 128) { printf("TA_NEXT_OPB %08x (model %08x), TA_ITP_CURRENT %08x (model %08x)\n", rreg(0x134), tam1.next_opb * 4, rreg(0x138), tam1.itp * 128); errors++; }
-            m->vm_wr_ready = 0; m->vm_rd_ready = 0; m->vm_rd_valid = 0; m->ta_valid = 0;
             if (!getenv("NORENDER")) wreg(0x014, 0xFFFFFFFFu);
             ta_regs(tam2);
             phase = 2; spos = 0; for (int l = 0; l < 5; l++) lwant += tam2.irq[l];
         }
         if (phase == 2 && !(spos == strm2.size() && lirq == lwant)) continue;
-        if (cmds.empty() && irqs == nrender) { for (int k = 0; k < 2000; k++) tick(); break; }
+        if (cmds.empty() && irqs == nrender && ++tail > 2000) break;
     }
+    // the rendered frame read out: FB_R_SOF1 at the first tile, 160 pixels by 26 lines in the format it was written in
+    bool uf = m->rootp->gpu_top__DOT__vid_underflow;
+    long vpics0 = vpics, rd_v = 0;
+    {
+        int rdepth = mode == 1 ? 1 : mode <= 3 ? 0 : mode == 4 ? 2 : 3, rxs = (rdepth == 3 ? 160 : rdepth == 2 ? 120 : 80) - 1;
+        m->ta_valid = 0; m->vm_wr_ready = 0; m->vm_rd_ready = 0; m->vm_rd_valid = 0;
+        rgb_ok = false;                         // until the next picture starts
+        wregv(0x0D0, 0x100); wregv(0x0D8, 39 << 16 | 199); wregv(0x0DC, 3 << 16 | 36); wregv(0x0E8, 0);
+        wregv(0x050, sof + fty * 32 * stride8 * 8 + ftx * 32 * bpp); wregv(0x05C, (stride8 * 2 - rxs) << 20 | 25 << 10 | rxs);
+        wregv(0x044, 1 << 23 | rdepth << 2 | 1);
+        for (long c = 0; c < 80000; c++) {
+            m->vm_wr_ready = 1; m->vm_rd_ready = I(0, 1); m->vm_rd_valid = 0; m->vm_rd_last = 0;
+            if (rq.on && rq.wait == 0 && I(0, 3)) {
+                m->vm_rd_valid = 1; uint64_t d = 0; uint32_t ba = rq.addr * 8 + rq.sent * 8;
+                for (int b = 0; b < 8; b++) d |= (uint64_t)vram[(ba + b) & 0x7FFFFF] << (8 * b);
+                m->vm_rd_data = d; m->vm_rd_last = rq.sent == rq.beats - 1;
+            }
+            m->eval();
+            if (!rq.on && m->vm_rd_req && m->vm_rd_ready) { rq.on = true; rq.addr = m->vm_rd_addr; rq.beats = m->vm_rd_burst ? 4 : 1; rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; rd_v++; }
+            bool rbeat = m->vm_rd_valid;
+            if (m->vm_wr_req) { printf("a write after the render\n"); errors++; break; }
+            tick();
+            if (rbeat) { rq.sent++; if (rq.sent == rq.beats) rq.on = false; } else if (rq.on && rq.wait > 0) rq.wait--;
+        }
+    }
+    if (uf) { printf("video: underflow while rendering\n"); errors++; }
+    if (verr) errors++;
+    if (vpics0 == 0 || vpics - vpics0 < 2 * 160 * 26) { printf("video: %ld + %ld picture pixels compared\n", vpics0, vpics - vpics0); errors++; }
     long bad = 0;
     for (size_t a = 0; a < vram.size(); a++) if (vram[a] != expect[a]) {
         if (bad < 8) {
@@ -401,6 +476,8 @@ int main(int argc, char **argv) {
     if (bad) errors++;
     if (wperr) errors++;
     if (tamode) printf("tile accelerator: %zu + %zu triangles, the first stream %ld clocks\n", tam1.tris.size(), tam2.tris.size(), ta_clk);
+    printf("video: %ld pixel enables, %ld picture pixels while rendering and %ld of the rendered frame (%ld bursts), %ld errors\n",
+           vticks, vpics0, vpics - vpics0, rd_v, verr);
     printf("gpu_top seed %d: mode %d dither %d, %d tiles, %d triangles, %ld cycles, %ld memory reads, %d render-done, %d vblank-in: %s (%ld bytes differ)\n",
            seed, mode, dither, ntiles, nrec, cyc, reads, irqs, vbl, errors ? "FAIL" : "PASS", bad);
     delete m;
