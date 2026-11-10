@@ -300,8 +300,9 @@ module sh4_decode
       case (ir[3:0])
       4'h0,4'h1,4'h2: begin d.ill = 1'b0; d.grp = G_LS; d.is_ld = 1'b1; d.sx = 1'b1; d.sz = ir[1:0]; d.am = AM_REG;
                               d.use_a = 1'b1; d.ra = R(m); d.wr1 = 1'b1; d.wd1 = R(n); end
-      4'h3: begin d.ill = 1'b0; d.grp = G_MT; d.is_mt = 1'b1; d.aop = M_MOV; d.use_b = 1'b1; d.rb = R(m); d.wr0 = 1'b1; d.wd0 = R(n); end
+      4'h3: begin d.ill = 1'b0; d.grp = G_MT; d.is_alu = 1'b1; d.aop = A_MOV; d.use_b = 1'b1; d.rb = R(m); d.wr0 = 1'b1; d.wd0 = R(n); end
       4'h4,4'h5,4'h6: begin d.ill = 1'b0; d.grp = G_LS; d.is_ld = 1'b1; d.sx = 1'b1; d.sz = ir[1:0]; d.am = AM_POST;
+                              d.aop = A_ADD; d.b_imm = 1'b1; d.imm = (ir[1:0] == 2'd0) ? 32'd1 : (ir[1:0] == 2'd1) ? 32'd2 : 32'd4;   // pointer + size on the ALU
                               d.use_a = 1'b1; d.ra = R(m); d.wr0 = 1'b1; d.wd0 = R(m); d.wr1 = 1'b1; d.wd1 = R(n); end
       4'h7: begin d.ill = 1'b0; d.grp = G_EX; d.is_alu = 1'b1; d.aop = A_NOT;   d.use_b = 1'b1; d.rb = R(m); d.wr0 = 1'b1; d.wd0 = R(n); end
       4'h8: begin d.ill = 1'b0; d.grp = G_EX; d.is_alu = 1'b1; d.aop = A_SWAPB; d.use_b = 1'b1; d.rb = R(m); d.wr0 = 1'b1; d.wd0 = R(n); end
@@ -387,7 +388,8 @@ module sh4_decode
         4'h6: begin d.grp = G_LS; d.fpl = 1'b1; d.fop = F_LD; d.is_ld = 1'b1; d.sz = 2'd2; d.am = AM_R0; d.use_a = 1'b1; d.ra = R(m); d.use_r0 = 1'b1; d.fmov2 = 1'b1; end
         4'h7: begin d.grp = G_LS; d.fps = 1'b1; d.fop = F_ST; d.is_st = 1'b1; d.sz = 2'd2; d.am = AM_R0; d.use_a = 1'b1; d.ra = R(n); d.use_r0 = 1'b1; d.fmov2 = 1'b1; end
         4'h8: begin d.grp = G_LS; d.fpl = 1'b1; d.fop = F_LD; d.is_ld = 1'b1; d.sz = 2'd2; d.am = AM_REG; d.use_a = 1'b1; d.ra = R(m); d.fmov2 = 1'b1; end
-        4'h9: begin d.grp = G_LS; d.fpl = 1'b1; d.fop = F_LD; d.is_ld = 1'b1; d.sz = 2'd2; d.am = AM_POST; d.use_a = 1'b1; d.ra = R(m); d.wr0 = 1'b1; d.wd0 = R(m); d.fmov2 = 1'b1; end
+        4'h9: begin d.grp = G_LS; d.fpl = 1'b1; d.fop = F_LD; d.is_ld = 1'b1; d.sz = 2'd2; d.am = AM_POST; d.use_a = 1'b1; d.ra = R(m); d.wr0 = 1'b1; d.wd0 = R(m); d.fmov2 = 1'b1;
+                    d.aop = A_ADD; d.b_imm = 1'b1; d.imm = 32'd4; end
         4'hA: begin d.grp = G_LS; d.fps = 1'b1; d.fop = F_ST; d.is_st = 1'b1; d.sz = 2'd2; d.am = AM_REG; d.use_a = 1'b1; d.ra = R(n); d.fmov2 = 1'b1; end
         4'hB: begin d.grp = G_LS; d.fps = 1'b1; d.fop = F_ST; d.is_st = 1'b1; d.sz = 2'd2; d.am = AM_PRE; d.use_a = 1'b1; d.ra = R(n); d.wr0 = 1'b1; d.wd0 = R(n); d.fmov2 = 1'b1; end
         4'hC: begin d.grp = G_LS; d.fop = F_MOV; d.fmov2 = 1'b1; end
@@ -477,7 +479,8 @@ module sh4_decode
     end
     SQ_LDCL: begin   // tmp <- @Rm+ ; cr <- tmp
       case (seq_step)
-        3'd0: begin s.is_ld = 1'b1; s.sz = 2'd2; s.am = AM_POST; s.use_a = 1'b1; s.ra = R(n); s.wr0 = 1'b1; s.wd0 = R(n); s.wr1 = 1'b1; s.wd1 = T1; end
+        3'd0: begin s.is_ld = 1'b1; s.sz = 2'd2; s.am = AM_POST; s.use_a = 1'b1; s.ra = R(n); s.wr0 = 1'b1; s.wd0 = R(n); s.wr1 = 1'b1; s.wd1 = T1;
+                    s.aop = A_ADD; s.b_imm = 1'b1; s.imm = 32'd4; end
         default: begin s.crw = 1'b1; s.cr = d.cr; s.use_a = 1'b1; s.ra = T1; s.mac_rd = d.mac_rd; end
       endcase
       seq_last = (seq_step == 3'd1);
@@ -491,7 +494,8 @@ module sh4_decode
     end
     SQ_LDCB: begin   // tmp <- @Rm+ ; Rn_BANK <- tmp
       case (seq_step)
-        3'd0: begin s.is_ld = 1'b1; s.sz = 2'd2; s.am = AM_POST; s.use_a = 1'b1; s.ra = R(n); s.wr0 = 1'b1; s.wd0 = R(n); s.wr1 = 1'b1; s.wd1 = T1; end
+        3'd0: begin s.is_ld = 1'b1; s.sz = 2'd2; s.am = AM_POST; s.use_a = 1'b1; s.ra = R(n); s.wr0 = 1'b1; s.wd0 = R(n); s.wr1 = 1'b1; s.wd1 = T1;
+                    s.aop = A_ADD; s.b_imm = 1'b1; s.imm = 32'd4; end
         default: begin s.grp = G_EX; s.is_alu = 1'b1; s.aop = A_MOV; s.use_b = 1'b1; s.rb = T1; s.wr0 = 1'b1; s.wd0 = RB(ir[6:4]); end
       endcase
       seq_last = (seq_step == 3'd1);

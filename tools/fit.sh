@@ -6,7 +6,7 @@ set -e
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
 tag=$1; seed=$2; top=$3; params=$4; mode=$5
-D=${FITROOT:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fit}/${tag}_s${seed}
+D=${FITROOT:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/fit}/${tag}_s${seed}
 rm -rf $D; mkdir -p $D/rtl; cp ${RTL_DIR:-$T/rtl}/*.sv $D/rtl/; cp ${SDC:-$T/quartus/core.sdc} $D/core.sdc; cd $D
 {
   echo 'set_global_assignment -name FAMILY "Cyclone V"'

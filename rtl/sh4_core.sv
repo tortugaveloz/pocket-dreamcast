@@ -14,7 +14,9 @@ module sh4_core
   import sh4_pkg::*;
 #(
   parameter bit BP  = 1'b1,         // static prediction (BRA/BSR, backward BT/BF) at issue
-  parameter bit FPU = 1'b1          // 0: no FPU (all FPU instructions are illegal): for the area breakdown
+  parameter bit FPU = 1'b1,         // 0: no FPU (all FPU instructions are illegal): for the area breakdown
+  parameter bit FIPR_SER = 1'b0,    // 1: FIPR / FTRV run serially on the FMA unit (no dot-product unit)
+  parameter bit BE = 1'b0           // 1: big-endian mode built (selected by the big_endian pin); 0: little endian only
 ) (
   input  logic        clk,
   input  logic        rst_n,
@@ -35,6 +37,7 @@ module sh4_core
   output logic        dr_st,          // ... and it is not a load
   output logic [31:0] dr_addr,
   output logic [1:0]  dr_size,
+  output logic        dr_regpg,       // dr_addr[31:8] == FF0000 (the on-chip register page), formed without the full carry chain
   output logic        dr_mv,          // a genuine load is in MEM (not flushed, no exception): the cache may act on a miss
   output logic        dr_done,        // ... and it completes this cycle
   output logic        dr_xflush,      // an exception or interrupt is being taken
@@ -48,6 +51,8 @@ module sh4_core
   output logic [3:0]  dw_be,
   output logic [2:0]  dw_op,          // 0 store, 1 OCBI, 2 PREF
   input  logic        dw_full,        // store path almost full: stores and maintenance wait at issue
+  input  logic        dw_sqbusy,      // a store-queue burst is pending or running: a PREF to a store queue, or a store into the
+  input  logic        dw_sqsel,       //   queue being sent (dw_sqsel), that reaches MEM now is replayed (it passed issue earlier)
   // on-chip register / array window owned by the cache and store-queue blocks
   output logic        creg_we,
   output logic        creg_re,
@@ -92,16 +97,6 @@ module sh4_core
     if (u.clrs | u.sets) mk = mk | (12'd1 << CR_SR);
     cr_wmask = mk;
   endfunction
-  function automatic logic [11:0] cr_rmask(input uop_t u);
-    logic [11:0] mk;
-    mk = 12'd0;
-    if (u.crr) mk = mk | (12'd1 << u.cr);
-    if ((u.is_ld | u.is_st) && (u.am == AM_GBRD || u.am == AM_GBR0)) mk = mk | (12'd1 << CR_GBR);
-    if (u.br && u.bk == B_RTS) mk = mk | (12'd1 << CR_PR);
-    if (u.br && u.bk == B_RTE) mk = mk | (12'd1 << CR_SPC) | (12'd1 << CR_SSR);
-    if (u.fp && (u.fop == F_FLOAT || u.fop == F_CNVSD || u.fop == F_STS)) mk = mk | (12'd1 << CR_FPUL);
-    cr_rmask = mk;
-  endfunction
   function automatic logic srw_of(input uop_t u);
     srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
            | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG || u.fop == F_SCHG));
@@ -122,12 +117,16 @@ module sh4_core
   // =====================================================================================
   //  architectural state
   // =====================================================================================
+  logic        be_m;                // big-endian mode active
+  assign be_m = BE & big_endian;
   logic        rst_any;
   assign rst_any = ~rst_n | ~man_rst_n;
   logic        sr_md, sr_rb, sr_bl, sr_fd, sr_m, sr_q, sr_s, sr_t;
   logic [3:0]  sr_imask;
   logic [31:0] gbr, vbr, ssr, spc, sgr, dbr, pr_r;
-  logic [31:0] reg_tra, reg_expevt, reg_intevt, reg_tea;
+  logic [31:0] reg_tea;
+  logic [7:0]  reg_tra;                // TRA[9:2]
+  logic [11:0] reg_expevt, reg_intevt; // EXPEVT / INTEVT [11:0]
   logic        bk;
   assign bk = sr_md & sr_rb;
   logic [31:0] mach, macl;
@@ -135,22 +134,23 @@ module sh4_core
   assign sr_val = {1'b0, sr_md, sr_rb, sr_bl, 12'd0, sr_fd, 5'd0, sr_m, sr_q, sr_imask, 2'd0, sr_s, sr_t};
 
   // pipeline registers
-  ibe_t  ib0, ib1;
+  ibe_t  ib0;                             // issue register (one decoded micro-op)
   (* preserve *) ebun_t e;
   mbun_t m;
   port_t m_p0, m_p1, w_p0, w_p1;
   logic  e_kill;                          // the bundle in EX was issued behind a mispredicted non-delayed branch
 
   // fetch queue
-  localparam int FQ = 16;
+  localparam int FQ = 8;                  // halfword entries (two 64-bit windows)
+  localparam int QB = $clog2(FQ);
   logic [28:0] fa;
   logic [1:0]  f_off;
   logic        f_halt, pz_pend;
   logic [2:0]  f_infl, f_stale, f_infl_n;
   logic [15:0] q_h  [FQ];
   logic        q_pz [FQ];
-  logic [3:0]  qh, qt;
-  logic [4:0]  qc;
+  logic [QB-1:0] qh, qt;
+  logic [QB:0]   qc;
   logic [31:0] fpc;                       // address of the queue's head entry
   // output register of the queue: the instruction being decoded
   logic        dq_v, dq_pz;  logic [15:0] dq_ir;  logic [31:0] dq_pc;
@@ -165,7 +165,14 @@ module sh4_core
 
   // redirect requests, registered
   logic        rr_e_v, rr_i_v, rp_v, rp_wait, miss;
-  logic [31:0] rr_e_tgt, rr_i_tgt, rp_pc, rp_ipc;  logic [2:0] rp_step;  logic rp_arm;
+  logic        rr_e_dly, rr_i_dly, rr_keep;   // the redirecting branch has a delay slot: it is kept
+  // static prediction in DEC (BRA / BSR, BT / BF backward): the redirect acts in the next cycle, once the delay slot is in DQ
+  logic        rr_d_v, rr_d_dly, d_go, fe_dg, ib_flush, dq_keep;
+  // ... and earlier still for a backward BT / BF without delay slot: predicted from the raw halfword as it is loaded into DQ
+  // (a few gates and an adder), acting in the next cycle while the branch is in DQ (it stays; the fall-through is dropped)
+  logic        rr_q_v, pq, fe_qg, dq_qp;  logic [31:0] rr_q_tgt;  logic [15:0] ld_ir;  logic ld_pz, ld_ds;
+  logic [31:0] rr_e_tgt, rr_id_tgt, rp_pc, rp_ipc;    // rr_id_tgt: target of the DEC redirect
+  logic [2:0]  rp_step;  logic rp_arm;
 
   // FPU interface
   logic        fpu_busy, fpu_tpend, fpu_ser, fp_ser_act, fp_sz;
@@ -179,71 +186,82 @@ module sh4_core
   uop_t dp, dsu;  logic dsl;
   // a replayed instruction resumes at the micro-op that missed (its earlier micro-ops committed): otherwise two loads of one
   // instruction that map to the same cache line would evict each other for ever
-  logic        dq_res; logic [2:0] dq_stp;
-  logic [2:0]  dec_step;  assign dec_step = dq_res ? dq_stp : 3'd0;
-  sh4_decode dec (.ir(d_ir), .pc(d_pc), .big_endian(big_endian), .up(dp), .seq_step(dec_step), .us(dsu), .seq_last(dsl));
+  // A multi-micro-op instruction stays in the DQ register while its micro-ops are decoded one per cycle (dstep counts them).
+  logic        dq_res; logic [2:0] dstep;
+  logic [2:0]  dec_step;  assign dec_step = dstep;
+  sh4_decode dec (.ir(d_ir), .pc(d_pc), .big_endian(be_m), .up(dp), .seq_step(dec_step), .us(dsu), .seq_last(dsl));
 
-  logic        d_seq;
-  assign d_seq  = (dp.seq | (dp.fmov2 & fp_sz));
-  ibe_t        d_ent;
-  always_comb begin
-    uop_t uu;
-    uu = d_seq ? dsu : dp;
-    d_ent = '0;
-    d_ent.v = 1'b1; d_ent.pc = d_pc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ds = dec_ds;
-    d_ent.ill = dp.ill | (dec_ds & dp.noslot) | (~FPU & dp.fpu); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
-    d_ent.frf = mk_frf(uu, fpscr_o[19]);
-    d_ent.crm = cr_rmask(uu);
-    d_ent.srw = (srw_of(dp) | srw_of(uu)) & ~dp.br;       // (the delay slot of RTE must still be decoded)
-    d_ent.u = uu;
-    d_ent.pa = phys(uu.ra, bk); d_ent.pb = phys(uu.rb, bk); d_ent.pr = phys(6'd0, bk);
-    d_ent.pw0 = phys(uu.wd0, bk); d_ent.pw1 = phys(uu.wd1, bk);
-    // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
-    d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && d_ir[7] && !(&d_ir[6:1])));
-    d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_seq ? dsl : 1'b1;
-    d_ent.agb = (uu.am == AM_GBRD || uu.am == AM_GBR0) ? 2'd1 : (uu.am == AM_ABS) ? 2'd2 : 2'd0;
-    case (uu.am)
-      AM_R0, AM_GBR0:                   d_ent.agi = 3'd2;
-      AM_DISP, AM_GBRD, AM_ABS:         d_ent.agi = 3'd1;
-      AM_PRE:                           d_ent.agi = 3'd3;
-      default:                          d_ent.agi = 3'd0;
+  // multi-micro-op instruction?  (written flat from the opcode: it selects between the two decodes below, late in DEC)
+  function automatic logic seq_of(input logic [15:0] x, input logic sz);
+    case (x[15:12])
+      4'h0:    seq_of = (x[3:0] == 4'hF);                                                  // MAC.L
+      4'h4:    seq_of = (x[3:0] == 4'h2) | (x[3:0] == 4'h3) | (x[3:0] == 4'h6) | (x[3:0] == 4'h7) |  // STS.L STC.L LDS.L LDC.L
+                        (x[3:0] == 4'hB && x[7:4] == 4'h1) | (x[3:0] == 4'hC) | (x[3:0] == 4'hD) | (x[3:0] == 4'hF);  // TAS SHAD SHLD MAC.W
+      4'hC:    seq_of = (x[11:10] == 2'b11);                                               // TST.B AND.B XOR.B OR.B @(R0,GBR)
+      4'hF:    seq_of = sz & (x[3:0] >= 4'h6) & (x[3:0] <= 4'hC);                          // FMOV with SZ = 1
+      default: seq_of = 1'b0;
     endcase
-  end
-
-  // next micro-op of the sequence in ib0 (S1) and the one after it (S2); the register nx holds the next one, so that the
-  // decode of a sequence step is not in the issue path.  It is valid when ib0 has not been reloaded in the previous cycle.
-  function automatic ibe_t mk_step(input ibe_t base, input uop_t su, input logic sl, input logic [2:0] stp, input logic bank, input logic pr);
+  endfunction
+  logic        d_seq, d_last;
+  assign d_seq  = seq_of(d_ir, fp_sz);
+  // index of the last micro-op of a sequence, flat from the opcode (for an illegal opcode the value does not matter: it faults)
+  function automatic logic [2:0] seq_lastidx(input logic [15:0] x);
+    case (x[15:12])
+      4'h0:    seq_lastidx = 3'd4;                                                            // MAC.L
+      4'h4:    seq_lastidx = (x[3:0] == 4'hF) ? 3'd4 : (x[3:0] == 4'hB) ? 3'd3 : 3'd1;       // MAC.W, TAS.B, the rest
+      4'hC:    seq_lastidx = (x[9:8] == 2'b00) ? 3'd1 : 3'd2;                                 // TST.B / AND.B XOR.B OR.B
+      default: seq_lastidx = (x[3:0] == 4'h6 || x[3:0] == 4'h7 || x[3:0] == 4'h9) ? 3'd2 : 3'd1;   // FMOV, SZ = 1
+    endcase
+  endfunction
+  assign d_last = ~d_seq | (dstep == seq_lastidx(d_ir));   // the micro-op decoded now is the instruction's last
+  // the fields derived from a micro-op are formed for the plain decode and the sequence step in parallel, selected last
+  function automatic ibe_t mk_ent(input uop_t uu, input logic bank, input logic pr);
     ibe_t r;
-    r = base;
-    r.u = su; r.sqstep = stp; r.sqlast = sl;
-    r.frf = mk_frf(su, pr);
-    r.crm = cr_rmask(su);
-    r.pa = phys(su.ra, bank); r.pb = phys(su.rb, bank); r.pw0 = phys(su.wd0, bank); r.pw1 = phys(su.wd1, bank);
-    r.agb = (su.am == AM_GBRD || su.am == AM_GBR0) ? 2'd1 : (su.am == AM_ABS) ? 2'd2 : 2'd0;
-    case (su.am)
+    r = '0;
+    r.frf = mk_frf(uu, pr);
+    r.crm = cr_rmask(uu);
+    r.srw = srw_of(uu);
+    r.u = uu;
+    // (@Rm+: the decoder sets ALU ADD with the size as immediate: the pointer update; the address adder computes the address)
+    r.pa = phys(uu.ra, bank); r.pb = phys(uu.rb, bank); r.pr = phys(6'd0, bank);
+    r.pw0 = phys(uu.wd0, bank); r.pw1 = phys(uu.wd1, bank);
+    r.agb = (uu.am == AM_GBRD || uu.am == AM_GBR0) ? 2'd1 : (uu.am == AM_ABS) ? 2'd2 : 2'd0;
+    case (uu.am)
       AM_R0, AM_GBR0:                   r.agi = 3'd2;
       AM_DISP, AM_GBRD, AM_ABS:         r.agi = 3'd1;
       AM_PRE:                           r.agi = 3'd3;
       default:                          r.agi = 3'd0;
     endcase
-    mk_step = r;
+    mk_ent = r;
   endfunction
-  uop_t sx_u, sx2_u;  logic sx_last, sx2_last;
-  sh4_decode decs  (.ir(ib0.ir), .pc(ib0.pc), .big_endian(big_endian), .up(), .seq_step(ib0.sqstep + 3'd1), .us(sx_u),  .seq_last(sx_last));
-  sh4_decode decs2 (.ir(ib0.ir), .pc(ib0.pc), .big_endian(big_endian), .up(), .seq_step(ib0.sqstep + 3'd2), .us(sx2_u), .seq_last(sx2_last));
-  ibe_t sx_ent, sx2_ent, nx;  logic nx_ok;
-  assign sx_ent  = mk_step(ib0, sx_u,  sx_last,  ib0.sqstep + 3'd1, bk, fpscr_o[19]);
-  assign sx2_ent = mk_step(ib0, sx2_u, sx2_last, ib0.sqstep + 3'd2, bk, fpscr_o[19]);
+  ibe_t        d_ent, d_entp, d_ents;
+  assign d_entp = mk_ent(dp,  bk, fpscr_o[19]);
+  assign d_ents = mk_ent(dsu, bk, fpscr_o[19]);
+  always_comb begin
+    d_ent = d_seq ? d_ents : d_entp;
+    d_ent.srw = d_ent.srw & ~dp.br;                       // (the delay slot of RTE must still be decoded)
+    d_ent.v = 1'b1; d_ent.pc = d_pc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ds = dec_ds;
+    d_ent.ill = dp.ill | (dec_ds & dp.noslot) | (~FPU & dp.fpu); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
+    // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
+    d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && d_ir[7] && !(&d_ir[6:1])));
+    d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_last;
+    d_ent.crm = crm_of(d_ir, dstep);           // flat from the opcode (= cr_rmask of the micro-op)
+    // read addresses straight from the opcode (sh4_pkg::ra_of / rb_of; equal to the decoder's where the operand is used)
+    d_ent.pa = phys(ra_of(d_ir, dstep, fp_sz), bk); d_ent.pb = phys(rb_of(d_ir, dstep, fp_sz), bk);
+  end
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (dq_v && d_seq != (dp.seq | (dp.fmov2 & fp_sz))) $error("seq_of disagrees with the decoder: %h", d_ir);
+  always_ff @(posedge clk) if (dq_v && d_seq && !dp.ill && d_last != dsl) $error("seq_lastidx disagrees with the decoder: %h %d", d_ir, dstep);
+`endif
 
   // the decode of the instruction after an SR / FPSCR writer must wait for the writer to commit (bank, privilege, SZ ...)
   uop_t e_u; assign e_u = e.u;
   logic srw_pend, srw_e, srw_m;
   assign srw_e = e.v & e.ef[0];
   assign srw_m = m.v & m.srw;
-  logic ib0_srw, ib1_srw;
+  logic ib0_srw;
   assign ib0_srw = ib0.v & ib0.srw;
-  assign ib1_srw = ib1.v & ib1.srw;
-  assign srw_pend = ib0_srw | ib1_srw | srw_e | srw_m;
+  assign srw_pend = ib0_srw | srw_e | srw_m;
 
   // =====================================================================================
   //  ISS
@@ -267,7 +285,8 @@ module sh4_core
     m_fplong = m.v & m.fpl;
   end
   logic mul_busy;
-  logic hz_ld, hz_cr, hz_mac, hz_fp, hz_misc, blk, need_ds, stall, iss, ib_ds_ok;
+  logic ex_w0;  assign ex_w0 = e.v & e.u.wr0 & ~e.exc;
+  logic hz_ld, hz_cr, hz_mac, hz_fp, hz_misc, blk, need_ds, stall, iss;
   logic e_ldw;  logic [4:0] e_ldi;
   assign e_ldw = e.v & e.ef[4];
   assign e_ldi = e.pw1;
@@ -279,27 +298,59 @@ module sh4_core
     hz_fp  = (u.fp & (fpu_busy | e_fp | m_fplong | (u.fe & fpu_ser & ~pipe_empty)))
            | (touches_t(u) & (fpu_tpend | e_fcmp));
     // irreversible starts (multiplier, FPU) and stores/maintenance when the store path is full
-    hz_misc = ((u.mulk != MU_NONE || u.fp) & e_ld) | ((u.is_st | (u.mop != MO_NONE)) & dw_full);
+    hz_misc = ((u.mulk != MU_NONE || u.fp) & e_ld) | ((u.is_st | (u.mop != MO_NONE)) & dw_full)
+            // STC SR reads T / M / Q at issue: a writer of them in EX or MEM is waited for
+            | (u.crr & (u.cr == CR_SR) & ((e.v & (e.u.wr_t | e.u.wr_mq)) | (m.v & (m.t_we | m.mq_we))))
+            // the shift amount of SHAD / SHLD is read at issue: a load in MEM (or a producer in EX, which the sequence excludes) waits
+            | (u.is_alu & (u.aop == A_SHAD || u.aop == A_SHLD) & ((m_p1.en & (m_p1.idx == ib0.pb)) | (ex_w0 & (e.pw0 == ib0.pb))));
   end
   assign need_ds = u.br & u.dly & ~ib0_ex;
   logic rr_any;  assign rr_any = rr_e_v | rr_i_v | rp_v;
+  assign rr_keep = rr_e_v ? rr_e_dly : rr_i_v & rr_i_dly;
   logic irq_hold;
   assign blk = srw_e | srw_m | (ib0.ds & rte_in_flight);
-  assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~ib1.v);
+  assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~(dq_v & dec_ds));
   // after a redirect request only the pending delay slot may still issue
-  assign iss = ib0.v & (ib0.sqlast | nx_ok) & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~ib0.ds) & ~rp_wait & ~x_start;
-  logic pop;  assign pop = iss & ib0.sqlast;
+  // (an issue in the cycle an exception starts is harmless: EX is cleared and ib0 is discarded when the exception fires)
+  assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~(ib0.ds & rr_keep & ~rp_v)) & ~rp_wait;
+  logic pop;  assign pop = iss;
 
   // ---- register file read (bypass from the write-back stage), forwarding selects (registered)
-  logic [19:0]  rd_idx;  logic [127:0] rd_q;
-  logic [31:0]  bva, bvb, bvr, r15_rf;
-  assign rd_idx = {5'd23, ib0.pr, ib0.pb, ib0.pa};
-  sh4_regfile #(.NR(4)) rf (.clk(clk), .rd_idx(rd_idx), .rd_data(rd_q),
+  logic [14:0]  rd_idx;  logic [95:0] rd_q;
+  logic [31:0]  bva, bvb, bvr;
+  assign rd_idx = {ib0.pr, ib0.pb, ib0.pa};     // (during an exception the R0 port reads R15 for SGR: see x_start)
+  // The R0 port's index does not depend on the instruction (R0 of the bank at decode; R15 while an exception starts), so its
+  // write-back bypass compares and its live-value select are prepared a clock earlier, for both cases of the issue register
+  // (loaded at the last edge: R0 of the bank then; held: its own index), and the late 'loaded' flag picks one.  The value is
+  // not used in the clock after x_start (the index has just been forced to R15; SGR is taken one clock later, at x_fire).
+  logic [31:0] lvt_nx;
+  logic        r_ld, r_h0l, r_h1l, r_lsl, r_h0h, r_h1h, r_lsh, r_h0, r_h1;
+  wire  [4:0]  r0_dec = {1'b0, bk, 3'b000};          // = phys(0, bk), what DEC loads into ib0.pr
+  always_ff @(posedge clk) begin
+    r_ld  <= dec_take;
+    r_h0l <= (m_p0.idx == r0_dec); r_h1l <= (m_p1.idx == r0_dec); r_lsl <= lvt_nx[r0_dec];
+    r_h0h <= (m_p0.idx == ib0.pr); r_h1h <= (m_p1.idx == ib0.pr); r_lsh <= lvt_nx[ib0.pr];
+  end
+  assign r_h0 = r_ld ? r_h0l : r_h0h;
+  assign r_h1 = r_ld ? r_h1l : r_h1h;
+  sh4_regfile #(.NR(3)) rf (.clk(clk), .rd_idx(rd_idx), .rd_data(rd_q), .ls_ext(3'b100), .ls({r_ld ? r_lsl : r_lsh, 2'b00}), .lvt_nx(lvt_nx),
     .we0(w_p0.en), .wi0(w_p0.idx), .wd0(w_p0.data), .we1(w_p1.en), .wi1(w_p1.idx), .wd1(w_p1.data));
   sh4_byp byp_a (.idx(ib0.pa), .rfv(rd_q[31:0]),   .s0(w_p0), .s1(w_p1), .q(bva));
   sh4_byp byp_b (.idx(ib0.pb), .rfv(rd_q[63:32]),  .s0(w_p0), .s1(w_p1), .q(bvb));
-  sh4_byp byp_r (.idx(ib0.pr), .rfv(rd_q[95:64]),  .s0(w_p0), .s1(w_p1), .q(bvr));
-  assign r15_rf = rd_q[127:96];
+  assign bvr = (w_p1.en & r_h1) ? w_p1.data : (w_p0.en & r_h0) ? w_p0.data : rd_q[95:64];
+`ifdef VERILATOR
+  // reference: the register file as a plain array, read with the write-back bypass
+  logic [31:0] rf_ref [32];
+  function automatic logic [31:0] rf_rd(input logic [4:0] i);
+    rf_rd = (w_p1.en && w_p1.idx == i) ? w_p1.data : (w_p0.en && w_p0.idx == i) ? w_p0.data : rf_ref[i];
+  endfunction
+  always_ff @(posedge clk) begin
+    if (w_p0.en) rf_ref[w_p0.idx] <= w_p0.data;
+    if (w_p1.en) rf_ref[w_p1.idx] <= w_p1.data;
+    if (!rst_any && x_cnt != 2'd2 && bvr != rf_rd(ib0.pr)) $error("R0 port: prepared selects disagree: %h %h", bvr, rf_rd(ib0.pr));
+    if (!rst_any && (bva != rf_rd(ib0.pa) || bvb != rf_rd(ib0.pb))) $error("register read disagrees with the reference");
+  end
+`endif
 
   function automatic logic [1:0] fsel(input logic [4:0] idx, input logic ex_w0, input logic [4:0] ex_i0,
                                       input port_t mp0, input port_t mp1);
@@ -310,12 +361,25 @@ module sh4_core
     s_w0 = mp0.en && (mp0.idx == idx);
     fsel = s_m0 ? 2'd1 : s_w1 ? 2'd3 : s_w0 ? 2'd2 : 2'd0;
   endfunction
-  logic ex_w0;  assign ex_w0 = e.v & e.u.wr0 & ~e.exc;
+  // control-register read at issue (STC / STS): the writers have committed (hz_cr, hz_mac, hz_fp; T / M / Q: hz_misc)
+  logic [31:0] cr_iss;
+  always_comb begin
+    case (u.cr)
+      CR_SR:   cr_iss = sr_val;
+      CR_GBR:  cr_iss = gbr;      CR_VBR:  cr_iss = vbr;     CR_SSR:  cr_iss = ssr;   CR_SPC: cr_iss = spc;
+      CR_SGR:  cr_iss = sgr;      CR_DBR:  cr_iss = dbr;     CR_MACH: cr_iss = mach;  CR_MACL: cr_iss = macl;
+      CR_PR:   cr_iss = pr_r;     CR_FPUL: cr_iss = fpul_o;  CR_FPSCR:cr_iss = fpscr_o;
+      default: cr_iss = 32'd0;
+    endcase
+  end
   ebun_t e_n;
+  // register-indirect targets known at issue: RTS (PR is current: the control-register hazard holds it until writers commit),
+  // JMP / JSR when the register needs no forwarding; they redirect from here like the statically predicted branches
+  logic jp_iss;
   always_comb begin
     e_n = '0;
     e_n.v = iss;
-    e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ib0_ecode; e_n.pred = ib0.pred;
+    e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ib0_ecode; e_n.pred = ib0.pred | jp_iss;
     e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop);
     e_n.ef = {u.fop == F_CMPEQ || u.fop == F_CMPGT, u.fp, u.fe | u.fpl, u.wr1, u.is_ld, u.mulk != MU_NONE, u.br && u.bk == B_RTE, srw_of(u)};
     e_n.ef[7:4] = e_n.ef[7:4] & {4{~ib0_ex}};
@@ -325,37 +389,85 @@ module sh4_core
     e_n.sa = (ib0.agb != 2'd0) ? 2'b00 : fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1);
     e_n.vb = u.b_imm ? u.imm : u.sd_r0 ? bvr : bvb;
     e_n.sb = u.b_imm ? 2'b00 : u.sd_r0 ? fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1) : fsel(ib0.pb, ex_w0, e.pw0, m_p0, m_p1);
-    if (u.br) begin     // branch target = va + vb, arranged here
-      case (u.bk)
-        B_JMP, B_JSR:   begin e_n.vb = 32'd0; e_n.sb = 2'b00; end
-        B_BRAF, B_BSRF: begin e_n.vb = ib0.pc + 32'd4; e_n.sb = 2'b00; end
-        B_RTS:          begin e_n.va = pr_r; e_n.sa = 2'b00; e_n.vb = 32'd0; e_n.sb = 2'b00; end
-        B_RTE:          begin e_n.va = spc;  e_n.sa = 2'b00; e_n.vb = 32'd0; e_n.sb = 2'b00; end
-        B_TRAPA:        ;
-        default:        begin e_n.va = u.imm; e_n.sa = 2'b00; e_n.vb = 32'd0; e_n.sb = 2'b00; end
-      endcase
-    end
     case (ib0.agi)
       3'd2:    begin e_n.vr = bvr;                              e_n.sr = fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1); end
       3'd1:    begin e_n.vr = u.imm;                            e_n.sr = 2'b00; end
       3'd3:    begin e_n.vr = (u.sz == 2'd0) ? 32'hFFFFFFFF : (u.sz == 2'd1) ? 32'hFFFFFFFE : 32'hFFFFFFFC; e_n.sr = 2'b00; end
       default: begin e_n.vr = 32'd0;                            e_n.sr = 2'b00; end
     endcase
-    e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb; e_n.sqs = ib0.sqstep;
+    if (u.br) begin     // branch target = va + vr (the address adder), arranged here
+      e_n.vr = (u.bk == B_BRAF || u.bk == B_BSRF) ? ib0.pc + 32'd4 : 32'd0; e_n.sr = 2'b00;
+      case (u.bk)
+        B_JMP, B_JSR, B_BRAF, B_BSRF, B_TRAPA: ;
+        B_RTS:          begin e_n.va = pr_r; e_n.sa = 2'b00; end
+        B_RTE:          begin e_n.va = spc;  e_n.sa = 2'b00; end
+        default:        begin e_n.va = u.imm; e_n.sa = 2'b00; end
+      endcase
+    end
+    e_n.sa2 = e_n.sa; e_n.sb2 = e_n.sb; e_n.sqs = ib0.sqstep; e_n.sal = {4{e_n.sa}}; e_n.sbl = {4{e_n.sb}};
+    // the ALU's second operand: a control register read now (STC / STS: the ALU moves it), minus the size for @-Rn (the ALU
+    // forms the new pointer), otherwise vb.  The result select then has three inputs (adder, shifter, other ALU ops).
+    e_n.vba = e_n.vb;
+    if (u.crr) begin e_n.vba = cr_iss; e_n.sbl = 8'd0; e_n.u.aop = A_MOV; end
+    if (is_memop(u) && u.am == AM_PRE) begin e_n.vba = e_n.vr; e_n.sbl = 8'd0; e_n.u.aop = A_ADD; end
+    begin
+      logic [31:0] shb;                          // Rm with the MEM-stage result bypassed (only bits 31 and 4:0 are used)
+      shb = (m_p0.en && m_p0.idx == ib0.pb) ? m_p0.data : bvb;
+      e_n.shn = shb[31]; e_n.sha = shb[31] ? ~shb[4:0] : shb[4:0];
+    end
+    jp_iss = u.br & ((u.bk == B_RTS) | ((u.bk == B_JMP || u.bk == B_JSR) && fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1) == 2'b00));
+    e_n.pred = ib0.pred | jp_iss;
+    begin
+      logic s_sum, s_shd;
+      s_sum = (u.aop == A_ADD) | (u.aop == A_ADDC) | (u.aop == A_ADDV) | (u.aop == A_SUB) | (u.aop == A_SUBC) | (u.aop == A_SUBV) |
+              (u.aop == A_NEG) | (u.aop == A_NEGC) | (u.aop == A_DT) | (u.aop == A_DIV1);
+      s_shd = (u.aop == A_SHAD) | (u.aop == A_SHLD);
+      e_n.ts = 16'd0;
+      if (u.is_alu) case (u.aop)
+        A_ADDC:          e_n.ts[0] = 1'b1;
+        A_SUBC, A_NEGC:  e_n.ts[1] = 1'b1;
+        A_ADDV, A_SUBV:  e_n.ts[2] = 1'b1;
+        A_DT:            e_n.ts[3] = 1'b1;
+        A_DIV1:          e_n.ts[4] = 1'b1;
+        default:         e_n.ts[5] = 1'b1;
+      endcase
+      else case (u.aop)
+        M_EQ:  e_n.ts[6] = 1'b1;   M_HS:  e_n.ts[7] = 1'b1;   M_GE:  e_n.ts[8] = 1'b1;   M_HI:  e_n.ts[9] = 1'b1;
+        M_GT:  e_n.ts[10] = 1'b1;  M_PZ:  e_n.ts[11] = 1'b1;  M_PL:  e_n.ts[12] = 1'b1;  M_STR: e_n.ts[13] = 1'b1;
+        M_TST: e_n.ts[14] = 1'b1;  M_SETT: e_n.ts[15] = 1'b1; default: ;
+      endcase
+      if (is_memop(u))   e_n.rs = 6'b000001;                     // @Rm+ / @-Rn: the pointer from the adder
+      else if (u.is_alu) e_n.rs = s_sum ? 6'b000001 : s_shd ? 6'b000010 : 6'b000100;
+      else if (u.crr)    e_n.rs = 6'b000100;                     // the control register, moved by the ALU
+      else               e_n.rs = 6'b000000;
+    end
   end
 
   // ISS-stage branch events
   logic br_iss;  logic [31:0] ri_tgt;
-  assign br_iss = iss & u.br & ~ib0_ex & ib0.pred;
-  assign ri_tgt = u.imm;
+  assign br_iss = iss & u.br & ~ib0_ex & jp_iss;              // (the static predictions redirect from DEC)
+  // The target of such a branch is not kept in a register of its own: in the clock its redirect acts the branch is in EX and
+  // its target is e.va (PR, or the register read at issue, which needed no forwarding).
+  assign ri_tgt = (u.bk == B_RTS) ? pr_r : bva;               // (for the check below)
+`ifdef VERILATOR
+  logic [31:0] ri_chk;
+  always_ff @(posedge clk) begin
+    ri_chk <= ri_tgt;
+    if (!rst_any && rr_i_v && (e.va != ri_chk || e.sa2 != 2'b00)) $error("ISS redirect: e.va is not the target: %h %h", e.va, ri_chk);
+  end
+`endif
 
   // =====================================================================================
   //  EX
   // =====================================================================================
   logic [31:0] opa, opb, opr, opa2, opb2;     // opa / opb: ALU and compare; opa2 / opb2: address, branch, multiplier, store data
   always_comb begin
-    case (e.sa) 2'd0: opa = e.va; 2'd1: opa = m_p0.data; 2'd2: opa = w_p0.data; default: opa = w_p1.data; endcase
-    case (e.sb) 2'd0: opb = e.vb; 2'd1: opb = m_p0.data; 2'd2: opb = w_p0.data; default: opb = w_p1.data; endcase
+    for (int k = 0; k < 4; k++) begin          // one select copy per byte lane
+      case (e.sal[2*k +: 2]) 2'd0: opa[8*k +: 8] = e.va[8*k +: 8]; 2'd1: opa[8*k +: 8] = m_p0.data[8*k +: 8];
+                             2'd2: opa[8*k +: 8] = w_p0.data[8*k +: 8]; default: opa[8*k +: 8] = w_p1.data[8*k +: 8]; endcase
+      case (e.sbl[2*k +: 2]) 2'd0: opb[8*k +: 8] = e.vba[8*k +: 8]; 2'd1: opb[8*k +: 8] = m_p0.data[8*k +: 8];
+                             2'd2: opb[8*k +: 8] = w_p0.data[8*k +: 8]; default: opb[8*k +: 8] = w_p1.data[8*k +: 8]; endcase
+    end
     case (e.sa2) 2'd0: opa2 = e.va; 2'd1: opa2 = m_p0.data; 2'd2: opa2 = w_p0.data; default: opa2 = w_p1.data; endcase
     case (e.sb2) 2'd0: opb2 = e.vb; 2'd1: opb2 = m_p0.data; 2'd2: opb2 = w_p0.data; default: opb2 = w_p1.data; endcase
     case (e.sr) 2'd0: opr = e.vr; 2'd1: opr = m_p0.data; 2'd2: opr = w_p0.data; default: opr = w_p1.data; endcase
@@ -370,23 +482,38 @@ module sh4_core
     if (m.v && m.mq_we) begin m_f = m.m_val; q_f = m.q_val; end
   end
 
-  logic [31:0] alu_b, alu_res, mt_res;  logic alu_t, alu_m, alu_q, mt_t;
+  logic [31:0] alu_b, alu_res, mt_res, alu_sum, alu_shd, alu_oth;  logic alu_tsum, alu_toth, a_tc, a_tv, a_tdt, a_td1;
+  logic c_eq, c_ltu, c_lts, c_pz, c_pl, c_str, c_tst;  logic alu_t, alu_m, alu_q, mt_t;
   assign alu_b = opb;                       // immediates are put in the operand at issue
-  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .t_out(alu_t), .m_out(alu_m), .q_out(alu_q));
-  sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t));
+  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .t_sum(alu_tsum), .t_oth(alu_toth), .t_c(a_tc), .t_v(a_tv), .t_dt(a_tdt), .t_d1(a_td1), .m_out(alu_m), .q_out(alu_q));
+  sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t), .c_eq, .c_ltu, .c_lts, .c_pz, .c_pl, .c_str, .c_tst);
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)
-  logic [31:0] ls_ea, ls_ptr, ls_sd, ls_szb, ls_pinc;
+  logic [31:0] ls_ea, ls_sd;
   logic        ls_aerr, ls_user_viol;
   logic [31:0] fpu_st_data;
-  assign ls_szb  = (e.u.sz == 2'd0) ? 32'd1 : (e.u.sz == 2'd1) ? 32'd2 : 32'd4;
-  assign ls_pinc = (e.u.am == AM_PRE) ? (32'd0 - ls_szb) : ls_szb;
   assign ls_ea   = opa2 + opr;
-  assign ls_ptr  = opa2 + ls_pinc;
   assign ls_sd   = e.u.fps ? fpu_st_data : opb2;
-  logic ls_core_sel, ls_creg_sel;
-  assign ls_core_sel = (ls_ea[31:8] == 24'hFF0000) && (ls_ea[7:2] == 6'h03 || ls_ea[7:2] == 6'h08 || ls_ea[7:2] == 6'h09 || ls_ea[7:2] == 6'h0A);
-  assign ls_creg_sel = ((ls_ea[31:16] == 16'hFF00) && !ls_core_sel) || (ls_ea[31:27] == 5'b11110);
+  // region of the address: "slice of a + b == K" without waiting for the carry chain.  With d = x ^ y ^ K, the sum of the slice
+  // (carry in c) equals K exactly when d[0] == c and d[i+1] == majority(x[i], y[i], d[i]) = (x & y | (x ^ y) & ~K)[i].
+  function automatic logic sum_eq24(input logic [23:0] x, input logic [23:0] y, input logic c, input logic [23:0] k);
+    logic [23:0] d, g;
+    d = x ^ y ^ k; g = (x & y) | ((x ^ y) & ~k);
+    sum_eq24 = (d == {g[22:0], c});
+  endfunction
+  logic ls_core_sel, ls_creg_sel, ls_pg24, ls_pg16;  logic [8:0] ls_lo8;  logic [16:0] ls_lo16;
+  assign ls_lo8  = {1'b0, opa2[7:0]} + {1'b0, opr[7:0]};
+  assign ls_lo16 = {1'b0, opa2[15:0]} + {1'b0, opr[15:0]};
+  assign ls_pg24 = sum_eq24(opa2[31:8], opr[31:8], ls_lo8[8], 24'hFF0000);               // ls_ea[31:8]  == FF0000
+  assign ls_pg16 = sum_eq24({8'd0, opa2[31:16]}, {8'd0, opr[31:16]}, ls_lo16[16], 24'h00FF00);  // ls_ea[31:16] == FF00
+  assign ls_core_sel = ls_pg24 && (ls_ea[7:2] == 6'h03 || ls_ea[7:2] == 6'h08 || ls_ea[7:2] == 6'h09 || ls_ea[7:2] == 6'h0A);
+  // (the cache-array window F0000000-F7FFFFFF is not built: its loads read 0 and its stores are dropped, like the rest of P4)
+  assign ls_creg_sel = ls_pg16 && !ls_core_sel;
+  assign dr_regpg = ls_pg24;
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (dr_req && (ls_pg24 != (ls_ea[31:8] == 24'hFF0000) || ls_pg16 != (ls_ea[31:16] == 16'hFF00)))
+    $error("region compare: %h", ls_ea);
+`endif
   assign ls_user_viol = ~sr_md & ls_ea[31] & (ls_ea[31:26] != 6'b111000);
   assign ls_aerr = ev & is_memop(e.u) & (((e.u.is_ld | e.u.is_st) & ((e.u.sz == 2'd1 && ls_ea[0]) || (e.u.sz == 2'd2 && ls_ea[1:0] != 2'b00)))
                       | ((e.u.is_ld | e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_PREF) & ls_user_viol));
@@ -394,8 +521,8 @@ module sh4_core
   always_comb begin
     case (e.u.sz)
       2'd0: begin st_data_l = {4{ls_sd[7:0]}}; st_be_l = 4'b0001 << ls_ea[1:0]; end
-      2'd1: begin st_data_l = big_endian ? {2{bswap16(ls_sd[15:0])}} : {2{ls_sd[15:0]}}; st_be_l = ls_ea[1] ? 4'b1100 : 4'b0011; end
-      default: begin st_data_l = big_endian ? bswap32(ls_sd) : ls_sd; st_be_l = 4'b1111; end
+      2'd1: begin st_data_l = be_m ? {2{bswap16(ls_sd[15:0])}} : {2{ls_sd[15:0]}}; st_be_l = ls_ea[1] ? 4'b1100 : 4'b0011; end
+      default: begin st_data_l = be_m ? bswap32(ls_sd) : ls_sd; st_be_l = 4'b1111; end
     endcase
   end
   assign dr_req  = ev & is_memop(e.u);       // speculative: faults and on-chip registers are sorted out in MEM
@@ -404,16 +531,6 @@ module sh4_core
   assign dr_size = e.u.sz;
 
   // control-register read
-  logic [31:0] cr_val;
-  always_comb begin
-    case (e.u.cr)
-      CR_SR:   cr_val = {sr_val[31:10], m_f, q_f, sr_val[7:1], t_f};
-      CR_GBR:  cr_val = gbr;      CR_VBR:  cr_val = vbr;     CR_SSR:  cr_val = ssr;   CR_SPC: cr_val = spc;
-      CR_SGR:  cr_val = sgr;      CR_DBR:  cr_val = dbr;     CR_MACH: cr_val = mach;  CR_MACL: cr_val = macl;
-      CR_PR:   cr_val = pr_r;     CR_FPUL: cr_val = fpul_o;  CR_FPSCR:cr_val = fpscr_o;
-      default: cr_val = 32'd0;
-    endcase
-  end
 
   // branch resolution (EX); the redirect itself is registered
   logic        br_v, br_jump, br_cond, br_taken, br_redir;
@@ -427,16 +544,18 @@ module sh4_core
       B_BF:    br_taken = ~t_f;
       default: br_taken = 1'b1;
     endcase
-    br_tgt_act = opa2 + opb2;                  // the operands were arranged at issue
+    br_tgt_act = ls_ea;                        // the operands were arranged at issue
     br_fall = e.pc + (e.u.dly ? 32'd4 : 32'd2);
   end
-  assign br_redir = br_v & (br_jump | (br_cond & (br_taken != e.pred)));
+  assign br_redir = br_v & ((br_jump & ~e.pred) | (br_cond & (br_taken != e.pred)));
   assign re_tgt   = br_taken ? br_tgt_act : br_fall;
 
   // multiplier
   logic        mul_start, mul_wr_h, mul_wr_l;
   logic [31:0] mul_wd;
-  assign mul_start = ev & (e.u.mulk != MU_NONE) & ~x_start & ~rp_v & ~miss;   // an instruction younger than a missing load must not start anything
+  // (no load can be in MEM behind a multiply or FP operation in EX: they do not issue while a load is in EX, hz_misc; so a miss
+  // never cancels them, only an exception or a replay flush)
+  assign mul_start = ev & (e.u.mulk != MU_NONE) & ~x_start & ~rp_v;
   sh4_mul mulu (.clk(clk), .rst(rst_any), .start(mul_start), .kind(e.u.mulk), .a(opa2), .b(opb2), .sbit(sr_s),
                 .wr_h(mul_wr_h), .wr_l(mul_wr_l), .wdata(mul_wd), .mach(mach), .macl(macl), .busy(mul_busy));
 
@@ -447,8 +566,8 @@ module sh4_core
   logic [31:0] ld_val;
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
   generate if (FPU) begin : g_fpu
-    sh4_fpu fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | miss | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
+    sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
@@ -465,11 +584,9 @@ module sh4_core
   port_t mp0_n, mp1_n;
   always_comb begin
     logic [31:0] w0d;
-    if (is_memop(e.u))   w0d = ls_ptr;
-    else if (e.u.is_alu) w0d = alu_res;
-    else if (e.u.is_mt)  w0d = mt_res;
-    else if (e.u.crr)    w0d = cr_val;
-    else                 w0d = 32'd0;
+    // one-hot select decided at issue (e.rs): @-Rn writes the address, @Rm+ the ALU's base + size
+    w0d = ({32{e.rs[0]}} & alu_sum) | ({32{e.rs[1]}} & alu_shd) | ({32{e.rs[2]}} & alu_oth) |
+          32'd0;                                                     // (MT ops write only T; MOV Rm,Rn is an ALU move)
     mp0_n = '{en: ev & e.u.wr0, ld: 1'b0, idx: e.pw0, data: w0d};
     mp1_n = '{en: ev & e.u.wr1, ld: 1'b1, idx: e.pw1, data: 32'd0};
   end
@@ -493,10 +610,21 @@ module sh4_core
     m_n.memop = is_memop(e.u);
     m_n.mem_int = is_memop(e.u) & ls_core_sel;
     m_n.creg    = is_memop(e.u) & ls_creg_sel;
+    m_n.rsel    = {1'b0, ls_core_sel & (ls_ea[7:2] == 6'h0A), ls_core_sel & (ls_ea[7:2] == 6'h09),
+                   ls_core_sel & (ls_ea[7:2] == 6'h08), ls_core_sel & (ls_ea[7:2] == 6'h03)};
     m_n.ld = is_memop(e.u) & e.u.is_ld;
     m_n.ld_sz = e.u.sz; m_n.ld_sx = e.u.sx;
+    case (e.u.sz)
+      2'd0:    begin m_n.lb0 = 4'b0001 << ls_ea[1:0]; m_n.lb1 = 2'b00; m_n.lhi = 1'b0; m_n.lsb = e.u.sx ? (4'b0001 << ls_ea[1:0]) : 4'b0000; end
+      2'd1:    begin m_n.lb0 = ls_ea[1] ? 4'b0100 : 4'b0001; m_n.lb1 = ls_ea[1] ? 2'b10 : 2'b01; m_n.lhi = 1'b0;
+                     m_n.lsb = e.u.sx ? (ls_ea[1] ? 4'b1000 : 4'b0010) : 4'b0000; end
+      default: begin m_n.lb0 = 4'b0001; m_n.lb1 = 2'b01; m_n.lhi = 1'b1; m_n.lsb = 4'b0000; end
+    endcase
     m_n.fpl = is_memop(e.u) & e.u.fpl; m_n.fn5 = e.u.fn;
-    m_n.t_we = e.u.wr_t; m_n.t_val = e.u.is_alu ? alu_t : mt_t;
+    m_n.t_we = e.u.wr_t;
+    m_n.t_val = (e.ts[0] & a_tc) | (e.ts[1] & ~a_tc) | (e.ts[2] & a_tv) | (e.ts[3] & a_tdt) | (e.ts[4] & a_td1) | (e.ts[5] & alu_toth) |
+                (e.ts[6] & c_eq) | (e.ts[7] & ~c_ltu) | (e.ts[8] & ~c_lts) | (e.ts[9] & ~c_ltu & ~c_eq) | (e.ts[10] & ~c_lts & ~c_eq) |
+                (e.ts[11] & c_pz) | (e.ts[12] & c_pl) | (e.ts[13] & c_str) | (e.ts[14] & c_tst) | e.ts[15];
     m_n.mq_we = e.u.wr_mq; m_n.m_val = alu_m; m_n.q_val = alu_q;
     m_n.cw = e.u.crw; m_n.cr = e.u.cr;
     m_n.wpr = e.u.wpr;
@@ -520,12 +648,21 @@ module sh4_core
   always_comb begin
     case (m.ea[7:2])
       6'h03:   int_rdata = reg_tea;
-      6'h08:   int_rdata = reg_tra;
-      6'h09:   int_rdata = reg_expevt;
-      6'h0A:   int_rdata = reg_intevt;
+      6'h08:   int_rdata = {22'd0, reg_tra, 2'b00};
+      6'h09:   int_rdata = {20'd0, reg_expevt};
+      6'h0A:   int_rdata = {20'd0, reg_intevt};
       default: int_rdata = 32'd0;
     endcase
-    raw_ld = m_mem_int ? int_rdata : m_creg ? creg_rdata : dr_data;
+    // dr_data is zero for the core's own registers and carries the cache-block registers (sh4_dcache); OR the core's in
+    raw_ld = ({32{m.rsel[0]}} & reg_tea) | ({32{m.rsel[1]}} & {22'd0, reg_tra, 2'b00}) | ({32{m.rsel[2]}} & {20'd0, reg_expevt}) |
+             ({32{m.rsel[3]}} & {20'd0, reg_intevt}) | dr_data;
+    if (!BE) begin                       // little endian: AND-OR with the selects decided in EX
+      logic sgn;
+      sgn = |(m.lsb & {raw_ld[31], raw_ld[23], raw_ld[15], raw_ld[7]});
+      ld_val[7:0]   = ({8{m.lb0[0]}} & raw_ld[7:0]) | ({8{m.lb0[1]}} & raw_ld[15:8]) | ({8{m.lb0[2]}} & raw_ld[23:16]) | ({8{m.lb0[3]}} & raw_ld[31:24]);
+      ld_val[15:8]  = m.lb1[0] ? raw_ld[15:8] : m.lb1[1] ? raw_ld[31:24] : {8{sgn}};
+      ld_val[31:16] = m.lhi ? raw_ld[31:16] : {16{sgn}};
+    end else
     case (m.ld_sz)
       2'd0: begin
         logic [7:0] b;
@@ -535,18 +672,22 @@ module sh4_core
       2'd1: begin
         logic [15:0] h;
         h = m.ea[1] ? raw_ld[31:16] : raw_ld[15:0];
-        if (big_endian) h = bswap16(h);
+        if (be_m) h = bswap16(h);
         ld_val = m.ld_sx ? {{16{h[15]}}, h} : {16'd0, h};
       end
-      default: ld_val = big_endian ? bswap32(raw_ld) : raw_ld;
+      default: ld_val = be_m ? bswap32(raw_ld) : raw_ld;
     endcase
   end
-  logic [31:0] ld_w;  assign ld_w = big_endian ? bswap32(raw_ld) : raw_ld;      // FP loads are always words
+  logic [31:0] ld_w;  assign ld_w = be_m ? bswap32(raw_ld) : raw_ld;      // FP loads are always words
   assign dr_xflush = x_start;
   assign dr_mv   = m.v & m.ld & ~ex_any & ~rp_v;
-  assign miss    = dr_mv & dr_miss;
+  // store-queue conflict: such an access already passed issue when the burst started (dw_full is checked at issue only)
+  logic sq_conf;
+  assign sq_conf = m.v & m.st & ~ex_any & ~rp_v & (m.ea[31:26] == 6'b111000) & dw_sqbusy &
+                   ((m.st_op == 3'd2) | ((m.st_op == 3'd0) & (m.ea[5] == dw_sqsel)));
+  assign miss    = (dr_mv & dr_miss) | sq_conf;
   assign dr_done = dr_mv & ~dr_miss;       // dr_miss must be 0 for the on-chip register space
-  assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg;
+  assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg & ~sq_conf;
   assign dw_addr = m.ea; assign dw_data = m.wdat; assign dw_be = m.st_be; assign dw_op = m.st_op;
   assign creg_we    = ok & m.st & m_creg & (m.st_op == 3'd0);
   assign creg_re    = ok & m.ld & m_creg;
@@ -591,7 +732,7 @@ module sh4_core
   assign nmi_in = nmi_req_r & ~irq_ack & ~ack_d1 & ~ack_d2;
   assign lvl_ok = irq_in & (irq_lvl_r > sr_imask);
   assign irq_ok = sleep_q ? (nmi_in | lvl_ok) : ((nmi_in & (~sr_bl | nmi_bl_en_r)) | (lvl_ok & ~sr_bl));
-  assign boundary = ~ib0.ds & ~(ib0.v & ib0.sq & (ib0.sqstep != 3'd0)) & ~rr_any & ~rp_wait & ~(ib0.v & ib0.u.br & ib0.u.dly & 1'b0);
+  assign boundary = ~(ib0.v & ib0.ds) & ~(~ib0.v & dq_v & dec_ds) & ~(ib0.v ? (ib0.sq & (ib0.sqstep != 3'd0)) : (dq_v & (dstep != 3'd0))) & ~rr_any & ~rp_wait;
   logic irq_ok_r;                                           // the acceptance condition one cycle old (the pipe is drained before it is acted on)
   always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any;
   assign irq_hold = irq_ok_r & boundary & ~x_busy;
@@ -613,9 +754,8 @@ module sh4_core
   // =====================================================================================
   logic        rh_r;                      // replay_hold, registered
   always_ff @(posedge clk) rh_r <= replay_hold;
-  logic        fe_redir, keep_ds, tgt_fault, credit, iaerr_seq, pz_seq, resp_ok, pzw, dec_take, ib_room, flush_ib;
+  logic        fe_redir, tgt_fault, credit, iaerr_seq, pz_seq, resp_ok, pzw, dec_take;
   logic [31:0] tgt_f;
-  logic [3:0]  qh_n;
   logic [2:0]  off_r, enq_n;
   logic [15:0] hw [4];
   always_comb begin
@@ -624,18 +764,24 @@ module sh4_core
     if (x_fire)                      tgt_f = x_tgt;
     else if (rp_v)                   tgt_f = rp_pc;                    // (the real re-fetch waits for rp_wait to clear below)
     else if (rr_e_v)                 tgt_f = rr_e_tgt;
-    else if (rr_i_v)                 tgt_f = rr_i_tgt;
+    else if (rr_i_v)                 tgt_f = e.va;
     else if (rp_wait & ~rh_r) tgt_f = rp_pc;
+    else if (rr_q_v)                 tgt_f = rr_q_tgt;
+    else if (d_go)                   tgt_f = rr_id_tgt;
     else begin                       tgt_f = 32'd0; fe_redir = 1'b0; end
   end
-  assign keep_ds   = ib0.v & ib0.ds & ~pop & ~x_fire & ~rp_v;       // the delay slot of a redirecting branch stays unless it leaves now
+  assign d_go     = rr_d_v & (~rr_d_dly | (dq_v & dec_ds));
+  assign fe_qg    = rr_q_v & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_wait & ~rh_r);  // the DQ prediction acts now
+  assign fe_dg    = d_go & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_wait & ~rh_r) & ~rr_q_v;   // the DEC prediction acts now
+  assign ib_flush = fe_redir & ~fe_dg & ~fe_qg;                                       // (they keep the issue register)
+  assign dq_keep  = kd | (fe_dg & rr_d_dly) | fe_qg;                                  // the delay slot / the branch in DQ stays
   assign tgt_fault = ~x_fire & (tgt_f[0] | (~sr_md & tgt_f[31]));
-  assign credit    = ({1'b0, qc} + {1'b0, f_infl, 2'b00} + 6'd4) <= 6'd16;
+  assign credit    = (6'(qc) + {1'b0, f_infl, 2'b00} + 6'd4) <= 6'(FQ);
   assign iaerr_seq = ~sr_md & fa[28];
   assign pz_seq    = ~f_halt & credit & iaerr_seq & (f_infl == 3'd0);
   // a branch redirect issues the fetch of its target in the same cycle (the fetch queue has just been flushed)
   logic fe_fast;
-  assign fe_fast   = (rr_e_v | rr_i_v) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
+  assign fe_fast   = (rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
   assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_wait);
   assign if_addr   = fe_fast ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
   assign if_tag    = fe_fast ? {1'b0, tgt_f[2:1]} : {1'b0, f_off};
@@ -644,14 +790,39 @@ module sh4_core
   assign enq_n     = resp_ok ? (3'd4 - off_r) : 3'd0;
   assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
   assign pzw       = pz_pend | pz_seq;
-  assign ib_room   = (!ib0.v) | (!ib1.v);
-  assign dec_take  = dq_v & ib_room & ~srw_pend & ~fe_redir & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
+  assign dec_take  = dq_v & (~ib0.v | iss) & ~srw_pend & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
   logic dq_load;
   logic byp;
-  assign byp       = resp_ok & (qc == 5'd0) & ~pzw;                       // the first halfword of a response goes straight to the output register
-  assign dq_load   = ((qc != 5'd0) | byp) & (~dq_v | dec_take) & ~fe_redir & ~x_start;
+  assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
+  assign dq_load   = ((qc != '0) | byp) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start;
+  // the queue count for both values of the (late) response flag, selected last
+  // ... and for both values of 'iss' (where no redirect or exception start is acting: the branch that updates qc)
+  logic dt_base, dc_i0, dc_i1;  logic [QB:0] qc_00, qc_01, qc_10, qc_11;      // qc_<response><iss>
+  assign dt_base = dq_v & ~srw_pend & ~x_busy & ~rp_wait & ~rp_v;
+  assign dc_i0 = ~dq_v | (dt_base & ~ib0.v & d_last);
+  assign dc_i1 = ~dq_v | (dt_base & d_last);
+  assign qc_00 = qc - (QB+1)'((qc != '0) & dc_i0) + (QB+1)'(pzw);
+  assign qc_01 = qc - (QB+1)'((qc != '0) & dc_i1) + (QB+1)'(pzw);
+  assign qc_10 = qc - (QB+1)'(((qc != '0) | ~pzw) & dc_i0) + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw);
+  assign qc_11 = qc - (QB+1)'(((qc != '0) | ~pzw) & dc_i1) + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw);
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && !x_start && !fe_redir &&
+      ((resp_ok ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00)) != qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw)))
+    $error("queue count candidates disagree");
+`endif
+  function automatic logic dly_of(input logic [15:0] x);      // delayed branch (flat from the opcode)
+    dly_of = (x[15:12] == 4'hA) | (x[15:12] == 4'hB) | (x[15:8] == 8'h8D) | (x[15:8] == 8'h8F) |
+             (x[15:12] == 4'h0 && x[7:0] == 8'h23) | (x[15:12] == 4'h0 && x[7:0] == 8'h03) |                // BRAF BSRF
+             (x[15:12] == 4'h4 && (x[7:0] == 8'h2B || x[7:0] == 8'h0B)) | (x == 16'h000B) | (x == 16'h002B);  // JMP JSR RTS RTE
+  endfunction
+  assign ld_ir = byp ? hw[off_r[1:0]] : q_h[qh];
+  assign ld_pz = byp ? 1'b0 : q_pz[qh];
+  assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
+  // (from the queue only: a halfword that comes straight from a response is predicted in DEC)
+  assign pq = BP & (qc != '0) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start & ~q_pz[qh] & ~ld_ds &
+              ((q_h[qh][15:8] == 8'h89) | (q_h[qh][15:8] == 8'h8B)) & q_h[qh][7] & ~(&q_h[qh][6:1]);
   always_comb begin
-    for (int j = 0; j < 4; j++) hw[j] = big_endian ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
+    for (int j = 0; j < 4; j++) hw[j] = be_m ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
   end
 
   // =====================================================================================
@@ -659,63 +830,59 @@ module sh4_core
   // =====================================================================================
   // issue-buffer update.  Everything is decided from registered state except 'iss' (the last select): the candidates for the
   // "issued" and "not issued" cases are formed first.
-  ibe_t ib0_n, ib1_n, ib0_z, ib0_y, ib1_w1, ib1_w0, ib0_x;
-  logic k0;
-  assign k0 = ib0.v & ib0.ds & ~x_fire & ~rp_v;           // the delay slot of a redirecting branch is kept
-  always_comb begin
-    // popped (iss with the last micro-op): ib0 <= ib1, or the instruction decoded now when ib1 is empty
-    ib0_x  = (dec_take & ~ib1.v) ? d_ent : ib1;
-    ib1_w1 = (dec_take & ib1.v) ? d_ent : '0;
-    // not popped: ib0 stays (or takes the decoded instruction when empty); the decoded one goes to ib1 behind a valid ib0
-    ib0_y  = (dec_take & ~ib0.v) ? d_ent : ib0;
-    ib1_w0 = (dec_take & ib0.v) ? d_ent : ib1;
-    // flush by a redirect
-    if (fe_redir) begin
-      ib1_w1 = '0; ib1_w0 = '0;
-      ib0_x  = '0;
-      ib0_y  = k0 ? ib0 : '0;
-    end
-    // issued: pop (last micro-op) or step to the next micro-op
-    ib0_z = ib0.sqlast ? ib0_x : nx;
-    if (fe_redir) ib0_z = ib0.sqlast ? '0 : (k0 ? nx : '0);
-    ib0_n = iss ? ib0_z : ib0_y;
-    ib1_n = (iss & ib0.sqlast) ? ib1_w1 : ib1_w0;
-  end
+  // the delay slot of a redirecting delayed branch is kept, all of its micro-ops: the one in ib0 and the rest still in DQ
+  logic k0, kd;
+  assign k0 = ib0.v & ib0.ds & rr_keep & ~x_fire & ~rp_v;
+  assign kd = dq_v & dec_ds & rr_keep & ~x_fire & ~rp_v & (~ib0.v | k0);
+  // the data is loaded (clock enable dec_take) or held; an entry that leaves without a successor keeps its data, invalid
+  logic ib0_vn;
+  assign ib0_vn = dec_take ? 1'b1 : ib_flush ? (k0 & ~iss & ib0.v) : (ib0.v & ~iss);
 
   always_ff @(posedge clk) begin
     if (rst_any) begin
-      nx_ok <= 1'b0; e <= '0; m <= '0; m_p0 <= '0; m_p1 <= '0; w_p0 <= '0; w_p1 <= '0; ib0 <= '0; ib1 <= '0; e_kill <= 1'b0;
+      e.v <= 1'b0; m.v <= 1'b0; m_p0.en <= 1'b0; m_p1.en <= 1'b0; w_p0.en <= 1'b0; w_p1.en <= 1'b0; ib0.v <= 1'b0; e_kill <= 1'b0;   // (valid bits only)
       sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF;
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
-      vbr <= 32'd0; reg_expevt <= rst_n ? 32'h20 : 32'h0;
+      vbr <= 32'd0; reg_expevt <= rst_n ? 12'h20 : 12'h0;
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
-      qh <= 4'd0; qt <= 4'd0; qc <= 5'd0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
+      qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
-      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0;
+      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
-      ib0 <= ib0_n; ib1 <= ib1_n;
-      nx <= (iss & ~ib0.sqlast) ? sx2_ent : sx_ent;
-      nx_ok <= (iss & ~ib0.sqlast) | ~((iss & ib0.sqlast) | (~ib0.v & dec_take) | (fe_redir & ~k0));
-      e <= (x_start | rp_v) ? '0 : e_n;
+      if (dec_take) ib0 <= d_ent;
+      ib0.v <= ib0_vn;
+      if (x_start) ib0.pr <= 5'd23;             // R15 is read through the R0 port for SGR (ib0 is discarded at x_fire)
+      e <= e_n; if (x_start | rp_v) e.v <= 1'b0;          // (every use of a bundle's fields is qualified by its valid bit)
       e_kill <= br_redir & ~e.u.dly & ~x_start & ~rp_v & ~miss;
       m <= m_n;
-      m_p0 <= (x_start | rp_v) ? '0 : mp0_n;
-      m_p1 <= (x_start | rp_v) ? '0 : mp1_n;
+      m_p0 <= mp0_n; m_p1 <= mp1_n;
+      if (x_start | rp_v) begin m_p0.en <= 1'b0; m_p1.en <= 1'b0; end
       w_p0 <= wn0; w_p1 <= wn1;
-      if (x_start) begin m <= '0; m_p0 <= '0; m_p1 <= '0; end
-      if (rp_v) begin m <= '0; end
+      if (x_start | rp_v) m.v <= 1'b0;
       // the bundle that was in MEM when a replay flush starts is dropped (ok = 0 through rp_v); EX is cleared above
 
       // ---------------------------------------------------------------- redirect requests (registered)
       rr_e_v <= br_redir & ~x_start & ~rp_v & ~miss;
-      rr_e_tgt <= re_tgt;
+      rr_e_tgt <= re_tgt; rr_e_dly <= e.u.dly;
       rr_i_v <= br_iss & ~x_start;
-      rr_i_tgt <= ri_tgt;
+      rr_i_dly <= u.dly;
+      // (while a DEC prediction waits for its slot, its branch is in ib0: no register-indirect branch is there)
+      if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
+        rr_id_tgt <= d_pc + 32'd4 + ((d_ir[15:13] == 3'b101) ? {{19{d_ir[11]}}, d_ir[11:0], 1'b0} : {{23{d_ir[7]}}, d_ir[7:0], 1'b0});
+      // (a BT / BF without slot is predicted from DQ unless it came straight from a response: then here)
+      if (dec_take & d_ent.pred & ~dec_ds & (dp.dly | ~dq_qp)) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
+      else if (fe_redir | x_start) rr_d_v <= 1'b0;         // acted on, or the branch was flushed by an older redirect
+      rr_q_v <= pq;
+      // (two adders: the queue head and the bypassed response, the late response flag selects last)
+      rr_q_tgt <= fpc + 32'd4 + {{23{q_h[qh][7]}}, q_h[qh][7:0], 1'b0};
+      // marks the instruction in DQ as predicted here (cleared when it leaves DQ)
+      dq_qp <= pq | (dq_qp & ~(dec_take & d_last) & ~(fe_redir & ~dq_keep) & ~x_start);
       rp_v <= miss;
       if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
       if (x_start) rp_arm <= 1'b0;
-      if (miss) begin rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; rp_arm <= 1'b1; end
+      if (dr_mv | (m.v & m.st & ~ex_any & ~rp_v)) begin rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; end   // (the miss flag is late)
+      if (miss) rp_arm <= 1'b1;
       if (rp_v) rp_wait <= 1'b1;
       if (rp_wait & ~rh_r & ~rp_v) rp_wait <= 1'b0;
       if (x_start) begin rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; end
@@ -746,9 +913,9 @@ module sh4_core
         if (m.st && m_mem_int) begin
           case (m.ea[7:2])
             6'h03: reg_tea    <= m.wdat;
-            6'h08: reg_tra    <= m.wdat;
-            6'h09: reg_expevt <= m.wdat;
-            6'h0A: reg_intevt <= m.wdat;
+            6'h08: reg_tra    <= m.wdat[9:2];
+            6'h09: reg_expevt <= m.wdat[11:0];
+            6'h0A: reg_intevt <= m.wdat[11:0];
             default: ;
           endcase
         end
@@ -778,14 +945,14 @@ module sh4_core
       if (x_fire) begin
         case (x_kind)
           2'd0, 2'd1: begin
-            spc <= x_spcv; ssr <= sr_val; sgr <= r15_rf;
-            if (x_kind == 2'd0) reg_expevt <= {20'd0, x_code}; else reg_intevt <= {20'd0, x_code};
+            spc <= x_spcv; ssr <= sr_val; sgr <= bvr;
+            if (x_kind == 2'd0) reg_expevt <= x_code; else reg_intevt <= x_code;
             if (x_has_tea) reg_tea <= x_teav;
-            if (x_is_trapa) reg_tra <= {22'd0, x_tra, 2'b00};
+            if (x_is_trapa) reg_tra <= x_tra;
             sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1;
           end
           default: begin
-            reg_expevt <= 32'h20; sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF; vbr <= 32'd0;
+            reg_expevt <= 12'h20; sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF; vbr <= 32'd0;
           end
         endcase
       end
@@ -799,33 +966,40 @@ module sh4_core
       if (x_start || (fe_redir && !x_fire)) f_stale <= f_infl_n - {2'b00, (fe_fast & if_ready)};
       else if (if_rvalid && f_stale != 3'd0) f_stale <= f_stale - 3'd1;
       // DEC state
-      if (x_start || fe_redir) dec_ds <= 1'b0;
-      else if (dec_take) dec_ds <= dp.dly;
-      if (x_start || fe_redir) dq_v <= 1'b0;
-      else if (dq_load) begin dq_res <= rp_arm & (fpc == rp_ipc); dq_stp <= rp_step; dq_v <= 1'b1; dq_ir <= byp ? hw[off_r[1:0]] : q_h[qh]; dq_pz <= byp ? 1'b0 : q_pz[qh]; dq_pc <= fpc; end
-      else if (dec_take) dq_v <= 1'b0;
+      if (x_start || (fe_redir && !dq_keep)) dec_ds <= 1'b0;
+      else if (dec_take && d_last) dec_ds <= dp.dly;
+      if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
+      else if (dq_load) begin
+        dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
+        dq_v <= 1'b1; dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc;
+      end else if (dec_take) begin
+        if (d_last) dq_v <= 1'b0; else dstep <= dstep + 3'd1;
+        dq_res <= 1'b0;
+      end
       if (x_start) begin
-        f_halt <= 1'b1; pz_pend <= 1'b0; qc <= 5'd0; qt <= qh;
+        f_halt <= 1'b1; pz_pend <= 1'b0; qc <= '0; qt <= qh;
       end else begin
         if (fe_redir) begin
           f_halt <= tgt_fault; pz_pend <= tgt_fault;
           if (fe_fast & if_ready) begin fa <= tgt_f[31:3] + 29'd1; f_off <= 2'd0; end
           else begin fa <= tgt_f[31:3]; f_off <= tgt_f[2:1]; end
           fpc <= tgt_f;
-          qh <= qh; qc <= 5'd0; qt <= qh;
+          qh <= qh; qc <= '0; qt <= qh;
         end else begin
           if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
-          qh <= qh + {3'b000, dq_load}; if (dq_load) fpc <= fpc + 32'd2;
-          qc <= qc - {4'd0, dq_load} + {2'b00, enq_n} + {4'd0, pzw};
-          qt <= qt + {1'b0, enq_n} + {3'b000, pzw};
+          qh <= qh + QB'(dq_load); if (dq_load) fpc <= fpc + 32'd2;
+          // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
+          qc <= (if_rvalid & (f_stale == 3'd0)) ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00);
+
+          qt <= (if_rvalid & (f_stale == 3'd0)) ? qt + QB'(3'd4 - off_r) + QB'(pzw) : qt + QB'(pzw);
           if (pz_pend) pz_pend <= 1'b0;
           if (pz_seq) f_halt <= 1'b1;
         end
         if (resp_ok) begin
           for (int j = 0; j < 4; j++)
             if (j >= off_r) begin
-              q_h[qt + 4'(j) - 4'(off_r)]  <= hw[j];
-              q_pz[qt + 4'(j) - 4'(off_r)] <= 1'b0;
+              q_h[qt + QB'(j) - QB'(off_r)]  <= hw[j];
+              q_pz[qt + QB'(j) - QB'(off_r)] <= 1'b0;
             end
         end
         if (pzw) begin q_h[qt] <= 16'd0; q_pz[qt] <= 1'b1; end

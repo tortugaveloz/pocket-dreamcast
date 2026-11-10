@@ -10,14 +10,15 @@ everything that decides late is registered before it acts**. It is single issue 
 
 ## 1. Pipeline
 
-`rtl/sh4_core.sv` (parameters `BP` static prediction, `FPU`), `rtl/sh4_top.sv` (core + caches).
+`rtl/sh4_core.sv` (parameters `BP` static prediction, `FPU`, `FIPR_SER`, `BE` big-endian support), `rtl/sh4_top.sv` (core +
+caches; parameter `OBS` keeps the testbench observation outputs).
 
 | Stage | Work |
 |---|---|
-| F | fetch queue: 64-bit windows (4 halfwords) from the instruction port, 16 halfword entries, address-error "poisoned" entries; a response goes straight to the DQ register when the queue is empty (bypass) |
-| DQ | output register of the queue: the halfword being decoded |
-| DEC | decode (`sh4_decode.sv`) into an issue-buffer entry (two entries): micro-op, bank-resolved register numbers, the control registers it reads, FPR read-index flags, static prediction (BRA/BSR, BT/BF with a negative displacement), expansion of multi-micro-op instructions |
-| ISS | exception flags (illegal, privileged, FPU disabled: from SR now), hazards, register read with the write-back bypass, **operand arrangement** (below), forwarding selects (registered), FPR operand read |
+| F | fetch queue: 64-bit windows (4 halfwords) from the instruction port, 8 halfword entries, address-error "poisoned" entries; a response goes straight to the DQ register when the queue is empty (bypass). A backward BT/BF without delay slot is recognised as it enters DQ (opcode bits and one adder) and redirects the fetch in the next cycle |
+| DQ | output register of the queue: the halfword being decoded. A multi-micro-op instruction stays here while its micro-ops are decoded, one per cycle (`dstep`) |
+| DEC | decode (`sh4_decode.sv`) into the issue register `ib0` (one entry): micro-op, bank-resolved register numbers, the control registers it reads, FPR read-index flags, static prediction; BRA/BSR and BT/S, BF/S with a negative displacement redirect the fetch from here (registered, acting once the delay slot is in DQ) |
+| ISS | exception flags (illegal, privileged, FPU disabled: from SR now), hazards, register read with the write-back bypass, **operand arrangement** (below), forwarding selects (registered), FPR operand read. RTS, and JMP/JSR whose register needs no forwarding, redirect from here |
 | EX | operand forwarding with the registered selects, ALU / compare / address generation / branch resolution, multiplier and FPU start |
 | MEM | data access result, exceptions, architectural commit |
 | WB | register-file write |
@@ -31,8 +32,10 @@ Real SH-4: five integer stages, two instructions per cycle. Here seven stages in
   immediate (as the second ALU operand), the store data (R0 for the `R0,@(disp,Rn)` forms) and the branch operands (target
   = va + vb: register, register + pc + 4, PR, SPC, or the decoded pc-relative target) into `va/vb/vr`. In EX only the
   forwarding mux (4:1, 2-bit registered select, two copies of the select) remains in front of one adder.
-* **Registered redirects.** A branch resolved in EX, a predicted branch at ISS, a cache replay and an exception request a
-  redirect through a register; the fetch of the target starts in the cycle the request is acted on.
+* **Registered redirects.** A branch resolved in EX, a jump known at ISS, a static prediction in DEC or DQ, a cache replay and an
+  exception request a redirect through a register; the fetch of the target starts in the cycle the request is acted on. Only
+  the delay slot of a *delayed* redirecting branch is kept (in `ib0` and the rest of its micro-ops in DQ); everything else
+  behind the branch is dropped, so a wrong-path slot is never issued (`tests/asm/wrongpath1.S`).
 * **Replay instead of freeze.** A data-cache miss does not stop the pipeline: the load is flushed with everything behind it
   and fetched again after `replay_hold` drops (the line has arrived). No signal fans out from the cache to the whole core.
   Multi-micro-op instructions are built so that a replay from the instruction's first micro-op is harmless (the loads come
@@ -40,26 +43,33 @@ Real SH-4: five integer stages, two instructions per cycle. Here seven stages in
 * **Decode-time flags.** Everything the issue logic needs about the instruction in E and M (does it read/write SR, is it an
   RTE, a multiply, an FP op, a load that writes a register ...) is a registered bit (`ef`), not a decode of the uop.
 * **Deferred exception flags.** Illegal/privileged/FPU-disabled are evaluated at ISS from the live SR, not at DEC.
-* **Issue buffer.** The candidates for "issued" and "not issued" are formed from registered state; `iss` is the last select.
-* **Pipelined units.** FPU and multiplier units are deeply pipelined (FMA 10 stages, dot 11, misc 4, MAC 4); see fpu.md.
+* **Issue register.** One decoded entry; its data is either held or loaded with the decoded entry (one select), only the valid
+  bit depends on the flush rules. A delayed branch issues when its slot is in DQ. Flushes clear only valid bits.
+* **Late selects at the end.** The DEC fields are formed for the plain decode and for the sequence step in parallel and the
+  multi-micro-op flag (a flat function of the opcode) selects last; the EX result is an AND-OR of the adder, shifter, other ALU,
+  control-register and address results with a one-hot select decided at issue; the SHAD/SHLD shift amount is prepared at issue.
+* **Pipelined units.** FPU and multiplier units are pipelined (FMA 7 stages, dot 8, FLOAT/FTRC 3, MAC 4); see fpu.md.
 
 ### 1.2 Latencies and cycle counts
 
 Measured on the RTL with an ideal memory (`tools/bench.sh`, steady-state cycles per loop iteration); "SH-4" is the estimate
 of `tools/sh4_timing.py` from the Table 8.3 latencies and Table 8.2 pairing for a 200 MHz chip:
 
-| kernel (instructions per iteration) | here, cycles at 100 MHz | SH-4 estimate, cycles at 200 MHz | time ratio |
-|---|---|---|---|
-| memcpy, 2 words per iteration (7) | 10 | 6 | 3.3x slower |
-| memcpy1, 1 word (5) | 9 | 4 | 4.5x |
-| sumload, 2 loads + adds (6) | 9 | 6 | 3.0x |
-| multiply loop (7) | 16 | 13 | 2.5x |
-| `mac.l` loop (3) | 11 | not estimated | (MAC.L is a 5 micro-op sequence here) |
-| calls: BSR / RTS pairs (9) | 20 | not estimated | |
+| kernel (instructions per iteration) | first version (5 stages, not 100 MHz) | start of the 100 MHz rework | now | SH-4 estimate, cycles at 200 MHz | time ratio now |
+|---|---|---|---|---|---|
+| memcpy, 2 words per iteration (7) | 8 | 10 | 8 | 6 | 2.7x slower |
+| memcpy1, 1 word (5) | 8 | 9 | 7 | 4 | 3.5x |
+| sumload, 2 loads + adds (6) | 8 | 9 | 7 | 6 | 2.3x |
+| multiply loop (7) | 13 | 16 | 14 | 13 | 2.2x |
+| `mac.l` loop (3) | 8 | 12 | 9 | not estimated | (MAC.L is a 5 micro-op sequence here) |
+| calls: JSR / RTS of a leaf (9) | 15 | 20 | 15 | not estimated | |
 
-(The ratio is the time ratio: cycles here x 10 ns over cycles there x 5 ns.) The causes, in order of weight: a taken branch
-costs 3 bubbles after its delay slot (the SH-4: 1-2); a load has a 2-cycle use latency like the SH-4 but there is one
-issue slot; JMP/JSR/RTS are resolved in EX and cost 5; MAC and FDIV are long.
+(The ratio is the time ratio: cycles here x 10 ns over cycles there x 5 ns.) What brought the cycles back: static prediction
+redirects from DEC (BRA, BSR, BT/S, BF/S) or as the halfword enters DQ (BT, BF without slot) instead of from ISS; RTS, and JMP/JSR
+whose register needs no forwarding, redirect from ISS instead of EX; a delayed branch issues as soon as its slot is in DQ (the
+first version waited for the slot to be decoded); one issue register instead of a two-entry buffer.
+
+The penalties below are read off the pipeline (they add up to the kernel counts above; they were not measured one by one):
 
 | | Real SH-4 (Table 8.3) | Here |
 |---|---|---|
@@ -67,11 +77,13 @@ issue slot; JMP/JSR/RTS are resolved in EX and cost 5; MAC and FDIV are long.
 | MOV Rm,Rn | 0 | 1 |
 | load to use | 2 | 2 (one bubble) |
 | CMP, then BT/BF | 1 | 1 |
-| taken predicted branch (BRA/BSR/backward BT/BF) | 2 | 3 bubbles after the delay slot (decoded, issued, fetched, bypassed) |
-| JMP/JSR/RTS/BRAF/BSRF | 3 | resolved in EX: about 5 bubbles (the calls kernel) |
+| BRA / BSR / BT/S / BF/S (backward) taken, predicted in DEC | 2 | the target issues 2 cycles after the delay slot (1 bubble) |
+| BT / BF backward, no slot, predicted as it enters DQ | 2 | 2 bubbles (3 when the branch came straight from a fetch response: predicted in DEC) |
+| RTS, JMP/JSR without forwarding (redirect at ISS) | 3 | 2 bubbles after the delay slot |
+| mispredicted BT/BF, BRAF/BSRF, RTE, JMP/JSR with a forwarded register (EX) | 3 | 3-4 bubbles |
 | MUL.L ... to STS MACL | 4 | 5-6 (multiplier is a 4-stage pipeline on DSP blocks, then the register write) |
 | SHAD/SHLD | 1 | 2 (two micro-ops) |
-| LDC/STC SR, SPC ... | 1-4 | blocks decode until the write has committed |
+| LDC/STC SR, SPC ... | 1-4 | blocks decode until the write has committed; STC SR also waits for T/M/Q writers in EX/MEM |
 | TAS.B, AND.B/OR.B/XOR.B/TST.B @(R0,GBR) | 4-5 | sequences of 4 / 3 / 2 micro-ops |
 
 ### 1.3 Single or dual issue
@@ -92,16 +104,20 @@ rules were removed from the RTL (the old file is kept in git history).
 ### Multi-micro-op instructions
 
 MAC.W, MAC.L, SHAD, SHLD, TAS.B, TST.B/AND.B/OR.B/XOR.B #imm,@(R0,GBR), every LDC.L/LDS.L/STC.L/STS.L, FMOV with
-SZ=1 (and FMOV @(R0,Rm) in that mode: address first) expand in DEC into ordinary micro-ops (`sh4_decode.sv`, sequence part),
-which use two hidden register-file entries (24, 25) and flow through the normal pipeline. The loads of a sequence come
-first and the pointer updates last, so that a cache-miss replay from the first micro-op repeats only harmless work. A
-fault in a later micro-op of MAC leaves the pointer registers already incremented (the real chip is precise here).
+SZ=1 (and FMOV @(R0,Rm) in that mode: address first) expand in DEC into ordinary micro-ops (`sh4_decode.sv`, sequence part):
+the instruction stays in DQ and one micro-op per cycle is decoded into the issue register. They use two hidden register-file
+entries (24, 25) and flow through the normal pipeline. The loads of a sequence come first and the pointer updates last; a
+cache-miss replay resumes at the micro-op that missed (`dstep` is reloaded with its index), so two loads of one instruction
+that map to the same line cannot evict each other for ever. Interrupts are not taken between the micro-ops of one instruction.
+A fault in a later micro-op of MAC leaves the pointer registers already incremented (the real chip is precise here).
 
 ### Register file
 
-24 architectural registers (R0-R7 bank 0, R0-R7 bank 1, R8-R15) plus the two temporaries, `sh4_regfile.sv`: six
-asynchronous-read ports (read address registered at issue) and two write ports built from MLAB memory blocks as a live-value
-table. Bank selection (`SR.MD & SR.RB`) happens in DEC; `LDC/STC Rm_BANK` use the other bank.
+24 architectural registers (R0-R7 bank 0, R0-R7 bank 1, R8-R15) plus the two temporaries, `sh4_regfile.sv`: three
+read ports (Rm/Rn, the other operand, R0; the read address is the issue register's field, absorbed into the MLAB address
+register) and two write ports (ALU/pointer result, load data) built from MLAB memory blocks as a live-value table. SGR is
+read through the R0 port when an exception starts (the port's index is forced to R15). Bank selection (`SR.MD & SR.RB`)
+happens in DEC; `LDC/STC Rm_BANK` use the other bank.
 
 ## 2. Exceptions, interrupts, reset
 
@@ -140,8 +156,10 @@ All on the 100 MHz clock.
 * **Stores and maintenance, MEM** (committed): `dw_req, dw_addr, dw_data, dw_be[3:0], dw_op` (0 store, 1 OCBI, 2 PREF);
   `dw_full` stops stores and maintenance at issue (a few already in the pipe still arrive).
 * **On-chip registers**: TEA `0xFF00000C`, TRA `0xFF000020`, EXPEVT `0xFF000024`, INTEVT `0xFF000028` are inside the core.
-  The rest of `0xFF00xxxx` and `0xF0000000-0xF7FFFFFF` is presented as `creg_we/creg_re/creg_addr/creg_wdata/creg_rdata`
-  to the cache block (CCR, QACR0/1; cache arrays are not implemented and read 0).
+  The rest of `0xFF00xxxx` and `0xF0000000-0xF7FFFFFF` is presented as `creg_we/creg_re/creg_addr/creg_wdata`
+  to the cache block (CCR, QACR0/1; cache arrays are not implemented and read 0). The cache block returns its registers on
+  `dr_data` (and 0 for the rest of P4), so that the core only ORs its own four registers into the load data; the
+  `creg_rdata` port is kept but not used.
 * Endianness: `big_endian` (static). Little endian is the Dreamcast's mode; the caches are byte-lane agnostic.
 
 ### 3.2 Address space, no translation (`AT = 0`)
@@ -204,7 +222,10 @@ the line is read again. Uncached fetch (P2, `ICE = 0`): one 64-bit bus read per 
 
 `E0000000-E3FFFFFF`: word stores go to `SQ0` (`addr[5] = 0`) / `SQ1` (`addr[5] = 1`), 8 words each. `PREF` with such an address
 waits for the write buffer, then sends a 32-byte burst (four 64-bit write beats with `wr_burst`) to the physical address
-`{QACRn[4:2], addr[25:5], 5'b0}`; `dw_full` stays high until it is done.
+`{QACRn[4:2], addr[25:5], 5'b0}`; `dw_full` stays high until it is done. `dw_full` only holds instructions at issue: a PREF to
+a store queue, or a store into the queue being sent, that is already past issue when a burst starts (back-to-back PREF of SQ0
+and SQ1, as KallistiOS' `sq_cpy` does) is replayed from MEM like a cache miss and runs after the burst (`tests/asm/sq2.S`).
+Stores into the other queue proceed.
 
 ### 3.6 System bus interface (`sh4_top`)
 
@@ -233,3 +254,18 @@ One read channel with one request outstanding (the arbiter gives the data cache 
 * Cache arrays through P4 (`F0xxxxxx`), cache RAM mode (`ORA`), index modes (`OIX`, `IIX`).
 * User break controller, standby modes, `SLEEP` is the plain sleep.
 * FSCA / FSRRA (SH-4A; illegal here), FPU: docs/fpu.md.
+
+## Timing changes for the combined design (`24d4143`, `96ce1c8`)
+
+Measured in dc_top (docs/soc.md 6.7, 6.8 on branch `soc`); no cycle-count change (`tools/bench.sh` identical before and
+after, with and without `+dwait=10`), no area growth (sh4_top inside dc_top 5,233-5,241 / 6,224-6,234 ALMs).
+
+* **R0 port of the register file**: its read index is known a clock early ({0, bank, 000} when the issue register loads,
+  `ib0.pr` when it holds), so the LVT set select and the W-stage bypass hits of that port are registered (`r_ld`, `r_h0l`,
+  `r_h1l`, `r_lsl` and the held versions) and `bvr` is built from them. `sh4_regfile` has the ports `ls_ext`, `ls`,
+  `lvt_nx` for it. A Verilator-only reference register file checks every read.
+* **ISS redirect target**: taken from `e.va` when the redirect comes from ISS; `rr_id_tgt` is only the DEC target. This
+  removed `ib0.pa -> LVT mux -> bypass -> rr_id_tgt`, the path that failed in the combined design.
+* **`w_full`** (`sh4_dcache`): two registered flags (`wf_hi` = write buffer at 5 or more, `sq_nz` = store queue busy)
+  computed with the state they describe, instead of compares of `wf_n` and `sq_st` in front of the core's stall. A
+  Verilator assertion compares them with the state every clock.

@@ -34,6 +34,7 @@ module sh4_dcache (
   input  logic        e_req,
   input  logic        e_st,
   input  logic [31:0] e_addr,
+  input  logic        e_regpg,       // e_addr[31:8] == FF0000 (formed fast by the core)
   // core, MEM stage: loads
   input  logic        m_mv,          // a genuine load is in MEM
   input  logic        m_done,        // ... and it completes now
@@ -49,6 +50,8 @@ module sh4_dcache (
   input  logic [3:0]  w_be,
   input  logic [2:0]  w_op,          // 0 store, 1 OCBI, 2 PREF
   output logic        w_full,
+  output logic        sq_busy,       // a store-queue burst is pending or running (registered) ...
+  output logic        sq_bsel,       // ... and which queue it sends (0: SQ0, 1: SQ1)
   // on-chip registers (CCR, QACR0/1)
   input  logic        creg_we,
   input  logic        creg_re,
@@ -102,8 +105,10 @@ module sh4_dcache (
   typedef enum logic [2:0] {S_IDLE, S_WAIT, S_RD, S_DATA, S_INV} st_t;
   st_t st;
   logic        kind_fill;                   // the running miss is a line fill (else an uncached word)
-  logic [8:0]  fill_idx; logic [14:0] fill_tag; logic [1:0] beat; logic [8:0] inv_cnt;
-  logic [28:0] u_addr;                      // address of the uncached read in progress
+  logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
+                                            // CCR.OCI sweep (no miss then) bits 13:5 count the lines
+  logic [8:0]  fill_idx; logic [14:0] fill_tag; logic [1:0] beat;
+  assign fill_idx = ms_a[13:5]; assign fill_tag = ms_a[28:14];
 
   logic [15:0] tag_q;
   logic        tag_we; logic [8:0] tag_wa; logic [15:0] tag_wd;
@@ -118,16 +123,34 @@ module sh4_dcache (
   assign tag_hit = tag_q[15] && (tag_q[14:0] == ea_q[28:14]);
 
   // ---------------------------------------------------------------- store queues
-  logic [31:0] sq [16];
   typedef enum logic [2:0] {SQ_IDLE, SQ_WAIT, SQ_B0, SQ_B1, SQ_B2, SQ_B3} sq_t;
-  sq_t sq_st; logic sq_sel; logic [28:0] sq_dest;
+  sq_t sq_st; logic sq_sel; logic [28:5] sq_dest;
 
-  // ---------------------------------------------------------------- write buffer: {address[28:2], data, byte enables}
-  logic [62:0] wf [8]; logic [2:0] wf_w, wf_r; logic [3:0] wf_n;
+  // ---------------------------------------------------------------- write buffer
+  logic [2:0]  wf_w, wf_r; logic [3:0] wf_n;
   logic        push, pop;
-  logic [62:0] wf_head;
-  assign wf_head = wf[wf_r];
-  assign w_full  = (wf_n >= 4'd5) | (sq_st != SQ_IDLE);
+  // w_full = (wf_n >= 5) | (sq_st != SQ_IDLE), kept as two flags registered with the state they describe (the core's issue
+  // decision uses it late in the clock)
+  logic        wf_hi, sq_nz;
+  assign w_full  = wf_hi | sq_nz;
+
+  // The write buffer and the two store queues share one small RAM (MLAB, asynchronous read): 16 entries, two 32-bit halves.
+  //   entries 0-7  : write buffer, lo = data, hi = {0, address[28:2], byte enables}
+  //   entries 8-15 : store queue {SQ, line word pair}: lo = even word, hi = odd word (one 64-bit beat of the burst)
+  // A write-buffer push and a store-queue write are never in the same cycle (P4 stores are not queued), nor are the two reads
+  // (the write buffer is not drained during a store-queue burst).
+  // no_rw_check: a read of the entry being written in the same cycle happens only with an empty write buffer (the head is not
+  // used then) or for a store-queue store that lands during its own burst; the MLAB write takes effect at the clock edge, so
+  // that read still returns the old word, as the flip-flops did.
+  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] bq_lo [16];
+  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] bq_hi [16];
+  logic        bq_we_lo, bq_we_hi; logic [3:0] bq_wa, bq_ra; logic [31:0] bq_wd_hi, bq_lo_q, bq_hi_q;
+  always_ff @(posedge clk) begin
+    if (bq_we_lo) bq_lo[bq_wa] <= w_data;
+    if (bq_we_hi) bq_hi[bq_wa] <= bq_wd_hi;
+  end
+  assign bq_lo_q = bq_lo[bq_ra];
+  assign bq_hi_q = bq_hi[bq_ra];
 
   // ---------------------------------------------------------------- store / maintenance side (MEM)
   logic        st_commit, ocbi_commit, pref_commit, w_p4, w_sq;
@@ -140,6 +163,11 @@ module sh4_dcache (
   assign w_cacheable = ccr_oce && (w_addr[31:29] != 3'b101) && !w_p4;
   assign st_hit      = w_cacheable && tag_hit;          // (the access in MEM is the one whose tag was read in EX)
   assign push        = st_commit && !w_p4;
+  // write buffer / store queue RAM write port
+  assign bq_wa    = w_p4 ? {1'b1, w_addr[5:3]} : {1'b0, wf_w};
+  assign bq_wd_hi = w_p4 ? w_data : {1'b0, w_addr[28:2], w_be};
+  assign bq_we_lo = !rst && st_commit && (w_sq ? !w_addr[2] : !w_p4);
+  assign bq_we_hi = !rst && st_commit && (w_sq ?  w_addr[2] : !w_p4);
 
   // last store / invalidate seen in MEM: a load right behind it read the arrays before the write landed
   logic        lst_v, lst_line; logic [28:0] lst_a;
@@ -166,42 +194,46 @@ module sh4_dcache (
     if (is_p4_ld)      serve = 1'b1;
     else if (cacheable) serve = tag_hit && !conflict && !busy;
     else               serve = ub_hit && !busy;
-    m_rdata = ({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q) | ({32{sel_ub}} & ub_rd);
+    // (zero for P4 addresses other than the cache-block registers, so that the core can OR its own registers in)
+    m_rdata = ({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q) | ({32{sel_ub}} & ub_rd) | creg_rdata;
     m_miss  = m_mv && !serve;
   end
-  assign hold = busy;
+  assign hold = busy | (sq_st != SQ_IDLE);   // (a store-queue access replayed by the core waits for the burst too)
+  assign sq_busy = (sq_st != SQ_IDLE);
+  assign sq_bsel = sq_sel;
 
   logic start_fill, start_unc;
   assign start_fill = m_mv && !serve && !busy && cacheable && !tag_hit && !conflict;
   assign start_unc  = m_mv && !serve && !busy && !cacheable && !is_p4_ld;
 
   // ---------------------------------------------------------------- RAM write ports
+  // The tag written by an invalidation (OCBI, the OCI sweep) is not looked at: only its valid bit (0) matters.
+  logic fill_w;
+  assign fill_w = (st == S_DATA) && kind_fill;
   always_comb begin
-    tag_we = 1'b0; tag_wa = fill_idx; tag_wd = 16'd0;
+    tag_we = 1'b0; tag_wa = (fill_w || st == S_INV) ? ms_a[13:5] : w_addr[13:5]; tag_wd = {fill_w, fill_tag};
     dw_en_ev = 1'b0; dw_en_od = 1'b0; dw_wa = {w_addr[13:5], w_addr[4:3]};
     dw_wd_ev = w_data; dw_wd_od = w_data; dw_be_ev = w_be; dw_be_od = w_be;
-    if (st == S_DATA && kind_fill) begin
+    if (fill_w) begin
       dw_wa = {fill_idx, beat}; dw_wd_ev = rd_data[31:0]; dw_wd_od = rd_data[63:32]; dw_be_ev = 4'hF; dw_be_od = 4'hF;
       dw_en_ev = rd_valid; dw_en_od = rd_valid;
-      if (rd_valid && rd_last) begin tag_we = 1'b1; tag_wa = fill_idx; tag_wd = {1'b1, fill_tag}; end
+      tag_we = rd_valid && rd_last;
     end else if (st == S_INV) begin
-      tag_we = 1'b1; tag_wa = inv_cnt; tag_wd = 16'd0;
+      tag_we = 1'b1;
     end else begin
       if (st_commit && st_hit) begin dw_en_ev = ~w_addr[2]; dw_en_od = w_addr[2]; end
-      if (ocbi_commit && st_hit) begin tag_we = 1'b1; tag_wa = w_addr[13:5]; tag_wd = 16'd0; end
+      if (ocbi_commit && st_hit) tag_we = 1'b1;
     end
   end
 
   // ---------------------------------------------------------------- bus
-  logic [28:0] sq_beat_addr; logic [63:0] sq_beat_data; logic [1:0] sq_k;
-  always_comb begin
+  logic [1:0] sq_k;
+  always_comb
     case (sq_st)
       SQ_B0: sq_k = 2'd0; SQ_B1: sq_k = 2'd1; SQ_B2: sq_k = 2'd2; default: sq_k = 2'd3;
     endcase
-    sq_beat_addr = sq_dest + {24'd0, sq_k, 3'b000};
-    sq_beat_data = {sq[{sq_sel, sq_k, 1'b1}], sq[{sq_sel, sq_k, 1'b0}]};
-  end
   logic sq_active;  assign sq_active = (sq_st >= SQ_B0);
+  assign bq_ra = sq_active ? {1'b1, sq_sel, sq_k} : {1'b0, wf_r};
   // the write channel is registered: a candidate beat (store-queue burst or the head of the write buffer) is loaded into the
   // output register when it is free or being accepted
   logic        c_v, c_burst, c_last; logic [28:0] c_addr; logic [63:0] c_data; logic [7:0] c_be;
@@ -209,15 +241,15 @@ module sh4_dcache (
   logic        load_o, take;
   always_comb begin
     rd_req   = (st == S_RD);
-    rd_addr  = kind_fill ? {fill_tag, fill_idx, 5'd0} : {u_addr[28:3], 3'd0};
+    rd_addr  = {ms_a[28:5], kind_fill ? 2'd0 : ms_a[4:3], 3'd0};
     rd_burst = kind_fill;
     if (sq_active) begin
-      c_v = 1'b1; c_addr = sq_beat_addr; c_data = sq_beat_data; c_be = 8'hFF; c_burst = 1'b1; c_last = (sq_st == SQ_B3);
+      c_v = 1'b1; c_addr = {sq_dest, sq_k, 3'b000}; c_data = {bq_hi_q, bq_lo_q}; c_be = 8'hFF; c_burst = 1'b1; c_last = (sq_st == SQ_B3);
     end else begin
       c_v     = (wf_n != 4'd0) && (sq_st == SQ_IDLE || sq_st == SQ_WAIT);
-      c_addr  = {wf_head[62:37], 3'b000};
-      c_data  = {wf_head[35:4], wf_head[35:4]};
-      c_be    = wf_head[36] ? {wf_head[3:0], 4'h0} : {4'h0, wf_head[3:0]};
+      c_addr  = {bq_hi_q[30:5], 3'b000};
+      c_data  = {bq_lo_q, bq_lo_q};
+      c_be    = bq_hi_q[4] ? {bq_hi_q[3:0], 4'h0} : {4'h0, bq_hi_q[3:0]};
       c_burst = 1'b0; c_last = 1'b1;
     end
   end
@@ -237,22 +269,21 @@ module sh4_dcache (
     ici_pulse <= 1'b0;
     if (rst) begin
       st <= S_IDLE; ccr <= 32'd0; qacr0 <= 32'd0; qacr1 <= 32'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
-      ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0; inv_cnt <= 9'd0;
+      ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0;
+      wf_hi <= 1'b0; sq_nz <= 1'b0;
     end else begin
       // write buffer
-      if (push) wf[wf_w] <= {w_addr[28:2], w_data, w_be};
       if (push) wf_w <= wf_w + 3'd1;
       if (pop)  wf_r <= wf_r + 3'd1;
       wf_n <= wf_n + {3'd0, push} - {3'd0, pop};
+      wf_hi <= (push & ~pop) ? (wf_n >= 4'd4) : (pop & ~push) ? (wf_n >= 4'd6) : (wf_n >= 4'd5);
       // stores clear the uncached word buffer (it may hold the word being written)
       if (st_commit) ub_v <= 2'b00;
-      // store queue data
-      if (st_commit && w_sq) sq[w_addr[5:2]] <= w_data;
       // control registers
       if (creg_we) begin
         if (creg_addr == 32'hFF00001C) begin
           ccr <= creg_wdata & 32'h0000B3A7;               // OCI and ICI are commands, not stored
-          if (creg_wdata[3] && st == S_IDLE) begin st <= S_INV; inv_cnt <= 9'd0; end
+          if (creg_wdata[3] && st == S_IDLE) begin st <= S_INV; ms_a[13:5] <= 9'd0; end
           if (creg_wdata[11]) ici_pulse <= 1'b1;
         end
         if (creg_addr == 32'hFF000038) qacr0 <= creg_wdata;
@@ -271,7 +302,7 @@ module sh4_dcache (
       // store-queue burst
       case (sq_st)
         SQ_IDLE: if (pref_commit && w_sq) begin
-          sq_sel <= w_addr[5]; sq_dest <= {(w_addr[5] ? qacr1[4:2] : qacr0[4:2]), w_addr[25:5], 5'd0}; sq_st <= SQ_WAIT;
+          sq_sel <= w_addr[5]; sq_dest <= {(w_addr[5] ? qacr1[4:2] : qacr0[4:2]), w_addr[25:5]}; sq_st <= SQ_WAIT;
         end
         SQ_WAIT: if (wf_n == 4'd0 && !o_v) sq_st <= SQ_B0;
         SQ_B0: if (take) sq_st <= SQ_B1;
@@ -280,40 +311,48 @@ module sh4_dcache (
         SQ_B3: if (take) sq_st <= SQ_IDLE;
         default: sq_st <= SQ_IDLE;
       endcase
+      case (sq_st)
+        SQ_IDLE: sq_nz <= pref_commit && w_sq;
+        SQ_B3:   sq_nz <= ~take;
+        SQ_WAIT, SQ_B0, SQ_B1, SQ_B2: sq_nz <= 1'b1;
+        default: sq_nz <= 1'b0;
+      endcase
       // miss machine
       case (st)
         S_IDLE: begin
-          if (start_fill) begin st <= S_WAIT; kind_fill <= 1'b1; fill_idx <= ea_q[13:5]; fill_tag <= ea_q[28:14]; end
-          else if (start_unc) begin st <= S_WAIT; kind_fill <= 1'b0; u_addr <= ea_q[28:0]; ub_slot <= ub_rp; end
+          if (start_fill) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= ea_q[28:0]; end
+          else if (start_unc) begin st <= S_WAIT; kind_fill <= 1'b0; ms_a <= ea_q[28:0]; ub_slot <= ub_rp; end
         end
         S_WAIT: if (wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v) st <= S_RD;
         S_RD:   if (rd_ready) begin st <= S_DATA; beat <= 2'd0; end
         S_DATA: if (rd_valid) begin
           if (kind_fill) begin beat <= beat + 2'd1; if (rd_last) st <= S_IDLE; end
           else begin
-            if (ub_slot) begin ub_d1 <= u_addr[2] ? rd_data[63:32] : rd_data[31:0]; ub_a1 <= u_addr[28:2]; end
-            else         begin ub_d0 <= u_addr[2] ? rd_data[63:32] : rd_data[31:0]; ub_a0 <= u_addr[28:2]; end
+            if (ub_slot) begin ub_d1 <= ms_a[2] ? rd_data[63:32] : rd_data[31:0]; ub_a1 <= ms_a[28:2]; end
+            else         begin ub_d0 <= ms_a[2] ? rd_data[63:32] : rd_data[31:0]; ub_a0 <= ms_a[28:2]; end
             ub_v[ub_slot] <= 1'b1; st <= S_IDLE;
           end
         end
         S_INV: begin
-          inv_cnt <= inv_cnt + 9'd1;
-          if (inv_cnt == 9'd511) st <= S_IDLE;
+          ms_a[13:5] <= ms_a[13:5] + 9'd1;
+          if (ms_a[13:5] == 9'd511) st <= S_IDLE;
         end
         default: st <= S_IDLE;
       endcase
     end
   end
 
-  always_comb begin
-    case (creg_addr[7:2])
-      6'h07:   creg_rdata = ccr;
-      6'h0E:   creg_rdata = qacr0;
-      6'h0F:   creg_rdata = qacr1;
-      default: creg_rdata = 32'd0;
-    endcase
-    if (creg_addr[31:8] != 24'hFF0000) creg_rdata = 32'd0;
+  // register read in MEM: the selects are decoded from the EX address and registered (creg_addr is that address, registered)
+  logic rs_ccr, rs_qa0, rs_qa1;
+  always_ff @(posedge clk) begin
+    rs_ccr <= e_regpg && (e_addr[7:2] == 6'h07);
+    rs_qa0 <= e_regpg && (e_addr[7:2] == 6'h0E);
+    rs_qa1 <= e_regpg && (e_addr[7:2] == 6'h0F);
   end
+  assign creg_rdata = ({32{rs_ccr}} & ccr) | ({32{rs_qa0}} & qacr0) | ({32{rs_qa1}} & qacr1);
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst && w_full != ((wf_n >= 4'd5) | (sq_st != SQ_IDLE))) $error("w_full flags disagree with the state");
+`endif
 endmodule
 
 // Instruction cache: 8 KiB, direct mapped, 32-byte lines (256 lines). One request is handled at a time (accepted every
@@ -369,7 +408,7 @@ module sh4_icache (
       d_we = 1'b1;
       if (rd_last) tag_we = 1'b1;
     end
-    if (st == S_INV) begin tag_we = 1'b1; tag_wa = inv_cnt; tag_wd = 17'd0; end
+    if (st == S_INV) begin tag_we = 1'b1; tag_wa = inv_cnt; tag_wd[16] = 1'b0; end    // (the tag of an invalid line is not looked at)
     rd_req   = (st == S_RD);
     rd_addr  = a_fill ? {a_addr[28:5], 5'd0} : {a_addr[28:3], 3'd0};
     rd_burst = a_fill;

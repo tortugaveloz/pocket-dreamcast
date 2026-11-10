@@ -9,12 +9,20 @@ module sh4_alu
   input  logic        c_zero,
   input  logic        c_ones,
   input  logic        c_div,
+  input  logic        sh_neg,      // SHAD / SHLD shift amount, prepared at issue: Rm < 0 ...
+  input  logic [4:0]  sh_amt,      // ... and the amount for the right shifter
   input  logic [1:0]  c_cin,
   input  logic        t_in,
   input  logic        m_in,
   input  logic        q_in,
   output logic [31:0] res,
+  output logic [31:0] res_sum,     // the result groups, for a select outside (res = the one of op)
+  output logic [31:0] res_shd,
+  output logic [31:0] res_oth,
   output logic        t_out,
+  output logic        t_sum,       // T of the adder group / of the other ops, for a select outside
+  output logic        t_oth,
+  output logic        t_c, t_v, t_dt, t_d1,   // carry out, overflow, DT zero, DIV1's T: for a one-hot select outside
   output logic        m_out,
   output logic        q_out
 );
@@ -48,8 +56,8 @@ module sh4_alu
     for (int i = 0; i < 32; i++) rev[i] = x[31 - i];
   endfunction
   always_comb begin
-    neg      = b[31];
-    amtx     = neg ? ~b[4:0] : b[4:0];             // a right shift by 32 - n is a shift by 31 - n and one more bit
+    neg      = sh_neg;
+    amtx     = sh_amt;                             // a right shift by 32 - n is a shift by 31 - n and one more bit
     fill     = (op == A_SHAD) && neg && a[31];
     rin      = a;                                  // already reversed by A_SHPRE when the shift is to the left
     sx1      = $signed({fill, rin}) >>> amtx;
@@ -72,7 +80,7 @@ module sh4_alu
       A_ADDC:  st_ = sum[32];
       A_SUBC, A_NEGC:  st_ = ~sum[32];
       A_ADDV, A_SUBV:  st_ = ovf;
-      A_DT:    st_ = (sum[31:0] == 32'd0);
+      A_DT:    st_ = (a == 32'd1);                 // (Rn - 1 == 0, without waiting for the adder)
       A_DIV1: begin
         // tmp1 is the borrow (subtract) or carry (add); the new Q is tmp1 when (shifted-out MSB == M), else its inverse
         sq_ = (a[31] == m_in) ? (div_sub ? ~sum[32] : sum[32]) : (div_sub ? sum[32] : ~sum[32]);
@@ -115,6 +123,9 @@ module sh4_alu
       default: ;
     endcase
     res   = sel_sum ? sum[31:0] : sel_shd ? sh_res : fres;
+    res_sum = sum[31:0]; res_shd = sh_res; res_oth = fres; t_sum = st_; t_oth = ft;
+    t_c = sum[32]; t_v = ovf; t_dt = (a == 32'd1);
+    t_d1 = (((a[31] == m_in) ? (div_sub ? ~sum[32] : sum[32]) : (div_sub ? sum[32] : ~sum[32])) == m_in);
     t_out = sel_sum ? st_ : ft;
     m_out = sel_sum ? sm_ : fm;
     q_out = sel_sum ? sq_ : fq;
@@ -129,7 +140,8 @@ module sh4_mt
   input  logic [31:0] a,
   input  logic [31:0] b,
   output logic [31:0] res,
-  output logic        t_out
+  output logic        t_out,
+  output logic        c_eq, c_ltu, c_lts, c_pz, c_pl, c_str, c_tst    // the conditions, for a one-hot select outside
 );
   logic eq, lt_u, lt_s;
   logic [3:0] byt;
@@ -139,6 +151,7 @@ module sh4_mt
     lt_s = ($signed(a) < $signed(b));
     byt  = {(a[31:24] == b[31:24]), (a[23:16] == b[23:16]), (a[15:8] == b[15:8]), (a[7:0] == b[7:0])};
     res  = b;
+    c_eq = eq; c_ltu = lt_u; c_lts = lt_s; c_pz = ~a[31]; c_pl = ~a[31] & (a != 32'd0); c_str = |byt; c_tst = ((a & b) == 32'd0);
     t_out = 1'b0;
     case (op)
       M_EQ:   t_out = eq;

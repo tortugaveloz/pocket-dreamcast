@@ -2,7 +2,7 @@
 # run_fp.sh <first> <last> [nops] : random FP programs on qemu-sh4 and the RTL (single and dual issue); the FR dump is compared.
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
-W=${WORK:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fprand}
+W=${WORK:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/fprand}
 mkdir -p $W; fail=0; s0=$1; s1=$2; nops=${3:-60}; shift 3
 for ((s=s0; s<=s1; s++)); do
   d=$W/r$s; mkdir -p $d

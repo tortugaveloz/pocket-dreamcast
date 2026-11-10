@@ -4,7 +4,7 @@
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
 top=$1; params=$2; label=$3; seeds=${4:-1 2}; modes=${5:-balanced}
-F=${FITROOT:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fitgpu}
+F=${FITROOT:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/fitgpu}
 export FITROOT=$F
 mkdir -p $F/snap_G_${label}; rm -f $F/snap_G_${label}/*.sv; cp $T/rtl/gpu/*.sv $F/snap_G_${label}/
 export RTL_DIR=$F/snap_G_${label} SDC=$T/quartus/gpu.sdc

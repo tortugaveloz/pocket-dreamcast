@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
   std::map<uint32_t,uint32_t> creg;
 
   top->clk = 0; top->rst_n = 0; top->man_rst_n = 1; top->big_endian = be;
-  top->if_ready = 1; top->if_rvalid = 0; top->dr_miss = 0; top->replay_hold = 0; top->dw_full = 0; top->creg_rdata = 0; top->irq_req = 0; top->nmi_req = 0; top->irq_lvl = 0; top->irq_code = 0;
+  top->if_ready = 1; top->if_rvalid = 0; top->dr_miss = 0; top->replay_hold = 0; top->dw_full = 0; top->dw_sqbusy = 0; top->dw_sqsel = 0; top->creg_rdata = 0; top->irq_req = 0; top->nmi_req = 0; top->irq_lvl = 0; top->irq_code = 0;
   top->nmi_bl_en = 0;
   for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); }
   top->rst_n = 1;
@@ -135,6 +135,8 @@ int main(int argc, char** argv) {
     }
     if (dr_req) {
       rd_reg = rd32(dr_addr);
+      // P4: the cache block's registers come with the data (as sh4_dcache does), anything else of P4 reads 0
+      if ((dr_addr >> 29) == 7) rd_reg = creg.count(dr_addr) ? creg[dr_addr] : 0;
       // a small direct-mapped cache of 8 lines of 32 bytes: a miss fills the line; random invalidations (dwait%) keep it busy
       uint32_t ln = dr_addr >> 5, ix = ln & 7;
       // one fill at a time: a request that misses while a fill is running is rejected without evicting anything

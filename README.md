@@ -7,17 +7,23 @@ The first deliverable is the CPU alone, with an honest area number: what an SH-4
 whole system runs from **one 100 MHz clock**, with **no double-precision hardware** (the FPU computes
 PR=1 operations in single precision, as MIRLO64's VR4300 does for the N64).
 
-Status and numbers: [docs/area.md](docs/area.md). Microarchitecture: [docs/cpu.md](docs/cpu.md).
+Status (commit 7f5e31f, three seeds each): the CPU with caches closes 100 MHz in all corners: 5524 ALMs, 4 DSP, 26 M10K
+with FIPR / FTRV on the FMA unit, 6529 ALMs, 8 DSP, 28 M10K with the dot-product unit (3/3 seeds each); the integer side
+alone is 3544 ALMs (2/3 seeds: the third misses by 0.19 ns on a bus output port).
+Numbers: [docs/area.md](docs/area.md). Microarchitecture: [docs/cpu.md](docs/cpu.md).
 How it is verified: [docs/verification.md](docs/verification.md).
 
 ## Decisions
 
 * **One clock, 100 MHz.** The real console's SH-4 runs at 200 MHz, dual-issue. Everything here (core, FPU, caches, store
   queues) is on a single 100 MHz clock; the interfaces to the future peripherals (INTC, BSC, TMU, DMAC, PowerVR2, AICA) are
-  plain synchronous ports on that clock (`sh4_top`: interrupts, a read channel, a write channel). **The timing target is not
-  met yet**: see docs/area.md for the measured Fmax and the paths that remain.
+  plain synchronous ports on that clock (`sh4_top`: interrupts, a read channel, a write channel). docs/area.md has the
+  slack per corner and the paths that remain closest.
 * **Single issue.** The first version had optional dual issue; it cost +32 % logic and 2 ns of critical path for 0-12 % fewer
   cycles on the benchmark loops (docs/cpu.md, 1.3). The core that targets 100 MHz is single issue with a 7-stage pipeline.
+* **FIPR / FTRV: two settings.** `FIPR_SER = 0` (default): a four-multiplier dot-product unit; `FIPR_SER = 1`: the four products
+  run one after the other on the FMA unit (fewer ALMs and DSP blocks, more cycles per FIPR / FTRV). docs/area.md has both.
+* **Little endian.** The Dreamcast runs the SH-4 little endian; big-endian support is only built with `BE = 1` (not verified).
 * **fp64 is fp32.** `FPSCR.PR = 1` instructions convert their operands to single precision, compute in single
   precision and convert back. `docs/fpu.md` lists exactly what is and is not bit-exact.
 * **Operand cache is write-through, no write-allocate** (as MIRLO64's data cache): smaller than the SH-4's
@@ -54,6 +60,7 @@ Tools are taken from `$HOME/local` (extracted .deb packages: Verilator 5.020, `s
 tools/run_rand.sh 1 200 30 +dwait=35 +ilat=3          # random programs: ISS and qemu reference vs the core (replays on misses)
 SIM=sim/build_t/Vsh4_top tools/run_rand.sh 1 200 30 +cache +dwait=30 +ilat=3     # the same on core + caches
 tools/run_sys.sh tests/asm/*.S            # self-checking system tests (cache1.S needs SIM=sim/build_t/Vsh4_top)
+tools/regress.sh [quick]                  # all of the simulation checks; FIPR_SER=1 tools/regress.sh: the serial FIPR build
 tools/run_fp.sh 1 100 60                  # random FP programs vs qemu
 python3 tools/test_fpu.py fma             # an FPU unit against the model (fma, divsqrt, misc, dot); python3 tools/test_fp_dir.py
 tools/bench.sh                            # cycles per iteration of the kernels in tests/bench
@@ -62,7 +69,7 @@ python3 tools/check_decode.py sim/decode/decode_dump.txt   # decoder vs binutils
 ```
 
 Area and timing (standalone compile, virtual pins, 100 MHz clock, three seeds each; `tools/final_fits.sh` runs all of the
-configurations of docs/area.md):
+configurations of docs/area.md, `tools/qfit.sh` one configuration):
 
 ```
 SDC=$PWD/quartus/top.sdc tools/fit_batch.sh T sh4_top "" t1 3     # core + caches, seeds 1-3, balanced and area-optimised

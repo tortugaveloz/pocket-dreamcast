@@ -3,7 +3,7 @@
 #            from two runs of different length.  Testbench options (waits ...) can be added: tools/bench.sh +dwait=10
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
-W=${WORK:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/bench}
+W=${WORK:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/bench}
 mkdir -p $W
 printf "%-10s %-6s %12s %12s %10s\n" kernel issue cyc/iter instr/iter CPI
 for src in $T/tests/bench/*.S; do

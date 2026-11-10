@@ -1,16 +1,25 @@
-// Single-precision fused multiply-add pipeline for FADD, FSUB, FMUL and FMAC (one rounding).
+// Single-precision fused multiply-add pipeline for FADD, FSUB, FMUL and FMAC (one rounding), and the steps of a serial
+// inner product (FIPR / FTRV with FIPR_SER = 1).
 //   FADD/FSUB: P = FRm * 1.0 (sign flipped for FSUB), C = FRn;  FMUL: P = FRn * FRm, no C;  FMAC: P = FR0 * FRm, C = FRn.
-// Nine register stages from the operands to the result:
-//   R1 unpack and special cases   R2 24x24 product (DSP)   R3 product normalised, order and exponent difference
-//   R3b operands ordered          R4 alignment             R4b add / subtract
-//   R5a leading zeros             R5 normalisation         R6 rounding and packing
+//   Inner-product step (in_chain != 0): P = a * b; C = nothing (first step) or the sum of the step issued CHAIN_D cycles
+//   earlier, taken from the normalisation stage before rounding (48 bits, truncated); only the last step is rounded and
+//   reported (out_v). Steps of up to CHAIN_D independent sums can be interleaved (FTRV: four rows).
+// Seven register stages from the operands to the result (named after the eight of an earlier version):
+//   R1 unpack, special-operand summary     R2 24x24 product (DSP)         R3 product normalised, order, exponent difference
+//   R4 alignment (sticky)                  R6 add / subtract, leading zeros
+//   R7 normalisation (the chained sum)     R8 rounding, packing, special results
+// Datapath: the larger operand (48 bits) at bits 51:4 of a 53-bit field, the smaller one shifted right with a sticky bit.
+// That is exact where cancellation can occur (exponent difference 0 or 1) and keeps guard and sticky bits otherwise.
 // Denormals: DN=1 reads them as zero; DN=0 raises the FPU error (E) and writes nothing. Results below 2^-126 are
-// flushed to zero (U and I). Flags: {E,V,Z,O,U,I}.
-module sh4_fpu_fma (
+// flushed to zero (U and I). Flags: {E,V,Z,O,U,I}. Inner products set I for every finite result (manual: FIPR, FTRV).
+module sh4_fpu_fma
+  import sh4_fp_pkg::*;
+(
   input  logic        clk,
   input  logic        rst,
   input  logic        in_v,
   input  logic [1:0]  in_op,      // 0 add, 1 sub, 2 mul, 3 mac
+  input  logic [1:0]  in_chain,   // 0 one operation; inner-product steps: 1 first, 2 middle, 3 last
   input  logic [31:0] in_a,
   input  logic [31:0] in_b,
   input  logic [31:0] in_c,
@@ -20,201 +29,128 @@ module sh4_fpu_fma (
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
-  localparam logic [31:0] QNAN = 32'h7FBFFFFF;
-  localparam int FE = 5, FV = 4, FZ = 3, FO = 2, FU = 1, FI = 0;
+  localparam int CHAIN_D = 4;     // cycles between two steps of one inner product (R3 of a step uses R7 of the previous)
 
-  // ---------------------------------------------------------------- R1: unpack / special cases
-  function automatic logic [2:0] kind(input logic [31:0] x, input logic dn);   // 0 zero 1 norm 2 inf 3 qnan 4 snan 5 denorm
-    logic [7:0] e; logic [22:0] f;
-    e = x[30:23]; f = x[22:0];
-    if (e == 8'hFF)      kind = (f == 0) ? 3'd2 : (f[22] ? 3'd4 : 3'd3);
-    else if (e == 8'h00) kind = (f == 0) ? 3'd0 : (dn ? 3'd0 : 3'd5);
-    else                 kind = 3'd1;
-  endfunction
-
+  // ---------------------------------------------------------------- R1: unpack, special operands
   logic [31:0] pa, pb, cc;
   logic        has_c;
   logic [2:0]  ka, kb, kc;
-  logic        sp_v;
-  logic [31:0] sp_res;
-  logic [5:0]  sp_fl;
-  logic        sp_s, sc_s;
   always_comb begin
-    case (in_op)
-      2'd0:    begin pa = in_b;                         pb = 32'h3F800000; cc = in_a; has_c = 1'b1; end
-      2'd1:    begin pa = {~in_b[31], in_b[30:0]};      pb = 32'h3F800000; cc = in_a; has_c = 1'b1; end
-      2'd2:    begin pa = in_a;                         pb = in_b;         cc = 32'd0; has_c = 1'b0; end
-      default: begin pa = in_a;                         pb = in_b;         cc = in_c;  has_c = 1'b1; end
+    pa = in_a; pb = in_b; cc = in_c; has_c = 1'b1;
+    if (in_chain != 2'd0) has_c = 1'b0;
+    else case (in_op)
+      2'd0:    begin pa = in_b;                    pb = 32'h3F800000; cc = in_a; end
+      2'd1:    begin pa = {~in_b[31], in_b[30:0]}; pb = 32'h3F800000; cc = in_a; end
+      2'd2:    has_c = 1'b0;
+      default: ;
     endcase
-    ka = kind(pa, in_dn); kb = kind(pb, in_dn); kc = has_c ? kind(cc, in_dn) : 3'd0;
-    sp_s = pa[31] ^ pb[31]; sc_s = cc[31];
-    sp_v = 1'b1; sp_res = 32'd0; sp_fl = 6'd0;
-    if (ka == 3'd4 || kb == 3'd4 || kc == 3'd4) begin sp_res = QNAN; sp_fl[FV] = 1'b1; end
-    else if (ka == 3'd3 || kb == 3'd3 || kc == 3'd3) sp_res = QNAN;
-    else if (ka == 3'd5 || kb == 3'd5 || kc == 3'd5) sp_fl[FE] = 1'b1;
-    else if ((ka == 3'd2 && kb == 3'd0) || (ka == 3'd0 && kb == 3'd2)) begin sp_res = QNAN; sp_fl[FV] = 1'b1; end
-    else if (ka == 3'd2 || kb == 3'd2) begin
-      if (kc == 3'd2 && sc_s != sp_s) begin sp_res = QNAN; sp_fl[FV] = 1'b1; end
-      else sp_res = {sp_s, 31'h7F800000};
-    end
-    else if (kc == 3'd2) sp_res = {sc_s, 31'h7F800000};
-    else if (ka == 3'd0 || kb == 3'd0) begin
-      if (!has_c)          sp_res = {sp_s, 31'd0};
-      else if (kc == 3'd0) sp_res = {sp_s & sc_s, 31'd0};
-      else                 sp_res = cc;
-    end
-    else sp_v = 1'b0;                   // finite, product non-zero: the datapath
+    ka = kind(pa, in_dn); kb = kind(pb, in_dn); kc = kind(cc, in_dn);
   end
-
-  logic        v1, sp1, rm1;
-  logic [31:0] spres1;
-  logic [5:0]  spfl1;
-  logic        s_p1, s_c1, cz1;
-  logic [9:0]  ep1;
-  logic [7:0]  ec1;
-  logic [23:0] ma1, mb1, mc1;
+  logic        v1, rm1, sp1, sc1, pz1, cz1; logic [1:0] ch1; logic [7:0] in1;
+  logic [9:0]  ep1; logic [7:0] ec1; logic [23:0] ma1, mb1, mc1;
   always_ff @(posedge clk) begin
-    v1 <= in_v & ~rst; sp1 <= sp_v; spres1 <= sp_res; spfl1 <= sp_fl; rm1 <= in_rm;
-    s_p1 <= sp_s; s_c1 <= sc_s; cz1 <= (kc == 3'd0);
+    v1 <= in_v & ~rst; ch1 <= in_chain; rm1 <= in_rm;
+    sp1 <= pa[31] ^ pb[31]; sc1 <= cc[31];
+    pz1 <= (ka == 3'd0) || (kb == 3'd0);
+    cz1 <= ~has_c || (kc == 3'd0);
+    in1 <= info_merge(term_info(ka, kb, pa[31] ^ pb[31]), has_c ? term_info(kc, 3'd1, cc[31]) : INFO_NONE);
     ep1 <= {2'b00, pa[30:23]} + {2'b00, pb[30:23]} - 10'd127;
     ec1 <= cc[30:23];
-    ma1 <= {1'b1, pa[22:0]}; mb1 <= {1'b1, pb[22:0]}; mc1 <= {1'b1, cc[22:0]};
+    // zero operands have zero mantissas: a zero product or a missing addend then adds nothing in the datapath
+    ma1 <= (pa[30:23] == 8'd0) ? 24'd0 : {1'b1, pa[22:0]}; mb1 <= (pb[30:23] == 8'd0) ? 24'd0 : {1'b1, pb[22:0]};   // (a denormal: zero, or an E error)
+    mc1 <= (~has_c || cc[30:23] == 8'd0) ? 24'd0 : {1'b1, cc[22:0]};
   end
 
   // ---------------------------------------------------------------- R2: product
-  logic        v2, sp2, rm2, s_p2, s_c2, cz2;
-  logic [31:0] spres2; logic [5:0] spfl2;
-  logic [9:0]  ep2; logic [7:0] ec2; logic [23:0] mc2;
-  logic [47:0] pm2;
+  logic        v2, rm2, sp2, sc2, pz2, cz2; logic [1:0] ch2; logic [7:0] in2;
+  logic [9:0]  ep2; logic [7:0] ec2; logic [23:0] mc2; logic [47:0] pm2;
   always_ff @(posedge clk) begin
-    v2 <= v1 & ~rst; sp2 <= sp1; spres2 <= spres1; spfl2 <= spfl1; rm2 <= rm1;
-    s_p2 <= s_p1; s_c2 <= s_c1; cz2 <= cz1; ep2 <= ep1; ec2 <= ec1; mc2 <= mc1;
+    v2 <= v1 & ~rst; ch2 <= ch1; rm2 <= rm1; sp2 <= sp1; sc2 <= sc1; pz2 <= pz1; cz2 <= cz1; in2 <= in1;
+    ep2 <= ep1; ec2 <= ec1; mc2 <= mc1;
     pm2 <= ma1 * mb1;
   end
 
-  // ---------------------------------------------------------------- R3: normalise the product
-  logic        v3a, sp3a, rm3a, cz3a, s_p3a, s_c3a;
-  logic [31:0] spres3a; logic [5:0] spfl3a;
-  logic [47:0] pn3a, cn3a; logic signed [9:0] ep3a, ec3a;
-  always_ff @(posedge clk) begin
-    v3a <= v2 & ~rst; sp3a <= sp2; spres3a <= spres2; spfl3a <= spfl2; rm3a <= rm2; cz3a <= cz2; s_p3a <= s_p2; s_c3a <= s_c2;
-    pn3a <= pm2[47] ? pm2 : {pm2[46:0], 1'b0};
-    ep3a <= $signed(ep2) + $signed({9'd0, pm2[47]});
-    cn3a <= {mc2, 24'd0};
-    ec3a <= {2'b00, ec2};
-  end
-
-  // ---------------------------------------------------------------- R3c: decide the order, exponent difference
-  logic        v3, sp3, rm3, cz3, sw3;
-  logic [31:0] spres3; logic [5:0] spfl3;
-  logic [47:0] pn3, cn3;
-  logic [9:0]  ep3, ec3; logic [6:0] d3; logic s_p3, s_c3;
-  logic swap; logic signed [9:0] dd; logic signed [9:0] dd_a, dd_b;
+  // ---------------------------------------------------------------- R3: normalise the product, order, exponent difference
+  // the chained sum of the previous step (R7 registers, below)
+  logic [47:0] acc_m; logic signed [9:0] acc_e; logic acc_s, acc_z; logic [7:0] acc_i;
+  logic [47:0] pn, cn; logic signed [9:0] epn, ecn, dd, e0, e1, f0, f1, ecp, epc; logic scn, czn, sw, cgt; logic [7:0] inn;
   always_comb begin
-    swap = !cz3a && ((ec3a > ep3a) || (ec3a == ep3a && cn3a > pn3a));         // signed 10-bit exponents
-    dd_a = ec3a - ep3a; dd_b = ep3a - ec3a;
-    dd   = swap ? dd_a : dd_b;
+    pn  = pm2[47] ? pm2 : {pm2[46:0], 1'b0};
+    epn = $signed(ep2) + $signed({9'd0, pm2[47]});
+    if (ch2[1]) begin cn = acc_m; ecn = acc_e; scn = acc_s; czn = acc_z; inn = info_merge(in2, acc_i); end
+    else        begin cn = {mc2, 24'd0}; ecn = $signed({2'b00, ec2}); scn = sc2; czn = cz2; inn = in2; end
+    // both exponent differences for both cases of the product normalisation, selected afterwards
+    e0 = ecn - $signed(ep2); e1 = ecn - $signed(ep2) - 10'sd1;   // C - P
+    f0 = $signed(ep2) - ecn; f1 = $signed(ep2) + 10'sd1 - ecn;   // P - C
+    ecp = pm2[47] ? e1 : e0; epc = pm2[47] ? f1 : f0;
+    cgt = pm2[47] ? (cn > pm2) : (cn > {pm2[46:0], 1'b0});
+    sw  = pz2 | (~czn & ((ecp > 10'sd0) | ((ecp == 10'sd0) & cgt)));
+    // |difference| (the order only matters when it is 0 or when the smaller operand is zero), at most 63
+    dd  = ecp[9] ? epc : ecp;
   end
+  logic        v3, rm3, sw3, sp3, sc3; logic [1:0] ch3; logic [7:0] in3;
+  logic [47:0] pn3, cn3; logic signed [9:0] ep3, ec3; logic [5:0] d3;
   always_ff @(posedge clk) begin
-    v3 <= v3a & ~rst; sp3 <= sp3a; spres3 <= spres3a; spfl3 <= spfl3a; rm3 <= rm3a;
-    pn3 <= pn3a; cn3 <= cn3a; ep3 <= ep3a; ec3 <= ec3a; sw3 <= swap; cz3 <= cz3a; s_p3 <= s_p3a; s_c3 <= s_c3a;
-    d3  <= (dd > 10'sd120) ? 7'd120 : dd[6:0];
-  end
-
-  // ---------------------------------------------------------------- R3b: order the operands
-  logic        v3b, sp3b, rm3b, eff3b, sl3b;
-  logic [31:0] spres3b; logic [5:0] spfl3b;
-  logic [47:0] l3b, s3b; logic [9:0] el3b; logic [6:0] d3b;
-  always_ff @(posedge clk) begin
-    v3b <= v3 & ~rst; sp3b <= sp3; spres3b <= spres3; spfl3b <= spfl3; rm3b <= rm3;
-    l3b  <= sw3 ? cn3 : pn3;
-    s3b  <= cz3 ? 48'd0 : (sw3 ? pn3 : cn3);
-    el3b <= sw3 ? ec3 : ep3;
-    d3b  <= d3;
-    sl3b <= sw3 ? s_c3 : s_p3;
-    eff3b <= s_p3 ^ s_c3;
+    v3 <= v2 & ~rst; ch3 <= ch2; rm3 <= rm2; sp3 <= sp2; sc3 <= scn; in3 <= inn;
+    pn3 <= pn; cn3 <= cn; ep3 <= epn; ec3 <= ecn; sw3 <= sw;
+    d3  <= (dd > 10'sd63) ? 6'd63 : dd[5:0];
   end
 
   // ---------------------------------------------------------------- R4: align the smaller operand
-  logic        v4, sp4, rm4, sl4, eff4;
-  logic [31:0] spres4; logic [5:0] spfl4;
-  logic [100:0] ll4, ss4; logic [9:0] el4;
-  logic [99:0] s100, ssh; logic [99:0] lost_mask; logic stk;
+  logic [47:0] lo, so; logic [51:0] s52, ssh; logic stk;
   always_comb begin
-    s100 = {s3b, 52'd0};
-    ssh  = s100 >> d3b;
-    lost_mask = ~({100{1'b1}} << d3b);            // the d3b low bits are shifted out
-    stk  = |(s100 & lost_mask);
+    lo  = sw3 ? cn3 : pn3;
+    so  = sw3 ? pn3 : cn3;                    // (zero when that operand is zero)
+    s52 = {so, 4'd0};
+    ssh = s52 >> d3;
+    stk = |(s52 & ~({52{1'b1}} << d3));       // the bits shifted out
   end
+  logic        v4, rm4, sl4, eff4; logic [1:0] ch4; logic [7:0] in4;
+  logic [52:0] ll4, ss4; logic signed [9:0] el4;
   always_ff @(posedge clk) begin
-    v4 <= v3b & ~rst; sp4 <= sp3b; spres4 <= spres3b; spfl4 <= spfl3b; rm4 <= rm3b; sl4 <= sl3b; eff4 <= eff3b;
-    el4 <= el3b;
-    ll4 <= {1'b0, l3b, 52'd0};
-    ss4 <= {1'b0, ssh[99:1], ssh[0] | stk};
+    v4 <= v3 & ~rst; ch4 <= ch3; rm4 <= rm3; in4 <= in3;
+    sl4 <= sw3 ? sc3 : sp3; eff4 <= sp3 ^ sc3;
+    el4 <= sw3 ? ec3 : ep3;
+    ll4 <= {1'b0, lo, 4'd0};
+    ss4 <= {1'b0, ssh[51:1], ssh[0] | stk};
   end
 
-  // ---------------------------------------------------------------- R4b: add / subtract
-  logic        v4b, sp4b, rm4b, sl4b;
-  logic [31:0] spres4b; logic [5:0] spfl4b;
-  logic [100:0] d4b; logic [9:0] el4b;
-  always_ff @(posedge clk) begin
-    v4b <= v4 & ~rst; sp4b <= sp4; spres4b <= spres4; spfl4b <= spfl4; rm4b <= rm4; sl4b <= sl4; el4b <= el4;
-    d4b <= eff4 ? (ll4 - ss4) : (ll4 + ss4);
-  end
-
-  // ---------------------------------------------------------------- R5: leading zeros, then normalise
-  logic        v5a, sp5a, rm5a, sl5a;
-  logic [31:0] spres5a; logic [5:0] spfl5a;
-  logic [100:0] d5a; logic [9:0] el5a; logic [6:0] lz5a;
-  logic [6:0]  lz;
+  // ---------------------------------------------------------------- R5: add / subtract (the larger operand first: no sign
+  // change), leading zeros
+  logic [52:0] sm5; logic [5:0] lz;
   always_comb begin
-    lz = 7'd101;
-    for (int i = 0; i <= 100; i++) if (d4b[i]) lz = 7'(100 - i);
+    sm5 = eff4 ? (ll4 - ss4) : (ll4 + ss4);
+    lz = 6'd53;
+    for (int i = 0; i <= 52; i++) if (sm5[i]) lz = 6'(52 - i);
   end
+  logic        v6, rm6, sl6, z6; logic [1:0] ch6; logic [7:0] in6;
+  logic [52:0] sm6; logic signed [9:0] el6; logic [5:0] lz6;
   always_ff @(posedge clk) begin
-    v5a <= v4b & ~rst; sp5a <= sp4b; spres5a <= spres4b; spfl5a <= spfl4b; rm5a <= rm4b; sl5a <= sl4b;
-    d5a <= d4b; el5a <= el4b; lz5a <= lz;
-  end
-  logic        v5, sp5, rm5, sl5, zero5;
-  logic [31:0] spres5; logic [5:0] spfl5;
-  logic [100:0] dn5; logic [9:0] ex5;
-  always_ff @(posedge clk) begin
-    v5 <= v5a & ~rst; sp5 <= sp5a; spres5 <= spres5a; spfl5 <= spfl5a; rm5 <= rm5a; sl5 <= sl5a;
-    zero5 <= (d5a == 101'd0);
-    dn5 <= d5a << lz5a;
-    ex5 <= el5a + 10'd1 - {3'd0, lz5a[6:0]};         // biased exponent of the leading one (D bit 99 has weight 2^EL)
+    v6 <= v4 & ~rst; ch6 <= ch4; rm6 <= rm4; in6 <= in4; sl6 <= sl4; el6 <= el4;
+    sm6 <= sm5; lz6 <= lz; z6 <= eff4 ? (ll4 == ss4) : ((ll4 | ss4) == 53'd0);   // zero, beside the adder
   end
 
-  // ---------------------------------------------------------------- R6a: mantissa, guard and sticky bits
-  logic        v6a, sp6a, rm6a, sl6a, zero6a;
-  logic [31:0] spres6a; logic [5:0] spfl6a;
-  logic [23:0] m24_6a; logic guard6a, sticky6a; logic [9:0] ex6a;
+  // ---------------------------------------------------------------- R7: normalise (leading one at bit 52)
+  logic        v7, rm7, sl7, z7; logic [1:0] ch7; logic [7:0] in7;
+  logic [52:0] nm7; logic signed [9:0] ex7;
   always_ff @(posedge clk) begin
-    v6a <= v5 & ~rst; sp6a <= sp5; spres6a <= spres5; spfl6a <= spfl5; rm6a <= rm5; sl6a <= sl5; zero6a <= zero5;
-    m24_6a <= dn5[100:77]; guard6a <= dn5[76]; sticky6a <= |dn5[75:0]; ex6a <= ex5;
+    v7 <= v6 & ~rst; ch7 <= ch6; rm7 <= rm6; in7 <= in6; sl7 <= sl6; z7 <= z6;
+    nm7 <= sm6 << lz6;
+    ex7 <= el6 + 10'sd1 - $signed({4'd0, lz6});      // bit 51 of the field has the weight of the larger operand's leading one
   end
+  assign acc_m = nm7[52:5]; assign acc_e = ex7; assign acc_s = sl7; assign acc_z = z7; assign acc_i = in7;
 
-  // ---------------------------------------------------------------- R6: round and pack
-  logic [23:0] m24, mr; logic guard, sticky, up, carry;
-  logic [9:0]  ex6; logic [31:0] res6; logic [5:0] fl6;
+  // ---------------------------------------------------------------- R8: round and pack, special results
+  logic [37:0] rp; logic [38:0] sr; logic chn;
   always_comb begin
-    m24 = m24_6a; guard = guard6a; sticky = sticky6a;
-    up  = ~rm6a & guard & (sticky | m24[0]);
-    {carry, mr} = {1'b0, m24} + {24'd0, up};
-    ex6 = carry ? ex6a + 10'd1 : ex6a;
-    if (carry) mr = 24'h800000;
-    fl6 = 6'd0; res6 = 32'd0;
-    if (zero6a) begin res6 = 32'd0; end
-    else if ($signed(ex6) <= 0) begin res6 = {sl6a, 31'd0}; fl6[FU] = 1'b1; fl6[FI] = 1'b1; end            // tiny: flushed
-    else if ($signed(ex6) >= 255) begin
-      res6 = rm6a ? {sl6a, 31'h7F7FFFFF} : {sl6a, 31'h7F800000}; fl6[FO] = 1'b1; fl6[FI] = 1'b1;
-    end else begin
-      res6 = {sl6a, ex6[7:0], mr[22:0]}; fl6[FI] = guard | sticky;
-    end
+    rp  = rnd_pack(sl7, ex7, nm7[52:29], nm7[28], |nm7[27:0], rm7);
+    sr  = info_result(in7);
+    chn = (ch7 != 2'd0);
   end
   always_ff @(posedge clk) begin
-    out_v <= v6a & ~rst;
-    out_res   <= sp6a ? spres6a : res6;
-    out_flags <= sp6a ? spfl6a : fl6;
+    out_v <= v7 & ~rst & (ch7 == 2'd0 || ch7 == 2'd3);
+    if (sr[38])   begin out_res <= sr[31:0]; out_flags <= sr[37:32]; end
+    else if (z7)  begin out_res <= 32'd0;    out_flags <= {5'd0, chn}; end            // exact cancellation: +0
+    else          begin out_res <= rp[31:0]; out_flags <= rp[37:32] | {5'd0, chn}; end
   end
 endmodule
