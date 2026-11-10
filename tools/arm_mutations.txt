@@ -1,0 +1,86 @@
+cond_hi_ignores_z @@ arm7_core.sv @@ 3'd4: cond = fc && !fz; @@ 3'd4: cond = fc; @@ rand
+cond_gt_ignores_z @@ arm7_core.sv @@ 3'd6: cond = !fz && fn == fv; @@ 3'd6: cond = fn == fv; @@ rand
+cond_nv_runs @@ arm7_core.sv @@ if (ir[28]) cond = !cond; @@ if (ir[28] && ir[31:29] != 3'd7) cond = !cond; @@ rand
+lsl32_carry @@ arm7_core.sv @@ sa == 8'd32 ? (sty == LSL ? rb[0] : rb[31]) : 1'b0; @@ 1'b0; @@ rand
+asr_fill @@ arm7_core.sv @@ shq = (rot & keep) | ({32{fill}} & ~keep); @@ shq = rot & keep; @@ rand
+asr_over_31 @@ arm7_core.sv @@ shy = {32{fill}}; @@ shy = 32'd0; @@ rand
+ror_32_carry @@ arm7_core.sv @@ shc = sty == LSL ? rot[0] : rot[31]; @@ shc = sty == LSL ? rot[0] : sty == ROR && sa[4:0] == 5'd0 ? fc : rot[31]; @@ sys
+ror_32_carry_random @@ arm7_core.sv @@ shc = sty == LSL ? rot[0] : rot[31]; @@ shc = sty == LSL ? rot[0] : sty == ROR && sa[4:0] == 5'd0 ? fc : rot[31]; @@ rand
+ror_over_32_is_zero @@ arm7_core.sv @@ end else if (big && sty != ROR) begin @@ end else if (big) begin @@ rand
+lsl_keeps_one_bit_more @@ arm7_core.sv @@ 5'(i) >= sa[4:0] : @@ 5'(i) + 5'd1 >= sa[4:0] : @@ rand
+lsr_keeps_one_bit_less @@ arm7_core.sv @@ 5'(i) <= ~sa[4:0]); @@ 5'(i) < ~sa[4:0]); @@ rand
+lsl_carry_bit @@ arm7_core.sv @@ shc = sty == LSL ? rot[0] : rot[31]; @@ shc = sty == LSL ? rot[31] : rot[31]; @@ rand
+rrx_carry_in @@ arm7_core.sv @@ shy = {fc, rb[31:1]}; @@ shy = {1'b0, rb[31:1]}; @@ rand
+shift_by_zero_register_carry @@ arm7_core.sv @@ if (sa != 8'd0 || rrx) sc <= shc; @@ sc <= shc; @@ rand
+lsr_0_is_32 @@ arm7_core.sv @@ sa    <= {2'b00, ir[11:7] == 5'd0 && (ir[6:5] == LSR || ir[6:5] == ASR), ir[11:7]}; @@ sa    <= {3'b000, ir[11:7]}; @@ rand
+shift_register_low_byte @@ arm7_core.sv @@ sa  <= paq[7:0]; @@ sa  <= {3'b000, paq[4:0]}; @@ rand
+immediate_rotate_twice @@ arm7_core.sv @@ sa  <= {3'b000, ir[11:8], 1'b0}; @@ sa  <= {4'b0000, ir[11:8]}; @@ rand
+immediate_has_rotate_field @@ arm7_core.sv @@ ir[11:8] & {4{ir[26]}}, ir[7:0]} @@ ir[11:8], ir[7:0]} @@ rand
+adc_carry_in @@ arm7_core.sv @@ 4'h5:       cin = fc; @@ 4'h5:       cin = 1'b0; @@ rand
+rsc_carry_in @@ arm7_core.sv @@ 4'h7:       begin inva = 1'b1; cin = fc; end @@ 4'h7:       begin inva = 1'b1; cin = 1'b1; end @@ rand
+overflow_flag @@ arm7_core.sv @@ alu_v = (xa[31] == xb[31]) && (sum[31] != xa[31]); @@ alu_v = sum[31] != xa[31]; @@ rand
+logic_carry_from_shifter @@ arm7_core.sv @@ else fc <= sc; @@ else fc <= fc; @@ rand
+bic_not_inverted @@ arm7_core.sv @@ 4'hE:       begin arith = 1'b0; invb = 1'b1; end @@ 4'hE:       arith = 1'b0; @@ rand
+compare_writes_register @@ arm7_core.sv @@ X_DP:    rw_we = !dp_test && rd != 4'd15; @@ X_DP:    rw_we = rd != 4'd15; @@ rand
+compare_to_pc_jumps @@ arm7_core.sv @@ if (!dp_test && rd == 4'd15) pcf <= alu_y[31:2]; @@ if (rd == 4'd15) pcf <= alu_y[31:2]; @@ rand
+pc_operand_register_shift @@ arm7_core.sv @@ wire         pc8   = st != S_FETCH && !(st == S_DEC && !d_dprs); @@ wire         pc8   = st != S_FETCH && st != S_DEC; @@ rand
+store_pc_plus_12 @@ arm7_core.sv @@ wire [31:0] wsrc = (st != S_SW2 && st_r15) ? {pcinc, 2'b00} : pbq; @@ wire [31:0] wsrc = (st != S_SW2 && st_r15) ? {pcf, 2'b00} : pbq; @@ rand
+stm_pc_from_register_file @@ arm7_core.sv @@ wire        st_r15 = st == S_MEM ? rd == 4'd15 : lreg == 4'd15; @@ wire        st_r15 = st == S_MEM ? rd == 4'd15 : 1'b0; @@ rand
+post_index_no_write_back @@ arm7_core.sv @@ X_LS:    begin rw_we = (!ir[24] || ir[21]) && rn != 4'd15; @@ X_LS:    begin rw_we = ir[21] && rn != 4'd15; @@ rand
+pre_index_address @@ arm7_core.sv @@ if (ir[24]) ra <= alu_y;\n                        st <= S_MEM; @@ st <= S_MEM; @@ rand
+load_byte_not_extended @@ arm7_core.sv @@ rb  <= lbyte ? {24'd0, shy[7:0]} : shy; @@ rb  <= shy; @@ rand
+load_rotated_through_alu @@ arm7_core.sv @@ rb  <= lbyte ? {24'd0, shy[7:0]} : shy;\n                aop <= A_MOV; @@ rb  <= lbyte ? {24'd0, shy[7:0]} : shy; @@ rand
+load_unaligned_not_rotated @@ arm7_core.sv @@ wire       ld_direct = !ir[22] && dadr[1:0] == 2'b00; @@ wire       ld_direct = !ir[22]; @@ rand
+load_unaligned_shifted @@ arm7_core.sv @@ sa    <= {3'b000, dadr[1:0], 3'b000};\n                        sty   <= ir[22] ? LSR : ROR; @@ sa    <= {3'b000, dadr[1:0], 3'b000};\n                        sty   <= LSR; @@ rand
+store_byte_lanes @@ arm7_core.sv @@ assign m_wdata = m_byte ? {4{wsrc[7:0]}} : wsrc; @@ assign m_wdata = wsrc; @@ rand
+swap_byte_is_word @@ arm7_core.sv @@ assign m_byte  = (st == S_MEM || st == S_SW1 || st == S_SW2) && ir[22]; @@ assign m_byte  = st == S_MEM && ir[22]; @@ rand
+swap_byte_lane @@ arm7_core.sv @@ sa    <= {3'b000, ra[1:0], 3'b000}; @@ sa    <= 8'd0; @@ rand
+ldm_decrement_start @@ arm7_core.sv @@ bsel <= ir[24] == ir[23] ? 2'd1 : 2'd2; @@ bsel <= ir[24] ? 2'd1 : 2'd2; @@ rand
+ldm_count @@ arm7_core.sv @@ rb  <= {25'd0, lcnt, 2'b00}; @@ rb  <= {25'd0, lcnt + 5'd1, 2'b00}; @@ rand
+ldm_no_write_back @@ arm7_core.sv @@ X_LM:    begin rw_we = ir[21] && rn != 4'd15; @@ X_LM:    begin rw_we = 1'b0; @@ rand
+ldm_user_bank @@ arm7_core.sv @@ wire        lm_usr = ir[22] && !(ir[20] && ir[15]); @@ wire        lm_usr = 1'b0; @@ rand
+ldm_user_bank_with_pc @@ arm7_core.sv @@ wire        lm_usr = ir[22] && !(ir[20] && ir[15]); @@ wire        lm_usr = ir[22]; @@ sys
+ldm_user_bank_with_pc_random @@ arm7_core.sv @@ wire        lm_usr = ir[22] && !(ir[20] && ir[15]); @@ wire        lm_usr = ir[22]; @@ rand
+ldm_pc_s_no_cpsr @@ arm7_core.sv @@ (ir[20] && lreg == 4'd15 && ir[22] && bk14 != 3'd0) ? S_RT : S_FETCH; @@ S_FETCH; @@ rand
+stm_first_register @@ arm7_core.sv @@ pb_re = d_ls || d_lm || d_mrs; @@ pb_re = d_ls || d_mrs; @@ rand
+stm_base_first_new_value @@ arm7_core.sv @@ S_LMN: begin pb_re = 1'b1; pb_r = lreg; pb_u = lm_usr; end @@ S_LM0, S_LMN: begin pb_re = 1'b1; pb_r = lreg; pb_u = lm_usr; end @@ sys
+bl_no_link @@ arm7_core.sv @@ S_BL:  begin rw_we = 1'b1; @@ S_BL:  begin rw_we = 1'b0; @@ rand
+bl_link_value @@ arm7_core.sv @@ aop <= A_SUB; bsel <= 2'd1;\n                        st  <= S_BL; @@ aop <= A_SUB; bsel <= 2'd2;\n                        st  <= S_BL; @@ rand
+branch_offset_unsigned @@ arm7_core.sv @@ wire [31:0] broff = {{6{ir[23]}}, ir[23:0], 2'b00}; @@ wire [31:0] broff = {6'd0, ir[23:0], 2'b00}; @@ rand
+swi_vector @@ arm7_core.sv @@ xk == K_SWI ? 30'd2 @@ xk == K_SWI ? 30'd1 @@ rand
+undefined_link @@ arm7_core.sv @@ aop  <= A_SUB; bsel <= 2'd1;\n                    st   <= S_X1; @@ aop  <= A_SUB; bsel <= 2'd2;\n                    st   <= S_X1; @@ rand
+interrupt_link @@ arm7_core.sv @@ aop  <= A_SUB; bsel <= 2'd2;\n                if (take_fiq || take_irq) begin @@ aop  <= A_SUB; bsel <= 2'd1;\n                if (take_fiq || take_irq) begin @@ rand
+fiq_leaves_f @@ arm7_core.sv @@ if (xk == K_FIQ) ff <= 1'b1; @@ ; @@ rand
+exception_leaves_i @@ arm7_core.sv @@ fi   <= 1'b1; @@ fi   <= fi; @@ rand
+swi_sets_f @@ arm7_core.sv @@ if (xk == K_FIQ) ff <= 1'b1; @@ ff <= 1'b1; @@ rand
+irq_ignores_i @@ arm7_core.sv @@ take_irq = irq && !fi; @@ take_irq = irq; @@ rand
+fiq_ignores_f @@ arm7_core.sv @@ wire       take_fiq = fiq && !ff, @@ wire       take_fiq = fiq, @@ sys
+irq_before_fiq @@ arm7_core.sv @@ xk <= take_fiq ? K_FIQ : K_IRQ; @@ xk <= take_irq ? K_IRQ : K_FIQ; @@ sys
+reset_interrupts_enabled @@ arm7_core.sv @@ mode <= 5'b10011; fi <= 1'b1; ff <= 1'b1; @@ mode <= 5'b10011; fi <= 1'b0; ff <= 1'b0; @@ sys
+spsr_not_saved @@ arm7_core.sv @@ S_X2:  begin rw_we = 1'b1; @@ S_X2:  begin rw_we = 1'b0; @@ rand
+spsr_saved_value @@ arm7_core.sv @@ aop  <= A_MOV; bsel <= 2'd0;\n                st   <= S_X2; @@ aop  <= A_MOV; bsel <= 2'd2;\n                st   <= S_X2; @@ rand
+movs_pc_no_cpsr @@ arm7_core.sv @@ if (bk14 != 3'd0) st <= S_RT; @@ ; @@ rand
+movs_pc_user_restores @@ arm7_core.sv @@ if (bk14 != 3'd0) st <= S_RT; @@ st <= S_RT; @@ sys
+return_keeps_mode @@ arm7_core.sv @@ mode <= paq[4:0]; @@ mode <= mode; @@ rand
+msr_user_changes_mode @@ arm7_core.sv @@ if (ir[16] && priv) begin @@ if (ir[16]) begin @@ rand
+msr_flags_mask_ignored @@ arm7_core.sv @@ if (ir[19]) {fn, fz, fc, fv} <= rb[31:28]; @@ {fn, fz, fc, fv} <= rb[31:28]; @@ rand
+msr_spsr_flags_mask_ignored @@ arm7_core.sv @@ ir[19] ? rb[31:28] : paq[31:28] @@ rb[31:28] @@ rand
+msr_spsr_control_mask_ignored @@ arm7_core.sv @@ ir[16] ? rb[7:0] : paq[7:0] @@ rb[7:0] @@ rand
+msr_spsr_user_writes @@ arm7_core.sv @@ S_MS1: begin rw_we = ir[22] && bk14 != 3'd0; @@ S_MS1: begin rw_we = ir[22]; @@ rand
+mrs_spsr_reads_cpsr @@ arm7_core.sv @@ rb <= ir[22] ? pbq : cpsr; @@ rb <= cpsr; @@ rand
+mrs_cpsr_reads_spsr @@ arm7_core.sv @@ rb <= ir[22] ? pbq : cpsr; @@ rb <= pbq; @@ rand
+msr_spsr_value_through_alu @@ arm7_core.sv @@ if (d_msr) aop <= A_MOV; @@ ; @@ rand
+mla_no_accumulate @@ arm7_core.sv @@ ra  <= ir[21] ? paq : 32'd0; @@ ra  <= 32'd0; @@ rand
+mul_result_adds_last_shift @@ arm7_core.sv @@ bsel <= 2'd2;\n                    st   <= S_M2; @@ st   <= S_M2; @@ rand
+mul_no_flags @@ arm7_core.sv @@ if (ir[20]) nzp <= 1'b1; @@ ; @@ rand
+mul_multiplier_shift @@ arm7_core.sv @@ res <= {1'b0, res[31:1]}; @@ res <= {res[31], res[31:1]}; @@ rand
+bank_fiq_r8_r12 @@ arm7_core.sv @@ if (m[3:0] == 4'h1) b = 3'd1; @@ if (m[3:0] == 4'h1 && r >= 4'd13) b = 3'd1; @@ rand
+bank_und_is_abt @@ arm7_core.sv @@ 4'hB: b = 3'd5; @@ 4'hB: b = 3'd4; @@ rand
+bank_irq_is_svc @@ arm7_core.sv @@ 4'h2: b = 3'd2; @@ 4'h2: b = 3'd3; @@ rand
+dec_load_shift_bit4 @@ arm7_core.sv @@ assign d_ls   = ir[27:26] == 2'b01 && !(ir[25] && ir[4]); @@ assign d_ls   = ir[27:26] == 2'b01; @@ dec
+dec_long_multiply_space @@ arm7_core.sv @@ assign d_mul  = ext && ir[24:22] == 3'b000 && ir[6:5] == 2'b00; @@ assign d_mul  = ext && ir[24:23] == 2'b00 && ir[6:5] == 2'b00; @@ dec
+dec_halfword_space @@ arm7_core.sv @@ assign d_mul  = ext && ir[24:22] == 3'b000 && ir[6:5] == 2'b00; @@ assign d_mul  = ext && ir[24:22] == 3'b000; @@ dec
+dec_coprocessor_is_swi @@ arm7_core.sv @@ assign d_swi  = ir[27:24] == 4'hF; @@ assign d_swi  = ir[27:26] == 2'b11; @@ dec
+dec_swap_fixed_bits @@ arm7_core.sv @@ ir[21:20] == 2'b00 && ir[11:8] == 4'h0 && ir[6:5] == 2'b00; @@ ir[20] == 1'b0 && ir[11:8] == 4'h0 && ir[6:5] == 2'b00; @@ dec
+dec_ext_space_is_dp @@ arm7_core.sv @@ assign d_dp   = (c000 || c001) && !ext && !psr; @@ assign d_dp   = (c000 || c001) && !(d_mul || d_swp) && !psr; @@ dec
+dec_psr_space_is_dp @@ arm7_core.sv @@ assign d_dp   = (c000 || c001) && !ext && !psr; @@ assign d_dp   = (c000 || c001) && !ext && !(d_mrs || d_msr); @@ rand
