@@ -160,9 +160,9 @@ module tsp_front #(
         sl[2] <= slot1;
         for (int s = 3; s <= 15; s++) sl[s] <= sl[s-1];
     end
-    // the pixel's place and buffer, stage 1 -> 14 (block-RAM delay line)
-    logic [11:0] pinfo14;
-    gpu_delay #(.W(12), .N(14)) u_dpix (.clk, .d({bg1, buf1, pix1}), .q(pinfo14));
+    // the pixel's place and buffer, stage 1 -> 15 (block-RAM delay line)
+    logic [11:0] pinfo15;
+    gpu_delay #(.W(12), .N(14)) u_dpix (.clk, .d({bg1, buf1, pix1}), .q(pinfo15));
 
     // =================================================================================================
     // Stages 2-6: planes, reciprocal, barycentrics
@@ -328,25 +328,33 @@ module tsp_front #(
         .in_uclamp(tsp9[16]), .in_vclamp(tsp9[15]), .in_uflip(tsp9[18]), .in_vflip(tsp9[17]), .in_fmt(ti_fmt),
         .in_twid(ti_twid), .in_strd(ti_strd), .in_stride(stride), .in_vq(ti_vq), .in_base(tex9[20:0]), .in_mip(ti_mip),
         .out_valid(tx_v), .out_addr(tx_a), .out_nib(tx_n), .out_sub(tx_s));
-    // the quad's texture fields and fractions, stage 9 -> 14
-    logic [7:0]  fu14, fv14;
-    logic [2:0]  fmt14;
-    logic        vq14;
-    logic [19:0] cb14;
-    logic [5:0]  ps14;
-    gpu_delay #(.W(46), .N(5)) u_dtex (.clk, .d({ti_fu, ti_fv, ti_fmt, ti_vq, tex9[19:0], tex9[26:21]}),
-                                       .q({fu14, fv14, fmt14, vq14, cb14, ps14}));
+    // the quad's texture fields and fractions, stage 10 -> 15; the fractions (behind the level's shift) through a
+    // register first: the delay line's RAM is not at the end of that path
+    logic [7:0]  fu11, fv11, fu15, fv15;
+    logic [2:0]  fmt15;
+    logic        vq15;
+    logic [19:0] cb15;
+    logic [5:0]  ps15;
+    always_ff @(posedge clk) begin fu11 <= ti_fu; fv11 <= ti_fv; end
+    gpu_delay #(.W(16), .N(4)) u_dfr (.clk, .d({fu11, fv11}), .q({fu15, fv15}));
+    gpu_delay #(.W(30), .N(5)) u_dtex (.clk, .d({ti_fmt, ti_vq, tex9[19:0], tex9[26:21]}),
+                                       .q({fmt15, vq15, cb15, ps15}));
 
     // =================================================================================================
-    // Stages 12-14: colours (one multiplication a channel), flags; into the texel cache at stage 14
+    // Stages 12-15: colours (one multiplication a channel), flags; into the texel cache at stage 15
+    //   12  the weights (from stage 9) and the record's differences      13  the multiplier's operands; c1 + c2
+    //   14  the products; K = c0 - (c1 + c2)                              15  the colours, clamped (registers: nothing
+    //   between them and the texel cache's payload RAM)
+    // channel = c0 + ((mid - 256 (c1 + c2) + 128) >> 8) with mid = d1' c1 + d2' c2 the product's middle field
+    //         = K + mid[17:8] + mid[7]: one addition behind the multiplier
     // =================================================================================================
-    assign ra_8b = sl[12];
-    assign ra_7  = sl[14];
-    logic [8:0]  c1_12, c2_12;
-    gpu_delay #(.W(18), .N(4)) u_dcw (.clk, .d({c1_8, c2_8}), .q({c1_12, c2_12}));
+    assign ra_8b = sl[11];
+    assign ra_7  = sl[12];
+    logic [8:0]  c1_12, c2_12;                 // the weights where the differences leave the cache
+    gpu_delay #(.W(18), .N(3)) u_dcw (.clk, .d({c1_8, c2_8}), .q({c1_12, c2_12}));
     logic [26:0] ca [8], cb_;
     logic [8:0]  csum13;
-    logic [13:0] fl13, fl14;
+    logic [13:0] fl13, fl14, fl15;
     always_ff @(posedge clk) begin
         for (int j = 0; j < 4; j++) begin
             ca[j]   <= {9'({bq[9][9*j +: 9]} + 9'd256), 9'd0, 9'({bq[8][9*j +: 9]} + 9'd256)};
@@ -357,32 +365,34 @@ module tsp_front #(
         fl13 <= bq[8][49:36];
     end
     logic [53:0] cp [8];
-    logic [8:0]  csum14;
+    logic signed [10:0] ck [8];
     always_ff @(posedge clk) begin
-        for (int j = 0; j < 8; j++) cp[j] <= ca[j] * cb_;
-        csum14 <= csum13; fl14 <= fl13;
-    end
-    logic [31:0] base14, off14;
-    always_comb begin
         for (int j = 0; j < 8; j++) begin
-            logic signed [19:0] val; logic signed [11:0] c;
-            val = $signed({2'b0, cp[j][35:18]}) - $signed({3'b0, csum14, 8'd0});
-            c = $signed({4'd0, j < 4 ? bq[7][8*j +: 8] : bq[7][32 + 8*(j-4) +: 8]}) + 12'((val + 20'sd128) >>> 8);
-            if (j < 4) base14[8*j +: 8] = c < 0 ? 8'd0 : c > 255 ? 8'hFF : 8'(c);
-            else       off14[8*(j-4) +: 8] = c < 0 ? 8'd0 : c > 255 ? 8'hFF : 8'(c);
+            cp[j] <= ca[j] * cb_;
+            ck[j] <= $signed({3'd0, bq[7][8*j +: 8]}) - $signed({2'b0, csum13});
+        end
+        fl14 <= fl13; fl15 <= fl14;
+    end
+    logic [31:0] base15, off15, offr15;         // offr15: the offset colour before the background's override (the fog factor)
+    always_ff @(posedge clk) begin
+        for (int j = 0; j < 8; j++) begin
+            logic signed [11:0] c; logic [7:0] cc;
+            c = 12'(ck[j]) + $signed({2'b0, cp[j][35:26]}) + $signed({11'd0, cp[j][25]});
+            cc = c < 0 ? 8'd0 : c > 255 ? 8'hFF : 8'(c);
+            if (j < 4) base15[8*j +: 8] <= bgs[14] ? (j == 3 ? 8'hFF : bg_col[8*j +: 8]) : cc;
+            else begin off15[8*(j-4) +: 8] <= bgs[14] ? 8'd0 : cc; offr15[8*(j-4) +: 8] <= cc; end
         end
     end
     // the payload: {pix, buf, fu, fv, base, off, fogf, tex, inst, ita, ua, offs, fog, sf, df}
     logic [PW-1:0] pay;
-    logic        bg14;
+    logic        bg15;
     always_comb begin
         logic tex, offs, fog;
-        bg14 = pinfo14[11];
-        tex = fl14[12] && !bg14; offs = fl14[13] && !bg14; fog = fl14[5:4] == 2'd1 && !bg14;
-        pay = {pinfo14[9:0], pinfo14[10], fu14, fv14,
-               bg14 ? {8'hFF, bg_col[23:0]} : base14, bg14 ? 32'd0 : off14, off14[31:24],
-               tex, fl14[1:0], fl14[2], bg14 || fl14[3], offs, fog,
-               bg14 ? 3'd1 : fl14[11:9], bg14 ? 3'd0 : fl14[8:6]};
+        bg15 = pinfo15[11];
+        tex = fl15[12] && !bg15; offs = fl15[13] && !bg15; fog = fl15[5:4] == 2'd1 && !bg15;
+        pay = {pinfo15[9:0], pinfo15[10], fu15, fv15, base15, off15, offr15[31:24],
+               tex, fl15[1:0], fl15[2], bg15 || fl15[3], offs, fog,
+               bg15 ? 3'd1 : fl15[11:9], bg15 ? 3'd0 : fl15[8:6]};
     end
     logic [PW-1:0] opay;
     logic        tc_ready;
@@ -390,8 +400,8 @@ module tsp_front #(
     logic [22:3] tvm_addr;
     logic        tc_idle;
     tsp_tcache #(.PW(PW), .YUV(YUV), .SLACK(20)) u_tc (
-        .clk, .rst, .inval, .in_valid(vs[15]), .in_ready(tc_ready), .in_addr(tx_a), .in_nib(tx_n), .in_sub(tx_s), .in_fmt(fmt14),
-        .in_vq(vq14), .in_cbase(cb14), .in_palsel(ps14), .in_none(bg14 || !fl14[12]), .in_pay(pay), .pal_fmt,
+        .clk, .rst, .inval, .in_valid(vs[15]), .in_ready(tc_ready), .in_addr(tx_a), .in_nib(tx_n), .in_sub(tx_s), .in_fmt(fmt15),
+        .in_vq(vq15), .in_cbase(cb15), .in_palsel(ps15), .in_none(bg15 || !fl15[12]), .in_pay(pay), .pal_fmt,
         .pal_we, .pal_re, .pal_a, .pal_wd, .pal_q,
         .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
         .vm_data, .vm_last, .out_valid, .out_argb(out_t), .out_pay(opay), .idle(tc_idle));

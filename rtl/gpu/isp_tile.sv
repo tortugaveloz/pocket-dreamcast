@@ -320,13 +320,13 @@ module isp_tile #(
     // the stages' control in flip-flops: as a shift register in block RAM its output was the worst path of the combined
     // CPU + GPU fit (into the buffers' address and data ports)
     (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [AW-1:0] s1_a, s2_a, s3_a, s4_a;
-    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [L-1:0] s1_in, s2_in, s3_in, s4_in;
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [L-1:0] s1_in, s2_in, s3_in;
     logic [31:0] s1_z [L], s2_z [L];
     logic [5:0]  s2_lz [L];
     logic [30:0] s3_zn [L], s4_z [L];
     logic [7:0]  s1_ze, s2_ze;
     (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [23:0] s1_tag, s2_tag, s3_tag, s4_tag;
-    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [2:0]  s1_cmp, s2_cmp, s3_cmp, s4_cmp;
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic [2:0]  s1_cmp, s2_cmp, s3_cmp;
     (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic        s1_zwd, s2_zwd, s3_zwd, s4_zwd;
 
     wire [AW-1:0] w_a = {w_y, w_seg};
@@ -399,19 +399,31 @@ module isp_tile #(
         end
     end
 
-    // ---- S3: the depth as a float (exponent ze - lz, 23 bits of mantissa, computed from S2's registers);
-    //      the buffers' words arrive and are registered with it for S4
+    // ---- S3: the depth as a float (exponent ze - lz, 23 bits of mantissa, computed from S2's registers) is in s3_zn
+    //      while the buffers' words arrive: the compares are made here, on the RAMs' outputs, and only their results
+    //      go to S4 (the write enables are then two levels of logic from registers; the words themselves are not kept)
+    function automatic logic zmode(input logic [2:0] m, input logic lt, input logic eq);
+        case (m)
+            3'd0: return 1'b0;
+            3'd1: return lt;
+            3'd2: return eq;
+            3'd3: return lt || eq;
+            3'd4: return !lt && !eq;
+            3'd5: return !eq;
+            3'd6: return !lt;
+            default: return 1'b1;
+        endcase
+    endfunction
     logic [39:0] dq [L];                        // depth: {stamp, z}
     logic [63:0] cq0 [L], cq1 [L];              // candidates: {stamp, z, tag}
-    logic [30:0] s4_zb [L];                     // the opaque depth (the background where the entry is stale)
-    logic [L-1:0] s4_ccv, s4_cpv;               // the candidates are this pass's / the previous pass's
-    logic [54:0] s4_cc [L], s4_cp [L];          // current set's candidate, previous pass's: {z, tag}
+    logic [L-1:0] s4_dok;                       // inside the triangle and the depth test passed
+    logic [L-1:0] s4_gtp, s4_bet, s4_ccv;       // autosort: above the previous pass's key; below the current candidate
     always_ff @(posedge clk) begin
         if (rst) begin s3_v <= 1'b0; s4_v <= 1'b0; end
         else begin
             s3_v <= s2_v; s4_v <= s3_v;
             s3_a <= s2_a; s3_in <= s2_in; s3_tag <= s2_tag; s3_cmp <= s2_cmp; s3_zwd <= s2_zwd;
-            s4_a <= s3_a; s4_in <= s3_in; s4_tag <= s3_tag; s4_cmp <= s3_cmp; s4_zwd <= s3_zwd;
+            s4_a <= s3_a; s4_tag <= s3_tag; s4_zwd <= s3_zwd;
             for (int i = 0; i < L; i++) begin
                 logic [31:0] n; logic [8:0] e;
                 n = s2_z[i] << s2_lz[i][4:0];
@@ -419,32 +431,25 @@ module isp_tile #(
                 s3_zn[i] <= (s2_lz[i][5] || e[8] || e == 9'd0) ? 31'd0 : {e[7:0], n[30:8]};
                 s4_z[i]  <= s3_zn[i];
                 begin
-                    logic [63:0] cc, cp;
+                    logic [63:0] cc, cp; logic fresh, lt, eq, ccv, cpv;
+                    // the opaque depth: the entry's, or the background's where the entry is stale (both compared,
+                    // the stamp picks)
+                    fresh = dq[i][39:31] == tc;
+                    lt = fresh ? (s3_zn[i] <  dq[i][30:0]) : (s3_zn[i] <  bgz);
+                    eq = fresh ? (s3_zn[i] == dq[i][30:0]) : (s3_zn[i] == bgz);
+                    s4_dok[i] <= s3_in[i] && zmode(s3_cmp, lt, eq);
+                    // translucent: the smallest key above the previous pass's, keys (depth, tag) in increasing order
                     cc = s ? cq1[i] : cq0[i]; cp = s ? cq0[i] : cq1[i];
-                    s4_zb[i]  <= (dq[i][39:31] == tc) ? dq[i][30:0] : bgz;
-                    s4_ccv[i] <= cc[63:55] == ps[s];
-                    s4_cpv[i] <= cp[63:55] == ps[~s];
-                    s4_cc[i]  <= cc[54:0];
-                    s4_cp[i]  <= cp[54:0];
+                    ccv = cc[63:55] == ps[s]; cpv = cp[63:55] == ps[~s];
+                    s4_ccv[i] <= ccv;
+                    s4_gtp[i] <= first || (cpv && {s3_zn[i], s3_tag} > cp[54:0]);
+                    s4_bet[i] <= !ccv || ({s3_zn[i], s3_tag} < cc[54:0]);
                 end
             end
         end
     end
 
-    // ---- S4: the tests; the buffers are written at the end of this cycle
-    function automatic logic zcmp(input logic [2:0] m, input logic [30:0] a, input logic [30:0] b);
-        case (m)
-            3'd0: return 1'b0;
-            3'd1: return a <  b;
-            3'd2: return a == b;
-            3'd3: return a <= b;
-            3'd4: return a >  b;
-            3'd5: return a != b;
-            3'd6: return a >= b;
-            default: return 1'b1;
-        endcase
-    endfunction
-
+    // ---- S4: the buffers are written at the end of this cycle
     logic [L-1:0] we_d, we_t, we_c;
     logic [39:0] wd_d [L];
     logic [63:0] wd_t [L];
@@ -453,21 +458,17 @@ module isp_tile #(
     always_comb begin
         more_c = 1'b0;
         for (int i = 0; i < L; i++) begin
-            logic dok, gtp, bet, cok;
-            dok = s4_in[i] && zcmp(s4_cmp, s4_z[i], s4_zb[i]);
-            // translucent: the smallest key above the previous pass's, keys (depth, tag) in increasing order
-            gtp = first || (s4_cpv[i] && {s4_z[i], s4_tag} > s4_cp[i]);
-            bet = !s4_ccv[i] || ({s4_z[i], s4_tag} < s4_cc[i]);
-            cok = dok && gtp;
+            logic cok;
+            cok = s4_dok[i] && s4_gtp[i];
             if (kind) begin
                 we_d[i] = 1'b0;
-                we_c[i] = s4_v && cok && bet;
-                we_t[i] = s4_v && cok && bet;
-                if (s4_v && cok && (!bet || s4_ccv[i])) more_c = 1'b1;
+                we_c[i] = s4_v && cok && s4_bet[i];
+                we_t[i] = s4_v && cok && s4_bet[i];
+                if (s4_v && cok && (!s4_bet[i] || s4_ccv[i])) more_c = 1'b1;
             end else begin
-                we_d[i] = s4_v && dok && !s4_zwd;
+                we_d[i] = s4_v && s4_dok[i] && !s4_zwd;
                 we_c[i] = 1'b0;
-                we_t[i] = s4_v && dok;
+                we_t[i] = s4_v && s4_dok[i];
             end
             wd_d[i] = {tc, s4_z[i]};
             wd_t[i] = {ps[s], s4_z[i], s4_tag};

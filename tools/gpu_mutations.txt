@@ -9,24 +9,27 @@ tc_cb_entry @@ tsp_tcache.sv @@ w4[k] <= 32'(cb3 + 20'(by)); @@ w4[k] <= 32'(cb3
 tc_cb_tag @@ tsp_tcache.sv @@ if (q5 && !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8])) sq5 = v5; @@ if (1'b0) sq5 = v5; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_yuv_pair @@ tsp_tcache.sv @@ p16[k] = o5[k] ? w5[k][15:0] : w5[k][31:16]; @@ p16[k] = w5[k][15:0]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_payload @@ tsp_tcache.sv @@ assign p_ra = e7[5:0]; @@ assign p_ra = e6[5:0]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
-tx_mask @@ tsp_texel.sv @@ msk = 11'((12'(1) << m) - 1'b1); @@ msk = 11'((12'(1) << m)); @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tx_mask @@ tsp_texel.sv @@ msk1 <= 11'((12'(1) << m) - 1'b1); @@ msk1 <= 11'((12'(1) << m)); @@ tex @@ ./build_texel/Vtsp_texel +seed=1
 tx_nibble @@ tsp_texel.sv @@ (g2[k >> 1][0] | f2[k & 1][0]) @@ g2[k >> 1][0] @@ tex @@ ./build_texel/Vtsp_texel +seed=1
-tx_vq_size0 @@ tsp_texel.sv @@ lu = vq1 ? (usz1 == 0 ? 4'd0 : usz1 - 1'b1) : usz1; @@ lu = vq1 ? usz1 - 1'b1 : usz1; @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tx_vq_size0 @@ tsp_texel.sv @@ lu = vq0 ? (usz0 == 0 ? 4'd0 : usz0 - 1'b1) : usz0; @@ lu = vq0 ? usz0 - 1'b1 : usz0; @@ tex @@ ./build_texel/Vtsp_texel +seed=1
 tx_row_scale @@ tsp_texel.sv @@ else if (fmt2 == 3'd5)   begin a3[j] <= base2 + 23'(g2[j] >> 1); @@ else if (fmt2 == 3'd5)   begin a3[j] <= base2 + 23'(g2[j]); @@ tex @@ ./build_texel/Vtsp_texel +seed=1
 td_yuv_logic @@ tsp_texel.sv @@ pgv <= (v <<< 7) + (v <<< 5) + (v <<< 4) + (v <<< 3) - v; @@ pgv <= (v <<< 7) + (v <<< 5) + (v <<< 4) + (v <<< 3); @@ tex @@ ./build_texdec/Vtsp_texdec +seed=1
 fr_recip_slope @@ tsp_front.sv @@ r5 <= T0_4 - 19'(pr >> 14); @@ r5 <= T0_4 - 19'(pr >> 13); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_plane_mod @@ tsp_front.sv @@ S2 <= 27'(C2_4 + 27'(pA2) + 27'(pB2)); @@ S2 <= 27'(C2_4 + 27'(pA2)); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_shift @@ tsp_front.sv @@ sh3 <= $signed({2'b0, e2}) - 10'(sp) - 10'sd129; @@ sh3 <= $signed({2'b0, e2}) - 10'(sp) - 10'sd128; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
-fr_bclamp @@ tsp_front.sv @@ return (t > 47'h100000) ? 21'h100000 : 21'(t); @@ return 21'(t); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
+fr_bclamp @@ tsp_front.sv @@ return (t > 28'h100000) ? 21'h100000 : 21'(t); @@ return 21'(t); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_c2_clamp @@ tsp_front.sv @@ c2_8 <= (b > 9'd256 - a) ? 9'd256 - a : b; @@ c2_8 <= b; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
-fr_colour_round @@ tsp_front.sv @@ 12'((val + 20'sd128) >>> 8); @@ 12'((val) >>> 8); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
+fr_colour_round @@ tsp_front.sv @@ + $signed({11'd0, cp[j][25]}); @@ ; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_lod @@ tsp_front.sv @@ lod = 16'(K8) + (l2w <<< 1) @@ lod = 16'(K8) + l2w @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_dadj @@ tsp_front.sv @@ + 16'(dadj(bq[0][11:8])) @@ + 16'sd0 @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_mip16 @@ tsp_front.sv @@ else ti_mip = 23'd6 + {t[21:0], 1'b0}; @@ else ti_mip = 23'd4 + {t[21:0], 1'b0}; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_bil_bias @@ tsp_front.sv @@ uq = bil ? ul - 26'sd128 : ul; @@ uq = bil ? ul - 26'sd127 : ul; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_victim_inuse @@ tsp_front.sv @@ if (!inuse[rr]) begin victim <= rr; @@ if (1'b1) begin victim <= rr; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=20000
 fr_uv_term @@ tsp_front.sv @@ pu2 <= $signed({1'b0, b2_7}) * dU2_7; @@ pu2 <= $signed({1'b0, b2_7}) * dU1_7; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
-isp_tag_z @@ isp_tile.sv @@ wd_t[i] = {ps[s], s4_z[i], s4_tag}; @@ wd_t[i] = {ps[s], s4_zb[i], s4_tag}; @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
+isp_tag_z @@ isp_tile.sv @@ wd_t[i] = {ps[s], s4_z[i], s4_tag}; @@ wd_t[i] = {ps[s], s4_z[i] ^ 31'd1, s4_tag}; @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
+isp_bet_valid @@ isp_tile.sv @@ s4_bet[i] <= !ccv || @@ s4_bet[i] <= @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
+isp_stale_depth @@ isp_tile.sv @@ lt = fresh ? (s3_zn[i] <  dq[i][30:0]) : (s3_zn[i] <  bgz); @@ lt = (s3_zn[i] <  dq[i][30:0]); @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
+fr_colour_k @@ tsp_front.sv @@ - $signed({2'b0, csum13}); @@ ; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 gt_pass_drain @@ gpu_top.sv @@ wire pass_ok = (!pq_trans[pq_r] || (!fe_v && fe_idle && tsp_idle)) @@ wire pass_ok = (1'b1) @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s || exit 1; done
 gt_fe_bg @@ gpu_top.sv @@ fe_bg <= !lane_hit; @@ fe_bg <= 1'b0; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
 gt_lane_z @@ gpu_top.sv @@ wire  [30:0] lane_z   = tw_z[tw_r][lane*31 +: 31]; @@ wire  [30:0] lane_z   = tw_z[tw_r][30:0]; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
