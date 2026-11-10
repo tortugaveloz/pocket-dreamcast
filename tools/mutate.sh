@@ -5,7 +5,7 @@
 #   fp: random FP programs vs qemu;  cache: the cache test on the core + caches build.
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
-W=${MUTROOT:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/sh4mut}
+W=${MUTROOT:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/sh4mut}
 mkdir -p $W
 caught=0; total=0
 while IFS='@' read -r name _ file _ old _ new _ test; do

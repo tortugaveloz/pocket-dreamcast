@@ -3,7 +3,7 @@
 #   Exit code 0 = every run passed.
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
-W=${WORK:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad}/soc_$(echo $T | md5sum | cut -c1-8)
+W=${WORK:-${DC_SCRATCH:-/tmp/pocket-dreamcast}}/soc_$(echo $T | md5sum | cut -c1-8)
 mkdir -p $W; rc=0
 ( cd $W && $SH4-gcc -x assembler-with-cpp -c $T/tests/soc/smoke.S -o smoke.o -m4 -I$T/tests/asm && \
   $SH4-ld -Ttext=0x8C010000 -e _start -static smoke.o -o smoke.elf && $SH4-objcopy -O binary smoke.elf smoke.bin ) \

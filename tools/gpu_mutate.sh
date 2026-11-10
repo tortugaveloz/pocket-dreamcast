@@ -5,7 +5,7 @@
 #   exit status counts as caught); \n in the texts is a line break
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
-W=${MUTROOT:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/gpumut}
+W=${MUTROOT:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/gpumut}
 mkdir -p $W
 caught=0; total=0
 while IFS= read -r line; do

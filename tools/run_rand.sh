@@ -3,7 +3,7 @@
 #   random programs: qemu-sh4 (reference) vs the RTL testbench, single- and dual-issue.
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
-W=${WORK:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/rand}
+W=${WORK:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/rand}
 mkdir -p $W
 s0=$1; s1=$2; nb=${3:-30}; shift 3
 fail=0

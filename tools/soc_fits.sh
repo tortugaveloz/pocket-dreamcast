@@ -9,7 +9,7 @@
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
 seeds=${1:-"1 2"}; par=${2:-4}
-F=${FITROOT:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fitsoc}
+F=${FITROOT:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/fitsoc}
 export FITROOT=$F
 SNAP=$F/snap; rm -rf $SNAP; mkdir -p $SNAP; cp $T/rtl/*.sv $T/rtl/gpu/*.sv $T/rtl/soc/*.sv $SNAP/
 echo "snapshot $SNAP: $(cd $T && git rev-parse --short HEAD)$(cd $T && git diff --quiet -- rtl || echo '+dirty')" | tee $F/snapshot.txt

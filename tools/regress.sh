@@ -14,7 +14,7 @@ export FIPR_SER=${FIPR_SER:-0}
 SS=$T/sim/build_s$V/Vsh4_core; ST=$T/sim/build_t$V/Vsh4_top
 rc=0
 # work areas per checkout (and variant), so that two worktrees can run the suite at the same time
-S=${SCRATCH:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad}/reg_$(echo $T | md5sum | cut -c1-8)$V
+S=${SCRATCH:-${DC_SCRATCH:-/tmp/pocket-dreamcast}}/reg_$(echo $T | md5sum | cut -c1-8)$V
 mkdir -p $S; k=0
 step() { k=$((k + 1)); echo "== $*"; mkdir -p $S/w$k; WORK=$S/w$k "$@" > $S/step$k.log 2>&1 || { rc=1; echo "FAILED: $*"; grep -v pass $S/step$k.log | tail -15; }; tail -1 $S/step$k.log; }
 ( cd sim && make -s -j2 $MK > /dev/null 2>&1 ) || { echo "sim build failed"; exit 1; }

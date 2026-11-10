@@ -3,7 +3,7 @@
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
 cd $T
-F=${FITROOT:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fit}
+F=${FITROOT:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/fit}
 export SDC=$T/quartus/clk_only.sdc
 mkdir -p $F/snap_U; rm -f $F/snap_U/*.sv; cp $T/rtl/*.sv $F/snap_U/; export RTL_DIR=$F/snap_U
 jobs=()

@@ -2,7 +2,7 @@
 # run_cmp.sh <test.S> [tb-options]  : one assembly test (using tests/asm/epilogue.inc) on qemu and on the RTL (single and dual issue)
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
-W=${WORK:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/cmp}
+W=${WORK:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/cmp}
 mkdir -p $W
 src=$(readlink -f $1); shift
 n=$(basename $src .S); d=$W/$n; mkdir -p $d

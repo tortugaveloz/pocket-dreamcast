@@ -2,7 +2,7 @@
 """area_row.py <fit tag prefix>... : markdown table rows (mean (min-max) over the seeds found) for docs/area.md.
    columns: ALMs | ALUTs | registers | M10K | memory bits | DSP | setup slack 85 C | setup slack 0 C | Fmax 85 C | worst setup (all corners) | worst hold | seeds closing"""
 import glob, json, os, re, statistics, sys
-root = os.environ.get('FITROOT', '/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fit')
+root = os.environ.get('FITROOT', os.environ.get('DC_SCRATCH', '/tmp/pocket-dreamcast') + '/fit')
 def alut(d):
     try:
         t = open(d + '/out/p.fit.rpt', errors='replace').read()

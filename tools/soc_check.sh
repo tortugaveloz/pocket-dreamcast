@@ -9,7 +9,7 @@
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
 cd $T; rc=0; q=${1:-full}
-S=${SCRATCH:-/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad}/check_$(echo $T | md5sum | cut -c1-8)
+S=${SCRATCH:-${DC_SCRATCH:-/tmp/pocket-dreamcast}}/check_$(echo $T | md5sum | cut -c1-8)
 mkdir -p $S
 echo "== CPU regression, FIPR_SER=0";  tools/regress.sh $q > $S/cpu0.log 2>&1 || rc=1; grep -E 'FAILED|REGRESSION' $S/cpu0.log
 echo "== CPU regression, FIPR_SER=1";  FIPR_SER=1 tools/regress.sh $q > $S/cpu1.log 2>&1 || rc=1; grep -E 'FAILED|REGRESSION' $S/cpu1.log

@@ -3,7 +3,7 @@
 registers, DSP, M10K, memory bits, LABs, worst setup / hold over all corners, Fmax (slow 85 C); the per-entity split of
 dc_top (ALMs of each subtree); the combined numbers against the standalone CPU + GPU of the same snapshot."""
 import glob, json, os, re, statistics, collections
-root = os.environ.get('FITROOT', '/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fitsoc')
+root = os.environ.get('FITROOT', os.environ.get('DC_SCRATCH', '/tmp/pocket-dreamcast') + '/fitsoc')
 def labs(d):
     t = open(f'{d}/out/p.fit.rpt', errors='replace').read()
     m = re.search(r';\s*Total LABs:\s*partially or completely used\s*;\s*([\d,]+)', t)
