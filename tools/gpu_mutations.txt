@@ -43,3 +43,6 @@ olw_rec_beat @@ gpu_top.sv @@ cb[3'(w_rec_k) + 3'd1][47:0] <= w_rec_d[63:16]; @@
 olw_type2 @@ gpu_olw.sv @@ else begin\n                        rp <= rp + (type2 ? 23'd24 : 23'd20); @@ else begin\n                        rp <= rp + 23'd24; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
 isp_klt_mid @@ isp_tile.sv @@ return l2 || (e2 && (l1 || (e1 && l0))); @@ return l2 || (e2 && l1); @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
 td_yuv_table @@ tsp_texel.sv @@ tv[i] = {18'(d * 18'sd359), 18'(d * 18'sd183)}; @@ tv[i] = {18'(d * 18'sd359), 18'(d * 18'sd182)}; @@ tex @@ ./build_texdec/Vtsp_texdec +seed=1
+sh_dst_buf @@ tsp_shade.sv @@ wire  [31:0] s10_dst = cq_r[buf8_rr]; @@ wire  [31:0] s10_dst = cq_r[~buf8_rr]; @@ tsp @@ ./build_tsp/Vtsp_shade +seed=1
+sh_wb_buf @@ tsp_shade.sv @@ wire  [31:0] wb_c2   = cq_r[wb_buf_rr]; @@ wire  [31:0] wb_c2   = cq_r[~wb_buf_rr]; @@ tsp @@ ./build_tsp/Vtsp_shade +seed=1
+isp_tsp_set @@ isp_tile.sv @@ wire [63:0] tq = tsp_set_rr ? tq1_r : tq0_r; @@ wire [63:0] tq = tsp_set_rr ? tq0_r : tq1_r; @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
