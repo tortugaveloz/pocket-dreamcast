@@ -1,17 +1,23 @@
 # pocket-dreamcast
 
-An SH-4 (SH7091 class, the Sega Dreamcast's CPU) written in SystemVerilog for the Analogue Pocket's
-Cyclone V (5CEBA4F23C8: 18,480 ALMs, 66 DSP blocks, about 3.1 Mbit of M10K).
+A Sega Dreamcast for the Analogue Pocket's Cyclone V (5CEBA4F23C8: 18,480 ALMs, 66 DSP blocks, about 3.1 Mbit of
+M10K), written in SystemVerilog: so far the CPU (an SH-4, SH7091 class) and the GPU (the PowerVR2 of the Holly chip),
+both on **one 100 MHz clock**, with **no double-precision hardware** (the FPU computes PR=1 operations in single
+precision, as MIRLO64's VR4300 does for the N64). The rest of the console (the SH-4's peripherals, Holly's system
+side, AICA, GD-ROM, Maple, the memory controllers, the Pocket's own interface) is not built yet.
 
-The first deliverable is the CPU alone, with an honest area number: what an SH-4 costs on this chip when the
-whole system runs from **one 100 MHz clock**, with **no double-precision hardware** (the FPU computes
-PR=1 operations in single precision, as MIRLO64's VR4300 does for the N64).
+Status:
 
-Status (commit 7f5e31f, three seeds each): the CPU with caches closes 100 MHz in all corners: 5524 ALMs, 4 DSP, 26 M10K
-with FIPR / FTRV on the FMA unit, 6529 ALMs, 8 DSP, 28 M10K with the dot-product unit (3/3 seeds each); the integer side
-alone is 3544 ALMs (2/3 seeds: the third misses by 0.19 ns on a bus output port).
-Numbers: [docs/area.md](docs/area.md). Microarchitecture: [docs/cpu.md](docs/cpu.md).
-How it is verified: [docs/verification.md](docs/verification.md).
+* **CPU** (branch `main`): with caches it closes 100 MHz in all corners standalone: 5524 ALMs, 4 DSP, 26 M10K with
+  FIPR / FTRV on the FMA unit, 6529 ALMs, 8 DSP, 28 M10K with the dot-product unit (3/3 seeds each); the integer side
+  alone is 3544 ALMs. Numbers: [docs/area.md](docs/area.md). Microarchitecture: [docs/cpu.md](docs/cpu.md).
+  How it is verified: [docs/verification.md](docs/verification.md).
+* **GPU** (branch `gpu`): tile accelerator, object-list walker, ISP (4 pixels per clock), TSP with texel cache, write-back
+  in all pack modes, sync generator and frame-buffer read-out. Not built yet: punch-through list, modifier volumes, fog,
+  background plane, scaler. Design: [docs/gpu.md](docs/gpu.md). Measured blocks: [docs/gpu-area.md](docs/gpu-area.md).
+* **CPU + GPU** (branch `soc`, `rtl/soc/dc_top.sv`): 14,356 / 14,360 ALMs (78 % of the device), 50 DSP, 166 M10K with
+  FIPR / FTRV serial; closes 100 MHz on both seeds measured, by a small margin (+0.05 ns on the worse one).
+  [docs/soc.md](docs/soc.md) has the measurements and what limits them.
 
 ## Decisions
 
@@ -45,7 +51,7 @@ tests/bench kernels used for the CPI figures (bench_fp: FPU kernels)
 tools/      assembler wrapper, random program generators, ISS, FP model, qemu/ISS/RTL comparison, mutation checks, Quartus flow
 quartus/    constraints for the standalone compiles (core.sdc, top.sdc, clk_only.sdc)
 docs/       cpu.md, fpu.md, area.md, verification.md; gpu.md and gpu-area.md (the PowerVR2: design, measured blocks); soc.md (CPU + GPU combined)
-rtl/gpu/    the PowerVR2's blocks built so far (isp_tile.sv, tsp_shade.sv); sim/gpu their Verilator tests (tb_isp, tb_tsp)
+rtl/gpu/    the PowerVR2 (gpu_top.sv and its blocks); sim/gpu its Verilator tests against C++ models
 rtl/soc/    dc_top: the CPU and the GPU on one clock with the glue (docs/soc.md); sim/soc its Verilator smoke test (tests/soc)
 parked/     the unfinished MMU draft (not part of the build)
 ```
