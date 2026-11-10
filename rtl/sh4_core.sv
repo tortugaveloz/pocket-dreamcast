@@ -248,6 +248,7 @@ module sh4_core
     d_ent.crm = crm_of(d_ir, dstep);           // flat from the opcode (= cr_rmask of the micro-op)
     // read addresses straight from the opcode (sh4_pkg::ra_of / rb_of; equal to the decoder's where the operand is used)
     d_ent.pa = phys(ra_of(d_ir, dstep, fp_sz), bk); d_ent.pb = phys(rb_of(d_ir, dstep, fp_sz), bk);
+    d_ent.pw0 = phys(wd0_of(d_ir, dstep, fp_sz), bk);     // the same for write port 0's destination (where wr0 is set)
   end
 `ifdef VERILATOR
   always_ff @(posedge clk) if (dq_v && d_seq != (dp.seq | (dp.fmov2 & fp_sz))) $error("seq_of disagrees with the decoder: %h", d_ir);

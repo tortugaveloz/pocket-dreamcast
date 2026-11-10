@@ -411,6 +411,31 @@ package sh4_pkg;
     cr_rmask = mk;
   endfunction
   // the same mask written flat from the opcode and the micro-op index (checked against cr_rmask by sim/decode/tb_regidx.sv)
+  // The logical destination of write port 0, the same way; only the value when the micro-op writes (wr0) is defined
+  function automatic logic [5:0] wd0_of(input logic [15:0] x, input logic [2:0] step, input logic sz);
+    logic [5:0] rn, rm, t1, r0, rbk;
+    rn = {2'b00, x[11:8]}; rm = {2'b00, x[7:4]}; t1 = 6'b010000; r0 = 6'd0; rbk = {3'b100, x[6:4]};
+    wd0_of = rn;
+    case (x[15:12])
+      4'h0: if (x[3:0] == 4'hF) wd0_of = step[0] ? rn : rm;                         // MAC.L (steps 3, 4: the pointers)
+      4'h4: case (x[3:0])
+              4'h2, 4'h3, 4'hC, 4'hD: wd0_of = (step == 3'd0) ? t1 : rn;            // STS.L / STC.L, SHAD / SHLD
+              4'h7:             wd0_of = (step == 3'd0) ? rn : rbk;                 // LDC.L @Rm+,Rn_BANK
+              4'hB:             wd0_of = t1;                                        // TAS.B (step 2)
+              4'hE:             wd0_of = rbk;                                       // LDC Rm,Rn_BANK
+              4'hF:             wd0_of = step[0] ? rn : rm;                         // MAC.W
+              default: ;
+            endcase
+      4'h6: if (x[3:0] == 4'h4 || x[3:0] == 4'h5 || x[3:0] == 4'h6) wd0_of = rm;    // MOV.x @Rm+,Rn: the pointer
+      4'hC: wd0_of = (x[11:10] == 2'b11) ? t1 : r0;                                 // the .B forms ; MOVA, AND/XOR/OR #imm,R0
+      4'hF: case (x[3:0])
+              4'h9:             wd0_of = rm;                                        // FMOV @Rm+: the pointer
+              4'h6, 4'h7:       wd0_of = t1;                                        // FMOV @(R0,Rx), SZ = 1: the address
+              default: ;
+            endcase
+      default: ;
+    endcase
+  endfunction
   function automatic logic [11:0] crm_of(input logic [15:0] x, input logic [2:0] step);
     logic [11:0] mk; logic [3:0] cs, cl;
     mk = 12'd0;
