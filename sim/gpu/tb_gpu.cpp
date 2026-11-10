@@ -436,6 +436,9 @@ int main(int argc, char **argv) {
         int rdepth = mode == 1 ? 1 : mode <= 3 ? 0 : mode == 4 ? 2 : 3, rxs = (rdepth == 3 ? 160 : rdepth == 2 ? 120 : 80) - 1;
         m->ta_valid = 0; m->vm_wr_ready = 0; m->vm_rd_ready = 0; m->vm_rd_valid = 0;
         rgb_ok = false;                         // until the next picture starts
+        // the frame's length changes (interlaced: 41 half lines): not while the line count is at the end of the frame,
+        // or it would pass the new maximum (an equality) and go all the way round its ten bits
+        for (int g = 0; g < 100000 && (vmod.vc >= 30 || vmod.vc < 2); g++) tick();
         wregv(0x0D0, 0x100); wregv(0x0D8, 39 << 16 | 199); wregv(0x0DC, 3 << 16 | 36); wregv(0x0E8, 0);
         wregv(0x050, sof + fty * 32 * stride8 * 8 + ftx * 32 * bpp); wregv(0x05C, (stride8 * 2 - rxs) << 20 | 25 << 10 | rxs);
         wregv(0x044, 1 << 23 | rdepth << 2 | 1);
