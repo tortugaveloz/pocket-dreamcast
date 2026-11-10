@@ -39,7 +39,7 @@ isp_stale_depth @@ isp_tile.sv @@ lt = fresh ? klt(55'(s3_zn[i]), 55'(dq[i][30:0
 fr_colour_k @@ tsp_front.sv @@ - $signed({2'b0, csum13}); @@ ; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 gt_pass_drain @@ gpu_top.sv @@ wire pass_ok = (!pq_trans[pq_r] || (!fe_v && fe_idle && tsp_idle)) @@ wire pass_ok = (1'b1) @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s || exit 1; done
 gt_fe_bg @@ gpu_top.sv @@ fe_bg <= !lane_hit; @@ fe_bg <= 1'b0; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
-gt_lane_z @@ gpu_top.sv @@ wire  [30:0] lane_z   = tw_z[tw_r][lane*31 +: 31]; @@ wire  [30:0] lane_z   = tw_z[tw_r][30:0]; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
+gt_lane_z @@ gpu_top.sv @@ wire  [30:0] lane_z   = tw_z[lane*31 +: 31]; @@ wire  [30:0] lane_z   = tw_z[30:0]; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
 gt_tile_x @@ gpu_top.sv @@ fe_tx  <= sh_end[10:5]; @@ fe_tx  <= sh_end[9:4]; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
 gt_inval @@ gpu_top.sv @@ if (new_r) begin new_r <= 1'b0; render_end <= 1'b1; end @@ if (new_r) begin new_r <= 1'b0; end @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
 olw_link @@ gpu_olw.sv @@ else if (e[31:30] == 2'b10) begin lp <= e[22:2]; @@ else if (e[31:30] == 2'b10) begin lp <= e[22:2] + 1'b1; @@ gpu @@ for s in 1 2 3; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
@@ -172,3 +172,8 @@ ta_shift_mode @@ gpu_ta.sv @@ wire         fix5 = c[5].post == 3'(PO_FIX) || c[5
 ta_shift_fill @@ gpu_ta.sv @@ {{56{fix5 && v1[55]}}, shx} @@ {56'd0, shx} @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_shift_count @@ gpu_ta.sv @@ >> (fix5 ? sh5 : nc5); @@ >> sh5; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_shift_rev @@ gpu_ta.sv @@ nm6[i] = t6[27 - i]; @@ nm6[i] = t6[i + 1]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+gt_tw_hold @@ gpu_top.sv @@ assign tsp_addr = can_read ? sh_addr : ra_h; @@ assign tsp_addr = sh_addr; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done
+gt_tw_pend_rel @@ gpu_top.sv @@ && !rd_v1 && !rd_v2 && !tw_pend && !rel_sent @@ && !rd_v1 && !rd_v2 && !rel_sent @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done
+gt_tw_out @@ gpu_top.sv @@ tw_out < 3'd2; @@ tw_out < 3'd3; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done
+gt_tw_pend @@ gpu_top.sv @@ wire         tw_load  = (rd_v2 || tw_pend) && @@ wire         tw_load  = rd_v2 && @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done
+gt_tw_keep @@ gpu_top.sv @@ if (tw_pop) tw_v <= 1'b0;\n                if (rd_v2) tw_pend <= 1'b1; @@ if (rd_v2) tw_pend <= 1'b1; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done

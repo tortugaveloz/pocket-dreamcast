@@ -230,8 +230,6 @@ module gpu_top #(
     // =====================================================================================================
     // Tile sequencer: each finished pass's tags and 1/w, L pixels a read, to the TSP one pixel a clock
     // =====================================================================================================
-    localparam int QD = (L <= 2) ? 4 : 2;       // words read ahead (the read takes two clocks, a word L clocks)
-    localparam int QB = $clog2(QD);
     // passes waiting to be shaded (at most two: the ISP has two tag sets)
     logic        pq_v [2];
     logic        pq_set [2], pq_trans [2];
@@ -243,14 +241,15 @@ module gpu_top #(
     logic [AW-1:0] sh_addr;
     logic        sh_rd_done;
     logic        rd_v1, rd_v2;                  // reads in flight (two clocks)
-    logic [AW-1:0] rd_a1, rd_a2;
-    // tag words read, waiting to be offered
-    logic [L*24-1:0] tw_tag [QD];
-    logic [L*31-1:0] tw_z [QD];
-    logic [L-1:0]  tw_hit [QD];
-    logic [AW-1:0] tw_a [QD];
-    logic [QB:0]   tw_n;
-    logic [QB-1:0] tw_w, tw_r;
+    logic [AW-1:0] rd_a1, rd_a2, ra_h;
+    // The tag word being offered (one register) and, behind it, the word still at the ISP's read port: the port's
+    // pipeline is fed the address of the last read until the next one, so the word read last stays there (tw_pend)
+    // until the register is free. At most two words are out at a time: offered, waiting at the port or on their way.
+    logic [L*24-1:0] tw_tag;
+    logic [L*31-1:0] tw_z;
+    logic [L-1:0]  tw_hit;
+    logic [AW-1:0] tw_a;
+    logic        tw_v, tw_pend;
     logic [LG-1:0] lane;
     logic        cbuf;                          // the colour buffer of the tile being shaded
     logic        fe_v, fe_ready, fe_idle, tsp_idle, tsp_in_ready;
@@ -267,15 +266,16 @@ module gpu_top #(
     logic        fe_bg;
     logic [L*31-1:0] tsp_zw;
 
-    wire [2:0] inflight = {2'b0, rd_v1} + {2'b0, rd_v2};
-    wire can_read = sh_v && !sh_rd_done && (3'(tw_n) + inflight) < 3'(QD);
-    wire pix_go   = tw_n != 0 && (!fe_v || fe_ready);
+    wire [2:0] tw_out = {2'b0, tw_v} + {2'b0, tw_pend} + {2'b0, rd_v1} + {2'b0, rd_v2};
+    wire can_read = sh_v && !sh_rd_done && tw_out < 3'd2;
+    wire pix_go   = tw_v && (!fe_v || fe_ready);
     wire tw_pop   = pix_go && lane == LG'(L - 1);
     assign tsp_set  = sh_set;
-    assign tsp_addr = sh_addr;
-    wire  [23:0] lane_tag = tw_tag[tw_r][lane*24 +: 24];
-    wire  [30:0] lane_z   = tw_z[tw_r][lane*31 +: 31];
-    wire         lane_hit = tw_hit[tw_r][lane];
+    assign tsp_addr = can_read ? sh_addr : ra_h;
+    wire         tw_load  = (rd_v2 || tw_pend) && (!tw_v || tw_pop);    // the word at the port moves to the register
+    wire  [23:0] lane_tag = tw_tag[lane*24 +: 24];
+    wire  [30:0] lane_z   = tw_z[lane*31 +: 31];
+    wire         lane_hit = tw_hit[lane];
     // a translucent pass starts on an empty TSP (a pixel of the previous layer still in flight would be blended after it)
     // the first pass of a render starts on an idle front end, which then forgets the previous render's parameters and texels
     logic        new_r, render_end;
@@ -285,7 +285,7 @@ module gpu_top #(
         tsp_release <= 1'b0; wb_start <= 1'b0; render_end <= 1'b0;
         if (rst) begin
             new_r <= 1'b1;
-            pq_v[0] <= 1'b0; pq_v[1] <= 1'b0; pq_r <= 1'b0; sh_v <= 1'b0; endq_r <= '0; tw_n <= '0; tw_w <= '0; tw_r <= '0;
+            pq_v[0] <= 1'b0; pq_v[1] <= 1'b0; pq_r <= 1'b0; sh_v <= 1'b0; endq_r <= '0; tw_v <= 1'b0; tw_pend <= 1'b0;
             lane <= '0; cbuf <= 1'b0; rd_v1 <= 1'b0; rd_v2 <= 1'b0; tile_end <= 1'b0; fe_v <= 1'b0; rel_sent <= 1'b0;
         end else begin
             if (done_valid) begin
@@ -300,23 +300,24 @@ module gpu_top #(
                 sh_addr <= '0; sh_rd_done <= 1'b0; rel_sent <= 1'b0; pq_v[pq_r] <= 1'b0; pq_r <= ~pq_r;
                 if (new_r) begin new_r <= 1'b0; render_end <= 1'b1; end
             end
-            rd_v1 <= can_read; rd_a1 <= sh_addr; rd_v2 <= rd_v1; rd_a2 <= rd_a1;
+            rd_v1 <= can_read; rd_a1 <= tsp_addr; rd_v2 <= rd_v1; rd_a2 <= rd_a1;
             if (can_read) begin
-                sh_addr <= sh_addr + 1'b1;
+                sh_addr <= sh_addr + 1'b1; ra_h <= sh_addr;
                 if (sh_addr == AW'((1024 / L) - 1)) sh_rd_done <= 1'b1;
             end
-            if (rd_v2) begin
-                tw_tag[tw_w] <= tsp_tag; tw_z[tw_w] <= tsp_zw; tw_hit[tw_w] <= tsp_hit; tw_a[tw_w] <= rd_a2;
-                tw_w <= tw_w + 1'b1;
+            if (tw_load) begin
+                tw_tag <= tsp_tag; tw_z <= tsp_zw; tw_hit <= tsp_hit; tw_a <= rd_a2;
+                tw_v <= 1'b1; tw_pend <= 1'b0;
+            end else begin
+                if (tw_pop) tw_v <= 1'b0;
+                if (rd_v2) tw_pend <= 1'b1;
             end
-            tw_n <= tw_n + (rd_v2 ? 1'b1 : 1'b0) - (tw_pop ? 1'b1 : 1'b0);
-            if (tw_pop) tw_r <= tw_r + 1'b1;
             if (pix_go) lane <= lane + 1'b1;
             // all of the set read: it goes back to the ISP; all of its pixels offered: the pass is over
-            if (sh_v && sh_rd_done && !rd_v1 && !rd_v2 && !rel_sent) begin
+            if (sh_v && sh_rd_done && !rd_v1 && !rd_v2 && !tw_pend && !rel_sent) begin
                 tsp_release <= 1'b1; tsp_release_set <= sh_set; rel_sent <= 1'b1;
             end
-            if (sh_v && rel_sent && tw_n == 0) begin
+            if (sh_v && rel_sent && !tw_v) begin
                 sh_v <= 1'b0;
                 if (sh_end[11]) tile_end <= 1'b1;
             end
@@ -327,8 +328,8 @@ module gpu_top #(
             // the pixel offered to the TSP (opaque: every pixel, the background where there is no tag; translucent: the
             // layer's pixels only)
             if (!fe_v || fe_ready) begin
-                fe_v   <= tw_n != 0 && (!sh_trans || lane_hit);
-                fe_pix <= {tw_a[tw_r][AW-1 -: 5], tw_a[tw_r][AW-6:0], lane};
+                fe_v   <= tw_v && (!sh_trans || lane_hit);
+                fe_pix <= {tw_a[AW-1 -: 5], tw_a[AW-6:0], lane};
                 fe_tag <= lane_tag; fe_z <= lane_z; fe_bg <= !lane_hit;
                 fe_tx  <= sh_end[10:5]; fe_ty <= sh_end[4:0];
             end
