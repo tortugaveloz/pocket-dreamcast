@@ -442,6 +442,9 @@ int main(int argc, char **argv) {
         wregv(0x0D0, 0x100); wregv(0x0D8, 39 << 16 | 199); wregv(0x0DC, 3 << 16 | 36); wregv(0x0E8, 0);
         wregv(0x050, sof + fty * 32 * stride8 * 8 + ftx * 32 * bpp); wregv(0x05C, (stride8 * 2 - rxs) << 20 | 25 << 10 | rxs);
         wregv(0x044, 1 << 23 | rdepth << 2 | 1);
+        // a picture that was armed during the wait or between these writes (the line before FB_R_SOF changed) has
+        // registers of both settings and no memory served: it is not compared either
+        rgb_ok = false;
         for (long c = 0; c < 80000; c++) {
             m->vm_wr_ready = 1; m->vm_rd_ready = I(0, 1); m->vm_rd_valid = 0; m->vm_rd_last = 0;
             if (rq.on && rq.wait == 0 && I(0, 3)) {
