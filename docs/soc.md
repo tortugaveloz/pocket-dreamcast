@@ -123,6 +123,10 @@ second half of the 64-byte block); `gpu_top` ignores beats 6 and 7. On the YUV a
 exists, packet lengths come from the parameter control word as on the console, `TA_INTERIM` becomes 0 and the polygon
 area goes to `ta_area` 0 with `ta_last` at each burst's end.
 
+Since 2026-11-10 the tile accelerator exists and **`TA_INTERIM` = 0 is the default**: a store-queue burst to
+`0x10000000` is four beats of TA parameters (32 bytes: one 32-byte parameter, or half a 64-byte one). The interim
+framing above is still built with `TA_INTERIM = 1` and the smoke test covers both (below).
+
 ## 3. The glue
 
 * **Reset**: `rst_n` synchronised (two flops); the CPU gets the synchronised `rst_n`, the GPU, the arbiter and the system
@@ -168,8 +172,25 @@ area goes to `ta_area` 0 with `ta_last` at each burst's end.
   shading registers) with the GPU's C++ models (`sim/gpu/isp_model.h`, `tsp_model.h`), and checks the whole frame buffer
   in its video-memory model and the words the program read back. Random latency and ready on every external port.
   Result: **10 seeds x 20 tiles x both FIPR_SER builds: all pass**; 6-tile runs too.
-* `tools/soc_check.sh`: the CPU's regression (`tools/regress.sh`, FIPR_SER = 0 and 1), the GPU's tests (`tb_isp`,
-  `tb_tsp`, `tb_gpu`, 10 seeds each) and the smoke test, unchanged, on this tree. Result: see section 6.4.
+  Since 2026-11-10 (soc `f2b2e1e`) the same program also
+  * sends the frame **as TA parameters** on even seeds (`TA_INTERIM = 0`: global parameters, vertex strips and end of
+    list through the store queues to `0x10000000`, TA_LIST_INIT and STARTRENDER by register, the list-end interrupt
+    counted in the handler); odd seeds build `TA_INTERIM = 1` and send the interim commands as before;
+  * writes FB_X_CLIP / FB_Y_CLIP (one frame in three with a random clip rectangle; the testbench expects the pixels
+    outside it untouched) and uses every FB_W_CTRL format 0 to 6 (4: packed 888, three bytes a pixel; 5: 0888 with the
+    K value as the top byte; 6: 8888);
+  * turns the frame-buffer read-out on during the render (SPG_HBLANK / VBLANK, VO_STARTX / Y, FB_R_SOF1 at a block the
+    program wrote, FB_R_SIZE, FB_R_CTRL): the testbench counts the non-black pixels on `vid_rgb` (at least 500) and
+    fails on a FIFO underflow in the read-out. The read-out's pixel values are **not** compared here (they are in
+    `tb_video`).
+* `tools/soc_check.sh [quick|full]`: the CPU's regression (`tools/regress.sh`, FIPR_SER = 0 and 1), the GPU's tests
+  (`tb_isp`, `tb_tsp`, `tb_tex`, `tb_tcache`, `tb_front`, `tb_ta`, `tb_gpu` with the interim commands, with the walker and
+  with the tile accelerator, 10 seeds each; `tb_video`, 2 seeds for each sync polarity build) and the smoke test.
+  `full` adds the texel cache's contract check (`sim/gpu/tcache_sets.cpp`: every texture layout, size and base address,
+  exhaustive) and **`tb_gpu` over seeds 1 to 240 in each of its three modes** (720 runs, each under a 300 s limit: a
+  render that never ends is a failure). 240 is the number that showed the texel cache's hang of 2026-11-10 (2 of 240
+  seeds in TA mode, docs/gpu.md 5c); the contract check is what proves that class of hang gone, the sweep is the net
+  for others. A full run takes about 40 minutes on this machine.
 
 ## 5. Problems found in the blocks
 
