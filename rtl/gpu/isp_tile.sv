@@ -414,6 +414,15 @@ module isp_tile #(
             default: return 1'b1;
         endcase
     endfunction
+    // a < b in three parts side by side (the carry chain of one 55-bit compare behind a RAM's output was the ISP's
+    // longest path)
+    function automatic logic klt(input logic [54:0] a, input logic [54:0] b);
+        logic l2, l1, l0, e2, e1;
+        l2 = a[54:36] < b[54:36]; e2 = a[54:36] == b[54:36];
+        l1 = a[35:18] < b[35:18]; e1 = a[35:18] == b[35:18];
+        l0 = a[17:0]  < b[17:0];
+        return l2 || (e2 && (l1 || (e1 && l0)));
+    endfunction
     logic [39:0] dq [L];                        // depth: {stamp, z}
     logic [63:0] cq0 [L], cq1 [L];              // candidates: {stamp, z, tag}
     logic [L-1:0] s4_dok;                       // inside the triangle and the depth test passed
@@ -435,15 +444,15 @@ module isp_tile #(
                     // the opaque depth: the entry's, or the background's where the entry is stale (both compared,
                     // the stamp picks)
                     fresh = dq[i][39:31] == tc;
-                    lt = fresh ? (s3_zn[i] <  dq[i][30:0]) : (s3_zn[i] <  bgz);
+                    lt = fresh ? klt(55'(s3_zn[i]), 55'(dq[i][30:0])) : (s3_zn[i] <  bgz);
                     eq = fresh ? (s3_zn[i] == dq[i][30:0]) : (s3_zn[i] == bgz);
                     s4_dok[i] <= s3_in[i] && zmode(s3_cmp, lt, eq);
                     // translucent: the smallest key above the previous pass's, keys (depth, tag) in increasing order
                     cc = s ? cq1[i] : cq0[i]; cp = s ? cq0[i] : cq1[i];
                     ccv = cc[63:55] == ps[s]; cpv = cp[63:55] == ps[~s];
                     s4_ccv[i] <= ccv;
-                    s4_gtp[i] <= first || (cpv && {s3_zn[i], s3_tag} > cp[54:0]);
-                    s4_bet[i] <= !ccv || ({s3_zn[i], s3_tag} < cc[54:0]);
+                    s4_gtp[i] <= first || (cpv && klt(cp[54:0], {s3_zn[i], s3_tag}));
+                    s4_bet[i] <= !ccv || klt({s3_zn[i], s3_tag}, cc[54:0]);
                 end
             end
         end

@@ -109,8 +109,8 @@ module tsp_texel (
                 f2[i] <= twpart(u, m1, msk1, ualong1, 1'b1);
                 g2[i] <= twpart(v, m1, msk1, valong1, 1'b0);
             end else begin
-                f2[i] <= 20'(u);
-                g2[i] <= 20'(v * rw1);
+                f2[i] <= 20'(u1[i]);                // row-major is never VQ (tw1 covers it): the registers themselves
+                g2[i] <= 20'(w1[i] * rw1);          // into the multiplier
             end
         end
         for (int k = 0; k < 4; k++) sub2[k] <= vq1 ? {u1[k & 1][0], w1[k >> 1][0]} : 2'd0;
@@ -150,9 +150,10 @@ endmodule
 // (YUV422: the even texel carries U in its low byte, the odd one V; Y in the high byte -- to be checked on hardware);
 // odd: the texel is the pair's odd one; pal: its palette entry (palette formats), in PAL_RAM_CTRL's format.
 // YUV: 0 the conversion's four constant products in DSP blocks (3 a decoder), 1 the same products as shifts and adds in
-// logic (bit-exact), 2 no YUV conversion here (fmt 3 gives 0: for a single shared converter elsewhere).
+// logic (bit-exact), 2 no YUV conversion here (fmt 3 gives 0: for a single shared converter elsewhere), 3 the same
+// products read from two 256-entry tables in block RAM (one indexed by U, one by V; bit-exact; 2 M10K a decoder).
 module tsp_texdec #(
-    parameter int YUV = 1
+    parameter int YUV = 3
 ) (
     input  logic        clk,
     input  logic [2:0]  fmt,
@@ -177,6 +178,21 @@ module tsp_texdec #(
     logic [31:0] pal_r;
     always_ff @(posedge clk) begin f_r <= fmt; pf_r <= pal_fmt; t_r <= t16; p_r <= p16; o_r <= odd; pal_r <= pal; end
     // YUV: the products a stage of their own
+    // YUV = 3: tables of the products by U - 128 and by V - 128, read as the inputs are registered (the address
+    // register is the RAM's own); their words go through the products' registers
+    logic [35:0] uq, vq;
+    generate if (YUV == 3) begin : g_rom
+        (* ramstyle = "M10K" *) logic [35:0] tu [256];
+        (* ramstyle = "M10K" *) logic [35:0] tv [256];
+        initial for (int i = 0; i < 256; i++) begin
+            logic signed [17:0] d; d = 18'(i) - 18'sd128;
+            tu[i] = {18'(d * 18'sd454), 18'(d * 18'sd88)};
+            tv[i] = {18'(d * 18'sd359), 18'(d * 18'sd183)};
+        end
+        always_ff @(posedge clk) begin uq <= tu[odd ? p16[7:0] : t16[7:0]]; vq <= tv[odd ? t16[7:0] : p16[7:0]]; end
+    end else begin : g_norom
+        assign uq = '0; assign vq = '0;
+    end endgenerate
     logic signed [17:0] pr, pgu, pgv, pb;
     logic [7:0]  y_s;
     logic [2:0]  f_s;
@@ -185,7 +201,9 @@ module tsp_texdec #(
         logic signed [8:0] uu, vv;
         uu = $signed({1'b0, o_r ? p_r[7:0] : t_r[7:0]}) - 9'sd128;
         vv = $signed({1'b0, o_r ? t_r[7:0] : p_r[7:0]}) - 9'sd128;
-        if (YUV == 0) begin
+        if (YUV == 3) begin
+            pr <= $signed(vq[35:18]); pgu <= $signed(uq[17:0]); pgv <= $signed(vq[17:0]); pb <= $signed(uq[35:18]);
+        end else if (YUV == 0) begin
             pr <= 18'(vv) * 18'sd359; pgu <= 18'(uu) * 18'sd88; pgv <= 18'(vv) * 18'sd183; pb <= 18'(uu) * 18'sd454;
         end else begin                          // 359 = 256+64+32+8-1, 88 = 64+16+8, 183 = 128+32+16+8-1, 454 = 512-64+8-2
             logic signed [17:0] u, v; u = 18'(uu); v = 18'(vv);

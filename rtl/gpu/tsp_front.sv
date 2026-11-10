@@ -37,7 +37,7 @@
 // the quad into the texel cache's FIFO (in_ready is its credit, SLACK quads of margin), whose output is the pixel.
 // Every beat of the record has its own small RAM, read at the stage that needs it.
 module tsp_front #(
-    parameter int YUV = 1
+    parameter int YUV = 3
 ) (
     input  logic        clk,
     input  logic        rst,

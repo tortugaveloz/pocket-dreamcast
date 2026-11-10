@@ -13,7 +13,7 @@ tx_mask @@ tsp_texel.sv @@ msk1 <= 11'((12'(1) << m) - 1'b1); @@ msk1 <= 11'((12
 tx_nibble @@ tsp_texel.sv @@ (g2[k >> 1][0] | f2[k & 1][0]) @@ g2[k >> 1][0] @@ tex @@ ./build_texel/Vtsp_texel +seed=1
 tx_vq_size0 @@ tsp_texel.sv @@ lu = vq0 ? (usz0 == 0 ? 4'd0 : usz0 - 1'b1) : usz0; @@ lu = vq0 ? usz0 - 1'b1 : usz0; @@ tex @@ ./build_texel/Vtsp_texel +seed=1
 tx_row_scale @@ tsp_texel.sv @@ else if (fmt2 == 3'd5)   begin a3[j] <= base2 + 23'(g2[j] >> 1); @@ else if (fmt2 == 3'd5)   begin a3[j] <= base2 + 23'(g2[j]); @@ tex @@ ./build_texel/Vtsp_texel +seed=1
-td_yuv_logic @@ tsp_texel.sv @@ pgv <= (v <<< 7) + (v <<< 5) + (v <<< 4) + (v <<< 3) - v; @@ pgv <= (v <<< 7) + (v <<< 5) + (v <<< 4) + (v <<< 3); @@ tex @@ ./build_texdec/Vtsp_texdec +seed=1
+td_yuv_logic @@ tsp_texel.sv @@ pgv <= (v <<< 7) + (v <<< 5) + (v <<< 4) + (v <<< 3) - v; @@ pgv <= (v <<< 7) + (v <<< 5) + (v <<< 4) + (v <<< 3); @@ tex YUV=1 @@ ./build_texdec/Vtsp_texdec +seed=1
 fr_recip_slope @@ tsp_front.sv @@ r5 <= T0_4 - 19'(pr >> 14); @@ r5 <= T0_4 - 19'(pr >> 13); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_plane_mod @@ tsp_front.sv @@ S2 <= 27'(C2_4 + 27'(pA2) + 27'(pB2)); @@ S2 <= 27'(C2_4 + 27'(pA2)); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 fr_shift @@ tsp_front.sv @@ sh3 <= $signed({2'b0, e2}) - 10'(sp) - 10'sd129; @@ sh3 <= $signed({2'b0, e2}) - 10'(sp) - 10'sd128; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
@@ -28,7 +28,7 @@ fr_victim_inuse @@ tsp_front.sv @@ if (!inuse[rr]) begin victim <= rr; @@ if (1'
 fr_uv_term @@ tsp_front.sv @@ pu2 <= $signed({1'b0, b2_7}) * dU2_7; @@ pu2 <= $signed({1'b0, b2_7}) * dU1_7; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 isp_tag_z @@ isp_tile.sv @@ wd_t[i] = {ps[s], s4_z[i], s4_tag}; @@ wd_t[i] = {ps[s], s4_z[i] ^ 31'd1, s4_tag}; @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
 isp_bet_valid @@ isp_tile.sv @@ s4_bet[i] <= !ccv || @@ s4_bet[i] <= @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
-isp_stale_depth @@ isp_tile.sv @@ lt = fresh ? (s3_zn[i] <  dq[i][30:0]) : (s3_zn[i] <  bgz); @@ lt = (s3_zn[i] <  dq[i][30:0]); @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
+isp_stale_depth @@ isp_tile.sv @@ lt = fresh ? klt(55'(s3_zn[i]), 55'(dq[i][30:0])) : (s3_zn[i] <  bgz); @@ lt = klt(55'(s3_zn[i]), 55'(dq[i][30:0])); @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
 fr_colour_k @@ tsp_front.sv @@ - $signed({2'b0, csum13}); @@ ; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 gt_pass_drain @@ gpu_top.sv @@ wire pass_ok = (!pq_trans[pq_r] || (!fe_v && fe_idle && tsp_idle)) @@ wire pass_ok = (1'b1) @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s || exit 1; done
 gt_fe_bg @@ gpu_top.sv @@ fe_bg <= !lane_hit; @@ fe_bg <= 1'b0; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1
@@ -41,3 +41,5 @@ olw_start_word @@ gpu_olw.sv @@ W_LREQ: if (vm_ready) begin bc <= '0; li <= lp[4
 olw_more_mask @@ gpu_top.sv @@ pq_end[wsel] <= endq[endq_r] & ~((done_trans && done_more) ? 13'h1800 : 13'h0); @@ pq_end[wsel] <= endq[endq_r]; @@ gpu @@ for s in 1 2 3; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
 olw_rec_beat @@ gpu_top.sv @@ cb[3'(w_rec_k) + 3'd1][47:0] <= w_rec_d[63:16]; @@ cb[w_rec_k + 1'b1][47:0] <= w_rec_d[63:16]; @@ gpu @@ for s in 1 2 3; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
 olw_type2 @@ gpu_olw.sv @@ else begin\n                        rp <= rp + (type2 ? 23'd24 : 23'd20); @@ else begin\n                        rp <= rp + 23'd24; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +walker=1 || exit 1; done
+isp_klt_mid @@ isp_tile.sv @@ return l2 || (e2 && (l1 || (e1 && l0))); @@ return l2 || (e2 && l1); @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
+td_yuv_table @@ tsp_texel.sv @@ tv[i] = {18'(d * 18'sd359), 18'(d * 18'sd183)}; @@ tv[i] = {18'(d * 18'sd359), 18'(d * 18'sd182)}; @@ tex @@ ./build_texdec/Vtsp_texdec +seed=1
