@@ -792,6 +792,26 @@ pre-sort is one more input of a LUT in the ISP's key compare and a bit from the 
 the path to work on if more seeds are wanted. Seed 6 misses hold by 5 ps at the fast 0 C corner on one bit of the
 frame-buffer read-out's FIFO (`fw_d[60]` -> the RAM's input register, clock skew 0.382 ns).
 
+### 6.17 2026-11-10: with several passes over a tile
+
+`6812102` (gpu `9514653`, docs/gpu.md 5.5c: the region entry's bits 30 and 28), fitted before the merge from a snapshot
+that is this tree file for file. Same build as 6.13; DSP 56 and M10K 171 in all six.
+
+| seed | ALMs | registers | LABs | setup 85 C | setup 0 C | worst hold | closes |
+|---|---|---|---|---|---|---|---|
+| 1 | 14,661 | 16,293 | 1,741 | **+0.281** | +0.334 | +0.075 | **yes** |
+| 2 | 14,651 | 16,299 | 1,731 | **+0.020** | +0.155 | +0.013 | **yes** |
+| 3 | 14,648 | 16,295 | 1,728 | +0.546 | **+0.260** | +0.038 | **yes** |
+| 4 | 14,662 | 16,270 | 1,732 | +0.716 | **+0.300** | +0.089 | **yes** |
+| 5 | 14,685 | 16,213 | 1,738 | -0.333 | **-0.409** | +0.023 | no |
+| 6 | 14,669 | 16,228 | 1,728 | +0.324 | **+0.013** | +0.067 | **yes** |
+
+**Five seeds of six close.** Mean 14,663 ALMs (-1), 16,266 registers (+34): the two bits cost nothing the seeds can
+show (seed 1: `gpu_top`'s own logic 665 -> 697, `gpu_olw` 288 -> 291, `isp_tile` 2,253 -> 2,244). Seed 5 fails in the
+CPU, on one endpoint: the T flag the execute stage computes (`m.t_val` in `sh4_core`: a forwarded operand, the ALU's
+compare, the flag), from `w_p1.data[24]` -0.409, from `e.va[21]` -0.229, from `m_p0.data[23]` -0.169; nothing of the
+GPU is below zero.
+
 ## 7. Headroom for the rest of the console
 
 Measured floor: 9,646 ALMs (FIPR_SER = 1) / 10,653 (FIPR_SER = 0), 27 / 31 DSP, 79 / 82 M10K. Practical ceiling about
