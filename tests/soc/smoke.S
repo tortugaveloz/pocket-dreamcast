@@ -208,6 +208,8 @@ start:  LIT32   r14,0xBFFF0000
         WR32    PVR+0x068,r3            /* FB_X_CLIP (resets to 0: nothing would be written) */
         mov.l   @(4,r2),r3
         WR32    PVR+0x06C,r3            /* FB_Y_CLIP */
+        mov.l   @(8,r2),r3
+        WR32    PVR+0x020,r3            /* PARAM_BASE (the background plane's megabyte) */
         mov.l   @(12,r9),r3
         WR32    PVR+0x088,r3            /* ISP_BACKGND_D */
         mov.l   @(16,r9),r3

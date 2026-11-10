@@ -106,7 +106,20 @@ int main(int argc, char **argv) {
     int rtt = !tamode && I(0, 3) == 0;
     uint32_t stride8 = 640 * bpp / 8 + I(0, 4), sof = (rtt ? 0x200000 : 0x100000) + 8 * I(0, 1000);
     auto fa = [&](uint32_t a) { return rtt ? v64to32(a) : a; };
-    uint32_t bgcol = (uint32_t)rng() & 0xFFFFFF;
+    // the background: with the walker, a plane in the PowerVR2's format the program writes through the 32-bit view (one
+    // time in four KallistiOS's words; else whatever the random memory holds), ISP_BACKGND_T its tag relative to
+    // PARAM_BASE; with the interim commands (no STARTRENDER) the register's low 24 bits are the colour
+    uint32_t bgcol = (uint32_t)rng() & 0xFFFFFF, bgpb = 0, bgpa = 0x0FC000 + 4 * I(0, 256);
+    fm::Out bgout = fm::front_bg(0xFF000000u | bgcol, 0x20100000);
+    if (walker) {
+        int kos = I(0, 3) == 0;
+        auto pw = [&](int i, uint32_t v) { memcpy(&vfin[bgpa + 4 * i], &v, 4); };
+        if (kos) { pw(0, 0x90800000); pw(1, 0x20800440); pw(2, 0); }
+        bgpb = (uint32_t)I(0, 7) << 20 | ((uint32_t)rng() & 0xFF0FFFFF);
+        bgcol = (kos ? 0 : I(0, 7)) << 24 | (((bgpa - (bgpb & 0x700000)) & 0x7FFFFF) >> 2) << 3 | (kos ? 0 : I(0, 7)) | ((uint32_t)rng() & 0xF8000000);
+        if (kos) bgcol = (bgcol & 0x07FFFFFF) | 0x01000000;
+        bgout = fm::front_bg_plane(vfin, bgpb, bgcol);
+    }
     float bgf = (float)U(1e-4, 1e-3); uint32_t bgz; memcpy(&bgz, &bgf, 4);
     uint32_t fogc = (uint32_t)rng() & 0xFFFFFF;
     int aref = I(0, 255);
@@ -279,7 +292,7 @@ int main(int argc, char **argv) {
             return fm::front(recs[tag], tx * 32 + p % 32, ty * 32 + p / 32, z, tex64, pal, pf, txstride);
         };
         for (int p = 0; p < 1024; p++) {
-            Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : fm::front_bg(bgcol), p); bool pass;
+            Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : bgout, p); bool pass;
             uint32_t o = shade(x, cb[p], fogc, aref, pass); if (pass) cb[p] = o;
         }
         mk(3, trs.empty(), trs.empty() && last_tile, tx, ty, 0, 0, nullptr);
@@ -363,6 +376,7 @@ int main(int argc, char **argv) {
             regions.push_back({LP0, lp - LP0, true});
         }
         regions.push_back({rbase, ra - rbase, true});
+        regions.push_back({bgpa, 400, true});               // the background plane (98 words at most)
     } else regions.push_back({0x2000, (uint32_t)next_tag * 32 - 0x2000, true});
     vram = vfin;
     expect = vfin;
@@ -380,7 +394,7 @@ int main(int argc, char **argv) {
                         (uint32_t)pf, fogc, (uint32_t)aref, 0xA4000000u + fb0_64, (uint32_t)cmds.size(), 0xA5000000u + fb0_32,
                         (uint32_t)walker, rbase, pcfg, (uint32_t)regions.size()};
     for (int i = 0; i < 16; i++) w32(ram, 0x1F0000 + 4 * i, par[i]);
-    w32(ram, 0x1F0070, cx1 << 16 | cx0); w32(ram, 0x1F0074, cy1 << 16 | cy0);
+    w32(ram, 0x1F0070, cx1 << 16 | cx0); w32(ram, 0x1F0074, cy1 << 16 | cy0); w32(ram, 0x1F0078, bgpb);
     for (int i = 0; i < 1024; i++) w32(ram, 0x1F1000 + 4 * i, pal[i]);
     uint32_t src = 0x400000; long copied = 0;
     for (size_t k = 0; k < regions.size(); k++) {
