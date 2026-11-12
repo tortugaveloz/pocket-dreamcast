@@ -1,0 +1,98 @@
+# Deliberate bugs for the channel engine (rtl/aica/aica_chan.sv); tools/arm_mutate.sh tools/chan_mutations.txt
+#   name @@ file @@ old text @@ new text @@ chan
+key_on_ignores_release @@ aica_chan.sv @@ kyonb && (!act_q || eq[11:10] == 2'd3); @@ kyonb && !act_q; @@ chan
+key_on_restarts_playing @@ aica_chan.sv @@ kyonb && (!act_q || eq[11:10] == 2'd3); @@ kyonb; @@ chan
+key_off_missing @@ aica_chan.sv @@ wire koff_c = kx_now && !kyonb && act_q; @@ wire koff_c = 1'b0; @@ chan
+key_on_level @@ aica_chan.sv @@ kon_r ? 10'h280 : eq[9:0]; @@ kon_r ? 10'h300 : eq[9:0]; @@ chan
+key_on_filter_level @@ aica_chan.sv @@ kon_r ? R[11][12:0] : gq[12:0]; @@ gq[12:0]; @@ chan
+key_on_keeps_frac @@ aica_chan.sv @@ w_frac = 1; d_frac = '0; w_prev = 1; @@ w_prev = 1; @@ chan
+key_on_keeps_filter @@ aica_chan.sv @@ w_y = 1; d_y = '0; @@ d_y = '0; @@ chan
+key_on_keeps_adpcm_step @@ aica_chan.sv @@ w_ads = 1; d_ads = 15'd127; @@ d_ads = 15'd127; @@ chan
+kyonex_lost_during_pass @@ aica_chan.sv @@ kx_pend <= rw_we && rw_reg == 5'd0 && rw_be[1] && rw_data[15]; @@ kx_pend <= 1'b0; @@ chan
+lpslnk_ignored @@ aica_chan.sv @@ lpslnk && e_st == 2'd0 && ge_lsa ? 2'd1 : e_st; @@ e_st; @@ chan
+lpslnk_any_position @@ aica_chan.sv @@ lpslnk && e_st == 2'd0 && ge_lsa ? 2'd1 : e_st; @@ lpslnk && e_st == 2'd0 ? 2'd1 : e_st; @@ chan
+lfsr_tap @@ aica_chan.sv @@ lfsr <= {lfsr[0] ^ lfsr[3], lfsr[16:1]}; @@ lfsr <= {lfsr[0] ^ lfsr[2], lfsr[16:1]}; @@ chan
+lfo_table_row @@ aica_chan.sv @@ 5'd9: ldiv = 10'd220; @@ 5'd9: ldiv = 10'd188; @@ chan
+lfo_off_by_one @@ aica_chan.sv @@ wire       lhit  = lcnt1 >= ldiv; @@ wire       lhit  = lcnt1 > ldiv; @@ chan
+lfo_reset_ignored @@ aica_chan.sv @@ d_l = wrapped && !ended && lfore ? 18'd0 : @@ d_l = @@ chan
+lfo_reset_without_lfore @@ aica_chan.sv @@ d_l = wrapped && !ended && lfore ? 18'd0 : @@ d_l = wrapped && !ended ? 18'd0 : @@ chan
+pitch_triangle_phase @@ aica_chan.sv @@ wire [7:0] lx    = lph + 8'd64; @@ wire [7:0] lx    = lph; @@ chan
+pitch_square @@ aica_chan.sv @@ 2'd1: pw = {lph[7], {7{~lph[7]}}}; @@ 2'd1: pw = {~lph[7], {7{lph[7]}}}; @@ chan
+pitch_noise @@ aica_chan.sv @@ 2'd2: pw = ptri; default: pw = lfsr[7:0]; @@ 2'd2: pw = ptri; default: pw = lfsr[8:1]; @@ chan
+pitch_depth @@ aica_chan.sv @@ shn = 6'd17 - 6'(pd); @@ shn = 6'd16 - 6'(pd); @@ chan
+pitch_lfo_always @@ aica_chan.sv @@ nx = pd != 3'd0 ? C3 : C5; @@ nx = C3; @@ chan
+amp_triangle @@ aica_chan.sv @@ wire [7:0] atri  = lph[7] ? ~{lph[6:0], 1'b0} : {lph[6:0], 1'b0}; @@ wire [7:0] atri  = {lph[6:0], 1'b0}; @@ chan
+amp_square @@ aica_chan.sv @@ 2'd1: aw = {8{lph[7]}}; @@ 2'd1: aw = {8{~lph[7]}}; @@ chan
+amp_depth @@ aica_chan.sv @@ {aw, 1'b0} >> (3'd7 - ad); @@ {aw, 1'b0} >> (3'd6 - ad); @@ chan
+amp_lfo_off_missing @@ aica_chan.sv @@ ad == 3'd0 ? 9'd0 : {aw, 1'b0} @@ {aw, 1'b0} @@ chan
+total_level_scale @@ aica_chan.sv @@ {R[10][15:8], 2'b00} + 12'(alfo); @@ {1'b0, R[10][15:8], 1'b0} + 12'(alfo); @@ chan
+level_no_saturation @@ aica_chan.sv @@ |att_s[11:10] ? 10'h3ff : att_s[9:0]; @@ att_s[9:0]; @@ chan
+voff_ignored @@ aica_chan.sv @@ wire [9:0]  att   = voff ? 10'd0 : @@ wire [9:0]  att   = @@ chan
+mantissa @@ aica_chan.sv @@ wire [6:0]  mant  = {1'b1, ~att[5:0]}; @@ wire [6:0]  mant  = {1'b1, att[5:0]}; @@ chan
+pan_side @@ aica_chan.sv @@ wire [3:0]  pl    = mono || pan[4] ? 4'd0 : pan[3:0]; @@ wire [3:0]  pl    = mono || !pan[4] ? 4'd0 : pan[3:0]; @@ chan
+mono_ignored @@ aica_chan.sv @@ wire [3:0]  pr    = mono || !pan[4] ? 4'd0 : pan[3:0]; @@ wire [3:0]  pr    = !pan[4] ? 4'd0 : pan[3:0]; @@ chan
+pan_15_not_muted @@ aica_chan.sv @@ ymute = disdl == 4'd0 || pl == 4'd15; @@ ymute = disdl == 4'd0; @@ chan
+disdl_0_not_muted @@ aica_chan.sv @@ ymute = disdl == 4'd0 || pr == 4'd15; @@ ymute = pr == 4'd15; @@ chan
+send_level @@ aica_chan.sv @@ wire [5:0]  shm   = shb + 6'd11 - 6'(il); @@ wire [5:0]  shm   = shb + 6'd12 - 6'(il); @@ chan
+send_0_not_muted @@ aica_chan.sv @@ mix_we = il != 4'd0; @@ mix_we = 1'b1; @@ chan
+rate_field_decay2 @@ aica_chan.sv @@ 2'd2: rate = R[4][15:11]; @@ 2'd2: rate = R[4][10:6]; @@ chan
+rate_field_filter_release @@ aica_chan.sv @@ default: rate = R[17][4:0]; @@ default: rate = R[17][12:8]; @@ chan
+rate_krs_off @@ aica_chan.sv @@ rs = krs == 4'hf ? {2'b0, rate, 1'b0} : {rsum, fns[9]}; @@ rs = {rsum, fns[9]}; @@ chan
+rate_oct_unsigned @@ aica_chan.sv @@ $signed({{3{oct[3]}}, oct}) @@ $signed({3'b0, oct}) @@ chan
+rate_fns_bit @@ aica_chan.sv @@ {rsum, fns[9]}; @@ {rsum, fns[10]}; @@ chan
+rate_0_steps @@ aica_chan.sv @@ er = rate == 5'd0 || rs < 0 ? 6'd0 : @@ er = rs < 0 ? 6'd0 : @@ chan
+rate_clamp @@ aica_chan.sv @@ rs > 8'sh3c ? 6'h3c : rs[5:0]; @@ rs > 8'sh3f ? 6'h3f : rs[5:0]; @@ chan
+step_slot_7 @@ aica_chan.sv @@ (eslot == 3'd7 && er[1:0] >= 2'd1) @@ (eslot == 3'd7 && er[1:0] >= 2'd2) @@ chan
+step_slot_5 @@ aica_chan.sv @@ (eslot == 3'd5 && er[1:0] == 2'd3) @@ (eslot == 3'd5 && er[1:0] >= 2'd2) @@ chan
+step_fast_pattern @@ aica_chan.sv @@ (er[1:0] == 2'd2 && !cnt[1]) @@ (er[1:0] == 2'd2 && !cnt[2]) @@ chan
+step_every_sample @@ aica_chan.sv @@ stp_vc = !cnt[0];\n @@ stp_vc = 1'b1;\n @@ chan
+attack_curve @@ aica_chan.sv @@ e_eg >> (3'd4 - stp_lg)}; @@ e_eg >> (3'd3 - stp_lg)}; @@ chan
+attack_end_state @@ aica_chan.sv @@ begin eg_n = 11'd0; st_n = 2'd1; end @@ begin eg_n = 11'd0; end @@ chan
+decay_level @@ aica_chan.sv @@ eg_n[10:5] >= {1'b0, dl} @@ eg_n[10:5] > {1'b0, dl} @@ chan
+envelope_end @@ aica_chan.sv @@ dead = eg_n[10] || eg_n[9:6] == 4'hf; @@ dead = eg_n[10] || eg_n[9:0] == 10'h3ff; @@ chan
+loop_flag_not_cleared @@ aica_chan.sv @@ wire lp_n = wrapped || (lp_q && !(clr_pend && mon_me)); @@ wire lp_n = wrapped || lp_q; @@ chan
+loop_flag_not_set @@ aica_chan.sv @@ C7, A1: if (!res[26]) wrapped <= 1'b1; @@ C7: if (!res[26]) wrapped <= 1'b1; @@ chan
+adpcm_no_clamp_of_increment @@ aica_chan.sv @@ X_T:    x = xcl && fmt == 2'd2 && |t[26:20] ? 27'h0fffff : t; @@ X_T:    x = t; @@ chan
+adpcm_nibble_order @@ aica_chan.sv @@ nib ? mbyte[7:4] : mbyte[3:0]; @@ nib ? mbyte[3:0] : mbyte[7:4]; @@ chan
+adpcm_table @@ aica_chan.sv @@ 3'd5: adtab = 10'd409; @@ 3'd5: adtab = 10'd307; @@ chan
+adpcm_sign @@ aica_chan.sv @@ shn = 6'd3; sub = nq[3]; @@ shn = 6'd3; sub = !nq[3]; @@ chan
+adpcm_no_clamp @@ aica_chan.sv @@ shn = 6'd3; sub = nq[3]; cl16 = 1; @@ shn = 6'd3; sub = nq[3]; @@ chan
+adpcm_step_floor @@ aica_chan.sv @@ if (res < 27'sd127) resc = 27'sd127; @@ if (res < 27'sd16) resc = 27'sd16; @@ chan
+adpcm_step_ceiling @@ aica_chan.sv @@ if (res > 27'sd24576) resc = 27'sd24576; @@ if (res > 27'sd32767) resc = 27'sd32767; @@ chan
+adpcm_loop_state_not_saved @@ aica_chan.sv @@ w_cur = 1; d_cur = t[15:0]; w_lcur = eq_lsa; @@ w_cur = 1; d_cur = t[15:0]; @@ chan
+adpcm_loop_step_not_saved @@ aica_chan.sv @@ w_ads = 1; w_lstep = eq_lsa; @@ w_ads = 1; @@ chan
+adpcm_loop_state_not_restored @@ aica_chan.sv @@ w_cur = 1; d_cur = lcurq; w_ads = 1; d_ads = lstepq; @@ w_ads = 1; d_ads = lstepq; @@ chan
+adpcm_address @@ aica_chan.sv @@ fmt == 2'd2 ? {1'b0, t[26:1]} : t; @@ t; @@ chan
+pcm16_address @@ aica_chan.sv @@ Y_TSH:  y = fmt == 2'd0 ? {t[25:0], 1'b0} : @@ Y_TSH:  y = fmt == 2'd3 ? {t[25:0], 1'b0} : @@ chan
+pcm8_byte @@ aica_chan.sv @@ wire [7:0]  mbyte = t[0] ? md[15:8] : md[7:0]; @@ wire [7:0]  mbyte = t[0] ? md[7:0] : md[15:8]; @@ chan
+pcm_previous_sample_address @@ aica_chan.sv @@ yc = fmt == 2'd0 ? 2'd2 : 2'd1; @@ yc = 2'd1; @@ chan
+pcm_previous_sample_from_cur @@ aica_chan.sv @@ if (!kon_r && !adv1) begin @@ if (1'b0) begin @@ chan
+noise_source @@ aica_chan.sv @@ fmt == 2'd0 ? (noise ? lfsr[15:0] : md) @@ fmt == 2'd0 ? md @@ chan
+loop_end_compare @@ aica_chan.sv @@ C7: begin xs = X_T; ys = Y_LEA; sub = 1; if (!res[26]) begin @@ C7: begin xs = X_T; ys = Y_LEA; sub = 1; if (!res[26] && res != '0) begin @@ chan
+loop_second_wrap @@ aica_chan.sv @@ nx = !res[26] ? C10 : CLS; @@ nx = CLS; @@ chan
+no_loop_keeps_playing @@ aica_chan.sv @@ lt = loop; nx = loop ? C8 : CEND; @@ lt = 1; nx = C8; @@ chan
+adpcm_end_compare @@ aica_chan.sv @@ nx = res[26] ? CLS : loop ? A2 : CEND; @@ nx = res[26] || res == '0 ? CLS : loop ? A2 : CEND; @@ chan
+octave_xor @@ aica_chan.sv @@ B_OH:   mb <= 19'd1 << (oct ^ 4'h8); @@ B_OH:   mb <= 19'd1 << oct; @@ chan
+fns_xor @@ aica_chan.sv @@ Y_FNS:  y = 27'(fns ^ 11'h400); @@ Y_FNS:  y = 27'(fns); @@ chan
+interpolation_off @@ aica_chan.sv @@ CI2: begin xs = X_PREV; ys = Y_SH; shn = 6'd18; @@ CI2: begin xs = X_PREV; ys = Y_0; shn = 6'd18; @@ chan
+filter_bypass_ignored @@ aica_chan.sv @@ nx = lpoff ? V0 : F0; @@ nx = F0; @@ chan
+filter_mantissa @@ aica_chan.sv @@ B_M9:   mb <= {11'd1, e_feg[7:0]}; @@ B_M9:   mb <= {11'd0, e_feg[7:0]}; @@ chan
+filter_exponent @@ aica_chan.sv @@ shn = 6'd9 + 6'(e_feg[12:8] ^ 5'h1f); @@ shn = 6'd9 + 6'(e_feg[12:8]); @@ chan
+filter_q_shift @@ aica_chan.sv @@ F3: begin xs = X_T; ys = Y_SH; shn = 6'd5; @@ F3: begin xs = X_T; ys = Y_SH; shn = 6'd4; @@ chan
+filter_no_clamp @@ aica_chan.sv @@ shn = 6'd5; cl16 = 1; @@ shn = 6'd5; @@ chan
+filter_y2 @@ aica_chan.sv @@ d_y = {t[15:0], y1q}; @@ d_y = {t[15:0], y2q}; @@ chan
+filter_envelope_target @@ aica_chan.sv @@ wire [12:0] tgt   = R[4'd12 + 4'(e_fs)][12:0]; @@ wire [12:0] tgt   = R[4'd13][12:0]; @@ chan
+filter_envelope_overshoot @@ aica_chan.sv @@ nx = !fzero && res != '0 && res[26] != fneg ? E4 : E5; @@ nx = E5; @@ chan
+filter_envelope_state_stuck @@ aica_chan.sv @@ wire [1:0] fs_n = e_fs + 2'(reached && !e_fs[1]); @@ wire [1:0] fs_n = e_fs; @@ chan
+filter_envelope_state_past_2 @@ aica_chan.sv @@ wire [1:0] fs_n = e_fs + 2'(reached && !e_fs[1]); @@ wire [1:0] fs_n = e_fs + 2'(reached && e_fs != 2'd3); @@ chan
+filter_envelope_direction @@ aica_chan.sv @@ E2: begin xs = X_FEG; ys = Y_STP; sub = !fneg; @@ E2: begin xs = X_FEG; ys = Y_STP; sub = fneg; @@ chan
+filter_envelope_rate_of_amplitude @@ aica_chan.sv @@ wire        rsel = st == E1; @@ wire        rsel = 1'b0; @@ chan
+master_volume_shift @@ aica_chan.sv @@ FIN0: begin ys = Y_SH; shacc = 1; shn = 6'd15 - 6'(mvol); @@ FIN0: begin ys = Y_SH; shacc = 1; shn = 6'd14 - 6'(mvol); @@ chan
+master_volume_0 @@ aica_chan.sv @@ FIN1: begin out_r <= mvol == 4'd0 ? 16'd0 : resc[15:0]; @@ FIN1: begin out_r <= resc[15:0]; @@ chan
+output_no_clamp @@ aica_chan.sv @@ shacc = 1; shaccr = 1; shn = 6'd15 - 6'(mvol); cl16 = 1; @@ shacc = 1; shaccr = 1; shn = 6'd15 - 6'(mvol); @@ chan
+accumulator_not_cleared @@ aica_chan.sv @@ accl <= '0; accr <= '0; @@ accl <= '0; @@ chan
+counter_stuck @@ aica_chan.sv @@ smp_valid <= 1'b1; cnt <= cnt + 15'd1; @@ smp_valid <= 1'b1; @@ chan
+register_byte_enable @@ aica_chan.sv @@ rw_reg == 5'(i / 2) && rw_be[i % 2]; @@ rw_reg == 5'(i / 2); @@ chan
+monitor_position @@ aica_chan.sv @@ mon_feg <= gq[12:0]; mon_ca <= posq; @@ mon_feg <= gq[12:0]; mon_ca <= fracq[17:2]; @@ chan
+end_keeps_level @@ aica_chan.sv @@ d_e = {1'b0, 1'b1, e_st, 10'h3ff}; @@ d_e = {1'b0, 1'b1, e_st, e_eg}; @@ chan
+end_loses_key_off @@ aica_chan.sv @@ w_g = 1; d_g = {e_fs, e_feg}; nx = NX; @@ nx = NX; @@ chan

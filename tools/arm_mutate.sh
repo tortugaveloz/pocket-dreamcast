@@ -4,6 +4,7 @@
 #   name @@ file @@ old text @@ new text @@ test       \n in the texts is a line break
 #   test = rand: random programs against the simulator (tools/run_arm.sh, seeds 1-20, both kinds, both memory timings)
 #          sys:  the directed tests (tools/run_arm_sys.sh)       dec: the decoder against the disassembler (tools/arm_check_decode.py)
+#          chan: the channels against the model (tools/run_chan.sh, seeds 1-16), for tools/chan_mutations.txt
 # A mutation that does not apply (its old text is not in the file any more) or does not build tests nothing: the last
 # line names them, and the exit code is 0 only when every mutation of the file was run and caught.
 # JOBS (default 8) mutations run at a time.
@@ -14,7 +15,7 @@ mkdir -p $W/res
 one() {
   local line=$1 name file old new test d tgt out
   IFS=$'\x1f' read -r name file old new test <<< "$(echo "$line" | sed 's/ @@ /\x1f/g')"
-  d=$W/$name; rm -rf $d; mkdir -p $d/rtl/aica $d/sim/aica $d/t; cp $T/rtl/aica/*.sv $d/rtl/aica/; cp $T/sim/aica/*.cpp $T/sim/aica/Makefile $d/sim/aica/
+  d=$W/$name; rm -rf $d; mkdir -p $d/rtl/aica $d/sim/aica $d/t; cp $T/rtl/aica/*.sv $d/rtl/aica/; cp $T/sim/aica/*.cpp $T/sim/aica/*.h $T/sim/aica/Makefile $d/sim/aica/
   python3 - "$d/rtl/aica/$file" "$old" "$new" <<'PY' || { echo "$name: pattern not found"; rm -rf $d; return; }
 import sys
 p, old, new = sys.argv[1:4]
@@ -23,13 +24,14 @@ s = open(p).read()
 if old not in s: sys.exit(1)
 open(p, 'w').write(s.replace(old, new, 1))
 PY
-  tgt=arm; [ "$test" = dec ] && tgt=armdec
+  tgt=arm; [ "$test" = dec ] && tgt=armdec; [ "$test" = chan ] && tgt=chan
   ( cd $d/sim/aica && make $tgt > make.log 2>&1 ) || { echo "$name: build failed"; rm -rf $d; return; }
   export WORK=$d/t SIM=$d/sim/aica/build_arm/Varm7_core
   case $test in
     rand) out=$(cd $T && timeout 900 tools/run_arm.sh 1 20 300 +maxcyc=3000000 2>&1 | grep -c -E "MISMATCH|differ|failed") ;;
     sys)  out=$(cd $T && timeout 900 tools/run_arm_sys.sh 2>&1 | grep -c FAIL) ;;
     dec)  out=$(cd $T && ARMDEC=$d/sim/aica/build_armdec/Varm7_dec python3 tools/arm_check_decode.py 2>&1 | grep -c "ARM DECODE FAIL") ;;
+    chan) out=$(cd $T && SIM=$d/sim/aica/build_chan/Vaica_chan timeout 900 tools/run_chan.sh 1 16 3000 2>&1 | grep -c -E "DIFFERENCE|no sample") ;;
     *)    out=0 ;;
   esac
   if [ "$out" -gt 0 ]; then echo "$name: CAUGHT ($out)"; else echo "$name: NOT CAUGHT"; fi

@@ -33,9 +33,11 @@ static void clk() {
     d->clk = 1; d->eval(); d->clk = 0; d->eval();
     clocks++;
 }
-static void wr(unsigned c, unsigned r, unsigned v) {
-    m.write(c, r, v);
-    d->rw_we = 1; d->rw_ch = c; d->rw_reg = r; d->rw_be = 3; d->rw_data = v; clk(); d->rw_we = 0;
+// a register write, of both bytes or of one (the other byte's data lines then carry anything)
+static void wr(unsigned c, unsigned r, unsigned v, unsigned be = 3) {
+    unsigned mask = (be & 1 ? 0xff : 0) | (be & 2 ? 0xff00 : 0);
+    m.write(c, r, (m.reg[c][r] & ~mask & (r ? 0xffff : 0x7fff)) | (v & mask));
+    d->rw_we = 1; d->rw_ch = c; d->rw_reg = r; d->rw_be = be; d->rw_data = be == 3 ? v : (v & mask) | (rnd(65536) & ~mask); clk(); d->rw_we = 0;
 }
 static unsigned rate() { unsigned k = rnd(8); return k == 0 ? 0 : k < 4 ? 20 + rnd(12) : rnd(32); }
 // a random register value, biased to what makes sound and exercises the paths
@@ -72,7 +74,10 @@ int main(int argc, char **argv) {
         // register writes and key events between samples
         if (burst == 0 && rnd(40) == 0) burst = 1 + rnd(30);
         unsigned k = burst ? (burst--, 1 + rnd(6)) : rnd(4) == 0 ? rnd(3) : 0;
-        for (unsigned i = 0; i < k; i++) { unsigned c = rnd(nch), r = rnd(18); wr(c, r, regval(r) & (r ? 0xffff : 0x7fff) | (r == 0 && rnd(3) == 0 ? 0x8000 : 0)); }
+        for (unsigned i = 0; i < k; i++) {
+            unsigned c = rnd(nch), r = rnd(18);
+            wr(c, r, regval(r) & (r ? 0xffff : 0x7fff) | (r == 0 && rnd(3) == 0 ? 0x8000 : 0), rnd(4) ? 3 : 1 + rnd(2));
+        }
         if (rnd(200) == 0) { m.mvol = rnd(16); d->mvol = m.mvol; }
         if (rnd(300) == 0) { m.mono = rnd(2); d->mono = m.mono; }
         if (rnd(20) == 0) d->mon_ch = rnd(nch);
@@ -83,9 +88,21 @@ int main(int argc, char **argv) {
         long long c0 = clocks;
         tracing = m.trace = (int)t == trace_at;
         d->tick = 1; clk(); d->tick = 0;
-        while (!d->smp_valid) { clk(); if (clocks - c0 > 200000) { printf("seed %u: no sample after 200000 clocks at sample %u\n", seed, t); return 1; } }
+        // a KYONEX written while the channels are being stepped (its other bits as they were) is for the next sample
+        int kx_at = rnd(6) ? -1 : rnd(3) ? 0 : (int)rnd(300);
+        bool kx_late = false;
+        while (!d->smp_valid) {
+            if (clocks - c0 - 1 == kx_at) {
+                unsigned c = rnd(nch);
+                d->rw_we = 1; d->rw_ch = c; d->rw_reg = 0; d->rw_be = 2; d->rw_data = m.reg[c][0] | 0x8000 | rnd(256); clk(); d->rw_we = 0;
+                kx_late = true;
+                continue;
+            }
+            clk(); if (clocks - c0 > 200000) { printf("seed %u: no sample after 200000 clocks at sample %u\n", seed, t); return 1; }
+        }
         long long took = clocks - c0; if (took > worst) worst = took; total += took;
         m.sample();
+        if (kx_late) m.kyonex = true;
         for (unsigned c = 0; c < 64; c++) active += m.ch[c].active;
         nonzero += m.out_l != 0 || m.out_r != 0;
         bool bad = (int16_t)d->out_l != m.out_l || (int16_t)d->out_r != m.out_r;
