@@ -92,9 +92,9 @@ module gpu_olw (
     wire  [3:0]  b_vs = 4'd3 + {1'b0, bg_tag[26:24]}, b_vn = 4'd2 + {1'b0, bg_tag[2:0]};
     // the colour's word in the plane, in three steps (ISP_BACKGND_T does not change while the plane is read): the
     // vertices skipped, their place from the plane's start (when the first word is in), the texture coordinates' words
-    logic [7:0]  b_m;
+    logic [7:0]  b_p, b_m;                      // the product, then the sum, a clock each (the register and the sum were one path)
     logic [20:0] b_a;
-    always_ff @(posedge clk) b_m <= 8'd6 + b_vs * b_vn;
+    always_ff @(posedge clk) begin b_p <= b_vs * b_vn; b_m <= 8'd6 + b_p; end
     wire  [1:0]  b_k  = (!b_tex ? 8'd0 : b_uv16 ? 8'd1 : 8'd2);
     wire  [31:0] b_w  = lp[2] ? vm_data[63:32] : vm_data[31:0];
     // the region entry's words, relative to the 8-byte-aligned start
