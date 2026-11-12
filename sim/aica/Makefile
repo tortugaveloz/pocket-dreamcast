@@ -25,5 +25,9 @@ DSP = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_dsp.sv
 dsp: build_dsp/Vaica_dsp
 build_dsp/Vaica_dsp: $(DSP) tb_dsp.cpp aica_dsp_model.h
 	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module aica_dsp --Mdir build_dsp $(DSP) tb_dsp.cpp
+MIX = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_mix.sv
+mix: build_mix/Vaica_mix
+build_mix/Vaica_mix: $(MIX) tb_mix.cpp aica_mix_model.h
+	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module aica_mix --Mdir build_mix $(MIX) tb_mix.cpp
 clean:
 	rm -rf build_*

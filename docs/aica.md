@@ -15,10 +15,11 @@ reasoned figure that has not been built).
 | ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 570-576 alone with the area technique, 641-642 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM, held to the original's cycles |
 | 64 channels (`aica_chan`: address generator, ADPCM, envelopes, LFO, filter, mixer) | **built, verified in simulation** (section 3) | 971-975 alone with the area technique, 1,053-1,056 balanced (measured, 3.6) | 1 | 20 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
 | Registers, timers, interrupts, clocks, RTC (`aica_reg`) | **built, verified in simulation** (section 4) | 321-323 alone with the area technique, 346-349 balanced (measured, 4.5) | 0 | 8 | everything written kept in block RAM; the arbiter between the two CPUs is the top level's (not built) |
-| Effects DSP (`aica_dsp`, 128 steps a sample) | **built, verified in simulation** (section 5) | 290 alone with the area technique, 302-303 balanced (measured, 5.6) | 3 | 16 | a step in 16 clocks, the float conversions as multiplications; the output mixer for its 16 outputs is not built |
+| Effects DSP (`aica_dsp`, 128 steps a sample) | **built, verified in simulation** (section 5) | 290 alone with the area technique, 302-303 balanced (measured, 5.6) | 3 | 16 | a step in 16 clocks, the float conversions as multiplications |
+| Output mixer for the effect outputs and the CD (`aica_mix`) | **built, verified in simulation** (section 6) | 84-86 alone, either way (measured, 6.6) | 1 | 2 | one term a clock after the DSP's last step; the shifts as one multiplication |
 | Sound RAM, 2 MiB | - | - | - | - | in the SDRAM, shared with main RAM (docs/gpu.md section 9) |
 
-Order of work: (1) the ARM7 core, (2) the channel engine against a C++ model written from the notes of section 6,
+Order of work: (1) the ARM7 core, (2) the channel engine against a C++ model written from the notes of section 7,
 (3) registers, timers, interrupts and the clock, (4) the DSP, (5) the block inside `dc_top`, fitted with the CPU and the
 GPU. The Pocket's audio output is 48 kHz I2S: the 44.1 kHz stream is resampled where the block meets the Pocket's
 interface, outside this block.
@@ -189,7 +190,7 @@ One engine that steps through the 64 channels each sample: pitch (FNS, octave, p
 its loop, 16-bit and 8-bit PCM and the 4-bit ADPCM decoder, linear interpolation, the low-pass filter with its
 envelope, the amplitude envelope, the amplitude LFO, total level, pan, the direct send and the send to the effects
 mixer, the master volume, and the monitor registers of one chosen channel. It is checked sample for sample against a
-C++ model written from the notes of section 6 (`sim/aica/aica_model.h`).
+C++ model written from the notes of section 7 (`sim/aica/aica_model.h`).
 
 ### 3.2 The rates of the original, and what was built for them
 
@@ -231,6 +232,7 @@ one multiplier and one shifter used in turn, where the original has them side by
   is read from memory (the address before) when it advanced by more.
 * The filter's envelope stops exactly on its target (a step past it lands on it), and a level equal to the one before
   moves on at once.
+* A pan of 15 steps away from a side gives nothing on that side.
 
 ### 3.5 Verification (measured)
 
@@ -316,7 +318,7 @@ not built).
 
 ### 4.4 Verification (measured)
 
-* The reference is `sim/aica/aica_reg_model.h`, written from the notes of section 6 and the table above, not from the
+* The reference is `sim/aica/aica_reg_model.h`, written from the notes of section 7 and the table above, not from the
   RTL: a word for each register and the few rules (what a write sets and clears, what a sample does, what each register
   reads).
 * `tools/run_reg.sh 1 10`: 10 seeds of 20 million clocks (about 24,500 requests and 8,821 samples each) of random
@@ -367,7 +369,7 @@ The AICA's effects processor: a program of 128 steps, written by the game's soun
 multiplies a 24-bit value by a 13-bit one, adds, and may read or write one word of a delay memory in the sound RAM (a
 ring that moves one word a sample: reverb, echo, chorus), a work memory of 128 words, one of 32 input registers and one
 of 16 effect outputs. Its inputs are the 16 buses the channels send to (section 3); its outputs go to the output mixer,
-each with its level and pan (not built).
+each with its level and pan (section 6).
 
 ### 5.2 The rates of the original, and what was built for them
 
@@ -421,7 +423,7 @@ delay memory's floating point are multiplications by a power of two in DSP block
 
 ### 5.5 Verification (measured)
 
-* The reference is `sim/aica/aica_dsp_model.h`, written from the notes of section 6 and the table above, not from the
+* The reference is `sim/aica/aica_dsp_model.h`, written from the notes of section 7 and the table above, not from the
   RTL: one function call a step, in the notes' order, shifts and compares where the RTL multiplies.
 * `tools/run_dsp.sh 1 10`: 10 seeds of 2,000 samples. A random program, coefficients and addresses (all 64 bits of
   each step random; by seed, about three steps in four, three in eight or one in twelve use the delay memory),
@@ -470,7 +472,97 @@ way (the four fits of each version):
 | registers at the two long paths | 286 to 298 | 16 | -0.58 to -0.76 ns | the shifted accumulator taken in phase 1; the memory address in a register |
 | the address in two clocks (this one) | 290 to 303 | 16 | +0.75 to +1.28 ns | the sum, then size and base; the request one clock later |
 
-## 6. Sources
+## 6. Output mixer (`rtl/aica/aica_mix.sv`)
+
+### 6.1 What it is
+
+The last sum before the DAC. Each of the DSP's 16 effect outputs and each of the CD's two channels has a level and a
+pan (`0x2000`-`0x2044`: EFSDL in bits 11-8, EFPAN in bits 4-0), which work as a channel's direct level and pan: level
+15 leaves the value whole and each step under it halves it, level 0 gives nothing; a pan of `0x01`-`0x0f` halves the
+left side once a step, `0x11`-`0x1f` the right, and 15 steps give nothing. The 18 are summed into a left and a right
+total, and the channel engine starts its own two sums of the next sample from them (to do in the engine: until then
+the totals are outputs that nothing takes).
+
+### 6.2 The rates of the original, and what was built for them
+
+| | Original | Here |
+|---|---|---|
+| Terms | 18 values, each to two sides, once a sample | one term and side a clock: 36 clocks, and 4 of pipeline, after the DSP's last step |
+| Level and pan | a shift of 0 to 29 places | one DSP block: the value times a power of two, 16 bits of the product |
+
+One sample has 2,267 clocks; the DSP takes 2,064 of them and its waits for memory (5.5), and the mix needs 40 after
+that and before the next sample. With a memory operation in every step that still leaves one clock's wait a step, the
+same 12 clocks for an answer as before.
+
+### 6.3 Shape
+
+* **The levels and pans**: two block RAMs of 32 words (4 and 5 bits), written by the CPUs' writes of `0x2000`-`0x207f`
+  with their byte enables (the level is in the high byte, the pan in the low one) and read by the term's number. The
+  registers block keeps the whole words for the CPUs' reads (4.2); these are the copies the mix uses.
+* **A term's four clocks**: the level, the pan and the effect output are addressed; the value (the DSP's output, or the
+  CD's sample of that clock) and the power of two that level and pan leave are taken; they are multiplied; bits 30-15
+  of the product are added to the side's sum. A value with more than 15 places to go has no power of two: it adds
+  -1 if it is negative and 0 if not, as the shift would.
+* **One adder**: the two sums change places at every addition and the terms come left, right, left, right.
+* **When**: the mix starts in the clock after the DSP's `run` falls, and clears both sums in that clock. They are
+  whole from the 40th clock after the fall until the next fall. The effect outputs have to stay as they are for the
+  first 33 of those clocks (the DSP writes them only while it runs).
+
+### 6.4 Choices where the notes leave one
+
+| Case | Here |
+|---|---|
+| pan 15 on a side (`0x0f`, `0x1f`) | nothing on that side, as the channels (3.4) |
+| a negative value shifted out whole | -1, as an arithmetic shift; the channels' direct mix does the same |
+| MONO (`0x2800` bit 15) | the pans do nothing: every term whole (by its level) on both sides |
+| words `0x2048`-`0x207f` | no meaning; written into the RAMs' spare words, never read |
+| the levels after reset | not cleared here (block RAMs). The top level has to write them at reset, as the DSP's program (to do with `aica_top`) |
+| when the effect outputs reach the DAC | a channel's sound through the DSP is heard two samples after its direct sound: one for the sends' page (5.3), one because the mix of a sample's outputs is added to the next sample's channels. The notes give no figure for the original |
+| the CD's sample | the one present when its term is taken (the 34th to 37th clock of the mix) |
+| the sums' width | 21 bits: 18 values of 16 bits cannot pass it. The stop at 16 bits is the engine's, after its own sums |
+
+### 6.5 Verification (measured)
+
+* The reference is `sim/aica/aica_mix_model.h`, written from the notes of section 7 and the table above: one call a
+  term and side, with shifts and compares where the RTL multiplies.
+* `tools/run_mix.sh 1 10`: 10 seeds of 5,000 mixes. Levels and pans rewritten at random while the mixes run (one
+  clock in five, any byte enables, words 0 to 31, and the bus's other signals moving with no write), MONO and the CD
+  changing in the middle of a mix, the effect outputs changing whenever the DSP runs, a mix started as soon as the
+  one before allows (the 40th clock) or up to 300 clocks later, the RAMs and the registers full of other values
+  before a reset of one clock. Both sums are compared with the model's in every clock outside the 40 of a mix
+  (about 250,000 clocks a seed). All equal.
+* The same script runs 48 directed mixes with the sums written by hand, without the model: each level and pan alone,
+  both ends of the pan, MONO, the lowest and highest values with 14, 16 and 28 places to go, each byte enable alone,
+  every effect output alone on one side, the CD's two channels with their own levels and pans, the words that are
+  not levels, 18 times the highest and the lowest value, and a reset in the middle of a mix. It passes.
+* `tools/arm_mutate.sh tools/mix_mutations.txt`: 75 deliberate errors, one at a time (the start and the number of
+  the terms, the pipeline's stages, the rules of level, pan and MONO, the value shifted out whole, the product's bits,
+  the CD's terms, the RAMs' addresses and writes, the sums' exchange, width and clear, each register out of the
+  reset). All 75 are caught: 73 by the directed mixes, 4 of them by those alone (the sums' width, which random
+  values do not reach, and two of the pipeline's stages out of the reset), and the 2 writes without the strobe by
+  the 10 seeds alone.
+* Found on the way, in the bench: the first run of the mutations counted the directed mixes' failures only, because a
+  failing seed's line did not have the word the script looks for, and it caught 69. Two of the six it missed (a
+  level or a pan written without the strobe) are what the seeds catch; the other four (the run's history and the
+  three stages out of the reset) were hidden by a reset of four clocks with the DSP's run low, which empties the
+  pipeline by itself. The bench's reset is now one clock, with the run high in it in the directed sequence and in
+  half of the seeds.
+* Not verified: against a real AICA (6.4 are readings of the notes, not measurements); the block with the DSP and
+  the channel engine (the 40 clocks before the next sample, the engine's start from the sums); the CD's samples
+  themselves, which come from the GD-ROM (not built).
+
+### 6.6 Results (measured, the block alone, 100 MHz constraint, two seeds a mode)
+
+| Fit | ALMs | Registers | M10K | DSP | Fmax 85 C, register to register | Worst setup slack (both temperatures, the ports with their modelled delays) |
+|---|---|---|---|---|---|---|
+| balanced (seeds 1, 2) | 84 / 86 | 82 / 80 | 2 | 1 | 127.4 / 127.8 MHz | +1.84 / +1.88 ns |
+| synthesis technique "area" (seeds 1, 2) | 85 / 85 | 84 / 82 | 2 | 1 | 136.4 / 133.1 MHz | +2.40 / +2.18 ns |
+
+All four close. The tightest path is from the pans' RAM to the power of two. Of the 85 ALMs of the first "area" fit,
+the fitter's report counts 58 as placed and 42 as unavailable, 40 of these for the virtual pins that stand for the
+block's ports when it is fitted alone: inside the system the block should cost less than alone (not measured).
+
+## 7. Sources
 
 * Neill Corlett's Yamaha AICA notes (channel registers, envelopes, LFO, filter, ADPCM, common registers, the DSP's
   program format): the main description used for sections 3, 4 and 5.

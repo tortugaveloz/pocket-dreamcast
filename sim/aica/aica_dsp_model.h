@@ -1,4 +1,4 @@
-// aica_dsp_model.h : the AICA's effects DSP, written from Neill Corlett's notes (docs/aica.md 6) as a reference for
+// aica_dsp_model.h : the AICA's effects DSP, written from Neill Corlett's notes (docs/aica.md 7) as a reference for
 // rtl/aica/aica_dsp.sv. One call of fetch() and one of exec() a step, 128 steps a sample, in the notes' order.
 // What the notes leave open is decided in docs/aica.md 5.4 and marked "choice" here.
 #pragma once

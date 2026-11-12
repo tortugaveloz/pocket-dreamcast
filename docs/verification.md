@@ -71,7 +71,7 @@ Same method, its own tools; the detail and the measured results are in docs/aica
 
 The detail and the measured results are in docs/aica.md 3.5 and 3.6.
 
-* Reference: `sim/aica/aica_model.h`, a C++ model of the 64 channels written from the notes listed in docs/aica.md 6.
+* Reference: `sim/aica/aica_model.h`, a C++ model of the 64 channels written from the notes listed in docs/aica.md 7.
 * `tools/run_chan.sh 1 10 3000`: random registers, keys and memory latency; both outputs and the effects sends equal
   to the model's on every sample of 10 seeds.
 * `tools/arm_mutate.sh tools/chan_mutations.txt`: 104 mutations, all caught.
@@ -82,7 +82,7 @@ The detail and the measured results are in docs/aica.md 3.5 and 3.6.
 The detail and the measured results are in docs/aica.md 4.4 and 4.5.
 
 * Reference: `sim/aica/aica_reg_model.h`, a C++ model of the common registers, the timers, the interrupts and the clock
-  written from the notes listed in docs/aica.md 6.
+  written from the notes listed in docs/aica.md 7.
 * `tools/run_reg.sh 1 10`: random bus traffic (a quarter of it aimed at the clock of a sample), every read word, strobe
   and interrupt line equal to the model's on every clock of 10 seeds, from registers full of other values before reset;
   and a directed sequence with expectations written by hand from the notes, which starts from every register at its
@@ -96,13 +96,24 @@ The detail and the measured results are in docs/aica.md 4.4 and 4.5.
 The detail and the measured results are in docs/aica.md 5.5 and 5.6.
 
 * Reference: `sim/aica/aica_dsp_model.h`, a C++ model of the 128-step program written from the notes listed in
-  docs/aica.md 6, one call a step.
+  docs/aica.md 7, one call a step.
 * `tools/run_dsp.sh 1 10`: random programs, sends, bus writes and memory latency; every step's registers, every memory
   operation and every sample's memories equal to the model's on 10 seeds; and a directed program with expectations
   written by hand from the notes.
 * `tools/arm_mutate.sh tools/dsp_mutations.txt`: 131 mutations, all caught.
 * Not verified: the model itself against a real AICA or a game's effect program; the block with the channel engine, the
   registers and the system's sound RAM (a memory answer has to come within 12 clocks).
+
+## The output mixer (`rtl/aica/aica_mix.sv`)
+
+The detail and the measured results are in docs/aica.md 6.5 and 6.6.
+
+* Reference: `sim/aica/aica_mix_model.h`, a C++ model of a term's level and pan written from the notes listed in
+  docs/aica.md 7.
+* `tools/run_mix.sh 1 10`: random levels, pans, values, bus writes and starts; both sums equal to the model's in every
+  clock outside a mix on 10 seeds; and 48 directed mixes with the sums written by hand from the notes.
+* `tools/arm_mutate.sh tools/mix_mutations.txt`: 75 mutations, all caught.
+* Not verified: the model itself against a real AICA; the block with the DSP and the channel engine.
 
 ## Not verified
 

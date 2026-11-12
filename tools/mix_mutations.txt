@@ -1,0 +1,76 @@
+# Deliberate bugs in rtl/aica/aica_mix.sv (see tools/arm_mutate.sh for the format). All run tools/run_mix.sh 1 10.
+start_on_rise @@ aica_mix.sv @@ if (run_d && !run) begin act @@ if (!run_d && run) begin act @@ mix
+start_while_low @@ aica_mix.sv @@ if (run_d && !run) begin act @@ if (!run) begin act @@ mix
+run_not_followed @@ aica_mix.sv @@ run_d <= run; @@ run_d <= 1'b1; @@ mix
+no_clear_at_start @@ aica_mix.sv @@ act <= 1'b1; j <= '0; fx_l <= '0; fx_r <= '0; end @@ act <= 1'b1; j <= '0; end @@ mix
+clear_left_only @@ aica_mix.sv @@ act <= 1'b1; j <= '0; fx_l <= '0; fx_r <= '0; end @@ act <= 1'b1; j <= '0; fx_l <= '0; end @@ mix
+clear_right_only @@ aica_mix.sv @@ act <= 1'b1; j <= '0; fx_l <= '0; fx_r <= '0; end @@ act <= 1'b1; j <= '0; fx_r <= '0; end @@ mix
+count_not_restarted @@ aica_mix.sv @@ act <= 1'b1; j <= '0; fx_l <= '0; fx_r <= '0; end @@ act <= 1'b1; fx_l <= '0; fx_r <= '0; end @@ mix
+terms_17 @@ aica_mix.sv @@ if (j == 6'd35) act <= 1'b0; @@ if (j == 6'd33) act <= 1'b0; @@ mix
+terms_19 @@ aica_mix.sv @@ if (j == 6'd35) act <= 1'b0; @@ if (j == 6'd37) act <= 1'b0; @@ mix
+last_right_side_missing @@ aica_mix.sv @@ if (j == 6'd35) act <= 1'b0; @@ if (j == 6'd34) act <= 1'b0; @@ mix
+one_side_more @@ aica_mix.sv @@ if (j == 6'd35) act <= 1'b0; @@ if (j == 6'd36) act <= 1'b0; @@ mix
+count_by_two @@ aica_mix.sv @@ j <= j + 6'd1; @@ j <= j + 6'd2; @@ mix
+sum_into_one @@ aica_mix.sv @@ if (d_v) begin fx_l <= fx_r; fx_r <= fx_l + 21'(term); end @@ if (d_v) begin fx_l <= fx_l + 21'(term); end @@ mix
+sides_exchanged @@ aica_mix.sv @@ if (d_v) begin fx_l <= fx_r; fx_r <= fx_l + 21'(term); end @@ if (d_v) begin fx_r <= fx_l; fx_l <= fx_r + 21'(term); end @@ mix
+term_not_sign_extended @@ aica_mix.sv @@ fx_r <= fx_l + 21'(term); end @@ fx_r <= fx_l + {5'd0, term}; end @@ mix
+sum_cut_at_20_bits @@ aica_mix.sv @@ fx_r <= fx_l + 21'(term); end @@ fx_r <= 21'($signed(20'(fx_l + 21'(term)))); end @@ mix
+sum_cut_at_19_bits @@ aica_mix.sv @@ fx_r <= fx_l + 21'(term); end @@ fx_r <= 21'($signed(19'(fx_l + 21'(term)))); end @@ mix
+add_in_every_clock @@ aica_mix.sv @@ if (d_v) begin fx_l <= fx_r; @@ if (1'b1) begin fx_l <= fx_r; @@ mix
+add_a_clock_early @@ aica_mix.sv @@ d_v <= c_v; d_neg <= c_neg; @@ d_v <= b_v; d_neg <= c_neg; @@ mix
+product_a_clock_early @@ aica_mix.sv @@ c_v <= b_v; c_neg @@ c_v <= act; c_neg @@ mix
+nothing_left_flag_a_clock_early @@ aica_mix.sv @@ d_v <= c_v; d_neg <= c_neg; @@ d_v <= c_v; d_neg <= !mute && e[4] && val[15]; @@ mix
+nothing_left_gives_0 @@ aica_mix.sv @@ term = pr[30:15] | {16{d_neg}}; @@ term = pr[30:15]; @@ mix
+nothing_left_gives_minus_1_always @@ aica_mix.sv @@ c_neg <= !mute && e[4] && val[15]; @@ c_neg <= !mute && e[4]; @@ mix
+nothing_left_ignores_mute @@ aica_mix.sv @@ c_neg <= !mute && e[4] && val[15]; @@ c_neg <= e[4] && val[15]; @@ mix
+minus_1_for_any_negative @@ aica_mix.sv @@ c_neg <= !mute && e[4] && val[15]; @@ c_neg <= !mute && val[15]; @@ mix
+sign_of_the_term_before @@ aica_mix.sv @@ c_neg <= !mute && e[4] && val[15]; @@ c_neg <= !mute && e[4] && vr[15]; @@ mix
+product_one_bit_up @@ aica_mix.sv @@ term = pr[30:15] @@ term = pr[31:16] @@ mix
+product_one_bit_down @@ aica_mix.sv @@ term = pr[30:15] @@ term = pr[29:14] @@ mix
+value_without_sign @@ aica_mix.sv @@ pr <= vr * $signed({1'b0, oh}); @@ pr <= $signed({1'b0, vr}) * $signed({1'b0, oh}); @@ mix
+power_with_sign @@ aica_mix.sv @@ pr <= vr * $signed({1'b0, oh}); @@ pr <= vr * $signed(oh); @@ mix
+power_one_place_up @@ aica_mix.sv @@ 16'd0 : 16'd1 << e[3:0]; @@ 16'd0 : 16'd2 << e[3:0]; @@ mix
+power_from_three_bits @@ aica_mix.sv @@ 16'd0 : 16'd1 << e[3:0]; @@ 16'd0 : 16'd1 << e[2:0]; @@ mix
+nothing_left_keeps_a_power @@ aica_mix.sv @@ oh <= mute || e[4] ? 16'd0 : @@ oh <= mute ? 16'd0 : @@ mix
+mute_keeps_a_power @@ aica_mix.sv @@ oh <= mute || e[4] ? 16'd0 : @@ oh <= e[4] ? 16'd0 : @@ mix
+level_0_not_mute @@ aica_mix.sv @@ wire        mute = sdl == 4'd0 || att == 4'd15; @@ wire        mute = att == 4'd15; @@ mix
+pan_15_not_mute @@ aica_mix.sv @@ wire        mute = sdl == 4'd0 || att == 4'd15; @@ wire        mute = sdl == 4'd0; @@ mix
+pan_14_mute @@ aica_mix.sv @@ wire        mute = sdl == 4'd0 || att == 4'd15; @@ wire        mute = sdl == 4'd0 || att >= 4'd14; @@ mix
+level_1_mute @@ aica_mix.sv @@ wire        mute = sdl == 4'd0 || att == 4'd15; @@ wire        mute = sdl <= 4'd1 || att == 4'd15; @@ mix
+pan_adds @@ aica_mix.sv @@ {1'b0, sdl} - {1'b0, att}; @@ {1'b0, sdl} + {1'b0, att}; @@ mix
+pan_ignored @@ aica_mix.sv @@ wire [3:0]  att  = !mono && pan[4] == b_s ? pan[3:0] : 4'd0; @@ wire [3:0]  att  = 4'd0; @@ mix
+pan_sides_swapped @@ aica_mix.sv @@ !mono && pan[4] == b_s ? @@ !mono && pan[4] != b_s ? @@ mix
+pan_on_both_sides @@ aica_mix.sv @@ !mono && pan[4] == b_s ? @@ !mono ? @@ mix
+mono_ignored @@ aica_mix.sv @@ !mono && pan[4] == b_s ? @@ pan[4] == b_s ? @@ mix
+mono_inverted @@ aica_mix.sv @@ !mono && pan[4] == b_s ? @@ mono && pan[4] == b_s ? @@ mix
+pan_bits_one_up @@ aica_mix.sv @@ == b_s ? pan[3:0] : 4'd0; @@ == b_s ? pan[4:1] : 4'd0; @@ mix
+side_of_the_next_term @@ aica_mix.sv @@ !mono && pan[4] == b_s ? @@ !mono && pan[4] == j[0] ? @@ mix
+side_from_the_term @@ aica_mix.sv @@ b_s <= j[0]; @@ b_s <= j[1]; @@ mix
+cd_never @@ aica_mix.sv @@ wire [15:0] val  = b_cd ? (b_r ? cd_r : cd_l) : ef_data; @@ wire [15:0] val  = ef_data; @@ mix
+cd_swapped @@ aica_mix.sv @@ (b_r ? cd_r : cd_l) @@ (b_r ? cd_l : cd_r) @@ mix
+cd_left_twice @@ aica_mix.sv @@ (b_r ? cd_r : cd_l) @@ cd_l @@ mix
+cd_right_twice @@ aica_mix.sv @@ (b_r ? cd_r : cd_l) @@ cd_r @@ mix
+cd_from_term_8 @@ aica_mix.sv @@ b_cd <= j[5]; @@ b_cd <= j[4]; @@ mix
+cd_side_as_channel @@ aica_mix.sv @@ b_r <= j[1]; @@ b_r <= j[0]; @@ mix
+output_address_one_down @@ aica_mix.sv @@ assign ef_addr = j[4:1]; @@ assign ef_addr = j[3:0]; @@ mix
+output_address_one_up @@ aica_mix.sv @@ assign ef_addr = j[4:1]; @@ assign ef_addr = j[5:2]; @@ mix
+level_address @@ aica_mix.sv @@ .ra(j[5:1]), .q(sdl) @@ .ra(j[4:0]), .q(sdl) @@ mix
+level_address_cd_as_outputs @@ aica_mix.sv @@ .ra(j[5:1]), .q(sdl) @@ .ra({1'b0, j[4:1]}), .q(sdl) @@ mix
+pan_address @@ aica_mix.sv @@ .ra(j[5:1]), .q(pan) @@ .ra(j[4:0]), .q(pan) @@ mix
+pan_address_cd_as_outputs @@ aica_mix.sv @@ .ra(j[5:1]), .q(pan) @@ .ra({1'b0, j[4:1]}), .q(pan) @@ mix
+level_written_without_strobe @@ aica_mix.sv @@ .we(fx_we && be[1]) @@ .we(be[1]) @@ mix
+level_written_with_any_byte @@ aica_mix.sv @@ .we(fx_we && be[1]) @@ .we(fx_we) @@ mix
+level_written_with_low_byte @@ aica_mix.sv @@ .we(fx_we && be[1]) @@ .we(fx_we && be[0]) @@ mix
+pan_written_without_strobe @@ aica_mix.sv @@ .we(fx_we && be[0]) @@ .we(be[0]) @@ mix
+pan_written_with_any_byte @@ aica_mix.sv @@ .we(fx_we && be[0]) @@ .we(fx_we) @@ mix
+pan_written_with_high_byte @@ aica_mix.sv @@ .we(fx_we && be[0]) @@ .we(fx_we && be[1]) @@ mix
+level_bits_one_up @@ aica_mix.sv @@ .d(wdata[11:8]) @@ .d(wdata[12:9]) @@ mix
+level_bits_top @@ aica_mix.sv @@ .d(wdata[11:8]) @@ .d(wdata[15:12]) @@ mix
+pan_bits_written_one_up @@ aica_mix.sv @@ .d(wdata[4:0]) @@ .d(wdata[5:1]) @@ mix
+write_address_low_bits @@ aica_mix.sv @@ .we(fx_we && be[1]), .wa(addr) @@ .we(fx_we && be[1]), .wa({1'b0, addr[5:2]}) @@ mix
+sums_not_reset @@ aica_mix.sv @@ c_v <= 1'b0; d_v <= 1'b0; fx_l <= '0; fx_r <= '0; @@ c_v <= 1'b0; d_v <= 1'b0; @@ mix
+mix_not_stopped_by_reset @@ aica_mix.sv @@ run_d <= 1'b0; act <= 1'b0; b_v <= 1'b0; @@ run_d <= 1'b0; b_v <= 1'b0; @@ mix
+run_before_not_reset @@ aica_mix.sv @@ run_d <= 1'b0; act <= 1'b0; b_v <= 1'b0; @@ act <= 1'b0; b_v <= 1'b0; @@ mix
+first_stage_not_reset @@ aica_mix.sv @@ act <= 1'b0; b_v <= 1'b0; c_v <= 1'b0; @@ act <= 1'b0; c_v <= 1'b0; @@ mix
+second_stage_not_reset @@ aica_mix.sv @@ b_v <= 1'b0; c_v <= 1'b0; d_v <= 1'b0; @@ b_v <= 1'b0; d_v <= 1'b0; @@ mix
+third_stage_not_reset @@ aica_mix.sv @@ c_v <= 1'b0; d_v <= 1'b0; fx_l <= '0; @@ c_v <= 1'b0; fx_l <= '0; @@ mix
