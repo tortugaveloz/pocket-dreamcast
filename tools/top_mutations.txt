@@ -1,0 +1,21 @@
+# Deliberate bugs in rtl/aica/aica_top.sv (see tools/arm_mutate.sh for the format). All run tools/run_top.sh 1 10.
+arm_byte_lane @@ aica_top.sv @@ 4'b0001 << m_addr[1:0] @@ 4'b0001 @@ top
+arm_word_low_half @@ aica_top.sv @@ 4'b0001 << m_addr[1:0] : 4'b1111 @@ 4'b0001 << m_addr[1:0] : 4'b0011 @@ top
+arm_regs_not_decoded @@ aica_top.sv @@ pick ? !s_sel[1] : m_addr[23] @@ pick ? !s_sel[1] : 1'b0 @@ top
+main_ram_as_regs @@ aica_top.sv @@ pick ? !s_sel[1] : m_addr[23] @@ pick ? 1'b1 : m_addr[23] @@ top
+rtc_not_selected @@ aica_top.sv @@ c_rtc   <= pick && s_sel[0]; @@ c_rtc   <= 1'b0; @@ top
+high_half_data_low @@ aica_top.sv @@ hi ? c_wdata[31:16] : c_wdata[15:0] @@ c_wdata[15:0] @@ top
+high_half_bytes_low @@ aica_top.sv @@ hi ? c_be[3:2] : c_be[1:0] @@ c_be[1:0] @@ top
+high_half_same_address @@ aica_top.sv @@ {c_addr, hi} @@ {c_addr, 1'b0} @@ top
+low_half_not_kept @@ aica_top.sv @@ lo_q <= ram_rdata; @@ lo_q <= 16'd0; @@ top
+high_half_skipped @@ aica_top.sv @@ st   <= |c_be[3:2] ? HI : DONE; @@ st   <= DONE; @@ top
+ack_to_both @@ aica_top.sv @@ assign m_ack   = c_ack && !own; @@ assign m_ack   = c_ack; @@ top
+sweep_no_effect_levels @@ aica_top.sv @@ sw == 12'h81f ? 12'hc00 @@ sw == 12'h7ff ? 12'hc00 @@ top
+sweep_no_dsp @@ aica_top.sv @@ if (sw == 12'heff) st <= IDLE; @@ if (sw == 12'h81f) st <= IDLE; @@ top
+sweep_from_channel_1 @@ aica_top.sv @@ st <= SWEEP; sw <= '0; @@ st <= SWEEP; sw <= 12'h020; @@ top
+lock_dropped @@ aica_top.sv @@ lock  <= !c_gnt && (dsp_req || ch_req) && !ram_ack; @@ lock  <= 1'b0; @@ top
+grant_over_the_others @@ aica_top.sv @@ !lock && !dsp_req && !ch_req @@ !lock @@ top
+grant_kept @@ aica_top.sv @@ c_gnt ? !ram_ack : @@ c_gnt ? 1'b1 : @@ top
+arm_not_held @@ aica_top.sv @@ .rst(rst || arm_rst) @@ .rst(rst) @@ top
+fiq_not_wired @@ aica_top.sv @@ .rst(rst || arm_rst), .fiq, @@ .rst(rst || arm_rst), .fiq(1'b0), @@ top
+answers_exchanged @@ aica_top.sv @@ assign dsp_ack   = ram_ack && !c_gnt && o_dsp; @@ assign dsp_ack   = ram_ack && !c_gnt && !o_dsp; @@ top

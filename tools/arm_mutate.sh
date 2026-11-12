@@ -11,6 +11,8 @@
 #                tools/dsp_mutations.txt
 #          mix:  the output mixer against the model and the directed mixes (tools/run_mix.sh, seeds 1-10), for
 #                tools/mix_mutations.txt
+#          top:  the whole sound block against the three models, its CPUs' program and reads (tools/run_top.sh, seeds
+#                1-10), for tools/top_mutations.txt
 # A mutation that does not apply (its old text is not in the file any more) or does not build tests nothing: the last
 # line names them, and the exit code is 0 only when every mutation of the file was run and caught.
 # JOBS (default 8) mutations run at a time.
@@ -30,7 +32,7 @@ s = open(p).read()
 if old not in s: sys.exit(1)
 open(p, 'w').write(s.replace(old, new, 1))
 PY
-  tgt=arm; [ "$test" = dec ] && tgt=armdec; [ "$test" = chan ] && tgt=chan; [ "$test" = reg ] && tgt=reg; [ "$test" = dsp ] && tgt=dsp; [ "$test" = mix ] && tgt=mix
+  tgt=arm; [ "$test" = dec ] && tgt=armdec; [ "$test" = chan ] && tgt=chan; [ "$test" = reg ] && tgt=reg; [ "$test" = dsp ] && tgt=dsp; [ "$test" = mix ] && tgt=mix; [ "$test" = top ] && tgt=top
   ( cd $d/sim/aica && make $tgt > make.log 2>&1 ) || { echo "$name: build failed"; rm -rf $d; return; }
   export WORK=$d/t SIM=$d/sim/aica/build_arm/Varm7_core
   case $test in
@@ -41,6 +43,7 @@ PY
     reg)  out=$(cd $T && SIM=$d/sim/aica/build_reg/Vaica_reg timeout 900 tools/run_reg.sh 1 10 2>&1 | grep -c -E "DIFFERENCE|FAIL") ;;
     dsp)  out=$(cd $T && SIM=$d/sim/aica/build_dsp/Vaica_dsp timeout 900 tools/run_dsp.sh 1 10 2>&1 | grep -c -E "DIFFERENCE|FAIL") ;;
     mix)  out=$(cd $T && SIM=$d/sim/aica/build_mix/Vaica_mix timeout 900 tools/run_mix.sh 1 10 2>&1 | grep -c -E "DIFFERENCE|FAIL") ;;
+    top)  out=$(cd $T && SIM=$d/sim/aica/build_top/Vaica_top timeout 900 tools/run_top.sh 1 10 2>&1 | grep -c -E "DIFFERENCE|FAIL") ;;
     *)    out=0 ;;
   esac
   if [ "$out" -gt 0 ]; then echo "$name: CAUGHT ($out)"; else echo "$name: NOT CAUGHT"; fi

@@ -5,6 +5,7 @@
 #   tools/mutations.txt (rtl/), tools/gpu_mutations.txt (rtl/gpu/), tools/soc_mutations.txt (rtl/soc/),
 #   tools/arm_mutations.txt, tools/chan_mutations.txt, tools/reg_mutations.txt, tools/dsp_mutations.txt,
 #   tools/mix_mutations.txt (rtl/aica/)
+#   tools/top_mutations.txt (rtl/aica/)
 # Exit code 0 = all of them apply.
 import os
 import sys
@@ -14,7 +15,8 @@ bad = 0
 for lst, sub in (('mutations.txt', 'rtl'), ('gpu_mutations.txt', 'rtl/gpu'), ('soc_mutations.txt', 'rtl/soc'),
                  ('arm_mutations.txt', 'rtl/aica'), ('chan_mutations.txt', 'rtl/aica'),
                  ('reg_mutations.txt', 'rtl/aica'), ('dsp_mutations.txt', 'rtl/aica'),
-                 ('mix_mutations.txt', 'rtl/aica')):
+                 ('mix_mutations.txt', 'rtl/aica'),
+                 ('top_mutations.txt', 'rtl/aica')):
     path = os.path.join(root, 'tools', lst)
     if not os.path.exists(path):
         continue

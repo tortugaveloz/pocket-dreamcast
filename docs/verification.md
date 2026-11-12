@@ -116,6 +116,18 @@ The detail and the measured results are in docs/aica.md 6.5 and 6.6.
 * `tools/arm_mutate.sh tools/mix_mutations.txt`: 75 mutations, all caught.
 * Not verified: the model itself against a real AICA; the block with the DSP and the channel engine.
 
+## The whole sound block (`rtl/aica/aica_top.sv`)
+
+The detail and the measured results are in docs/aica.md 8.4 and 8.5.
+
+* Reference: the three models above joined as the block joins the RTL, and a program for the sound CPU whose results
+  are computed again in C.
+* `tools/run_top.sh 1 10`: every sample's outputs and sends, the DSP's ring, the main CPU's reads, the sound CPU's
+  words and its count of interrupts equal on 10 seeds, from registers full of other values before a reset.
+* `tools/arm_mutate.sh tools/top_mutations.txt`: 20 mutations, all caught.
+* Not verified: a game's sound driver; the block inside `dc_top` with the real sound RAM; register writes in the
+  middle of a pass.
+
 ## Not verified
 
 * No test on a real Dreamcast program or on hardware; no comparison with a real SH7750/SH7091.

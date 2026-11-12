@@ -14,9 +14,10 @@ reasoned figure that has not been built).
 |---|---|---|---|---|---|
 | ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 570-576 alone with the area technique, 641-642 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM, held to the original's cycles |
 | 64 channels (`aica_chan`: address generator, ADPCM, envelopes, LFO, filter, mixer) | **built, verified in simulation** (section 3) | 986-1,001 alone with the area technique, 1,076-1,081 balanced (measured, 3.6) | 1 | 20 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
-| Registers, timers, interrupts, clocks, RTC (`aica_reg`) | **built, verified in simulation** (section 4) | 321-323 alone with the area technique, 346-349 balanced (measured, 4.5) | 0 | 8 | everything written kept in block RAM; the arbiter between the two CPUs is the top level's (not built) |
+| Registers, timers, interrupts, clocks, RTC (`aica_reg`) | **built, verified in simulation** (section 4) | 321-323 alone with the area technique, 346-349 balanced (measured, 4.5) | 0 | 8 | everything written kept in block RAM; the arbiter between the two CPUs is the top level's (section 8) |
 | Effects DSP (`aica_dsp`, 128 steps a sample) | **built, verified in simulation** (section 5) | 290 alone with the area technique, 302-303 balanced (measured, 5.6) | 3 | 16 | a step in 16 clocks, the float conversions as multiplications |
 | Output mixer for the effect outputs and the CD (`aica_mix`) | **built, verified in simulation** (section 6) | 84-86 alone, either way (measured, 6.6) | 1 | 2 | one term a clock after the DSP's last step; the shifts as one multiplication |
+| **The whole block** (`aica_top`: the five above, the CPUs' bus, the sound RAM's arbiter) | **built, verified in simulation** (section 8) | 2,113-2,116 alone with the area technique, 2,248-2,261 balanced (measured, 8.5) | 5 | 48 | not yet inside `dc_top` |
 | Sound RAM, 2 MiB | - | - | - | - | in the SDRAM, shared with main RAM (docs/gpu.md section 9) |
 
 Order of work: (1) the ARM7 core, (2) the channel engine against a C++ model written from the notes of section 7,
@@ -586,3 +587,78 @@ block's ports when it is fitted alone: inside the system the block should cost l
   `qemu-arm` as references in the checks.
 
 No emulator's code was used for the RTL or the simulator.
+
+## 8. The whole block (`rtl/aica/aica_top.sv`)
+
+### 8.1 What it is
+
+The five blocks of sections 2 to 6 with what joins them: one bus for the two CPUs, one port to the sound RAM, and the
+clearing of the registers after reset. Outside it stay the sound RAM itself (16-bit words, `ram_*`), the main CPU's
+side of the G2 bus (`s_*`, 32 bits, with a select: 0 the registers, 1 the real-time clock, 2 the sound RAM), the
+CD's sample and the 44.1 kHz output.
+
+### 8.2 Shape
+
+* **The CPUs' bus.** The sound CPU's memory port and the main CPU's are served one access at a time, in turns when
+  both ask. An access is taken into registers in the clock it starts (address, data, byte enables, whose it is), so
+  that no path goes from a CPU through the bus into another block's RAM; that clock was already there, so it adds
+  none. The sound CPU's addresses from 0x800000 are the registers, the rest the sound RAM.
+* **Halves.** The registers are 16 bits: an access with none of the two low bytes is answered with nothing. An access
+  to the sound RAM is one or two 16-bit accesses (low half, then high half), only the halves with a byte wanted.
+* **The sound RAM's port.** The DSP first, then the channels, take the port in the clock they ask if it is free; the
+  CPUs' bus is given it a clock after it asks, when nobody had it or asked for it in that clock, and gives it back
+  after every half. An access that has been shown is not taken back or changed until its answer.
+* **After reset** the bus writes 0 to 0x0000-0x207f (the channels' registers, the effect levels) and 0x3000-0x3bff
+  (the DSP's coefficients, addresses and program), which those blocks keep in RAMs of their own; the registers block
+  clears its own. The sound CPU is held in reset by the registers block (0x2c00) until the main CPU lets it go.
+
+### 8.3 Choices and limits
+
+* The DSP's work memories (TEMP, MEMS, EFREG) are block RAMs that reset does not clear and the bus cannot write; the
+  channels' LFO counters are not cleared either (reset sets the envelopes to off, and a key-on starts the rest). After
+  a reset in the middle of sound, an effect program may see old values for some samples. Power-on gives zeros.
+* The channels' pass must end within its sample, and it does (the worst measured in the bench: clock 588 of 2,267
+  with 15 channels reading and memory answers within 4 clocks).
+* The DSP needs a memory answer within 12 clocks (5.5). In this block alone the wait is the memory's latency plus an
+  access in flight: the system's sound RAM must answer in about 5 clocks. Not yet checked against `dc_top`'s memory.
+* A register write takes effect in the clock it reaches its block: one in the middle of the channels' pass or of the
+  DSP's steps changes part of that sample. The bench writes the registers the models see between passes only.
+
+### 8.4 Verification (measured)
+
+`sim/aica/tb_top.cpp` (`tools/run_top.sh 1 10`): the block with a sound RAM that answers in 0 to 4 clocks (a random
+limit a seed), against the three models of sections 3, 5 and 6 joined as the block joins the RTL (the channels' sends
+to the DSP, the DSP's outputs and the CD through the mixer back into the channels' sums, two samples later).
+
+* Before the run every register kept in a block's RAM is filled with other values (the channels with their key bit,
+  the effect levels at their highest) and the block is reset in a random clock: the models start empty, so anything
+  the clearing leaves is heard. The channels' LFO counters, which reset does not clear, are read from the machine once.
+* 4 to 16 channels, the effect levels, the DSP's coefficients, addresses and 116 program steps with a ring in the
+  sound RAM are written through the main CPU's port; during the run it changes channel registers (keys too), levels
+  and the CD's values between passes, reads registers back, and reads and writes its own part of the sound RAM with
+  random byte enables.
+* The sound CPU runs a program (`sim/aica/top_prog.S`) loaded through the main CPU's port: word and byte stores and
+  loads over 2 KiB of the sound RAM, reads of two registers, and an interrupt handler for the sample interrupt that
+  counts them.
+* Compared: both outputs and the 16 sends of every sample; the DSP's ring at the end; every word the main CPU reads;
+  the sound CPU's words against the same sums done in C; the interrupts counted against the samples; the main CPU's
+  interrupt line and the real-time clock in a directed part; and that an access shown to the sound RAM does not
+  change before its answer.
+* Result: 10 seeds equal, 278 to 285 samples each, 236 to 263 of them with sound, 250 interrupts counted of 250.
+* Mutations (`tools/arm_mutate.sh tools/top_mutations.txt`): 20, all caught (byte lanes, halves, the decode of both
+  CPUs, the acknowledge, the three parts of the clearing, the lock and the grant of the sound RAM's port, the sound
+  CPU's reset and interrupt, the answers of the DSP and the channels).
+* Not verified: the models against a real AICA; a game's sound driver; the block inside `dc_top` with the real sound
+  RAM; register writes in the middle of a pass (8.3).
+
+### 8.5 Results (measured, the block alone, 100 MHz constraint, two seeds a mode)
+
+| Fit | ALMs | Registers | M10K | DSP | Fmax 85 C, register to register | Worst setup slack (both temperatures, the ports with their modelled delays) |
+|---|---|---|---|---|---|---|
+| balanced (seeds 1, 2) | 2,248 / 2,261 | 1,404 / 1,454 | 48 | 5 | 101.0 / 107.1 MHz | +0.015 / +0.661 ns |
+| synthesis technique "area" (seeds 1, 2) | 2,113 / 2,116 | 1,434 / 1,432 | 48 | 5 | 105.8 / 103.5 MHz | +0.312 / +0.341 ns |
+
+All four close. The tightest paths: the channels' register RAM to the engine's datapath, the sound CPU's instruction
+register to its register address, the clearing state to the registers block. Two earlier versions did not close
+(-0.12 to -0.63 ns, then -0.002 to -0.57 ns): the first had the channels' request reach the sound CPU's acknowledge
+through the arbiter in one clock, the second had a CPU's address reach the blocks' RAMs through the bus.

@@ -1,0 +1,168 @@
+// aica_top.sv : the Dreamcast's sound block. The ARM7 sound CPU, the registers with the timers and the interrupts, the
+// 64 channels, the effects DSP and the output mixer, with what joins them:
+//   * one bus for the two CPUs. The sound CPU (its memory port) and the main CPU (a 32-bit port, for the G2 bus's
+//     side) are served one access at a time, in turns when both ask. An access is taken into registers when it
+//     starts and goes to the registers (16 bits) or to the sound RAM, as one or two 16-bit halves.
+//   * one port to the sound RAM, in 16-bit words, for the DSP, the channels and the CPUs' bus, in that order: an
+//     access that has started is not taken back.
+//   * after reset, the copies of the registers that the blocks keep in their own RAMs (the channels' registers, the
+//     effect levels, the DSP's program) are written with 0 through the bus, as the registers block clears its own.
+// docs/aica.md 8.
+module aica_top (
+    input  logic        clk,
+    input  logic        rst,
+    // the main CPU's side: s_req with the rest held until s_ack; the data of a read in that clock
+    input  logic        s_req,
+    input  logic        s_we,
+    input  logic [1:0]  s_sel,                  // 0 the registers, 1 the real-time clock, 2 the sound RAM
+    input  logic [3:0]  s_be,                   // the bytes wanted, of a read too
+    input  logic [20:2] s_addr,
+    input  logic [31:0] s_wdata,
+    output logic        s_ack,
+    output logic [31:0] s_rdata,
+    output logic        sh4_irq,
+    // the sound RAM, 2 MiB in 16-bit words: req with the rest held until ack, a read's word in ack's clock
+    output logic        ram_req,
+    output logic        ram_we,
+    output logic [1:0]  ram_be,
+    output logic [19:0] ram_addr,
+    output logic [15:0] ram_wdata,
+    input  logic        ram_ack,
+    input  logic [15:0] ram_rdata,
+    // the CD's sample, the real-time clock set from outside
+    input  logic [15:0] cd_l,
+    input  logic [15:0] cd_r,
+    input  logic        rtc_set,
+    input  logic [31:0] rtc_val,
+    // the sample: 44.1 kHz
+    output logic        smp_valid,
+    output logic [15:0] out_l,
+    output logic [15:0] out_r
+);
+    // ------------------------------------------------------------------------------------------- the blocks
+    logic        m_req, m_we, m_byte, m_fetch, m_ack;
+    logic [31:0] m_addr, m_wdata;
+    logic        arm_rst, fiq, cyc, tick;
+    logic        r_req, r_we, r_ack;
+    logic [1:0]  r_be;
+    logic [14:2] r_addr;
+    logic [15:0] w16, r_rdata;
+    logic        ch_we, fx_we, dsp_we;
+    logic [3:0]  mvol;
+    logic        mono, mon_clr, mon_lp;
+    logic [5:0]  mon_ch;
+    logic [1:0]  mon_sgc, mon_fs, rbl;
+    logic [9:0]  mon_eg, rbp;
+    logic [12:0] mon_feg;
+    logic [15:0] mon_ca;
+    logic        ch_req, ch_ack, dsp_req, dsp_mwe, dsp_ack, mix_we, run;
+    logic [19:0] ch_addr, dsp_addr;
+    logic [15:0] dsp_wdata, ef_data;
+    logic [3:0]  mix_sel, ef_addr;
+    logic [20:0] mix_val;
+    logic signed [20:0] fx_l, fx_r;
+    logic [31:0] c_rdata;
+
+    arm7_core u_arm (.clk, .rst(rst || arm_rst), .fiq, .irq(1'b0), .cyc, .m_req, .m_we, .m_byte, .m_fetch, .m_addr,
+                     .m_wdata, .m_ack, .m_rdata(c_rdata));
+    aica_reg u_reg (.clk, .rst, .req(r_req), .rtc(c_rtc), .we(r_we), .be(r_be), .addr(r_addr), .wdata(w16), .ack(r_ack),
+                    .rdata(r_rdata), .ch_we, .fx_we, .dsp_we, .cyc, .tick, .mvol, .mono, .mon_ch, .mon_clr, .mon_lp,
+                    .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca, .rbl, .rbp, .arm_rst, .fiq, .sh4_irq, .rtc_set,
+                    .rtc_val);
+    aica_chan u_chan (.clk, .rst, .tick, .rw_we(ch_we), .rw_ch(r_addr[12:7]), .rw_reg(r_addr[6:2]), .rw_be(r_be),
+                      .rw_data(w16), .mvol, .mono, .fx_l, .fx_r, .mem_req(ch_req), .mem_addr(ch_addr),
+                      .mem_ack(ch_ack), .mem_data(ram_rdata), .smp_valid, .out_l, .out_r, .mix_we, .mix_sel, .mix_val,
+                      .mon_ch, .mon_clr, .mon_lp, .mon_act(), .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca);
+    aica_dsp u_dsp (.clk, .rst, .tick, .dsp_we, .be(r_be), .addr(r_addr), .wdata(w16), .rbl, .rbp, .mix_we, .mix_sel,
+                    .mix_val, .mem_req(dsp_req), .mem_we(dsp_mwe), .mem_addr(dsp_addr), .mem_wdata(dsp_wdata),
+                    .mem_ack(dsp_ack), .mem_rdata(ram_rdata), .ef_addr, .ef_data, .run);
+    aica_mix u_mix (.clk, .rst, .run, .fx_we, .be(r_be), .addr(r_addr[6:2]), .wdata(w16), .mono, .ef_addr, .ef_data,
+                    .cd_l, .cd_r, .fx_l, .fx_r);
+
+    // ------------------------------------------------------------------------------------------- the CPUs' bus
+    typedef enum logic [2:0] {SWEEP, IDLE, REG, LO, HI, DONE} st_t;
+    st_t         st;
+    logic        own;                           // the access is the main CPU's; in IDLE, the last one was
+    logic [11:0] sw;                            // the word of the map being cleared
+    logic [15:0] lo_q;                          // the low half read
+    // the access being done, taken from its CPU when it starts
+    logic        c_we, c_reg, c_rtc;
+    logic [3:0]  c_be;
+    logic [20:2] c_addr;
+    logic [31:0] c_wdata;
+
+    // the main CPU's turn: when it asks alone, or after an access of the sound CPU's
+    wire        pick  = s_req && (!m_req || !own);
+    wire        p_reg = pick ? !s_sel[1] : m_addr[23];
+    wire [3:0]  p_be  = pick ? s_be : m_byte ? 4'b0001 << m_addr[1:0] : 4'b1111;
+    wire        p_lo  = |p_be[1:0];
+    wire        sweep   = st == SWEEP;
+    wire        hi      = st == HI;
+    wire        c_ram   = st == LO || hi;
+    wire        c_mack;                         // the sound RAM's answer to the bus
+    wire        c_ack   = (st == REG && r_ack) || (hi && c_mack) || st == DONE;
+
+    assign r_req  = sweep || st == REG;
+    assign r_we   = sweep || c_we;
+    assign r_be   = sweep ? 2'b11 : hi ? c_be[3:2] : c_be[1:0];
+    assign r_addr = sweep ? {1'b0, sw} : c_addr[14:2];
+    assign w16    = sweep ? 16'd0 : hi ? c_wdata[31:16] : c_wdata[15:0];
+
+    assign c_rdata = c_reg ? {16'd0, r_rdata} : {ram_rdata, lo_q};
+    assign s_rdata = c_rdata;
+    assign m_ack   = c_ack && !own;
+    assign s_ack   = c_ack && own;
+
+    always_ff @(posedge clk) begin
+        case (st)
+            // 0x0000-0x207f (the channels, the effect levels) and 0x3000-0x3bff (the DSP's program)
+            SWEEP: if (r_ack) begin
+                sw <= sw == 12'h81f ? 12'hc00 : sw + 12'd1;
+                if (sw == 12'heff) st <= IDLE;
+            end
+            // an access to the registers that has none of their two bytes is answered with nothing
+            IDLE: if (m_req || s_req) begin
+                own     <= pick;
+                c_we    <= pick ? s_we : m_we;
+                c_reg   <= p_reg;
+                c_rtc   <= pick && s_sel[0];
+                c_be    <= p_be;
+                c_addr  <= pick ? s_addr : m_addr[20:2];
+                c_wdata <= pick ? s_wdata : m_wdata;
+                st  <= p_reg ? (p_lo ? REG : DONE) : p_lo ? LO : HI;
+            end
+            REG: if (r_ack) st <= IDLE;
+            LO: if (c_mack) begin
+                lo_q <= ram_rdata;
+                st   <= |c_be[3:2] ? HI : DONE;
+            end
+            HI: if (c_mack) st <= IDLE;
+            default: st <= IDLE;
+        endcase
+        if (rst) begin st <= SWEEP; sw <= '0; own <= 1'b0; end
+    end
+
+    // ------------------------------------------------------------------------------------------- the sound RAM
+    // The DSP and the channels take the port in the clock they ask, if it is free. The CPUs' bus is given it a clock
+    // after it asks, when nobody had it or asked for it in that clock, so that its answer does not hang on the
+    // others' requests; it gives it back after every half.
+    logic c_gnt;
+    logic lock, own_q;                          // an access of the DSP's (0) or the channels' (1) was shown and not answered
+    wire  o_dsp = lock ? !own_q : dsp_req;
+
+    assign ram_req   = c_gnt || dsp_req || ch_req;
+    assign ram_we    = c_gnt ? c_we : o_dsp && dsp_mwe;
+    assign ram_be    = c_gnt ? r_be : 2'b11;
+    assign ram_addr  = c_gnt ? {c_addr, hi} : o_dsp ? dsp_addr : ch_addr;
+    assign ram_wdata = c_gnt ? w16 : dsp_wdata;
+    assign dsp_ack   = ram_ack && !c_gnt && o_dsp;
+    assign ch_ack    = ram_ack && !c_gnt && !o_dsp;
+    assign c_mack    = ram_ack && c_gnt;
+
+    always_ff @(posedge clk) begin
+        c_gnt <= c_ram && (c_gnt ? !ram_ack : !lock && !dsp_req && !ch_req);
+        lock  <= !c_gnt && (dsp_req || ch_req) && !ram_ack;
+        own_q <= !o_dsp;
+        if (rst) begin c_gnt <= 1'b0; lock <= 1'b0; end
+    end
+endmodule

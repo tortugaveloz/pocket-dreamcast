@@ -31,3 +31,9 @@ build_mix/Vaica_mix: $(MIX) tb_mix.cpp aica_mix_model.h
 	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module aica_mix --Mdir build_mix $(MIX) tb_mix.cpp
 clean:
 	rm -rf build_*
+
+TOP = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_sdpram.sv ../../rtl/aica/arm7_core.sv ../../rtl/aica/aica_reg.sv \
+      ../../rtl/aica/aica_chan.sv ../../rtl/aica/aica_dsp.sv ../../rtl/aica/aica_mix.sv ../../rtl/aica/aica_top.sv
+top: build_top/Vaica_top
+build_top/Vaica_top: $(TOP) tb_top.cpp aica_model.h aica_dsp_model.h aica_mix_model.h
+	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module aica_top --Mdir build_top $(TOP) tb_top.cpp
