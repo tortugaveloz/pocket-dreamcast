@@ -2,8 +2,8 @@
 // configuration (no Thumb, no long multiplies, no halfword loads), little endian. docs/aica.md section 2.
 //
 // Multi-cycle, built for area: one instruction at a time through a small state machine, one ALU (an adder and the
-// logic operations) whose controls are registers, one shifter (a rotator and a mask), the registers of every mode in
-// two copies of a block RAM (two read ports). 4 to 6 clocks of 100 MHz an instruction.
+// logic operations) whose controls are registers, one shifter (one place a clock), the registers of every mode in
+// two copies of a block RAM (two read ports). 4 to 6 clocks of 100 MHz an instruction, and one more for each place of a shift.
 //
 // Memory port: `m_req` with `m_addr` / `m_we` / `m_byte` / `m_wdata` is held until the clock where `m_ack` is high;
 // a read's word is on `m_rdata` in that clock (always the aligned 32-bit word: the core takes the byte or rotates).
@@ -42,7 +42,7 @@ module arm7_core (
     logic        fn, fz, fc, fv, fi, ff;
     logic [4:0]  mode;
     logic        nzp;                   // N and Z are to be taken from `res`
-    logic [7:0]  sa;
+    logic [5:0]  sa;
     logic [1:0]  sty;
     logic        rrx, sc, lbyte;
     logic [3:0]  aop;
@@ -124,30 +124,17 @@ module arm7_core (
     wire  [29:0] pcinc = pcf + (pc8 ? 30'd2 : 30'd1);
     wire  [31:0] cpsr  = {fn, fz, fc, fv, 20'd0, fi, ff, 1'b0, mode};
 
-    // Shifter on rb: one rotator to the right and a mask. A shift left by n is a rotation right by 32 - n with the low
-    // n bits cleared; a shift right clears (or fills with the sign) the high n bits. The last bit shifted out is
-    // bit 31 of the rotation (bit 0 for a shift left).
-    logic [31:0] rot, keep, shq, shy;
-    logic        shc;
-    wire         big  = |sa[7:5];
-    wire         fill = sty == ASR && rb[31];
-    wire  [4:0]  ramt = sty == LSL ? 5'd0 - sa[4:0] : sa[4:0];
-    always_comb begin
-        rot = 32'({rb, rb} >> ramt);
-        for (int i = 0; i < 32; i++)
-            keep[i] = sty == ROR || (sty == LSL ? 5'(i) >= sa[4:0] : 5'(i) <= ~sa[4:0]);
-        shq = (rot & keep) | ({32{fill}} & ~keep);
-        if (rrx) begin
-            shy = {fc, rb[31:1]};
-            shc = rb[0];
-        end else if (big && sty != ROR) begin
-            shy = {32{fill}};
-            shc = sty == ASR ? rb[31] : sa == 8'd32 ? (sty == LSL ? rb[0] : rb[31]) : 1'b0;
-        end else begin
-            shy = shq;
-            shc = sty == LSL ? rot[0] : rot[31];
-        end
-    end
+    // Shifter on rb: one place a clock, `sa` clocks (the original's sound CPU has about 35 clocks of this one for each
+    // of its own, so a barrel shifter would buy nothing). The bit that leaves is the carry.
+    wire         sleft = sty == LSL;
+    wire         sin   = rrx ? fc : sty == ASR ? rb[31] : sty == ROR && rb[0];
+    wire  [31:0] step  = sleft ? {rb[30:0], 1'b0} : {sin, rb[31:1]};
+    wire         sout  = sleft ? rb[31] : rb[0];
+    wire         sgo   = sa != 6'd0;
+    // a count from a register: past 32 a shift gives the same as 33 places, a rotation the same as its low five bits
+    // (as 32 places when they are zero)
+    wire  [5:0]  sreg  = ir[6:5] == ROR ? {|paq[7:5] && paq[4:0] == 5'd0, paq[4:0]}
+                       : (|paq[7:6] || (paq[5] && |paq[4:0])) ? 6'd33 : paq[5:0];
 
     // ALU: an adder on the two operands, each as it is or inverted, and the logic operations on the same pair
     logic [1:0]  bsel;                                          // 0: rb, 1: the constant 4, 2: zero
@@ -277,7 +264,7 @@ module arm7_core (
                 ra    <= (rn == 4'd15 || d_b || d_swi || d_und) ? {pcinc, 2'b00} : paq;
                 rb    <= rm == 4'd15 ? {pcinc, 2'b00} : pbq;
                 sty   <= ir[6:5];
-                sa    <= {2'b00, ir[11:7] == 5'd0 && (ir[6:5] == LSR || ir[6:5] == ASR), ir[11:7]};
+                sa    <= {ir[11:7] == 5'd0 && (ir[6:5] == LSR || ir[6:5] == ASR), ir[11:8], ir[7] || ir[11:5] == {5'd0, ROR}};
                 rrx   <= ir[11:7] == 5'd0 && ir[6:5] == ROR;
                 sc    <= fc;
                 aop   <= ir[24:21];
@@ -303,7 +290,7 @@ module arm7_core (
                     if (d_msr) aop <= A_MOV;
                     if (c001) begin                             // immediate: 8 bits rotated right by twice the field
                         rb  <= imm;
-                        sa  <= {3'b000, ir[11:8], 1'b0};
+                        sa  <= {1'b0, ir[11:8], 1'b0};
                         sty <= ROR; rrx <= 1'b0;
                         st  <= ir[11:8] != 4'd0 ? S_SH : d_msr ? (ir[22] ? S_MS0 : S_MS1) : S_EX;
                     end else if (d_dprs)
@@ -336,14 +323,13 @@ module arm7_core (
                 end
             end
             S_RS: begin
-                sa  <= paq[7:0];
+                sa  <= sreg;
                 rrx <= 1'b0;
                 st  <= S_SH;
             end
             S_SH: begin
-                rb <= shy;
-                if (sa != 8'd0 || rrx) sc <= shc;
-                st <= xc == X_MSR ? (ir[22] ? S_MS0 : S_MS1) : S_EX;
+                if (sgo) begin rb <= step; sc <= sout; sa <= sa - 6'd1; end
+                if (sa[5:1] == 5'd0) st <= xc == X_MSR ? (ir[22] ? S_MS0 : S_MS1) : S_EX;
             end
             S_EX: begin
                 res <= alu_y;
@@ -388,7 +374,7 @@ module arm7_core (
                         if (rd == 4'd15) pcf <= m_rdata[31:2];
                     end else begin
                         rb    <= m_rdata;
-                        sa    <= {3'b000, dadr[1:0], 3'b000};
+                        sa    <= {1'b0, dadr[1:0], 3'b000};
                         sty   <= ir[22] ? LSR : ROR;
                         rrx   <= 1'b0;
                         lbyte <= ir[22];
@@ -397,9 +383,12 @@ module arm7_core (
                 end
             end
             S_LSH: begin
-                rb  <= lbyte ? {24'd0, shy[7:0]} : shy;
-                aop <= A_MOV;
-                st  <= S_LW;
+                if (sgo) begin rb <= step; sa <= sa - 6'd1; end
+                else begin
+                    if (lbyte) rb[31:8] <= 24'd0;
+                    aop <= A_MOV;
+                    st  <= S_LW;
+                end
             end
             S_LW: begin
                 if (rd == 4'd15) pcf <= alu_y[31:2];
@@ -438,7 +427,7 @@ module arm7_core (
             end
             S_M0: begin
                 ra  <= ir[21] ? paq : 32'd0;
-                sa  <= 8'd1; sty <= LSL; rrx <= 1'b0;
+                sty <= LSL; rrx <= 1'b0;
                 st  <= S_M0B;
             end
             S_M0B: begin
@@ -451,7 +440,7 @@ module arm7_core (
                     st   <= S_M2;
                 end else begin
                     if (res[0]) ra <= alu_y;
-                    rb  <= shy;
+                    rb  <= step;
                     res <= {1'b0, res[31:1]};
                 end
             end
@@ -465,7 +454,7 @@ module arm7_core (
                 st <= S_SW2;
             end
             S_SW2: if (m_ack) begin
-                sa    <= {3'b000, ra[1:0], 3'b000};
+                sa    <= {1'b0, ra[1:0], 3'b000};
                 sty   <= ir[22] ? LSR : ROR;
                 rrx   <= 1'b0;
                 lbyte <= ir[22];

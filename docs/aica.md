@@ -12,7 +12,7 @@ reasoned figure that has not been built).
 
 | Part | State | ALMs | DSP blocks | M10K | Notes |
 |---|---|---|---|---|---|
-| ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 687-693 alone with the area technique, 747-750 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM |
+| ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 551-562 alone with the area technique, 631-632 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM |
 | 64 channels (`aica_chan`: address generator, ADPCM, envelopes, LFO, filter, mixer) | **built, verified in simulation** (section 3) | 971-975 alone with the area technique, 1,053-1,056 balanced (measured, 3.6) | 1 | 20 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
 | Registers, timers, interrupts, RTC, the SH-4's side of the bus | not built | 300-500 (estimated) | 0 | 2-4 | channel registers in block RAM |
 | Effects DSP (128 steps a sample) | not built | 500-800 (estimated) | 1-2 | 2-3 | reverb and chorus of the games' sound drivers; could be left out of a first version |
@@ -47,9 +47,12 @@ register a clock after it is written (the 32-bit zero compare is out of the adde
   saved by an exception, the link value of BL, SWI, the undefined trap and the interrupts ("the value r15 reads as,
   less 4" or "less 0"). The one exception is an aligned word load, written from the memory's data in the clock of the
   answer.
-* **Shifter**: one rotator to the right and a mask. A shift left by n is a rotation right by 32 - n with the low n
-  bits cleared; a shift right clears the high n bits or fills them with the sign. It also does the rotation of an
-  unaligned load, the byte of a byte load and of SWPB, and the multiply's shift.
+* **Shifter**: the second operand's register moves one place a clock, as many clocks as the amount (at most 33: past
+  32 places a shift gives the same result, and a rotation is taken by its low five bits). The bit that leaves is the
+  carry. It also does the rotation of an unaligned load, the byte of a byte load and of SWPB, and the multiply's
+  shift. A barrel shifter (a rotator and a mask, the version before) did any amount in one clock for about 135 ALMs
+  more: the original's CPU has about 35 of these clocks for each of its own (section 3.2), so the speed bought
+  nothing.
 * **Multiply**: shift-and-add, one bit of the multiplier a clock, ending when the rest of the multiplier is zero (no
   DSP block).
 
@@ -61,8 +64,11 @@ has the byte in all four lanes; `m_fetch` marks an instruction fetch.
 
 | Memory | Clocks an instruction, random programs | At 100 MHz |
 |---|---|---|
-| answers in the request's clock | 4.3-4.4 | about 23 million instructions a second |
-| synchronous RAM (one clock later) | 5.6-5.7 | about 17.5 million |
+| answers in the request's clock | 8.6-9.4 | about 11 million instructions a second |
+| synchronous RAM (one clock later) | 9.9-10.7 | about 9.6 million |
+
+(The random programs shift by every amount equally, 16 places on average; an instruction without a shift takes 4 to 6
+clocks.)
 
 The original's rate is **not confirmed**. The system's technical overview gives 22.5792 MHz (two thirds of 33.8688 MHz)
 as the frequency of the AICA's audio block; secondary sources give other figures for the CPU. An ARM7DI needs about 1.9
@@ -110,14 +116,14 @@ interrupts rest on the simulator, the directed tests and the data sheet's text.
 
 ### 2.6 Results
 
-Simulation, 2026-11-10, on the core of this commit:
+Simulation, 2026-11-12, on the core of this commit:
 
 | Check | Result |
 |---|---|
 | `tools/run_arm.sh 1 300 300` | seeds 1-300, both kinds, both memory timings: all match (the user kind also equal to `qemu-arm`) |
 | `tools/arm_check_decode.py` | ARM DECODE PASS (200,000 words; accepted differences: 355 MSR with other bits in its fixed fields, 17,137 compares without S that are neither MRS nor MSR, 941 shifts by register with bit 7 set, all three trap here) |
 | `tools/run_arm_sys.sh` | six directed tests pass (`block_banks` added: the registers a block load with S writes, rotations by a register amount of 32 and its multiples) |
-| `tools/arm_mutate.sh` | 86 mutations, 86 caught: 73 by the random programs (seeds 1-20), 7 by the directed tests, 6 by the decoder check, each mutation run against the test its line names |
+| `tools/arm_mutate.sh` | 90 mutations, 90 caught (the 18 of the shifter rewritten for the one-place shifter, and four added), each mutation run against the test its line names |
 
 The mutation runs found six gaps in the tests, none in the core; each is closed by an addition to the generator
 (`tools/gen_arm.py`) or by the directed test `block_banks`:
@@ -132,10 +138,12 @@ The mutation runs found six gaps in the tests, none in the core; each is closed 
 Fits of `arm7_core` alone (`tools/aica_fits.sh arm7_core "" arm7w "1 2 3" "balanced techarea"`, 5CEBA4F23C8, 100 MHz,
 Quartus 25.1 Lite), all with 2 M10K and no DSP block:
 
-| Setting | ALMs (seeds 1, 2, 3) | Fmax at 85 C (MHz) | Worst setup slack (ns) |
+| Setting | ALMs | Fmax at 85 C (MHz) | Worst setup slack (ns) |
 |---|---|---|---|
-| balanced | 747 / 750 / 748 | 115.4 / 121.0 / 112.9 | +1.34 / +1.66 / +1.14 |
-| balanced, synthesis technique "area" (`techarea`) | 687 / 693 / 689 | 112.0 / 117.3 / 109.6 | +1.07 / +1.34 / +0.87 |
+| barrel shifter, balanced (seeds 1, 2, 3) | 747 / 750 / 748 | 115.4 / 121.0 / 112.9 | +1.34 / +1.66 / +1.14 |
+| barrel shifter, synthesis technique "area" (`techarea`; seeds 1, 2, 3) | 687 / 693 / 689 | 112.0 / 117.3 / 109.6 | +1.07 / +1.34 / +0.87 |
+| **one-place shifter**, balanced (seeds 1, 2) | 631 / 632 | 114.0 / 112.3 | +1.08 / +1.10 |
+| **one-place shifter**, `techarea` (seeds 1, 2) | 562 / 551 | 113.2 / 110.9 | +1.17 / +0.90 |
 
 The first version of the core (operands selected in the ALU's clock, a shifter of two halves) took 804-814 ALMs at
 102-106 MHz. What moved it: the ALU's controls as registers, one incrementer for r15, the shifter as a rotator and a

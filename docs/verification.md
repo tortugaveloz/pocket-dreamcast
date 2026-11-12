@@ -62,7 +62,7 @@ Same method, its own tools; the detail and the measured results are in docs/aica
   once and one that waits; the final registers, flags, banked registers and memory must be equal.
 * `tools/arm_check_decode.py`: 200,000 random words, the decoder's class against the disassembler's.
 * `tools/run_arm_sys.sh`: six directed tests (`tests/arm`).
-* `tools/arm_mutate.sh`: 86 mutations (`tools/arm_mutations.txt`), all caught.
+* `tools/arm_mutate.sh`: 90 mutations (`tools/arm_mutations.txt`), all caught.
 * Not verified: block transfers with an empty list, the data sheet's unpredictable cases (docs/aica.md 2.4), no abort input, no
   comparison with a real ARM7DI or an AICA program, timing only as a fit of the core alone.
 
