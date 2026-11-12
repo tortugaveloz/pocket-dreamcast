@@ -27,7 +27,9 @@ module dc_top #(
     parameter bit FPU        = 1'b1,
     parameter bit FIPR_SER   = 1'b0,
     parameter bit OBS        = 1'b0,
-    parameter bit TA_INTERIM = 1'b0
+    parameter bit TA_INTERIM = 1'b0,
+    parameter int ISP_L      = 2,                // the ISP's pixels a clock (docs/gpu.md 4.4)
+    parameter bit ISP_AUTOSORT = 1'b1            // the translucent layers (0: for an area measurement only)
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -158,7 +160,7 @@ module dc_top #(
     logic        rsp_last;
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
-    gpu_top #(.INTERIM(TA_INTERIM)) u_gpu (
+    gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT)) u_gpu (
         .clk, .rst,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,

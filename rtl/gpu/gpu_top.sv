@@ -31,7 +31,7 @@
 //   [67:48] x0 [87:68] y0 [107:88] x1 [127:108] y1 [147:128] x2 [167:148] y2  [170:168] bias  [178:171] ze
 //   [210:179] z0  [244:211] dzx  [278:245] dzy  [302:279] tag  [305:303] compare mode  [306] depth write disable
 module gpu_top #(
-    parameter int L        = 4,
+    parameter int L        = 2,
     parameter bit AUTOSORT = 1'b1,
     parameter int YUV      = 3,                 // the texel decoders' YUV conversion: 3 tables (8 M10K), 1 logic, 0 DSP blocks
     parameter bit INTERIM  = 1'b0               // simulation only: the interim ISP commands on ta_area 3

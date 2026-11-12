@@ -28,7 +28,7 @@
 // candidate buffers); an entry with another stamp reads as cleared. When a stamp counter wraps (every 511 tiles or
 // passes) the buffer concerned is swept once (1024 / L cycles).
 module isp_tile #(
-    parameter int L        = 4,                 // pixels a clock: 2, 4 or 8
+    parameter int L        = 2,                 // pixels a clock: 2, 4 or 8 (2 in the chip: docs/gpu.md 4.4)
     parameter bit AUTOSORT = 1'b1,              // translucent autosort passes (candidate buffers)
     parameter bit MODVOL   = 1'b1,              // modifier volumes (the parity and shadow buffers)
     parameter int AW       = $clog2(1024 / L)   // address bits of a lane's bank

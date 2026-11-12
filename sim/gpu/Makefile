@@ -2,7 +2,7 @@
 #   make isp L=4 AUTOSORT=1     -> build_isp_L4_A1/Visp_tile
 VERILATOR ?= $(HOME)/local/usr/bin/verilator
 export VERILATOR_ROOT ?= $(HOME)/local/usr/share/verilator
-L ?= 4
+L ?= 2
 AUTOSORT ?= 1
 VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2
 ISP = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/isp_tile.sv

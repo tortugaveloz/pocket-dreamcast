@@ -213,6 +213,7 @@ clocks), working in parallel with the TSP, whose 1 pixel a clock needs 0.3 milli
 480 frame plus the translucent layers. L = 4 keeps the ISP below the TSP for a depth complexity up to about 2; L = 8 for up to
 about 4. Measured (gpu-area.md): L = 2 is 2,088 ALMs, L = 4 2,985, L = 8 5,031 and 75 MHz in its first version. **L = 4 is
 the choice**; L = 2 is the first place to save 900 ALMs if the frame rate allows it.
+**2026-11-13: L = 2 is now the default** (`gpu_top`, `isp_tile`, `dc_top`'s `ISP_L`): 880 ALMs less in `dc_top` (docs/soc.md 6.20). The typical frame above then needs about 1.0-1.6 million ISP clocks of the 1.67 million of a 60 Hz frame; heavy scenes (depth complexity above about 1) run the ISP-bound frames at 30 Hz.
 
 ### 4.5 The TSP at one pixel a clock
 

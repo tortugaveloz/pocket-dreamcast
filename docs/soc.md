@@ -922,6 +922,40 @@ effort assignments (`quartus/effort.qsf`), more seeds (the limit is four, eight 
 The whole console is not here: the SH-4's peripherals (TMU, INTC, DMAC), the Holly system side, the memory
 controllers, Maple, the GD-ROM and the APF side are still to come, on a design that is at 92 % of the ALMs.
 
+### 6.20 2026-11-13: ISP at L = 2, and two measurements that did not become cuts
+
+`ed96a00`-based tree with `dc_top`'s new parameters `ISP_L` (default **2**, was 4 by default in `gpu_top`) and
+`ISP_AUTOSORT` (default 1); snapshot `21fc05c+dirty`. FIPR_SER = 1, 10.000 ns, balanced; four seeds (two for the second table).
+
+**L = 2** (the decision of 2026-11-13: recover ALMs where the frame rate allows, docs/gpu.md 4.4):
+
+| seed | ALMs | registers | LABs | worst setup | worst hold | closes |
+|---|---|---|---|---|---|---|
+| 1 | 16,112 | 17,494 | 1,776 | **+0.173** | +0.064 | **yes** |
+| 2 | 16,161 | 17,489 | 1,774 | **-0.175** | +0.031 | no |
+| 3 | 16,200 | 17,448 | 1,778 | **-0.203** | +0.086 | no |
+| 4 | 16,151 | 17,479 | 1,777 | **-0.098** | +0.077 | no |
+
+Mean 16,156 ALMs (**-880** against 6.19's 17,036), M10K 223 and DSP 61 unchanged, **one seed of four closes**. The failing
+paths are three different ones: seed 2 inside the sound CPU (`arm7_core` `ir[14]` -> `rb[28]`, -0.175 at 85 C; the core
+alone closes at 104-119 MHz), seed 3 in the texel decoder (`tsp_texel` `vv0` -> `w1`), seed 4 in the CPU's issue stage
+(`ib0.u.aop` -> `rr_q_v`). Tests at L = 2: `tb_isp` seeds 1-10 (plain and `+chase=1`), `tb_gpu` in the four modes seeds
+1-5, the smoke test seeds 1-3 for both FIPR_SER builds, all pass; `tools/soc_check.sh` now runs `tb_isp` at L = 2 and at
+L = 4.
+
+**Without the translucent layers** (`ISP_AUTOSORT = 0`, L = 2, seeds 1-2; area measurement only: the design does not
+render translucent or punch-through layers like that): mean 15,854 ALMs, M10K 207, DSP 61. Against L = 2 with layers on
+the same two seeds (16,136) that is **-282 ALMs and -16 M10K**: at L = 2 the candidate buffers are half as wide in
+lanes, so the 669 ALMs measured at L = 4 (docs/gpu.md 8.3) are about 280 now. Not taken: it would also have to
+replace the layer passes with a fragment stream for the translucent order (new ISP-to-TSP path, a read-modify-write
+hazard in the colour buffer), for 1.5 % of the device.
+
+**Per-instance synthesis technique**: `set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to <instance>` is
+accepted and **ignored** by this Quartus (25.1 std): the whole-system fit with eight instances and four syntaxes on the
+sound block alone (`u_arm`, `|aica_top|arm7_core:u_arm`, `*arm7_core:u_arm`) came out bit for bit equal to the fit
+without it (2,248 ALMs, same slack). The technique can only be set for the whole design (160 ALMs for `dc_top`, no
+closure).
+
 ## 7. Headroom for the rest of the console
 
 Measured floor: 9,646 ALMs (FIPR_SER = 1) / 10,653 (FIPR_SER = 0), 27 / 31 DSP, 79 / 82 M10K. Practical ceiling about

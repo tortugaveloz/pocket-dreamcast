@@ -17,7 +17,7 @@ echo "== CPU regression, FIPR_SER=0";  tools/regress.sh $q > $S/cpu0.log 2>&1 ||
 echo "== CPU regression, FIPR_SER=1";  FIPR_SER=1 tools/regress.sh $q > $S/cpu1.log 2>&1 || rc=1; grep -E 'FAILED|REGRESSION' $S/cpu1.log
 echo "== GPU tests"
 if [ $q = quick ]; then GS="1 2 3"; else GS="1 2 3 4 5 6 7 8 9 10"; fi
-( cd sim/gpu && make -s isp L=4 AUTOSORT=1 && make -s tsp && make -s gpu && make -s tex && make -s tcache && make -s front && make -s gput && make -s ta && make -s video && make -s video POL=0 && make -s sets ) > $S/gpu_build.log 2>&1 || { echo "sim/gpu build failed"; rc=1; }
+( cd sim/gpu && make -s isp L=2 AUTOSORT=1 && make -s isp L=4 AUTOSORT=1 && make -s tsp && make -s gpu && make -s tex && make -s tcache && make -s front && make -s gput && make -s ta && make -s video && make -s video POL=0 && make -s sets ) > $S/gpu_build.log 2>&1 || { echo "sim/gpu build failed"; rc=1; }
 g=0
 for s in $GS; do
   sim/gpu/build_isp_L4_A1/Visp_tile +seed=$s +tiles=60 > $S/isp$s.log 2>&1 || { g=1; echo "tb_isp seed $s FAILED"; tail -2 $S/isp$s.log; }

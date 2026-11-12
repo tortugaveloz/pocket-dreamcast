@@ -16,7 +16,7 @@ SNAP=$F/snap; rm -rf $SNAP; mkdir -p $SNAP; cp $T/rtl/*.sv $T/rtl/gpu/*.sv $T/rt
 echo "snapshot $SNAP: $(cd $T && git rev-parse --short HEAD)$(cd $T && git diff --quiet -- rtl || echo '+dirty')" | tee $F/snapshot.txt
 jobs=()
 for s in $seeds; do
-  jobs+=("C_dc_fpus:dc_top:FIPR_SER=1 OBS=0 TA_INTERIM=0:soc.sdc:$s")
+  jobs+=("C_dc_fpus:dc_top:FIPR_SER=1 OBS=0 TA_INTERIM=0 $PARAMS_EXTRA:soc.sdc:$s")
   [ -z "$ONLY_SER" ] && jobs+=("C_dc_fpu:dc_top:FIPR_SER=0 OBS=0 TA_INTERIM=0:soc.sdc:$s")
 done
 if [ -z "$NO_PARTS" ]; then for s in $seeds; do
