@@ -79,6 +79,8 @@ struct RegModel {
     }
     unsigned mvol() const { return at(0x2800) & 15; }
     bool mono() const { return at(0x2800) >> 15; }
+    unsigned rbl() const { return (at(0x2804) >> 13) & 3; }
+    unsigned rbp() const { return at(0x2804) & 0x3ff; }      // 12 bits of 2 KiB: 10 reach the 2 MiB
     unsigned mslc() const { return at(0x280c) >> 8 & 63; }
 
     uint16_t read(bool rtc, unsigned a, const RegMon &m) const {

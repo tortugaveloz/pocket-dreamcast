@@ -42,6 +42,9 @@ module aica_reg (
     input  logic [1:0]  mon_fs,
     input  logic [12:0] mon_feg,
     input  logic [15:0] mon_ca,
+    // the DSP: the delay memory's size and place (0x2804; of the place's 12 bits, the 10 inside the sound RAM)
+    output logic [1:0]  rbl,
+    output logic [9:0]  rbp,
     // the lines
     output logic        arm_rst,                // the sound CPU held in reset (1 from reset)
     output logic        fiq,                    // to the sound CPU
@@ -145,9 +148,13 @@ module aica_reg (
             if (be[0]) mvol <= wdata[3:0];
             if (be[1]) mono <= wdata[15];
         end
+        if (cw && ci == 9'h001) begin
+            if (be[0]) rbp[7:0] <= wdata[7:0];
+            if (be[1]) begin rbp[9:8] <= wdata[9:8]; rbl <= wdata[14:13]; end
+        end
         if (cw && ci == 9'h003 && be[1]) begin mon_ch <= wdata[13:8]; afsel <= wdata[14]; end
         if (cw && ci == 9'h100 && be[0]) arm_rst <= wdata[0];
-        if (rst) begin mvol <= '0; mono <= 1'b0; mon_ch <= '0; afsel <= 1'b0; arm_rst <= 1'b1; end
+        if (rst) begin mvol <= '0; mono <= 1'b0; rbl <= '0; rbp <= '0; mon_ch <= '0; afsel <= 1'b0; arm_rst <= 1'b1; end
     end
 
     // The real-time clock: seconds, 32 bits, counted from the samples. It is written only after a 1 to its third

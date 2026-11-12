@@ -36,6 +36,21 @@ static void reset() {
     top->rst = 0; nclk = ncyc = ntick = 0; cycp = false;
 }
 
+// the registers before a reset: anything, or the values that show most (a timer about to ask at the slowest rate,
+// every interrupt asked for and enabled at the highest level, a second about to pass, the clock open)
+static void dirty(bool worst) {
+    auto *r = top->rootp;
+    auto g = [&](unsigned n) { return worst ? n - 1 : rnd(n); };
+    r->aica_reg__DOT__mvol = g(16); r->aica_reg__DOT__mono = g(2); r->aica_reg__DOT__mon_ch = g(64);
+    r->aica_reg__DOT__rbl = g(4); r->aica_reg__DOT__rbp = g(1024);
+    for (int i = 0; i < 3; i++) {
+        r->aica_reg__DOT__tcnt[i] = worst || rnd(2) ? 0xff : rnd(256); r->aica_reg__DOT__tctl[i] = g(8); r->aica_reg__DOT__lv[i] = g(8);
+    }
+    r->aica_reg__DOT__pre = g(128); r->aica_reg__DOT__scipd = g(32); r->aica_reg__DOT__scieb = g(32);
+    r->aica_reg__DOT__mcipd = g(32); r->aica_reg__DOT__mcieb = g(32); r->aica_reg__DOT__afsel = g(2);
+    r->aica_reg__DOT__rdiv = 44099 - (worst ? 0 : rnd(8000)); r->aica_reg__DOT__ren = 1;
+}
+
 // ---------------------------------------------------------------------------------------------- directed
 static int seen_ch, seen_fx, seen_dsp, seen_clr;
 static void clk1() { low(); seen_ch += top->ch_we; seen_fx += top->fx_we; seen_dsp += top->dsp_we; seen_clr += top->mon_clr; edge(); }
@@ -52,8 +67,12 @@ static unsigned rd(unsigned a) { return bus(false, false, a, 0); }
 static void ticks(long n) { long t = ntick + n; while (ntick < t) clk1(); clk1(); }
 #define EXPECT(what, v, e) do { long v_ = (v), e_ = (e); if (v_ != e_) fail(what, v_, e_); } while (0)
 static void directed() {
+    low(); dirty(true);
     reset();
     EXPECT("the CPU's reset after reset", top->arm_rst, 1);
+    low(); EXPECT("volume after reset", top->mvol, 0); EXPECT("mono after reset", top->mono, 0);
+    EXPECT("the ring after reset", top->rbl << 10 | top->rbp, 0); EXPECT("the monitored channel after reset", top->mon_ch, 0);
+    EXPECT("the lines after reset", top->fiq << 1 | top->sh4_irq, 0);
     // a request made while the RAM is being cleared waits for the end of it, and is not lost
     wr(0x2040, 0x0a15); EXPECT("the first write waited for the clear", nclk >= 4096, 1);
     EXPECT("and was kept", rd(0x2040), 0x0a15);
@@ -62,7 +81,17 @@ static void directed() {
     EXPECT("the version", rd(0x2800), 0x0010);
     wr(0x2800, 0x800f); EXPECT("0x2800 reads the version alone", rd(0x2800), 0x0010); EXPECT("volume", top->mvol, 15); EXPECT("mono", top->mono, 1);
     wr(0x2800, 0x0005, 1); EXPECT("volume, low byte alone", top->mvol, 5); EXPECT("mono kept", top->mono, 1);
+    wr(0x2804, 0xd6a5); EXPECT("the ring's size", top->rbl, 2); EXPECT("the ring's place", top->rbp, 0x2a5); EXPECT("0x2804 reads as written", rd(0x2804), 0xd6a5);
+    wr(0x2804, 0x293c, 1); EXPECT("the place's low byte alone", top->rbp, 0x23c); EXPECT("the size kept", top->rbl, 2);
+    wr(0x2804, 0x293c, 2); EXPECT("the high byte", top->rbp, 0x13c); EXPECT("the size written", top->rbl, 1);
     EXPECT("MIDI status", rd(0x2808), 0x0900);
+    // what reset leaves in the timers and the levels: no timer has asked, each counts every sample, level 0
+    EXPECT("no timer asked for after reset", rd(0x28a0) & 0x1c0, 0);
+    wr(0x289c, 0x0080); wr(0x2894, 0x00fe, 1);                   // timer B's count alone
+    ticks(1); EXPECT("timer B after reset, a sample early", top->fiq, 0);
+    ticks(1); EXPECT("timer B after reset counts every sample", top->fiq, 1);
+    EXPECT("its level after reset", rd(0x2d00), 0);
+    wr(0x289c, 0); wr(0x28a4, 0x7ff);
     // timer A: two samples from 0xfe, level 5 (bit 6 of SCILV0 and SCILV2)
     wr(0x28a8, 0x40); wr(0x28ac, 0x00); wr(0x28b0, 0x40); wr(0x289c, 0x0040); wr(0x28a4, 0x7ff);
     wr(0x2890, 0x00fe);
@@ -136,6 +165,7 @@ int main(int argc, char **argv) {
     low();
     for (int i = 0; i < 4096; i++) top->rootp->aica_reg__DOT__u_ram__DOT__m[i] = rnd(65536);
     top->wdata = rnd(65536); top->addr = rnd(8192); top->be = 3; top->we = 1;
+    dirty(false);
     reset();
     top->rtc_set = 1; top->rtc_val = m.seconds = rnd(65536) << 16 | rnd(65536); low(); edge(); top->rtc_set = 0;
     for (int i = 0; i < 4100; i++) { low(); m.clock(top->tick, false, false, 0, 0, 0); edge(); }   // the RAM is being cleared
@@ -159,7 +189,8 @@ int main(int argc, char **argv) {
             we = a == 0x2810 || a == 0x2814 || a == 0x2d00 ? rnd(8) == 0 : rnd(5) < (aim ? 4 : 3);
             be = rnd(8) < 5 ? 3 : rnd(40) == 0 ? 0 : 1 + rnd(2);
             d = rnd(65536);
-            if (a >= 0x2890 && a <= 0x2898 && !rtc) d = (rnd(3) ? rnd(3) : rnd(8)) << 8 | (rnd(4) ? 0xf8 + rnd(8) : rnd(256));
+            if (a >= 0x2890 && a <= 0x2898 && !rtc) { d = (rnd(3) ? rnd(3) : rnd(8)) << 8 | (rnd(4) ? 0xf8 + rnd(8) : rnd(256));
+                                                         if (rnd(2)) be = 1 + rnd(2); }    // a timer's count or its rate alone
             if (a == 0x28a4 || a == 0x28bc) d = rnd(3) ? 1 << rnd(11) : rnd(2048);
             if (a == 0x2c00 && rnd(2)) d &= 1;
             if (rtc && a == 8) d = rnd(4) != 0;
@@ -185,6 +216,7 @@ int main(int argc, char **argv) {
         if (top->sh4_irq != m.irq()) fail("the main CPU's line", top->sh4_irq, m.irq());
         if (top->arm_rst != m.armrst) fail("the sound CPU's reset", top->arm_rst, m.armrst);
         if (top->mvol != m.mvol() || top->mono != m.mono() || top->mon_ch != m.mslc()) fail("the engine's controls", top->mvol, m.mvol());
+        if (top->rbl != m.rbl() || top->rbp != m.rbp()) fail("the DSP's ring", top->rbl << 12 | top->rbp, m.rbl() << 12 | m.rbp());
         if (stage == 2) { stage = -1; top->req = 0; gap = rnd(4) ? 1 + rnd(40) : 1 + rnd(3000); aim = rnd(4) == 0; }
         else if (stage >= 0) stage++;
         if (errors > 10) break;

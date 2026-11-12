@@ -104,3 +104,21 @@ loop_clear_on_write @@ aica_reg.sv @@ assign mon_clr = ph == 2'd1 && !we && !rtc
 loop_clear_address @@ aica_reg.sv @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h004; @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h005; @@ reg
 loop_clear_two_clocks @@ aica_reg.sv @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h004; @@ assign mon_clr = ph != 2'd0 && !we && !rtc && com && ci == 9'h004; @@ reg
 answer_with_old_word @@ aica_reg.sv @@ 2'd1:    begin rdata <= rv; ack <= 1'b1; ph <= 2'd2; end @@ 2'd1:    begin ack <= 1'b1; ph <= 2'd2; end\n            2'd2:    begin rdata <= rv; ph <= 2'd0; end @@ reg
+ring_other_register @@ aica_reg.sv @@ if (cw && ci == 9'h001) begin @@ if (cw && ci == 9'h002) begin @@ reg
+ring_place_low_no_byte_enable @@ aica_reg.sv @@ if (be[0]) rbp[7:0] <= wdata[7:0]; @@ rbp[7:0] <= wdata[7:0]; @@ reg
+ring_place_low_other_byte @@ aica_reg.sv @@ if (be[0]) rbp[7:0] <= wdata[7:0]; @@ if (be[1]) rbp[7:0] <= wdata[7:0]; @@ reg
+ring_high_no_byte_enable @@ aica_reg.sv @@ if (be[1]) begin rbp[9:8] <= wdata[9:8]; @@ begin rbp[9:8] <= wdata[9:8]; @@ reg
+ring_place_high_bits @@ aica_reg.sv @@ rbp[9:8] <= wdata[9:8]; @@ rbp[9:8] <= wdata[10:9]; @@ reg
+ring_size_bits @@ aica_reg.sv @@ rbl <= wdata[14:13]; @@ rbl <= wdata[13:12]; @@ reg
+ring_size_swapped @@ aica_reg.sv @@ rbl <= wdata[14:13]; @@ rbl <= {wdata[13], wdata[14]}; @@ reg
+ring_not_reset @@ aica_reg.sv @@ mono <= 1'b0; rbl <= '0; rbp <= '0; mon_ch @@ mono <= 1'b0; mon_ch @@ reg
+engine_controls_not_reset @@ aica_reg.sv @@ if (rst) begin mvol <= '0; mono <= 1'b0; rbl @@ if (rst) begin rbl @@ reg
+monitor_not_reset @@ aica_reg.sv @@ rbp <= '0; mon_ch <= '0; afsel <= 1'b0; arm_rst @@ rbp <= '0; arm_rst @@ reg
+timer_counts_not_reset @@ aica_reg.sv @@ if (rst) begin tcnt[i] <= '0; tctl[i] <= '0; end @@ if (rst) begin tctl[i] <= '0; end @@ reg
+timer_controls_not_reset @@ aica_reg.sv @@ if (rst) begin tcnt[i] <= '0; tctl[i] <= '0; end @@ if (rst) begin tcnt[i] <= '0; end @@ reg
+timer_count_of_samples_not_reset @@ aica_reg.sv @@ if (rst) pre <= '0; @@ if (1'b0) pre <= '0; @@ reg
+interrupt_enables_not_reset @@ aica_reg.sv @@ scipd <= '0; scieb <= '0; mcipd <= '0; mcieb <= '0; @@ scipd <= '0; mcipd <= '0; @@ reg
+interrupts_asked_not_reset @@ aica_reg.sv @@ scipd <= '0; scieb <= '0; mcipd <= '0; mcieb <= '0; @@ scieb <= '0; mcieb <= '0; @@ reg
+levels_not_reset @@ aica_reg.sv @@ for (int i = 0; i < 3; i++) lv[i] <= '0;\n        end @@ end @@ reg
+rtc_enable_not_reset @@ aica_reg.sv @@ if (rst) begin rdiv <= '0; ren <= 1'b0; end @@ if (rst) rdiv <= '0; @@ reg
+seconds_divider_not_reset @@ aica_reg.sv @@ if (rst) begin rdiv <= '0; ren <= 1'b0; end @@ if (rst) ren <= 1'b0; @@ reg

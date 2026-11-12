@@ -14,7 +14,7 @@ reasoned figure that has not been built).
 |---|---|---|---|---|---|
 | ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 570-576 alone with the area technique, 641-642 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM, held to the original's cycles |
 | 64 channels (`aica_chan`: address generator, ADPCM, envelopes, LFO, filter, mixer) | **built, verified in simulation** (section 3) | 971-975 alone with the area technique, 1,053-1,056 balanced (measured, 3.6) | 1 | 20 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
-| Registers, timers, interrupts, clocks, RTC (`aica_reg`) | **built, verified in simulation** (section 4) | 307-309 alone with the area technique, 338-339 balanced (measured, 4.5) | 0 | 8 | everything written kept in block RAM; the arbiter between the two CPUs is the top level's (not built) |
+| Registers, timers, interrupts, clocks, RTC (`aica_reg`) | **built, verified in simulation** (section 4) | 321-323 alone with the area technique, 346-349 balanced (measured, 4.5) | 0 | 8 | everything written kept in block RAM; the arbiter between the two CPUs is the top level's (not built) |
 | Effects DSP (`aica_dsp`, 128 steps a sample) | **built, verified in simulation** (section 5) | 290 alone with the area technique, 302-303 balanced (measured, 5.6) | 3 | 16 | a step in 16 clocks, the float conversions as multiplications; the output mixer for its 16 outputs is not built |
 | Sound RAM, 2 MiB | - | - | - | - | in the SDRAM, shared with main RAM (docs/gpu.md section 9) |
 
@@ -277,7 +277,7 @@ not built).
 * **What is written is kept in a block RAM** (4,096 words of 16 bits with byte enables, 8 M10K) and read back from it:
   the channels, the effect levels, the common registers, the DSP's coefficients, addresses and program. Only what the
   hardware here uses is also in registers (the timers, the interrupt registers, the volume, the monitor's channel, the
-  sound CPU's reset), and only what does not read as written is read from them. After reset the RAM is cleared, one
+  DSP's ring, the sound CPU's reset), and only what does not read as written is read from them. After reset the RAM is cleared, one
   word a clock (4,096 clocks, 41 us; a request in that time waits).
 * **The bus**: `req` held until `ack`; a write is taken in the request's first clock, the answer comes two clocks
   later, the next request can start the clock after. A write of a channel's register, of an effect level or of a DSP
@@ -291,6 +291,9 @@ not built).
 * **The channel monitor** (`0x2810`, `0x2814`): the selected channel's envelope, loop flag and position come from
   the channel engine at the time of the read; reading `0x2810` clears the loop flag there. The amplitude envelope
   reads as the notes give it: its 10 bits up to 0x3bf, anything quieter as 0x1fff.
+* **The DSP's ring** (`0x2804`): the delay memory's size (RBL, bits 14-13) and place (RBP, in units of 2 KiB) go to
+  the DSP as outputs. Of the place's 12 bits the 10 that reach inside the 2 MiB of sound RAM are kept; the word reads
+  back as written, from the RAM.
 * **The real-time clock**: 32 bits of seconds, counted from the samples (44,100 a second), set from outside at start
   (the Pocket's time); it can be written only after a 1 to its third register, and the write of the high half ends that.
 
@@ -318,18 +321,25 @@ not built).
   reads).
 * `tools/run_reg.sh 1 10`: 10 seeds of 20 million clocks (about 24,500 requests and 8,821 samples each) of random
   reads and writes over the whole map with any byte enables, a quarter of them started in a sample's own clock (the
-  timers and the interrupt registers), the monitor's inputs changing, the RAM full of other values before reset. In
-  every clock: both lines, the reset, the volume, the monitored channel, the three strobes, the loop flag's clear, the
-  moment of the answer; every read's word; the two clocks against their definitions. All equal.
-* The same script runs a directed sequence with the expected values written by hand, without the model: reset values,
-  each timer's interrupt at its sample and not one before, levels, clears, the second CPU's side, the strobes, the
-  monitor, the clock (no write without the enable, the second after 44,100 samples and not one before, the carry
-  into the high half), a request made while the RAM is being cleared. It passes, and measures 44,100.0 samples a
-  second of 100 MHz clocks.
-* `tools/arm_mutate.sh tools/reg_mutations.txt`: 105 mutations, all caught on the final bench. Three were missed on
+  timers and the interrupt registers; half of the timers' writes with one byte enable), the monitor's inputs changing,
+  the RAM and every register full of other values before reset (half of the timers one count from their interrupt). In
+  every clock: both lines, the reset, the volume, the monitored channel, the DSP's ring, the three strobes, the loop
+  flag's clear, the moment of the answer; every read's word; the two clocks against their definitions. All equal.
+* The same script runs a directed sequence with the expected values written by hand, without the model. It starts
+  with every register at its highest value and checks what reset leaves (volume, mono, ring, monitored channel, both
+  lines, no timer asking, a timer counting every sample, its level); then each timer's interrupt at its sample and
+  not one before, levels, clears, the second CPU's side, the strobes, the monitor, the clock (no write without the
+  enable, the second after 44,100 samples and not one before, the carry into the high half), a request made while
+  the RAM is being cleared. It passes, and measures 44,100.0 samples a second of 100 MHz clocks.
+* `tools/arm_mutate.sh tools/reg_mutations.txt`: 123 mutations, all caught on the final bench. Five were missed on
   the way and each one was a hole in the bench, not an equivalent mutant: the clearing of the RAM's upper half and of
-  its high bytes (the bench wrote its garbage before the RAM's initial block ran, so there was nothing to clear), and
-  a request taken during the clearing (no request was made that early; the directed sequence now makes one).
+  its high bytes (the bench wrote its garbage before the RAM's initial block ran, so there was nothing to clear), a
+  request taken during the clearing (no request was made that early; the directed sequence now makes one), the ring's
+  registers left out of the reset (the simulator starts every register at 0, so a missing reset showed nowhere: the
+  bench now fills the registers before reset, and eleven mutations take one register each out of the reset), and the
+  timers' counts left out of it (a count that starts anywhere is seen only at its interrupt, 256 samples away at
+  most and often masked: half of them now start at 0xff). Two of the reset mutations were then caught by one or two
+  seeds only, so the directed sequence was made to start from the highest values.
 * Found on the way, by reading the notes again after the first version (written from memory of them): `0x2800`
   read back MONO and MVOL, and the envelope was read three bits higher with no 0x1fff. Both now follow the notes, in
   the RTL, the model and the directed sequence.
@@ -343,8 +353,11 @@ not built).
 
 | Fit | ALMs | Registers | M10K | DSP | Fmax 85 C, register to register | Worst setup slack (paths from the bus's ports, with their modelled delays) |
 |---|---|---|---|---|---|---|
-| balanced (seeds 1, 2) | 339 / 338 | 199 / 212 | 8 | 0 | 135.8 / 138.1 MHz | +1.44 / +1.64 ns |
-| synthesis technique "area" (seeds 1, 2) | 307 / 309 | 208 / 204 | 8 | 0 | 136.2 / 129.5 MHz | +2.17 / +1.76 ns |
+| balanced (seeds 1, 2) | 346 / 349 | 220 / 220 | 8 | 0 | 141.6 / 128.9 MHz | +1.65 / +1.82 ns |
+| synthesis technique "area" (seeds 1, 2) | 323 / 321 | 223 / 220 | 8 | 0 | 128.9 / 134.6 MHz | +2.02 / +1.76 ns |
+
+All four close. Before the DSP's ring was an output (12 registers and their write decode) the same fits gave
+339 / 338 and 307 / 309 ALMs.
 
 ## 5. Effects DSP (`rtl/aica/aica_dsp.sv`)
 
