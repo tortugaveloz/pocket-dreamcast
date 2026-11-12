@@ -88,11 +88,16 @@ int main(int argc, char **argv) {
         for (auto &x : mix) x = 0;
         long long c0 = clocks;
         tracing = m.trace = (int)t == trace_at;
+        // the output mixer's sums: taken in the clock after the tick, anything after it
+        static const int FXE[] = {0, 0, 18 * 32767, -18 * 32768, 1, -1};
+        m.fx_l = rnd(3) ? (int)rnd(1179631) - 589824 : FXE[rnd(6)]; m.fx_r = rnd(3) ? (int)rnd(1179631) - 589824 : FXE[rnd(6)];
+        d->fx_l = m.fx_l & 0x1fffff; d->fx_r = m.fx_r & 0x1fffff;
         d->tick = 1; clk(); d->tick = 0;
         // a KYONEX written while the channels are being stepped (its other bits as they were) is for the next sample
         int kx_at = rnd(6) ? -1 : rnd(3) ? 0 : (int)rnd(300);
         bool kx_late = false;
         while (!d->smp_valid) {
+            if (clocks - c0 == 2) { d->fx_l = rng() & 0x1fffff; d->fx_r = rng() & 0x1fffff; }
             if (clocks - c0 - 1 == kx_at) {
                 unsigned c = rnd(nch);
                 d->rw_we = 1; d->rw_ch = c; d->rw_reg = 0; d->rw_be = 2; d->rw_data = m.reg[c][0] | 0x8000 | rnd(256); clk(); d->rw_we = 0;

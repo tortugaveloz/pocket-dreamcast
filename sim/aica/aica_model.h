@@ -26,6 +26,7 @@ struct AicaModel {
     bool     kyonex = false;                            // a write of KYONEX waits for the next sample
     unsigned mvol = 0xf; bool mono = false;
     int      out_l = 0, out_r = 0;                      // the sample's output, 16 bits
+    int      fx_l = 0, fx_r = 0;                        // the output mixer's sums, which the sample's own start from
     bool     trace = false;                             // print each active channel's numbers
     int      mixs[16];                                  // the sample's sends to the effects' inputs
 
@@ -229,7 +230,7 @@ struct AicaModel {
 
     void sample() {
         bool kx = kyonex; kyonex = false;
-        int64_t al = 0, ar = 0;
+        int64_t al = fx_l, ar = fx_r;
         memset(mixs, 0, sizeof mixs);
         for (unsigned c = 0; c < 64; c++) channel(c, kx, al, ar);
         out_l = mvol ? clamp16(asr(al, 15 - mvol)) : 0;

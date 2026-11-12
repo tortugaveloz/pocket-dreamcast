@@ -90,7 +90,10 @@ filter_envelope_rate_of_amplitude @@ aica_chan.sv @@ lx = 1; xs = X_ACCR; rsel =
 master_volume_shift @@ aica_chan.sv @@ NX: shn <= 6'd15 - 6'(mvol); @@ NX: shn <= 6'd14 - 6'(mvol); @@ chan
 master_volume_0 @@ aica_chan.sv @@ FIN3: begin out_r <= mvol == 4'd0 ? 16'd0 : tc16; @@ FIN3: begin out_r <= tc16; @@ chan
 output_no_clamp @@ aica_chan.sv @@ FIN2: out_l <= mvol == 4'd0 ? 16'd0 : tc16; @@ FIN2: out_l <= mvol == 4'd0 ? 16'd0 : t[15:0]; @@ chan
-accumulator_not_cleared @@ aica_chan.sv @@ accl <= '0; accr <= '0; @@ accl <= '0; @@ chan
+sums_start_from_nothing @@ aica_chan.sv @@ accl <= 23'(fx_l); accr <= 23'(fx_r); @@ accl <= '0; accr <= '0; @@ chan
+right_sum_not_started @@ aica_chan.sv @@ accl <= 23'(fx_l); accr <= 23'(fx_r); @@ accl <= 23'(fx_l); @@ chan
+sums_start_exchanged @@ aica_chan.sv @@ accl <= 23'(fx_l); accr <= 23'(fx_r); @@ accl <= 23'(fx_r); accr <= 23'(fx_l); @@ chan
+mixer_sums_followed @@ aica_chan.sv @@ if (lacl) accl <= res[22:0]; @@ if (st == C0 && ch == 6'd0) accl <= 23'(fx_l);\n        if (lacl) accl <= res[22:0]; @@ chan
 counter_stuck @@ aica_chan.sv @@ smp_valid <= 1'b1; cnt <= cnt + 15'd1; @@ smp_valid <= 1'b1; @@ chan
 register_byte_enable @@ aica_chan.sv @@ {2{rw_reg == 5'(2 * j)}}} & {rw_be, rw_be}; @@ {2{rw_reg == 5'(2 * j)}}}; @@ chan
 monitor_position @@ aica_chan.sv @@ mon_feg <= gq[12:0]; mon_ca <= posq; @@ mon_feg <= gq[12:0]; mon_ca <= fracq[17:2]; @@ chan

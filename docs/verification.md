@@ -74,7 +74,8 @@ The detail and the measured results are in docs/aica.md 3.5 and 3.6.
 * Reference: `sim/aica/aica_model.h`, a C++ model of the 64 channels written from the notes listed in docs/aica.md 7.
 * `tools/run_chan.sh 1 10 3000`: random registers, keys and memory latency; both outputs and the effects sends equal
   to the model's on every sample of 10 seeds.
-* `tools/arm_mutate.sh tools/chan_mutations.txt`: 104 mutations, all caught.
+* `tools/arm_mutate.sh tools/chan_mutations.txt`: 107 mutations, all caught (the four about the start of the sums after that
+  change, the other 103 before it).
 * Not verified: the model itself against a real AICA; the engine with the system's bus and sound RAM.
 
 ## The sound registers (`rtl/aica/aica_reg.sv`)

@@ -18,6 +18,9 @@ module aica_chan (
     input  logic [15:0] rw_data,
     input  logic [3:0]  mvol,
     input  logic        mono,
+    // the output mixer's sums of the effect outputs and the CD: a sample's own sums start from them
+    input  logic signed [20:0] fx_l,
+    input  logic signed [20:0] fx_r,
     // sound memory, 16-bit words: req is held until ack, the data is taken in ack's clock
     output logic        mem_req,
     output logic [19:0] mem_addr,
@@ -107,7 +110,7 @@ module aica_chan (
     logic [2:0]  acnt;
     logic [3:0]  nq;
     logic [15:0] md;
-    logic signed [21:0] accl, accr;
+    logic signed [22:0] accl, accr;
     wire kon_c  = kx_now && kyonb && (!act_q || eq[11:10] == 2'd3);
     wire koff_c = kx_now && !kyonb && act_q;
     wire mon_me = ch == mon_ch;
@@ -446,8 +449,8 @@ module aica_chan (
         if (tick) tick_pend <= 1'b1;
         if (rw_we && rw_reg == 5'd0 && rw_be[1] && rw_data[15]) kx_pend <= 1'b1;
         if (mon_clr) clr_pend <= 1'b1;
-        if (lacl) accl <= res[21:0];
-        if (lacr) accr <= res[21:0];
+        if (lacl) accl <= res[22:0];
+        if (lacr) accr <= res[22:0];
         case (st)                                           // the shift of the state that follows
             C1: shn <= 6'd0;
             C3: shn <= 6'd17 - 6'(pd);
@@ -467,7 +470,7 @@ module aica_chan (
                 tick_pend <= tick;
                 kx_now <= kx_pend;
                 kx_pend <= rw_we && rw_reg == 5'd0 && rw_be[1] && rw_data[15];
-                accl <= '0; accr <= '0;
+                accl <= 23'(fx_l); accr <= 23'(fx_r);
             end
             C0: begin
                 lfsr <= {lfsr[0] ^ lfsr[3], lfsr[16:1]};

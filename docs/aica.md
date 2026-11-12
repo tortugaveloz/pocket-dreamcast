@@ -13,7 +13,7 @@ reasoned figure that has not been built).
 | Part | State | ALMs | DSP blocks | M10K | Notes |
 |---|---|---|---|---|---|
 | ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 570-576 alone with the area technique, 641-642 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM, held to the original's cycles |
-| 64 channels (`aica_chan`: address generator, ADPCM, envelopes, LFO, filter, mixer) | **built, verified in simulation** (section 3) | 971-975 alone with the area technique, 1,053-1,056 balanced (measured, 3.6) | 1 | 20 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
+| 64 channels (`aica_chan`: address generator, ADPCM, envelopes, LFO, filter, mixer) | **built, verified in simulation** (section 3) | 986-1,001 alone with the area technique, 1,076-1,081 balanced (measured, 3.6) | 1 | 20 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
 | Registers, timers, interrupts, clocks, RTC (`aica_reg`) | **built, verified in simulation** (section 4) | 321-323 alone with the area technique, 346-349 balanced (measured, 4.5) | 0 | 8 | everything written kept in block RAM; the arbiter between the two CPUs is the top level's (not built) |
 | Effects DSP (`aica_dsp`, 128 steps a sample) | **built, verified in simulation** (section 5) | 290 alone with the area technique, 302-303 balanced (measured, 5.6) | 3 | 16 | a step in 16 clocks, the float conversions as multiplications |
 | Output mixer for the effect outputs and the CD (`aica_mix`) | **built, verified in simulation** (section 6) | 84-86 alone, either way (measured, 6.6) | 1 | 2 | one term a clock after the DSP's last step; the shifts as one multiplication |
@@ -223,6 +223,9 @@ one multiplier and one shifter used in turn, where the original has them side by
   up to 6 more. An ADPCM channel costs 12 clocks and a read for each sample its position advances.
 * KYONEX is latched and served at the start of the next sample; one written while a pass is running is kept for the
   one after.
+* The two sums of a sample (23 bits: 64 channels and the mixer's 18 terms of 16 bits cannot pass them) do not start
+  from nothing but from the output mixer's sums of the effect outputs and the CD (section 6), taken in the clock in
+  which the pass starts. The master volume and the stop at 16 bits come after, on the whole.
 
 ### 3.4 Choices where the notes leave one
 
@@ -240,13 +243,16 @@ one multiplier and one shifter used in turn, where the original has them side by
   now on, and the 104 mutations are all caught with those ten), random registers (single-byte writes too), key-on and
   key-off at any time, KYONEX during a pass, a memory that answers after 0 to 3 clocks: every sample of both outputs
   and every effects send equal to the model's. About 31 clocks an active channel on average; the longest sample took
-  1,939 of the 2,267 clocks.
+  1,939 of the 2,267 clocks. The mixer's two sums are random at every sample (a third of them 0, +-1 or the ends of
+  18 terms) and change to other values in the clock after the engine takes them.
 * `tools/arm_mutate.sh tools/chan_mutations.txt`: 104 mutations, all caught. Three were missed on the way (a KYONEX lost
   during a pass, a register's byte enable, a filter level equal to its target): the bench then got single-byte
-  writes, KYONEX during a pass and equal filter levels.
+  writes, KYONEX during a pass and equal filter levels. When the sums were made to start from the mixer's, the
+  mutation about their clearing became four about their start (from nothing, one side only, the sides exchanged,
+  taken a clock late): the four are caught by all 10 seeds; the other 103 were not run again.
 * Not verified: against a real AICA or a recording of one (the model is the notes' reading, with the choices of 3.4);
   register writes that change a playing channel's format in the middle of its turn; the engine with the bus and the
-  sound RAM of the system.
+  sound RAM of the system; the sums' 23 bits (no test reaches their ends: the width is by the count above).
 
 ### 3.6 Results (measured, the engine alone, 100 MHz constraint, two seeds a mode)
 
@@ -254,6 +260,10 @@ one multiplier and one shifter used in turn, where the original has them side by
 |---|---|---|---|---|---|
 | first (one clock from RAM to clamp) | 886-896 area technique, 971-973 balanced | 350 | 46 | 1 | 34-36 MHz |
 | registers at every stage | 971-975 area technique, 1,053-1,056 balanced | 513-525 | 20 | 1 | 106-109 MHz area technique, 107-114 MHz balanced: all four fits close |
+| the sums start from the mixer's (this one) | 986-1,001 area technique, 1,076-1,081 balanced | 505-519 | 20 | 1 | 104-106 MHz area technique, 110-112 MHz balanced: all four fits close (worst setup slack +0.19 ns) |
+
+The start from the mixer's sums costs 15 to 25 ALMs: the two sums were cleared before (free in a register), and are
+loaded now.
 
 **Open, for the integration:** with all 64 channels playing through the filter, 64 x 32 clocks leave about 3 clocks
 for each memory read. If the sound RAM (in the shared SDRAM) answers later than that with every channel on, a sample
@@ -480,8 +490,7 @@ The last sum before the DAC. Each of the DSP's 16 effect outputs and each of the
 pan (`0x2000`-`0x2044`: EFSDL in bits 11-8, EFPAN in bits 4-0), which work as a channel's direct level and pan: level
 15 leaves the value whole and each step under it halves it, level 0 gives nothing; a pan of `0x01`-`0x0f` halves the
 left side once a step, `0x11`-`0x1f` the right, and 15 steps give nothing. The 18 are summed into a left and a right
-total, and the channel engine starts its own two sums of the next sample from them (to do in the engine: until then
-the totals are outputs that nothing takes).
+total, and the channel engine starts its own two sums of the next sample from them (3.3).
 
 ### 6.2 The rates of the original, and what was built for them
 
@@ -548,7 +557,7 @@ same 12 clocks for an answer as before.
   pipeline by itself. The bench's reset is now one clock, with the run high in it in the directed sequence and in
   half of the seeds.
 * Not verified: against a real AICA (6.4 are readings of the notes, not measurements); the block with the DSP and
-  the channel engine (the 40 clocks before the next sample, the engine's start from the sums); the CD's samples
+  the channel engine (the 40 clocks before the next sample; the engine's side of the hand-over is in 3.5); the CD's samples
   themselves, which come from the GD-ROM (not built).
 
 ### 6.6 Results (measured, the block alone, 100 MHz constraint, two seeds a mode)
