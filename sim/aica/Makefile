@@ -21,5 +21,9 @@ REG = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_reg.sv
 reg: build_reg/Vaica_reg
 build_reg/Vaica_reg: $(REG) tb_reg.cpp aica_reg_model.h
 	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module aica_reg --Mdir build_reg $(REG) tb_reg.cpp
+DSP = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_dsp.sv
+dsp: build_dsp/Vaica_dsp
+build_dsp/Vaica_dsp: $(DSP) tb_dsp.cpp aica_dsp_model.h
+	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module aica_dsp --Mdir build_dsp $(DSP) tb_dsp.cpp
 clean:
 	rm -rf build_*

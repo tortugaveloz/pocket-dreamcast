@@ -15,10 +15,10 @@ reasoned figure that has not been built).
 | ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 570-576 alone with the area technique, 641-642 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM, held to the original's cycles |
 | 64 channels (`aica_chan`: address generator, ADPCM, envelopes, LFO, filter, mixer) | **built, verified in simulation** (section 3) | 971-975 alone with the area technique, 1,053-1,056 balanced (measured, 3.6) | 1 | 20 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
 | Registers, timers, interrupts, clocks, RTC (`aica_reg`) | **built, verified in simulation** (section 4) | 307-309 alone with the area technique, 338-339 balanced (measured, 4.5) | 0 | 8 | everything written kept in block RAM; the arbiter between the two CPUs is the top level's (not built) |
-| Effects DSP (128 steps a sample) | not built | 500-800 (estimated) | 1-2 | 2-3 | reverb and chorus of the games' sound drivers; could be left out of a first version |
+| Effects DSP (`aica_dsp`, 128 steps a sample) | **built, verified in simulation** (section 5) | 290 alone with the area technique, 302-303 balanced (measured, 5.6) | 3 | 16 | a step in 16 clocks, the float conversions as multiplications; the output mixer for its 16 outputs is not built |
 | Sound RAM, 2 MiB | - | - | - | - | in the SDRAM, shared with main RAM (docs/gpu.md section 9) |
 
-Order of work: (1) the ARM7 core, (2) the channel engine against a C++ model written from the notes of section 5,
+Order of work: (1) the ARM7 core, (2) the channel engine against a C++ model written from the notes of section 6,
 (3) registers, timers, interrupts and the clock, (4) the DSP, (5) the block inside `dc_top`, fitted with the CPU and the
 GPU. The Pocket's audio output is 48 kHz I2S: the 44.1 kHz stream is resampled where the block meets the Pocket's
 interface, outside this block.
@@ -30,7 +30,7 @@ interface, outside this block.
 The AICA's CPU is an ARM7DI-class core: ARM architecture version 3 in its 32-bit program and data configuration,
 little endian, no Thumb, no long multiplies, no halfword loads, no coprocessor. It runs the sound driver each game
 loads into sound RAM; the SH-4 holds it in reset while it loads the driver. Its interrupts come from the AICA on the FIQ
-line (section 5).
+line (section 4).
 
 ### 2.2 Shape
 
@@ -189,7 +189,7 @@ One engine that steps through the 64 channels each sample: pitch (FNS, octave, p
 its loop, 16-bit and 8-bit PCM and the 4-bit ADPCM decoder, linear interpolation, the low-pass filter with its
 envelope, the amplitude envelope, the amplitude LFO, total level, pan, the direct send and the send to the effects
 mixer, the master volume, and the monitor registers of one chosen channel. It is checked sample for sample against a
-C++ model written from the notes of section 5 (`sim/aica/aica_model.h`).
+C++ model written from the notes of section 6 (`sim/aica/aica_model.h`).
 
 ### 3.2 The rates of the original, and what was built for them
 
@@ -313,7 +313,7 @@ not built).
 
 ### 4.4 Verification (measured)
 
-* The reference is `sim/aica/aica_reg_model.h`, written from the notes of section 5 and the table above, not from the
+* The reference is `sim/aica/aica_reg_model.h`, written from the notes of section 6 and the table above, not from the
   RTL: a word for each register and the few rules (what a write sets and clears, what a sample does, what each register
   reads).
 * `tools/run_reg.sh 1 10`: 10 seeds of 20 million clocks (about 24,500 requests and 8,821 samples each) of random
@@ -346,10 +346,121 @@ not built).
 | balanced (seeds 1, 2) | 339 / 338 | 199 / 212 | 8 | 0 | 135.8 / 138.1 MHz | +1.44 / +1.64 ns |
 | synthesis technique "area" (seeds 1, 2) | 307 / 309 | 208 / 204 | 8 | 0 | 136.2 / 129.5 MHz | +2.17 / +1.76 ns |
 
-## 5. Sources
+## 5. Effects DSP (`rtl/aica/aica_dsp.sv`)
+
+### 5.1 What it is
+
+The AICA's effects processor: a program of 128 steps, written by the game's sound driver, runs once a sample. A step
+multiplies a 24-bit value by a 13-bit one, adds, and may read or write one word of a delay memory in the sound RAM (a
+ring that moves one word a sample: reverb, echo, chorus), a work memory of 128 words, one of 32 input registers and one
+of 16 effect outputs. Its inputs are the 16 buses the channels send to (section 3); its outputs go to the output mixer,
+each with its level and pan (not built).
+
+### 5.2 The rates of the original, and what was built for them
+
+| | Original | Here |
+|---|---|---|
+| Steps | 128 a sample, one every 4 clocks of 22.5792 MHz: one every 17.7 clocks of 100 MHz | a step in 16 clocks; the 128 steps and one more that clears the sends take 2,064 of a sample's 2,267 clocks |
+| Multiplier | 24 x 13 bits, once a step | one DSP block, used once in 16 clocks |
+| Delay memory | one read or write a step | one request a step; an answer within 11 clocks costs nothing, a later one makes the step wait |
+
+Nothing here is faster than the original: one step at a time, one multiply a step. The 16 clocks of a step are spent
+on area instead: every memory of the program is a block RAM read in a phase of its own, and the two conversions of the
+delay memory's floating point are multiplications by a power of two in DSP blocks, not barrel shifters.
+
+### 5.3 Shape
+
+* **A step's 16 clocks**: phase 0 reads the instruction and the coefficient; phase 1 the work memory, the input and
+  the address it names, and takes the accumulator of the step before, shifted; in phase 2 an input register is written
+  (IWT) and the multiplier's inputs are taken; phases 2 and 3 make the memory's address; from phase 4 a memory read or
+  write is asked for; at the end of phase 15 everything else changes at once (accumulator, the Y, fraction and address
+  registers, work memory, effect output). A step whose memory answer has not come waits in phase 15.
+* **Block RAMs** (16 M10K): the program (128 steps of 64 bits), the coefficients and the addresses, one RAM a byte
+  because the CPUs write bytes (12); the work memory (128 x 24), the input registers (32 x 24), the effect outputs
+  (16 x 16, with a read port for the mixer) and the sends (32 x 20). The program's RAMs are read only in their phase,
+  so a write by a CPU in the middle of a step does not change that step.
+* **Three DSP blocks**: the step's multiplier; a word read from the delay memory times 2^(11 - exponent) (or 2^8
+  with NOFL); the value to write times 2^(its spare sign bits) (or 2^3 with NOFL, and the bits wanted taken from the
+  product). The exponent to write is a priority encoder over the top 12 bit pairs.
+* **The sends**: two pages of 16 sums. The channel engine's strobe adds a send to its bus in one page (read every
+  clock, written back with the send added, stopped at the 20 bits' ends); the program reads the other page, the sums
+  of the sample before, and the 129th step clears it. The pages swap at each sample. The engine keeps a bus's number
+  steady from the clock before the strobe and leaves 20 clocks and more between two strobes (3 are needed).
+* **The delay memory**: the address is MADRS[MASA] + the ring's count (unless TABLE) + the address register (ADREB) + 1
+  (NXADR), kept inside the ring's size (RBL) and added to the ring's base (RBP), in words: the sum in one clock, size
+  and base in the next, into the register that is the address port. The request stays until the answer; the answer
+  is taken whenever it comes.
+
+### 5.4 Choices where the notes leave one
+
+| Case | Here |
+|---|---|
+| the float of a value with 12 or more spare sign bits (0, -1, small values) | the notes' loop does not end for 0 and -1: here the exponent stops at 12 and the twelfth place does not shift |
+| a float with exponent 12 to 15 read | no hidden bit and the scale of 11, so that 0 written comes back 0 (the notes' rule gives 0x400) |
+| when a word read reaches an input register (IWT) | from the second step after its read until another read replaces it (the notes: "2 or 3 steps"); its form, float or not, is the NOFL of two steps before the IWT |
+| a step with both MWT and MRD | writes only |
+| the accumulator | 26 bits, wraps |
+| the sends' sums | stop at the 20 bits' ends at every send |
+| the ring's count (MDEC_CT) | 0 after reset, one less after each sample's program |
+| inputs 0x30-0x3f (the CD's two inputs and 14 with no meaning) | read 0. The CD's audio is needed at the output mixer only; into the DSP it is not built |
+| the DSP's memories in the CPUs' map (`0x4000`-`0x45c7`: work memory, inputs, sends, outputs) | not built: writes are ignored, reads give 0 (4.3). They are not cleared by reset either |
+| a CPU's write to the program in the middle of a step | takes effect from the next time the step is read |
+
+### 5.5 Verification (measured)
+
+* The reference is `sim/aica/aica_dsp_model.h`, written from the notes of section 6 and the table above, not from the
+  RTL: one function call a step, in the notes' order, shifts and compares where the RTL multiplies.
+* `tools/run_dsp.sh 1 10`: 10 seeds of 2,000 samples. A random program, coefficients and addresses (all 64 bits of
+  each step random; by seed, about three steps in four, three in eight or one in twelve use the delay memory),
+  rewritten at random while it runs, a quarter of those writes aimed at the step being done; sends from one every
+  third clock to one in some hundreds, some large enough to stop the sums; the sound RAM full of random words,
+  answering after 0 to 13 clocks (the most is the seed's: 0, 1, 4, 11 or 13), with answers nobody asked for; the
+  ring's size and base changed between samples; the registers
+  full of other values before reset. Compared with the model: after every step the accumulator, the Y, fraction and
+  address registers, the two memory words and the NOFL history; every memory operation's direction, address and data,
+  in order (21,000 to 197,000 a seed); at every sample the work memory, the input registers, the effect outputs (also
+  through the mixer's port), both pages of sends and the ring's count. All equal.
+* The same script runs a directed program with the expected values written by hand from the notes, without the
+  model: a word read with NOFL reaching an input register two steps later and not one, the same word as a float a step
+  after that, floats written and read back (0x123400 as 0x111a, 0x123 as 0x6123, 0x91a as 0x591a, 0 as 0x6000 and
+  back as 0), the four shifts with the stop and the cut at 24 bits, a negated value, the Y register's two slices, the
+  fraction register, the address register and +1 in an address, the ring moving one word down a sample in the delay
+  memory and in the work memory, a bus's sum of the sample before and its stop at both ends. It passes.
+* `tools/arm_mutate.sh tools/dsp_mutations.txt`: 131 deliberate errors, one at a time (every instruction field, the
+  phases, the shifts with their stop and cut, both float conversions, the address and the ring, the sends' pages and
+  their stop, the decode of the CPUs' writes, the wait for memory); each has to make the script above fail. All 131
+  are caught. Four more were written and taken out as equal to the design: the write conversion's multiplier without
+  sign (the bits taken do not depend on it), the shifted value and the address following their sources at every clock
+  (the sources do not change while they are used), and the addresses' RAM read at every clock (its word is used only
+  in the clock after its phase; the last run still had it: 131 of 132).
+* Not verified: against a real AICA or a game's effect program (the choices of 5.4 are readings, not measurements);
+  the block with the channel engine, the registers (RBL and RBP are inputs here) and the system's sound RAM; the
+  time a memory answer takes in the system. A sample has 203 clocks to spare: a program with a memory operation in
+  every step ends in time if the answers come within 12 clocks (one clock's wait a step), and not with 13 (two); the
+  bench's seeds with 13 have fewer memory steps and end in time. A program that did not end would be cut by the
+  next sample: the sound RAM's arbiter has to keep the 12 clocks (to do with `aica_top`).
+
+### 5.6 Results (measured, the block alone, 100 MHz constraint, two seeds a mode)
+
+| Fit | ALMs | Registers | M10K | DSP | Fmax 85 C, register to register | Worst setup slack (both temperatures, the ports with their modelled delays) |
+|---|---|---|---|---|---|---|
+| balanced (seeds 1, 2) | 302 / 303 | 217 / 221 | 16 | 3 | 112.8 / 115.7 MHz | +0.75 / +0.76 ns |
+| synthesis technique "area" (seeds 1, 2) | 290 / 290 | 228 / 218 | 16 | 3 | 112.9 / 117.5 MHz | +0.92 / +1.28 ns |
+
+All four close. The tightest path is from the program's RAM (NOFL) through the write conversion's multiplier. On the
+way (the four fits of each version):
+
+| Version | ALMs | M10K | Worst setup slack | What changed |
+|---|---|---|---|---|
+| first | 387 to 400 | 8 | +0.88 to +1.18 ns | program, coefficients and addresses in RAMs with byte enables and a read enable: the tools add registers and compares around such a RAM (their warning 276020), 114 ALMs in all |
+| one RAM a byte | 285 to 301 | 16 | -1.54 to -1.89 ns | no logic around the RAMs; the paths from the RAMs' outputs, slower than the registers the tools had added, no longer fit |
+| registers at the two long paths | 286 to 298 | 16 | -0.58 to -0.76 ns | the shifted accumulator taken in phase 1; the memory address in a register |
+| the address in two clocks (this one) | 290 to 303 | 16 | +0.75 to +1.28 ns | the sum, then size and base; the request one clock later |
+
+## 6. Sources
 
 * Neill Corlett's Yamaha AICA notes (channel registers, envelopes, LFO, filter, ADPCM, common registers, the DSP's
-  program format): the main description used for sections 3 and 4.
+  program format): the main description used for sections 3, 4 and 5.
 * KallistiOS's sound driver and its ARM7 start-up code (BSD licence): how software uses the registers and the ARM7 (the
   FIQ handler, the SH-4 to ARM7 hand-over), read for behaviour only.
 * Sega's AICA manual (https://segaretro.org/images/d/de/AICA_E.pdf): the 33.8688 MHz crystal, the 22.5792 MHz

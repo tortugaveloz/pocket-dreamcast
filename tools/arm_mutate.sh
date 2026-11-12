@@ -7,6 +7,8 @@
 #          chan: the channels against the model (tools/run_chan.sh, seeds 1-10), for tools/chan_mutations.txt
 #          reg:  the registers against the model and the directed sequence (tools/run_reg.sh, seeds 1-10), for
 #                tools/reg_mutations.txt
+#          dsp:  the effects DSP against the model and the directed program (tools/run_dsp.sh, seeds 1-10), for
+#                tools/dsp_mutations.txt
 # A mutation that does not apply (its old text is not in the file any more) or does not build tests nothing: the last
 # line names them, and the exit code is 0 only when every mutation of the file was run and caught.
 # JOBS (default 8) mutations run at a time.
@@ -26,7 +28,7 @@ s = open(p).read()
 if old not in s: sys.exit(1)
 open(p, 'w').write(s.replace(old, new, 1))
 PY
-  tgt=arm; [ "$test" = dec ] && tgt=armdec; [ "$test" = chan ] && tgt=chan; [ "$test" = reg ] && tgt=reg
+  tgt=arm; [ "$test" = dec ] && tgt=armdec; [ "$test" = chan ] && tgt=chan; [ "$test" = reg ] && tgt=reg; [ "$test" = dsp ] && tgt=dsp
   ( cd $d/sim/aica && make $tgt > make.log 2>&1 ) || { echo "$name: build failed"; rm -rf $d; return; }
   export WORK=$d/t SIM=$d/sim/aica/build_arm/Varm7_core
   case $test in
@@ -35,6 +37,7 @@ PY
     dec)  out=$(cd $T && ARMDEC=$d/sim/aica/build_armdec/Varm7_dec python3 tools/arm_check_decode.py 2>&1 | grep -c "ARM DECODE FAIL") ;;
     chan) out=$(cd $T && SIM=$d/sim/aica/build_chan/Vaica_chan timeout 900 tools/run_chan.sh 1 10 3000 2>&1 | grep -c -E "DIFFERENCE|no sample") ;;
     reg)  out=$(cd $T && SIM=$d/sim/aica/build_reg/Vaica_reg timeout 900 tools/run_reg.sh 1 10 2>&1 | grep -c -E "DIFFERENCE|FAIL") ;;
+    dsp)  out=$(cd $T && SIM=$d/sim/aica/build_dsp/Vaica_dsp timeout 900 tools/run_dsp.sh 1 10 2>&1 | grep -c -E "DIFFERENCE|FAIL") ;;
     *)    out=0 ;;
   esac
   if [ "$out" -gt 0 ]; then echo "$name: CAUGHT ($out)"; else echo "$name: NOT CAUGHT"; fi

@@ -59,3 +59,86 @@ module aica_regram (
         q <= m[ra];
     end
 endmodule
+
+// A block RAM with a read enable: the word read stays until the next read. A read at the address being written
+// gives the old word.
+module aica_bram #(parameter AW = 7, parameter W = 16) (
+    input  logic          clk,
+    input  logic          re,
+    input  logic [AW-1:0] ra,
+    output logic [W-1:0]  q,
+    input  logic          we,
+    input  logic [AW-1:0] wa,
+    input  logic [W-1:0]  d
+);
+    (* ramstyle = "M10K" *) logic [W-1:0] m [1 << AW];
+    initial for (int i = 0; i < (1 << AW); i++) m[i] = '0;
+    always_ff @(posedge clk) begin
+        if (we) m[wa] <= d;
+        if (re) q <= m[ra];
+    end
+endmodule
+
+// The same with two byte enables, as one RAM a byte: with byte enables and a read enable in one RAM the tools add
+// registers and compares around it to give the old word (some 20 to 40 ALMs a RAM); block RAMs are plentiful.
+module aica_bram2 #(parameter AW = 7) (
+    input  logic          clk,
+    input  logic          re,
+    input  logic [AW-1:0] ra,
+    output logic [15:0]   q,
+    input  logic [1:0]    be,
+    input  logic [AW-1:0] wa,
+    input  logic [15:0]   d
+);
+    genvar i;
+    generate
+        for (i = 0; i < 2; i++) begin : g
+            aica_bram #(AW, 8) u (.clk, .re, .ra, .q(q[8*i +: 8]), .we(be[i]), .wa, .d(d[8*i +: 8]));
+        end
+    endgenerate
+endmodule
+
+// and with four
+module aica_bram4 #(parameter AW = 7) (
+    input  logic          clk,
+    input  logic          re,
+    input  logic [AW-1:0] ra,
+    output logic [31:0]   q,
+    input  logic [3:0]    be,
+    input  logic [AW-1:0] wa,
+    input  logic [31:0]   d
+);
+    genvar i;
+    generate
+        for (i = 0; i < 4; i++) begin : g
+            aica_bram #(AW, 8) u (.clk, .re, .ra, .q(q[8*i +: 8]), .we(be[i]), .wa, .d(d[8*i +: 8]));
+        end
+    endgenerate
+endmodule
+
+// The sends to the effects' inputs: 16 buses of 20 bits, two pages. Port A sums into one page (its word is read
+// every clock and written back with the send added), port B reads the other page and clears it afterwards. The two
+// ports never meet at an address.
+module aica_mixram (
+    input  logic        clk,
+    input  logic [4:0]  aa,
+    output logic [19:0] aq,
+    input  logic        awe,
+    input  logic [19:0] ad,
+    input  logic [4:0]  ba,
+    output logic [19:0] bq,
+    input  logic        bclr
+);
+    /* verilator lint_off MULTIDRIVEN */
+    (* ramstyle = "M10K" *) logic [19:0] m [32];
+    /* verilator lint_on MULTIDRIVEN */
+    initial for (int i = 0; i < 32; i++) m[i] = '0;
+    always_ff @(posedge clk) begin
+        if (awe) begin m[aa] <= ad; aq <= ad; end
+        else aq <= m[aa];
+    end
+    always_ff @(posedge clk) begin
+        if (bclr) begin m[ba] <= '0; bq <= '0; end
+        else bq <= m[ba];
+    end
+endmodule
