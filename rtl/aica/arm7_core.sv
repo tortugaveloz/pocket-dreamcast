@@ -33,7 +33,7 @@ module arm7_core (
 );
     typedef enum logic [4:0] {
         S_RST, S_FETCH, S_DEC, S_RS, S_SH, S_EX, S_RT, S_MEM, S_LSH, S_LW, S_LM0, S_LM1, S_LMN,
-        S_BL, S_X1, S_X2, S_M0, S_M0B, S_M1, S_M2, S_SW1, S_SW2, S_PS, S_MS0, S_MS1
+        S_BL, S_X1, S_X2, S_M0, S_M0B, S_M1, S_M2, S_SW1, S_SW2, S_PS, S_MS0, S_MS1, S_PD
     } st_t;
     typedef enum logic [2:0] { X_DP, X_MRS, X_LS, X_LM, X_BR, X_MSR } xc_t;
     localparam logic [1:0] K_UND = 2'd0, K_SWI = 2'd1, K_IRQ = 2'd2, K_FIQ = 2'd3;
@@ -89,7 +89,14 @@ module arm7_core (
     wire [3:0] rn = ir[19:16], rd = ir[15:12], rs = ir[11:8], rm = ir[3:0];
     wire       c000 = ir[27:25] == 3'b000, c001 = ir[27:25] == 3'b001;
     logic      d_mul, d_swp, d_mrs, d_msr, d_dp, d_dprs, d_ls, d_lm, d_b, d_swi, d_und;
-    arm7_dec u_dec (.*);
+    // the class of the word is registered in the clock after it is fetched (S_PD): the decoder's compares and the
+    // decisions of S_DEC were one path (the original's CPU has about 35 clocks for each of its own: one more here is free)
+    logic      e_mul, e_swp, e_mrs, e_msr, e_dp, e_dprs, e_ls, e_lm, e_b, e_swi, e_und;
+    arm7_dec u_dec (.ir, .d_mul(e_mul), .d_swp(e_swp), .d_mrs(e_mrs), .d_msr(e_msr), .d_dp(e_dp), .d_dprs(e_dprs),
+                    .d_ls(e_ls), .d_lm(e_lm), .d_b(e_b), .d_swi(e_swi), .d_und(e_und));
+    always_ff @(posedge clk)
+        {d_mul, d_swp, d_mrs, d_msr, d_dp, d_dprs, d_ls, d_lm, d_b, d_swi, d_und}
+            <= {e_mul, e_swp, e_mrs, e_msr, e_dp, e_dprs, e_ls, e_lm, e_b, e_swi, e_und};
     wire       noshift = ir[11:7] == 5'd0 && ir[6:5] == LSL;
 
     logic cond;
@@ -294,8 +301,9 @@ module arm7_core (
                     xk <= take_fiq ? K_FIQ : K_IRQ;
                     st <= S_X1;
                 end else
-                    st <= S_DEC;
+                    st <= S_PD;
             end
+            S_PD: st <= S_DEC;
             S_DEC: begin
                 // operands
                 ra    <= (rn == 4'd15 || d_b || d_swi || d_und) ? {pcinc, 2'b00} : paq;

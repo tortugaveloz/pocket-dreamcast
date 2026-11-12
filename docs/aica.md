@@ -55,6 +55,10 @@ register a clock after it is written (the 32-bit zero compare is out of the adde
   shift. A barrel shifter (a rotator and a mask, the version before) did any amount in one clock for about 135 ALMs
   more: the original's CPU has about 35 of these clocks for each of its own (section 3.2), so the speed bought
   nothing.
+* **Decode**: the instruction's class (`arm7_dec`: MRS, MSR, data processing, load/store ...) is registered in a clock of its
+  own after the fetch (`S_PD`; 2026-11-13): in the system the compares of the decoder and the decisions of `S_DEC` were one
+  path that failed by 0.175 ns (docs/soc.md 6.21). One clock more an instruction; the pace brake charges the data sheet's
+  cycles, so nothing the program sees changes.
 * **Multiply**: shift-and-add, one bit of the multiplier a clock, ending when the rest of the multiplier is zero (no
   DSP block).
 
