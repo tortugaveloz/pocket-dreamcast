@@ -58,7 +58,7 @@ block) catches it and the mutant now runs the system tests. `sq_conflict_ignored
 Same method, its own tools; the detail and the measured results are in docs/aica.md 2.5 and 2.6.
 
 * Reference: `tools/arm_iss.py`, written from the ARM7DI data sheet; the user-mode programs are also run by `qemu-arm`.
-* `tools/run_arm.sh 1 50 300`: random programs (user and with modes, exceptions and interrupts), with a memory that answers at
+* `tools/run_arm.sh 1 10 300`: random programs (user and with modes, exceptions and interrupts), with a memory that answers at
   once and one that waits; the final registers, flags, banked registers and memory must be equal, and the cycles of
   the original the core charges must be the data sheet's (docs/aica.md 2.3, 2.5).
 * `tools/arm_check_decode.py`: 200,000 random words, the decoder's class against the disassembler's.
@@ -72,10 +72,23 @@ Same method, its own tools; the detail and the measured results are in docs/aica
 The detail and the measured results are in docs/aica.md 3.5 and 3.6.
 
 * Reference: `sim/aica/aica_model.h`, a C++ model of the 64 channels written from the notes listed in docs/aica.md 5.
-* `tools/run_chan.sh 1 200 3000`: random registers, keys and memory latency; both outputs and the effects sends equal
-  to the model's on every sample of 200 seeds.
+* `tools/run_chan.sh 1 10 3000`: random registers, keys and memory latency; both outputs and the effects sends equal
+  to the model's on every sample of 10 seeds.
 * `tools/arm_mutate.sh tools/chan_mutations.txt`: 104 mutations, all caught.
 * Not verified: the model itself against a real AICA; the engine with the system's bus and sound RAM.
+
+## The sound registers (`rtl/aica/aica_reg.sv`)
+
+The detail and the measured results are in docs/aica.md 4.4 and 4.5.
+
+* Reference: `sim/aica/aica_reg_model.h`, a C++ model of the common registers, the timers, the interrupts and the clock
+  written from the notes listed in docs/aica.md 5.
+* `tools/run_reg.sh 1 10`: random bus traffic (a quarter of it aimed at the clock of a sample), every read word, strobe
+  and interrupt line equal to the model's on every clock of 10 seeds; and a directed sequence with expectations written
+  by hand from the notes.
+* `tools/arm_mutate.sh tools/reg_mutations.txt`: 105 mutations, all caught.
+* Not verified: the model itself against a real AICA; the block with the system's bus; what the notes call unsure
+  (reading a timer's count back).
 
 ## Not verified
 

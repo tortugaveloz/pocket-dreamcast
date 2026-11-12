@@ -3,7 +3,7 @@
 # mutation whose pattern the RTL has left behind is not run by the mutate scripts, and says nothing about the design:
 # eleven of the GPU's list were in that state on 2026-11-10, after two changes to the lines they named.
 #   tools/mutations.txt (rtl/), tools/gpu_mutations.txt (rtl/gpu/), tools/soc_mutations.txt (rtl/soc/),
-#   tools/arm_mutations.txt, tools/chan_mutations.txt (rtl/aica/)
+#   tools/arm_mutations.txt, tools/chan_mutations.txt, tools/reg_mutations.txt (rtl/aica/)
 # Exit code 0 = all of them apply.
 import os
 import sys
@@ -11,7 +11,8 @@ import sys
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 bad = 0
 for lst, sub in (('mutations.txt', 'rtl'), ('gpu_mutations.txt', 'rtl/gpu'), ('soc_mutations.txt', 'rtl/soc'),
-                 ('arm_mutations.txt', 'rtl/aica'), ('chan_mutations.txt', 'rtl/aica')):
+                 ('arm_mutations.txt', 'rtl/aica'), ('chan_mutations.txt', 'rtl/aica'),
+                 ('reg_mutations.txt', 'rtl/aica')):
     path = os.path.join(root, 'tools', lst)
     if not os.path.exists(path):
         continue

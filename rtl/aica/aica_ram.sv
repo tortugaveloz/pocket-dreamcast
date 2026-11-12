@@ -37,3 +37,25 @@ module aica_ram4 (
         q <= m[ra];
     end
 endmodule
+
+// The registers as they were written, for reading back: 4096 words of two bytes (0x0000-0x3fff). A read at the
+// address being written gives the old word.
+module aica_regram (
+    input  logic        clk,
+    input  logic [11:0] ra,
+    output logic [15:0] q,
+    input  logic [1:0]  be,
+    input  logic [11:0] wa,
+    input  logic [15:0] d
+);
+    logic [1:0][7:0] m [4096];
+    initial for (int i = 0; i < 4096; i++) m[i] = '0;
+    wire we = |be;
+    always_ff @(posedge clk) begin
+        if (we) begin
+            if (be[0]) m[wa][0] <= d[7:0];
+            if (be[1]) m[wa][1] <= d[15:8];
+        end
+        q <= m[ra];
+    end
+endmodule

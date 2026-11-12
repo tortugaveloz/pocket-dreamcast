@@ -303,15 +303,17 @@ class Gen:
             self.mode = m & 0x1F
             if r.random() < 0.3:
                 return out + ['.word 0x%08x' % (0xE110F000 | r.randrange(4) << 21 | self.reg() << 16 | self.reg()), base]
-            if r.random() < 0.35:                               # by a block load with S and r15: the registers of the mode it leaves
+            if r.random() < 0.5:                                # by a block load with S and r15: the registers of the mode it leaves
                 rb = self.reg()
                 rx = self.reg([rb])
                 regs = set(r.sample([x for x in POOL if x != rb], r.randint(1, 4)))
-                if r.random() < 0.7:                            # mostly with a register the mode has of its own
-                    regs.add(r.choice([x for x in (14, 14, 8, 9, 11, 12) if x != rb]))
+                if r.random() < 0.9:                            # mostly with a register the mode has of its own
+                    regs.add(r.choice([x for x in (14, 14, 14, 14, 8, 9, 11, 12) if x != rb]))
                 regs = sorted(regs)
                 return out + [self.based(rb, True), 'add %s, pc, #8' % rn(rx), 'str %s, [%s, #%d]' % (rn(rx), rn(rb), 4 * len(regs)),
-                              'ldmia %s, {%s, pc}^' % (rn(rb), ', '.join(rn(x) for x in regs)), 'mvn r2, r2', base]
+                              'ldmia %s, {%s, pc}^' % (rn(rb), ', '.join(rn(x) for x in regs)), 'mvn r2, r2', base,
+                              # the link register of the mode arrived at: the loaded one only if that is the mode left
+                              'eor %s, %s, lr' % (rn(rx), rn(rx))]
             return out + ['add lr, pc, #4', r.choice(['movs pc, lr', 'subs pc, lr, #0', 'adds pc, lr, #0']), 'mvn r2, r2', base]
         if k == 6:                                              # in user mode: no SPSR, the write does nothing, the read gives 0
             out = []

@@ -1,0 +1,106 @@
+# Deliberate bugs in rtl/aica/aica_reg.sv (see tools/arm_mutate.sh for the format). All run tools/run_reg.sh 1 10.
+clk_ratio @@ aica_reg.sv @@ acc + (cyc ? 15'sd441 - 15'sd15625 : 15'sd441) @@ acc + (cyc ? 15'sd442 - 15'sd15625 : 15'sd442) @@ reg
+sample_every_63 @@ aica_reg.sv @@ tick <= cyc && cdiv == 6'd63; @@ tick <= cyc && cdiv == 6'd62; @@ reg
+sample_without_cyc @@ aica_reg.sv @@ tick <= cyc && cdiv == 6'd63; @@ tick <= cdiv == 6'd63; @@ reg
+cdiv_every_clock @@ aica_reg.sv @@ cdiv <= cdiv + 6'(cyc); @@ cdiv <= cdiv + 6'd1; @@ reg
+take_during_clear @@ aica_reg.sv @@ wire         take = req && ph == 2'd0 && !swp; @@ wire         take = req && ph == 2'd0; @@ reg
+clear_half @@ aica_reg.sv @@ wire         swp  = !sw[12]; @@ wire         swp  = !sw[11]; @@ reg
+clear_with_bus_data @@ aica_reg.sv @@ .d(swp ? 16'd0 : wdata) @@ .d(wdata) @@ reg
+clear_low_byte_only @@ aica_reg.sv @@ .be(swp ? 2'b11 : @@ .be(swp ? 2'b01 : @@ reg
+no_recovery_phase @@ aica_reg.sv @@ 2'd1:    begin rdata <= rv; ack <= 1'b1; ph <= 2'd2; end @@ 2'd1:    begin rdata <= rv; ack <= 1'b1; ph <= 2'd0; end @@ reg
+rtc_write_as_aica @@ aica_reg.sv @@ wire         awr  = wr && !rtc; @@ wire         awr  = wr; @@ reg
+aica_write_as_rtc @@ aica_reg.sv @@ wire         rwr  = wr && rtc; @@ wire         rwr  = wr; @@ reg
+chan_decode @@ aica_reg.sv @@ wire         chan = addr[14:13] == 2'b00; @@ wire         chan = addr[13] == 1'b0; @@ reg
+common_decode @@ aica_reg.sv @@ wire         com  = addr[14:11] == 4'b0101; @@ wire         com  = addr[14:12] == 3'b010; @@ reg
+chan_strobe_reg18 @@ aica_reg.sv @@ assign ch_we  = awr && chan && !(addr[6] && |addr[5:3]); @@ assign ch_we  = awr && chan && !(addr[6] && |addr[5:4]); @@ reg
+chan_strobe_all @@ aica_reg.sv @@ assign ch_we  = awr && chan && !(addr[6] && |addr[5:3]); @@ assign ch_we  = awr && chan; @@ reg
+fx_strobe_range @@ aica_reg.sv @@ assign fx_we  = awr && addr[14:7] == 8'b0100_0000; @@ assign fx_we  = awr && addr[14:8] == 7'b0100_000; @@ reg
+dsp_strobe_from_2000 @@ aica_reg.sv @@ assign dsp_we = awr && (addr[14] || addr[13:12] == 2'b11); @@ assign dsp_we = awr && (addr[14] || addr[13]); @@ reg
+dsp_strobe_no_4000 @@ aica_reg.sv @@ assign dsp_we = awr && (addr[14] || addr[13:12] == 2'b11); @@ assign dsp_we = awr && addr[14:12] == 3'b011; @@ reg
+ram_write_above_4000 @@ aica_reg.sv @@ {2{awr && !addr[14]}} & be @@ {2{awr}} & be @@ reg
+ram_no_byte_enables @@ aica_reg.sv @@ {2{awr && !addr[14]}} & be @@ {2{awr && !addr[14]}} @@ reg
+ram_rtc_write @@ aica_reg.sv @@ {2{awr && !addr[14]}} & be @@ {2{wr && !addr[14]}} & be @@ reg
+timer_address @@ aica_reg.sv @@ tw[i]  = awr && com && ci == 9'h024 + 9'(i); @@ tw[i]  = awr && com && ci == 9'h025 + 9'(i); @@ reg
+timer_write_outside_common @@ aica_reg.sv @@ tw[i]  = awr && com && ci == 9'h024 + 9'(i); @@ tw[i]  = awr && ci == 9'h024 + 9'(i); @@ reg
+timer_written_no_overflow @@ aica_reg.sv @@ tov[i] = tick && (pre @@ tov[i] = tick && !tw[i] && (pre @@ reg
+timer_overflow_any_sample @@ aica_reg.sv @@ tov[i] = tick && (pre & ~(7'h7f << tctl[i])) == 7'd0 && tcnt[i] == 8'hff; @@ tov[i] = tick && tcnt[i] == 8'hff; @@ reg
+timer_overflow_at_fe @@ aica_reg.sv @@ == 7'd0 && tcnt[i] == 8'hff; @@ == 7'd0 && tcnt[i] == 8'hfe; @@ reg
+timer_counts_every_sample @@ aica_reg.sv @@ if (tick && (pre & ~(7'h7f << tctl[i])) == 7'd0) tcnt[i] <= tcnt[i] + 8'd1; @@ if (tick) tcnt[i] <= tcnt[i] + 8'd1; @@ reg
+timer_prescale_one_more @@ aica_reg.sv @@ if (tick && (pre & ~(7'h7f << tctl[i])) == 7'd0) tcnt[i] <= tcnt[i] + 8'd1; @@ if (tick && (pre & ~(7'h7e << tctl[i])) == 7'd0) tcnt[i] <= tcnt[i] + 8'd1; @@ reg
+timer_count_wins_over_write @@ aica_reg.sv @@ if (tw[i] && be[0]) tcnt[i] <= wdata[7:0]; @@ if (tw[i] && be[0] && !tick) tcnt[i] <= wdata[7:0]; @@ reg
+timer_count_no_byte_enable @@ aica_reg.sv @@ if (tw[i] && be[0]) tcnt[i] <= wdata[7:0]; @@ if (tw[i]) tcnt[i] <= wdata[7:0]; @@ reg
+timer_ctl_no_byte_enable @@ aica_reg.sv @@ if (tw[i] && be[1]) tctl[i] <= wdata[10:8]; @@ if (tw[i]) tctl[i] <= wdata[10:8]; @@ reg
+timer_ctl_bits @@ aica_reg.sv @@ if (tw[i] && be[1]) tctl[i] <= wdata[10:8]; @@ if (tw[i] && be[1]) tctl[i] <= wdata[11:9]; @@ reg
+sample_count_by_two @@ aica_reg.sv @@ if (tick) pre <= pre + 7'd1; @@ if (tick) pre <= pre + 7'd2; @@ reg
+sci_clear_wins @@ aica_reg.sv @@ scipd <= (scipd & ~(cw && ci == 9'h029 ? wsel : 5'd0)) | ev | 5'(cw && ci == 9'h028 && wsel[0]); @@ scipd <= (scipd | ev | 5'(cw && ci == 9'h028 && wsel[0])) & ~(cw && ci == 9'h029 ? wsel : 5'd0); @@ reg
+mci_clear_wins @@ aica_reg.sv @@ mcipd <= (mcipd & ~(cw && ci == 9'h02f ? wsel : 5'd0)) | ev | 5'(cw && ci == 9'h02e && wsel[0]); @@ mcipd <= (mcipd | ev | 5'(cw && ci == 9'h02e && wsel[0])) & ~(cw && ci == 9'h02f ? wsel : 5'd0); @@ reg
+sci_clear_address @@ aica_reg.sv @@ (cw && ci == 9'h029 ? wsel : 5'd0) @@ (cw && ci == 9'h028 ? wsel : 5'd0) @@ reg
+mci_clear_address @@ aica_reg.sv @@ (cw && ci == 9'h02f ? wsel : 5'd0) @@ (cw && ci == 9'h029 ? wsel : 5'd0) @@ reg
+sci_write_any_value @@ aica_reg.sv @@ 5'(cw && ci == 9'h028 && wsel[0]) @@ 5'(cw && ci == 9'h028) @@ reg
+mci_write_any_value @@ aica_reg.sv @@ 5'(cw && ci == 9'h02e && wsel[0]) @@ 5'(cw && ci == 9'h02e) @@ reg
+sci_write_all_bits @@ aica_reg.sv @@ | ev | 5'(cw && ci == 9'h028 && wsel[0]); @@ | ev | (cw && ci == 9'h028 ? wsel : 5'd0); @@ reg
+no_sample_interrupt @@ aica_reg.sv @@ wire  [4:0]  ev   = {tick, tov, 1'b0}; @@ wire  [4:0]  ev   = {1'b0, tov, 1'b0}; @@ reg
+timers_swapped @@ aica_reg.sv @@ wire  [4:0]  ev   = {tick, tov, 1'b0}; @@ wire  [4:0]  ev   = {tick, tov[0], tov[1], tov[2], 1'b0}; @@ reg
+select_bit8_low_byte @@ aica_reg.sv @@ & {be[1], be[1], be[0], be[0], be[0]}; @@ & {be[1], be[0], be[0], be[0], be[0]}; @@ reg
+select_bit7_high_byte @@ aica_reg.sv @@ & {be[1], be[1], be[0], be[0], be[0]}; @@ & {be[1], be[1], be[1], be[0], be[0]}; @@ reg
+select_bit9 @@ aica_reg.sv @@ wire  [4:0]  wsel = {wdata[10], wdata[8:5]} @@ wire  [4:0]  wsel = {wdata[9], wdata[8:5]} @@ reg
+select_bits_low @@ aica_reg.sv @@ wire  [4:0]  wsel = {wdata[10], wdata[8:5]} @@ wire  [4:0]  wsel = {wdata[10], wdata[7:4]} @@ reg
+fiq_without_enable @@ aica_reg.sv @@ assign fiq     = |sact; @@ assign fiq     = |scipd; @@ reg
+irq_with_sound_enables @@ aica_reg.sv @@ assign sh4_irq = |(mcipd & mcieb); @@ assign sh4_irq = |(mcipd & scieb); @@ reg
+irq_from_sound_requests @@ aica_reg.sv @@ assign sh4_irq = |(mcipd & mcieb); @@ assign sh4_irq = |(scipd & mcieb); @@ reg
+scieb_no_byte_enable @@ aica_reg.sv @@ if (be[0]) scieb[2:0] <= wdata[7:5]; @@ scieb[2:0] <= wdata[7:5]; @@ reg
+scieb_high_swapped @@ aica_reg.sv @@ if (be[1]) scieb[4:3] <= {wdata[10], wdata[8]}; @@ if (be[1]) scieb[4:3] <= {wdata[8], wdata[10]}; @@ reg
+scieb_address @@ aica_reg.sv @@ if (cw && ci == 9'h027) begin @@ if (cw && ci == 9'h02d) begin @@ reg
+mcieb_no_byte_enable @@ aica_reg.sv @@ if (be[1]) mcieb[4:3] <= {wdata[10], wdata[8]}; @@ mcieb[4:3] <= {wdata[10], wdata[8]}; @@ reg
+mcieb_low_bits @@ aica_reg.sv @@ if (be[0]) mcieb[2:0] <= wdata[7:5]; @@ if (be[0]) mcieb[2:0] <= wdata[6:4]; @@ reg
+level_no_byte_enable @@ aica_reg.sv @@ if (cw && ci == 9'h02a + 9'(i) && be[0]) lv[i] <= wdata[7:5]; @@ if (cw && ci == 9'h02a + 9'(i)) lv[i] <= wdata[7:5]; @@ reg
+level_bits @@ aica_reg.sv @@ && be[0]) lv[i] <= wdata[7:5]; @@ && be[0]) lv[i] <= wdata[6:4]; @@ reg
+level_address @@ aica_reg.sv @@ if (cw && ci == 9'h02a + 9'(i) && be[0]) @@ if (cw && ci == 9'h02b + 9'(i) && be[0]) @@ reg
+level_group_of_bit7 @@ aica_reg.sv @@ wire  [2:0]  grp  = {|sact[4:2], sact[1], sact[0]}; @@ wire  [2:0]  grp  = {sact[2], sact[1], sact[0]}; @@ reg
+level_groups_swapped @@ aica_reg.sv @@ wire  [2:0]  grp  = {|sact[4:2], sact[1], sact[0]}; @@ wire  [2:0]  grp  = {|sact[4:2], sact[0], sact[1]}; @@ reg
+level_not_enabled_only @@ aica_reg.sv @@ wire  [2:0]  grp  = {|sact[4:2], sact[1], sact[0]}; @@ wire  [2:0]  grp  = {|scipd[4:2], scipd[1], scipd[0]}; @@ reg
+level_bit1_any_candidate @@ aica_reg.sv @@ wire  [2:0]  c2   = grp & (lv[2] | ~{3{|(grp & lv[2])}}); @@ wire  [2:0]  c2   = grp; @@ reg
+level_bit0_any_candidate @@ aica_reg.sv @@ wire  [2:0]  c1   = c2  & (lv[1] | ~{3{|(c2  & lv[1])}}); @@ wire  [2:0]  c1   = c2; @@ reg
+level_bits_swapped @@ aica_reg.sv @@ wire  [2:0]  lreq = {|(grp & lv[2]), |(c2 & lv[1]), |(c1 & lv[0])}; @@ wire  [2:0]  lreq = {|(grp & lv[2]), |(c1 & lv[0]), |(c2 & lv[1])}; @@ reg
+volume_no_byte_enable @@ aica_reg.sv @@ if (be[0]) mvol <= wdata[3:0]; @@ mvol <= wdata[3:0]; @@ reg
+mono_bit @@ aica_reg.sv @@ if (be[1]) mono <= wdata[15]; @@ if (be[1]) mono <= wdata[14]; @@ reg
+mono_no_byte_enable @@ aica_reg.sv @@ if (be[1]) mono <= wdata[15]; @@ mono <= wdata[15]; @@ reg
+monitor_no_byte_enable @@ aica_reg.sv @@ if (cw && ci == 9'h003 && be[1]) begin @@ if (cw && ci == 9'h003) begin @@ reg
+monitor_channel_bits @@ aica_reg.sv @@ mon_ch <= wdata[13:8]; @@ mon_ch <= wdata[12:7]; @@ reg
+monitor_select_bit @@ aica_reg.sv @@ afsel <= wdata[14]; @@ afsel <= wdata[15]; @@ reg
+arm_reset_no_byte_enable @@ aica_reg.sv @@ if (cw && ci == 9'h100 && be[0]) arm_rst <= wdata[0]; @@ if (cw && ci == 9'h100) arm_rst <= wdata[0]; @@ reg
+arm_reset_address @@ aica_reg.sv @@ if (cw && ci == 9'h100 && be[0]) arm_rst <= wdata[0]; @@ if (cw && ci == 9'h101 && be[0]) arm_rst <= wdata[0]; @@ reg
+arm_reset_released_at_reset @@ aica_reg.sv @@ afsel <= 1'b0; arm_rst <= 1'b1; end @@ afsel <= 1'b0; arm_rst <= 1'b0; end @@ reg
+second_one_sample_late @@ aica_reg.sv @@ wire         sec = tick && rdiv == 16'd44099; @@ wire         sec = tick && rdiv == 16'd44100; @@ reg
+second_no_carry @@ aica_reg.sv @@ if (sec)  rt <= rt + 32'd1; @@ if (sec)  rt[15:0] <= rt[15:0] + 16'd1; @@ reg
+rtc_low_without_enable @@ aica_reg.sv @@ 2'd1:    if (ren) rt[15:0] <= wdata; @@ 2'd1:    rt[15:0] <= wdata; @@ reg
+rtc_high_without_enable @@ aica_reg.sv @@ begin if (ren) rt[31:16] <= wdata; ren <= 1'b0; end @@ begin rt[31:16] <= wdata; ren <= 1'b0; end @@ reg
+rtc_enable_stays @@ aica_reg.sv @@ begin if (ren) rt[31:16] <= wdata; ren <= 1'b0; end @@ begin if (ren) rt[31:16] <= wdata; end @@ reg
+rtc_enable_any_write @@ aica_reg.sv @@ 2'd2:    ren <= wdata[0]; @@ 2'd2:    ren <= 1'b1; @@ reg
+rtc_halves_swapped_on_write @@ aica_reg.sv @@ 2'd1:    if (ren) rt[15:0] <= wdata; @@ 2'd1:    if (ren) rt[31:16] <= wdata; @@ reg
+rtc_not_set @@ aica_reg.sv @@ if (rtc_set) rt <= rtc_val; @@ if (rtc_set) rt <= rt; @@ reg
+rtc_read_swapped @@ aica_reg.sv @@ addr[2] ? rt[15:0] : rt[31:16] @@ addr[2] ? rt[31:16] : rt[15:0] @@ reg
+rtc_read_enable_register @@ aica_reg.sv @@ if (rtc) rv = addr[3] ? 16'd0 : @@ if (rtc) rv = addr[3] ? 16'd1 : @@ reg
+read_above_4000 @@ aica_reg.sv @@ rv = addr[14] ? 16'd0 : q; @@ rv = q; @@ reg
+read_kyonex @@ aica_reg.sv @@ if (addr[6:2] == 5'd0) rv[15] = 1'b0; @@ if (addr[6:2] == 5'd0) rv[15] = q[15]; @@ reg
+read_kyonex_every_register @@ aica_reg.sv @@ if (addr[6:2] == 5'd0) rv[15] = 1'b0; @@ rv[15] = 1'b0; @@ reg
+read_version @@ aica_reg.sv @@ 9'h000: rv = 16'h0010; @@ 9'h000: rv = 16'h0001; @@ reg
+read_version_low_byte_only @@ aica_reg.sv @@ 9'h000: rv = 16'h0010; @@ 9'h000: rv[7:0] = 8'h10; @@ reg
+read_midi @@ aica_reg.sv @@ 9'h002: rv = 16'h0900; @@ 9'h002: rv = 16'h0000; @@ reg
+read_monitor_no_select @@ aica_reg.sv @@ rv = afsel ? {mon_lp, mon_fs, mon_feg} : {mon_lp, mon_sgc, @@ rv = {mon_lp, mon_sgc, @@ reg
+read_monitor_envelope_place @@ aica_reg.sv @@ &mon_eg[9:6] ? 13'h1fff : {3'b000, mon_eg}}; @@ &mon_eg[9:6] ? 13'h1fff : {mon_eg, 3'b000}}; @@ reg
+read_monitor_no_floor @@ aica_reg.sv @@ &mon_eg[9:6] ? 13'h1fff : {3'b000, mon_eg}}; @@ {3'b000, mon_eg}}; @@ reg
+read_monitor_floor_at_380 @@ aica_reg.sv @@ &mon_eg[9:6] ? 13'h1fff : @@ &mon_eg[9:7] ? 13'h1fff : @@ reg
+read_monitor_floor_at_3ff @@ aica_reg.sv @@ &mon_eg[9:6] ? 13'h1fff : @@ &mon_eg ? 13'h1fff : @@ reg
+read_monitor_no_loop_flag @@ aica_reg.sv @@ rv = afsel ? {mon_lp, mon_fs, mon_feg} : @@ rv = afsel ? {1'b0, mon_fs, mon_feg} : @@ reg
+read_position @@ aica_reg.sv @@ 9'h005: rv = mon_ca; @@ 9'h005: rv = q; @@ reg
+read_dexe @@ aica_reg.sv @@ 9'h023: rv[0] = 1'b0; @@ 9'h023: rv[0] = q[0]; @@ reg
+read_scipd_place @@ aica_reg.sv @@ 9'h028: rv = {5'd0, scipd[4], 1'b0, scipd[3:0], 5'd0}; @@ 9'h028: rv = {6'd0, scipd, 5'd0}; @@ reg
+read_mcipd_from_sound @@ aica_reg.sv @@ 9'h02e: rv = {5'd0, mcipd[4], 1'b0, mcipd[3:0], 5'd0}; @@ 9'h02e: rv = {5'd0, scipd[4], 1'b0, scipd[3:0], 5'd0}; @@ reg
+read_arm_reset @@ aica_reg.sv @@ 9'h100: rv = {15'd0, arm_rst}; @@ 9'h100: rv = q; @@ reg
+read_level @@ aica_reg.sv @@ 9'h140: rv = {13'd0, lreq}; @@ 9'h140: rv = q; @@ reg
+read_common_outside @@ aica_reg.sv @@ end else if (com) case (ci) @@ end else case (ci) @@ reg
+loop_clear_on_write @@ aica_reg.sv @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h004; @@ assign mon_clr = ph == 2'd1 && !rtc && com && ci == 9'h004; @@ reg
+loop_clear_address @@ aica_reg.sv @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h004; @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h005; @@ reg
+loop_clear_two_clocks @@ aica_reg.sv @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h004; @@ assign mon_clr = ph != 2'd0 && !we && !rtc && com && ci == 9'h004; @@ reg
+answer_with_old_word @@ aica_reg.sv @@ 2'd1:    begin rdata <= rv; ack <= 1'b1; ph <= 2'd2; end @@ 2'd1:    begin ack <= 1'b1; ph <= 2'd2; end\n            2'd2:    begin rdata <= rv; ph <= 2'd0; end @@ reg

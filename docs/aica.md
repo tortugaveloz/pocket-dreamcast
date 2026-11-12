@@ -14,7 +14,7 @@ reasoned figure that has not been built).
 |---|---|---|---|---|---|
 | ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 570-576 alone with the area technique, 641-642 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM, held to the original's cycles |
 | 64 channels (`aica_chan`: address generator, ADPCM, envelopes, LFO, filter, mixer) | **built, verified in simulation** (section 3) | 971-975 alone with the area technique, 1,053-1,056 balanced (measured, 3.6) | 1 | 20 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
-| Registers, timers, interrupts, RTC, the SH-4's side of the bus | not built | 300-500 (estimated) | 0 | 2-4 | channel registers in block RAM |
+| Registers, timers, interrupts, clocks, RTC (`aica_reg`) | **built, verified in simulation** (section 4) | 307-309 alone with the area technique, 338-339 balanced (measured, 4.5) | 0 | 8 | everything written kept in block RAM; the arbiter between the two CPUs is the top level's (not built) |
 | Effects DSP (128 steps a sample) | not built | 500-800 (estimated) | 1-2 | 2-3 | reverb and chorus of the games' sound drivers; could be left out of a first version |
 | Sound RAM, 2 MiB | - | - | - | - | in the SDRAM, shared with main RAM (docs/gpu.md section 9) |
 
@@ -127,8 +127,8 @@ check against a disassembler, directed tests with expectations written by hand, 
 
 | Check | What | Result |
 |---|---|---|
-| `tools/run_arm.sh 1 50 300` | 50 random bare-metal programs (`tools/gen_arm.py`: every data processing form, shifts, conditions, r15 operands, multiplies, every addressing mode, block transfers, PSR access, SWP, exceptions, mode changes, FIQ and IRQ at random instruction counts): the RTL's registers of every mode and the first 256 KiB of RAM against the simulator's, with a synchronous RAM and `cyc` held high, and with a RAM that answers 0-3 clocks later and `cyc` at random (one clock in 16). In both the bench adds up the cycles the core charges and compares the sum with the table of 2.3 written again in the bench (`cost()` in `sim/aica/tb_arm.cpp`, from the instruction word and the multiplier's value); with `cyc` at random it also keeps its own count of cycles given less cycles in the table, which must equal the core's counter at every fetch, and the fetch must go out exactly when that count is above zero; with `cyc` held high the core must never wait | see 2.6 |
-| the same, `user` kind | 50 user-mode programs run three ways: RTL = simulator = `qemu-arm` | see 2.6 |
+| `tools/run_arm.sh 1 10 300` | 10 random bare-metal programs (`tools/gen_arm.py`: every data processing form, shifts, conditions, r15 operands, multiplies, every addressing mode, block transfers, PSR access, SWP, exceptions, mode changes, FIQ and IRQ at random instruction counts): the RTL's registers of every mode and the first 256 KiB of RAM against the simulator's, with a synchronous RAM and `cyc` held high, and with a RAM that answers 0-3 clocks later and `cyc` at random (one clock in 16). In both the bench adds up the cycles the core charges and compares the sum with the table of 2.3 written again in the bench (`cost()` in `sim/aica/tb_arm.cpp`, from the instruction word and the multiplier's value); with `cyc` at random it also keeps its own count of cycles given less cycles in the table, which must equal the core's counter at every fetch, and the fetch must go out exactly when that count is above zero; with `cyc` held high the core must never wait | see 2.6 |
+| the same, `user` kind | 10 user-mode programs run three ways: RTL = simulator = `qemu-arm` | see 2.6 |
 | `tools/arm_check_decode.py` | the class of 200,000 instruction words (`arm7_dec`) against the binutils disassembler; the differences accepted are listed in the script with their reasons (section 2.4's first two rows) | see 2.6 |
 | `tools/run_arm_sys.sh` | six directed tests (`tests/arm/`) with register values written by hand: the lines high from reset, an IRQ into IRQ mode, FIQ and IRQ together, SWI and undefined traps from user mode, the fixed cases of 2.4 | see 2.6 |
 | `tools/arm_mutate.sh` | deliberate bugs (`tools/arm_mutations.txt`), each to be noticed by the test named in its line | see 2.6 |
@@ -142,10 +142,10 @@ Simulation, 2026-11-12, on the core of this commit:
 
 | Check | Result |
 |---|---|
-| `tools/run_arm.sh 1 50 300` | seeds 1-50, both kinds, both memory timings and paces: all match, cycles charged = the table's (the user kind also equal to `qemu-arm`). The regression was 300 seeds until this commit, and the core before the last change (the charge through a register) passed all 300; 50 is the run from now on: every mutation is caught by seeds 1-20 |
+| `tools/run_arm.sh 1 10 300` | seeds 1-10, both kinds, both memory timings and paces: all match, cycles charged = the table's (the user kind also equal to `qemu-arm`). The regression was 300 seeds, then 50 (the core before the charge went through a register passed the 300, this core the 50); 10 is the run from now on, for every small block of the project: every mutation is caught by seeds 1-10 |
 | `tools/arm_check_decode.py` | ARM DECODE PASS (200,000 words; accepted differences: 355 MSR with other bits in its fixed fields, 17,137 compares without S that are neither MRS nor MSR, 941 shifts by register with bit 7 set, all three trap here) |
 | `tools/run_arm_sys.sh` | six directed tests pass (`block_banks` added: the registers a block load with S writes, rotations by a register amount of 32 and its multiples) |
-| `tools/arm_mutate.sh` | 113 mutations, 113 caught, each run against the test its line names (the random programs: seeds 1-20): the 90 of the core (the 18 of the shifter rewritten for the one-place shifter, four added) and 23 of the pace counter (each row of the table of 2.3, the fetch a cycle early, no brake, the counter going past its stop). A 114th, the charge register holding its value in the fetch, changes nothing the core does (no state that charges is followed by the fetch) and was taken out |
+| `tools/arm_mutate.sh` | 113 mutations, 113 caught, each run against the test its line names (the random programs: seeds 1-10; with ten seeds one was missed at first, a block load with S and r15 writing the user's registers, and the generator now makes that return more often, mostly with the link register in its list, and reads the link register after it): the 90 of the core (the 18 of the shifter rewritten for the one-place shifter, four added) and 23 of the pace counter (each row of the table of 2.3, the fetch a cycle early, no brake, the counter going past its stop). A 114th, the charge register holding its value in the fetch, changes nothing the core does (no state that charges is followed by the fetch) and was taken out |
 
 The mutation runs found six gaps in the tests, none in the core; each is closed by an addition to the generator
 (`tools/gen_arm.py`) or by the directed test `block_banks`:
@@ -234,7 +234,8 @@ one multiplier and one shifter used in turn, where the original has them side by
 
 ### 3.5 Verification (measured)
 
-* `tools/run_chan.sh 1 200 3000`: 200 seeds of 3,000 samples, random registers (single-byte writes too), key-on and
+* `tools/run_chan.sh 1 10 3000`: 10 seeds of 3,000 samples (200 seeds until the registers' commit, all equal; 10 from
+  now on, and the 104 mutations are all caught with those ten), random registers (single-byte writes too), key-on and
   key-off at any time, KYONEX during a pass, a memory that answers after 0 to 3 clocks: every sample of both outputs
   and every effects send equal to the model's. About 31 clocks an active channel on average; the longest sample took
   1,939 of the 2,267 clocks.
@@ -257,10 +258,93 @@ for each memory read. If the sound RAM (in the shared SDRAM) answers later than 
 comes late (the next pass starts at once; none is lost). The options are a read started earlier in the channel's
 turn, or the envelope's four states moved into the wait.
 
-## 4. Registers, timers, interrupts, real-time clock
+## 4. Registers, timers, interrupts, clocks, real-time clock (`rtl/aica/aica_reg.sv`)
 
-Not built. The registers are at `0x800000` for the ARM7 and at `0xA0700000` for the SH-4: 64 channels of 0x80 bytes,
-the common registers from `0x2800`, the DSP's from `0x3000`; the real-time clock is at `0xA0710000` for the SH-4.
+### 4.1 What it is
+
+The AICA's registers as the two CPUs see them (at `0x800000` for the ARM7, at `0xA0700000` for the SH-4; the real-time
+clock at `0xA0710000`, SH-4 only), the three timers, the interrupt registers of both CPUs, and the two clocks the rest
+of the block runs on. One bus with one master at a time: the arbiter between the two CPUs is outside (the top level,
+not built).
+
+| Clock | Rate | How |
+|---|---|---|
+| `cyc`, one pulse for each cycle of the sound CPU | 2.8224 MHz | 100 MHz x 441 / 15625, exact: an accumulator of 15 bits |
+| `tick`, one pulse a sample | 44.1 kHz | every 64th `cyc` |
+
+### 4.2 Shape
+
+* **What is written is kept in a block RAM** (4,096 words of 16 bits with byte enables, 8 M10K) and read back from it:
+  the channels, the effect levels, the common registers, the DSP's coefficients, addresses and program. Only what the
+  hardware here uses is also in registers (the timers, the interrupt registers, the volume, the monitor's channel, the
+  sound CPU's reset), and only what does not read as written is read from them. After reset the RAM is cleared, one
+  word a clock (4,096 clocks, 41 us; a request in that time waits).
+* **The bus**: `req` held until `ack`; a write is taken in the request's first clock, the answer comes two clocks
+  later, the next request can start the clock after. A write of a channel's register, of an effect level or of a DSP
+  register is also a strobe (`ch_we`, `fx_we`, `dsp_we`) for the block that keeps its own copy.
+* **Timers**: three counts of 8 bits, each counting once every 2^ctl samples from one shared count of samples, and
+  asking for its interrupt when it goes from 0xff to 0.
+* **Interrupts**: of the eleven sources, the five that exist here are kept (5: written by a CPU; 6, 7, 8: the timers;
+  10: every sample), once for each CPU with its own enables and clears. The sound CPU's line (FIQ) and the line to
+  the SH-4's interrupt controller are each "an enabled source is asked for". `0x2d00` reads the highest level among the
+  sound CPU's enabled, asked-for sources (their level's three bits are in SCILV0-2; sources 7 and up share bit 7's).
+* **The channel monitor** (`0x2810`, `0x2814`): the selected channel's envelope, loop flag and position come from
+  the channel engine at the time of the read; reading `0x2810` clears the loop flag there. The amplitude envelope
+  reads as the notes give it: its 10 bits up to 0x3bf, anything quieter as 0x1fff.
+* **The real-time clock**: 32 bits of seconds, counted from the samples (44,100 a second), set from outside at start
+  (the Pocket's time); it can be written only after a 1 to its third register, and the write of the high half ends that.
+
+### 4.3 Choices where the notes leave one
+
+| Case | Here |
+|---|---|
+| the sound CPU's interrupt line | high while an enabled source is asked for; it falls when the handler clears the source (SCIRE). The write to `0x2d04` is kept and does nothing else |
+| several sources asked for | `0x2d00` reads the highest level |
+| a source asked for in the clock of its clear | stays asked for |
+| a timer written in a sample's clock | has counted first, with the count and the rate it had (and asked, if it was at 0xff) |
+| the timers' registers read | as written, not the running count (the notes are not sure the count reads at all; no use of that read by a game is known) |
+| the three timers' rates | one count of samples for the three: a timer at 2^n starts at the next sample whose number is a multiple of 2^n |
+| `0x2800` read | 0x0010 whatever was written, as the notes say (MONO and MVOL do not read back) |
+| the clock's write enable | cleared by the write of the high half |
+| KYONEX, DEXE | read 0 |
+| the clock in the sound CPU's map (`0x2e00`, `0x2e04`) | not built: it reads what was written there; the SH-4's `0xA0710000` is the one the system uses |
+| the AICA's own DMA, MIDI, the external interrupt, interrupt sources 0-4 and 9 | not built: the DMA's registers are kept and read back and nothing moves, the MIDI status reads "nothing received, nothing to send" |
+| the DSP's work memories (`0x4000`-`0x7fff`) | read 0 here; the writes go to the DSP's strobe |
+
+### 4.4 Verification (measured)
+
+* The reference is `sim/aica/aica_reg_model.h`, written from the notes of section 5 and the table above, not from the
+  RTL: a word for each register and the few rules (what a write sets and clears, what a sample does, what each register
+  reads).
+* `tools/run_reg.sh 1 10`: 10 seeds of 20 million clocks (about 24,500 requests and 8,821 samples each) of random
+  reads and writes over the whole map with any byte enables, a quarter of them started in a sample's own clock (the
+  timers and the interrupt registers), the monitor's inputs changing, the RAM full of other values before reset. In
+  every clock: both lines, the reset, the volume, the monitored channel, the three strobes, the loop flag's clear, the
+  moment of the answer; every read's word; the two clocks against their definitions. All equal.
+* The same script runs a directed sequence with the expected values written by hand, without the model: reset values,
+  each timer's interrupt at its sample and not one before, levels, clears, the second CPU's side, the strobes, the
+  monitor, the clock (no write without the enable, the second after 44,100 samples and not one before, the carry
+  into the high half), a request made while the RAM is being cleared. It passes, and measures 44,100.0 samples a
+  second of 100 MHz clocks.
+* `tools/arm_mutate.sh tools/reg_mutations.txt`: 105 mutations, all caught on the final bench. Three were missed on
+  the way and each one was a hole in the bench, not an equivalent mutant: the clearing of the RAM's upper half and of
+  its high bytes (the bench wrote its garbage before the RAM's initial block ran, so there was nothing to clear), and
+  a request taken during the clearing (no request was made that early; the directed sequence now makes one).
+* Found on the way, by reading the notes again after the first version (written from memory of them): `0x2800`
+  read back MONO and MVOL, and the envelope was read three bits higher with no 0x1fff. Both now follow the notes, in
+  the RTL, the model and the directed sequence.
+* Found on the way, by the requests started in a sample's clock: the RTL and the model disagreed about a timer
+  written in that clock (the RTL counted it with the old rate and dropped its interrupt, the model did not count it).
+  Neither followed from the notes; the rule of 4.3 is the one with less logic, and both now follow it.
+* Not verified: against a real AICA (the choices of 4.3 are readings, not measurements); the block with the two CPUs
+  and the arbiter; a whole second in the random runs (the clock's count is in the directed sequence only).
+
+### 4.5 Results (measured, the block alone, 100 MHz constraint, two seeds a mode)
+
+| Fit | ALMs | Registers | M10K | DSP | Fmax 85 C, register to register | Worst setup slack (paths from the bus's ports, with their modelled delays) |
+|---|---|---|---|---|---|---|
+| balanced (seeds 1, 2) | 339 / 338 | 199 / 212 | 8 | 0 | 135.8 / 138.1 MHz | +1.44 / +1.64 ns |
+| synthesis technique "area" (seeds 1, 2) | 307 / 309 | 208 / 204 | 8 | 0 | 136.2 / 129.5 MHz | +2.17 / +1.76 ns |
 
 ## 5. Sources
 

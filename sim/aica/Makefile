@@ -16,5 +16,10 @@ CHAN = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_chan.sv
 chan: build_chan/Vaica_chan
 build_chan/Vaica_chan: $(CHAN) tb_chan.cpp aica_model.h
 	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module aica_chan --Mdir build_chan $(CHAN) tb_chan.cpp
+# the registers, timers, interrupts and clocks against the model (aica_reg_model.h)
+REG = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_reg.sv
+reg: build_reg/Vaica_reg
+build_reg/Vaica_reg: $(REG) tb_reg.cpp aica_reg_model.h
+	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module aica_reg --Mdir build_reg $(REG) tb_reg.cpp
 clean:
 	rm -rf build_*
