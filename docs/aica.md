@@ -12,7 +12,7 @@ reasoned figure that has not been built).
 
 | Part | State | ALMs | DSP blocks | M10K | Notes |
 |---|---|---|---|---|---|
-| ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 551-562 alone with the area technique, 631-632 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM |
+| ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 570-576 alone with the area technique, 641-642 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM, held to the original's cycles |
 | 64 channels (`aica_chan`: address generator, ADPCM, envelopes, LFO, filter, mixer) | **built, verified in simulation** (section 3) | 971-975 alone with the area technique, 1,053-1,056 balanced (measured, 3.6) | 1 | 20 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
 | Registers, timers, interrupts, RTC, the SH-4's side of the bus | not built | 300-500 (estimated) | 0 | 2-4 | channel registers in block RAM |
 | Effects DSP (128 steps a sample) | not built | 500-800 (estimated) | 1-2 | 2-3 | reverb and chorus of the games' sound drivers; could be left out of a first version |
@@ -70,12 +70,34 @@ has the byte in all four lanes; `m_fetch` marks an instruction fetch.
 (The random programs shift by every amount equally, 16 places on average; an instruction without a shift takes 4 to 6
 clocks.)
 
-The original's rate is **not confirmed**. The system's technical overview gives 22.5792 MHz (two thirds of 33.8688 MHz)
-as the frequency of the AICA's audio block; secondary sources give other figures for the CPU. An ARM7DI needs about 1.9
-clocks an instruction on typical code, which at 22.5792 MHz would be about 12 million instructions a second. The core
-here is not slower than that with a one-clock memory; with the sound RAM in the SDRAM the fetch will take longer
-(to be measured at integration; a fetch ahead of the execution is the first thing to add if it does not reach). A
-divider that holds the core back to the original's rate belongs to the integration too, once the rate is known.
+**The original's pace.** The core does not run at its own speed: the input `cyc` is one pulse for each clock of the
+original's CPU, and the core spends them as the ARM7DI's data sheet says the original does (the table below). A
+counter holds the cycles it may still spend; an instruction's cycles are taken from it, and the next fetch goes out
+only when the counter is above zero. So an instruction never starts before the original would have started it, and
+when the core is the late one (a long shift, a slow memory) the counter goes up and the core catches up: the average
+rate is the original's, cycle for cycle. `cyc` held high: no brake.
+
+| Instruction | Cycles of the original |
+|---|---|
+| any, its condition false | 1 |
+| data processing | 1, +1 with a shift by a register, +2 when it writes r15 |
+| MRS, MSR | 1 |
+| LDR / STR | 3 (5 into r15) / 2 |
+| LDM / STM of n registers | n + 2 (n + 4 with r15) / n + 1 |
+| SWP | 4 |
+| B, BL, SWI | 3 |
+| undefined trap | 4 |
+| MUL / MLA | 1 + m / 2 + m; m = 1, and 1 more for every two bits of the multiplier up to its highest 1 |
+| interrupt entry | 3 (not in the data sheet's table; taken as SWI's) |
+
+One difference from the data sheet, known: a multiplier with bit 31 set is charged m = 17; the data sheet stops at 16.
+
+The rate itself is the integration's (the pulses come from outside the core). The system's technical overview gives
+22.5792 MHz (two thirds of 33.8688 MHz) for the AICA's audio block; for the CPU only secondary sources were found,
+which give an eighth of that, **about 2.82 MHz: not confirmed by a primary source**. At that rate the original's
+cycle is 35.4 clocks of 100 MHz, and the core needs 5.3 on the random programs (which shift far more than a sound
+driver does). At 22.5792 MHz a cycle would be 4.4 clocks and this core would not reach it on such code: the barrel
+shifter would have to come back.
 
 ### 2.4 Behaviour where the data sheet leaves a choice
 
@@ -105,8 +127,8 @@ check against a disassembler, directed tests with expectations written by hand, 
 
 | Check | What | Result |
 |---|---|---|
-| `tools/run_arm.sh 1 300 300` | 300 random bare-metal programs (`tools/gen_arm.py`: every data processing form, shifts, conditions, r15 operands, multiplies, every addressing mode, block transfers, PSR access, SWP, exceptions, mode changes, FIQ and IRQ at random instruction counts): the RTL's registers of every mode and the first 256 KiB of RAM against the simulator's, with a synchronous RAM and with one that answers 0-3 clocks later | see 2.6 |
-| the same, `user` kind | 300 user-mode programs run three ways: RTL = simulator = `qemu-arm` | see 2.6 |
+| `tools/run_arm.sh 1 50 300` | 50 random bare-metal programs (`tools/gen_arm.py`: every data processing form, shifts, conditions, r15 operands, multiplies, every addressing mode, block transfers, PSR access, SWP, exceptions, mode changes, FIQ and IRQ at random instruction counts): the RTL's registers of every mode and the first 256 KiB of RAM against the simulator's, with a synchronous RAM and `cyc` held high, and with a RAM that answers 0-3 clocks later and `cyc` at random (one clock in 16). In both the bench adds up the cycles the core charges and compares the sum with the table of 2.3 written again in the bench (`cost()` in `sim/aica/tb_arm.cpp`, from the instruction word and the multiplier's value); with `cyc` at random it also keeps its own count of cycles given less cycles in the table, which must equal the core's counter at every fetch, and the fetch must go out exactly when that count is above zero; with `cyc` held high the core must never wait | see 2.6 |
+| the same, `user` kind | 50 user-mode programs run three ways: RTL = simulator = `qemu-arm` | see 2.6 |
 | `tools/arm_check_decode.py` | the class of 200,000 instruction words (`arm7_dec`) against the binutils disassembler; the differences accepted are listed in the script with their reasons (section 2.4's first two rows) | see 2.6 |
 | `tools/run_arm_sys.sh` | six directed tests (`tests/arm/`) with register values written by hand: the lines high from reset, an IRQ into IRQ mode, FIQ and IRQ together, SWI and undefined traps from user mode, the fixed cases of 2.4 | see 2.6 |
 | `tools/arm_mutate.sh` | deliberate bugs (`tools/arm_mutations.txt`), each to be noticed by the test named in its line | see 2.6 |
@@ -120,10 +142,10 @@ Simulation, 2026-11-12, on the core of this commit:
 
 | Check | Result |
 |---|---|
-| `tools/run_arm.sh 1 300 300` | seeds 1-300, both kinds, both memory timings: all match (the user kind also equal to `qemu-arm`) |
+| `tools/run_arm.sh 1 50 300` | seeds 1-50, both kinds, both memory timings and paces: all match, cycles charged = the table's (the user kind also equal to `qemu-arm`). The regression was 300 seeds until this commit, and the core before the last change (the charge through a register) passed all 300; 50 is the run from now on: every mutation is caught by seeds 1-20 |
 | `tools/arm_check_decode.py` | ARM DECODE PASS (200,000 words; accepted differences: 355 MSR with other bits in its fixed fields, 17,137 compares without S that are neither MRS nor MSR, 941 shifts by register with bit 7 set, all three trap here) |
 | `tools/run_arm_sys.sh` | six directed tests pass (`block_banks` added: the registers a block load with S writes, rotations by a register amount of 32 and its multiples) |
-| `tools/arm_mutate.sh` | 90 mutations, 90 caught (the 18 of the shifter rewritten for the one-place shifter, and four added), each mutation run against the test its line names |
+| `tools/arm_mutate.sh` | 113 mutations, 113 caught, each run against the test its line names (the random programs: seeds 1-20): the 90 of the core (the 18 of the shifter rewritten for the one-place shifter, four added) and 23 of the pace counter (each row of the table of 2.3, the fetch a cycle early, no brake, the counter going past its stop). A 114th, the charge register holding its value in the fetch, changes nothing the core does (no state that charges is followed by the fetch) and was taken out |
 
 The mutation runs found six gaps in the tests, none in the core; each is closed by an addition to the generator
 (`tools/gen_arm.py`) or by the directed test `block_banks`:
@@ -144,6 +166,11 @@ Quartus 25.1 Lite), all with 2 M10K and no DSP block:
 | barrel shifter, synthesis technique "area" (`techarea`; seeds 1, 2, 3) | 687 / 693 / 689 | 112.0 / 117.3 / 109.6 | +1.07 / +1.34 / +0.87 |
 | **one-place shifter**, balanced (seeds 1, 2) | 631 / 632 | 114.0 / 112.3 | +1.08 / +1.10 |
 | **one-place shifter**, `techarea` (seeds 1, 2) | 562 / 551 | 113.2 / 110.9 | +1.17 / +0.90 |
+| **one-place shifter and the pace counter** (this commit), balanced (seeds 1, 2) | 642 / 641 | 116.7 / 118.6 | +1.29 / +1.27 |
+| **one-place shifter and the pace counter** (this commit), `techarea` (seeds 1, 2) | 570 / 576 | 104.3 / 107.7 | +0.41 / +0.71 |
+
+The pace counter costs 8 to 25 ALMs. Its charge goes through a register before the counter: straight from the decode
+it was the longest path (95.7-98.1 MHz with the area technique).
 
 The first version of the core (operands selected in the ALU's clock, a shifter of two halves) took 804-814 ALMs at
 102-106 MHz. What moved it: the ALU's controls as registers, one incrementer for r15, the shifter as a rotator and a

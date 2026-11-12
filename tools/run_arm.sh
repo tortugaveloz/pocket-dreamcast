@@ -2,7 +2,8 @@
 # run_arm.sh <seed-first> <seed-last> [items] [tb-options...]
 #   random ARM programs (tools/gen_arm.py), two for each seed:
 #     full: the bare image with exceptions, modes and interrupts: tools/arm_iss.py against the RTL testbench
-#           (with a synchronous RAM, and with one that answers 0 to 3 clocks later at random);
+#           (with a synchronous RAM and no brake, and with a RAM that answers 0 to 3 clocks later at random and the
+#           original's cycles arriving at random; both also count the cycles charged against the data sheet's table);
 #     user: the user-mode subset, also against qemu-arm (a second opinion on the simulator's reading of the architecture).
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,8 +39,8 @@ PY
       dd if=$d/i.mem bs=256 skip=$((0x200)) count=$((0x21)) 2>/dev/null | cmp -s - $d/q.dump || { echo "seed $s user: ISS and qemu differ"; fail=1; }
     fi
     for w in 0 3; do
-      $SIM $d/r.bin +dump=$d/v$w ${fiq:+"+fiq=$fiq"} ${irq:+"+irq=$irq"} +wait=$w +lat=$((w ? 0 : 1)) +seed=$s +maxcyc=20000000 "$@" > $d/v$w.log
-      if ! cmp -s $d/i.reg $d/v$w.reg || ! cmp -s $d/i.mem $d/v$w.mem; then echo "seed $s $kind: MISMATCH (wait $w) $(tail -1 $d/v$w.log)"; fail=1; fi
+      $SIM $d/r.bin +dump=$d/v$w ${fiq:+"+fiq=$fiq"} ${irq:+"+irq=$irq"} +wait=$w +lat=$((w ? 0 : 1)) +pace=$((w ? -1 : 0)) +seed=$s +maxcyc=20000000 "$@" > $d/v$w.log
+      if ! cmp -s $d/i.reg $d/v$w.reg || ! cmp -s $d/i.mem $d/v$w.mem || grep -q DIFFERENT $d/v$w.log; then echo "seed $s $kind: MISMATCH (wait $w) $(tail -1 $d/v$w.log)"; fail=1; fi
     done
   done
 done

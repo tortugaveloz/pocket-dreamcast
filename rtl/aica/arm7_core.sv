@@ -9,6 +9,10 @@
 // a read's word is on `m_rdata` in that clock (always the aligned 32-bit word: the core takes the byte or rotates).
 // A byte store has the byte in all four lanes of `m_wdata`. `m_fetch`: the request is an instruction fetch.
 //
+// Pace: `cyc` is one pulse for each clock of the original's CPU (about 2.82 MHz). Each instruction is charged the
+// cycles the ARM7DI's data sheet gives it, and the next fetch waits until they have gone by: the core runs the sound
+// driver at the original's rate, not at its own. `cyc` held high: no brake.
+//
 // Register RAM index: {bank[2:0], r[3:0]}. Bank 0 = user registers; 1 = FIQ (r8-r14), 2 = IRQ, 3 = SVC, 4 = ABT,
 // 5 = UND (r13, r14). Slot 15 of a mode's bank holds its SPSR: register number 15 at the RAM's ports is the SPSR of the
 // mode (r15 itself is `pcf`, the address of the next instruction, and never comes from the RAM).
@@ -17,6 +21,7 @@ module arm7_core (
     input  logic        rst,        // synchronous; while high the core is held at the reset vector
     input  logic        fiq,
     input  logic        irq,
+    input  logic        cyc,        // a clock of the original's CPU has gone by
     output logic        m_req,
     output logic        m_we,
     output logic        m_byte,
@@ -168,10 +173,42 @@ module arm7_core (
         alu_v = (xa[31] == xb[31]) && (sum[31] != xa[31]);
     end
 
+    // ------------------------------------------------------------------------------------------ the original's pace
+    // `cr`: the original's cycles the core may still spend (negative: spent ahead; positive: the core is the one that
+    // is late, and it catches up). It stops at 31, which a paced core does not reach. The data sheet's table: 1 an instruction (also one that does not run); +1 a shift
+    // by a register; +2 a write to r15; a load 3, a store 2; a block load n + 2, a block store n + 1; SWP 4; a branch,
+    // SWI and an interrupt 3; the undefined trap 4; a multiply 1 + m (+1 with the addition), m = 1 and one more for
+    // every two bits of the multiplier (the data sheet stops at 16; here a multiplier with bit 31 set is charged 17).
+    logic signed [5:0] cr;
+    logic [4:0]  chg, chgr, dcost;                  // chgr: the charge, taken a clock later (the decode is not in the counter's path)
+    logic        mt;
+    wire         go = cr > 6'sd0;
+    always_comb begin
+        if (d_und)               dcost = 5'd3;
+        else if (d_swi)          dcost = 5'd2;
+        else if (d_mul)          dcost = 5'd1 + 5'(ir[21]);
+        else if (d_swp)          dcost = 5'd3;
+        else if (d_mrs || d_msr) dcost = 5'd0;
+        else if (d_dp)           dcost = 5'(d_dprs) + (rd == 4'd15 && ir[24:23] != 2'b10 ? 5'd2 : 5'd0);
+        else if (d_ls)           dcost = !ir[20] ? 5'd1 : rd == 4'd15 ? 5'd4 : 5'd2;
+        else if (d_lm)           dcost = lcnt + 5'(ir[20]) + (ir[20] && ir[15] ? 5'd2 : 5'd0);
+        else                     dcost = 5'd2;
+        chg = 5'd0;
+        if (st == S_FETCH && m_ack) chg = take_fiq || take_irq ? 5'd3 : 5'd1;
+        if (st == S_DEC && cond)    chg = dcost;
+        if (st == S_M1 && res != 32'd0 && mt) chg = 5'd1;
+    end
+    always_ff @(posedge clk) begin
+        chgr <= chg;
+        cr <= cr + 6'(cyc && cr != 6'sd31) - 6'(chgr);
+        mt <= st == S_M1 && !mt;
+        if (st == S_RST) begin cr <= '0; chgr <= '0; end
+    end
+
     // ------------------------------------------------------------------------------------------ memory port
     wire [31:0] dadr = ra;                                      // the data address (a pre-indexed one is moved to ra)
     wire        st_r15 = st == S_MEM ? rd == 4'd15 : lreg == 4'd15;
-    assign m_req   = st == S_FETCH || st == S_MEM || st == S_LM1 || st == S_SW1 || st == S_SW2;
+    assign m_req   = (st == S_FETCH && go) || st == S_MEM || st == S_LM1 || st == S_SW1 || st == S_SW2;
     assign m_fetch = st == S_FETCH;
     assign m_we    = (st == S_MEM || st == S_LM1) ? !ir[20] : st == S_SW2;
     assign m_byte  = (st == S_MEM || st == S_SW1 || st == S_SW2) && ir[22];

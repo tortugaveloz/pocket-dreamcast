@@ -45,6 +45,28 @@ static int bank_of(int mode, int r) {
     return 0;
 }
 static uint32_t slot(int bank, int r) { return R(u_ra)->mem[bank * 16 + r]; }
+static uint32_t cpsr();
+// the ARM7DI data sheet's cycles for the instruction in the decode (classes: the core's decoder, checked on its own)
+static int cost() {
+    uint32_t ir = R(ir);
+    if (!R(cond)) return 1;
+    int rd = ir >> 12 & 15, n = __builtin_popcount(ir & 0xffff);
+    bool L = ir >> 20 & 1;
+    if (R(d_und)) return 4;
+    if (R(d_swi)) return 3;
+    if (R(d_mul)) {
+        uint32_t v = slot(bank_of(R(mode), ir >> 8 & 15), ir >> 8 & 15);
+        if ((ir >> 8 & 15) == 15) return -100000;               // not generated
+        int bits = v ? 32 - __builtin_clz(v) : 0;
+        return 1 + 1 + bits / 2 + (ir >> 21 & 1);               // m = 1 + bits / 2 (17, not 16, with bit 31 set)
+    }
+    if (R(d_swp)) return 4;
+    if (R(d_mrs) || R(d_msr)) return 1;
+    if (R(d_dp)) return 1 + R(d_dprs) + (rd == 15 && (ir >> 23 & 3) != 2 ? 2 : 0);
+    if (R(d_ls)) return L ? (rd == 15 ? 5 : 3) : 2;
+    if (R(d_lm)) return L ? n + 2 + (ir >> 15 & 1 ? 2 : 0) : n + 1;
+    return 3;
+}
 static uint32_t cpsr() {
     uint32_t n = R(fn), z = R(fz);
     if (R(nzp)) { n = R(res) >> 31; z = R(res) == 0; }
@@ -66,6 +88,10 @@ int main(int argc, char **argv) {
     long maxcyc = (a = arg(argc, argv, "+maxcyc=")) ? atol(a) : 100000000;
     uint32_t memlen = (a = arg(argc, argv, "+memlen=")) ? strtoul(a, 0, 16) : 0x40000;
     srand((a = arg(argc, argv, "+seed=")) ? atoi(a) : 1);
+    double pace = (a = arg(argc, argv, "+pace=")) ? atof(a) : 0, pacc = 0;     // clocks for each `cyc` (0: always, < 0: random)
+    long charged = 0, expect = 0, bal = 0;                      // bal: cycles given less cycles in the table
+    int stp = 0, c;
+    const char *why = nullptr;
     FILE *tr = (a = arg(argc, argv, "+trace=")) ? fopen(a, "w") : nullptr;
     const char *dump = arg(argc, argv, "+dump=");
 
@@ -83,6 +109,9 @@ int main(int argc, char **argv) {
     for (; cyc < maxcyc; cyc++) {
         top->clk = 1; top->eval();
         if (halt && R(st) == S_FETCH) break;
+        c = R(st) == 14 && stp == S_FETCH ? 3 : R(st) == S_DEC ? cost() : 0;   // S_X1 straight from the fetch: an interrupt
+        expect += c; bal -= c;
+        stp = R(st);
         if (R(st) == S_DEC) {
             if (tr) {
                 fprintf(tr, "%08x %08x", (uint32_t)(R(pcf) - 1) << 2, cpsr());
@@ -124,7 +153,21 @@ int main(int argc, char **argv) {
                 }
             }
         }
+        if (pace == 0) top->cyc = 1;
+        else if (pace < 0) top->cyc = rand() % 16 == 0;              // the core needs about 6 clocks a cycle
+        else { pacc += 1; top->cyc = pacc >= pace; if (top->cyc) pacc -= pace; }
         top->clk = 0; top->eval();
+        charged += R(chg);                                      // what the coming clock edge takes
+        // the brake: in the fetch every charge is in, so the core's credit is the bench's, and the fetch goes out
+        // exactly when there is a cycle to spend; with `cyc` held high the core never waits
+        if (R(st) == S_FETCH && !halt && !why) {
+            int cr = (R(cr) ^ 32) - 32;
+            if (pace != 0 && cr != bal) why = "the credit is not the cycles given less the table's";
+            if (pace != 0 && top->m_req != (bal >= 1)) why = "a fetch without a cycle to spend, or none with one";
+            if (pace == 0 && icount >= 16 && !top->m_req) why = "the core waits with cyc held high";
+        }
+        if (pace != 0 && bal >= 31) why = "the bench's pace let the credit reach its stop";
+        if (R(st) == 0) bal = 0; else bal += top->cyc;          // S_RST clears the credit
     }
     if (dump) {
         std::string p(dump);
@@ -144,6 +187,10 @@ int main(int argc, char **argv) {
         fclose(o);
     }
     if (tr) fclose(tr);
+    printf("cycles of the original charged: %ld, by the data sheet's table: %ld%s\n", charged, expect,
+           charged == expect ? "" : "  DIFFERENT");
+    if (charged != expect) bad = true;
+    if (why) { printf("PACE DIFFERENT: %s\n", why); bad = true; }
     printf("%s after %ld instructions, %ld clocks (%.2f clocks an instruction)\n", bad ? "STOPPED" : halt ? "halted" : "TIMEOUT",
            icount, cyc, icount ? (double)cyc / icount : 0.0);
     return halt && !bad ? 0 : 1;

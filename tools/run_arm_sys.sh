@@ -22,8 +22,8 @@ for src in "$@"; do
       grep -qx "${e%%=*} ${e#*=}" $d/i.reg || why="$why ${e%%=*} is $(sed -n "s/^${e%%=*} //p" $d/i.reg), expected ${e#*=};"
     done < <(grep '^@ expect ' $src)
     for w in 0 3; do
-      $SIM $d/t.bin +dump=$d/v$w ${fiq:+"+fiq=$fiq"} ${irq:+"+irq=$irq"} +wait=$w +lat=$((w ? 0 : 1)) +maxcyc=1000000 > $d/v$w.log
-      cmp -s $d/i.reg $d/v$w.reg && cmp -s $d/i.mem $d/v$w.mem || why="$why RTL differs from the simulator (wait $w): $(diff $d/i.reg $d/v$w.reg | grep '^>' | head -3 | tr '\n' ' ');"
+      $SIM $d/t.bin +dump=$d/v$w ${fiq:+"+fiq=$fiq"} ${irq:+"+irq=$irq"} +wait=$w +lat=$((w ? 0 : 1)) +pace=$((w ? -1 : 0)) +maxcyc=1000000 > $d/v$w.log
+      cmp -s $d/i.reg $d/v$w.reg && cmp -s $d/i.mem $d/v$w.mem && ! grep -q DIFFERENT $d/v$w.log || why="$why RTL differs from the simulator (wait $w): $(diff $d/i.reg $d/v$w.reg | grep '^>' | head -3 | tr '\n' ' ');"
     done
   fi
   if [ -z "$why" ]; then echo "$n: pass"; else echo "$n: FAIL ($why)"; rc=1; fi

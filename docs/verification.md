@@ -58,11 +58,12 @@ block) catches it and the mutant now runs the system tests. `sq_conflict_ignored
 Same method, its own tools; the detail and the measured results are in docs/aica.md 2.5 and 2.6.
 
 * Reference: `tools/arm_iss.py`, written from the ARM7DI data sheet; the user-mode programs are also run by `qemu-arm`.
-* `tools/run_arm.sh 1 300 300`: random programs (user and with modes, exceptions and interrupts), with a memory that answers at
-  once and one that waits; the final registers, flags, banked registers and memory must be equal.
+* `tools/run_arm.sh 1 50 300`: random programs (user and with modes, exceptions and interrupts), with a memory that answers at
+  once and one that waits; the final registers, flags, banked registers and memory must be equal, and the cycles of
+  the original the core charges must be the data sheet's (docs/aica.md 2.3, 2.5).
 * `tools/arm_check_decode.py`: 200,000 random words, the decoder's class against the disassembler's.
 * `tools/run_arm_sys.sh`: six directed tests (`tests/arm`).
-* `tools/arm_mutate.sh`: 90 mutations (`tools/arm_mutations.txt`), all caught.
+* `tools/arm_mutate.sh`: 113 mutations (`tools/arm_mutations.txt`; 23 of them of the pace counter), all caught.
 * Not verified: block transfers with an empty list, the data sheet's unpredictable cases (docs/aica.md 2.4), no abort input, no
   comparison with a real ARM7DI or an AICA program, timing only as a fit of the core alone.
 

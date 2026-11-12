@@ -88,3 +88,26 @@ rrx_takes_one_place @@ arm7_core.sv @@ ir[7] || ir[11:5] == {5'd0, ROR}}; @@ ir[
 ror_fill @@ arm7_core.sv @@ sty == ASR ? rb[31] : sty == ROR && rb[0]; @@ sty == ASR ? rb[31] : 1'b0; @@ rand
 load_shift_half_the_places @@ arm7_core.sv @@ if (sgo) begin rb <= step; sa <= sa - 6'd1; end\n                else begin @@ if (sgo) begin rb <= step; sa <= sa - 6'd2; end\n                else begin @@ rand
 multiply_shifts_right @@ arm7_core.sv @@ wire         sleft = sty == LSL; @@ wire         sleft = sty == LSL && st != S_M1; @@ rand
+pace_fetch_one_cycle_early @@ arm7_core.sv @@ wire         go = cr > 6'sd0; @@ wire         go = cr >= 6'sd0; @@ rand
+pace_no_brake @@ arm7_core.sv @@ assign m_req   = (st == S_FETCH && go) || st == S_MEM @@ assign m_req   = st == S_FETCH || st == S_MEM @@ rand
+pace_credit_wraps @@ arm7_core.sv @@ 6'(cyc && cr != 6'sd31) @@ 6'(cyc) @@ rand
+pace_fetch_free @@ arm7_core.sv @@ chg = take_fiq || take_irq ? 5'd3 : 5'd1; @@ chg = take_fiq || take_irq ? 5'd3 : 5'd0; @@ rand
+pace_interrupt_as_an_instruction @@ arm7_core.sv @@ chg = take_fiq || take_irq ? 5'd3 : 5'd1; @@ chg = 5'd1; @@ rand
+pace_failed_condition_charged @@ arm7_core.sv @@ if (st == S_DEC && cond)    chg = dcost; @@ if (st == S_DEC)    chg = dcost; @@ rand
+pace_undefined @@ arm7_core.sv @@ if (d_und)               dcost = 5'd3; @@ if (d_und)               dcost = 5'd2; @@ rand
+pace_swi @@ arm7_core.sv @@ else if (d_swi)          dcost = 5'd2; @@ else if (d_swi)          dcost = 5'd1; @@ rand
+pace_mla @@ arm7_core.sv @@ dcost = 5'd1 + 5'(ir[21]); @@ dcost = 5'd1; @@ rand
+pace_swp @@ arm7_core.sv @@ else if (d_swp)          dcost = 5'd3; @@ else if (d_swp)          dcost = 5'd2; @@ rand
+pace_psr @@ arm7_core.sv @@ else if (d_mrs || d_msr) dcost = 5'd0; @@ else if (d_mrs || d_msr) dcost = 5'd1; @@ rand
+pace_shift_by_register @@ arm7_core.sv @@ dcost = 5'(d_dprs) + (rd == 4'd15 @@ dcost = (rd == 4'd15 @@ rand
+pace_compare_with_rd_15 @@ arm7_core.sv @@ (rd == 4'd15 && ir[24:23] != 2'b10 ? 5'd2 : 5'd0); @@ (rd == 4'd15 ? 5'd2 : 5'd0); @@ rand
+pace_write_to_r15 @@ arm7_core.sv @@ (rd == 4'd15 && ir[24:23] != 2'b10 ? 5'd2 : 5'd0); @@ 5'd0; @@ rand
+pace_store @@ arm7_core.sv @@ dcost = !ir[20] ? 5'd1 : rd == 4'd15 ? 5'd4 : 5'd2; @@ dcost = rd == 4'd15 ? 5'd4 : 5'd2; @@ rand
+pace_load_r15 @@ arm7_core.sv @@ dcost = !ir[20] ? 5'd1 : rd == 4'd15 ? 5'd4 : 5'd2; @@ dcost = !ir[20] ? 5'd1 : 5'd2; @@ rand
+pace_block_load @@ arm7_core.sv @@ dcost = lcnt + 5'(ir[20]) + (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ dcost = lcnt + (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ rand
+pace_block_load_r15 @@ arm7_core.sv @@ dcost = lcnt + 5'(ir[20]) + (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ dcost = lcnt + 5'(ir[20]); @@ rand
+pace_block_store_r15 @@ arm7_core.sv @@ (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ (ir[15] ? 5'd2 : 5'd0); @@ rand
+pace_branch @@ arm7_core.sv @@ else                     dcost = 5'd2; @@ else                     dcost = 5'd1; @@ rand
+pace_multiply_every_bit @@ arm7_core.sv @@ if (st == S_M1 && res != 32'd0 && mt) chg = 5'd1; @@ if (st == S_M1 && res != 32'd0) chg = 5'd1; @@ rand
+pace_multiply_other_bit @@ arm7_core.sv @@ mt <= st == S_M1 && !mt; @@ mt <= !(st == S_M1 && !mt); @@ rand
+pace_multiply_flat @@ arm7_core.sv @@ if (st == S_M1 && res != 32'd0 && mt) chg = 5'd1; @@ if (1'b0) chg = 5'd1; @@ rand
