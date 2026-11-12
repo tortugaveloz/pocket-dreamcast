@@ -15,11 +15,13 @@ CPU = ../../rtl/sh4_pkg.sv ../../rtl/sh4_fp_pkg.sv ../../rtl/sh4_decode.sv ../..
 GPU = ../../rtl/gpu/gpu_spg.sv ../../rtl/gpu/gpu_fbread.sv ../../rtl/gpu/gpu_video.sv ../../rtl/gpu/gpu_ta_pkg.sv ../../rtl/gpu/gpu_ta.sv ../../rtl/gpu/gpu_yuv.sv ../../rtl/gpu/gpu_olw.sv ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_tdpram.sv ../../rtl/gpu/gpu_delay.sv \
       ../../rtl/gpu/isp_tile.sv ../../rtl/gpu/tsp_shade.sv ../../rtl/gpu/tsp_texel.sv ../../rtl/gpu/tsp_tcache.sv \
       ../../rtl/gpu/tsp_front.sv ../../rtl/gpu/gpu_top.sv
+AICA = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_sdpram.sv ../../rtl/aica/arm7_core.sv ../../rtl/aica/aica_reg.sv \
+       ../../rtl/aica/aica_chan.sv ../../rtl/aica/aica_dsp.sv ../../rtl/aica/aica_mix.sv ../../rtl/aica/aica_top.sv
 SOC = ../../rtl/soc/dc_sb.sv ../../rtl/soc/dc_vram_arb.sv ../../rtl/soc/dc_top.sv
 VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../gpu
 
 all: $(B)/Vdc_top
-$(B)/Vdc_top: $(CPU) $(GPU) $(SOC) tb_soc.cpp ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h
-	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module dc_top -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GTA_INTERIM=$(TA_INTERIM) --Mdir $(B) $(CPU) $(GPU) $(SOC) tb_soc.cpp
+$(B)/Vdc_top: $(CPU) $(GPU) $(AICA) $(SOC) tb_soc.cpp ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module dc_top -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GTA_INTERIM=$(TA_INTERIM) --Mdir $(B) $(CPU) $(GPU) $(AICA) $(SOC) tb_soc.cpp
 clean:
 	rm -rf build build_s1 build_i build_s1_i

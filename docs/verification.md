@@ -128,6 +128,13 @@ The detail and the measured results are in docs/aica.md 8.4 and 8.5.
 * Not verified: a game's sound driver; the block inside `dc_top` with the real sound RAM; register writes in the
   middle of a pass.
 
+### In `dc_top`
+
+docs/soc.md 2.5 and 4. `tools/soc_smoke.sh`, part E: the main CPU's words, half and byte in the sound RAM, a channel
+register, a fixed register, the real-time clock, five words of ARM code run by the sound CPU, the interrupt line in
+SB_ISTEXT bit 1; the testbench's sound RAM waits 0-3 clocks and checks the protocol and the sample rate.
+`tools/soc_mutate.sh`: ten mutations of the glue (`tools/soc_mutations.txt`, the last ten), 10 of 10 caught.
+
 ## Not verified
 
 * No test on a real Dreamcast program or on hardware; no comparison with a real SH7750/SH7091.

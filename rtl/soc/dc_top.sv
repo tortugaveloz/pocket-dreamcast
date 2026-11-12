@@ -1,11 +1,13 @@
-// dc_top: the SH-4 (sh4_top) and the PowerVR2 as far as it is built (gpu_top) on one 100 MHz clock, with the glue between
-// them (docs/soc.md). Everything the glue does not decode is left to the external ports.
+// dc_top: the SH-4 (sh4_top), the PowerVR2 as far as it is built (gpu_top) and the sound block (aica_top) on one 100 MHz
+// clock, with the glue between them (docs/soc.md). Everything the glue does not decode is left to the external ports.
 //
 // Physical map of the SH-4's bus (29 bits; docs/soc.md 2 for the sources):
 //   area 0  0x005F8000-0x005F9FFF  PVR registers and palette        -> gpu_top's register port
 //           0x005F6880-0x005F688F  SB_TFREM, LMMODE0, LMMODE1, FFST  -> dc_sb
 //           0x005F6900-0x005F693F  SB_ISTNRM/EXT/ERR, IML2/4/6       -> dc_sb (drives the IRL inputs at levels 6, 4, 2)
-//           the rest (boot ROM, flash, the other Holly blocks, G1, G2, AICA ...)          -> ext_*
+//           0x00700000-0x00707FFF  AICA registers, 0x00710000-0x0071000B real-time clock  -> aica_top's main-CPU port
+//           0x00800000-0x009FFFFF  sound RAM, 2 MiB (mirrored through 0x00FFFFFF)         -> the same (-> snd_*)
+//           the rest (boot ROM, flash, the other Holly blocks, G1, G2 ...)                -> ext_*
 //   area 1  0x04000000-0x047FFFFF  video memory, 64-bit view   (0x06000000 mirror)       -> dc_vram_arb -> vram_*
 //           0x05000000-0x057FFFFF  video memory, 32-bit view   (0x07000000 mirror)       -> the same (vram_*_v32)
 //           x800000-xFFFFFF of each: unused (reads all ones, writes ignored)
@@ -84,6 +86,23 @@ module dc_top #(
     input  logic [3:0]  sb_ext_in,
     input  logic [31:0] sb_err_in,
     input  logic        nmi_in,
+    // ---- sound RAM, 2 MiB in 16-bit words (aica_top's port: the DSP, the channels and the two CPUs through its
+    //      arbiter): req with the rest held until ack, a read's word in ack's clock
+    output logic        snd_req,
+    output logic        snd_we,
+    output logic [1:0]  snd_be,
+    output logic [19:0] snd_addr,
+    output logic [15:0] snd_wdata,
+    input  logic        snd_ack,
+    input  logic [15:0] snd_rdata,
+    // ---- the CD's sample, the real-time clock set from outside, the sound output (a pulse a sample, 44.1 kHz)
+    input  logic [15:0] cd_l,
+    input  logic [15:0] cd_r,
+    input  logic        rtc_set,
+    input  logic [31:0] rtc_val,
+    output logic        aud_valid,
+    output logic [15:0] aud_l,
+    output logic [15:0] aud_r,
     // ---- video (gpu_top's sync generator)
     output logic        vid_ce,
     output logic        vid_hs,
@@ -151,11 +170,12 @@ module dc_top #(
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il);
 
     // ============================================================================================ address decode
-    typedef enum logic [2:0] { T_NUL, T_RAM, T_VRAM, T_EXT, T_PVR, T_SB, T_TA } tgt_t;
+    typedef enum logic [2:0] { T_NUL, T_RAM, T_VRAM, T_EXT, T_PVR, T_SB, T_TA, T_AICA } tgt_t;
     function automatic tgt_t dec(input logic [28:3] a, input logic wr, input logic burst);
         case (a[28:26])
             3'd0: dec = (a[25:13] == 13'h02FC) ? T_PVR :                                   // 0x005F8000-0x005F9FFF
-                        (a[25:6] == 20'h17DA4 || a[25:4] == 22'h05F688) ? T_SB : T_EXT;   // 0x005F6900-3F, 0x005F6880-8F
+                        (a[25:6] == 20'h17DA4 || a[25:4] == 22'h05F688) ? T_SB :          // 0x005F6900-3F, 0x005F6880-8F
+                        (a[25:17] == 9'h038 || a[25:23] == 3'd1) ? T_AICA : T_EXT;        // 0x0070-0x0071xxxx, 0x0080-0x00FFxxxx
             3'd1: dec = a[23] ? T_NUL : T_VRAM;
             3'd3: dec = T_RAM;
             3'd4: dec = !wr ? T_NUL : a[24] ? (a[23] ? T_NUL : T_VRAM) : burst ? T_TA : T_NUL;
@@ -196,7 +216,7 @@ module dc_top #(
     rst_t        rs;
     tgt_t        rs_t;
     logic [28:3] rs_a;
-    logic        rs_burst, rs_v32;
+    logic        rs_burst, rs_v32, rs_a2;
     logic [1:0]  rs_cnt;
     logic        out_v, out_last;
     logic [63:0] out_d;
@@ -238,6 +258,25 @@ module dc_top #(
     assign reg_re    = rd_uses_reg;
     assign reg_addr  = rd_uses_reg ? {rs_a[12:3], rs == R_PVR1} : {h.a[12:3], h_hi};
     wire   sb_we     = h_v && h.t == T_SB;
+    // The sound block: one 32-bit access at a time on its main-CPU port, the word a read's address names (the CPU
+    // gives bit 2 of a single read) or the word of the write at the head of the queue. The answer is used a clock
+    // later (a_done), with the request down in that clock.
+    logic        s_req, s_ack, a_irq, a_done;
+    logic [31:0] s_rdata, a_q;
+    wire         a_rd = rs == R_REQ && rs_t == T_AICA;
+    wire         a_wr = h_v && h.t == T_AICA && !a_rd;
+    wire  [28:3] a_a  = a_rd ? rs_a : h.a;
+    assign s_req = (a_rd || a_wr) && !a_done;
+    always_ff @(posedge clk) begin
+        a_done <= s_ack && !rst;
+        if (s_ack) a_q <= s_rdata;
+    end
+    aica_top u_aica (.clk, .rst,
+        .s_req, .s_we(!a_rd), .s_sel({a_a[23], !a_a[23] && a_a[16]}), .s_be(a_rd ? 4'b1111 : h_hi ? h.be[7:4] : h.be[3:0]),
+        .s_addr({a_a[20:3], a_rd ? rs_a2 : h_hi}), .s_wdata(h_word), .s_ack, .s_rdata, .sh4_irq(a_irq),
+        .ram_req(snd_req), .ram_we(snd_we), .ram_be(snd_be), .ram_addr(snd_addr), .ram_wdata(snd_wdata),
+        .ram_ack(snd_ack), .ram_rdata(snd_rdata), .cd_l, .cd_r, .rtc_set, .rtc_val,
+        .smp_valid(aud_valid), .out_l(aud_l), .out_r(aud_r));
     always_comb begin
         case (h.t)
             T_RAM:   pop = ram_wr_req && ram_wr_ready;
@@ -245,6 +284,7 @@ module dc_top #(
             T_TA:    pop = ta_valid && ta_ready;
             T_PVR:   pop = reg_we;
             T_VRAM:  pop = c_wr_go;
+            T_AICA:  pop = a_done && !a_rd;
             default: pop = h_v;                 // T_SB (written now), T_NUL (dropped)
         endcase
     end
@@ -258,7 +298,7 @@ module dc_top #(
                                        irq_vblank_in, {3{irq_render_done}}};
     dc_sb u_sb (.clk, .rst, .we(sb_we), .w_pg(h.a[8]), .w_o({h.a[7:3], h_hi}), .w_data(h_word),
                 .r_pg(rs_a[8]), .r_o(rs_a[7:3]), .r_data(sb_rdata),
-                .ev_nrm, .lv_ext(sb_ext_in), .ev_err(sb_err_in),
+                .ev_nrm, .lv_ext(sb_ext_in | {2'b00, a_irq, 1'b0}), .ev_err(sb_err_in),
                 .irl_req, .irl_lvl, .irl_code, .lmmode);
     assign irq_req = irl_req; assign irq_lvl = irl_lvl; assign irq_code = irl_code;
 
@@ -291,7 +331,7 @@ module dc_top #(
             case (rs)
                 R_IDLE: if (rd_req && rd_ready) begin
                     rs <= R_REQ; rs_t <= dec(rd_addr[28:3], 1'b0, rd_burst); rs_a <= rd_addr[28:3]; rs_burst <= rd_burst;
-                    rs_v32 <= rd_addr[24]; rs_cnt <= '0;
+                    rs_v32 <= rd_addr[24]; rs_a2 <= rd_addr[2]; rs_cnt <= '0;
                 end
                 R_REQ: case (rs_t)
                     T_RAM:  if (ram_rd_ready) rs <= R_WAIT;
@@ -299,6 +339,7 @@ module dc_top #(
                     T_VRAM: if (c_rd_ready) rs <= R_WAIT;
                     T_PVR:  rs <= R_PVR1;
                     T_SB:   begin out_d <= sb_rdata; rs <= R_RET; end
+                    T_AICA: if (a_done) begin out_d <= {a_q, a_q}; rs <= R_RET; end
                     default: begin out_d <= '1; rs <= R_RET; end
                 endcase
                 // the values that do not come from a memory are put together in the return register itself

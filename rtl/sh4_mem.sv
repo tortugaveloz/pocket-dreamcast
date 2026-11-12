@@ -241,7 +241,7 @@ module sh4_dcache (
   logic        load_o, take;
   always_comb begin
     rd_req   = (st == S_RD);
-    rd_addr  = {ms_a[28:5], kind_fill ? 2'd0 : ms_a[4:3], 3'd0};
+    rd_addr  = {ms_a[28:5], kind_fill ? 3'd0 : ms_a[4:2], 2'd0};      // (bit 2: the half wanted of a single read)
     rd_burst = kind_fill;
     if (sq_active) begin
       c_v = 1'b1; c_addr = {sq_dest, sq_k, 3'b000}; c_data = {bq_hi_q, bq_lo_q}; c_be = 8'hFF; c_burst = 1'b1; c_last = (sq_st == SQ_B3);

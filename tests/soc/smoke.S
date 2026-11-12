@@ -15,6 +15,10 @@
  *      to 0x10000000 (SQ0, SQ1, then the two PREFs back to back); the program waits for the list-end interrupts (level
  *      2, INTEVT 0x3A0), reads TA_NEXT_OPB and TA_ITP_CURRENT and starts the render with STARTRENDER
  *   D  part of the frame buffer read back through both views into the result block (checked by the testbench)
+ *   E  the sound block: words, a half and a byte in the sound RAM read back; a channel register, a fixed register
+ *      and the real-time clock (set by the testbench) read; five words of ARM code at 0 of the sound RAM, the sound
+ *      CPU let go (0x2C00), its mark at 0x200; the sample interrupt enabled for the main CPU (MCIEB): SB_ISTEXT bit 1
+ *      up, and down again when it is disabled. The testbench checks the sound RAM and counts the samples
  * Exit: store to physical 0x1FFF0000 (0 = pass, else the number of the failed check).
  */
 #include "sys.inc"
@@ -28,6 +32,9 @@
                                    +32 16 words read in the 64-bit view, +96 8 words read in the 32-bit view */
 #define PVR   0xA05F8000
 #define SB    0xA05F6800
+#define AICA  0xA0700000
+#define RTC   0xA0710000
+#define SND   0xA0800000
 
         .macro  WR32 addr, reg          /* store reg to a constant address (r1 clobbered) */
         LIT32   r1,\addr
@@ -488,6 +495,55 @@ start:  LIT32   r14,0xBFFF0000
         add     #4,r4
         dt      r5
         bf      9b
+/* ---- E: the sound block */
+        WRI     SND+0x100,0x11223344
+        WRI     SND+0x104,0x55667788
+        LIT32   r1,SND+0x105
+        mov     #0x5A,r0
+        mov.b   r0,@r1
+        LIT32   r1,SND+0x102
+        LIT32   r0,0xBEEF
+        mov.w   r0,@r1
+        CKA     SND+0x100,0xBEEF3344,40
+        CKA     SND+0x104,0x55665A88,41
+        LIT32   r1,SND+0x106
+        mov.w   @r1,r2
+        ck32    r2,0x5566,42
+        WRI     AICA+0x108,0x1234       /* channel 2, register 2 */
+        CKA     AICA+0x108,0x1234,43
+        CKA     AICA+0x2808,0x0900,44
+        CKA     RTC+0,0x5A5A,45
+        CKA     RTC+4,0x1234,46
+        WRI     SND+0x00,0xE3A01C02     /* mov r1, #0x200 */
+        WRI     SND+0x04,0xE59F0004     /* ldr r0, [pc, #4] */
+        WRI     SND+0x08,0xE5810000     /* str r0, [r1] */
+        WRI     SND+0x0C,0xEAFFFFFE     /* b . */
+        WRI     SND+0x10,0xC0DE0001
+        WRI     AICA+0x2C00,0
+        LIT32   r3,2000
+1:      RD32    SND+0x200,r2
+        LIT32   r0,0xC0DE0001
+        cmp/eq  r0,r2
+        bt      2f
+        dt      r3
+        bf      1b
+        fail    47
+2:      WRI     AICA+0x28BC,0x7FF       /* MCIRE: nothing pending */
+        WRI     AICA+0x28B4,0x400       /* MCIEB: the sample interrupt */
+        LIT32   r3,2000
+3:      RD32    SB+0x104,r0
+        tst     #2,r0
+        bf      4f
+        dt      r3
+        bf      3b
+        fail    48
+4:      WRI     AICA+0x28B4,0
+        RD32    SB+0x104,r0
+        RD32    SB+0x104,r0
+        tst     #2,r0
+        bt      5f
+        fail    49
+5:
         pass
 
 /* sqcopy: 8 words from r12 to r10, both advanced. r0, r4 clobbered */

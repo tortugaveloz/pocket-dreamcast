@@ -18,6 +18,7 @@
 #include "Vdc_top.h"
 #include "verilated.h"
 #include "Vdc_top___024root.h"
+#include "Vdc_top_dc_top.h"
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -539,6 +540,10 @@ int main(int argc, char **argv) {
     m->rst_n = 0; m->man_rst_n = 1; m->sb_nrm_in = 0; m->sb_ext_in = 0; m->sb_err_in = 0; m->nmi_in = 0;
     m->ram_rd_ready = 0; m->ram_rd_valid = 0; m->ram_wr_ready = 0; m->vram_rd_ready = 0; m->vram_rd_valid = 0;
     m->vram_wr_ready = 0; m->ext_rd_ready = 0; m->ext_rd_valid = 0; m->ext_wr_ready = 0;
+    m->snd_ack = 0; m->snd_rdata = 0; m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0;
+    // the sound RAM (16-bit words) with its own random wait of 0 to 3 clocks an access; the samples put out
+    std::vector<uint16_t> snd(1 << 20, 0);
+    int snd_wait = -1; uint32_t snd_rng = 12345 + seed, snd_acc = 0, snd_shown = 0; long nsmp = 0, nsnd = 0, snd_bad = 0;
     for (int i = 0; i < 8; i++) tick();
     m->rst_n = 1;
     RdChan cr, cv, ce;
@@ -567,15 +572,24 @@ int main(int argc, char **argv) {
         m->vram_rd_ready = vr; m->vram_rd_valid = vv; m->vram_rd_data = vd; m->vram_rd_last = vl;
         m->ext_rd_ready = er; m->ext_rd_valid = ev; m->ext_rd_data = ed; m->ext_rd_last = el;
         m->ram_wr_ready = I(0, 3) != 0; m->vram_wr_ready = I(0, 3) != 0; m->ext_wr_ready = I(0, 3) != 0;
+        m->rtc_set = cyc == 20; m->rtc_val = 0x5A5A1234;
+        m->snd_ack = 0;
         m->clk = 0; m->eval();
+        if (m->snd_req) {
+            uint32_t acc = m->snd_addr | m->snd_we << 20 | m->snd_be << 21 | (m->snd_we ? m->snd_wdata : 0) << 23;
+            if (snd_wait < 0) { snd_rng = snd_rng * 1664525u + 1013904223u; snd_wait = (snd_rng >> 24) & 3; snd_acc = acc; }
+            else if (acc != snd_acc) snd_bad++;                 // an access shown must stay until its answer
+            if (snd_wait == 0) { m->snd_ack = 1; m->snd_rdata = snd[m->snd_addr]; m->eval(); }
+            snd_shown = 1;
+        } else { if (snd_shown && snd_wait >= 0) snd_bad++; snd_shown = 0; }
         if (m->vid_ce && m->vid_de && m->vid_rgb) vnz++;
 #ifdef TBDBG
-        { auto *r = m->rootp; static long nb = 0, np = 0, nw = 0;
-          if (r->dc_top__DOT__wr_req && r->dc_top__DOT__wr_ready && (r->dc_top__DOT__wr_addr >> 26) == 4 && nw++ < 40)
-            printf("%8llu cpu wr %08x burst %d last %d\n", (unsigned long long)cyc, r->dc_top__DOT__wr_addr, r->dc_top__DOT__wr_burst, r->dc_top__DOT__wr_last);
-          if (r->dc_top__DOT__ta_valid && r->dc_top__DOT__ta_ready) { nb++; if (r->dc_top__DOT__ta_last) np++;
-            if (nb < 40) printf("%8llu ta beat area %d last %d data %016llx\n", (unsigned long long)cyc, r->dc_top__DOT__ta_area, r->dc_top__DOT__ta_last, (unsigned long long)r->dc_top__DOT__ta_data); }
-          if (cyc % 200000 == 0) printf("%8llu ta beats %ld packets %ld cmd_v %d endq_w %d\n", (unsigned long long)cyc, nb, np, r->dc_top__DOT__u_gpu__DOT__cmd_v, r->dc_top__DOT__u_gpu__DOT__endq_w); }
+        { auto *r = m->rootp->dc_top; static long nb = 0, np = 0, nw = 0;
+          if (r->wr_req && r->wr_ready && (r->wr_addr >> 26) == 4 && nw++ < 40)
+            printf("%8llu cpu wr %08x burst %d last %d\n", (unsigned long long)cyc, r->wr_addr, r->wr_burst, r->wr_last);
+          if (r->ta_valid && r->ta_ready) { nb++; if (r->ta_last) np++;
+            if (nb < 40) printf("%8llu ta beat area %d last %d data %016llx\n", (unsigned long long)cyc, r->ta_area, r->ta_last, (unsigned long long)r->ta_data); }
+          if (cyc % 200000 == 0) printf("%8llu ta beats %ld packets %ld cmd_v %d endq_w %d\n", (unsigned long long)cyc, nb, np, r->u_gpu__DOT__cmd_v, r->u_gpu__DOT__endq_w); }
 #endif
         // sample the handshakes
         auto rdacc = [&](RdChan &c, bool beat, bool req, bool ready, uint32_t addr, bool burst, long &cnt) {
@@ -594,6 +608,14 @@ int main(int argc, char **argv) {
             uint32_t a = (uint32_t)m->vram_wr_addr << 3; nwr[1]++; nv32[1] += m->vram_wr_v32;
             for (int b = 0; b < 8; b++) if ((m->vram_wr_be >> b) & 1) vram[vidx(m->vram_wr_v32, a + b)] = (m->vram_wr_data >> (8 * b)) & 0xFF;
         }
+        if (m->snd_req) {
+            if (m->snd_ack) {
+                uint16_t mk = (m->snd_be & 1 ? 0x00FF : 0) | (m->snd_be & 2 ? 0xFF00 : 0);
+                if (m->snd_we) snd[m->snd_addr] = (snd[m->snd_addr] & ~mk) | (m->snd_wdata & mk);
+                snd_wait = -1; nsnd++;
+            } else snd_wait--;
+        }
+        if (m->aud_valid) nsmp++;
         if (m->ext_wr_req && m->ext_wr_ready) {
             uint32_t a = (uint32_t)m->ext_wr_addr << 3; nwr[2]++;
             if (verbose) printf("%8llu ext write %08x %016llx %02x\n", (unsigned long long)cyc, a, (unsigned long long)m->ext_wr_data, m->ext_wr_be);
@@ -618,9 +640,20 @@ int main(int argc, char **argv) {
     if (rbad) { printf("%d words read back by the program differ\n", rbad); errors++; }
     // the read-out ran while the frame was rendered (it shares the video-memory read channel): it showed something and
     // never lacked a pixel. Its pixels themselves are checked in sim/gpu (tb_gpu, tb_video), not here.
-    if (done && (vnz < 500 || m->rootp->dc_top__DOT__u_gpu__DOT__vid_underflow)) {
-        printf("read-out: %ld picture pixels not black, underflow %d\n", vnz, (int)m->rootp->dc_top__DOT__u_gpu__DOT__vid_underflow); errors++;
+    if (done && (vnz < 500 || m->rootp->dc_top->u_gpu__DOT__vid_underflow)) {
+        printf("read-out: %ld picture pixels not black, underflow %d\n", vnz, (int)m->rootp->dc_top->u_gpu__DOT__vid_underflow); errors++;
     }
+    // the sound block: what the program and the sound CPU left in the sound RAM, a sample every 100 MHz / 44.1 kHz
+    // clocks from reset, the port's protocol
+    if (done && !exit_code) {
+        static const struct { uint32_t w; uint16_t v; } SW[] = {{0x80, 0x3344}, {0x81, 0xBEEF}, {0x82, 0x5A88}, {0x83, 0x5566},
+            {0x00, 0x1C02}, {0x01, 0xE3A0}, {0x08, 0x0001}, {0x09, 0xC0DE}, {0x100, 0x0001}, {0x101, 0xC0DE}};
+        for (auto &e : SW) if (snd[e.w] != e.v) { printf("sound RAM word %05x: %04x, expected %04x\n", e.w, snd[e.w], e.v); errors++; }
+        long want = (long)(cyc * 441 / 1000000);
+        if (labs(nsmp - want) > 2) { printf("%ld samples, expected %ld\n", nsmp, want); errors++; }
+    }
+    if (snd_bad) { printf("the sound RAM's port changed or dropped an access %ld times\n", snd_bad); errors++; }
+    printf("sound: %ld samples, %ld sound RAM accesses\n", nsmp, nsnd);
     uint32_t rcount = r32(ram, 0x1E0000), vcount = r32(ram, 0x1E0004);
     if (tamode && done) {
         uint32_t lc = r32(ram, 0x1E0014), opb = r32(ram, 0x1E0018), itp = r32(ram, 0x1E001C);

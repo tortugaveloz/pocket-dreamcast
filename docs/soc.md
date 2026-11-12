@@ -139,6 +139,32 @@ A burst to `0x10800000` is four beats for the **YUV converter** (`gpu_yuv`, docs
 twelve bursts (384 bytes). The converter holds a beat of Y on the port while it writes its two words of texture, and
 all of them while the tile accelerator is busy: the store queue's burst waits as it does on the polygon area.
 
+### 2.5 The sound block (`aica_top`, docs/aica.md 8)
+
+Since 2026-11-12 `dc_top` holds the sound block. From the main CPU's bus (area 0; [KOS] `dc/sound/aica_comm.h`,
+`dc/g2bus.h`, [MC] <http://mc.pp.se/dc/sound.html>):
+
+| Addresses | What | `aica_top`'s select |
+|---|---|---|
+| `0x00700000-0x00707FFF` | AICA registers (16 bits in 32-bit words) | 0 |
+| `0x00710000-0x0071000B` | real-time clock | 1 |
+| `0x00800000-0x009FFFFF` | sound RAM, 2 MiB (decoded through `0x00FFFFFF`) | 2 |
+
+* One 32-bit access at a time. A write is the half of the queue's head that has byte enables (as the PVR's registers),
+  with those byte enables. A read is the word the address names: `sh4_top` now gives bit 2 of a single read's address
+  (`rd_addr[2]`; it was 0), because reading the other word too is not harmless here (reading `0x2810` clears a flag).
+  The word is returned in both halves of the beat.
+* The answer is used a clock after `aica_top` gives it, so that the sound RAM's answer does not reach the write queue
+  in the same clock.
+* The block's line to the main CPU is bit 1 of SB_ISTEXT (OR-ed with `sb_ext_in`).
+* New ports: `snd_*` (the sound RAM, 16-bit words, one access at a time: the memory controller's side), `cd_l/cd_r`,
+  `rtc_set/rtc_val`, `aud_valid/aud_l/aud_r` (44.1 kHz; the resampling to the Pocket's 48 kHz is outside).
+* Limits: a burst read (through the cache) returns the first word in every beat, and a write with bytes in both halves
+  (a store-queue burst, a 64-bit store) writes only the high half: the sound block has to be reached through P2 with
+  accesses of 32 bits or less, as the console's software does. The G2 bus's own timing (the real console's accesses
+  are slower than these) and its DMA are not built. The sound RAM has to answer the DSP within 12 clocks
+  (docs/aica.md 8.3): the memory controller's requirement, not checked here.
+
 ## 3. The glue
 
 * **Reset**: `rst_n` synchronised (two flops); the CPU gets the synchronised `rst_n`, the GPU, the arbiter and the system
@@ -232,6 +258,14 @@ all of them while the tile accelerator is busy: the store queue's burst waits as
   render that never ends is a failure). 240 is the number that showed the texel cache's hang of 2026-11-10 (2 of 240
   seeds in TA mode, docs/gpu.md 5c); the contract check is what proves that class of hang gone, the sweep is the net
   for others. A full run took 11 minutes on this machine (measured twice, eight sweep runs at a time).
+
+Since 2026-11-12 the smoke test has a part E for the sound block (2.5): words, a half and a byte written to the
+sound RAM and read back; a channel register, a fixed register and the real-time clock read; five words of ARM code
+loaded at 0, the sound CPU let go and its mark read at `0x200`; the sample interrupt enabled for the main CPU, bit 1 of
+SB_ISTEXT up and, disabled, down. The testbench's sound RAM answers in 0 to 3 clocks and checks that an access shown
+stays until its answer, the words left in it, and one sample every 100 MHz / 44.1 kHz clocks. The sound itself is
+checked in `sim/aica` (docs/aica.md 8.4), not here. Ten mutations of this glue (`tools/soc_mutations.txt`, the last
+ten).
 
 ## 5. Problems found in the blocks
 
@@ -860,6 +894,33 @@ write multiplexer. The three that fail do so by a tenth of a nanosecond or less,
 converter: seed 2 in the FPU (`sh4_fpu_fma` `ep2[2]` -> `d3[4]`), seed 4 in the ISP (`isp_tile` `s` -> `s4_bet[1]`,
 -0.073 and -0.042), seed 5 from the instruction cache's tag RAM to `sh4_core` `qt[1]`. 6.17 had five of six; six seeds
 do not say whether the difference is the 214 ALMs or the seeds.
+
+### 6.19 2026-11-12: with the sound block
+
+`ed96a00` plus the integration of 2.5 (snapshot `ed96a00+dirty`: `aica_top`, `sh4_mem.sv`'s bit 2 of a single read,
+`dc_top`'s glue). FIPR_SER = 1, OBS = 0, TA_INTERIM = 0, 10.000 ns, balanced, **four seeds** (the limit for a whole-system
+fit); DSP 61 (+5) and M10K 223 (+48) in all of them.
+
+| seed | ALMs | registers | LABs | setup 85 C | setup 0 C | worst hold | closes |
+|---|---|---|---|---|---|---|---|
+| 1 | 17,055 | 17,945 | 1,790 | **-0.246** | -0.022 | +0.079 | no |
+| 2 | 17,025 | 17,902 | 1,782 | **-0.078** | -0.014 | +0.116 | no |
+| 3 | 17,005 | 17,895 | 1,782 | **-0.051** | +0.095 | +0.098 | no |
+| 4 | 17,058 | 17,924 | 1,783 | **-0.015** | +0.021 | +0.091 | no |
+
+**No seed of four closes** (6.18 had three of six). Mean 17,036 ALMs (+2,159 over 6.18's 14,877), 17,916 registers
+(+1,445). The sound block is about 2,121 ALMs here (`dc_top` 17,005 minus the other entities of seed 3), 2,113-2,116
+alone with the area technique: the glue itself costs nothing measurable (`dc_top`'s own logic 763-770, as before).
+The paths that fail are the ones that failed before, none in the sound block or the glue: seed 1 in the ISP
+(`isp_tile` `k` -> `m0_a2`, -0.246 at 85 C), then the issue stage (`ib0` -> `e.vba`) and the fog-colour register write
+(`rs.R_REQ` -> `r_fog_colv`, -0.032); seed 2 in the issue stage (`rr_i_v` -> `fpc`, `dstep`); seeds 3 and 4 in the
+core (`dstep` -> `q_h`, `e.sal` -> `m.t_val`). Paths of these kinds were the near-misses of 6.18 too (-0.07 to -0.11 ns);
+here the design is 2,159 ALMs larger (17,036 of 18,480, 92 %), and whether the cause is the placer's lack of room or
+the seeds, four seeds do not say. Not tried yet: the area technique per entity for the sound block (docs/aica.md 1), the
+effort assignments (`quartus/effort.qsf`), more seeds (the limit is four, eight at most).
+
+The whole console is not here: the SH-4's peripherals (TMU, INTC, DMAC), the Holly system side, the memory
+controllers, Maple, the GD-ROM and the APF side are still to come, on a design that is at 92 % of the ALMs.
 
 ## 7. Headroom for the rest of the console
 

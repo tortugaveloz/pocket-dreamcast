@@ -232,6 +232,8 @@ Stores into the other queue proceed.
 One read channel with one request outstanding (the arbiter gives the data cache priority) and one write channel:
 
 * read: `rd_req, rd_addr[28:0], rd_burst (4 beats) ; rd_ready` handshake; data `rd_valid, rd_data[63:0], rd_last` in order.
+  The address is 8-byte aligned except bit 2 of a single data read, which names the half wanted (for targets where
+  reading the other half is not harmless: docs/soc.md 2.5).
 * write: `wr_req, wr_addr[28:0] (8-byte aligned), wr_data[63:0], wr_be[7:0], wr_burst, wr_last ; wr_ready`. A single write is one
   beat with the byte enables in the half selected by address bit 2; a store-queue burst is four beats with their own addresses.
 * The slave must perform accesses in arrival order (a read behind a write sees it).

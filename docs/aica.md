@@ -17,7 +17,7 @@ reasoned figure that has not been built).
 | Registers, timers, interrupts, clocks, RTC (`aica_reg`) | **built, verified in simulation** (section 4) | 321-323 alone with the area technique, 346-349 balanced (measured, 4.5) | 0 | 8 | everything written kept in block RAM; the arbiter between the two CPUs is the top level's (section 8) |
 | Effects DSP (`aica_dsp`, 128 steps a sample) | **built, verified in simulation** (section 5) | 290 alone with the area technique, 302-303 balanced (measured, 5.6) | 3 | 16 | a step in 16 clocks, the float conversions as multiplications |
 | Output mixer for the effect outputs and the CD (`aica_mix`) | **built, verified in simulation** (section 6) | 84-86 alone, either way (measured, 6.6) | 1 | 2 | one term a clock after the DSP's last step; the shifts as one multiplication |
-| **The whole block** (`aica_top`: the five above, the CPUs' bus, the sound RAM's arbiter) | **built, verified in simulation** (section 8) | 2,113-2,116 alone with the area technique, 2,248-2,261 balanced (measured, 8.5) | 5 | 48 | not yet inside `dc_top` |
+| **The whole block** (`aica_top`: the five above, the CPUs' bus, the sound RAM's arbiter) | **built, verified in simulation** (section 8) | 2,113-2,116 alone with the area technique, 2,248-2,261 balanced (measured, 8.5) | 5 | 48 | inside `dc_top` since 2026-11-12: about 2,121 ALMs, glue not measurable (docs/soc.md 2.5, 6.19) |
 | Sound RAM, 2 MiB | - | - | - | - | in the SDRAM, shared with main RAM (docs/gpu.md section 9) |
 
 Order of work: (1) the ARM7 core, (2) the channel engine against a C++ model written from the notes of section 7,
@@ -648,8 +648,10 @@ to the DSP, the DSP's outputs and the CD through the mixer back into the channel
 * Mutations (`tools/arm_mutate.sh tools/top_mutations.txt`): 20, all caught (byte lanes, halves, the decode of both
   CPUs, the acknowledge, the three parts of the clearing, the lock and the grant of the sound RAM's port, the sound
   CPU's reset and interrupt, the answers of the DSP and the channels).
-* Not verified: the models against a real AICA; a game's sound driver; the block inside `dc_top` with the real sound
-  RAM; register writes in the middle of a pass (8.3).
+* In `dc_top` (docs/soc.md 2.5, 4, 6.19): the smoke test's part E and ten mutations of the glue; the system fit with
+  the block closes 0 of 4 seeds, with no failing path in the sound block.
+* Not verified: the models against a real AICA; a game's sound driver; the block with the real sound RAM (the
+  testbench's answers in 0-3 clocks); register writes in the middle of a pass (8.3).
 
 ### 8.5 Results (measured, the block alone, 100 MHz constraint, two seeds a mode)
 
