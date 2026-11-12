@@ -66,6 +66,16 @@ Same method, its own tools; the detail and the measured results are in docs/aica
 * Not verified: block transfers with an empty list, the data sheet's unpredictable cases (docs/aica.md 2.4), no abort input, no
   comparison with a real ARM7DI or an AICA program, timing only as a fit of the core alone.
 
+## The sound channels (`rtl/aica/aica_chan.sv`)
+
+The detail and the measured results are in docs/aica.md 3.5 and 3.6.
+
+* Reference: `sim/aica/aica_model.h`, a C++ model of the 64 channels written from the notes listed in docs/aica.md 5.
+* `tools/run_chan.sh 1 200 3000`: random registers, keys and memory latency; both outputs and the effects sends equal
+  to the model's on every sample of 200 seeds.
+* `tools/arm_mutate.sh tools/chan_mutations.txt`: 104 mutations, all caught.
+* Not verified: the model itself against a real AICA; the engine with the system's bus and sound RAM.
+
 ## Not verified
 
 * No test on a real Dreamcast program or on hardware; no comparison with a real SH7750/SH7091.

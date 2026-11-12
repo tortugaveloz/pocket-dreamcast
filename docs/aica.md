@@ -13,7 +13,7 @@ reasoned figure that has not been built).
 | Part | State | ALMs | DSP blocks | M10K | Notes |
 |---|---|---|---|---|---|
 | ARM7 sound CPU (`arm7_core`) | **built, verified in simulation** (section 2) | 687-693 alone with the area technique, 747-750 balanced (measured, 2.6) | 0 | 2 | multi-cycle, registers of all modes in block RAM |
-| 64 channels (address generator, ADPCM, envelopes, LFO, filter, mixer) | not built | 700-1,100 (estimated) | 2-3 | 6-10 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
+| 64 channels (`aica_chan`: address generator, ADPCM, envelopes, LFO, filter, mixer) | **built, verified in simulation** (section 3) | 971-975 alone with the area technique, 1,053-1,056 balanced (measured, 3.6) | 1 | 20 | one channel engine, time-multiplexed: 100 MHz / 44.1 kHz = 2,267 clocks a sample, about 35 a channel |
 | Registers, timers, interrupts, RTC, the SH-4's side of the bus | not built | 300-500 (estimated) | 0 | 2-4 | channel registers in block RAM |
 | Effects DSP (128 steps a sample) | not built | 500-800 (estimated) | 1-2 | 2-3 | reverb and chorus of the games' sound drivers; could be left out of a first version |
 | Sound RAM, 2 MiB | - | - | - | - | in the SDRAM, shared with main RAM (docs/gpu.md section 9) |
@@ -146,11 +146,81 @@ The synthesis technique "area" is worth about 60 ALMs on this block. Set for the
 and no closure (docs/soc.md); for the sound block it is meant as an assignment on its instance only. **Not tried
 inside `dc_top` yet.**
 
-## 3. Channel engine
+## 3. Channel engine (`rtl/aica/aica_chan.sv`)
 
-Not built. Plan: one engine steps through the 64 channels each sample (about 35 clocks a channel at 100 MHz); the
-channel registers and the per-channel state (address, fraction, ADPCM state, envelope levels, LFO phase, filter state)
-live in block RAM; key-on (KYONEX) is a sweep over the channels that latches each channel's KYONB.
+### 3.1 What it is
+
+One engine that steps through the 64 channels each sample: pitch (FNS, octave, pitch LFO), the sample position with
+its loop, 16-bit and 8-bit PCM and the 4-bit ADPCM decoder, linear interpolation, the low-pass filter with its
+envelope, the amplitude envelope, the amplitude LFO, total level, pan, the direct send and the send to the effects
+mixer, the master volume, and the monitor registers of one chosen channel. It is checked sample for sample against a
+C++ model written from the notes of section 5 (`sim/aica/aica_model.h`).
+
+### 3.2 The rates of the original, and what was built for them
+
+| | Original | Here |
+|---|---|---|
+| Clock of the sound block | 22.5792 MHz (512 x 44.1 kHz), from a 33.8688 MHz crystal (Sega's AICA manual) | the system's 100 MHz |
+| Clocks a sample | 512 | 2,267 |
+| A channel's share | 8 clocks = 2 memory cycles of 4 clocks (128 memory cycles a sample) | about 35 clocks: the same time |
+| Sound CPU | about 2.82 MHz, an eighth of the block's clock (not in the manual: the figure of the emulators' drivers) | section 2 |
+
+So the engine is not faster than the original's: it does a channel in the time the original takes, with one adder,
+one multiplier and one shifter used in turn, where the original has them side by side.
+
+### 3.3 Shape
+
+* The channel registers (18 words of 16 bits a channel) are nine block RAMs of 32 bits with byte enables
+  (`aica_ram4`), written by the bus and read by the engine; the per-channel state (LFO phase, fraction, position,
+  the two last samples, the ADPCM step and its copy at the loop start, the two envelopes, the filter's two outputs)
+  is eleven more. 20 M10K in all.
+* One accumulator `t`, one operand register `yr`, one 27-bit adder between them; one 27 x 19 multiplier with its
+  operands and its product in registers (the product is used two states after its operands are loaded); one shifter
+  whose count is a register loaded a state earlier. Every stage has a register on each side: the first version had
+  the RAM's output, the level's adders, the shifter, the adder and the clamp in one clock and reached 35 MHz.
+* The clamps (16 bits for samples, 127..24576 for the ADPCM step) work on `t`, a stage after the adder; they feed the
+  RAMs' write data, the multiplier's operand and the outputs.
+* The level (envelope + total level + amplitude LFO, as a mantissa and three shift counts for left, right and the
+  effects send) and the envelope's rate and step run in registers beside the sequence and are ready when it needs them.
+* A channel that is off costs 2 clocks. A PCM channel with the filter costs 30 clocks and the memory's answer, 32
+  with the pitch LFO; a second read (the sample before, when the position advanced by more than one) and a loop cost
+  up to 6 more. An ADPCM channel costs 12 clocks and a read for each sample its position advances.
+* KYONEX is latched and served at the start of the next sample; one written while a pass is running is kept for the
+  one after.
+
+### 3.4 Choices where the notes leave one
+
+* The ADPCM decoder's state at the loop start is saved when the position is at LSA and restored at each loop; the
+  saved step starts at 127.
+* The interpolation's earlier sample is the one kept from the sample before when the position advanced by one, and
+  is read from memory (the address before) when it advanced by more.
+* The filter's envelope stops exactly on its target (a step past it lands on it), and a level equal to the one before
+  moves on at once.
+
+### 3.5 Verification (measured)
+
+* `tools/run_chan.sh 1 200 3000`: 200 seeds of 3,000 samples, random registers (single-byte writes too), key-on and
+  key-off at any time, KYONEX during a pass, a memory that answers after 0 to 3 clocks: every sample of both outputs
+  and every effects send equal to the model's. About 31 clocks an active channel on average; the longest sample took
+  1,939 of the 2,267 clocks.
+* `tools/arm_mutate.sh tools/chan_mutations.txt`: 104 mutations, all caught. Three were missed on the way (a KYONEX lost
+  during a pass, a register's byte enable, a filter level equal to its target): the bench then got single-byte
+  writes, KYONEX during a pass and equal filter levels.
+* Not verified: against a real AICA or a recording of one (the model is the notes' reading, with the choices of 3.4);
+  register writes that change a playing channel's format in the middle of its turn; the engine with the bus and the
+  sound RAM of the system.
+
+### 3.6 Results (measured, the engine alone, 100 MHz constraint, two seeds a mode)
+
+| Version | ALMs | Registers | M10K | DSP | Clock reached (slow corner, 85 C) |
+|---|---|---|---|---|---|
+| first (one clock from RAM to clamp) | 886-896 area technique, 971-973 balanced | 350 | 46 | 1 | 34-36 MHz |
+| registers at every stage | 971-975 area technique, 1,053-1,056 balanced | 513-525 | 20 | 1 | 106-109 MHz area technique, 107-114 MHz balanced: all four fits close |
+
+**Open, for the integration:** with all 64 channels playing through the filter, 64 x 32 clocks leave about 3 clocks
+for each memory read. If the sound RAM (in the shared SDRAM) answers later than that with every channel on, a sample
+comes late (the next pass starts at once; none is lost). The options are a read started earlier in the channel's
+turn, or the envelope's four states moved into the wait.
 
 ## 4. Registers, timers, interrupts, real-time clock
 
@@ -163,6 +233,9 @@ the common registers from `0x2800`, the DSP's from `0x3000`; the real-time clock
   program format): the main description used for sections 3 and 4.
 * KallistiOS's sound driver and its ARM7 start-up code (BSD licence): how software uses the registers and the ARM7 (the
   FIQ handler, the SH-4 to ARM7 hand-over), read for behaviour only.
+* Sega's AICA manual (https://segaretro.org/images/d/de/AICA_E.pdf): the 33.8688 MHz crystal, the 22.5792 MHz
+  internal clock, the memory cycle of 4 clocks, 128 memory cycles a sample. The sound CPU's rate (about 2.82 MHz) is
+  not in it: it is the figure of the emulators' drivers and of the developers' forums.
 * The system's technical overview (the clocks: 33.8688 MHz from the GD-ROM unit, 22.5792 MHz in the audio block, the
   25 MHz G2 bus, the 16 Mbit sound memory).
 * The ARM7 data sheet and the architecture's description for the CPU's behaviour; the binutils disassembler and

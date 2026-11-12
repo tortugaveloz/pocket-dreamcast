@@ -76,7 +76,8 @@ int main(int argc, char **argv) {
         unsigned k = burst ? (burst--, 1 + rnd(6)) : rnd(4) == 0 ? rnd(3) : 0;
         for (unsigned i = 0; i < k; i++) {
             unsigned c = rnd(nch), r = rnd(18);
-            wr(c, r, regval(r) & (r ? 0xffff : 0x7fff) | (r == 0 && rnd(3) == 0 ? 0x8000 : 0), rnd(4) ? 3 : 1 + rnd(2));
+            unsigned v = r >= 11 && r <= 15 && rnd(4) == 0 ? m.reg[c][11 + rnd(5)] : regval(r);   // two filter levels the same
+            wr(c, r, v & (r ? 0xffff : 0x7fff) | (r == 0 && rnd(3) == 0 ? 0x8000 : 0), rnd(4) ? 3 : 1 + rnd(2));
         }
         if (rnd(200) == 0) { m.mvol = rnd(16); d->mvol = m.mvol; }
         if (rnd(300) == 0) { m.mono = rnd(2); d->mono = m.mono; }
