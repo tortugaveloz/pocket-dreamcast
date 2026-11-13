@@ -54,6 +54,7 @@ module gpu_top #(
     output logic        vm_rd_req,
     output logic [22:3] vm_rd_addr,
     output logic        vm_rd_burst,
+    output logic        vm_rd_urgent,           // the request is the read-out's, and its FIFO is running low
     output logic        vm_rd_v32,
     input  logic        vm_rd_ready,
     input  logic        vm_rd_valid,
@@ -425,6 +426,7 @@ module gpu_top #(
     wire         g_f = rd_own == 2'd0 && !g_v && f_vm_req;
     wire         g_w = rd_own == 2'd0 && !g_v && !f_vm_req && w_vm_req;
     assign vm_rd_req   = g_f || g_w || g_v;
+    assign vm_rd_urgent = g_v && v_vm_urgent;
     assign vm_rd_addr  = g_v ? v_vm_addr : g_f ? f_vm_addr : w_vm_addr;
     assign vm_rd_burst = g_v ? 1'b1 : g_f ? f_vm_burst : w_vm_burst;
     assign vm_rd_v32   = !g_f || f_vm_v32;             // textures alone are read in the 64-bit view

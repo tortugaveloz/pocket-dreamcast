@@ -24,14 +24,14 @@ int main(int argc, char **argv)
     struct M { int wleft = 0, wtot = 0; bool rd = false; long idle = 0; long nwb = 0, nrd = 0, rdone = 0; } cm, gm;
     // the slave
     enum { IDLE, COL, RD } st = IDLE; int rd_wait = 0; int rd_beats = 0; bool rd_g = false; int colcnt = 0;
-    long cyc = 0, last_progress = 0, errors = 0;
+    long cyc = 0, last_progress = 0, errors = 0, g_wait = 0, g_wait_max = 0;
     bool rd_pending[2] = {false, false};
     for (; cyc < clocks; cyc++) {
         // masters decide (a request stays up until accepted)
         auto step = [&](M &m, bool cpu, bool &wreq, bool &rreq, int &wl) {
             (void)wl;
-            if (!wreq && !rreq && m.wleft == 0 && !m.rd && rng() % 3 == 0) {
-                if (rng() % 2) { m.rd = true; m.nrd++; }
+            if (!wreq && !rreq && m.wleft == 0 && !m.rd && (getenv("STREAM") ? (cpu || rng() % 40 == 0) : rng() % 3 == 0)) {
+                if (getenv("STREAM") ? (!cpu && true) : rng() % 2) { m.rd = true; m.nrd++; }
                 else { m.wtot = m.wleft = (rng() % 3 == 0) ? 4 : 1; m.nwb++; }
             }
         };
@@ -43,6 +43,7 @@ int main(int argc, char **argv)
         t->c_wr_req = cm.wleft > 0 && !cm.rd && !cgap; t->g_wr_req = gm.wleft > 0 && !gm.rd && !ggap;
         t->c_wr_burst = cm.wtot > 1; t->c_wr_last = cm.wleft == 1; t->g_wr_burst = gm.wtot > 1; t->g_wr_last = gm.wleft == 1;
         t->c_wr_data = rng(); t->g_wr_data = rng(); t->c_wr_be = 0xFF; t->g_wr_be = 0xFF; t->c_wr_addr = rng(); t->g_wr_addr = rng(); t->c_rd_addr = rng(); t->g_rd_addr = rng();
+        t->g_rd_urgent = getenv("NOURG") ? 0 : 1;
         t->c_wr_v32 = t->g_wr_v32 = t->c_rd_v32 = t->g_rd_v32 = 0; t->c_rd_burst = t->g_rd_burst = 0;
         // the slave's readies this clock (from its registered state)
         t->vram_wr_ready = (st == IDLE || st == COL) && (rng() % 4 != 0);
@@ -57,6 +58,8 @@ int main(int argc, char **argv)
         if (getenv("TRACE") && cyc < 90) { auto *R = t->rootp; printf("%3ld st %d wlock %d wq_n %d rq_v %d | c_wr %d acc %d (left %d) g_wr %d acc %d | c_rd %d acc %d g_rd %d acc %d | pop %d take %d valid %d\n", cyc, (int)st, (int)R->dc_vram_arb__DOT__wlock, (int)R->dc_vram_arb__DOT__wq_n, (int)R->dc_vram_arb__DOT__rq_v, (int)t->c_wr_req, (int)wacc_c, cm.wleft, (int)t->g_wr_req, (int)wacc_g, (int)t->c_rd_req, (int)racc_c, (int)t->g_rd_req, (int)racc_g, (int)wpop, (int)rtake, (int)rvalid); }
         if (wacc_c) { cm.wleft--; last_progress = cyc; }
         if (wacc_g) { gm.wleft--; last_progress = cyc; }
+        if (t->g_rd_req && !racc_g) { g_wait++; if (g_wait > g_wait_max) g_wait_max = g_wait; }
+        if (racc_g) g_wait = 0;
         if (racc_c) { rd_pending[0] = true; }
         if (racc_g) { rd_pending[1] = true; }
         if (wpop) { last_progress = cyc; if (st == IDLE && pb_ && !pl_) st = COL, colcnt = 1; else if (st == COL && pl_) st = IDLE; }
@@ -67,6 +70,6 @@ int main(int argc, char **argv)
         if (cyc - last_progress > 2000) { auto *R = t->rootp; printf("[wlock %d wq_n %d rq_v %d rbusy %d wlock_g %d] ", (int)R->dc_vram_arb__DOT__wlock, (int)R->dc_vram_arb__DOT__wq_n, (int)R->dc_vram_arb__DOT__rq_v, (int)R->dc_vram_arb__DOT__rbusy, (int)R->dc_vram_arb__DOT__wlock_g); printf("DEADLOCK at clock %ld: slave %d, cpu rd %d wleft %d, gpu rd %d wleft %d\n", cyc, (int)st, (int)cm.rd, cm.wleft, (int)gm.rd, gm.wleft); errors++; break; }
         (void)rd_g; (void)colcnt; (void)rd_beats; (void)wacc_g;
     }
-    printf("seed %llu: %ld clocks; cpu %ld read %ld bursts, gpu %ld reads %ld write groups; errors %ld\n%s\n", (unsigned long long)seed, cyc, cm.rdone, cm.nwb, gm.rdone, gm.nwb, errors, errors ? "FAIL" : "PASS");
+    printf("seed %llu: %ld clocks; cpu %ld read %ld bursts, gpu %ld reads %ld write groups; errors %ld; the GPU's longest wait for a read %ld clocks\n%s\n", (unsigned long long)seed, cyc, cm.rdone, cm.nwb, gm.rdone, gm.nwb, errors, g_wait_max, errors ? "FAIL" : "PASS");
     return errors ? 1 : 0;
 }

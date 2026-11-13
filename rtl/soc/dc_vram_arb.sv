@@ -9,7 +9,7 @@
 //            beat; otherwise the masters alternate (round robin per transaction).
 //   Reads    one outstanding at the external port; a read is accepted only when the write queue is empty, and no write is
 //            presented while a read request waits, so the external slave sees every access in the order the arbiter took
-//            it; a write accepted in the same clock as a read goes after it (neither master asks for a read while an
+//            it (a read the GPU calls urgent also stops new write bursts); a write accepted in the same clock as a read goes after it (neither master asks for a read while an
 //            older write of its own is still on its way here: dc_top takes a CPU read only with its write queue empty,
 //            and the GPU's reads and writes are of different data). The response is registered and returned to the
 //            master that asked.
@@ -36,6 +36,7 @@ module dc_vram_arb (
     input  logic [22:3] g_rd_addr,
     input  logic        g_rd_burst,
     input  logic        g_rd_v32,
+    input  logic        g_rd_urgent,        // the GPU's read is the video read-out running low: no new write burst is taken until it has gone
     output logic        g_rd_ready,
     output logic        g_rd_valid,
     input  logic        g_wr_req,
@@ -73,11 +74,15 @@ module dc_vram_arb (
     logic [1:0]    wq_n;
     logic          wlock, wlock_g, wpref_g;
     logic          rq_v;
+    // an urgent read of the GPU (the read-out of the frame buffer) waits for the queue to empty: with a render writing its tiles back the queue
+    // never did, and the screen showed black lines. No new burst is accepted while it waits (the one in hand is finished: `wlock`).
+    wire  urg_rd = g_rd_req && g_rd_urgent && !wlock;
     wire  full  = wq_n == 2'd2;
+    wire  wstop = full || urg_rd;
     wire  sel_g = wlock ? wlock_g : (g_wr_req && (!c_wr_req || wpref_g));
-    wire  w_acc = !full && (sel_g ? g_wr_req : c_wr_req);
-    assign c_wr_ready = !full && !sel_g;
-    assign g_wr_ready = !full &&  sel_g;
+    wire  w_acc = !wstop && (sel_g ? g_wr_req : c_wr_req);
+    assign c_wr_ready = !wstop && !sel_g;
+    assign g_wr_ready = !wstop &&  sel_g;
     wire [WE-1:0] w_in = sel_g ? {g_wr_v32, g_wr_addr, g_wr_data, g_wr_be, g_wr_burst, g_wr_last}
                                : {c_wr_v32, c_wr_addr, c_wr_data, c_wr_be, c_wr_burst, c_wr_last};
     wire w_in_burst = w_in[1], w_in_last = w_in[0];

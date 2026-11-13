@@ -174,7 +174,7 @@ module dc_top #(
     logic        ta_valid, ta_ready, ta_last;
     logic [1:0]  ta_area;
     logic [63:0] ta_data;
-    logic        g_rd_req, g_rd_burst, g_rd_v32, g_rd_ready, g_rd_valid;
+    logic        g_rd_req, g_rd_burst, g_rd_v32, g_rd_ready, g_rd_valid, g_rd_urgent;
     logic [22:3] g_rd_addr;
     logic        g_wr_req, g_wr_burst, g_wr_last, g_wr_v32, g_wr_ready;
     logic [22:3] g_wr_addr;
@@ -187,7 +187,7 @@ module dc_top #(
         .clk, .rst, .dbg_g,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,
-        .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_v32(g_rd_v32), .vm_rd_ready(g_rd_ready),
+        .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_urgent(g_rd_urgent), .vm_rd_v32(g_rd_v32), .vm_rd_ready(g_rd_ready),
         .vm_rd_valid(g_rd_valid), .vm_rd_data(rsp_data), .vm_rd_last(rsp_last),
         .vm_wr_req(g_wr_req), .vm_wr_addr(g_wr_addr), .vm_wr_data(g_wr_data), .vm_wr_be(g_wr_be),
         .vm_wr_burst(g_wr_burst), .vm_wr_last(g_wr_last), .vm_wr_v32(g_wr_v32), .vm_wr_ready(g_wr_ready),
@@ -353,7 +353,7 @@ module dc_top #(
         .c_rd_req, .c_rd_addr, .c_rd_burst, .c_rd_v32(rs_v32), .c_rd_ready, .c_rd_valid,
         .c_wr_req, .c_wr_addr(h.a[22:3]), .c_wr_data(h.d), .c_wr_be(h.be), .c_wr_burst(h.burst), .c_wr_last(h.last),
         .c_wr_v32(h_v32), .c_wr_ready,
-        .g_rd_req, .g_rd_addr, .g_rd_burst, .g_rd_v32, .g_rd_ready, .g_rd_valid,
+        .g_rd_req, .g_rd_addr, .g_rd_burst, .g_rd_v32, .g_rd_urgent, .g_rd_ready, .g_rd_valid,
         .g_wr_req, .g_wr_addr, .g_wr_data, .g_wr_be, .g_wr_burst, .g_wr_last, .g_wr_v32, .g_wr_ready,
         .rsp_data, .rsp_last,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_ready, .vram_rd_valid, .vram_rd_data,
