@@ -22,6 +22,7 @@ module dc_onchip (
     input  logic [3:0]  p_be,
     input  logic [31:0] p_wdata,
     output logic [31:0] p_rdata,
+    input  logic        dmte2,                  // the DMAC channel 2's transfer-end interrupt (dc_dma): INTEVT 0x680, the level of IPRC[11:8]
     output logic        irq_req,
     output logic [3:0]  irq_lvl,
     output logic [11:0] irq_code,
@@ -176,11 +177,13 @@ module dc_onchip (
 
     // ---------------------------------------------------------------------------------------- the interrupt
     wire [2:0]  pend = {tcr2[8] && tcr2[5], tcr1[8] && tcr1[5], tcr0[8] && tcr0[5]};
-    wire [3:0]  lv0 = pend[0] ? ipra[15:12] : 4'd0, lv1 = pend[1] ? ipra[11:8] : 4'd0, lv2 = pend[2] ? ipra[7:4] : 4'd0;
+    wire [3:0]  lv0 = pend[0] ? ipra[15:12] : 4'd0, lv1 = pend[1] ? ipra[11:8] : 4'd0, lv2 = pend[2] ? ipra[7:4] : 4'd0,
+                lv3 = dmte2 ? iprc[11:8] : 4'd0;
     always_comb begin
         irq_lvl = lv0; irq_code = 12'h400;
         if (lv1 > irq_lvl) begin irq_lvl = lv1; irq_code = 12'h420; end
         if (lv2 > irq_lvl) begin irq_lvl = lv2; irq_code = 12'h440; end
+        if (lv3 > irq_lvl) begin irq_lvl = lv3; irq_code = 12'h680; end
         irq_req = irq_lvl != 4'd0;
     end
 endmodule

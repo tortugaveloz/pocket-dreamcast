@@ -31,3 +31,14 @@ g1_byte_count @@ dc_g1.sv @@ cyl <= {6'd0, words, 1'b0} ; @@ cyl <= {7'd0, words
 g1_dma_address @@ dc_g1.sv @@ m_wr_addr <= {dma_a[23:5], 2'b00} + dma_w; @@ m_wr_addr <= {dma_a[23:5], 2'b00} + dma_w + 21'd1;
 g1_dma_interrupt @@ dc_g1.sv @@ dma_go <= 1'b0; irq_dma <= 1'b1; end @@ dma_go <= 1'b0; irq_dma <= 1'b0; end
 g1_dma_length @@ dc_g1.sv @@ dma_len <= dma_len > 32'd8 ? dma_len - 32'd8 : 32'd0; g <= G_DB; @@ dma_len <= dma_len > 32'd16 ? dma_len - 32'd16 : 32'd0; g <= G_DB;
+# dc_dma (rtl/soc/dc_dma.sv): smoke part J
+dma_source_step @@ dc_dma.sv @@ src <= src + 21'd4; @@ src <= src + 21'd3;
+dma_dest_step @@ dc_dma.sv @@ dst <= dst + 26'd4; @@ dst <= dst + 26'd2;
+dma_length_step @@ dc_dma.sv @@ left <= left - 32'd32; @@ left <= left - 32'd64;
+dma_transfer_end_flag @@ dc_dma.sv @@ chcr2[1] <= 1'b1; @@ chcr2[1] <= 1'b0;
+dma_count_to_zero @@ dc_dma.sv @@ tcr2 <= 32'd0; chcr2[1] @@ tcr2 <= tcr2; chcr2[1]
+dma_pvr_interrupt @@ dc_dma.sv @@ pvr_end <= 1'b1; tcr2 @@ pvr_end <= 1'b0; tcr2
+dma_g2_interrupt @@ dc_dma.sv @@ g2_end <= 1'b1; if @@ g2_end <= 1'b0; if
+dma_g2_enable_falls @@ dc_dma.sv @@ if (g_size[31]) g_en <= 1'b0; @@ if (1'b0) g_en <= 1'b0;
+dma_g2_word_address @@ dc_dma.sv @@ assign s_addr  = gw + 19'(ib[2:0]); @@ assign s_addr  = gw + 19'(ib[1:0]);
+# (not caught: the destinations the DMA reaches count their own beats; w_last only marks the burst end for RAM-type sinks) dma_last_beat @@ dc_dma.sv @@ assign w_last  = ib[1:0] == 2'd3; @@ assign w_last  = ib[1:0] == 2'd2;

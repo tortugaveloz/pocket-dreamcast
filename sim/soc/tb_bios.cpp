@@ -109,6 +109,7 @@ int main(int argc, char **argv)
         printf("== Holly ISTNRM %06x ISTEXT %x ISTERR %08x; IML2/4/6 NRM %06x %06x %06x\n", T->u_sb__DOT__istnrm, T->u_sb__DOT__istext, T->u_sb__DOT__isterr,
                (uint32_t)T->u_sb__DOT__m_nrm[0], (uint32_t)T->u_sb__DOT__m_nrm[1], (uint32_t)T->u_sb__DOT__m_nrm[2]);
     }
+    if (getenv("DUMPVRAM")) { FILE *o = fopen(getenv("DUMPVRAM"), "wb"); fwrite(vram.data(), 1, vram.size(), o); fclose(o); }
     if (getenv("DUMPRAM")) {                                                  // main RAM 0x0C000000.. as the chip holds it
         FILE *o = fopen(getenv("DUMPRAM"), "wb");
         for (uint32_t a = 0; a < (1u << 20); a++) fputc(chip.rd8_main(a), o);

@@ -93,6 +93,20 @@ module dc_top #(
     input  logic        x_irq_req,
     input  logic [3:0]  x_irq_lvl,
     input  logic [11:0] x_irq_code,
+    // ---- DMA engines (dc_sys): a second source of writes into the write queue (32-byte bursts, the CPU first), and a
+    //      second master of the sound block's main-CPU port (32-bit words)
+    input  logic        dma_wr_req,
+    input  logic [28:3] dma_wr_addr,
+    input  logic [63:0] dma_wr_data,
+    input  logic [7:0]  dma_wr_be,
+    input  logic        dma_wr_burst,
+    input  logic        dma_wr_last,
+    output logic        dma_wr_ready,
+    input  logic        g2_s_req,
+    input  logic [1:0]  g2_s_sel,
+    input  logic [20:2] g2_s_addr,
+    input  logic [31:0] g2_s_wdata,
+    output logic        g2_s_ack,
     // ---- sound RAM, 2 MiB in 16-bit words (aica_top's port: the DSP, the channels and the two CPUs through its
     //      arbiter): req with the rest held until ack, a read's word in ack's clock
     output logic        snd_req,
@@ -206,10 +220,16 @@ module dc_top #(
     logic [1:0] lmmode;
     assign wr_ready = wq_n != 2'd2;
     wire  h_v  = wq_n != 2'd0;
-    wire  push = wr_req && wr_ready;
+    wire  push = (wr_req || dma_wr_req) && wr_ready;
+    assign dma_wr_ready = wr_ready && !wr_req;
     always_comb begin
-        w_in.t = dec(wr_addr[28:3], 1'b1, wr_burst);
-        w_in.a = wr_addr[28:3]; w_in.d = wr_data; w_in.be = wr_be; w_in.burst = wr_burst; w_in.last = wr_last;
+        if (wr_req || !dma_wr_req) begin
+            w_in.t = dec(wr_addr[28:3], 1'b1, wr_burst);
+            w_in.a = wr_addr[28:3]; w_in.d = wr_data; w_in.be = wr_be; w_in.burst = wr_burst; w_in.last = wr_last;
+        end else begin
+            w_in.t = dec(dma_wr_addr, 1'b1, dma_wr_burst);
+            w_in.a = dma_wr_addr; w_in.d = dma_wr_data; w_in.be = dma_wr_be; w_in.burst = dma_wr_burst; w_in.last = dma_wr_last;
+        end
     end
     always_ff @(posedge clk) begin
         if (wq_n != 2'd2) wq_s <= w_in;                       // (used only when a beat was accepted behind a full head)
@@ -273,14 +293,21 @@ module dc_top #(
     wire         a_rd = rs == R_REQ && rs_t == T_AICA;
     wire         a_wr = h_v && h.t == T_AICA && !a_rd;
     wire  [28:3] a_a  = a_rd ? rs_a : h.a;
-    assign s_req = (a_rd || a_wr) && !a_done;
+    logic        g2_gnt;                         // a DMA word is on the port (the CPU's access waits)
+    wire         g2_go = g2_s_req && !(a_rd || a_wr) && !g2_gnt && !a_done;
+    assign s_req = g2_gnt || ((a_rd || a_wr) && !a_done);
+    assign g2_s_ack = s_ack && g2_gnt;
     always_ff @(posedge clk) begin
-        a_done <= s_ack && !rst;
+        if (g2_go) g2_gnt <= 1'b1;
+        if (s_ack) g2_gnt <= 1'b0;
+        if (rst) g2_gnt <= 1'b0;
+        a_done <= s_ack && !g2_gnt && !rst;
         if (s_ack) a_q <= s_rdata;
     end
     aica_top u_aica (.clk, .rst,
-        .s_req, .s_we(!a_rd), .s_sel({a_a[23], !a_a[23] && a_a[16]}), .s_be(a_rd ? 4'b1111 : h_hi ? h.be[7:4] : h.be[3:0]),
-        .s_addr({a_a[20:3], a_rd ? rs_a2 : h_hi}), .s_wdata(h_word), .s_ack, .s_rdata, .sh4_irq(a_irq),
+        .s_req, .s_we(g2_gnt || !a_rd), .s_sel(g2_gnt ? g2_s_sel : {a_a[23], !a_a[23] && a_a[16]}),
+        .s_be(g2_gnt ? 4'b1111 : a_rd ? 4'b1111 : h_hi ? h.be[7:4] : h.be[3:0]),
+        .s_addr(g2_gnt ? g2_s_addr : {a_a[20:3], a_rd ? rs_a2 : h_hi}), .s_wdata(g2_gnt ? g2_s_wdata : h_word), .s_ack, .s_rdata, .sh4_irq(a_irq),
         .ram_req(snd_req), .ram_we(snd_we), .ram_be(snd_be), .ram_addr(snd_addr), .ram_wdata(snd_wdata),
         .ram_ack(snd_ack), .ram_rdata(snd_rdata), .cd_l, .cd_r, .rtc_set, .rtc_val,
         .smp_valid(aud_valid), .out_l(aud_l), .out_r(aud_r));

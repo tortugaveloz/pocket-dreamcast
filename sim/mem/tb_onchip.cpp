@@ -94,7 +94,7 @@ int main(int argc, char **argv)
     rng.seed(seed);
     Vdc_onchip *t = new Vdc_onchip;
     Model m;
-    t->rst = 1; t->p_sel = 0; t->clk = 0;
+    t->rst = 1; t->p_sel = 0; t->clk = 0; t->dmte2 = 0;
     for (int i = 0; i < 4; i++) { t->clk = 0; t->eval(); t->clk = 1; t->eval(); }
     t->rst = 0;
     // an access: write in one clock; read over two (strobe, then the word)

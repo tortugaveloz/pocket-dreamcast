@@ -109,3 +109,33 @@ error injection, form-2 / mode-2 sector formats other than the two listed, the e
 **Verification**: `tests/soc/smoke.S` part I on `dc_sys` with a synthetic disc (sector byte = f * 131 + i * 7, TOC bytes patterned, sums of 16-bit words computed in C++
 by the testbench): the unit's status, TEST UNIT READY, REQ_MODE, REQ_SES, both TOCs, two sectors by PIO, two by DMA, the DMA end in ISTNRM bit 14.
 `SYS=1 tools/soc_mutate.sh` with the 10 `g1_*` mutations of `tools/sys_mutations.txt`.
+
+## 4. DMA: PVR DMA, the SH-4 DMAC's channel 2, and the G2 DMA to the sound RAM (`rtl/soc/dc_dma.sv`)
+
+**Sources** (public, read 2026-11-13): KallistiOS `hardware/pvr/pvr_dma.c`, `hardware/dmac.c`, `include/arch/dmac.h` (the DMAC's registers, CHCR / DMAOR fields and
+the values written), `hardware/g2dma.c`, `hardware/spu.c`, `include/dc/g2bus.h`, `include/dc/fifo.h` (Holly's G2 DMA registers and the sequence that starts them). The
+DMAC's bit meanings beyond those KallistiOS names (and everything about AE / NMIF / the other channels) are the SH7750 manual's and are **not** modelled.
+
+**PVR DMA.** DMAC channel 2: `SAR2 0xFFA00020` the source (physical, 32-byte aligned), `DMATCR2 0xFFA00028` the count of 32-byte units, `CHCR2 0xFFA0002C`
+(bit 0 DE, bit 1 TE, bit 2 IE; KallistiOS writes SM 1 << 12 | RS 2 << 8 | TM 1 << 7 | TS 4 << 4 | IE | DE), `DMAOR 0xFFA00040` (DME bit 0; the BIOS sets
+0x8201). Holly: `0x005F6800` the destination in the system bus (`0x10000000` TA polygon FIFO, `0x10800000` YUV, `0x11000000` / `0x13000000` texture memory,
+`0x04000000` / `0x05000000` video memory), `0x005F6804` the length in bytes, `0x005F6808` start (a 1) / busy (reads 1 while it runs). The engine reads the
+source 32 bytes at a time from main RAM (a burst through `dc_bmux`) and writes each unit as a 4-beat burst through `dc_top`'s write queue (a second source of the
+queue, behind the CPU's own writes), so every area the CPU can write the DMA can write, with the same decode and views. It starts when the start is written and
+CHCR2.DE and DMAOR.DME are set. At the end: `DMATCR2` = 0, `SAR2` advanced, `CHCR2.TE` = 1 (software clears it by writing CHCR2), ISTNRM bit 19, and with
+CHCR2.IE the DMAC's interrupt (INTEVT 0x680 at the level of IPRC[11:8]: `dc_onchip` takes `dmte2`). A write of CHCR2 with DE = 0 stops a transfer.
+
+**G2 DMA, channel 0 (the sound RAM).** Registers `0x005F7800 + 4 n`: G2 address (`0x00800000` + the sound RAM offset, 32-byte aligned), SH-4 address, size (bit 31:
+clear the enable at the end), direction (0 = SH-4 to G2; **1 is not built**), trigger select, enable, start, suspend. KallistiOS writes them in that order with
+trigger select 5 (hardware trigger | suspend enabled), enable 1, start 1. The engine reads main RAM in 32-byte bursts and writes 8 words to the sound block's main-CPU
+port (a second master of that port in `dc_top`; the CPU's accesses go first), for registers or the sound RAM as the address says. The end is ISTNRM bit 15. The other
+three channels (the BBA, the two external ones) keep their registers in the store and do nothing; the suspend, protection and timeout registers have no effect.
+The G2 FIFO status `0x005F688C` (which KallistiOS polls before PIO writes to the sound RAM) reads 0 (empty: the sound block accepts a word as soon as it comes).
+
+**Not built**: the DMAC's channels 0, 1 and 3 and the other request sources (SCI, SCIF, TMU2), the DMAC's byte / word / long units and cycle-stealing, an address
+error (AE), the DDT interface to other devices than the PVR; the transfer is always the 32-byte burst.
+
+**Verification**: `tests/soc/smoke.S` part J (dc_sys): 64 bytes of a pattern from main RAM to video memory by PVR DMA (the DMAC set up as KallistiOS does, ISTNRM bit 19,
+TE, DMATCR2 = 0, the data read back through the 64-bit view) and to the sound RAM by G2 DMA (ISTNRM bit 15, the enable fallen, the data read back through the CPU's
+sound-RAM window); `SYS=1 tools/soc_mutate.sh` with the `dma_*` mutations of `tools/sys_mutations.txt` (9 of 9 caught; a tenth, `w_last` on the 4th beat, is not observable through the destinations the PVR DMA reaches, which count their own beats, and is left out). Not verified: a DMA into the TA FIFO (the render of a command
+list by DMA equal to the same list by store queue; the destination decode is the CPU's, but that path has not been run), the DMAC interrupt.

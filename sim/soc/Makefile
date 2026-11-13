@@ -28,7 +28,7 @@ clean:
 
 # dc_sys: the same program through the SDRAM controller (rtl/mem) and the ext routing, a chip model behind the pads
 #   make sys [FIPR_SER=1]   build_sys/Vdc_sys, build_sys_s1/Vdc_sys
-MEM = ../../rtl/mem/dc_sdram.sv ../../rtl/mem/dc_bmux.sv ../../rtl/soc/dc_maple.sv ../../rtl/soc/dc_onchip.sv ../../rtl/soc/dc_g1.sv ../../rtl/soc/dc_hstore.sv ../../rtl/soc/dc_sys.sv
+MEM = ../../rtl/mem/dc_sdram.sv ../../rtl/mem/dc_bmux.sv ../../rtl/soc/dc_maple.sv ../../rtl/soc/dc_onchip.sv ../../rtl/soc/dc_g1.sv ../../rtl/soc/dc_hstore.sv ../../rtl/soc/dc_dma.sv ../../rtl/soc/dc_sys.sv
 BS = build_sys$(if $(filter 1,$(FIPR_SER)),_s1,)
 sys: $(BS)/Vdc_sys
 $(BS)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_soc.cpp ../mem/sdram_chip.h ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h

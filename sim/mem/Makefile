@@ -24,3 +24,8 @@ build_onchip/Vdc_onchip: ../../rtl/soc/dc_onchip.sv tb_onchip.cpp
 loader: build_loader/Vdc_loader
 build_loader/Vdc_loader: ../../rtl/mem/dc_loader.sv ../../rtl/mem/afifo.sv tb_loader.cpp
 	$(VERILATOR) $(VFLAGS) --top-module dc_loader --Mdir build_loader ../../rtl/mem/dc_loader.sv ../../rtl/mem/afifo.sv tb_loader.cpp
+
+# the 44.1 -> 48 kHz resampler (rtl/soc/dc_resamp.sv)
+resamp: build_resamp/Vdc_resamp
+build_resamp/Vdc_resamp: ../../rtl/soc/dc_resamp.sv tb_resamp.cpp
+	$(VERILATOR) $(VFLAGS) --top-module dc_resamp --Mdir build_resamp ../../rtl/soc/dc_resamp.sv tb_resamp.cpp

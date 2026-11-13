@@ -21,6 +21,7 @@
  *      up, and down again when it is disabled. The testbench checks the sound RAM and counts the samples
  *   G  (dc_sys) Maple: a command list for port A's controller (device info, condition) and an empty port, the DMA end in ISTNRM bit 12
  *   H  (dc_sys) the on-chip peripherals through the bus: TMU channel 0 counted down and UNF, IPRA kept, a BSC byte, SCIF's status
+ *   J  (dc_sys) the PVR DMA (DMAC channel 2 + Holly) main RAM -> video memory, and the G2 DMA -> sound RAM
  *   F  the boot ROM image read (uncached, and a cached line fill) and, in dc_sys, the flash written and read back
  * Exit: store to physical 0x1FFF0000 (0 = pass, else the number of the failed check).
  */
@@ -459,6 +460,25 @@ start:  LIT32   r14,0xBFFF0000
         LIT32   r10,0xE0000000          /* TA FIFO, polygon area */
         mov.l   @(4,r8),r11             /* parameters, 32 bytes each */
         mov     r11,r6
+        RD32    PAR+0xB0,r3
+        tst     r3,r3
+        bt      46f                     /* 0: the store queues; else (dc_sys, some seeds) the PVR DMA sends the stream to the TA */
+        WRI     0xFFA00040,0x8201       /* DMAOR */
+        WRI     0xFFA00020,0x0C200000   /* SAR2: the parameters (CMDS) */
+        LIT32   r1,0xFFA00028
+        mov.l   r6,@r1                  /* DMATCR2: one unit of 32 bytes a parameter */
+        WRI     0xFFA0002C,0x12C1
+        WRI     0xA05F6800,0x10000000   /* the TA polygon FIFO */
+        mov     r6,r2
+        shll2   r2
+        shll2   r2
+        shll    r2
+        LIT32   r1,0xA05F6804
+        mov.l   r2,@r1                  /* the length in bytes */
+        WRI     0xA05F6808,1
+        bra     43f
+        nop
+46:
         shlr    r11                     /* pairs: SQ0 and SQ1 filled, then the two PREFs back to back */
         tst     r11,r11
         bt      42f
@@ -847,8 +867,81 @@ start:  LIT32   r14,0xBFFF0000
         bf      5b
         RD32    PAR+0xA8,r2
         cmp/eq  r2,r5
-        bt      6f
+        bt      8f
         fail    104
+8:
+/* ---- J: the PVR DMA (SH-4 DMAC channel 2 + Holly's three registers) from main RAM to video memory, and the G2 DMA to the sound RAM.
+ * 64 bytes of a pattern at 0x0C180000 go to video memory 0x04000100 (64-bit view) and to the sound RAM at 0x00804000 */
+        LIT32   r1,0xAC180000
+        LIT32   r2,0x10203040
+        LIT32   r4,0x01010101
+        mov     #16,r3
+11:     mov.l   r2,@r1
+        add     #4,r1
+        add     r4,r2
+        dt      r3
+        bf      11b
+        WRI     0xFFA00040,0x8201             /* DMAOR: DDT, priority, DME */
+        WRI     0xFFA00020,0x0C180000         /* SAR2 */
+        WRI     0xFFA00028,2                  /* DMATCR2: two units of 32 bytes */
+        WRI     0xA05F6900,0x80000            /* ISTNRM bit 19 cleared */
+        WRI     0xFFA0002C,0x12C1             /* CHCR2: SM 1, RS 2, TM burst, TS 32 bytes, DE */
+        WRI     0xA05F6800,0x04000100
+        WRI     0xA05F6804,64
+        WRI     0xA05F6808,1
+        LIT32   r3,2000000
+12:     RD32    0xA05F6900,r0
+        LIT32   r2,0x80000
+        tst     r2,r0
+        bf      13f
+        dt      r3
+        bf      12b
+        fail    110
+13:     CKA     0xA05F6808,0,111              /* not busy */
+        CKA     0xFFA00028,0,112              /* DMATCR2 = 0 */
+        RD32    0xFFA0002C,r2
+        LIT32   r0,0x2
+        and     r0,r2
+        ck32    r2,2,113                      /* TE */
+        LIT32   r1,0xA4000100
+        LIT32   r2,0x10203040
+        LIT32   r4,0x01010101
+        mov     #16,r3
+14:     mov.l   @r1+,r0
+        cmp/eq  r2,r0
+        bt      15f
+        fail    114
+15:     add     r4,r2
+        dt      r3
+        bf      14b
+        WRI     0xA05F6900,0x8000             /* ISTNRM bit 15 cleared */
+        WRI     0xA05F7800,0x00804000
+        WRI     0xA05F7804,0x0C180000
+        WRI     0xA05F7808,0x80000040
+        WRI     0xA05F780C,0
+        WRI     0xA05F7810,5
+        WRI     0xA05F7814,1
+        WRI     0xA05F7818,1
+        LIT32   r3,2000000
+16:     RD32    0xA05F6900,r0
+        LIT32   r2,0x8000
+        tst     r2,r0
+        bf      17f
+        dt      r3
+        bf      16b
+        fail    115
+17:     CKA     0xA05F7814,0,116              /* the enable fell (size bit 31) */
+        LIT32   r1,0xA0804000
+        LIT32   r2,0x10203040
+        LIT32   r4,0x01010101
+        mov     #16,r3
+18:     mov.l   @r1+,r0
+        cmp/eq  r2,r0
+        bt      19f
+        fail    117
+19:     add     r4,r2
+        dt      r3
+        bf      18b
 6:
         pass
 

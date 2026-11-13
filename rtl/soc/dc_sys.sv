@@ -92,7 +92,14 @@ module dc_sys #(
     logic [23:3] mp_rd_addr, mp_wr_addr;
     logic [63:0] mp_wr_data;
     logic [7:0]  mp_wr_be;
-    logic        g1_irq_cmd, g1_irq_dma;
+    logic        g1_irq_cmd, g1_irq_dma, pvr_end, g2_end, dmte2;
+    logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
+    logic [28:3] dm_w_addr;
+    logic [63:0] dm_w_data;
+    logic [1:0]  dm_s_sel;
+    logic [20:2] dm_s_addr;
+    logic [31:0] dm_s_wdata;
+    logic [23:3] dm_rd_addr;
     logic        oc_irq_req;
     logic [3:0]  oc_irq_lvl;
     logic [11:0] oc_irq_code;
@@ -124,8 +131,10 @@ module dc_sys #(
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
         .ext_rd_req, .ext_rd_addr, .ext_rd_a2, .ext_rd_burst, .ext_rd_ready, .ext_rd_valid, .ext_rd_data, .ext_rd_last,
         .ext_wr_req, .ext_wr_addr, .ext_wr_data, .ext_wr_be, .ext_wr_burst, .ext_wr_last, .ext_wr_ready,
+        .dma_wr_req(dm_w_req), .dma_wr_addr(dm_w_addr), .dma_wr_data(dm_w_data), .dma_wr_be(8'hFF), .dma_wr_burst(dm_w_burst), .dma_wr_last(dm_w_last), .dma_wr_ready(dm_w_ready),
+        .g2_s_req(dm_s_req), .g2_s_sel(dm_s_sel), .g2_s_addr(dm_s_addr), .g2_s_wdata(dm_s_wdata), .g2_s_ack(dm_s_ack),
         .x_irq_req(oc_irq_req), .x_irq_lvl(oc_irq_lvl), .x_irq_code(oc_irq_code),
-        .sb_nrm_in({7'd0, g1_irq_dma, 1'b0, mp_irq, 12'd0}),       // bit 14: GD-DMA end, bit 12: Maple DMA end
+        .sb_nrm_in({2'd0, pvr_end, 3'd0, g2_end, g1_irq_dma, 1'b0, mp_irq, 12'd0}),       // bits 19: PVR DMA end, 15: G2 DMA end, 14: GD-DMA end, 12: Maple DMA end
         .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
@@ -146,8 +155,8 @@ module dc_sys #(
     logic        xburst;
     // master 0 of dc_bmux: the CPU's reads of the images and the writes to the flash
     wire         m0_rd_req = ext_rd_req && rd_img && xs == X_IDLE;
-    logic [3:0]  mrd_ready, mrd_valid;
-    logic [3:0]  mwr_ready;
+    logic [4:0]  mrd_ready, mrd_valid;
+    logic [4:0]  mwr_ready;
     logic [63:0] bm_rd_data;
     logic        bm_rd_last;
     always_ff @(posedge clk) begin
@@ -204,7 +213,7 @@ module dc_sys #(
     wire  [3:0]  pb_be    = wph ? ext_wr_be[7:4] : ext_wr_be[3:0];
     wire  [31:0] pb_wdata = wph ? ext_wr_data[63:32] : ext_wr_data[31:0];
     logic [31:0] pb_rdata, mp_rdata, oc_rdata;
-    assign pb_rdata = pb_mp ? mp_rdata : pb_oc ? oc_rdata : pb_hr ? (g1_hit ? g1_rdata : hs_rdata) : 32'd0;
+    assign pb_rdata = pb_mp ? mp_rdata : pb_oc ? (pb_dmac && dm_c_hit ? dm_c_rdata : oc_rdata) : pb_hr ? (g1_hit ? g1_rdata : dm_h_hit ? dm_h_rdata : hs_rdata) : 32'd0;
     always_ff @(posedge clk) begin
         if (wr_act) wph <= !wph;
         if (rst) wph <= 1'b0;
@@ -226,7 +235,7 @@ module dc_sys #(
     logic [23:3] b_wr_addr;
     logic [63:0] b_wr_data;
     logic [7:0]  b_wr_be;
-    localparam int NM = 4;
+    localparam int NM = 5;
     dc_maple u_maple (.clk, .rst, .p_sel(pb_sel && pb_mp), .p_we(pb_we), .p_addr(pb_addr[7:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(mp_rdata),
         .m_rd_req(mp_rd_req), .m_rd_addr(mp_rd_addr), .m_rd_ready(mrd_ready[1]), .m_rd_valid(mrd_valid[1]), .m_rd_data(bm_rd_data),
         .m_wr_req(mp_wr_req), .m_wr_addr(mp_wr_addr), .m_wr_data(mp_wr_data), .m_wr_be(mp_wr_be), .m_wr_ready(mwr_ready[1]),
@@ -242,9 +251,18 @@ module dc_sys #(
         .m_rd_req(g1_rd_req), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
         .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done);
+    logic [31:0] dm_h_rdata, dm_c_rdata;
+    logic        dm_h_hit, dm_c_hit;
+    wire         pb_dmac = pb_oc && pb_addr[22:19] == 4'd4;
+    dc_dma u_dma (.clk, .rst, .h_sel(pb_sel && pb_hr), .h_we(pb_we), .h_addr(pb_addr[15:2]), .h_be(pb_be), .h_wdata(pb_wdata), .h_rdata(dm_h_rdata), .h_hit(dm_h_hit),
+        .c_sel(pb_sel && pb_dmac), .c_we(pb_we), .c_addr(pb_addr[7:2]), .c_be(pb_be), .c_wdata(pb_wdata), .c_rdata(dm_c_rdata), .c_hit(dm_c_hit), .dmte2,
+        .pvr_end, .g2_end,
+        .m_rd_req(dm_rd_req), .m_rd_addr(dm_rd_addr), .m_rd_ready(mrd_ready[4]), .m_rd_valid(mrd_valid[4]), .m_rd_data(bm_rd_data),
+        .w_req(dm_w_req), .w_addr(dm_w_addr), .w_data(dm_w_data), .w_burst(dm_w_burst), .w_last(dm_w_last), .w_ready(dm_w_ready),
+        .s_req(dm_s_req), .s_sel(dm_s_sel), .s_addr(dm_s_addr), .s_wdata(dm_s_wdata), .s_ack(dm_s_ack));
     dc_hstore u_hstore (.clk, .p_sel(pb_sel && pb_hr), .p_we(pb_we), .p_addr(pb_addr[15:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(hs_rdata));
     dc_onchip u_onchip (.clk, .rst, .p_sel(pb_sel && pb_oc), .p_we(pb_we), .p_addr(pb_addr), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(oc_rdata),
-        .irq_req(oc_irq_req), .irq_lvl(oc_irq_lvl), .irq_code(oc_irq_code), .tx_v(scif_tx_v), .tx_data(scif_tx));
+        .dmte2, .irq_req(oc_irq_req), .irq_lvl(oc_irq_lvl), .irq_code(oc_irq_code), .tx_v(scif_tx_v), .tx_data(scif_tx));
     logic [NM-1:0]    mrd_req, mrd_main, mrd_burst, mwr_req, mwr_main;
     logic [NM*21-1:0] mrd_addr, mwr_addr;
     logic [NM*64-1:0] mwr_data;
@@ -260,6 +278,8 @@ module dc_sys #(
         // 2: the GD-ROM unit: reads of the disc ring (aux), DMA writes to the main RAM
         mrd_req[2] = g1_rd_req; mrd_main[2] = 1'b0; mrd_addr[42 +: 21] = g1_rd_addr; mrd_burst[2] = 1'b0;
         mwr_req[2] = g1_wr_req; mwr_main[2] = 1'b1; mwr_addr[42 +: 21] = g1_wr_addr; mwr_data[128 +: 64] = g1_wr_data; mwr_be[16 +: 8] = 8'hFF;
+        // 4: the DMA engines (PVR DMA, G2 DMA): bursts of main RAM
+        mrd_req[4] = dm_rd_req; mrd_main[4] = 1'b1; mrd_addr[84 +: 21] = dm_rd_addr; mrd_burst[4] = 1'b1;
         // 3: the loader
         mwr_req[3] = ld_req; mwr_main[3] = ld_main; mwr_addr[63 +: 21] = ld_addr; mwr_data[192 +: 64] = ld_data; mwr_be[24 +: 8] = ld_be;
     end

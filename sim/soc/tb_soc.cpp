@@ -529,6 +529,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 16; i++) w32(ram, 0x1F0000 + 4 * i, par[i]);
 #ifdef SYS
     w32(ram, 0x1F0098, 1);                                  // the flash is there to be written
+    w32(ram, 0x1F00B0, (seed & 2) ? 1 : 0);                 // seeds 2, 3, 6, 7 ...: the tile accelerator's stream goes by PVR DMA, not by store queue
     {   // the testbench's disc (docs/periph.md 3): raw sector f byte i = (f * 131 + i * 7 + (i >> 8) * 13 + (i >> 4) * 5) & 255; the TOC byte i = (i * 3 + 1) & 255
         auto raw = [](uint32_t f, uint32_t i) { return (uint8_t)(f * 131 + i * 7 + (i >> 8) * 13 + (i >> 4) * 5); };
         auto sumsec = [&](uint32_t f0, uint32_t cnt) {
@@ -588,7 +589,7 @@ int main(int argc, char **argv) {
     long chip_err = 0;
     int snd_wait = -1; uint32_t snd_rng = 0, snd_acc = 0, snd_shown = 0; long nsmp = 0, nsnd = 0, snd_bad = 0;
 #else
-    m->rst_n = 0; m->man_rst_n = 1; m->sb_nrm_in = 0; m->sb_ext_in = 0; m->sb_err_in = 0; m->nmi_in = 0; m->x_irq_req = 0; m->x_irq_lvl = 0; m->x_irq_code = 0;
+    m->rst_n = 0; m->man_rst_n = 1; m->sb_nrm_in = 0; m->sb_ext_in = 0; m->sb_err_in = 0; m->nmi_in = 0; m->x_irq_req = 0; m->x_irq_lvl = 0; m->x_irq_code = 0; m->dma_wr_req = 0; m->dma_wr_addr = 0; m->dma_wr_data = 0; m->dma_wr_be = 0xFF; m->dma_wr_burst = 1; m->dma_wr_last = 0; m->g2_s_req = 0; m->g2_s_sel = 0; m->g2_s_addr = 0; m->g2_s_wdata = 0;
     m->ram_rd_ready = 0; m->ram_rd_valid = 0; m->ram_wr_ready = 0; m->vram_rd_ready = 0; m->vram_rd_valid = 0;
     m->vram_wr_ready = 0; m->ext_rd_ready = 0; m->ext_rd_valid = 0; m->ext_wr_ready = 0;
     m->snd_ack = 0; m->snd_rdata = 0; m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0;
