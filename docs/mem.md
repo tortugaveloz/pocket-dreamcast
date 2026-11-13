@@ -101,6 +101,19 @@ boot ROM stub and every image loaded through the loader port) plus parts F (ROM 
 written and read back) and G (Maple). Seeds 1-8 pass. `SYS=1 tools/soc_mutate.sh`: 10 mutations of the glue (`tools/sys_mutations.txt`),
 10 caught; the 10 of Maple are in section 2 of docs/periph.md.
 
+### The loader (`dc_loader`) and the Pocket wrapper (`dc_pocket`)
+
+`dc_loader` takes the APF bridge's 32-bit writes at `clk_74a` (a data slot's contents), crosses to the system clock through a
+512-word dual-clock FIFO (`afifo.sv`, MIRLO64's) and gives `dc_sys` one beat a word, with the byte enables of its half.
+The window: `bridge_addr[31:25] = 0`; bit 24 = 0 the aux space (boot ROM image at 0, flash image at 0x200000), bit 24 = 1 the main
+RAM; bits 23:2 the word. `sim/mem/tb_loader.cpp` (`make loader`): random writes at 74.25 MHz into a sink at 100 MHz with random
+ready, the two arrays compared (and writes to other windows ignored); 6 mutations, 6 caught.
+
+`dc_pocket` is `dc_sys` + `dc_vmem` + `dc_loader` + the SDRAM's pins (tri-state, the clock out of a DDR register) + the PSRAMs' wake
+counter (150 us); the clocks (clk 100 MHz, clkp = clk / 2 with the edges together, clk_dram = clk with the SDRAM's phase,
+clk_74a) are its inputs: they come from the APF stage's PLL, which is not in this repository. `quartus/pocket.sdc`,
+`POCKET=1 NO_PARTS=1 tools/soc_fits.sh "1 2 3 4"` fits it.
+
 ## 4. Not verified / open
 
 * No timing closure of the pads: the SDRAM clock's phase and the input capture (`RL`) are the pins' wrapper's, to be tuned on the

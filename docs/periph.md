@@ -1,0 +1,95 @@
+# Peripherals around the CPU: Maple, the SH-4's on-chip blocks, GD-ROM
+
+Everything here sits behind `dc_sys`'s **peripheral bus**: 32-bit registers, zero wait (a one-clock strobe `p_sel`, the read word
+in that clock; a block with a RAM behind it answers a clock later and `dc_sys` takes the word a clock after the strobe).
+`dc_top` sends the accesses it does not decode to `ext_*`; `dc_sys` routes them (docs/mem.md 3). Sources are public only
+(no emulator code, no Sega documents): where a source is missing the block says so.
+
+## 1. Maple (`rtl/soc/dc_maple.sv`)
+
+Holly's Maple host: registers at `0x005F6C00-0x005F6CFF`, a DMA engine that walks the command list in main RAM, and one device,
+a standard controller on port A. Sources: Marcus Comstedt's Maple page (<http://mc.pp.se/dc/maplebus.html>: descriptor, frame
+header, codes, device info, address bits) and KallistiOS `kernel/arch/dreamcast/{include/dc/maple.h, include/dc/maple/controller.h,
+hardware/maple/{maple_queue,maple_irq,maple_init_shutdown,maple_utils,controller}.c}` (registers and values software writes,
+the words of a descriptor, the raw condition and its polarity, the DMA end event). Checked against those files on 2026-11-13.
+
+| Register | Offset | Built |
+|---|---|---|
+| DMA address | 0x04 | read/write, 32-byte aligned physical address of the first descriptor |
+| trigger select | 0x10 | bit 0 stored; only the software trigger exists (starting by V-blank is not built) |
+| enable | 0x14 | bit 0 |
+| state | 0x18 | write 1 (with the bus enabled) starts, write 0 stops; bit 0 reads 1 while the DMA runs |
+| speed / timeout | 0x80 | stored |
+| DMA protection | 0x8C | stored (the range is not enforced) |
+
+Not built: 0x84, 0x88, 0xE8 (not in the sources read), the light gun, the V-blank trigger, any timing of the wire (an answer
+is written as soon as the host side has read the frame), CRC, ports B-D and sub-peripherals (a frame to them gets
+0xFFFFFFFF, "no response"). The DMA end is ISTNRM bit 12 (`ASIC_EVT_MAPLE_DMA` 0x000C); bit 13 (error) is never raised.
+
+**Descriptor** (little-endian words): word 0 = parameter words (7:0), port (17:16), GUN (9: a lone word, nothing sent; bit
+position taken from KallistiOS's `0x200 | port << 16`), last (31); word 1 = result address; word 2 = frame header (command 7:0,
+recipient 15:8, sender 23:16, parameter words 31:24); then the parameter words. The answer (recipient = the request's sender,
+sender = the unit's address): header word `{words, sender, recipient, code}` then data.
+
+**The controller** (`di_byte` is the device info of a standard controller as KallistiOS parses it): command 1 -> code 5 and 28
+words: function `0x01000000` (as the little-endian word software reads), function data `0xFE060F00` (buttons B A Start and the
+d-pad, X Y, the two triggers and the first stick: the capability bits of `controller.h`), area 0xFF, connector direction 0, the
+name "Dreamcast Controller", the licence string, power 0x01AE / 0x01F4; command 9 with function `0x01000000` -> code 8, three
+words: the function, then the raw condition `{ltrig, rtrig, buttons}` (buttons **active low**: KallistiOS inverts them) and
+`{joy2y, joy2x, joyy, joyx}` (centre 0x80, no inversion by the driver); commands 3 and 4 -> acknowledge (7); another function ->
+-2; another command -> -3. The inputs (`pad_*`) are the Pocket's controller mapped to the console's bits (APF stage).
+The product name and licence text are the strings real controllers report (public in KallistiOS-era documentation of the
+device info); the area code 0xFF and the power values are from memory of the same documents, **not checked** against a source
+file in this session.
+
+### Verification
+
+`tests/soc/smoke.S` part G on `dc_sys`: three descriptors (device info, condition with known buttons / triggers / sticks, a frame
+to an empty port), the DMA end seen in ISTNRM bit 12 and the state bit down, every answer word compared; seeds 1-8. `SYS=1 tools/soc_mutate.sh`:
+10 mutations of `dc_maple.sv` (`maple_*` in `tools/sys_mutations.txt`): 10 caught. Not verified: a real BIOS or game driver
+(the sources give the order of the words, not a Holly reference), the registers 0x84/0x88/0xE8.
+
+## 2. The SH-4's on-chip blocks (`rtl/soc/dc_onchip.sv`)
+
+`sh4_top` has no TMU, INTC, SCIF, BSC, DMAC, CPG, RTC or UBC. `sh4_mem` now sends the accesses to `0xFF800000-0xFFFFFFFF`
+out as uncached bus accesses (physical `0x1F800000-0x1FFFFFFF`, area 7), and `dc_onchip` answers them. The cache-block
+registers at `0xFF00xxxx` (CCR, QACR) stay in `sh4_mem`. **This is a change of the CPU** (`rtl/sh4_mem.sv`, `e_onchip`): the
+CPU regression (`tools/regress.sh quick`) was run after it, and the new path is exercised by `tb_soc` part H and
+`tb_onchip`; a store to an on-chip register is a normal posted store (write buffer), a load an uncached word read.
+
+Sources: Renesas SH7750 Group Hardware Manual (public), the sections on the TMU, INTC and SCIF.
+
+| Block | Address | Built |
+|---|---|---|
+| TMU | `0xFFD80000` | TOCR, TSTR, TCOR0-2, TCNT0-2, TCR0-2: down counters, prescalers Pphi/4, /16, /64, /256, /1024 (Pphi = 50 MHz) and the RTC's clock approximated by /8192 of this clock; reload at underflow, UNF (bit 8) set, cleared by writing 0; UNIE (bit 5); interrupts TUNI0/1/2 (INTEVT 0x400/0x420/0x440) at the level in IPRA. **Not built**: channel 2's input capture (TCPR2 reads 0), external clock, the exact relation of the prescaler's phase to starting a channel |
+| INTC | `0xFFD00000` | ICR, IPRA, IPRB, IPRC stored; only IPRA's TMU fields act. Holly's IRL interrupts and the TMU's compete in `dc_top` by level (the higher wins; the registered output) |
+| SCIF | `0xFFE80000` | FSR reads TDFE and TEND set; the byte written to FTDR comes out on `tx_*` (a debug port); every other register keeps its value; nothing is received |
+| BSC, DMAC, CPG, RTC, SCI, UBC | their blocks | registers that keep what is written (bytes, words, longwords) and read it back; **no function** (no DMA, no refresh, no clock change, the RTC does not count) |
+
+The SH-4's DMAC (channel 2 into the tile accelerator, the way KallistiOS's `pvr_dma` is not: that uses Holly's own PVR DMA at
+0x005F6800) and Holly's PVR / G2 / system-bus DMA engines are **not built**; their registers read as zero and ignore writes
+(Holly's 0x005F6800 range goes to `ext_*`, which drops it).
+
+### Verification
+
+`sim/mem/tb_onchip.cpp` (`make onchip`): the block against a model written from the manual's description, random accesses (reads
+as `dc_sys` does them, a strobe and the word a clock later), directed all-channels-underflow-together phases for the priority
+rule; every interrupt output and register read compared every clock, 3 seeds of 300,000 clocks. 10 mutations
+(`onchip_*` in `tools/mem_mutations.txt`), 10 caught. `tests/soc/smoke.S` part H runs TMU channel 0 to underflow through the
+CPU's own loads and stores on `dc_sys`.
+
+## 3. GD-ROM: **not built**
+
+The sources available give the register addresses and bits of the G1 bus's ATA block (`0x005F7018`, `0x005F7080-0x005F709C`:
+KallistiOS `g1ata.c`), its status bits, the G1 DMA registers (`0x005F7404-0x005F7418`, `0x005F74B8`), the interrupts (ISTEXT bit 0
+for the drive, ISTNRM bit 14 for the DMA end), and the BIOS-level command and status structures (`cdrom.c`, `syscalls.h`).
+They **do not** give the PACKET protocol of the drive (the opcodes and their parameters, the interrupt-reason bits, the byte
+count handshake, the REQ_STAT / REQ_SES / CD_INFO answers, the GET_TOC wire format): KallistiOS goes through the BIOS
+system calls and says so. The BIOS drives the drive with those packets, so a GD-ROM that boots a game cannot be written from
+what has been read without inventing it. Reads of `0x005F7xxx` give zeros and writes are dropped (`ext_*`).
+Open question for the owner: the only public implementation of the drive's side that is known (`zeldin/iceGDROM`, an FPGA
+GD-ROM replacement) is source code, not documentation; whether it may be read, or another document supplied, is a decision on
+the clean-room rule.
+
+What is ready for it once the protocol is known: the disc buffer in the SDRAM's aux space (docs/mem.md 1), a bridge master
+on `dc_bmux` (index 2, reserved), and the DMA end interrupt (ISTNRM bit 14 is an input of `dc_top`'s `sb_nrm_in`).

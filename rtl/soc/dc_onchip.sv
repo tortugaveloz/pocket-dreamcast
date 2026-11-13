@@ -1,0 +1,163 @@
+// dc_onchip.sv : the SH-4's on-chip peripherals that sh4_top does not have, at the bus (docs/periph.md 2). sh4_mem sends the
+// accesses to 0xFF800000-0xFFFFFFFF out as uncached bus accesses to physical 0x1F800000-0x1FFFFFFF; this block answers
+// them. Sources: Renesas SH7750 Group Hardware Manual (public): TMU (section 13), INTC (section 5), SCIF (section 14), and
+// for the registers of the others only their place.
+//   TMU    three 32-bit down counters (TCOR, TCNT, TCR), TSTR, TOCR; the clock Pphi/4, /16, /64, /256, /1024 (Pphi = 50 MHz,
+//          half of this clock) or the RTC's 16.384 kHz (approximated by a divide of 8192); the external clocks stop the counter.
+//          At underflow TCNT is reloaded from TCOR, TCR.UNF (bit 8) is set and, with UNIE (bit 5), the interrupt (TUNI0/1/2, INTEVT 0x400,
+//          0x420, 0x440; the level from IPRA) is raised until software clears UNF. Channel 2's input capture is not built.
+//   INTC   ICR, IPRA, IPRB, IPRC (16 bits): the TMU's levels come from IPRA (TMU0 15:12, TMU1 11:8, TMU2 7:4). The
+//          interrupt (irq_*) goes to dc_top, which takes the higher of this and Holly's.
+//   SCIF   FSR reads TDFE and TEND set (the transmitter is always ready), FTDR's byte goes to tx_*; FDR and the rest are
+//          registers; nothing is received.
+//   others BSC, DMAC, CPG, RTC, SCI, UBC: registers that keep what is written (bytes, words, longwords) and read it back.
+// A register that does not exist reads 0.
+`default_nettype none
+module dc_onchip (
+    input  logic        clk,
+    input  logic        rst,
+    input  logic        p_sel,
+    input  logic        p_we,
+    input  logic [22:2] p_addr,                 // offset from 0x1F800000
+    input  logic [3:0]  p_be,
+    input  logic [31:0] p_wdata,
+    output logic [31:0] p_rdata,
+    output logic        irq_req,
+    output logic [3:0]  irq_lvl,
+    output logic [11:0] irq_code,
+    output logic        tx_v,
+    output logic [7:0]  tx_data
+);
+    wire [3:0] blk = p_addr[22:19];
+    wire [5:0] reg6 = p_addr[7:2];              // word within the block's first 256 bytes
+    wire       wr  = p_sel && p_we;
+    function automatic logic [31:0] merge(input logic [31:0] o, input logic [31:0] n, input logic [3:0] be);
+        return {be[3] ? n[31:24] : o[31:24], be[2] ? n[23:16] : o[23:16], be[1] ? n[15:8] : o[15:8], be[0] ? n[7:0] : o[7:0]};
+    endfunction
+
+    // ---------------------------------------------------------------------------------------- registers that keep their value
+    // blocks 0 BSC, 4 DMAC, 8 CPG, 9 RTC, 12 SCI, 13 SCIF (its registers, but FSR), 14 UBC: a slot of 64 words each, in four RAMs of a byte
+    wire        keep_blk = blk == 4'd0 || blk == 4'd4 || blk == 4'd8 || blk == 4'd9 || blk == 4'd12 || blk == 4'd13 || blk == 4'd14;
+    wire [8:0]  kidx = {blk == 4'd0 ? 3'd0 : blk == 4'd4 ? 3'd1 : blk == 4'd8 ? 3'd2 : blk == 4'd9 ? 3'd3 : blk == 4'd12 ? 3'd4 : blk == 4'd13 ? 3'd5 : 3'd6, reg6};
+    (* ramstyle = "M10K" *) logic [7:0] kr0 [512];
+    (* ramstyle = "M10K" *) logic [7:0] kr1 [512];
+    (* ramstyle = "M10K" *) logic [7:0] kr2 [512];
+    (* ramstyle = "M10K" *) logic [7:0] kr3 [512];
+    logic [31:0] kq;
+    always_ff @(posedge clk) begin
+        if (wr && keep_blk && p_be[0]) kr0[kidx] <= p_wdata[7:0];
+        if (wr && keep_blk && p_be[1]) kr1[kidx] <= p_wdata[15:8];
+        if (wr && keep_blk && p_be[2]) kr2[kidx] <= p_wdata[23:16];
+        if (wr && keep_blk && p_be[3]) kr3[kidx] <= p_wdata[31:24];
+        kq <= {kr3[kidx], kr2[kidx], kr1[kidx], kr0[kidx]};
+    end
+    // (the RAMs answer a clock after the strobe: dc_sys captures the read word a clock after the strobe)
+
+    // ---------------------------------------------------------------------------------------- INTC
+    logic [15:0] icr, ipra, iprb, iprc;
+    wire  [31:0] m_icr = merge({16'd0, icr}, p_wdata, p_be), m_ipra = merge({16'd0, ipra}, p_wdata, p_be),
+                 m_iprb = merge({16'd0, iprb}, p_wdata, p_be), m_iprc = merge({16'd0, iprc}, p_wdata, p_be);
+    // ---------------------------------------------------------------------------------------- TMU
+    logic [2:0]  tstr;
+    logic [7:0]  tocr;
+    logic [31:0] tcor0, tcor1, tcor2, tcnt0, tcnt1, tcnt2;
+    logic [15:0] tcr0, tcr1, tcr2;               // UNF 8, ICPF 9 (channel 2), UNIE 5, CKEG 4:3, TPSC 2:0
+    logic [12:0] pre;
+    function automatic logic tick(input logic [2:0] tpsc, input logic [12:0] p);
+        case (tpsc)
+            3'd0: tick = p[2:0] == 3'd0;                         // Pphi/4
+            3'd1: tick = p[4:0] == 5'd0;                         // /16
+            3'd2: tick = p[6:0] == 7'd0;                         // /64
+            3'd3: tick = p[8:0] == 9'd0;                         // /256
+            3'd4: tick = p[10:0] == 11'd0;                       // /1024
+            3'd5: tick = p[12:0] == 13'd0;                       // the RTC's clock
+            default: tick = 1'b0;                                // external
+        endcase
+    endfunction
+    // a write to TCR: the control bits as written, UNF / ICPF only cleared (by a 0 in a lane that is written)
+    function automatic logic [15:0] tcr_wr(input logic [15:0] o, input logic [31:0] n, input logic [3:0] be, input logic ch2);
+        logic [15:0] m;
+        m = ch2 ? 16'h03FF : 16'h013F;
+        tcr_wr = (be[0] ? n[7:0] : o[7:0]) | ((be[1] ? n[15:8] : o[15:8]) << 8);
+        tcr_wr = tcr_wr & m;
+        if (be[1]) begin tcr_wr[8] = o[8] & n[8]; tcr_wr[9] = o[9] & n[9] & ch2; end
+        else begin tcr_wr[8] = o[8]; tcr_wr[9] = o[9]; end
+        tcr_wr = tcr_wr & m;
+    endfunction
+    // one channel's step: the counter, the flag
+    task automatic step(input logic run, input logic [2:0] tpsc, inout logic [31:0] cnt, input logic [31:0] cor, inout logic [15:0] cr);
+        if (run && tick(tpsc, pre)) begin
+            if (cnt == 32'd0) begin cnt = cor; cr[8] = 1'b1; end
+            else cnt = cnt - 32'd1;
+        end
+    endtask
+    logic [31:0] n0, n1, n2; logic [15:0] r0, r1, r2;
+    always_comb begin
+        n0 = tcnt0; n1 = tcnt1; n2 = tcnt2; r0 = tcr0; r1 = tcr1; r2 = tcr2;
+        step(tstr[0], tcr0[2:0], n0, tcor0, r0);
+        step(tstr[1], tcr1[2:0], n1, tcor1, r1);
+        step(tstr[2], tcr2[2:0], n2, tcor2, r2);
+    end
+    always_ff @(posedge clk) begin
+        pre <= pre + 13'd1;
+        tcnt0 <= n0; tcnt1 <= n1; tcnt2 <= n2; tcr0 <= r0; tcr1 <= r1; tcr2 <= r2;
+        if (wr && blk == 4'd11) case (reg6)
+            6'h00: if (p_be[0]) tocr <= p_wdata[7:0];
+            6'h01: if (p_be[0]) tstr <= p_wdata[2:0];
+            6'h02: tcor0 <= merge(tcor0, p_wdata, p_be);
+            6'h03: tcnt0 <= merge(n0, p_wdata, p_be);
+            6'h04: tcr0 <= tcr_wr(r0, p_wdata, p_be, 1'b0);
+            6'h05: tcor1 <= merge(tcor1, p_wdata, p_be);
+            6'h06: tcnt1 <= merge(n1, p_wdata, p_be);
+            6'h07: tcr1 <= tcr_wr(r1, p_wdata, p_be, 1'b0);
+            6'h08: tcor2 <= merge(tcor2, p_wdata, p_be);
+            6'h09: tcnt2 <= merge(n2, p_wdata, p_be);
+            6'h0A: tcr2 <= tcr_wr(r2, p_wdata, p_be, 1'b1);
+            default: ;
+        endcase
+        if (wr && blk == 4'd10) case (reg6)
+            6'h00: icr  <= m_icr[15:0];
+            6'h01: ipra <= m_ipra[15:0];
+            6'h02: iprb <= m_iprb[15:0];
+            6'h03: iprc <= m_iprc[15:0];
+            default: ;
+        endcase
+        tx_v <= wr && blk == 4'd13 && reg6 == 6'h03 && p_be[0];
+        tx_data <= p_wdata[7:0];
+        if (rst) begin
+            tstr <= '0; tocr <= '0; pre <= '0; icr <= '0; ipra <= '0; iprb <= '0; iprc <= '0;
+            tcor0 <= '1; tcor1 <= '1; tcor2 <= '1; tcnt0 <= '1; tcnt1 <= '1; tcnt2 <= '1; tcr0 <= '0; tcr1 <= '0; tcr2 <= '0;
+        end
+    end
+
+    // ---------------------------------------------------------------------------------------- reads
+    always_comb begin
+        p_rdata = 32'd0;
+        if (blk == 4'd11) case (reg6)
+            6'h00: p_rdata = {24'd0, tocr};
+            6'h01: p_rdata = {29'd0, tstr};
+            6'h02: p_rdata = tcor0;  6'h03: p_rdata = tcnt0;  6'h04: p_rdata = {16'd0, tcr0};
+            6'h05: p_rdata = tcor1;  6'h06: p_rdata = tcnt1;  6'h07: p_rdata = {16'd0, tcr1};
+            6'h08: p_rdata = tcor2;  6'h09: p_rdata = tcnt2;  6'h0A: p_rdata = {16'd0, tcr2};
+            default: ;
+        endcase
+        else if (blk == 4'd10) case (reg6)
+            6'h00: p_rdata = {16'd0, icr};   6'h01: p_rdata = {16'd0, ipra};
+            6'h02: p_rdata = {16'd0, iprb};  6'h03: p_rdata = {16'd0, iprc};
+            default: ;
+        endcase
+        else if (blk == 4'd13 && reg6 == 6'h04) p_rdata = 32'h0060;           // FSR: TDFE and TEND
+        else if (keep_blk) p_rdata = kq;
+    end
+
+    // ---------------------------------------------------------------------------------------- the interrupt
+    wire [2:0]  pend = {tcr2[8] && tcr2[5], tcr1[8] && tcr1[5], tcr0[8] && tcr0[5]};
+    wire [3:0]  lv0 = pend[0] ? ipra[15:12] : 4'd0, lv1 = pend[1] ? ipra[11:8] : 4'd0, lv2 = pend[2] ? ipra[7:4] : 4'd0;
+    always_comb begin
+        irq_lvl = lv0; irq_code = 12'h400;
+        if (lv1 > irq_lvl) begin irq_lvl = lv1; irq_code = 12'h420; end
+        if (lv2 > irq_lvl) begin irq_lvl = lv2; irq_code = 12'h440; end
+        irq_req = irq_lvl != 4'd0;
+    end
+endmodule
+`default_nettype wire

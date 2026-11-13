@@ -20,6 +20,7 @@
  *      CPU let go (0x2C00), its mark at 0x200; the sample interrupt enabled for the main CPU (MCIEB): SB_ISTEXT bit 1
  *      up, and down again when it is disabled. The testbench checks the sound RAM and counts the samples
  *   G  (dc_sys) Maple: a command list for port A's controller (device info, condition) and an empty port, the DMA end in ISTNRM bit 12
+ *   H  (dc_sys) the on-chip peripherals through the bus: TMU channel 0 counted down and UNF, IPRA kept, a BSC byte, SCIF's status
  *   F  the boot ROM image read (uncached, and a cached line fill) and, in dc_sys, the flash written and read back
  * Exit: store to physical 0x1FFF0000 (0 = pass, else the number of the failed check).
  */
@@ -140,6 +141,36 @@ irq_h:  LIT32   r3,SB+0x100
         nop
 
         .org 0x800
+/* sqcopy: 8 words from r12 to r10, both advanced. r0, r4 clobbered */
+sqcopy: mov     #8,r4
+1:      mov.l   @r12+,r0
+        mov.l   r0,@r10
+        add     #4,r10
+        dt      r4
+        bf      1b
+        rts
+        nop
+/* sqfill: SQ at r10 = 8 words r5 + i ; ckseq: words at r3 (stride 4) must be r5 + i. r0, r2, r4, r6 clobbered */
+sqfill: mov     r10,r6
+        mov     #8,r4
+1:      mov.l   r5,@r6
+        add     #1,r5
+        add     #4,r6
+        dt      r4
+        bf      1b
+        rts
+        nop
+ckseq:  mov     #8,r4
+1:      mov.l   @r3+,r2
+        cmp/eq  r5,r2
+        bt      2f
+        fail    11
+2:      add     #1,r5
+        dt      r4
+        bf      1b
+        rts
+        nop
+
 start:  LIT32   r14,0xBFFF0000
         LIT32   r15,0x8C0F0000
         LIT32   r9,PAR
@@ -600,35 +631,45 @@ start:  LIT32   r14,0xBFFF0000
         CKA     0xAC1D2008,0x1122FFEB,68      /* triggers 0x11 0x22, buttons active low */
         CKA     0xAC1D200C,0x80809070,69
         CKA     0xAC1D3000,0xFFFFFFFF,70      /* no unit on port B */
+/* ---- H: the CPU's on-chip peripherals through the bus (dc_sys): TMU channel 0 counts down from 64 at Pphi/4 and sets UNF,
+ * the interrupt priority register keeps a 16-bit write, a byte write lands in the right lane of a BSC register, SCIF's status */
+        WRI     0xFFD80008,0x00000040         /* TCOR0 */
+        WRI     0xFFD8000C,0x00000040         /* TCNT0 */
+        WRI     0xFFD80010,0                  /* TCR0: Pphi/4, no interrupt */
+        LIT32   r1,0xFFD80004
+        mov     #1,r0
+        mov.b   r0,@r1                        /* TSTR: channel 0 runs */
+        LIT32   r3,100000
+9:      LIT32   r1,0xFFD80010
+        mov.w   @r1,r0
+        extu.w  r0,r0
+        LIT32   r2,0x100
+        tst     r2,r0
+        bf      10f
+        dt      r3
+        bf      9b
+        fail    71
+10:     LIT32   r1,0xFFD80004
+        mov     #0,r0
+        mov.b   r0,@r1                        /* TSTR: stopped */
+        CKA     0xFFD80008,0x00000040,72
+        WRI     0xFFD80010,0                  /* UNF cleared by a 0 */
+        LIT32   r1,0xFFD80010
+        mov.w   @r1,r2
+        extu.w  r2,r2
+        ck32    r2,0,73
+        LIT32   r1,0xFFD00004
+        LIT32   r0,0x9000
+        mov.w   r0,@r1                        /* IPRA: TMU0 at level 9 */
+        mov.w   @r1,r2
+        extu.w  r2,r2
+        ck32    r2,0x9000,74
+        WRI     0xFF800000,0x01234567         /* BCR1 */
+        LIT32   r1,0xFF800001
+        mov     #0x77,r0
+        mov.b   r0,@r1
+        CKA     0xFF800000,0x01237767,75
+        CKA     0xFFE80010,0x00000060,76      /* SCFSR2: TDFE and TEND */
 6:
         pass
 
-/* sqcopy: 8 words from r12 to r10, both advanced. r0, r4 clobbered */
-sqcopy: mov     #8,r4
-1:      mov.l   @r12+,r0
-        mov.l   r0,@r10
-        add     #4,r10
-        dt      r4
-        bf      1b
-        rts
-        nop
-/* sqfill: SQ at r10 = 8 words r5 + i ; ckseq: words at r3 (stride 4) must be r5 + i. r0, r2, r4, r6 clobbered */
-sqfill: mov     r10,r6
-        mov     #8,r4
-1:      mov.l   r5,@r6
-        add     #1,r5
-        add     #4,r6
-        dt      r4
-        bf      1b
-        rts
-        nop
-ckseq:  mov     #8,r4
-1:      mov.l   @r3+,r2
-        cmp/eq  r5,r2
-        bt      2f
-        fail    11
-2:      add     #1,r5
-        dt      r4
-        bf      1b
-        rts
-        nop

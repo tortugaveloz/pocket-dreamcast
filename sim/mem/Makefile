@@ -14,3 +14,13 @@ vmem: build_vmem/Vtb_vmem
 build_vmem/Vtb_vmem: ../../rtl/mem/dc_vmem.sv ../../rtl/mem/psram.sv cram_model.sv tb_vmem.sv
 	$(VERILATOR) --binary --timing -j 8 -O2 -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-MULTIDRIVEN -Wno-TIMESCALEMOD \
 	    --x-assign fast --x-initial fast -Mdir build_vmem --top-module tb_vmem $(VFLAGS_V) ../../rtl/mem/psram.sv ../../rtl/mem/dc_vmem.sv cram_model.sv tb_vmem.sv
+
+# the CPU's on-chip peripherals (rtl/soc/dc_onchip.sv)
+onchip: build_onchip/Vdc_onchip
+build_onchip/Vdc_onchip: ../../rtl/soc/dc_onchip.sv tb_onchip.cpp
+	$(VERILATOR) $(VFLAGS) --top-module dc_onchip --Mdir build_onchip ../../rtl/soc/dc_onchip.sv tb_onchip.cpp
+
+# the APF bridge's loader (rtl/mem/dc_loader.sv)
+loader: build_loader/Vdc_loader
+build_loader/Vdc_loader: ../../rtl/mem/dc_loader.sv ../../rtl/mem/afifo.sv tb_loader.cpp
+	$(VERILATOR) $(VFLAGS) --top-module dc_loader --Mdir build_loader ../../rtl/mem/dc_loader.sv ../../rtl/mem/afifo.sv tb_loader.cpp

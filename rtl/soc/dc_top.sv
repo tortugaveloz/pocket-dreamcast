@@ -89,6 +89,10 @@ module dc_top #(
     input  logic [3:0]  sb_ext_in,
     input  logic [31:0] sb_err_in,
     input  logic        nmi_in,
+    // ---- an interrupt of the CPU's on-chip peripherals (TMU ...): it competes with Holly's by level
+    input  logic        x_irq_req,
+    input  logic [3:0]  x_irq_lvl,
+    input  logic [11:0] x_irq_code,
     // ---- sound RAM, 2 MiB in 16-bit words (aica_top's port: the DSP, the channels and the two CPUs through its
     //      arbiter): req with the rest held until ack, a read's word in ack's clock
     output logic        snd_req,
@@ -303,7 +307,11 @@ module dc_top #(
                 .r_pg(rs_a[8]), .r_o(rs_a[7:3]), .r_data(sb_rdata),
                 .ev_nrm, .lv_ext(sb_ext_in | {2'b00, a_irq, 1'b0}), .ev_err(sb_err_in),
                 .irl_req, .irl_lvl, .irl_code, .lmmode);
-    assign irq_req = irl_req; assign irq_lvl = irl_lvl; assign irq_code = irl_code;
+    wire x_wins = x_irq_req && (!irl_req || x_irq_lvl > irl_lvl);
+    always_ff @(posedge clk) begin                      // (registered: the CPU's input)
+        irq_req <= irl_req || x_irq_req; irq_lvl <= x_wins ? x_irq_lvl : irl_lvl; irq_code <= x_wins ? x_irq_code : irl_code;
+        if (rst) irq_req <= 1'b0;
+    end
 
     // ============================================================================================ video-memory arbiter
     dc_vram_arb u_arb (.clk, .rst,

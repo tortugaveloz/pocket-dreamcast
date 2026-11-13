@@ -109,7 +109,7 @@ module dc_maple (
     logic [4:0]  beat;
     logic [31:0] cond1, cond2;
     // the read of a word
-    logic        rq, rw_wait;
+    logic        rq, rw_wait, rds;                  // rds: the main sequence asks for a read (raddr is set with it)
     logic [28:2] raddr;
     logic [31:0] rword;
     logic        rdone;
@@ -117,6 +117,8 @@ module dc_maple (
     assign m_rd_addr = raddr[23:3];
     always_ff @(posedge clk) begin
         rdone <= 1'b0;
+        if (rds) rq <= 1'b1;
+        if (abort) rq <= 1'b0;
         if (rq && m_rd_ready) begin rq <= 1'b0; rw_wait <= 1'b1; end
         if (rw_wait && m_rd_valid) begin rw_wait <= 1'b0; rword <= raddr[2] ? m_rd_data[63:32] : m_rd_data[31:0]; rdone <= 1'b1; end
         if (rst) begin rq <= 1'b0; rw_wait <= 1'b0; end
@@ -141,19 +143,19 @@ module dc_maple (
     // the request's answer
     wire        present = port == 8'd0 && hdr[15:8] == 8'h20;                  // port A's main unit
     always_ff @(posedge clk) begin
-        irq_done <= 1'b0;
+        irq_done <= 1'b0; rds <= 1'b0;
         case (st)
-            M_IDLE: if (start) begin st <= M_D0; ptr <= dma_addr; busy <= 1'b1; raddr <= dma_addr; rq <= 1'b1; end
+            M_IDLE: if (start) begin st <= M_D0; ptr <= dma_addr; busy <= 1'b1; raddr <= dma_addr; rds <= 1'b1; end
             M_D0: if (rdone) begin
                 plen <= rword[7:0]; port <= {6'd0, rword[17:16]}; gun <= rword[9]; last <= rword[31];
                 if (rword[9]) begin
                     st <= M_NEXT; last <= 1'b1;
-                end else begin st <= M_D1; raddr <= ptr + 27'd1; rq <= 1'b1; end
+                end else begin st <= M_D1; raddr <= ptr + 27'd1; rds <= 1'b1; end
             end
-            M_D1: if (rdone) begin recv <= rword[28:2]; st <= M_H; raddr <= ptr + 27'd2; rq <= 1'b1; end
+            M_D1: if (rdone) begin recv <= rword[28:2]; st <= M_H; raddr <= ptr + 27'd2; rds <= 1'b1; end
             M_H: if (rdone) begin
                 hdr <= rword;
-                if (plen != 8'd0) begin st <= M_P; raddr <= ptr + 27'd3; rq <= 1'b1; end
+                if (plen != 8'd0) begin st <= M_P; raddr <= ptr + 27'd3; rds <= 1'b1; end
                 else begin par0 <= 32'd0; st <= M_EVAL; end
             end
             M_P: if (rdone) begin par0 <= rword; st <= M_EVAL; end
@@ -177,12 +179,12 @@ module dc_maple (
             M_NEXT: begin
                 if (last) begin st <= M_IDLE; busy <= 1'b0; irq_done <= 1'b1; end
                 else begin
-                    ptr <= ptr + 27'd3 + {19'd0, plen}; raddr <= ptr + 27'd3 + {19'd0, plen}; rq <= 1'b1; st <= M_D0;
+                    ptr <= ptr + 27'd3 + {19'd0, plen}; raddr <= ptr + 27'd3 + {19'd0, plen}; rds <= 1'b1; st <= M_D0;
                 end
             end
             default: st <= M_IDLE;
         endcase
-        if (abort) begin st <= M_IDLE; busy <= 1'b0; rq <= 1'b0; end
+        if (abort) begin st <= M_IDLE; busy <= 1'b0; end
         if (rst) begin st <= M_IDLE; busy <= 1'b0; end
     end
 endmodule

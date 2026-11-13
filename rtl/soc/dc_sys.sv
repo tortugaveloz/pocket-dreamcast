@@ -86,6 +86,9 @@ module dc_sys #(
     logic [23:3] mp_rd_addr, mp_wr_addr;
     logic [63:0] mp_wr_data;
     logic [7:0]  mp_wr_be;
+    logic        oc_irq_req;
+    logic [3:0]  oc_irq_lvl;
+    logic [11:0] oc_irq_code;
 
     // ---------------------------------------------------------------------------------------- the console
     logic        ram_rd_req, ram_rd_burst, ram_rd_ready, ram_rd_valid, ram_rd_last;
@@ -114,6 +117,7 @@ module dc_sys #(
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
         .ext_rd_req, .ext_rd_addr, .ext_rd_a2, .ext_rd_burst, .ext_rd_ready, .ext_rd_valid, .ext_rd_data, .ext_rd_last,
         .ext_wr_req, .ext_wr_addr, .ext_wr_data, .ext_wr_be, .ext_wr_burst, .ext_wr_last, .ext_wr_ready,
+        .x_irq_req(oc_irq_req), .x_irq_lvl(oc_irq_lvl), .x_irq_code(oc_irq_code),
         .sb_nrm_in({9'd0, mp_irq, 12'd0}), .sb_ext_in(4'd0), .sb_err_in(32'd0), .nmi_in,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
@@ -128,7 +132,7 @@ module dc_sys #(
     // the image's place in the aux space: the ROM at 0, the flash at 0x200000
     wire  [23:3] rd_img_a = {2'b00, rd_flash, rd_rom ? ext_rd_addr[20:3] : {4'b0, ext_rd_addr[16:3]}};
     // reads of the blocks without a register: zeros (the beats of a burst the same)
-    typedef enum logic [2:0] { X_IDLE, X_ZERO, X_IMG, X_PB, X_PBR } xs_t;
+    typedef enum logic [2:0] { X_IDLE, X_ZERO, X_IMG, X_PB, X_PB2, X_PBR } xs_t;
     xs_t         xs;
     logic [1:0]  xcnt;
     logic        xburst;
@@ -151,7 +155,8 @@ module dc_sys #(
                 if (!xburst || xcnt == 2'd3) xs <= X_IDLE;
             end
             X_IMG: if (mrd_valid[0] && bm_rd_last) xs <= X_IDLE;
-            X_PB: begin pbq <= pb_rdata; xs <= X_PBR; end
+            X_PB: xs <= X_PB2;                          // (the strobe; a RAM behind it answers in the next clock)
+            X_PB2: begin pbq <= pb_rdata; xs <= X_PBR; end
             X_PBR: begin
                 xcnt <= xcnt + 2'd1;
                 if (!xburst || xcnt == 2'd3) xs <= X_IDLE;
@@ -166,17 +171,24 @@ module dc_sys #(
     // writes: the flash goes to the image, the rest is dropped
     wire         m0_wr_req = ext_wr_req && wr_flash;
     // the blocks on the peripheral bus (32-bit, zero wait): Maple 0x005F6C00-0x005F6CFF
-    wire         rd_pb = ext_rd_addr[28:8] == 21'h5F6C;
-    wire         wr_pb = ext_wr_addr[28:8] == 21'h5F6C;
+    wire         rd_mp = ext_rd_addr[28:8] == 21'h5F6C;                // Maple 0x005F6C00-0x005F6CFF
+    wire         wr_mp = ext_wr_addr[28:8] == 21'h5F6C;
+    wire         rd_oc = ext_rd_addr[28:23] == 6'h3F;                  // the CPU's on-chip peripherals 0x1F800000-0x1FFFFFFF
+    wire         wr_oc = ext_wr_addr[28:23] == 6'h3F;
+    wire         rd_pb = rd_mp || rd_oc;
+    wire         wr_pb = wr_mp || wr_oc;
     logic        wph;                                   // a write has two halves: 0 the low word, 1 the high
     logic [31:0] pbq;
     wire         wr_act = ext_wr_req && wr_pb && xs == X_IDLE;
     wire         pb_sel   = xs == X_PB || (wr_act && (wph ? |ext_wr_be[7:4] : |ext_wr_be[3:0]));
     wire         pb_we    = xs != X_PB;
-    wire  [7:2]  pb_addr  = xs == X_PB ? {ext_rd_addr[7:3], ext_rd_a2} : {ext_wr_addr[7:3], wph};
+    wire  [22:2] pb_addr  = (xs == X_PB || xs == X_PB2) ? {ext_rd_addr[22:3], ext_rd_a2} : {ext_wr_addr[22:3], wph};
+    wire         pb_mp    = (xs == X_PB || xs == X_PB2) ? rd_mp : wr_mp;
+    wire         pb_oc    = (xs == X_PB || xs == X_PB2) ? rd_oc : wr_oc;
     wire  [3:0]  pb_be    = wph ? ext_wr_be[7:4] : ext_wr_be[3:0];
     wire  [31:0] pb_wdata = wph ? ext_wr_data[63:32] : ext_wr_data[31:0];
-    logic [31:0] pb_rdata;
+    logic [31:0] pb_rdata, mp_rdata, oc_rdata;
+    assign pb_rdata = pb_mp ? mp_rdata : pb_oc ? oc_rdata : 32'd0;
     always_ff @(posedge clk) begin
         if (wr_act) wph <= !wph;
         if (rst) wph <= 1'b0;
@@ -199,10 +211,14 @@ module dc_sys #(
     logic [63:0] b_wr_data;
     logic [7:0]  b_wr_be;
     localparam int NM = 4;
-    dc_maple u_maple (.clk, .rst, .p_sel(pb_sel), .p_we(pb_we), .p_addr(pb_addr), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(pb_rdata),
+    dc_maple u_maple (.clk, .rst, .p_sel(pb_sel && pb_mp), .p_we(pb_we), .p_addr(pb_addr[7:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(mp_rdata),
         .m_rd_req(mp_rd_req), .m_rd_addr(mp_rd_addr), .m_rd_ready(mrd_ready[1]), .m_rd_valid(mrd_valid[1]), .m_rd_data(bm_rd_data),
         .m_wr_req(mp_wr_req), .m_wr_addr(mp_wr_addr), .m_wr_data(mp_wr_data), .m_wr_be(mp_wr_be), .m_wr_ready(mwr_ready[1]),
         .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .irq_done(mp_irq));
+    logic        scif_tx_v;
+    logic [7:0]  scif_tx;
+    dc_onchip u_onchip (.clk, .rst, .p_sel(pb_sel && pb_oc), .p_we(pb_we), .p_addr(pb_addr), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(oc_rdata),
+        .irq_req(oc_irq_req), .irq_lvl(oc_irq_lvl), .irq_code(oc_irq_code), .tx_v(scif_tx_v), .tx_data(scif_tx));
     logic [NM-1:0]    mrd_req, mrd_main, mrd_burst, mwr_req, mwr_main;
     logic [NM*21-1:0] mrd_addr, mwr_addr;
     logic [NM*64-1:0] mwr_data;

@@ -13,7 +13,7 @@ while IFS= read -r line; do
   [ -z "$line" ] && continue
   case "$line" in \#*) continue ;; esac
   IFS=$'\x1f' read -r name file old new tgt cmd <<< "$(echo "$line" | sed 's/ @@ /\x1f/g')"
-  d=$W/$name; rm -rf $d; mkdir -p $d/rtl/mem $d/sim/mem; cp $T/rtl/mem/*.sv $d/rtl/mem/; cp $T/sim/mem/*.cpp $T/sim/mem/*.sv $T/sim/mem/*.h $T/sim/mem/Makefile $d/sim/mem/ 2>/dev/null
+  d=$W/$name; rm -rf $d; mkdir -p $d/rtl/mem $d/rtl/soc $d/sim/mem; cp $T/rtl/mem/*.sv $d/rtl/mem/; cp $T/rtl/soc/*.sv $d/rtl/soc/; cp $T/sim/mem/*.cpp $T/sim/mem/*.sv $T/sim/mem/*.h $T/sim/mem/Makefile $d/sim/mem/ 2>/dev/null
   python3 - "$d/rtl/mem/$file" "$old" "$new" <<'PY' || { echo "$name: pattern not found"; skipped="$skipped $name"; rm -rf $d; continue; }
 import sys
 p, old, new = sys.argv[1:4]

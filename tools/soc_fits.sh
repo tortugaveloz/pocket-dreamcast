@@ -3,7 +3,7 @@
 #   C_dc_fpus  dc_top FIPR_SER=1, TA_INTERIM=0 (quartus/soc.sdc)       C_cpu_fpus  sh4_top FIPR_SER=1 OBS=0 (quartus/top.sdc)
 #   C_dc_fpu   dc_top FIPR_SER=0                         C_cpu_fpu   sh4_top FIPR_SER=0 OBS=0
 #   C_gpu      gpu_top (quartus/gpu.sdc)
-# SYS=1: only dc_sys (the console around dc_top: SDRAM controller, ext routing, Maple...), FIPR_SER=1. ONLY_SER=1: no FIPR_SER=0 fits; NO_PARTS=1: only dc_top. The snapshot has rtl/aica too (dc_top's sound block).
+# POCKET=1: only dc_pocket (dc_sys + the video memory on the PSRAMs + the SDRAM's pins; quartus/pocket.sdc). SYS=1: only dc_sys (the console around dc_top: SDRAM controller, ext routing, Maple...), FIPR_SER=1. ONLY_SER=1: no FIPR_SER=0 fits; NO_PARTS=1: only dc_top. The snapshot has rtl/aica too (dc_top's sound block).
 # The standalone CPU and GPU fits of the same snapshot give the "sum of the parts". At most $par fits at once, and a new
 # one starts only while the machine has more than 5 GB available (other agents run Quartus too).
 # Results: $FITROOT/C_<config>_s<seed>/summary.json; table: tools/soc_table.py
@@ -16,6 +16,7 @@ SNAP=$F/snap; rm -rf $SNAP; mkdir -p $SNAP; cp $T/rtl/*.sv $T/rtl/gpu/*.sv $T/rt
 echo "snapshot $SNAP: $(cd $T && git rev-parse --short HEAD)$(cd $T && git diff --quiet -- rtl || echo '+dirty')" | tee $F/snapshot.txt
 jobs=()
 for s in $seeds; do
+  [ -n "$POCKET" ] && jobs+=("C_pocket:dc_pocket:FIPR_SER=1 T_INIT=20000 $PARAMS_EXTRA:pocket.sdc:$s") && continue
   [ -n "$SYS" ] && jobs+=("C_sys:dc_sys:FIPR_SER=1 OBS=0 T_INIT=20000 $PARAMS_EXTRA:soc.sdc:$s") && continue
   jobs+=("C_dc_fpus:dc_top:FIPR_SER=1 OBS=0 TA_INTERIM=0 $PARAMS_EXTRA:soc.sdc:$s")
   [ -z "$ONLY_SER" ] && jobs+=("C_dc_fpu:dc_top:FIPR_SER=0 OBS=0 TA_INTERIM=0:soc.sdc:$s")
