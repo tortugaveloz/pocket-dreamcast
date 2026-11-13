@@ -109,7 +109,7 @@ module dc_g1 (
 
     // ---------------------------------------------------------------------------------------- the command
     typedef enum logic [4:0] {
-        G_IDLE, G_PKT, G_DW1, G_DW2, G_DEC, G_CONST, G_FILL, G_FILLW, G_WORDS, G_PIO, G_OUTW, G_NEXT, G_NEED, G_NEEDW, G_CHUNK, G_DMAW,
+        G_IDLE, G_PKT, G_DEC, G_CONST, G_FILL, G_FILLW, G_WORDS, G_PIO, G_OUTW, G_NEXT, G_NEED, G_NEEDW, G_CHUNK, G_DMAW,
         G_DB, G_DBW, G_DBV, G_INFO, G_INFOW, G_FIN
     } g_t;
     g_t          g;
@@ -137,13 +137,7 @@ module dc_g1 (
     genvar gi;
     generate for (gi = 0; gi < 12; gi++) begin : g_pb assign pb[gi] = pkt[8 * gi +: 8]; end endgenerate
     wire [23:0] pfad     = {pb[2], pb[3], pb[4]};
-    // minutes / seconds / frames to a sector number, in two registered steps (the packet is still for the two clocks G_DW1 / G_DW2 take)
-    logic [15:0] msf_a;
-    logic [23:0] pfad_msf;
-    always_ff @(posedge clk) begin
-        msf_a    <= 16'(pb[2]) * 16'd60 + 16'(pb[3]);
-        pfad_msf <= 24'(msf_a) * 24'd75 + 24'(pb[4]);
-    end
+    // (CD_READ's minutes / seconds / frames form is not built: the sector number is always the FAD of bytes 2-4)
     wire [15:0] pcnt     = {pb[9], pb[10]};
     wire [20:0] sect_b   = RING_B + {fad[9:0], 9'd0} + 21'(soffb) + 21'(sbeat);        // the beat of the sector being read
 
@@ -213,7 +207,7 @@ module dc_g1 (
             else if (wa_data) begin
                 if (g == G_PKT) begin
                     pkt[16 * pw +: 16] <= w_data[15:0]; pw <= pw + 3'd1;
-                    if (pw == 3'd5) begin status <= 8'hD0; g <= G_DW1; end
+                    if (pw == 3'd5) begin status <= 8'hD0; g <= G_DEC; end
                 end else if (g == G_OUTW) begin               // SET_MODE's data: taken and dropped
                     rp <= rp + 9'd1;
                     if (rp + 9'd1 == fl) begin status <= 8'hD0; finish(8'd0); end
@@ -233,8 +227,6 @@ module dc_g1 (
         // ---- the sequencer
         case (g)
             G_INFO: if (br_v) begin dtype <= br_q[7:0]; ntoc <= br_q[15:8]; nsess <= br_q[23:16]; secnum <= br_q[7:0] | 8'h02; g <= G_IDLE; end
-            G_DW1: g <= G_DW2;
-            G_DW2: g <= G_DEC;
             G_DEC: begin
                 case (op == 8'hA0 ? pb[0] : 8'hFF)
                     8'h00, 8'h70: finish(8'd0);
@@ -261,7 +253,7 @@ module dc_g1 (
                     end
                     8'h20, 8'h21: finish(8'd0);
                     8'h30: begin
-                        fad <= pb[1][0] ? pfad_msf : pfad; scnt <= pcnt; sbeat <= 9'd0;
+                        fad <= pfad; scnt <= pcnt; sbeat <= 9'd0;
                         beats_s <= pb[1][4] ? 9'd294 : 9'd256;
                         soffb <= pb[1][4] ? 2'd0 : (pb[1][6] && dtype == 8'h20) ? 2'd3 : 2'd2;
                         k_sect <= 1'b1; ses_beat <= 1'b0;
