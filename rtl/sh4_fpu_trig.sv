@@ -10,7 +10,7 @@ module sh4_fpu_trig (
     input  logic        rst,
     input  logic        start,                  // one clock, with fpul stable from then until done
     input  logic [15:0] angle,                  // FPUL[15:0]
-    output logic        fma_v,                  // a multiply-add for the FMA unit: a * b + c
+    output logic        fma_v,                  // a multiply-add for the FMA unit: a * b + c (registered: the operands come from flip-flops)
     output logic [31:0] fma_a, fma_b, fma_c,
     input  logic        fma_ov,
     input  logic [31:0] fma_res,
@@ -29,18 +29,20 @@ module sh4_fpu_trig (
     logic [1:0]  ph;                            // the phase whose results are awaited: 0 u, 1 v, 2 the sine and cosine
     logic [1:0]  qd;
     logic [31:0] ra, rb;                        // the results of the phase
+    logic        c_v; logic [31:0] c_a, c_b, c_c;
     always_comb begin
-        fma_v = 1'b0; fma_a = rh; fma_b = '0; fma_c = '0;
+        c_v = 1'b0; c_a = rh; c_b = '0; c_c = '0;
         case (t)
-            T_A0: begin fma_v = 1'b1; fma_b = nca6; fma_c = neg_half(sa); end
-            T_B0: begin fma_v = 1'b1; fma_b = sa6;  fma_c = neg_half(ca); end
+            T_A0: begin c_v = 1'b1; c_b = nca6; c_c = neg_half(sa); end
+            T_B0: begin c_v = 1'b1; c_b = sa6;  c_c = neg_half(ca); end
             T_WB: if (fma_ov && ph != 2'd2) begin       // B of the phase is arriving: A's result is in ra, the next A goes now
-                      fma_v = 1'b1; fma_b = ra; fma_c = ph == 2'd0 ? ca : sa;
+                      c_v = 1'b1; c_b = ra; c_c = ph == 2'd0 ? ca : sa;
                   end
-            T_IB: begin fma_v = 1'b1; fma_b = rb; fma_c = ph == 2'd1 ? neg(sa) : ca; end    // ph is already the next phase here
+            T_IB: begin c_v = 1'b1; c_b = rb; c_c = ph == 2'd1 ? neg(sa) : ca; end    // ph is already the next phase here
             default: ;
         endcase
     end
+    always_ff @(posedge clk) begin fma_v <= c_v & ~rst; fma_a <= c_a; fma_b <= c_b; fma_c <= c_c; end
     // (T_IB is entered with ph advanced: B of phase ph is issued with u2 / v2 and the constants of its chain)
     logic [31:0] s_raw, c_raw;
     always_comb begin
