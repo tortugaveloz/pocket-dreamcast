@@ -62,6 +62,7 @@ module dc_pocket #(
     output wire  [31:0] dbg_x,
     output wire  [31:0] dbg_st,
     output wire  [31:0] dbg_y,
+    output wire  [15:0] dbg_vm,
     output wire         ready
 );
 `ifdef DBG_OVERLAY
@@ -97,7 +98,7 @@ module dc_pocket #(
         else wk <= wk + 15'd1;
     end
     wire vm_ready;
-    dc_vmem u_vmem (.clk, .clkp, .rst(!rst_n), .wake, .ready(vm_ready),
+    dc_vmem u_vmem (.clk, .clkp, .rst(!rst_n), .wake, .ready(vm_ready), .dbg(dbg_vm),
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
         .cram0_a, .cram1_a, .cram0_dq, .cram1_dq, .cram0_clk, .cram1_clk, .cram0_adv_n, .cram1_adv_n, .cram0_cre, .cram1_cre,

@@ -27,6 +27,7 @@ module dc_vmem (
     input  wire         rst,
     input  wire         wake,                   // the chips' power-up time (150 us) is over
     output logic        ready,
+    output logic [15:0] dbg,                    // observation: {front end state, job requested, done, back end state, ps state, ready}
     // ---- the port
     input  wire         vram_rd_req,
     input  wire  [22:3] vram_rd_addr,
@@ -226,6 +227,7 @@ module dc_vmem (
 
     typedef enum logic [1:0] { C_IDLE, C_CMD, C_RUN, C_FIN } cst_t;
     cst_t        cst;
+    assign dbg = {vst, j_req, j_done, cst, vram_wr_req, vram_rd_req, ready, 5'd0};
     logic [4:0]  k;                             // words pulled / brought
     wire         wlast = b_wnext && k == j_len - 5'd1;
     // the word the next pull needs: its place in wram (the RAM answers a clock later)
