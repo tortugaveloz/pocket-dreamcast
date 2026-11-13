@@ -1063,3 +1063,21 @@ read between two beats of a burst while its queue was empty for the moment (the 
 and the arbiter presents no write while a read waits: neither could go. Fix: `rd_free` also needs `!wlock` (no burst half way at the input).
 Bench `sim/soc/tb_varb.cpp` (`make varb`): a slave with `dc_vmem`'s rule and masters whose burst beats come with gaps: without the fix it
 deadlocks in 2,000-2,400 clocks on three seeds out of three, with it 300,000 clocks, three seeds, no deadlock.
+
+### 6.25 2026-11-14: the picture on the board: black runs, and what the read-out costs
+
+The BIOS menu showed black dashes and lines in about a third of the frames (the picture shifted left by the pixels lost). Observation in the overlay
+(`dc_top`'s `ob_*` statistics over windows of 1.3 s: the longest wait of an urgent read-out request for its grant, from the grant to the first beat, the
+runs of late pixels): the grant waits at most 75-250 clocks and the first beat comes in 103, yet hundreds of runs of late pixels a window. So it is not
+the arbitration (`dc_vram_arb` now also stops new write bursts while an urgent read-out request waits, which was a fix of its own) but the cost of a
+request: `sim/mem/tb_vmem.sv` times a burst of four beats of the 32-bit view at **64 clocks** (the memory reads a span of 16 words for 8 useful, the chips'
+start-up and the hand-out are paid every time), 72 with the arbiter and the read-out's own state: the read-out needs one beat per 18.5 clocks at VGA
+(640 x 480 x 16 bit, 4 pixels a beat, the pixel enable at 27/100 of the clock). **The read-out alone used the whole read path**; every other access
+(texture reads, the render's write-back, the CPU) made it late.
+Fix: a **long read** (`vram_rd_long`, only with burst and the 32-bit view, 256-byte aligned): 32 beats in one job of 128 words, the beats handed out
+as their words arrive (the count of words brought crosses from clkp to clk with a valid flag; `rram` is 128 words, one M10K): **278 clocks for 32
+beats, 8.7 a beat** (47 % of the path at VGA, from 100 %). `gpu_fbread` asks for it (`LONG`, `F_PRE` decides in a clock) when the line has 32 beats
+left, the beat address is a multiple of 32 and the FIFO has room for them (cnt <= 220); otherwise bursts of four. Benches: `make vmem` (random long
+reads against the reference, `tools/mem_mutations.txt`: 7 of 7 caught), `make video POL=1 LONGV=1` in `sim/gpu` (the model returns 32 beats; 4,800
+requests for a VGA 565 picture instead of 38,400), `make sys FIPR_SER=1 VID_LONG=1` in `sim/soc` (the smoke program through the whole chain).
+On the board a 480i mode needs half of this (a field of 240 lines) if the BIOS or a game picks it.
