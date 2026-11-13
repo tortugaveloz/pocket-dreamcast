@@ -126,7 +126,7 @@ int main(int argc, char **argv)
         if (phase == 0) t->p_sel = 0;
         t->clk = 0; t->eval();
         // outputs before the edge: the interrupt and the read word
-        bool rq; int lv, cd; m.irq(rq, lv, cd);
+        bool rq; int lv, cd; { bool r0; int l0, c0; m.irq(r0, l0, c0); static bool pr = false; static int pl = 0, pc = 0x400; rq = pr; lv = pl; cd = pc; pr = r0; pl = l0; pc = c0; }     // (the output is registered: the interrupt of the clock before)
         if (t->irq_req != rq || (rq && (t->irq_lvl != lv || t->irq_code != cd))) ERR("interrupt: req %d lvl %d code %x, expected %d %d %x", t->irq_req, t->irq_lvl, t->irq_code, rq, lv, cd);
         if (rq) nirq++;
         if (phase == 2 && !is_wr) {

@@ -193,12 +193,14 @@ module dc_onchip (
     wire [2:0]  pend = {tcr2[8] && tcr2[5], tcr1[8] && tcr1[5], tcr0[8] && tcr0[5]};
     wire [3:0]  lv0 = pend[0] ? ipra[15:12] : 4'd0, lv1 = pend[1] ? ipra[11:8] : 4'd0, lv2 = pend[2] ? ipra[7:4] : 4'd0,
                 lv3 = dmte2 ? iprc[11:8] : 4'd0;
+    // (registered: the interrupt controller's output is a clock late, which a program cannot see)
+    logic [3:0]  c_lvl; logic [11:0] c_code;
     always_comb begin
-        irq_lvl = lv0; irq_code = 12'h400;
-        if (lv1 > irq_lvl) begin irq_lvl = lv1; irq_code = 12'h420; end
-        if (lv2 > irq_lvl) begin irq_lvl = lv2; irq_code = 12'h440; end
-        if (lv3 > irq_lvl) begin irq_lvl = lv3; irq_code = 12'h680; end
-        irq_req = irq_lvl != 4'd0;
+        c_lvl = lv0; c_code = 12'h400;
+        if (lv1 > c_lvl) begin c_lvl = lv1; c_code = 12'h420; end
+        if (lv2 > c_lvl) begin c_lvl = lv2; c_code = 12'h440; end
+        if (lv3 > c_lvl) begin c_lvl = lv3; c_code = 12'h680; end
     end
+    always_ff @(posedge clk) begin irq_lvl <= c_lvl; irq_code <= c_code; irq_req <= c_lvl != 4'd0; end
 endmodule
 `default_nettype wire

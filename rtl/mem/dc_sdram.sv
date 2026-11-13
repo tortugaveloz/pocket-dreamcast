@@ -102,6 +102,7 @@ module dc_sdram #(
     logic [9:0]  refi_c;
     logic        ref_due;
     wire         idle_ok = wait_c == 15'd0;
+    logic        pwr_z;                         // the power-up wait is over (wait_c == 0), registered: wait_c only counts down in S_POWER
     wire         run_ok  = st == S_RUN && idle_ok;
     wire [3:0]   closable = {!open[3] || (ca[3] >= T_RAS && cw[3] >= T_WRP), !open[2] || (ca[2] >= T_RAS && cw[2] >= T_WRP),
                              !open[1] || (ca[1] >= T_RAS && cw[1] >= T_WRP), !open[0] || (ca[0] >= T_RAS && cw[0] >= T_WRP)};
@@ -146,7 +147,7 @@ module dc_sdram #(
             S_MRS:  begin cmd = C_MRS; cmd_a = 13'h030; end
             default: ;
         endcase
-        if (st == S_POWER && wait_c == 15'd0) begin cmd = C_PRE; cmd_a = 13'h400; cmd_preall = 1'b1; end
+        if (st == S_POWER && pwr_z) begin cmd = C_PRE; cmd_a = 13'h400; cmd_preall = 1'b1; end
         if (g_scas) begin
             cmd = s_we ? C_WR : C_RD; cmd_ba = 2'd3; cmd_a = {3'b0, s_col}; cmd_wd = s_wd; cmd_dqm = s_dqm;
             cmd_wr = s_we; cmd_rd = !s_we; cmd_bank = 2'd3;
@@ -185,6 +186,7 @@ module dc_sdram #(
         for (int b = 0; b < 4; b++) begin ca[b] <= sat(ca[b]); cp[b] <= sat(cp[b]); cw[b] <= sat(cw[b]); end
         cr <= sat(cr); cact <= sat(cact);
         if (wait_c != 15'd0) wait_c <= wait_c - 15'd1;
+        pwr_z <= st == S_POWER && wait_c <= 15'd1 && !rst;
         if (refi_c != 10'd0 && st == S_RUN) refi_c <= refi_c - 10'd1;
         if (st == S_RUN && refi_c == 10'd0) ref_due <= 1'b1;
         if (cmd_act) begin open[cmd_bank] <= 1'b1; begin for (int b = 0; b < 4; b++) if (cmd_bank == 2'(b)) row[b] <= cmd_a; end ca[cmd_bank] <= 4'd1; cact <= 4'd1; end
@@ -193,7 +195,7 @@ module dc_sdram #(
         if (cmd_rd) cr <= 4'd1;
         if (cmd_wr) cw[cmd_bank] <= 4'd1;
         case (st)
-            S_POWER: if (wait_c == 15'd0) begin st <= S_REF1; wait_c <= 15'(T_RP - 1); end
+            S_POWER: if (pwr_z) begin st <= S_REF1; wait_c <= 15'(T_RP - 1); end
             S_REF1: if (idle_ok) begin st <= S_REF2; wait_c <= 15'(T_RFC - 1); end
             S_REF2: if (idle_ok) begin st <= S_MRS; wait_c <= 15'(T_RFC - 1); end
             S_MRS:  if (idle_ok) begin st <= S_RUN; wait_c <= 15'd1; refi_c <= 10'(T_REFI); ready <= 1'b1; end
