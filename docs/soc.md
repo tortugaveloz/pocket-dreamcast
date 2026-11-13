@@ -981,6 +981,40 @@ and the TSP's delay-line RAM -> `s11_fs`, `ISP` `w_y` -> `w_e`. No path is the w
 The device is at 16,164 of 18,480 ALMs (87 %) and 1,772 of 1,848 LABs (96 %): the margin is the placer's room, not one
 path. The criterion is one seed in three; this tree is at one in four.
 
+### 6.22 2026-11-13: with the memory controllers, Maple, the on-chip peripherals and the loader (FIPR_SER = 1, 10 ns, balanced, seeds 1-4)
+
+`dc_sys` (dc_top + `dc_sdram` + `dc_bmux` + `dc_maple` + `dc_onchip` + the ext routing; the video memory and the loader are not in it):
+
+| | ALMs | registers | M10K | DSP | closes |
+|---|---|---|---|---|---|
+| seed 1 | 17,052 | 18,774 | 228 | 61 | no (-0.443 at 0 C) |
+| seed 2 | 17,019 | 18,699 | 228 | 61 | no (-0.295) |
+| seed 3 | 17,074 | 18,794 | 228 | 61 | yes (+0.089) |
+| seed 4 | 17,067 | 18,682 | 228 | 61 | no (-0.198) |
+
+Own ALMs of the new blocks (seed 3): `dc_sdram` 543 (+1 M10K for the rows' bypass), `dc_maple` 228, `dc_onchip` 291 (+4 M10K), `dc_bmux` 11,
+`dc_sys` glue 462; the rest is `dc_top` with the sound block (15,539 tree) as before. So the memory path and the two peripherals cost about **+900
+ALMs** on 16,164. The failing paths: the sound block's request into the SDRAM controller's row compare (`aica_dsp pend -> dc_sdram row`, up to
+-0.44 ns; since fixed by taking the request into registers first, +1 clock of latency) and the CPU's `x_cnt -> x_spcv`.
+
+`dc_pocket` (that, plus `dc_vmem` with `psram.sv`, `dc_loader` and the SDRAM's pins; `quartus/pocket.sdc`): see section 6.23 for the fit.
+
+### 6.23 2026-11-13: `dc_pocket` (everything above + the video memory on the PSRAMs, the loader, the SDRAM's pins)
+
+FIPR_SER = 1, 10 ns, balanced, `quartus/pocket.sdc` (the PSRAMs' clock a divide-by-2 of the system's, the bridge's ports against `clk_74a`):
+
+| seed | ALMs | registers | M10K | DSP | LABs | worst setup (ns) | hold | Fmax 85 C |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 17,264 | 19,448 | 233 | 61 | 1,831 | -0.457 | +0.026 | 100.9 MHz |
+| 2 | 17,245 | 19,433 | 233 | 61 | 1,832 | -0.265 | +0.080 | 99.4 |
+| 3 | 17,210 | 19,441 | 233 | 61 | 1,828 | -0.278 | +0.020 | 100.9 |
+| 4 | 17,190 | 19,408 | 233 | 61 | 1,827 | -0.450 | +0.069 | 97.8 |
+
+**0 of 4 close.** 93 % of the ALMs and **99 % of the LABs** (1,848): the fitter has no room left to move logic. The first run of this fit
+showed -6 ns on the bridge's ports: the constraint (a 100 MHz virtual clock on a 74.25 MHz port), fixed in `pocket.sdc`. The memory
+subsystem, Maple, the on-chip peripherals and the loader cost about +1,060 ALMs on the 16,164 of 6.21; `dc_vmem` + `psram.sv` + the
+SDRAM pins + `dc_loader` about +190 over `dc_sys` alone. docs/remaining.md 7 has the budget for what is still to come.
+
 ## 7. Headroom for the rest of the console
 
 Measured floor: 9,646 ALMs (FIPR_SER = 1) / 10,653 (FIPR_SER = 0), 27 / 31 DSP, 79 / 82 M10K. Practical ceiling about
