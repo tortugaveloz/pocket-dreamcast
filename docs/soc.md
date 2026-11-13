@@ -956,6 +956,31 @@ sound block alone (`u_arm`, `|aica_top|arm7_core:u_arm`, `*arm7_core:u_arm`) cam
 without it (2,248 ALMs, same slack). The technique can only be set for the whole design (160 ALMs for `dc_top`, no
 closure).
 
+### 6.21 2026-11-13: two path fixes at L = 2
+
+Both are on paths that failed in 6.20 or in the fits after it; both change a pipeline stage only.
+
+* `arm7_core` (docs/aica.md 2.2): the instruction class registered in a clock of its own (`S_PD`). 6.20's seed 2
+  failed there by 0.175 ns; no seed fails in the sound CPU after it. Sound block tests unchanged (random programs 1-10,
+  six directed tests, `run_top` 1-10); four mutations, all caught. Cost: 23 ALMs.
+* `gpu_olw`: the background plane's vertex offset (`b_m <= 6 + (3 + skip) * (2 + first)`) in two clocks. It was the worst
+  path in four of the eight seeds fitted after the first fix (`r_bg_cfg` -> `gpu_olw` `b_m[7]`, -0.002 to -0.27 ns); the
+  register does not change while the plane is read, so the clock costs nothing. `tb_gpu` seeds 1-5 in four modes, smoke
+  test, one mutation.
+
+| tree | seeds | mean ALMs | closes | worst setup of those that fail |
+|---|---|---|---|---|
+| 6.20 (L = 2) | 1-4 | 16,156 | 1 of 4 | -0.098..-0.203 |
+| + ARM7 `S_PD` (`e881cc1`) | 1-4 | 16,179 | 0 of 4 | -0.081..-0.536 |
+| same | 5-8 | 16,186 | 1 of 4 (seed 7, +0.027) | -0.144..-0.271 |
+| + `gpu_olw` (`47968ef`) | 1-4 | 16,164 | **1 of 4** (seed 4, +0.033) | -0.024 (seed 1), -0.110, -0.194 |
+
+Over the seeds of the two trees that differ only by the ARM7, 2 of 8 close. The failing paths spread out: the CPU's
+icache tags -> `qt`, the data cache -> FPU `busy_q`, `rr_i_v` -> `fa`, `e.sa2` -> `m.mem_int`, the texel cache's tag RAM
+and the TSP's delay-line RAM -> `s11_fs`, `ISP` `w_y` -> `w_e`. No path is the worst in more than one or two seeds now.
+The device is at 16,164 of 18,480 ALMs (87 %) and 1,772 of 1,848 LABs (96 %): the margin is the placer's room, not one
+path. The criterion is one seed in three; this tree is at one in four.
+
 ## 7. Headroom for the rest of the console
 
 Measured floor: 9,646 ALMs (FIPR_SER = 1) / 10,653 (FIPR_SER = 0), 27 / 31 DSP, 79 / 82 M10K. Practical ceiling about
