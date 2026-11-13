@@ -88,8 +88,9 @@ module dc_dma (
     typedef enum logic [2:0] { D_IDLE, D_RD, D_RDW, D_WR, D_GW, D_NEXT } d_t;
     d_t          d;
     logic        who;                           // 0 PVR DMA, 1 G2 DMA
-    logic [255:0] dbuf;
-    logic [3:0]  ib;                            // beats received / written, words written
+    logic [63:0] dbuf;                          // the beat in flight (one 64-bit beat at a time: the area of a 256-bit buffer is not worth the speed)
+    logic [1:0]  bt;                            // the beat of the 32-byte unit
+    logic        wh;                            // the G2 DMA's word of the beat
     logic [28:3] dst;
     logic [31:0] left;
     logic [23:3] src;
@@ -97,13 +98,13 @@ module dc_dma (
     logic        te_set;
     wire pv_ready = pv_go && chcr2[0] && dmaor[0];
     wire g2_ready = g_go && g_en && !g_dir;
-    assign w_addr  = dst + 26'(ib[1:0]);
-    assign w_data  = dbuf[64 * ib[1:0] +: 64];
+    assign w_addr  = dst;
+    assign w_data  = dbuf;
     assign w_burst = 1'b1;
-    assign w_last  = ib[1:0] == 2'd3;
+    assign w_last  = bt == 2'd3;
     assign s_sel   = g_g2a[23] ? 2'd2 : 2'd0;
-    assign s_addr  = gw + 19'(ib[2:0]);
-    assign s_wdata = dbuf[32 * ib[2:0] +: 32];
+    assign s_addr  = gw;
+    assign s_wdata = wh ? dbuf[63:32] : dbuf[31:0];
     wire [31:0] chcr_n = merge(chcr2, c_wdata, c_be);
     always_ff @(posedge clk) begin
         pvr_end <= 1'b0; g2_end <= 1'b0;
@@ -140,33 +141,31 @@ module dc_dma (
         // ---- the transfer
         case (d)
             D_IDLE: begin
-                if (pv_ready) begin who <= 1'b0; src <= sar2[23:3]; dst <= pv_dst[28:3]; left <= pv_len; d <= pv_len == 32'd0 ? D_NEXT : D_RD; end
-                else if (g2_ready) begin who <= 1'b1; src <= g_sh4[23:3]; gw <= g_g2a[20:2]; left <= g_size & 32'h7FFFFFFF; d <= (g_size & 32'h7FFFFFFF) == 32'd0 ? D_NEXT : D_RD; end
+                if (pv_ready) begin who <= 1'b0; src <= sar2[23:3]; bt <= 2'd0; dst <= pv_dst[28:3]; left <= pv_len; d <= pv_len == 32'd0 ? D_NEXT : D_RD; end
+                else if (g2_ready) begin who <= 1'b1; src <= g_sh4[23:3]; bt <= 2'd0; wh <= 1'b0; gw <= g_g2a[20:2]; left <= g_size & 32'h7FFFFFFF; d <= (g_size & 32'h7FFFFFFF) == 32'd0 ? D_NEXT : D_RD; end
             end
-            D_RD: begin m_rd_req <= 1'b1; m_rd_addr <= src; ib <= 4'd0; d <= D_RDW; end
+            D_RD: begin m_rd_req <= 1'b1; m_rd_addr <= src; d <= D_RDW; end
             D_RDW: begin
                 if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
                 if (m_rd_valid) begin
-                    dbuf[64 * ib[1:0] +: 64] <= m_rd_data; ib <= ib + 4'd1;
-                    if (ib[1:0] == 2'd3) begin ib <= 4'd0; d <= who ? D_GW : D_WR; w_req <= !who; s_req <= who; end
+                    dbuf <= m_rd_data; wh <= 1'b0;
+                    d <= who ? D_GW : D_WR; w_req <= !who; s_req <= who;
                 end
             end
-            D_WR: if (w_req && w_ready) begin
-                ib <= ib + 4'd1;
-                if (ib[1:0] == 2'd3) begin w_req <= 1'b0; d <= D_NEXT; end
-            end
+            D_WR: if (w_req && w_ready) begin w_req <= 1'b0; d <= D_NEXT; end
             D_GW: if (s_req && s_ack) begin
-                ib <= ib + 4'd1;
-                if (ib[2:0] == 3'd7) begin s_req <= 1'b0; d <= D_NEXT; end
+                wh <= 1'b1; gw <= gw + 19'd1;
+                if (wh) begin s_req <= 1'b0; d <= D_NEXT; end
             end
             D_NEXT: begin
-                if (left <= 32'd32) begin
+                bt <= bt + 2'd1;
+                if (bt == 2'd3 && !who) tcr2 <= tcr2 - 32'd1;
+                if (left <= 32'd8) begin
                     d <= D_IDLE;
                     if (!who) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2 <= 32'd0; chcr2[1] <= 1'b1; sar2 <= sar2 + pv_len; end
                     else begin g_go <= 1'b0; g_busy <= 1'b0; g2_end <= 1'b1; if (g_size[31]) g_en <= 1'b0; end
                 end else begin
-                    left <= left - 32'd32; src <= src + 21'd4; dst <= dst + 26'd4; gw <= gw + 19'd8;
-                    if (!who) tcr2 <= tcr2 - 32'd1;
+                    left <= left - 32'd8; src <= src + 21'd1; dst <= dst + 26'd1;
                     d <= D_RD;
                 end
             end

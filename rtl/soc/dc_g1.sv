@@ -96,13 +96,6 @@ module dc_g1 (
     logic        br_go, br_busy, br_v;
     logic [23:3] br_a;
     logic [63:0] br_q;
-    always_ff @(posedge clk) begin
-        br_v <= 1'b0;
-        if (br_go) begin m_rd_req <= 1'b1; m_rd_addr <= br_a; br_busy <= 1'b1; end
-        if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
-        if (br_busy && m_rd_valid) begin br_q <= m_rd_data; br_v <= 1'b1; br_busy <= 1'b0; end
-        if (rst) begin m_rd_req <= 1'b0; br_busy <= 1'b0; end
-    end
 
     // ---------------------------------------------------------------------------------------- the command
     typedef enum logic [4:0] {
@@ -119,14 +112,14 @@ module dc_g1 (
     logic [7:0]  nbytes;
     logic [23:3] fa;                            // next beat to fill from
     logic [6:0]  fleft;                         // beats left in the chunk
-    logic [63:0] fq64;
     logic [2:0]  fw;                            // words of the beat still to push
     logic        ses_beat;                      // the chunk is REQ_SES's six bytes
     logic [23:0] fad;
     logic [15:0] scnt;
     logic [8:0]  sbeat, beats_s;
     logic [1:0]  soffb;                         // beats before the data in the raw sector (0, 2, 3)
-    logic [23:0] win_lo, win_hi;
+    logic [23:0] win_lo;
+    logic [6:0]  win_n;                         // the window of the ring: sectors win_lo ... win_lo + win_n - 1
     logic [20:0] dma_w;
     logic [7:0]  ses_n;
 
@@ -168,12 +161,17 @@ module dc_g1 (
     always_comb begin
         ff_we = 1'b0; ff_wa = wp[7:0]; ff_wd = 16'd0;
         if (g == G_CONST) begin ff_we = 1'b1; ff_wd = {cb1, cb0}; end
-        else if (g == G_WORDS) begin ff_we = 1'b1; ff_wd = fq64[15:0]; end
+        else if (g == G_WORDS) begin ff_we = 1'b1; ff_wd = br_q[15:0]; end
         else if (g == G_PKT || g == G_OUTW) ff_we = 1'b0;
     end
 
     always_ff @(posedge clk) begin
         disc_req <= 1'b0; irq_dma <= 1'b0; br_go <= 1'b0;
+        // ---- the backing-store read (br_q is also the shift register the FIFO fill takes its words from)
+        br_v <= 1'b0;
+        if (br_go) begin m_rd_req <= 1'b1; m_rd_addr <= br_a; br_busy <= 1'b1; end
+        if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
+        if (br_busy && m_rd_valid) begin br_q <= m_rd_data; br_v <= 1'b1; br_busy <= 1'b0; end
         pres_q <= disc_present;
         // ---- register writes
         if (p_sel && p_we) begin
@@ -272,12 +270,12 @@ module dc_g1 (
             G_FILL: begin br_go <= 1'b1; br_a <= fa; g <= G_FILLW; end
             G_FILLW: if (br_v) begin
                 if (ses_beat) begin                                     // REQ_SES: the status nibble, 0, the session's entry (4 bytes)
-                    fq64 <= {16'd0, pb[2][0] ? br_q[63:48] : br_q[31:16], pb[2][0] ? br_q[47:32] : br_q[15:0], 8'd0, secnum & 8'h0F}; fw <= 3'd3;
-                end else begin fq64 <= br_q; fw <= 3'd4; end
+                    br_q <= {16'd0, pb[2][0] ? br_q[63:48] : br_q[31:16], pb[2][0] ? br_q[47:32] : br_q[15:0], 8'd0, secnum & 8'h0F}; fw <= 3'd3;
+                end else fw <= 3'd4;
                 g <= G_WORDS;
             end
             G_WORDS: begin
-                wp <= wp + 9'd1; fq64 <= {16'd0, fq64[63:16]}; fw <= fw - 3'd1;
+                wp <= wp + 9'd1; br_q <= {16'd0, br_q[63:16]}; fw <= fw - 3'd1;
                 if (fw == 3'd1) begin
                     fa <= fa + 21'd1; fleft <= fleft - 7'd1;
                     if (fleft == 7'd1) present(wp + 9'd1);        // (REQ_SES: three words)
@@ -296,12 +294,12 @@ module dc_g1 (
                     if (dflag) begin dma_busy <= 1'b0; dma_go <= 1'b0; irq_dma <= 1'b1; end
                     finish(8'd0);
                 end
-                else if (fad >= win_lo && fad < win_hi) begin
+                else if (fad >= win_lo && fad - win_lo < 24'(win_n)) begin
                     if (dflag) g <= G_DMAW; else g <= G_CHUNK;
                 end
                 else begin disc_req <= 1'b1; disc_fad <= fad; disc_cnt <= scnt > 16'd64 ? 7'd64 : scnt[6:0]; g <= G_NEEDW; end
             end
-            G_NEEDW: if (disc_done) begin win_lo <= fad; win_hi <= fad + 24'(disc_cnt); g <= G_NEED; end
+            G_NEEDW: if (disc_done) begin win_lo <= fad; win_n <= disc_cnt; g <= G_NEED; end
             // PIO: a chunk of at most 64 beats (512 bytes) of the sector
             G_CHUNK: begin
                 k_sect <= 1'b1;
@@ -323,9 +321,10 @@ module dc_g1 (
             default: ;
         endcase
         if (rst) begin
+            m_rd_req <= 1'b0; br_busy <= 1'b0;
             g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
             nien <= 1'b0; intrq <= 1'b0; dma_en <= 1'b0; dma_go <= 1'b0; dma_busy <= 1'b0; dma_a <= '0; dma_len <= '0; dma_dir <= 1'b0;
-            win_lo <= '0; win_hi <= '0; dtype <= 8'd0; ntoc <= 8'd0; nsess <= 8'd0; pres_q <= 1'b0; m_wr_req <= 1'b0; dma_w <= '0;
+            win_lo <= '0; win_n <= '0; dtype <= 8'd0; ntoc <= 8'd0; nsess <= 8'd0; pres_q <= 1'b0; m_wr_req <= 1'b0; dma_w <= '0;
         end
     end
     assign irq_cmd = intrq && !nien;

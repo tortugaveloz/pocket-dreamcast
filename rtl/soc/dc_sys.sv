@@ -279,7 +279,7 @@ module dc_sys #(
         mrd_req[2] = g1_rd_req; mrd_main[2] = 1'b0; mrd_addr[42 +: 21] = g1_rd_addr; mrd_burst[2] = 1'b0;
         mwr_req[2] = g1_wr_req; mwr_main[2] = 1'b1; mwr_addr[42 +: 21] = g1_wr_addr; mwr_data[128 +: 64] = g1_wr_data; mwr_be[16 +: 8] = 8'hFF;
         // 4: the DMA engines (PVR DMA, G2 DMA): bursts of main RAM
-        mrd_req[4] = dm_rd_req; mrd_main[4] = 1'b1; mrd_addr[84 +: 21] = dm_rd_addr; mrd_burst[4] = 1'b1;
+        mrd_req[4] = dm_rd_req; mrd_main[4] = 1'b1; mrd_addr[84 +: 21] = dm_rd_addr; mrd_burst[4] = 1'b0;
         // 3: the loader
         mwr_req[3] = ld_req; mwr_main[3] = ld_main; mwr_addr[63 +: 21] = ld_addr; mwr_data[192 +: 64] = ld_data; mwr_be[24 +: 8] = ld_be;
     end
