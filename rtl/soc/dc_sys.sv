@@ -150,7 +150,7 @@ module dc_sys #(
     // the image's place in the aux space: the ROM at 0, the flash at 0x200000
     wire  [23:3] rd_img_a = {2'b00, rd_flash, rd_rom ? ext_rd_addr[20:3] : {4'b0, ext_rd_addr[16:3]}};
     // reads of the blocks without a register: zeros (the beats of a burst the same)
-    typedef enum logic [2:0] { X_IDLE, X_ZERO, X_IMG, X_PB, X_PB2, X_PB3, X_PBR } xs_t;
+    typedef enum logic [2:0] { X_IDLE, X_ZERO, X_IMG, X_PB0, X_PB, X_PB2, X_PB3, X_PBR } xs_t;
     xs_t         xs;
     logic [1:0]  xcnt;
     logic        xburst;
@@ -164,7 +164,7 @@ module dc_sys #(
         if (rst) xs <= X_IDLE;
         else case (xs)
             X_IDLE: if (ext_rd_req) begin
-                if (rd_pb) begin xs <= X_PB; xburst <= ext_rd_burst; xcnt <= 2'd0; end
+                if (rd_pb) begin xs <= X_PB0; xburst <= ext_rd_burst; xcnt <= 2'd0; end
                 else if (rd_img) begin if (mrd_ready[0]) xs <= X_IMG; end
                 else begin xs <= X_ZERO; xcnt <= 2'd0; xburst <= ext_rd_burst; end
             end
@@ -173,6 +173,7 @@ module dc_sys #(
                 if (!xburst || xcnt == 2'd3) xs <= X_IDLE;
             end
             X_IMG: if (mrd_valid[0] && bm_rd_last) xs <= X_IDLE;
+            X_PB0: xs <= X_PB;                          // (the request is in registers; the strobe is the next clock)
             X_PB: xs <= X_PB2;                          // (the strobe; a RAM behind it answers in the next clock)
             // (the read data of the blocks is registered first, then selected: the decode of the address and the blocks' own muxes were a
             //  path of their own, 10 ns)
@@ -205,18 +206,37 @@ module dc_sys #(
     logic        wph;                                   // a write has two halves: 0 the low word, 1 the high
     logic [31:0] pbq;
     wire         wr_act = ext_wr_req && wr_pb && xs == X_IDLE;
-    wire         pb_sel   = xs == X_PB || (wr_act && (wph ? |ext_wr_be[7:4] : |ext_wr_be[3:0]));
-    wire         pb_we    = xs != X_PB;
-    wire  [22:2] pb_addr  = (xs == X_PB || xs == X_PB2) ? {ext_rd_addr[22:3], ext_rd_a2} : {ext_wr_addr[22:3], wph};
-    wire         pb_mp    = (xs == X_PB || xs == X_PB2) ? rd_mp : wr_mp;
-    wire         pb_oc    = (xs == X_PB || xs == X_PB2) ? rd_oc : wr_oc;
-    wire         pb_hr    = (xs == X_PB || xs == X_PB2) ? rd_hr : wr_hr;
+    // The blocks' bus is registered: a request (a read's address when it is taken, a write's address and data when its half is taken)
+    // is in registers a clock later and strobes then; the decode of the CPU's address was a path of its own.
+    logic        pbw_v, pbw_m, pbw_o, pbw_h;
+    logic [22:2] pbw_a, pbr_a;
+    logic [3:0]  pbw_be;
+    logic [31:0] pbw_d;
+    logic        pbr_m, pbr_o, pbr_h;
+    always_ff @(posedge clk) begin
+        pbw_v <= 1'b0;
+        if (wr_act) begin
+            pbw_v <= wph ? |ext_wr_be[7:4] : |ext_wr_be[3:0];
+            pbw_a <= {ext_wr_addr[22:3], wph}; pbw_m <= wr_mp; pbw_o <= wr_oc; pbw_h <= wr_hr;
+            pbw_be <= wph ? ext_wr_be[7:4] : ext_wr_be[3:0]; pbw_d <= wph ? ext_wr_data[63:32] : ext_wr_data[31:0];
+        end
+        if (xs == X_IDLE && ext_rd_req && rd_pb) begin
+            pbr_a <= {ext_rd_addr[22:3], ext_rd_a2}; pbr_m <= rd_mp; pbr_o <= rd_oc; pbr_h <= rd_hr;
+        end
+        if (rst) pbw_v <= 1'b0;
+    end
+    wire         pb_sel   = xs == X_PB || pbw_v;
+    wire         pb_we    = pbw_v;
+    wire  [22:2] pb_addr  = pbw_v ? pbw_a : pbr_a;
+    wire         pb_mp    = pbw_v ? pbw_m : pbr_m;
+    wire         pb_oc    = pbw_v ? pbw_o : pbr_o;
+    wire         pb_hr    = pbw_v ? pbw_h : pbr_h;
     wire         pb_rdone = xs == X_PB2;
     wire         pb_g1    = pb_hr && pb_addr[15:12] == 4'h7;
     logic [31:0] g1_rdata, hs_rdata;
     logic        g1_hit;
-    wire  [3:0]  pb_be    = wph ? ext_wr_be[7:4] : ext_wr_be[3:0];
-    wire  [31:0] pb_wdata = wph ? ext_wr_data[63:32] : ext_wr_data[31:0];
+    wire  [3:0]  pb_be    = pbw_be;
+    wire  [31:0] pb_wdata = pbw_d;
     logic [31:0] pb_rdata, mp_rdata, oc_rdata;
     logic [31:0] rq_mp, rq_oc, rq_hr;
     logic        sq_mp, sq_oc, sq_hr;
