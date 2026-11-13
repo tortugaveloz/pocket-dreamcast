@@ -39,7 +39,7 @@ module dc_discfeed #(
     output logic [31:0] t_len,
     input  wire         t_done,
     input  wire  [2:0]  t_err,
-    output wire  [1:0]  dbg                      // observation: {go, fin}
+    output wire  [15:0] dbg                     // observation: {disc present, job state, command state, last failed, commands issued (up to 127)}
 );
     // ------------------------------------------------------------------------------------------ clk_74a: the command
     logic        fin, fin_err;
@@ -63,7 +63,6 @@ module dc_discfeed #(
     initial begin t_read = 1'b0; fin = 1'b0; fin_err = 1'b0; t_id = '0; t_off = '0; t_addr = '0; t_len = '0; end
     logic        fin_sync, err_sync;
     synch_3 #(.WIDTH(2)) u_fin ({fin_err, fin}, {err_sync, fin_sync}, clk);
-    assign dbg = {go_q, fin_sync};
 
     // ------------------------------------------------------------------------------------------ clk: the job
     typedef enum logic [3:0] { J_IDLE, J_SECT, J_MUL, J_RUN, J_WFALL, J_DRAIN } jst_t;
@@ -113,5 +112,8 @@ module dc_discfeed #(
         endcase
         if (rst) begin jst <= J_IDLE; go_q <= 1'b0; disc_present <= 1'b0; disc_done <= 1'b0; info_go <= 1'b0; end
     end
+    logic [6:0] ncmd; logic go_p; logic bad_l;
+    always_ff @(posedge clk) begin go_p <= go_q; if (go_q && !go_p && ncmd != 7'h7F) ncmd <= ncmd + 7'd1; if (fin_sync) bad_l <= err_sync; if (rst) begin ncmd <= '0; bad_l <= 1'b0; end end
+    assign dbg = {disc_present, jst, cst, bad_l, ncmd};
 endmodule
 `default_nettype wire

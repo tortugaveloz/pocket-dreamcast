@@ -82,6 +82,7 @@ module dc_sys #(
     output logic [31:0] dbg_st,
     output logic [31:0] dbg_y,                  // {the glue's state, the SDRAM controller's}
     output logic [63:0] dbg_s,                  // the picture's reads (dc_top)
+    output logic [15:0] dbg_g1,                 // the drive's packets (dc_g1)
     output logic [21:0] dbg_istnrm,
     output logic [31:0] dbg_x,                  // the external bus state: {sleeping, state, a read and a write waiting, the read address}
     output logic        sleeping,
@@ -284,7 +285,7 @@ module dc_sys #(
         .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
         .m_rd_req(g1_rd_req), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
-        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done);
+        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1));
     logic [31:0] dm_h_rdata, dm_c_rdata;
     logic        dm_h_hit, dm_c_hit;
     wire         pb_dmac = pb_oc && pb_addr[22:19] == 4'd4;

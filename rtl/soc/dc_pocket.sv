@@ -64,6 +64,7 @@ module dc_pocket #(
     output wire  [31:0] dbg_st,
     output wire  [31:0] dbg_y,
     output wire  [63:0] dbg_s,
+    output wire  [31:0] dbg_d,                  // {the drive's packets, the disc supply}
     output wire  [15:0] dbg_vm,
     output wire         ready
 );
@@ -113,11 +114,13 @@ module dc_pocket #(
     wire [7:0]  ld_be;
     dc_loader u_loader (.clk_74a, .clk, .rst(!rst_n), .bridge_wr, .bridge_addr, .bridge_wr_data,
         .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready, .idle(ld_idle));
+    wire [15:0] dbg_g1, dbg_feed;
     wire        disc_present, disc_done, disc_req;
     wire [23:0] disc_fad;
     wire [6:0]  disc_cnt;
     dc_discfeed u_disc (.clk, .rst(!rst_n), .clk_74a, .disc_req, .disc_fad, .disc_cnt, .disc_done, .disc_present, .ld_idle, .info_tgl,
-        .t_read, .t_id, .t_off, .t_addr, .t_len, .t_done, .t_err, .dbg());
+        .t_read, .t_id, .t_off, .t_addr, .t_len, .t_done, .t_err, .dbg(dbg_feed));
+    assign dbg_d = {dbg_g1, dbg_feed};
     logic [1:0] done_s;
     always_ff @(posedge clk) done_s <= {done_s[0], slots_done};
     wire run = done_s[1] && ld_idle;
@@ -132,7 +135,7 @@ module dc_pocket #(
         .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il,
-        .ret_n(dbg_ret), .dbg_pc, .dbg_st, .dbg_y, .dbg_s, .dbg_istnrm, .dbg_x, .sleeping(), .exit_v(), .exit_code());
+        .ret_n(dbg_ret), .dbg_pc, .dbg_st, .dbg_y, .dbg_s, .dbg_g1, .dbg_istnrm, .dbg_x, .sleeping(), .exit_v(), .exit_code());
     assign ready = sd_ready && vm_ready;
     assign dbg_run = run && vm_ready;
 endmodule
