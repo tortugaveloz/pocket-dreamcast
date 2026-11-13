@@ -80,6 +80,7 @@ module dc_sys #(
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
     output logic [21:0] dbg_istnrm,
+    output logic [31:0] dbg_x,                  // the external bus state: {sleeping, state, a read and a write waiting, the read address}
     output logic        sleeping,
     output logic        exit_v,                 // OBS: a write to 0x1FFF0000 (the tests' exit register) and its word
     output logic [31:0] exit_code
@@ -187,6 +188,7 @@ module dc_sys #(
             default: xs <= X_IDLE;
         endcase
     end
+    assign dbg_x = {sleeping, xs, ext_rd_req, ext_wr_req, ext_rd_addr};
     assign ext_rd_ready = xs == X_IDLE && (rd_pb ? 1'b1 : rd_img ? mrd_ready[0] : 1'b1);
     assign ext_rd_valid = xs == X_ZERO || xs == X_PBR || (xs == X_IMG && mrd_valid[0]);
     assign ext_rd_data  = xs == X_IMG ? bm_rd_data : xs == X_PBR ? {pbq, pbq} : 64'd0;
