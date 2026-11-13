@@ -75,7 +75,7 @@ module sh4_fpu #(
   end endgenerate
 
   // ------------------------------------------------------------ sequencing state
-  typedef enum logic [2:0] {S_IDLE, S_CVT, S_FMA, S_DS, S_MS, S_WR2, S_VEC, S_CVA} st_t;
+  typedef enum logic [3:0] {S_IDLE, S_CVT, S_FMA, S_DS, S_MS, S_WR2, S_VEC, S_CVA, S_TRG, S_TW0, S_TW1} st_t;
   st_t st, st_n;
   logic [4:0]  c_fop, c_fn; logic [1:0] c_fvn, c_fvm; logic [31:0] c_pc;     // the micro-op (captured in E)
   logic        c_pr; logic [5:0] c_cf;                                         // PR at the start; conversion flags
@@ -119,7 +119,7 @@ module sh4_fpu #(
   logic op_fma, op_ds, op_ms, op_cmp, op_vec, op_trv, dbl;
   always_comb begin
     op_fma = (c_fop == F_ADD || c_fop == F_SUB || c_fop == F_MUL || c_fop == F_MAC);
-    op_ds  = (c_fop == F_DIV || c_fop == F_SQRT);
+    op_ds  = (c_fop == F_DIV || c_fop == F_SQRT || c_fop == F_SRRA);
     op_ms  = (c_fop == F_FLOAT || c_fop == F_FTRC);
     op_cmp = (c_fop == F_CMPEQ || c_fop == F_CMPGT);
     op_trv = (c_fop == F_TRV);
@@ -151,10 +151,20 @@ module sh4_fpu #(
   // ------------------------------------------------------------ units
   logic        fma_v, fma_ov; logic [1:0] fma_op, fma_ch; logic [31:0] fma_res; logic [5:0] fma_fl;
   assign fma_op = c_fmaop;
-  sh4_fpu_fma fma (.clk, .rst, .in_v(fma_v), .in_op(fma_op), .in_chain(fma_ch), .in_a(c_mac ? qr[2] : qr[0]),
-                   .in_b(qr[1]), .in_c(qr[0]), .in_rm(rm[0]), .in_dn(dn), .out_v(fma_ov), .out_res(fma_res), .out_flags(fma_fl));
+  // FSCA borrows the FMA unit for its six multiply-adds (sh4_fpu_trig): a * b + c
+  logic        tr_v, tr_done; logic [31:0] tr_a, tr_b, tr_c, tr_sin, tr_cos;
+  wire         tr_on = st == S_TRG;
+  sh4_fpu_fma fma (.clk, .rst, .in_v(fma_v | tr_v), .in_op(tr_on ? 2'd3 : fma_op), .in_chain(tr_on ? 2'd0 : fma_ch),
+                   .in_a(tr_on ? tr_a : c_mac ? qr[2] : qr[0]), .in_b(tr_on ? tr_b : qr[1]), .in_c(tr_on ? tr_c : qr[0]),
+                   .in_rm(rm[0] & ~tr_on), .in_dn(dn), .out_v(fma_ov), .out_res(fma_res), .out_flags(fma_fl));       // (FSCA rounds to nearest whatever FPSCR.RM says)
+  sh4_fpu_trig trg (.clk, .rst, .start(start & (c_fop == F_SCA)), .angle(fpul[15:0]), .fma_v(tr_v), .fma_a(tr_a), .fma_b(tr_b), .fma_c(tr_c),
+                    .fma_ov(fma_ov & tr_on), .fma_res, .done(tr_done), .o_sin(tr_sin), .o_cos(tr_cos));
   logic        ds_ov; logic [31:0] ds_res; logic [5:0] ds_fl;
-  sh4_fpu_divsqrt dsq (.clk, .rst, .in_v(lau & op_ds), .in_sqrt(c_fop == F_SQRT), .in_a(qr[0]), .in_b(qr[1]), .in_rm(rm[0]), .in_dn(dn),
+  // FSRRA FRn = 1 / sqrt(FRn): the unit takes the square root, and when it is back, 1.0 / it (two roundings: within an ulp or two)
+  logic        rs2;                                                            // the second pass (the division) has been started
+  wire         rs1_done = (st == S_DS) & ds_ov & (c_fop == F_SRRA) & ~rs2;
+  sh4_fpu_divsqrt dsq (.clk, .rst, .in_v((lau & op_ds) | rs1_done), .in_sqrt((c_fop == F_SQRT) | ((c_fop == F_SRRA) & ~rs1_done & ~rs2)),
+                       .in_a(rs1_done ? 32'h3F800000 : qr[0]), .in_b(rs1_done ? ds_res : qr[1]), .in_rm(rm[0]), .in_dn(dn),
                        .busy(), .out_v(ds_ov), .out_res(ds_res), .out_flags(ds_fl));
   logic        ms_ov; logic [31:0] ms_res; logic [5:0] ms_fl;
   sh4_fpu_misc msc (.clk, .rst, .in_v(lau & op_ms), .in_op(c_ftrc), .in_a(c_ftrc ? qr[1] : fpul),
@@ -209,7 +219,7 @@ module sh4_fpu #(
   always_comb begin
     case (st)
       S_FMA:   begin du_v = fma_ov; du_res = fma_res; du_fl = fma_fl | c_cf; end
-      S_DS:    begin du_v = ds_ov;  du_res = ds_res;  du_fl = ds_fl | c_cf; end
+      S_DS:    begin du_v = ds_ov & ~((c_fop == F_SRRA) & ~rs2); du_res = ds_res;  du_fl = ds_fl | c_cf; end
       default: begin du_v = (st == S_MS) & ms_ov; du_res = ms_res; du_fl = ms_fl | c_cf; end
     endcase
     du_ex = du_fl[FE] | (|(du_fl[4:0] & enable));
@@ -236,11 +246,13 @@ module sh4_fpu #(
   // the write port: data and index chosen by registered state only (the load data is registered: ld_v only enables
   // the write in the next cycle); flags and the comparator only decide the enable
   always_comb begin
-    we = ldw_v | (start & c_imm) | (du_v & ~du_ex & res_fpr) | (st == S_WR2) | (vres_v & (op_trv ? wr_on : ~vex));
+    we = ldw_v | (start & c_imm) | (du_v & ~du_ex & res_fpr) | (st == S_WR2) | (st == S_TW0) | (st == S_TW1) | (vres_v & (op_trv ? wr_on : ~vex));
     if (ldw_v) begin wi = ldw_i; wd = ldw_d; end
     else case (st)
       S_IDLE:  begin wi = phys({c_fn[4:1], c_fn[0] & (c_fop != F_CNVSD)}, fr); wd = imm_wd; end
       S_WR2:   begin wi = phys({c_fn[4:1], 1'b1}, fr); wd = {lo3, 29'd0}; end
+      S_TW0:   begin wi = phys({c_fn[4:1], 1'b0}, fr); wd = tr_sin; end
+      S_TW1:   begin wi = phys({c_fn[4:1], 1'b1}, fr); wd = tr_cos; end
       S_VEC:   begin wi = phys({1'b0, c_fvn, op_trv ? vgot[1:0] : 2'd3}, fr); wd = vres; end
       default: begin wi = phys({c_fn[4:1], c_fn[0] & ~c_pr}, fr); wd = c_pr ? wide[63:32] : du_res; end
     endcase
@@ -257,11 +269,15 @@ module sh4_fpu #(
         else if (op_ds)                 st_n = S_DS;
         else if (op_ms)                 st_n = S_MS;
         else if (op_vec)                st_n = S_VEC;
+        else if (c_fop == F_SCA)        st_n = S_TRG;
       end
       S_CVA: st_n = S_CVT;
       S_CVT: st_n = op_fma ? S_FMA : op_ds ? S_DS : op_ms ? S_MS : S_IDLE;
       S_FMA, S_DS, S_MS: if (du_v) st_n = (!du_ex && c_pr && res_fpr) ? S_WR2 : S_IDLE;
       S_WR2: st_n = S_IDLE;
+      S_TRG: if (tr_done) st_n = S_TW0;
+      S_TW0: st_n = S_TW1;
+      S_TW1: st_n = S_IDLE;
       S_VEC: if (vlast && (!op_trv || wr_on || vex)) st_n = S_IDLE;
       default: st_n = S_IDLE;
     endcase
@@ -282,7 +298,7 @@ module sh4_fpu #(
     else sq_sel <= 1'b0;
     if (rst) begin
       ser_q <= 1'b0; fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01;
-      st <= S_IDLE; ldpend <= 1'b0; exc_v <= 1'b0; rd_act <= 1'b0; sq_sel <= 1'b0;
+      st <= S_IDLE; ldpend <= 1'b0; exc_v <= 1'b0; rd_act <= 1'b0; sq_sel <= 1'b0; rs2 <= 1'b0;
     end else begin
       st <= st_n; ldpend <= ldpend_n;
       // ---- control register writes
@@ -308,6 +324,8 @@ module sh4_fpu #(
           default: ;
         endcase
       end
+      if (rs1_done) rs2 <= 1'b1;
+      else if ((st == S_DS) & ds_ov & rs2) rs2 <= 1'b0;
       // ---- scalar results
       if (dv) begin
         cause <= dfl; flagr <= flagr | dfl[4:0];

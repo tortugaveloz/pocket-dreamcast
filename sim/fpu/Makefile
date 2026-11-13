@@ -15,3 +15,8 @@ build_dot/VTOP: $(PKG) ../../rtl/sh4_fpu_dot.sv tb_dot.cpp
 	$(VERILATOR) $(VF) --top-module sh4_fpu_dot --prefix VTOP --Mdir build_dot $(PKG) ../../rtl/sh4_fpu_dot.sv tb_dot.cpp -o VTOP
 build_cmp/VTOP: ../../rtl/sh4_fpu_misc.sv tb_cmp.cpp
 	$(VERILATOR) $(VF) --top-module sh4_fpu_cmp --prefix VTOP --Mdir build_cmp $(PKG) ../../rtl/sh4_fpu_misc.sv tb_cmp.cpp -o VTOP
+
+# FSCA's sequencer on the FMA unit, all 65536 angles
+trig: build_trig/VTOP
+build_trig/VTOP: $(PKG) ../../rtl/sh4_fpu_fma.sv ../../rtl/sh4_fpu_trig.sv ../../rtl/sh4_fpu_trigrom.sv trig_top.sv tb_trig.cpp
+	$(VERILATOR) $(VF) --top-module trig_top --prefix VTOP --Mdir build_trig $(PKG) ../../rtl/sh4_fpu_fma.sv ../../rtl/sh4_fpu_trigrom.sv ../../rtl/sh4_fpu_trig.sv trig_top.sv tb_trig.cpp -o VTOP

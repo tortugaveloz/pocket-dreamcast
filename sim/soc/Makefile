@@ -10,7 +10,7 @@ TA_INTERIM ?= 0
 B = build$(if $(filter 1,$(FIPR_SER)),_s1,)$(if $(filter 1,$(TA_INTERIM)),_i,)
 CPU = ../../rtl/sh4_pkg.sv ../../rtl/sh4_fp_pkg.sv ../../rtl/sh4_decode.sv ../../rtl/sh4_alu.sv ../../rtl/sh4_mul.sv \
       ../../rtl/sh4_regfile.sv ../../rtl/sh4_fwd.sv ../../rtl/sh4_fpu_fma.sv ../../rtl/sh4_fpu_divsqrt.sv \
-      ../../rtl/sh4_fpu_misc.sv ../../rtl/sh4_fpu_dot.sv ../../rtl/sh4_fpu.sv ../../rtl/sh4_core.sv ../../rtl/sh4_mem.sv \
+      ../../rtl/sh4_fpu_misc.sv ../../rtl/sh4_fpu_dot.sv ../../rtl/sh4_fpu_trigrom.sv ../../rtl/sh4_fpu_trig.sv ../../rtl/sh4_fpu_trigrom.sv ../../rtl/sh4_fpu_trig.sv ../../rtl/sh4_fpu.sv ../../rtl/sh4_core.sv ../../rtl/sh4_mem.sv \
       ../../rtl/sh4_top.sv
 GPU = ../../rtl/gpu/gpu_spg.sv ../../rtl/gpu/gpu_fbread.sv ../../rtl/gpu/gpu_video.sv ../../rtl/gpu/gpu_ta_pkg.sv ../../rtl/gpu/gpu_ta.sv ../../rtl/gpu/gpu_yuv.sv ../../rtl/gpu/gpu_olw.sv ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_tdpram.sv ../../rtl/gpu/gpu_delay.sv \
       ../../rtl/gpu/isp_tile.sv ../../rtl/gpu/tsp_shade.sv ../../rtl/gpu/tsp_texel.sv ../../rtl/gpu/tsp_tcache.sv \

@@ -187,6 +187,8 @@ package sh4_pkg;
   localparam logic [4:0] F_SCHG  = 5'd23;
   localparam logic [4:0] F_LD    = 5'd24;   // load a word into FRn (memory data from the M stage)
   localparam logic [4:0] F_ST    = 5'd25;   // store FRm (data read in E)
+  localparam logic [4:0] F_SRRA  = 5'd26;   // FSRRA FRn: 1 / sqrt(FRn)
+  localparam logic [4:0] F_SCA   = 5'd27;   // FSCA FPUL,DRn: sin to FR[n], cos to FR[n+1]
 
   // sequence kinds for SZ=1 FMOV (two micro-ops)
   localparam logic [3:0] SQ_SHD  = 4'd15;   // SHAD / SHLD in two micro-ops (A_SHPRE, then the shift)

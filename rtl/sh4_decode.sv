@@ -402,7 +402,7 @@ module sh4_decode
             4'h4: begin d.grp = G_LS; d.fop = F_NEG; end
             4'h5: begin d.grp = G_LS; d.fop = F_ABS; end
             4'h6: begin d.fe = 1'b1; d.fop = F_SQRT; end
-            4'h7: begin end                                                            // FSRRA FRn: a no-op for now (it is in the SH7091)
+            4'h7: begin d.fe = 1'b1; d.fop = F_SRRA; end                               // FSRRA FRn
             4'h8: begin d.grp = G_LS; d.fop = F_LDI0; end
             4'h9: begin d.grp = G_LS; d.fop = F_LDI1; end
             4'hA: begin if (n[0]) d.ill = 1'b1; d.fe = 1'b1; d.fop = F_CNVSD; end
@@ -412,7 +412,7 @@ module sh4_decode
               if (ir[11:8] == 4'b0011)      begin d.fop = F_SCHG; end
               else if (ir[11:8] == 4'b1011) begin d.fop = F_RCHG; end
               else if (ir[9:8] == 2'b01)    begin d.fe = 1'b1; d.fop = F_TRV; d.fvn = ir[11:10]; end
-              else if (!ir[8]) begin end                          // FSCA FPUL,DRn: a no-op for now (the Dreamcast's SH7091 has it: docs/fpu.md; the BIOS uses it)
+              else if (!ir[8]) begin d.fe = 1'b1; d.fop = F_SCA; end        // FSCA FPUL,DRn (the Dreamcast's SH7091 has it; the BIOS uses it)
               else d.ill = 1'b1;                                  // 0xFFFD
             end
             default: d.ill = 1'b1;
