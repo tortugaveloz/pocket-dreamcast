@@ -102,7 +102,12 @@ around the protocol, so that the missing part is a single state machine behind a
   all 2352: KallistiOS's `cdrom_change_datatype`) from a flat file of sector-ordered tracks, with the table of contents built from the cue (track
   start sectors; the high-density track's offset is not in the cue and comes from the GD-ROM layout). A 1.2 GB image is 1.2 GB on the SD, read on demand through the
   bridge; nothing of it fits in the core's memories (the SDRAM's 64 MiB hold the ring only).
-  **It cannot be run today**: it needs the BIOS (not in the repository; the owner's file, loaded as data slot 0) and the drive's protocol (above).
+  **Built (2026-11-13/14)**: `rtl/soc/dc_discfeed.sv` asks the bridge for each sector with `target_dataslot_read` (data slot 2, `deferload`, file name
+  `dc_disc.dcimg` in the platform's common folder) and the data comes back through the loader into the ring; the image is a flat file made by
+  `tools/make_disc_image.py` from the cue sheet: a 4 KiB information block (TOCs, type, sessions), then raw sector LBA at 0x1000 + 2352 * LBA (the gap to
+  the high-density area at LBA 45000 is zeros). Bench `sim/mem/tb_discfeed.cpp` (`make discfeed`, 8 mutations in `tools/mem_mutations.txt`),
+  `tools/test_disc_image.py`. A command a sector (2352 bytes: the ring's stride is 4096), repeated up to three times on an error.
+  **Not yet run on the board.**
   Latency: an SD read of 64 sectors is in the milliseconds; the console's drive seeks in tens of ms, so software cannot tell.
 * **The gap**: with the protocol known, `gd_cmd` is about 300 lines (command decode, 10 byte-count/interrupt-reason sequences, TOC from the table
   file, REQ_STAT/REQ_SES/CD_INFO canned from it); with only the BIOS system calls (KallistiOS) one could instead **replace the BIOS's GD
