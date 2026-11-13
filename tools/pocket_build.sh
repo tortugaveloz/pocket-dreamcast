@@ -1,0 +1,32 @@
+#!/bin/bash
+# pocket_build.sh [seed=1] [tag=pk] : the whole Pocket core (pocket/platform + pocket/target + rtl) through Quartus: the real pins
+#   (apf_top), the PLLs, the bridge, the video and sound back ends. Work area $DC_SCRATCH/pocket_<tag>_s<seed>; the result is
+#   output_files/dreamcast.rbf and the reversed bitstream (core.rbf_r) the Pocket loads; the timing summary is printed.
+#   Rules for the SD card: only a timing-clean bitstream goes on it (memory: mirlo-bitstream-install-rules).
+. "$(dirname "$0")/env.sh"
+T=$(cd "$(dirname "$0")/.." && pwd)
+seed=${1:-1}; tag=${2:-pk}
+D=${DC_SCRATCH:-/tmp/pocket-dreamcast}/pocket_${tag}_s${seed}
+rm -rf $D; mkdir -p $D/rtl; cp -r $T/pocket/platform $T/pocket/target $T/pocket/project $D/
+cp $T/rtl/*.sv $T/rtl/gpu/*.sv $T/rtl/aica/*.sv $T/rtl/soc/*.sv $T/rtl/mem/*.sv $D/rtl/
+{
+  for f in $D/rtl/*_pkg.sv; do [ -e $f ] && echo "set_global_assignment -name SYSTEMVERILOG_FILE [file join \$::quartus(qip_path) \"rtl/$(basename $f)\"]"; done
+  for f in $D/rtl/*.sv; do case $f in *_pkg.sv) ;; *) echo "set_global_assignment -name SYSTEMVERILOG_FILE [file join \$::quartus(qip_path) \"rtl/$(basename $f)\"]" ;; esac; done
+} > $D/project/rtl.qip
+mv $D/rtl $D/project/rtl
+sed -i "s/^set_global_assignment -name SEED .*/set_global_assignment -name SEED $seed/" $D/project/dreamcast.qsf
+# BRINGUP=<boot ROM image>: the bring-up core (dc_bringup) with that image's hash instead of the console
+if [ -n "$BRINGUP" ]; then
+  echo 'set_global_assignment -name VERILOG_MACRO "BRINGUP=1"' >> $D/project/dreamcast.qsf
+  echo "set_global_assignment -name VERILOG_MACRO \"BIOS_HASH=$(python3 -I $T/tools/bringup_hash.py "$BRINGUP")\"" >> $D/project/dreamcast.qsf
+fi
+[ -n "$PHASE_PS" ] && sed -i "s/\"7000 ps\"/\"$PHASE_PS ps\"/" $D/target/dc_pll.v
+cd $D/project
+Q=$QUARTUS_BIN
+$Q/quartus_map dreamcast > syn.log 2>&1 || { grep "Error (" syn.log | head -10; echo "$tag s$seed: SYNTHESIS FAILED"; exit 1; }
+$Q/quartus_fit dreamcast > fit.log 2>&1 || { grep "Error (" fit.log | head -10; echo "$tag s$seed: FIT FAILED"; exit 1; }
+$Q/quartus_sta dreamcast > sta.log 2>&1 || true
+$Q/quartus_asm dreamcast > asm.log 2>&1 || true
+grep -h "Worst-case setup\|Worst-case hold" sta.log | head -8
+grep -h "Logic utilization\|Total registers\|Total block memory\|Total DSP" output_files/dreamcast.fit.summary 2>/dev/null
+ls -la output_files/*.rbf 2>/dev/null
