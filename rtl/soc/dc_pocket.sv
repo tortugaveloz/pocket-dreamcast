@@ -36,12 +36,13 @@ module dc_pocket #(
     input  wire         bridge_wr,
     input  wire  [31:0] bridge_addr,
     input  wire  [31:0] bridge_wr_data,
-    // the disc: the bridge fills the aux space's ring on disc_req and says disc_done (docs/periph.md 3)
-    input  wire         disc_present,
-    output wire         disc_req,
-    output wire  [23:0] disc_fad,
-    output wire  [6:0]  disc_cnt,
-    input  wire         disc_done,
+    // the disc (dc_discfeed): the bridge's target command "data slot read" (clk_74a) fills the aux space's ring
+    input  wire         info_tgl,               // clk_74a: the disc image's information block is to be (re)read
+    output wire         t_read,
+    output wire  [15:0] t_id,
+    output wire  [31:0] t_off, t_addr, t_len,
+    input  wire         t_done,
+    input  wire  [2:0]  t_err,
     // the controller on port A
     input  wire  [15:0] pad_btn,
     input  wire  [7:0]  pad_lt, pad_rt, pad_jx, pad_jy, pad_j2x, pad_j2y,
@@ -111,6 +112,11 @@ module dc_pocket #(
     wire [7:0]  ld_be;
     dc_loader u_loader (.clk_74a, .clk, .rst(!rst_n), .bridge_wr, .bridge_addr, .bridge_wr_data,
         .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready, .idle(ld_idle));
+    wire        disc_present, disc_done, disc_req;
+    wire [23:0] disc_fad;
+    wire [6:0]  disc_cnt;
+    dc_discfeed u_disc (.clk, .rst(!rst_n), .clk_74a, .disc_req, .disc_fad, .disc_cnt, .disc_done, .disc_present, .ld_idle, .info_tgl,
+        .t_read, .t_id, .t_off, .t_addr, .t_len, .t_done, .t_err, .dbg());
     logic [1:0] done_s;
     always_ff @(posedge clk) done_s <= {done_s[0], slots_done};
     wire run = done_s[1] && ld_idle;

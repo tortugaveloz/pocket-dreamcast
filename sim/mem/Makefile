@@ -40,3 +40,8 @@ build_bringup/Vdc_bringup_core: ../../rtl/soc/dc_bringup.sv tb_bringup.cpp
 overlay: build_overlay/Vovl_top
 build_overlay/Vovl_top: ../../rtl/soc/dc_overlay.sv ovl_top.sv tb_overlay.cpp
 	$(VERILATOR) $(VFLAGS) --top-module ovl_top --Mdir build_overlay ../../rtl/soc/dc_overlay.sv ovl_top.sv tb_overlay.cpp
+
+# the Pocket's disc supply against a model of the bridge's target command
+discfeed: build_discfeed/Vdiscfeed_top
+build_discfeed/Vdiscfeed_top: ../../rtl/soc/dc_discfeed.sv discfeed_top.sv tb_discfeed.cpp
+	$(VERILATOR) $(VFLAGS) --top-module discfeed_top --Mdir build_discfeed discfeed_top.sv ../../rtl/soc/dc_discfeed.sv tb_discfeed.cpp

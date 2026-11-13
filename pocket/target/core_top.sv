@@ -339,7 +339,7 @@ module core_top (
 
   wire osnotify_inmenu;
 
-  wire target_dataslot_request = 1'b0;               // the core asks the Pocket for nothing yet (the disc will)
+  wire target_dataslot_request;                      // the disc's reads (dc_discfeed)
   wire [1:0] target_dataslot_request_type = 2'h0;
 
   wire target_dataslot_read = target_dataslot_request && target_dataslot_request_type == 2'h0;
@@ -351,10 +351,10 @@ module core_top (
   wire target_dataslot_done;
   wire [2:0] target_dataslot_err;
 
-  wire [15:0] target_dataslot_id = 16'h0;
-  wire [31:0] target_dataslot_slotoffset = 32'h0;
-  wire [31:0] target_dataslot_bridgeaddr = 32'h0;
-  wire [31:0] target_dataslot_length = 32'h0;
+  wire [15:0] target_dataslot_id;
+  wire [31:0] target_dataslot_slotoffset;
+  wire [31:0] target_dataslot_bridgeaddr;
+  wire [31:0] target_dataslot_length;
 
   wire [31:0] target_buffer_param_struct = target_dataslot_bridgeaddr;
   wire [31:0] target_buffer_resp_struct = target_dataslot_bridgeaddr;
@@ -452,6 +452,12 @@ module core_top (
     if (dataslot_requestwrite) begin slots_done <= 0; if (dataslot_requestwrite_id == 16'h0) slot0_seen <= 1; end
     else if (dataslot_allcomplete && slot0_seen) slots_done <= 1;      // (an "all complete" before the boot ROM was asked for is not the load)
   end
+  // the disc image (a slot the Pocket does not load): its information block is read once the cores starts and again when the slot is reloaded
+  reg info_tgl = 0, slots_done_q = 0;
+  always @(posedge clk_74a) begin
+    slots_done_q <= slots_done;
+    if ((slots_done && !slots_done_q) || (dataslot_update && dataslot_update_id == 16'd2)) info_tgl <= !info_tgl;
+  end
 
   ////////////////////////////////////////////////////////////////////////////////////////
   // Reset
@@ -544,7 +550,8 @@ module core_top (
       .cram0_oe_n(cram0_oe_n), .cram1_oe_n(cram1_oe_n), .cram0_we_n(cram0_we_n), .cram1_we_n(cram1_we_n),
       .cram0_ub_n(cram0_ub_n), .cram0_lb_n(cram0_lb_n), .cram1_ub_n(cram1_ub_n), .cram1_lb_n(cram1_lb_n),
       .bridge_wr(bridge_wr), .bridge_addr(bridge_addr), .bridge_wr_data(bridge_wr_data),
-      .disc_present(1'b0), .disc_req(), .disc_fad(), .disc_cnt(), .disc_done(1'b0),
+      .info_tgl(info_tgl), .t_read(target_dataslot_request), .t_id(target_dataslot_id), .t_off(target_dataslot_slotoffset),
+      .t_addr(target_dataslot_bridgeaddr), .t_len(target_dataslot_length), .t_done(target_dataslot_done), .t_err(target_dataslot_err),
       .pad_btn(pad_btn_dc), .pad_lt(pad_lt), .pad_rt(pad_rt),
       .pad_jx(j1_b[7:0]), .pad_jy(j1_b[15:8]), .pad_j2x(j1_b[23:16]), .pad_j2y(j1_b[31:24]),
       .rtc_set(rtc_set), .rtc_val(rtc_val), .cd_l(16'h0), .cd_r(16'h0),

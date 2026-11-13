@@ -1,0 +1,82 @@
+// tb_discfeed.cpp : rtl/soc/dc_discfeed.sv against a model of the bridge's target command (discfeed_top.sv).
+//   Vdiscfeed_top [seed] [requests] [errors]
+// The information block is asked for when info_tgl flips; then random requests (fad, count 1..64) must each produce, in order, one command a
+// sector (offset 0x1000 + 2352 (FAD - 150), ring address 0x800000 + (FAD & 1023) << 12, 2352 bytes) and one disc_done at the end. With errors on,
+// a command may fail: it is repeated (the same fields), at most three times.
+#include "Vdiscfeed_top.h"
+#include "verilated.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
+#include <random>
+#include <deque>
+#include <vector>
+struct Cmd { unsigned id; uint32_t off, addr, len; };
+int main(int argc, char **argv)
+{
+    Verilated::commandArgs(argc, argv);
+    uint64_t seed = argc > 1 ? strtoull(argv[1], 0, 0) : 1; int nreq = argc > 2 ? atoi(argv[2]) : 40; bool errs = argc > 3 ? atoi(argv[3]) : 0;
+    std::mt19937_64 rng(seed);
+    Vdiscfeed_top *t = new Vdiscfeed_top;
+    t->clk = 0; t->clk_74a = 0; t->rst = 1; t->disc_req = 0; t->info_tgl = 0; t->errs = errs; t->rnd = 0; t->disc_fad = 0; t->disc_cnt = 0;
+    long long now = 0, n_clk = 0, n_74 = 5000, errors = 0;           // ps; clk toggles every 5000, clk_74a every 6734
+    long long next_clk = 5000, next_74 = 6734;
+    std::deque<Cmd> got; long long cmds = 0;
+    int phase = 0, req_i = 0; long long deadline = 0; int exp_left = 0; uint32_t exp_fad = 0;
+    bool info_asked = false; long long clocks = 0; uint32_t fail0 = 0;
+    auto tick = [&]() {
+        bool c_edge = false, a_edge = false;
+        if (next_clk <= next_74) { now = next_clk; next_clk += 5000; t->clk = !t->clk; c_edge = t->clk; }
+        else { now = next_74; next_74 += 6734; t->clk_74a = !t->clk_74a; a_edge = t->clk_74a; }
+        if (a_edge) t->rnd = (uint32_t)rng();
+        t->eval();
+        if (a_edge && t->c_valid) { got.push_back({t->c_id, t->c_off, t->c_addr, t->c_len}); cmds++; }
+        return c_edge;
+    };
+    for (int i = 0; i < 40; i++) tick();
+    t->rst = 0;
+    while (clocks < 4000000 && !errors) {
+        if (!tick()) continue;
+        clocks++;
+        t->disc_req = 0;
+        if (phase == 0) { if (clocks > 100) { t->info_tgl = 1; info_asked = true; phase = 1; deadline = clocks + 20000; } }
+        else if (phase == 1) {                                          // the information block
+            if (!got.empty()) {
+                Cmd c = got.front(); got.pop_front();
+                if (c.id != 2 || c.off != 0 || c.addr != 0x7FF000 || c.len != 0x1000) { printf("bad info command id %u off %x addr %x len %x\n", c.id, c.off, c.addr, c.len); errors++; }
+                phase = 2;
+            }
+            if (clocks > deadline) { printf("no information command\n"); errors++; }
+        } else if (phase == 2) {
+            if (t->disc_present) {
+                phase = 3; deadline = clocks + 20000;
+            } else if (clocks > deadline) { printf("disc_present never rose\n"); errors++; }
+            else if (!got.empty()) got.pop_front();                      // (a retry of the info after an error)
+        } else if (phase == 3) {                                        // a request
+            if (req_i >= nreq) break;
+            uint32_t fad = 150 + (rng() % 500000); if (rng() % 8 == 0) fad = rng() % 200; int cnt = 1 + rng() % (rng() % 4 == 0 ? 64 : 4);
+            t->disc_fad = fad; t->disc_cnt = cnt; t->disc_req = 1;
+            exp_fad = fad; exp_left = cnt; fail0 = t->nfail; phase = 4; deadline = clocks + 200000; got.clear();
+        } else if (phase == 4) {
+            if (t->disc_done) {
+                // the commands of the request, retries (identical, at most three more) folded
+                std::vector<Cmd> v; int rep = 0;
+                for (auto &c : got) {
+                    if (!v.empty() && v.back().id == c.id && v.back().off == c.off && v.back().addr == c.addr && v.back().len == c.len) { if (++rep > 3) { printf("a command repeated more than three times\n"); errors++; } }
+                    else { v.push_back(c); rep = 0; }
+                }
+                if (errs && got.size() != (size_t)exp_left + (t->nfail - fail0)) { printf("request %d: %zu commands for %d sectors and %u failures\n", req_i, got.size(), exp_left, t->nfail - fail0); errors++; }
+                if ((int)v.size() != exp_left) { printf("request %d (fad %u count %d): %zu commands\n", req_i, exp_fad, exp_left, v.size()); errors++; }
+                for (size_t k = 0; k < v.size() && k < (size_t)exp_left; k++) {
+                    uint32_t fad = exp_fad + k, lba = fad >= 150 ? fad - 150 : 0;
+                    uint32_t eo = 0x1000 + 2352 * lba, ea = 0x800000 + ((fad & 1023) << 12);
+                    if (v[k].id != 2 || v[k].off != eo || v[k].addr != ea || v[k].len != 2352) {
+                        printf("request %d sector %zu (fad %u): command off %x addr %x len %u, wanted off %x addr %x len 2352\n", req_i, k, fad, v[k].off, v[k].addr, v[k].len, eo, ea); errors++; }
+                }
+                got.clear(); phase = 3; req_i++;
+            } else if (clocks > deadline) { printf("request %d (fad %u count %d) never done\n", req_i, exp_fad, exp_left); errors++; }
+        }
+    }
+    printf("seed %llu: %d requests, %lld commands, %lld clocks; errors %lld\n%s\n", (unsigned long long)seed, req_i, cmds, clocks, errors, errors ? "FAIL" : "PASS");
+    return errors ? 1 : 0;
+}

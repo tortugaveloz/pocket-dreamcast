@@ -43,3 +43,13 @@ loader_data @@ dc_loader.sv @@ ld_data <= {q[31:0], q[31:0]}; @@ ld_data <= {32'
 loader_overwrite @@ dc_loader.sv @@ wire         r_en = !empty && (!ld_req || ld_ready); @@ wire         r_en = !empty; @@ loader @@ for s in 1 2 3; do ./build_loader/Vdc_loader $s || exit 1; done
 onchip_pin_mode @@ ../soc/dc_onchip.sv @@ pin[i] = pctra[2*i] ? pdtra[i] @@ pin[i] = pctra[2*i + 1] ? pdtra[i] @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_cable_pins @@ ../soc/dc_onchip.sv @@ : !(i == 8 || i == 9); @@ : 1'b1; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
+
+# dc_discfeed (rtl/soc/dc_discfeed.sv), bench sim/soc/tb_discfeed.cpp (make discfeed in sim/soc)
+discfeed_lba_term @@ dc_discfeed.sv @@ (lba << 4) @@ (lba << 3) @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
+discfeed_fad_base @@ dc_discfeed.sv @@ fad >= 24'd150 ? fad - 24'd150 @@ fad >= 24'd151 ? fad - 24'd151 @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
+discfeed_ring_slot @@ dc_discfeed.sv @@ {18'd0, fad[9:0], 12'd0} @@ {19'd0, fad[8:0], 12'd0} @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
+discfeed_error_seen @@ dc_discfeed.sv @@ bad <= err_sync; @@ bad <= 1'b0; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
+discfeed_retries @@ dc_discfeed.sv @@ if (bad && tries != 2'd3) @@ if (bad && tries != 2'd0) @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
+discfeed_length @@ dc_discfeed.sv @@ j_len_q  <= 32'd2352; @@ j_len_q  <= 32'd2048; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
+discfeed_next_fad @@ dc_discfeed.sv @@ fad <= fad + 24'd1; @@ fad <= fad + 24'd2; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
+discfeed_info_len @@ dc_discfeed.sv @@ j_addr_q <= INFO; j_len_q <= 32'h1000; @@ j_addr_q <= INFO; j_len_q <= 32'h800; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
