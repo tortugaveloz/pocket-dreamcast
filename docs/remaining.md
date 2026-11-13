@@ -184,3 +184,41 @@ original rates (the CPU at 200 MHz is already not matched; the AICA and the vide
 4. G2 DMA and the FIFO status (section 3, after reading `spu.c`/`g2bus.h`), resampler (section 5).
 5. `core_top` and the APF files (section 6), a first board run with only the boot ROM loaded: the board validates the memory, the PLL and the video before the disc.
 6. GD-ROM (section 4) when its protocol source is settled.
+
+## 7b. The area campaign of 2026-11-13 (the whole Pocket project: `tools/pocket_build.sh`, `pocket/`)
+
+**Where the project stands** (the real project, MIRLO's qsf replaced by `BALANCED`, seed 1; a fit that does not fit still reports
+what it would need): `apf_top` 18,940 ALMs (102 %), 20,637 registers, **1,913 LABs against the device's 1,848**. By entity:
+`dc_top` (CPU + GPU + AICA) 15,625; the rest of `dc_sys` 2,175 (`dc_g1` 558, `dc_sdram` 490, `dc_onchip` 336, `dc_vmem` 326 +
+`psram` 170, `dc_dma` 243, `dc_vram_arb` 241, `dc_maple` 228, `dc_hstore`, `dc_bmux`, glue); `dc_pocket` 290; `core_top` 480
+(`core_bridge_cmd` 161, `dc_resamp` 113, the audio FIFO and I2S, the video FIFO); the framework's `apf_top` 230
+(`io_pad_controller` 122, ...). **The ceiling for a design that closes timing is about 18,000 ALMs** (the AICA-less build below
+closes at 90 %); the console needs **-950 ALMs**, or -700 to merely fit.
+
+**Done**: `dc_dma` one beat at a time and its registers cut to the defined bits (-60); `dc_g1` shares its beat register, keeps the
+window as a count, no minutes/seconds/frames form (-10, no measurable change); TMU through one shared decrementer (0: no change,
+kept); the row registers of `dc_sdram` by a case (timing), the command register in front of the SDRAM pads (+40 registers, timing).
+
+**Measured, not taken**:
+
+| Experiment (whole project, seed 1) | ALMs | LABs | Verdict |
+|---|---|---|---|
+| baseline | 18,940 | 1,913 | does not fit |
+| `AUTO_SHIFT_REGISTER_RECOGNITION ALWAYS` + `ALLOW_ANY_SHIFT_REGISTER_SIZE_FOR_RECOGNITION` | 19,022 (+82) | 1,924 | worse |
+| `OPTIMIZATION_TECHNIQUE AREA` (whole design: the per-instance setting is ignored) | **18,611 (-329)** | 1,884 | **still does not fit, and costs timing**: the AICA-less build goes from "closes on about one seed in four" (worst slack -0.2..-0.65 ns, one clean seed) to -0.57..-1.0 ns on four of four |
+| both | 18,660 | 1,887 | worse than AREA alone |
+
+**The remaining candidates, with their cost** (none is taken yet):
+
+| Cut | ALMs | Cost |
+|---|---|---|
+| Translucent autosort layers (`ISP_AUTOSORT = 0`, **and the punch-through layers with them**: the candidate buffers serve both) | -282 and -16 M10K measured, more in the sequencer | translucency and punch-through must be redone as one pass a triangle in the list's order (no depth peeling): a walker, ISP and sequencer change with new reference models; sorted-by-depth translucency is lost |
+| TSP: palette and YUV bilinear at half rate, fog table only, offset colour flat | -300..-500 (estimate) | slower than the original on those textures; visible loss |
+| Peripherals rewritten smaller (`dc_g1`, `dc_onchip`'s TMU in a RAM, `dc_maple`'s device-info ROM, `dc_resamp`) | -300 (estimate) | work, no visible loss; each one re-verified |
+| AICA out (the debug build `AICA_NULL`: `rtl/aica/aica_null.sv`) | -2,300 | no sound; fits and closes (90 %) |
+
+**Debug builds** (`tools/pocket_build.sh` env): `AICA_NULL=1` the console without the sound block (sound RAM as plain memory, registers read 0);
+`DBG_OVERLAY=1` the CPU's observation outputs on, a raster of its own until the PVR's video is 27 MHz (after reset the PVR runs at
+13.5 MHz and the Pocket's scaler leaves its old picture), and squares over the picture: the PC and the interrupt status (taken once a
+frame) and the count of instructions retired (`rtl/soc/dc_overlay.sv`, bench `make overlay`). `BRINGUP=<bios>` builds `dc_bringup`
+instead (the board's first test, docs/apf.md).
