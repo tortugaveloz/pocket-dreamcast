@@ -10,7 +10,7 @@ int main(int argc, char **argv)
     Verilated::commandArgs(argc, argv);
     Vovl_top *t = new Vovl_top;
     const uint64_t W = 0x8C0DB2A0A5A53C0Full, V = 0x0123456789ABCDEFull;
-    t->data[3] = (uint32_t)(W >> 32); t->data[2] = (uint32_t)W; t->data[1] = 0x13579BDF; t->data[0] = 0xCAFEBABE;   // (the top row, the middle, the bottom) t->rst = 1; t->clk = 0;
+    t->data[4] = (uint32_t)(W >> 32); t->data[3] = (uint32_t)W; t->data[2] = 0x13579BDF; t->data[1] = 0xCAFEBABE; t->data[0] = 0x0F0F55AA;   // (the top row, the middle, the bottom) t->rst = 1; t->clk = 0;
     for (int i = 0; i < 4; i++) { t->clk = 0; t->eval(); t->clk = 1; t->eval(); }
     t->rst = 0;
     std::vector<uint32_t> pic(640 * 480, 0xFF00FF); long px = 0, frames = 0; bool pvs = false; long errors = 0;
@@ -22,14 +22,14 @@ int main(int argc, char **argv)
     }
     if (px != 640 * 480) { printf("%ld DE pixels in the picture, expected 307200\n", px); errors++; }
     else {
-        for (int r = 0; r < 4; r++) for (int b = 0; b < 32; b++) {
-            uint32_t word = r == 0 ? (uint32_t)(W >> 32) : r == 1 ? (uint32_t)W : r == 2 ? 0x13579BDFu : 0xCAFEBABEu;
+        for (int r = 0; r < 5; r++) for (int b = 0; b < 32; b++) {
+            uint32_t word = r == 0 ? (uint32_t)(W >> 32) : r == 1 ? (uint32_t)W : r == 2 ? 0x13579BDFu : r == 3 ? 0xCAFEBABEu : 0x0F0F55AAu;
             uint32_t want = (word >> (31 - b)) & 1 ? 0xF0F0F0 : 0x303030;
             uint32_t got = pic[(r * 8 + 4) * 640 + b * 8 + 4];
             if (got != want) { if (errors++ < 8) printf("square row %d col %d: %06x, expected %06x\n", r, b, got, want); }
         }
         if (pic[0] != 0x000000) { printf("the border: %06x\n", pic[0]); errors++; }
-        if (pic[40 * 640 + 20] != 0x000000 || pic[100 * 640 + 300] != 0x000000) { printf("picture outside the squares is not black\n"); errors++; }
+        if (pic[50 * 640 + 20] != 0x000000 || pic[100 * 640 + 300] != 0x000000) { printf("picture outside the squares is not black\n"); errors++; }
     }
     printf("%s\n", errors ? "FAIL" : "PASS");
     return errors ? 1 : 0;

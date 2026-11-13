@@ -561,6 +561,7 @@ module core_top (
   // counter and the interrupt status as squares over the picture (rtl/soc/dc_overlay.sv)
   // the values shown are taken once a frame (a picture of a moving value is a blur), and the instructions retired are counted
   reg [31:0] pc_snap = 0, ret_cnt = 0; reg [21:0] ist_snap = 0; reg pvs_q = 0;
+  reg [31:0] pcs0 = 0, pcs1 = 0, pcs2 = 0, pcs3 = 0, ret_prev = 0;
   reg [27:0] pc_max = 0;                         // the highest program counter seen (the part below 0x10000000: 0x8C000000 is RAM, 0xA0000000 is ROM)
   reg [3:0]  rst_cnt = 0; reg run_q = 0;        // CPU resets (drops of the run signal)
   always @(posedge clk) begin
@@ -568,7 +569,9 @@ module core_top (
     run_q <= dbg_run; if (run_q && !dbg_run && rst_cnt != 4'hF) rst_cnt <= rst_cnt + 1;
     if (dbg_pc[27:0] > pc_max && dbg_pc[31:29] == 3'b100) pc_max <= dbg_pc[27:0];
     pvs_q <= m_vs;
-    if (m_vs && !pvs_q) begin pc_snap <= dbg_pc; ist_snap <= dbg_istnrm; end
+    // a profile of the program counter: one sample every 2^22 instructions retired (the frame's rate would only show the vblank handler)
+    if (ret_cnt[21:0] < 22'd2 && ret_prev[21:0] >= 22'd2) begin pcs3 <= pcs2; pcs2 <= pcs1; pcs1 <= pcs0; pcs0 <= dbg_pc; end
+    ret_prev <= ret_cnt;
   end
   wire fb_ce, fb_hs, fb_vs, fb_de; wire [23:0] fb_rgb;
   dc_vfall u_vfall (.clk(clk), .rst(!rst_n), .ce(fb_ce), .hs(fb_hs), .vs(fb_vs), .de(fb_de), .rgb(fb_rgb));
@@ -581,7 +584,7 @@ module core_top (
   wire m_ce = is_vga ? vid_ce : fb_ce, m_hs = is_vga ? vid_hs : fb_hs, m_vs = is_vga ? vid_vs : fb_vs, m_de = is_vga ? vid_de : fb_de;
   wire [23:0] m_rgb = is_vga ? vid_rgb : fb_rgb;
   wire o_ce = m_ce, o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  dc_overlay u_ovl (.clk(clk), .ce(m_ce), .hs(m_hs), .vs(m_vs), .de(m_de), .rgb(m_rgb), .data({pc_snap, pc_max[27:0], rst_cnt, ist_snap[21:0], 10'd0, ret_cnt}),
+  dc_overlay u_ovl (.clk(clk), .ce(m_ce), .hs(m_hs), .vs(m_vs), .de(m_de), .rgb(m_rgb), .data({pcs0, pcs1, pcs2, pcs3, pc_max[27:0], rst_cnt}),
                     .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = m_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
