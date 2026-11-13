@@ -20,7 +20,8 @@
 //               (until reset); the rest of a line that the scan line cut is dropped from the FIFO before the next
 //               line's window opens (two clocks a word), and `underflow` is also set when that is not done in time.
 module gpu_fbread #(
-    parameter int URG = 64                      // the channel is asked with priority below this many beats in the FIFO
+    parameter int URG = 64,                     // the channel is asked with priority below this many beats in the FIFO
+    parameter bit LONG = 1'b0                   // ask for 32-beat reads (vm_long) where a line allows: the Pocket's memory is slow per request (dc_vmem)
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -40,6 +41,7 @@ module gpu_fbread #(
     output logic        vm_req,
     output logic [22:3] vm_addr,
     output logic        vm_urgent,
+    output logic        vm_long,            // the request is 32 beats, 256-byte aligned (only with LONG)
     input  logic        vm_ready,
     input  logic        vm_valid,
     input  logic [63:0] vm_data,
@@ -101,8 +103,10 @@ module gpu_fbread #(
     wire       hv = avail != 0;
 
     // ---- the fetcher
-    typedef enum logic [2:0] {F_IDLE, F_LINE, F_REQ, F_DATA, F_NEXT} fst_t;
+    typedef enum logic [2:0] {F_IDLE, F_LINE, F_REQ, F_DATA, F_NEXT, F_PRE} fst_t;
     fst_t        st;
+    localparam fst_t F_ASK = LONG ? F_PRE : F_REQ;      // (with LONG a clock to decide the request's size)
+    logic        lg, room_l;
     logic        f_start, first, ldone_f, rep;
     logic [20:0] la, le;
     logic [19:0] ba;
@@ -112,21 +116,24 @@ module gpu_fbread #(
     // beats in the FIFO, counted when they are taken from the channel (a clock before they are written), so that `room`
     // is right in the clock after a burst's last beat
     wire [8:0] cnt_n = cnt + (push ? 9'd1 : 9'd0) - (pop ? 9'd1 : 9'd0);
-    assign vm_req  = st == F_REQ && room && !f_start;
+    assign vm_req  = st == F_REQ && (lg ? room_l : room) && !f_start;
+    assign vm_long = lg;
     assign vm_addr = ba;
     always_ff @(posedge clk) begin
         fw_we <= push;
         fw_d  <= {b_last && lines == 0 && (rep || !r_ld), b_last, !(b_last && !le[0]), !(first && la[0]), vm_data};
         room  <= cnt_n <= 9'd252;
+        room_l <= cnt_n <= 9'd220;
         vm_urgent <= st != F_IDLE && cnt_n < 9'(URG);
         if (flush) f_start <= 1'b1;
         case (st)
-            F_LINE: begin le <= la + 21'(r_xs); ba <= la[20:1]; first <= 1'b1; ldone_f <= 1'b0; st <= F_REQ; end
+            F_LINE: begin le <= la + 21'(r_xs); ba <= la[20:1]; first <= 1'b1; ldone_f <= 1'b0; st <= F_ASK; end
+            F_PRE:  begin lg <= LONG && ba[4:0] == 5'd0 && (le[20:1] - ba) >= 20'd31; st <= F_REQ; end
             F_REQ:  if (vm_req && vm_ready) st <= F_DATA;
             F_DATA: if (vm_valid) begin
                 ba <= ba + 1'b1;
                 if (push) begin first <= 1'b0; if (b_last) ldone_f <= 1'b1; end
-                if (vm_last) st <= f_start ? F_IDLE : (ldone_f || (push && b_last)) ? F_NEXT : F_REQ;
+                if (vm_last) begin st <= f_start ? F_IDLE : (ldone_f || (push && b_last)) ? F_NEXT : F_ASK; lg <= 1'b0; end
             end
             F_NEXT: begin
                 if (r_ld && !rep) begin rep <= 1'b1; st <= F_LINE; end
@@ -138,7 +145,7 @@ module gpu_fbread #(
         if (f_start && st != F_DATA && !(st == F_REQ && vm_req)) begin
             f_start <= flush; la <= fsel ? r_sof2 : r_sof1; lines <= r_ys; rep <= 1'b0; st <= F_LINE;
         end
-        if (rst) begin st <= F_IDLE; f_start <= 1'b0; fw_we <= 1'b0; end
+        if (rst) begin st <= F_IDLE; f_start <= 1'b0; fw_we <= 1'b0; lg <= 1'b0; end
     end
 
     // ---- display state and the unpack stages

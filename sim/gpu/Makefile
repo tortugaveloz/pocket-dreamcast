@@ -66,6 +66,8 @@ tatrace: $(TA) tb_ta.cpp ta_model.h
 # the sync generator and the frame-buffer read-out against video_model.h (POL=1: the syncs with VO_CONTROL's polarity)
 VID = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_spg.sv ../../rtl/gpu/gpu_fbread.sv ../../rtl/gpu/gpu_video.sv
 POL ?= 1
-video: build_video_p$(POL)/Vgpu_video
-build_video_p$(POL)/Vgpu_video: $(VID) tb_video.cpp video_model.h
-	$(VERILATOR) $(VFLAGS) --top-module gpu_video -GPOL=$(POL) -CFLAGS -DPOLV=$(POL) --Mdir build_video_p$(POL) $(VID) tb_video.cpp
+LONGV ?= 0
+VDIR = build_video_p$(POL)$(if $(filter 1,$(LONGV)),_l1,)
+video: $(VDIR)/Vgpu_video
+$(VDIR)/Vgpu_video: $(VID) tb_video.cpp video_model.h
+	$(VERILATOR) $(VFLAGS) --top-module gpu_video -GPOL=$(POL) -GLONG=$(LONGV) -CFLAGS -DPOLV=$(POL) --Mdir $(VDIR) $(VID) tb_video.cpp

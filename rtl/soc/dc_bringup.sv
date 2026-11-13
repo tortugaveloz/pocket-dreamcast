@@ -326,7 +326,7 @@ module dc_bringup #(
         else wk <= wk + 15'd1;
     end
     wire vm_ready;
-    dc_vmem u_vmem (.clk, .clkp, .rst(!rst_n), .wake, .ready(vm_ready), .dbg(),
+    dc_vmem u_vmem (.clk, .clkp, .rst(!rst_n), .wake, .ready(vm_ready), .dbg(), .vram_rd_long(1'b0),
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst(1'b0), .vram_rd_v32(1'b0), .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be(8'hFF), .vram_wr_burst(1'b0), .vram_wr_last(1'b1), .vram_wr_v32(1'b0), .vram_wr_ready,
         .cram0_a, .cram1_a, .cram0_dq, .cram1_dq, .cram0_clk, .cram1_clk, .cram0_adv_n, .cram1_adv_n, .cram0_cre, .cram1_cre,

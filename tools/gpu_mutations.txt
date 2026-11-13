@@ -431,3 +431,7 @@ yuv_vsz_bits @@ gpu_top.sv @@ r_yuv_vsz <= reg_wdata[13:8]; @@ r_yuv_vsz <= reg_
 yuv_be @@ gpu_top.sv @@ y_req ? 8'hFF : tw_be; @@ y_req ? 8'h7F : tw_be; @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +tiles=4 +walker=1 | grep -q 'PASS (0 bytes differ)' || echo FAIL; done; for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +tiles=6 +ta=1 | grep -q 'PASS (0 bytes differ)' || echo FAIL; done
 yuv_count_read @@ gpu_top.sv @@ rd_ycnt ? {19'b0, yuv_count} @@ rd_ycnt ? 32'd0 @@ gput @@ for s in 1 2 3 4 5 6 7 8; do ./build_gput/Vgpu_top +seed=$s +tiles=4 +walker=1 | grep -q 'PASS (0 bytes differ)' || echo FAIL; done; for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +tiles=6 +ta=1 | grep -q 'PASS (0 bytes differ)' || echo FAIL; done
 bg_vertices_skipped_off @@ gpu_olw.sv @@ b_p <= b_vs * b_vn; @@ b_p <= b_vn * b_vn; @@ gput @@ for s in 1 2 3 4 5 6; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+
+# the read-out's long reads (gpu_fbread.sv LONG=1), bench sim/gpu/tb_video.cpp with its 32-beat memory
+fb_long_align @@ gpu_fbread.sv @@ lg <= LONG && ba[4:0] == 5'd0 && (le[20:1] - ba) >= 20'd31; @@ lg <= LONG && (le[20:1] - ba) >= 20'd31; @@ video POL=1 LONGV=1 @@ ./build_video_p1_l1/Vgpu_video +seed=1 +n=40
+fb_long_room @@ gpu_fbread.sv @@ room_l <= cnt_n <= 9'd220; @@ room_l <= cnt_n <= 9'd252; @@ video POL=1 LONGV=1 @@ ./build_video_p1_l1/Vgpu_video +seed=1 +n=40

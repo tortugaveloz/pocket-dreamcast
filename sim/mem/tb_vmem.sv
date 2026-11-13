@@ -25,7 +25,8 @@ always begin
 end
 
 // ---- the DUT
-logic        rd_req = 0, rd_burst = 0, rd_v32 = 0;
+logic        rd_req = 0, rd_burst = 0, rd_v32 = 0, rd_long = 0;
+logic        lg_req = 0;                 // the next read is a long one
 logic [22:3] rd_addr = 0;
 wire         rd_ready, rd_valid, rd_last;
 wire  [63:0] rd_data;
@@ -39,7 +40,7 @@ wire [15:0]  c0_dq, c1_dq;
 wire c0_clk, c1_clk, c0_adv, c1_adv, c0_cre, c1_cre, c0_ce0, c0_ce1, c1_ce0, c1_ce1, c0_oe, c1_oe, c0_we, c1_we, c0_ub, c0_lb, c1_ub, c1_lb;
 
 dc_vmem dut (.clk, .clkp, .rst, .wake, .ready,
-    .vram_rd_req(rd_req), .vram_rd_addr(rd_addr), .vram_rd_burst(rd_burst), .vram_rd_v32(rd_v32), .vram_rd_ready(rd_ready),
+    .vram_rd_req(rd_req), .vram_rd_addr(rd_addr), .vram_rd_burst(rd_burst), .vram_rd_v32(rd_v32), .vram_rd_long(rd_long), .vram_rd_ready(rd_ready),
     .vram_rd_valid(rd_valid), .vram_rd_data(rd_data), .vram_rd_last(rd_last),
     .vram_wr_req(wr_req), .vram_wr_addr(wr_addr), .vram_wr_data(wr_data), .vram_wr_be(wr_be), .vram_wr_burst(wr_burst),
     .vram_wr_last(wr_last), .vram_wr_v32(wr_v32), .vram_wr_ready(wr_ready),
@@ -117,9 +118,9 @@ longint t_rd_sum = 0, t_wr_sum = 0; integer n_rd = 0, n_wr = 0;
 task automatic do_read(input logic v32, input logic burst, input logic [22:3] a);
     int beats, got, t0;
     logic [22:0] ba;
-    beats = burst ? 4 : 1; got = 0; t0 = cyc;
+    beats = burst ? (lg_req && v32 ? 32 : 4) : 1; got = 0; t0 = cyc;
     @(negedge clk);
-    rd_req = 1; rd_addr = a; rd_burst = burst; rd_v32 = v32;
+    rd_req = 1; rd_addr = a; rd_burst = burst; rd_v32 = v32; rd_long = lg_req;
     do @(posedge clk); while (!rd_ready);
     @(negedge clk); rd_req = 0;
     while (got < beats) begin
@@ -167,6 +168,7 @@ initial begin : main
     // (the calibration wrote the words 0x0E to 0x15 of die 0: video memory has no power-up contents to keep)
     for (int i = 0; i < 8; i++) refm[32'h0E + i] = {chip0.mem[32'h0E + i], chip1.mem[32'h0E + i]};
     // ---- directed
+    begin integer t; t = cyc; lg_req = 1; do_read(1, 1, 20'h00100); lg_req = 0; $display("LAT long read: %0d clk (32 beats)", cyc - t); t = cyc; do_read(1, 1, 20'h00104); $display("LAT 4-beat 32-bit read: %0d clk", cyc - t); end
     do_read(0, 1, 20'h00000); do_read(1, 1, 20'h00000); do_read(0, 0, 20'h00001); do_read(1, 0, 20'h00001);
     do_write(0, 0, 20'h00010, 0); do_read(0, 0, 20'h00010); do_read(1, 0, 20'h00010);
     do_write(1, 0, 20'h00010, 0); do_read(1, 0, 20'h00010); do_read(0, 0, 20'h00010);
@@ -180,12 +182,13 @@ initial begin : main
         a = (($urandom_range(0, 3) == 0) ? $urandom_range(0, 32'hFFFFF) : ($urandom_range(0, 5) << 7 | $urandom_range(0, 127))) ;
         a = {a[19:2], 2'b00} | (a[1:0] & 2'b11);
         if ($urandom_range(0, 1)) a[19] = ~a[19];
-        kind = $urandom_range(0, 7);
+        kind = $urandom_range(0, 9);
         case (kind)
         0, 1: do_read($urandom_range(0, 1), 1, {a[19:2], 2'b00});
         2:    do_read($urandom_range(0, 1), 0, a);
         3, 4: do_write($urandom_range(0, 1), 1, {a[19:2], 2'b00}, $urandom_range(0, 1));
         5:    do_write($urandom_range(0, 1), 0, a, $urandom_range(0, 1));
+        8, 9: begin lg_req = 1; do_read(1, 1, {a[19:5], 5'b00000}); lg_req = 0; end
         default: begin do_write($urandom_range(0, 1), 1, {a[19:2], 2'b00}, 1); do_read($urandom_range(0, 1), 1, {a[19:2], 2'b00}); end
         endcase
     end

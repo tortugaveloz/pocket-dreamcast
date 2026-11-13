@@ -29,7 +29,8 @@ module dc_top #(
     parameter bit OBS        = 1'b0,
     parameter bit TA_INTERIM = 1'b0,
     parameter int ISP_L      = 2,                // the ISP's pixels a clock (docs/gpu.md 4.4)
-    parameter bit ISP_AUTOSORT = 1'b1            // the translucent layers (0: for an area measurement only)
+    parameter bit ISP_AUTOSORT = 1'b1,           // the translucent layers (0: for an area measurement only)
+    parameter bit VID_LONG   = 1'b0              // the read-out asks for 32-beat reads of the video memory (dc_vmem's long read)
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -56,6 +57,7 @@ module dc_top #(
     output logic [22:3] vram_rd_addr,
     output logic        vram_rd_burst,
     output logic        vram_rd_v32,
+    output logic        vram_rd_long,
     input  logic        vram_rd_ready,
     input  logic        vram_rd_valid,
     input  logic [63:0] vram_rd_data,
@@ -176,7 +178,7 @@ module dc_top #(
     logic [63:0] ta_data;
     logic [15:0] gpu_dbg;
     logic        vid_uf;
-    logic        g_rd_req, g_rd_burst, g_rd_v32, g_rd_ready, g_rd_valid, g_rd_urgent;
+    logic        g_rd_req, g_rd_burst, g_rd_v32, g_rd_ready, g_rd_valid, g_rd_urgent, g_rd_long;
     logic [22:3] g_rd_addr;
     logic        g_wr_req, g_wr_burst, g_wr_last, g_wr_v32, g_wr_ready;
     logic [22:3] g_wr_addr;
@@ -185,11 +187,11 @@ module dc_top #(
     logic        rsp_last;
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
-    gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT)) u_gpu (
+    gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT), .VLONG(VID_LONG)) u_gpu (
         .clk, .rst, .dbg_g(gpu_dbg), .vid_uf,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,
-        .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_urgent(g_rd_urgent), .vm_rd_v32(g_rd_v32), .vm_rd_ready(g_rd_ready),
+        .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_urgent(g_rd_urgent), .vm_rd_long(g_rd_long), .vm_rd_v32(g_rd_v32), .vm_rd_ready(g_rd_ready),
         .vm_rd_valid(g_rd_valid), .vm_rd_data(rsp_data), .vm_rd_last(rsp_last),
         .vm_wr_req(g_wr_req), .vm_wr_addr(g_wr_addr), .vm_wr_data(g_wr_data), .vm_wr_be(g_wr_be),
         .vm_wr_burst(g_wr_burst), .vm_wr_last(g_wr_last), .vm_wr_v32(g_wr_v32), .vm_wr_ready(g_wr_ready),
@@ -392,10 +394,10 @@ module dc_top #(
         .c_rd_req, .c_rd_addr, .c_rd_burst, .c_rd_v32(rs_v32), .c_rd_ready, .c_rd_valid,
         .c_wr_req, .c_wr_addr(h.a[22:3]), .c_wr_data(h.d), .c_wr_be(h.be), .c_wr_burst(h.burst), .c_wr_last(h.last),
         .c_wr_v32(h_v32), .c_wr_ready,
-        .g_rd_req, .g_rd_addr, .g_rd_burst, .g_rd_v32, .g_rd_urgent, .g_rd_ready, .g_rd_valid,
+        .g_rd_req, .g_rd_addr, .g_rd_burst, .g_rd_v32, .g_rd_long, .g_rd_urgent, .g_rd_ready, .g_rd_valid,
         .g_wr_req, .g_wr_addr, .g_wr_data, .g_wr_be, .g_wr_burst, .g_wr_last, .g_wr_v32, .g_wr_ready,
         .rsp_data, .rsp_last,
-        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_ready, .vram_rd_valid, .vram_rd_data,
+        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data,
         .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32,
         .vram_wr_ready);

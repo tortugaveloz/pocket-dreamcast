@@ -16,7 +16,8 @@ module dc_sys #(
     parameter bit FPU        = 1'b1,
     parameter bit FIPR_SER   = 1'b1,
     parameter bit OBS        = 1'b0,
-    parameter int T_INIT     = 20000
+    parameter int T_INIT     = 20000,
+    parameter bit VID_LONG   = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -36,6 +37,7 @@ module dc_sys #(
     output logic [22:3] vram_rd_addr,
     output logic        vram_rd_burst,
     output logic        vram_rd_v32,
+    output logic        vram_rd_long,
     input  logic        vram_rd_ready,
     input  logic        vram_rd_valid,
     input  logic [63:0] vram_rd_data,
@@ -129,11 +131,11 @@ module dc_sys #(
     logic [1:0]  snd_be;
     logic [19:0] snd_addr;
     logic [15:0] snd_wdata, snd_rdata;
-    dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_top (
+    dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS), .VID_LONG(VID_LONG)) u_top (
         .clk, .rst_n(core_rst_n), .man_rst_n,
         .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,
         .ram_wr_req, .ram_wr_addr, .ram_wr_data, .ram_wr_be, .ram_wr_burst, .ram_wr_last, .ram_wr_ready,
-        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
+        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
         .ext_rd_req, .ext_rd_addr, .ext_rd_a2, .ext_rd_burst, .ext_rd_ready, .ext_rd_valid, .ext_rd_data, .ext_rd_last,
         .ext_wr_req, .ext_wr_addr, .ext_wr_data, .ext_wr_be, .ext_wr_burst, .ext_wr_last, .ext_wr_ready,

@@ -34,7 +34,8 @@ module gpu_top #(
     parameter int L        = 2,
     parameter bit AUTOSORT = 1'b1,
     parameter int YUV      = 3,                 // the texel decoders' YUV conversion: 3 tables (8 M10K), 1 logic, 0 DSP blocks
-    parameter bit INTERIM  = 1'b0               // simulation only: the interim ISP commands on ta_area 3
+    parameter bit INTERIM  = 1'b0,              // simulation only: the interim ISP commands on ta_area 3
+    parameter bit VLONG    = 1'b0               // the read-out asks for 32-beat reads (dc_vmem)
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -54,7 +55,8 @@ module gpu_top #(
     output logic        vm_rd_req,
     output logic [22:3] vm_rd_addr,
     output logic        vm_rd_burst,
-    output logic        vm_rd_urgent,           // the request is the read-out's, and its FIFO is running low
+    output logic        vm_rd_urgent,
+    output logic        vm_rd_long,             // the read-out's request is 32 beats (vm_rd_burst, vm_rd_v32)           // the request is the read-out's, and its FIFO is running low
     output logic        vm_rd_v32,
     input  logic        vm_rd_ready,
     input  logic        vm_rd_valid,
@@ -421,13 +423,14 @@ module gpu_top #(
     // the read channel: one request at a time, the TSP front end first; the beats go to the request's owner
     // the read-out goes first when its FIFO runs low, and last otherwise
     logic [1:0]  rd_own;                        // 0 none, 1 front end, 2 walker, 3 read-out
-    logic        v_vm_req, v_vm_urgent;
+    logic        v_vm_req, v_vm_urgent, v_vm_long;
     logic [22:3] v_vm_addr;
     wire         g_v = rd_own == 2'd0 && v_vm_req && (v_vm_urgent || (!f_vm_req && !w_vm_req));
     wire         g_f = rd_own == 2'd0 && !g_v && f_vm_req;
     wire         g_w = rd_own == 2'd0 && !g_v && !f_vm_req && w_vm_req;
     assign vm_rd_req   = g_f || g_w || g_v;
     assign vm_rd_urgent = g_v && v_vm_urgent;
+    assign vm_rd_long   = g_v && v_vm_long;
     assign vm_rd_addr  = g_v ? v_vm_addr : g_f ? f_vm_addr : w_vm_addr;
     assign vm_rd_burst = g_v ? 1'b1 : g_f ? f_vm_burst : w_vm_burst;
     assign vm_rd_v32   = !g_f || f_vm_v32;             // textures alone are read in the 64-bit view
@@ -626,8 +629,8 @@ module gpu_top #(
     // Sync generator and frame-buffer read-out (docs/gpu.md 5g)
     // =====================================================================================================
     logic vid_underflow /* verilator public_flat_rd */;     // a pixel of the picture was not there in time (sticky; simulation checks it)
-    gpu_video u_video (.clk, .rst, .reg_we(reg_we && !pal_sel), .reg_addr(reg_addr[8:0]), .reg_wdata, .status(sync_status),
-        .vm_req(v_vm_req), .vm_addr(v_vm_addr), .vm_urgent(v_vm_urgent), .vm_ready(g_v && vm_rd_ready),
+    gpu_video #(.LONG(VLONG)) u_video (.clk, .rst, .reg_we(reg_we && !pal_sel), .reg_addr(reg_addr[8:0]), .reg_wdata, .status(sync_status),
+        .vm_req(v_vm_req), .vm_addr(v_vm_addr), .vm_urgent(v_vm_urgent), .vm_long(v_vm_long), .vm_ready(g_v && vm_rd_ready),
         .vm_valid(rd_own == 2'd3 && vm_rd_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .irq_vin(irq_vblank_in), .irq_vout(irq_vblank_out), .irq_hbl(irq_hblank),
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_field, .vid_il, .vid_rgb, .underflow(vid_underflow), .uf_pulse(vid_uf));

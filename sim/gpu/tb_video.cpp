@@ -19,7 +19,8 @@ static unsigned rnd(unsigned n) { return n ? rng() % n : 0; }
 static uint64_t clocks = 0, ticks = 0, pics = 0, errors = 0, reqs = 0, busy = 0;
 static bool verbose = false;
 // memory
-static struct { bool on; int lat; uint32_t addr; int beat; } rq;
+static struct { bool on; int lat; uint32_t addr; int beat; int n; } rq;
+static uint64_t longs = 0;
 static int maxlat = 3, rdy_pct = 75, gap_pct = 10;
 static bool chk_uf = true;
 
@@ -40,7 +41,7 @@ static void step() {
         if (rq.lat > 0) rq.lat--;
         else if ((int)rnd(100) >= gap_pct) {
             uint32_t a = ((rq.addr + rq.beat) & 0xFFFFF) << 3; uint64_t v; memcpy(&v, &vram[a], 8);
-            d->vm_valid = 1; d->vm_data = v; d->vm_last = rq.beat == 3; rq.beat++;
+            d->vm_valid = 1; d->vm_data = v; d->vm_last = rq.beat == rq.n - 1; rq.beat++;
         }
     }
     d->eval();
@@ -50,7 +51,11 @@ static void step() {
     uint32_t addr = d->vm_addr;
     d->clk = 1; d->eval(); d->clk = 0; d->eval();
     if (done) rq.on = false;
-    if (acc) { rq.on = true; rq.lat = rnd(maxlat + 1); rq.addr = addr; rq.beat = 0; reqs++; }
+    if (acc) {
+        rq.on = true; rq.lat = rnd(maxlat + 1); rq.addr = addr; rq.beat = 0; reqs++;
+        rq.n = d->vm_long ? 32 : 4;
+        if (d->vm_long) { longs++; if (addr & 31) fail("a long request not 256-byte aligned", addr, 0); }
+    }
     clocks++;
     if (d->rst) return;
     bool ce = m.ce;
@@ -183,7 +188,7 @@ int main(int argc, char **argv) {
         }
         // a memory too slow for the mode: the underflow flag must come
         if (!errors) {
-            maxlat = 200; rdy_pct = 20;
+            maxlat = 200; rdy_pct = 20; gap_pct = 85;                  // (long reads need a memory slower still: a beat every 7 clocks of 8.5 is not too slow)
             Cfg c = dm[1].c; c.fields = 1; expect_uf = true; run(c); expect_uf = false;
             if (!d->underflow) fail("underflow with a slow memory", 0, 1); else printf("slow memory: underflow reported\n");
         }

@@ -22,7 +22,11 @@
 #include "verilated.h"
 #include "Vdc_sys___024root.h"
 #include "Vdc_sys_dc_sys.h"
-#include "Vdc_sys_dc_top__Fz1_FBz1_Oz1.h"
+#ifdef VLONG
+#include "Vdc_sys_dc_top__Fz1_FBz1_Oz1_Vz1.h"
+#else
+#include "Vdc_sys_dc_top__Fz1_FBz1_Oz1_Vz2.h"
+#endif
 #include "sdram_chip.h"
 #define Vdc_top Vdc_sys
 #define DUTCORE rootp->dc_sys->u_top
@@ -675,15 +679,15 @@ int main(int argc, char **argv) {
           if (cyc % 200000 == 0) printf("%8llu ta beats %ld packets %ld cmd_v %d endq_w %d\n", (unsigned long long)cyc, nb, np, r->u_gpu__DOT__cmd_v, r->u_gpu__DOT__endq_w); }
 #endif
         // sample the handshakes
-        auto rdacc = [&](RdChan &c, bool beat, bool req, bool ready, uint32_t addr, bool burst, long &cnt) {
+        auto rdacc = [&](RdChan &c, bool beat, bool req, bool ready, uint32_t addr, bool burst, long &cnt, int lbeats = 4) {
             if (beat) { c.sent++; if (c.sent == c.beats) c.busy = false; }
-            if (req && ready) { c.busy = true; c.addr = addr & ~7u; c.beats = burst ? 4 : 1; c.sent = 0; c.due = cyc + 1 + I(0, lat); cnt++; }
+            if (req && ready) { c.busy = true; c.addr = addr & ~7u; c.beats = burst ? lbeats : 1; c.sent = 0; c.due = cyc + 1 + I(0, lat); cnt++; }
         };
 #ifndef SYS
         rdacc(cr, rv, m->ram_rd_req, rr, (uint32_t)m->ram_rd_addr << 3, m->ram_rd_burst, nrd[0]);
 #endif
         if (m->vram_rd_req && vr) { cv.v32 = m->vram_rd_v32; nv32[0] += cv.v32; }
-        rdacc(cv, vv, m->vram_rd_req, vr, (uint32_t)m->vram_rd_addr << 3, m->vram_rd_burst, nrd[1]);
+        rdacc(cv, vv, m->vram_rd_req, vr, (uint32_t)m->vram_rd_addr << 3, m->vram_rd_burst, nrd[1], m->vram_rd_long ? 32 : 4);
 #ifndef SYS
         rdacc(ce, ev, m->ext_rd_req, er, (uint32_t)m->ext_rd_addr << 3, m->ext_rd_burst, nrd[2]);
 #endif

@@ -7,6 +7,7 @@ VERILATOR ?= $(HOME)/local/usr/bin/verilator
 export VERILATOR_ROOT ?= $(HOME)/local/usr/share/verilator
 FIPR_SER ?= 0
 TA_INTERIM ?= 0
+VID_LONG ?= 0                            # 1: the read-out asks for 32-beat reads (the Pocket's setting)
 B = build$(if $(filter 1,$(FIPR_SER)),_s1,)$(if $(filter 1,$(TA_INTERIM)),_i,)
 CPU = ../../rtl/sh4_pkg.sv ../../rtl/sh4_fp_pkg.sv ../../rtl/sh4_decode.sv ../../rtl/sh4_alu.sv ../../rtl/sh4_mul.sv \
       ../../rtl/sh4_regfile.sv ../../rtl/sh4_fwd.sv ../../rtl/sh4_fpu_fma.sv ../../rtl/sh4_fpu_divsqrt.sv \
@@ -29,10 +30,10 @@ clean:
 # dc_sys: the same program through the SDRAM controller (rtl/mem) and the ext routing, a chip model behind the pads
 #   make sys [FIPR_SER=1]   build_sys/Vdc_sys, build_sys_s1/Vdc_sys
 MEM = ../../rtl/mem/dc_sdram.sv ../../rtl/mem/dc_bmux.sv ../../rtl/soc/dc_maple.sv ../../rtl/soc/dc_onchip.sv ../../rtl/soc/dc_g1.sv ../../rtl/soc/dc_hstore.sv ../../rtl/soc/dc_dma.sv ../../rtl/soc/dc_sys.sv
-BS = build_sys$(if $(filter 1,$(FIPR_SER)),_s1,)
+BS = build_sys$(if $(filter 1,$(FIPR_SER)),_s1,)$(if $(filter 1,$(VID_LONG)),_vl,)
 sys: $(BS)/Vdc_sys
 $(BS)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_soc.cpp ../mem/sdram_chip.h ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h
-	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN -CFLAGS -DSYS -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BS) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_soc.cpp
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN -CFLAGS -DSYS $(if $(filter 1,$(VID_LONG)),-CFLAGS -DVLONG,) -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GVID_LONG=$(VID_LONG) -GT_INIT=300 --Mdir $(BS) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_soc.cpp
 
 # the BIOS (a file the owner supplies, never in the repository) on dc_sys: what it touches and where it stops (tb_bios.cpp)
 #   make bios [FIPR_SER=1];  build_bios_s1/Vdc_sys <bios.bin> [+cycles=N] [+trace]

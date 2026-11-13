@@ -2,7 +2,8 @@
 // the unit of the block test (sim/gpu/tb_video.cpp) and of the stand-alone fit.
 module gpu_video #(
     parameter bit POL = 1'b0,                   // 1: the syncs take VO_CONTROL's polarity bits; 0: always active high
-    parameter int URG = 64
+    parameter int URG = 64,
+    parameter bit LONG = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -14,6 +15,7 @@ module gpu_video #(
     output logic        vm_req,
     output logic [22:3] vm_addr,
     output logic        vm_urgent,
+    output logic        vm_long,
     input  logic        vm_ready,
     input  logic        vm_valid,
     input  logic [63:0] vm_data,
@@ -38,8 +40,8 @@ module gpu_video #(
     gpu_spg #(.POL(POL)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
         .ev_field, .blank_n, .o_hs(vid_hs), .o_vs(vid_vs), .o_hbl, .o_vbl, .o_field(vid_field), .o_il(vid_il), .status,
         .irq_vin, .irq_vout, .irq_hbl);
-    gpu_fbread #(.URG(URG)) u_fb (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
-        .ev_field, .blank_n, .vm_req, .vm_addr, .vm_urgent, .vm_ready, .vm_valid, .vm_data, .vm_last, .rgb(vid_rgb),
+    gpu_fbread #(.URG(URG), .LONG(LONG)) u_fb (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
+        .ev_field, .blank_n, .vm_req, .vm_addr, .vm_urgent, .vm_long, .vm_ready, .vm_valid, .vm_data, .vm_last, .rgb(vid_rgb),
         .underflow, .uf_pulse);
     assign vid_de = !(o_hbl || o_vbl);
     always_ff @(posedge clk) vid_ce <= ce && !rst;

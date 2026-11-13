@@ -86,7 +86,7 @@ module dc_pocket #(
     ALTDDIO_OUT #(.WIDTH(1)) u_dclk (.datain_h(1'b1), .datain_l(1'b0), .outclock(clk_dram), .dataout(dram_clk));
 `endif
     // ---- video memory
-    wire        vram_rd_req, vram_rd_burst, vram_rd_v32, vram_rd_ready, vram_rd_valid, vram_rd_last;
+    wire        vram_rd_req, vram_rd_burst, vram_rd_v32, vram_rd_long, vram_rd_ready, vram_rd_valid, vram_rd_last;
     wire [22:3] vram_rd_addr;
     wire [63:0] vram_rd_data;
     wire        vram_wr_req, vram_wr_burst, vram_wr_last, vram_wr_v32, vram_wr_ready;
@@ -102,7 +102,7 @@ module dc_pocket #(
     end
     wire vm_ready;
     dc_vmem u_vmem (.clk, .clkp, .rst(!rst_n), .wake, .ready(vm_ready), .dbg(dbg_vm),
-        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
+        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
         .cram0_a, .cram1_a, .cram0_dq, .cram1_dq, .cram0_clk, .cram1_clk, .cram0_adv_n, .cram1_adv_n, .cram0_cre, .cram1_cre,
         .cram0_ce0_n, .cram0_ce1_n, .cram1_ce0_n, .cram1_ce1_n, .cram0_oe_n, .cram1_oe_n, .cram0_we_n, .cram1_we_n,
@@ -126,10 +126,10 @@ module dc_pocket #(
     wire run = done_s[1] && ld_idle;
     // ---- the console
     wire sd_ready;
-    dc_sys #(.FIPR_SER(FIPR_SER), .OBS(OBS_P), .T_INIT(T_INIT)) u_sys (.clk, .rst_n, .man_rst_n, .run(run && vm_ready),
+    dc_sys #(.FIPR_SER(FIPR_SER), .OBS(OBS_P), .T_INIT(T_INIT), .VID_LONG(1'b1)) u_sys (.clk, .rst_n, .man_rst_n, .run(run && vm_ready),
         .sdram_ready(sd_ready),
         .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i,
-        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
+        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
         .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready,
         .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,

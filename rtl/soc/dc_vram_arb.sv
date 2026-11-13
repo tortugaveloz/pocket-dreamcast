@@ -36,6 +36,7 @@ module dc_vram_arb (
     input  logic [22:3] g_rd_addr,
     input  logic        g_rd_burst,
     input  logic        g_rd_v32,
+    input  logic        g_rd_long,          // the GPU's read is 32 beats (the picture's read-out)
     input  logic        g_rd_urgent,        // the GPU's read is the video read-out running low: no new write burst is taken until it has gone
     output logic        g_rd_ready,
     output logic        g_rd_valid,
@@ -56,6 +57,7 @@ module dc_vram_arb (
     output logic [22:3] vram_rd_addr,
     output logic        vram_rd_burst,
     output logic        vram_rd_v32,
+    output logic        vram_rd_long,
     input  logic        vram_rd_ready,
     input  logic        vram_rd_valid,
     input  logic [63:0] vram_rd_data,
@@ -125,6 +127,7 @@ module dc_vram_arb (
                 rq_v <= 1'b1; r_g <= rsel_g; rpref_g <= ~rsel_g;
                 vram_rd_addr <= rsel_g ? g_rd_addr : c_rd_addr; vram_rd_burst <= rsel_g ? g_rd_burst : c_rd_burst;
                 vram_rd_v32  <= rsel_g ? g_rd_v32 : c_rd_v32;
+                vram_rd_long <= rsel_g && g_rd_long;
             end
             if (rq_v && vram_rd_ready) begin rq_v <= 1'b0; rbusy <= 1'b1; end
             if (vram_rd_valid && vram_rd_last) rbusy <= 1'b0;
