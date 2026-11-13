@@ -64,12 +64,12 @@ static void cyc() {
     top->clk = 1; top->eval(); top->clk = 0; top->eval(); nclk++;
     if (wr) m.write(wa, wb, wd);
     if (fin) {
-        if (opi != m.ops.size()) fail("a memory operation of the model not done");
+        if (opi + 1 < m.ops.size() || opi > m.ops.size()) fail("a memory operation of the model not done");     // (this step's own may still be on its way)
         CMP("accumulator", R->aica_dsp__DOT__acc, m.acc & 0x3ffffff);
         CMP("Y register", R->aica_dsp__DOT__yreg, (m.yreg >> 4) & 0xfffff);
         CMP("fraction register", R->aica_dsp__DOT__frc, m.frc);
         CMP("address register", R->aica_dsp__DOT__adrs, m.adrs);
-        CMP("memory word read", R->aica_dsp__DOT__m0, m.m0);
+        // (the word read by this step may come after its end: it is checked as the word seen, one step on)
         CMP("memory word seen", R->aica_dsp__DOT__mv, m.mv);
         CMP("NOFL history", R->aica_dsp__DOT__nf1 | R->aica_dsp__DOT__nf2 << 1, (int)m.nf1 | (int)m.nf2 << 1);
     }
@@ -126,14 +126,14 @@ static int random_run(unsigned seed, unsigned samples) {
     rs = 0x9e3779b97f4a7c15ull * (seed + 1); for (int i = 0; i < 8; i++) rnd();
     for (auto &w : ram) w = (uint16_t)rnd();
     m.ram = ram;
-    static const int lats[] = {0, 1, 4, 11, 13}, nomems[] = {0, 50, 90};
-    maxlat = lats[rn(5)]; nomem = nomems[rn(3)]; spurious = true;
+    static const int lats[] = {0, 1, 4, 11, 15, 22}, nomems[] = {0, 50, 90};
+    maxlat = lats[rn(6)]; nomem = nomems[rn(3)]; spurious = true;
     // registers full of anything before the reset
     top->eval();
     R->aica_dsp__DOT__acc = rnd() & 0x3ffffff; R->aica_dsp__DOT__yreg = rnd() & 0xfffff; R->aica_dsp__DOT__frc = rnd() & 0x1fff;
     R->aica_dsp__DOT__adrs = rnd() & 0xfff; R->aica_dsp__DOT__m0 = rnd(); R->aica_dsp__DOT__mv = rnd(); R->aica_dsp__DOT__nf1 = rnd();
     R->aica_dsp__DOT__nf2 = rnd(); R->aica_dsp__DOT__mdec = rnd(); R->aica_dsp__DOT__rp = rnd(); R->aica_dsp__DOT__run = rnd();
-    R->aica_dsp__DOT__step = rnd(); R->aica_dsp__DOT__ph = rnd(); R->aica_dsp__DOT__pend = rnd();
+    R->aica_dsp__DOT__step = rnd(); R->aica_dsp__DOT__ph = rnd(); R->aica_dsp__DOT__rq_v = rnd();
     reset();
     top->rbl = m.rbl = rn(4); top->rbp = m.rbp = rn(1024);
     for (unsigned i = 0; i < 128; i++) {

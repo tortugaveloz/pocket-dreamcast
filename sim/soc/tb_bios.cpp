@@ -1,0 +1,100 @@
+// tb_bios.cpp : a Dreamcast boot ROM (supplied by the owner, loaded from a path given on the command line, never kept in the
+// repository) on dc_sys: the SDRAM controller with the chip model, video memory as a plain array behind dc_top's port. It
+// runs the CPU from reset and reports what the program touches that the system does not answer (ext reads that return
+// zeros, writes that are dropped), the interrupts it enables, the most visited program counters, and the last ones.
+//   Vdc_sys <bios.bin> [+cycles=N] [+trace]
+#include "Vdc_sys.h"
+#include "verilated.h"
+#include "Vdc_sys___024root.h"
+#include "Vdc_sys_dc_sys.h"
+#include "sdram_chip.h"
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+#include <algorithm>
+static uint32_t v64to32(uint32_t a) { return ((a >> 2) & 1) << 22 | ((a >> 3) << 2 & 0x3FFFFC) | (a & 3); }
+static uint32_t vidx(bool v32, uint32_t a) { a &= 0x7FFFFF; return v32 ? a : v64to32(a); }
+int main(int argc, char **argv)
+{
+    Verilated::commandArgs(argc, argv);
+    std::string img; uint64_t maxcyc = 20000000; bool trace = false;
+    for (int i = 1; i < argc; i++) {
+        std::string a = argv[i];
+        if (a.rfind("+cycles=", 0) == 0) maxcyc = strtoull(a.c_str() + 8, 0, 10);
+        else if (a == "+trace") trace = true;
+        else if (a[0] != '+') img = a;
+    }
+    FILE *f = fopen(img.c_str(), "rb");
+    if (!f) { perror(img.c_str()); return 2; }
+    std::vector<uint8_t> rom(2 << 20, 0);
+    size_t n = fread(rom.data(), 1, rom.size(), f); fclose(f);
+    Vdc_sys *m = new Vdc_sys;
+    SdramChip chip;
+    for (uint32_t a = 0; a < n; a++) chip.wr8_aux(a, rom[a]);
+    for (uint32_t a = 0; a < (128u << 10); a++) chip.wr8_aux(0x200000 + a, 0xFF);                 // an erased flash
+    std::vector<uint8_t> vram(8 << 20, 0);
+    m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 1; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0;
+    m->vram_rd_ready = 0; m->vram_rd_valid = 0; m->vram_wr_ready = 1; m->pad_dq_i = 0;
+    m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0; m->pad_btn = 0; m->pad_lt = 0; m->pad_rt = 0;
+    m->pad_jx = 0x80; m->pad_jy = 0x80; m->pad_j2x = 0x80; m->pad_j2y = 0x80;
+    for (int i = 0; i < 8; i++) { m->clk = 0; m->eval(); m->clk = 1; m->eval(); }
+    m->rst_n = 1;
+    auto *R = m->rootp->dc_sys;
+    std::map<uint32_t, long> rd_zero, wr_drop, pcs; std::vector<uint32_t> lastpc;
+    long chip_err = 0, nvr = 0, nvw = 0;
+    bool vbusy = false; uint32_t vaddr = 0; int vbeats = 0, vsent = 0; uint64_t vdue = 0; bool vv32 = false;
+    uint32_t pc = 0;
+    for (uint64_t cyc = 0; cyc < maxcyc; cyc++) {
+        // video memory: one read at a time, 8 clocks of wait, a beat a clock
+        m->vram_rd_ready = !vbusy; m->vram_rd_valid = 0; m->vram_rd_last = 0; m->vram_rd_data = 0;
+        if (vbusy && vdue <= cyc) {
+            uint64_t d = 0; uint32_t a = (vaddr + 8 * vsent) & 0x7FFFFF;
+            for (int b = 0; b < 8; b++) d |= (uint64_t)vram[vidx(vv32, a + b)] << (8 * b);
+            m->vram_rd_valid = 1; m->vram_rd_data = d; m->vram_rd_last = vsent == vbeats - 1;
+        }
+        m->rtc_set = cyc == 20; m->rtc_val = 0x5A5A1234;
+        uint16_t dq = 0;
+        chip.step((long)cyc, m->pad_cke, m->pad_ras_n, m->pad_cas_n, m->pad_we_n, m->pad_ba, m->pad_a, m->pad_dqm, m->pad_dq_oe, m->pad_dq_o, dq,
+                  [&](const char *e) { if (chip_err++ < 5) printf("cyc %llu: SDRAM chip: %s\n", (unsigned long long)cyc, e); });
+        m->pad_dq_i = dq;
+        m->clk = 0; m->eval();
+        // what the system does not answer
+        if (R->ext_rd_req && R->ext_rd_ready) {
+            uint32_t a = (uint32_t)R->ext_rd_addr << 3 | (R->ext_rd_a2 ? 4 : 0);
+            bool known = (a < 0x00220000) || ((a >> 8) == 0x5F6C) || ((a >> 23) == 0x3F);
+            if (!known) rd_zero[a]++;
+        }
+        if (R->ext_wr_req && R->ext_wr_ready) {
+            uint32_t a = (uint32_t)R->ext_wr_addr << 3;
+            bool known = (a >= 0x00200000 && a < 0x00220000) || ((a >> 8) == 0x5F6C) || ((a >> 23) == 0x3F);
+            if (!known) wr_drop[a | ((m->exit_v) ? 0 : 0)]++;
+        }
+        if (m->vram_rd_req && m->vram_rd_ready) { vbusy = true; vaddr = (uint32_t)m->vram_rd_addr << 3; vv32 = m->vram_rd_v32; vbeats = m->vram_rd_burst ? 4 : 1; vsent = 0; vdue = cyc + 8; nvr++; }
+        else if (vbusy && m->vram_rd_valid) { if (++vsent == vbeats) vbusy = false; }
+        if (m->vram_wr_req && m->vram_wr_ready) {
+            uint32_t a = (uint32_t)m->vram_wr_addr << 3; nvw++;
+            for (int b = 0; b < 8; b++) if ((m->vram_wr_be >> b) & 1) vram[vidx(m->vram_wr_v32, a + b)] = (m->vram_wr_data >> (8 * b)) & 0xFF;
+        }
+        if (m->ret_n) { pc = m->dbg_pc; pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 24) lastpc.erase(lastpc.begin()); }
+        m->clk = 1; m->eval();
+        if (m->exit_v) { printf("exit register written: %08x\n", m->exit_code); break; }
+    }
+    printf("== %llu cycles, last pc %08x, sleeping %d, video memory reads %ld writes %ld, SDRAM chip errors %ld\n", (unsigned long long)maxcyc, pc, (int)m->sleeping, nvr, nvw, chip_err);
+    printf("== last retired pcs:"); for (auto p : lastpc) printf(" %08x", p); printf("\n");
+    auto top = [&](std::map<uint32_t, long> &mp, const char *name, int k) {
+        std::vector<std::pair<long, uint32_t>> v; for (auto &e : mp) v.push_back({e.second, e.first});
+        std::sort(v.rbegin(), v.rend()); printf("== %s (%zu addresses):\n", name, v.size());
+        for (int i = 0; i < k && i < (int)v.size(); i++) printf("   %08x x%ld\n", v[i].second, v[i].first);
+    };
+    top(rd_zero, "ext reads that returned zeros", 30);
+    top(wr_drop, "ext writes that were dropped", 30);
+    { std::map<uint32_t, long> p2; for (auto &e : pcs) p2[e.first << 4] = e.second; top(p2, "program counters (16-byte blocks) by visits", 12); }
+    if (getenv("DUMPRAM")) {                                                  // main RAM 0x0C000000.. as the chip holds it
+        FILE *o = fopen(getenv("DUMPRAM"), "wb");
+        for (uint32_t a = 0; a < (1u << 20); a++) fputc(chip.rd8_main(a), o);
+        fclose(o);
+    }
+    return 0;
+}

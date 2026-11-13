@@ -1,7 +1,7 @@
 # Deliberate bugs in rtl/aica/aica_dsp.sv (see tools/arm_mutate.sh for the format). All run tools/run_dsp.sh 1 10.
-no_wait_for_memory @@ aica_dsp.sv @@ wire         hold = last && pend && !mem_ack; @@ wire         hold = 1'b0; @@ dsp
-wait_in_any_phase @@ aica_dsp.sv @@ wire         hold = last && pend && !mem_ack; @@ wire         hold = pend && !mem_ack; @@ dsp
-clear_step_as_program @@ aica_dsp.sv @@ wire         fin  = prog && last && !hold; @@ wire         fin  = run && last && !hold; @@ dsp
+no_wait_for_memory @@ aica_dsp.sv @@ wire         hold = prog && ph == 4'd4 && rq_v && !mem_ack; @@ wire         hold = 1'b0; @@ dsp
+wait_in_any_phase @@ aica_dsp.sv @@ wire         hold = prog && ph == 4'd4 && rq_v && !mem_ack; @@ wire         hold = prog && rq_v && !mem_ack; @@ dsp
+clear_step_as_program @@ aica_dsp.sv @@ wire         fin  = prog && last; @@ wire         fin  = run && last; @@ dsp
 page_not_turned @@ aica_dsp.sv @@ ph <= '0; rp <= ~rp; end @@ ph <= '0; end @@ dsp
 tick_keeps_step @@ aica_dsp.sv @@ if (tick) begin run <= 1'b1; step <= '0; @@ if (tick) begin run <= 1'b1; @@ dsp
 ring_count_up @@ aica_dsp.sv @@ mdec <= mdec - 16'd1; @@ mdec <= mdec + 16'd1; @@ dsp
@@ -34,7 +34,7 @@ temp_read_no_ring @@ aica_dsp.sv @@ .ra(TRA + mdec[6:0]) @@ .ra(TRA) @@ dsp
 temp_write_no_ring @@ aica_dsp.sv @@ .wa(TWA + mdec[6:0]) @@ .wa(TWA) @@ dsp
 temp_write_always @@ aica_dsp.sv @@ .we(fin && TWT) @@ .we(fin) @@ dsp
 temp_write_accumulator @@ aica_dsp.sv @@ .wa(TWA + mdec[6:0]), .d(shr)); @@ .wa(TWA + mdec[6:0]), .d(acc[23:0])); @@ dsp
-iwt_one_step_after @@ aica_dsp.sv @@ .we(prog && ph == 4'd2 && IWT) @@ .we(prog && ph == 4'd4 && IWT) @@ dsp
+iwt_one_step_after @@ aica_dsp.sv @@ .we(prog && ph == 4'd2 && IWT) @@ .we(prog && ph == 4'd6 && IWT) @@ dsp
 iwt_always @@ aica_dsp.sv @@ .we(prog && ph == 4'd2 && IWT) @@ .we(prog && ph == 4'd2) @@ dsp
 mems_read_six_bits @@ aica_dsp.sv @@ wire [23:0] inputs = !IRA[5] ? memq : @@ wire [23:0] inputs = !IRA[4] ? memq : @@ dsp
 send_unsigned @@ aica_dsp.sv @@ + {mix_val[20], mix_val}; @@ + {1'b0, mix_val}; @@ dsp
@@ -84,7 +84,7 @@ float_write_nofl_scale @@ aica_dsp.sv @@ wsc = NOFL ? 13'd8 @@ wsc = NOFL ? 13'd
 float_write_product_slice @@ aica_dsp.sv @@ wpr <= wprod[26:11]; @@ wpr <= wprod[27:12]; @@ dsp
 float_write_mantissa_slice @@ aica_dsp.sv @@ {shr[23], ex, wpr[10:0]} @@ {shr[23], ex, wpr[11:1]} @@ dsp
 float_write_sign @@ aica_dsp.sv @@ {shr[23], ex, wpr[10:0]} @@ {wpr[11], ex, wpr[10:0]} @@ dsp
-float_write_nofl_of_last_step @@ aica_dsp.sv @@ assign mem_wdata = NOFL ? wpr : @@ assign mem_wdata = nf1 ? wpr : @@ dsp
+float_write_nofl_of_last_step @@ aica_dsp.sv @@ rq_wdata <= NOFL ? wpr : @@ rq_wdata <= nf1 ? wpr : @@ dsp
 address_table_swapped @@ aica_dsp.sv @@ (TABLE ? 16'd0 : mdec) @@ (TABLE ? mdec : 16'd0) @@ dsp
 address_register_signed @@ aica_dsp.sv @@ (ADREB ? {4'd0, adrs} : 16'd0) @@ (ADREB ? {{4{adrs[11]}}, adrs} : 16'd0) @@ dsp
 address_register_always @@ aica_dsp.sv @@ (ADREB ? {4'd0, adrs} : 16'd0) @@ {4'd0, adrs} @@ dsp
@@ -95,14 +95,14 @@ ring_mask_in_table @@ aica_dsp.sv @@ wire [2:0]  rm = TABLE ? 3'b111 : @@ wire [
 ring_no_mask @@ aica_dsp.sv @@ mar[15:13] & rm, mar[12:10] @@ mar[15:13], mar[12:10] @@ dsp
 ring_base_ored @@ aica_dsp.sv @@ wire [9:0]  mah = rbp + {4'd0, @@ wire [9:0]  mah = rbp | {4'd0, @@ dsp
 ring_base_one_bit_up @@ aica_dsp.sv @@ {4'd0, mar[15:13] & rm, mar[12:10]}; @@ {5'd0, mar[15:13] & rm, mar[12:11]}; @@ dsp
-write_and_read_reads @@ aica_dsp.sv @@ assign mem_we    = MWT; @@ assign mem_we    = MWT && !MRD; @@ dsp
-no_request_for_write @@ aica_dsp.sv @@ pend <= MRD || MWT; @@ pend <= MRD; @@ dsp
-no_request_for_read @@ aica_dsp.sv @@ pend <= MRD || MWT; @@ pend <= MWT; @@ dsp
-write_loads_word @@ aica_dsp.sv @@ if (!MWT) m0 <= mem_rdata; @@ m0 <= mem_rdata; @@ dsp
-answer_without_request @@ aica_dsp.sv @@ if (pend && mem_ack) begin @@ if (mem_ack) begin @@ dsp
-request_not_dropped @@ aica_dsp.sv @@ if (pend && mem_ack) begin pend <= 1'b0; @@ if (pend && mem_ack) begin @@ dsp
+write_and_read_reads @@ aica_dsp.sv @@ rq_we <= MWT; @@ rq_we <= MWT && !MRD; @@ dsp
+no_request_for_write @@ aica_dsp.sv @@ if (MRD || MWT) begin rq_v <= 1'b1; @@ if (MRD) begin rq_v <= 1'b1; @@ dsp
+no_request_for_read @@ aica_dsp.sv @@ if (MRD || MWT) begin rq_v <= 1'b1; @@ if (MWT) begin rq_v <= 1'b1; @@ dsp
+write_loads_word @@ aica_dsp.sv @@ if (!rq_we) m0 <= mem_rdata; end @@ m0 <= mem_rdata; end @@ dsp
+answer_without_request @@ aica_dsp.sv @@ if (rq_v && mem_ack) begin rq_v <= 1'b0; @@ if (mem_ack) begin rq_v <= 1'b0; @@ dsp
+request_not_dropped @@ aica_dsp.sv @@ begin rq_v <= 1'b0; if (!rq_we) @@ begin if (!rq_we) @@ dsp
 word_seen_one_step_early @@ aica_dsp.sv @@ nf1 <= NOFL; nf2 <= nf1; @@ nf1 <= NOFL; nf2 <= nf1; mv <= m0; @@ dsp
-word_seen_never_moves @@ aica_dsp.sv @@ begin mv <= m0; mar[15:0] <= a0; end @@ begin mar[15:0] <= a0; end @@ dsp
+word_seen_never_moves @@ aica_dsp.sv @@ mv <= m0_now; @@ mv <= mv; @@ dsp
 yrl_inverted @@ aica_dsp.sv @@ if (YRL) yreg <= @@ if (!YRL) yreg <= @@ dsp
 frcl_inverted @@ aica_dsp.sv @@ if (FRCL) frc <= @@ if (!FRCL) frc <= @@ dsp
 frc_shft_2 @@ aica_dsp.sv @@ frc <= SHFT == 2'd3 ? @@ frc <= SHFT == 2'd2 ? @@ dsp
@@ -117,9 +117,9 @@ effect_output_low_bits @@ aica_dsp.sv @@ .wa(EWA), .d(shr[23:8])); @@ .wa(EWA), 
 effect_output_always @@ aica_dsp.sv @@ .we(fin && EWT) @@ .we(fin) @@ dsp
 effect_output_port_address @@ aica_dsp.sv @@ .re(1'b1), .ra(ef_addr) @@ .re(1'b1), .ra(EWA) @@ dsp
 accumulator_27_bits_shifted @@ aica_dsp.sv @@ ? {acc, 1'b0} : {acc[25], acc}; @@ ? {acc, 1'b0} : {1'b0, acc}; @@ dsp
-reset_keeps_run @@ aica_dsp.sv @@ run <= 1'b0; step <= '0; ph <= '0; rp <= 1'b0; mdec <= '0; pend <= 1'b0; @@ step <= '0; ph <= '0; rp <= 1'b0; mdec <= '0; pend <= 1'b0; @@ dsp
-reset_keeps_ring_count @@ aica_dsp.sv @@ rp <= 1'b0; mdec <= '0; pend <= 1'b0; @@ rp <= 1'b0; pend <= 1'b0; @@ dsp
-reset_keeps_request @@ aica_dsp.sv @@ rp <= 1'b0; mdec <= '0; pend <= 1'b0; @@ rp <= 1'b0; mdec <= '0; @@ dsp
+reset_keeps_run @@ aica_dsp.sv @@ run <= 1'b0; step <= '0; ph <= '0; rp <= 1'b0; mdec <= '0; rq_v <= 1'b0; @@ step <= '0; ph <= '0; rp <= 1'b0; mdec <= '0; rq_v <= 1'b0; @@ dsp
+reset_keeps_ring_count @@ aica_dsp.sv @@ rp <= 1'b0; mdec <= '0; rq_v <= 1'b0; @@ rp <= 1'b0; rq_v <= 1'b0; @@ dsp
+reset_keeps_request @@ aica_dsp.sv @@ rp <= 1'b0; mdec <= '0; rq_v <= 1'b0; @@ rp <= 1'b0; mdec <= '0; @@ dsp
 reset_keeps_accumulator @@ aica_dsp.sv @@ acc <= '0; yreg <= '0; frc <= '0; @@ yreg <= '0; frc <= '0; @@ dsp
 reset_keeps_y_register @@ aica_dsp.sv @@ acc <= '0; yreg <= '0; frc <= '0; @@ acc <= '0; frc <= '0; @@ dsp
 reset_keeps_fraction @@ aica_dsp.sv @@ acc <= '0; yreg <= '0; frc <= '0; @@ acc <= '0; yreg <= '0; @@ dsp
@@ -127,6 +127,10 @@ reset_keeps_address_register @@ aica_dsp.sv @@ adrs <= '0; m0 <= '0; mv <= '0; @
 reset_keeps_words @@ aica_dsp.sv @@ adrs <= '0; m0 <= '0; mv <= '0; @@ adrs <= '0; @@ dsp
 reset_keeps_nofl_history @@ aica_dsp.sv @@ mv <= '0; nf1 <= 1'b0; nf2 <= 1'b0; @@ mv <= '0; @@ dsp
 shifted_taken_late @@ aica_dsp.sv @@ if (ph == 4'd1) shr <= sh; @@ if (ph == 4'd0) shr <= sh; @@ dsp
-address_taken_early @@ aica_dsp.sv @@ if (prog && ph == 4'd2) begin mv <= m0; mar[15:0] <= a0; end @@ if (prog && ph == 4'd2) mv <= m0;\n            if (prog && ph == 4'd1) mar[15:0] <= a0; @@ dsp
-address_base_with_the_sum @@ aica_dsp.sv @@ pend <= MRD || MWT; mar[19:10] <= mah; end @@ pend <= MRD || MWT; end\n            if (prog && ph == 4'd2) mar[19:10] <= mah; @@ dsp
-request_before_address @@ aica_dsp.sv @@ begin mv <= m0; mar[15:0] <= a0; end\n            if (prog && ph == 4'd3) begin pend <= MRD || MWT; @@ begin mv <= m0; mar[15:0] <= a0; pend <= MRD || MWT; end\n            if (prog && ph == 4'd3) begin @@ dsp
+address_taken_early @@ aica_dsp.sv @@ if (prog && ph == 4'd2) mar[15:0] <= a0; @@ if (prog && ph == 4'd1) mar[15:0] <= a0; @@ dsp
+address_base_with_the_sum @@ aica_dsp.sv @@ if (prog && ph == 4'd3) mar[19:10] <= mah; @@ if (prog && ph == 4'd2) mar[19:10] <= mah; @@ dsp
+request_before_address @@ aica_dsp.sv @@ if (prog && ph == 4'd4 && !hold) begin @@ if (prog && ph == 4'd3 && !hold) begin @@ dsp
+hold_not_at_phase_4 @@ aica_dsp.sv @@ wire         hold = prog && ph == 4'd4 && rq_v && !mem_ack; @@ wire         hold = prog && ph == 4'd5 && rq_v && !mem_ack; @@ dsp
+word_ignores_same_clock_answer @@ aica_dsp.sv @@ mv <= m0_now; @@ mv <= m0; @@ dsp
+request_address_low_bit @@ aica_dsp.sv @@ rq_addr <= mar; @@ rq_addr <= {mar[19:1], 1'b0}; @@ dsp
+word_moves_only_with_a_request @@ aica_dsp.sv @@ mv <= m0_now;\n                if (MRD || MWT) begin @@ if (MRD || MWT) begin mv <= m0_now;\n @@ dsp

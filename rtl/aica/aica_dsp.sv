@@ -7,10 +7,11 @@
 //             before, shifted, is taken
 //   phase 2   an input register is written from the memory word of two steps ago; the multiplier's inputs are
 //             taken, and the memory's address inside the ring
-//   phase 3   the product is taken, and the address with the ring's base; from the next clock a memory read or
-//             write is asked for, and waits for its answer
+//   phase 3   the product is taken, and the address with the ring's base
+//   phase 4   the request of the step before has been answered (the step waits here for it, which costs nothing when it
+//             came within 15 clocks of its request); this step's read or write is put in the request registers
 //   phase 15  everything else changes at once: accumulator, latches, work memory, effect output
-// The step waits in phase 15 for a memory answer that has not come. After the 128 steps one more clears the sends
+// After the 128 steps one more clears the sends
 // that were read. The three multipliers (the step's, and the two that convert the memory's floating point by
 // multiplying by a power of two) are DSP blocks; program, coefficients, addresses, work memory, inputs, sends and
 // outputs are block RAMs. docs/aica.md 5.
@@ -45,11 +46,13 @@ module aica_dsp (
     logic [3:0]  ph;
     logic        rp;                            // the sends' page being read; the channels sum into the other
     logic [15:0] mdec;
-    logic        pend;
+    logic        rq_v, rq_we;                   // the request to the sound RAM: kept in registers of its own until its answer
+    logic [19:0] rq_addr;
+    logic [15:0] rq_wdata;
     wire         prog = run && !step[7];
     wire         last = ph == 4'd15;
-    wire         hold = last && pend && !mem_ack;
-    wire         fin  = prog && last && !hold;
+    wire         hold = prog && ph == 4'd4 && rq_v && !mem_ack;      // a step waits at phase 4 for the answer of the step before
+    wire         fin  = prog && last;
 
     // ---- what the CPUs write
     wire        w_coef = dsp_we && addr[14:9] == 6'b011000;
@@ -154,14 +157,15 @@ module aica_dsp (
     wire [2:0]  rm = TABLE ? 3'b111 : {&rbl, rbl[1], |rbl};
     logic [19:0] mar;                           // in two clocks: the sum, then the ring's size and base
     wire [9:0]  mah = rbp + {4'd0, mar[15:13] & rm, mar[12:10]};
-    assign mem_addr  = mar;
-    assign mem_req   = pend;
-    assign mem_we    = MWT;
-    assign mem_wdata = NOFL ? wpr : {shr[23], ex, wpr[10:0]};
+    assign mem_req   = rq_v;
+    assign mem_we    = rq_we;
+    assign mem_addr  = rq_addr;
+    assign mem_wdata = rq_wdata;
+    wire [15:0] m0_now = rq_v && mem_ack && !rq_we ? mem_rdata : m0;          // the word of the step before, as of this clock
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            run <= 1'b0; step <= '0; ph <= '0; rp <= 1'b0; mdec <= '0; pend <= 1'b0;
+            run <= 1'b0; step <= '0; ph <= '0; rp <= 1'b0; mdec <= '0; rq_v <= 1'b0;
             acc <= '0; yreg <= '0; frc <= '0; adrs <= '0; m0 <= '0; mv <= '0; nf1 <= 1'b0; nf2 <= 1'b0;
         end else begin
             if (tick) begin run <= 1'b1; step <= '0; ph <= '0; rp <= ~rp; end
@@ -172,9 +176,14 @@ module aica_dsp (
                     if (step[7]) begin run <= 1'b0; mdec <= mdec - 16'd1; end
                 end
             end
-            if (prog && ph == 4'd2) begin mv <= m0; mar[15:0] <= a0; end
-            if (prog && ph == 4'd3) begin pend <= MRD || MWT; mar[19:10] <= mah; end
-            if (pend && mem_ack) begin pend <= 1'b0; if (!MWT) m0 <= mem_rdata; end
+            if (prog && ph == 4'd2) mar[15:0] <= a0;
+            if (prog && ph == 4'd3) mar[19:10] <= mah;
+            if (rq_v && mem_ack) begin rq_v <= 1'b0; if (!rq_we) m0 <= mem_rdata; end
+            // phase 4: the step before has been answered (the step waited for it): its word moves on, this step's request goes out
+            if (prog && ph == 4'd4 && !hold) begin
+                mv <= m0_now;
+                if (MRD || MWT) begin rq_v <= 1'b1; rq_we <= MWT; rq_addr <= mar; rq_wdata <= NOFL ? wpr : {shr[23], ex, wpr[10:0]}; end
+            end
             if (fin) begin
                 acc <= sum;
                 if (YRL) yreg <= inputs[23:4];

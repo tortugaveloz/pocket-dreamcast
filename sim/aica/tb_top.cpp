@@ -114,7 +114,11 @@ static void clk() {
     top->eval();
     if (top->ram_req) {
         unsigned key = top->ram_addr | top->ram_we << 20 | top->ram_be << 21;
-        if (lat < 0) { lat = getenv("LATFIX") ? atoi(getenv("LATFIX")) : rn(maxlat + 1); p_key = key; p_wd = top->ram_wdata; }
+        if (lat < 0) { lat = getenv("LATFIX") ? atoi(getenv("LATFIX")) : rn(maxlat + 1); /* an experiment: LATDSP / LATCH = other waits for the DSP and for the channels */
+            if (getenv("LATDSP") && getenv("LATCH") && !R->c_gnt) lat = atoi(getenv(R->o_dsp ? "LATDSP" : "LATCH"));
+            if (getenv("LATMIX")) { int a = atoi(getenv("LATMIX")); lat = a + (rn(2) ? 4 : 0); }          // 6 or 10, say
+            if (getenv("LATCPU") && R->c_gnt) lat = atoi(getenv("LATCPU"));
+            p_key = key; p_wd = top->ram_wdata; }
         else if (key != p_key || (top->ram_we && top->ram_wdata != p_wd)) fail("an access to the sound RAM changed before its answer", key, p_key);
         if (lat == 0) {
             uint16_t &w = ram[top->ram_addr], mk = (top->ram_be & 1 ? 0xff : 0) | (top->ram_be & 2 ? 0xff00 : 0);

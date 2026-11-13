@@ -114,39 +114,38 @@ counter (150 us); the clocks (clk 100 MHz, clkp = clk / 2 with the edges togethe
 clk_74a) are its inputs: they come from the APF stage's PLL, which is not in this repository. `quartus/pocket.sdc`,
 `POCKET=1 NO_PARTS=1 tools/soc_fits.sh "1 2 3 4"` fits it.
 
-## 4. A finding: the sound RAM on the SDRAM is too slow for the AICA as built
+## 4. The sound RAM on the SDRAM and the AICA
 
-`sim/aica/tb_top.cpp` is the sound block's own bench (docs/aica.md 8.4: every sample's outputs against the three C++ models).
-Its sound RAM is a mock that answers after a wait; two experiments were added: `LATFIX=n` (every access takes exactly n clocks to
-be answered) and `make top_sdr` (`-DSDR`: the same block with its sound RAM behind `dc_sdram` lane S and the chip model,
-`sim/aica/aica_sdr.sv`). Results, seeds 1-7, 250 samples:
+`sim/aica/tb_top.cpp` is the sound block's own bench (docs/aica.md 8.4: every sample's outputs against the three C++ models). Its sound RAM
+is a mock that answers after a wait; experiments were added: `LATFIX=n` (every access answered after n clocks), `LATDSP` / `LATCH` / `LATCPU`
+(other waits for the DSP, the channels and the CPUs' bus), `LATMIX=n` (n or n+4 at random), and `make top_sdr` (`-DSDR`: the block with its sound RAM
+behind `dc_sdram` lane S and the chip model, `sim/aica/aica_sdr.sv`). Each answer is also checked against a plain memory.
 
-| Sound RAM | Result |
-|---|---|
-| mock, random wait 0 to 12 clocks | equal (what docs/aica.md 8.3 had verified) |
-| mock, **every** access answered after 4, 5, 6, 7 clocks | equal |
-| mock, every access answered after **8** clocks | values differ from sample ~33 on (seeds 1, 2, 4, 5; seed 3: the DSP's steps are not over at the next sample); only seeds with few effects (6, 7) stay equal |
-| mock, every access after 10, 12 clocks | the DSP's steps are not over at the next sample |
-| `dc_sdram` lane S + chip model | all seeds 1-6 differ at sample 32-38; a read's word is always the plain memory's (checked at every answer: the memory is right, **the time is wrong**) |
+**First result (before the change below):** equal up to a fixed answer time of 7 clocks, different from 8; the SDRAM answers in 6 on a row hit
+and 10 or more on a miss, and with the DSP's 129 steps and the channels sharing the port nearly every access misses: **all 6 seeds of `top_sdr` differed**
+(the memory's words were right; the time was wrong). Experiments that separated the requesters showed that the channels tolerate 20 clocks per access
+(15 channels) and the CPUs' bus 8, and that **the effects DSP was the limit**: it held each step until its memory answer (11 clocks after the request),
+so a latency over 11 made every step wait (up to 640 clocks of waiting a sample against 160 spare).
 
-The controller answers in 6 clocks when the row is open and in 10 or more when it is not, and with 64 channels each reading
-its own stream, nearly every access is a row miss. So the AICA as built needs **a sound RAM that answers within 7 clocks every
-time**, and the SDRAM cannot give that (tRP + tRCD + CL alone are 7 from the command). Ways out, not done:
+**The change** (`rtl/aica/aica_dsp.sv`, 2026-11-13): the request goes into registers of its own (`rq_*`) at phase 4 and the step goes on; the
+next step waits at phase 4 for the answer of the one before (`hold`), and the word read moves on there (`mv <= m0_now`). So a read may take **15 clocks**
+from its request to its answer without costing a clock (it was 11), and a write too (its address and data no longer change under the request). The
+sound block's models are unchanged. Costs: 20 + 16 + 2 flip-flops, one more clock from phase to request.
 
-1. **Make the channel engine latency-tolerant**: start the memory read at the beginning of the channel's turn (about 30 clocks of
-   work are available; docs/aica.md 3.6 listed it as open) and give the DSP's read the same early start. Then 15 to 20 clocks
-   of latency cost nothing. This changes the verified engine and the DSP (their models stay; their 100+ mutations are re-run).
-2. **A sound-RAM read cache** in front of lane S (direct-mapped lines of 8 words in M10K, filled with a burst): a stream's next
-   words hit after the first miss (2-3 clocks); the misses (about 1 in 8 PCM reads, 1 in 32 ADPCM) still take 10+, so this alone
-   does not meet the 7-clock rule either, only together with 1. Cost about 1 M10K and 150 ALMs.
-3. Keep 2 MiB of fast memory: not available (the SRAM chip is 256 KiB; the M10Ks are used).
+**Result:** `run_dsp.sh 1 10` equal with answers up to 22 clocks (the bench's list is now 0, 1, 4, 11, 15, 22); `run_top.sh 1 10` equal; **`top_sdr` seeds 1-10 equal**;
+`tb_top` with every access at 8 clocks equal for seeds 1, 2, 4, 5, at 10 for three of four, from 12 not (the channels' passes then
+run past the sample); 135 of 135 mutations of the DSP caught (17 re-written for the new structure, 4 added, 1 changed because it had become equivalent),
+20 of 20 of the whole block.
 
-Until one of these is done, **the sound would play but not be right** on this memory (the values differ, as the bench shows).
+**What is left on the channel side:** a pass takes longer with the SDRAM (11 channels done by clock 756 against 465 for 16 with a 2-clock memory), because
+each channel waits for its read; with 64 channels playing, a pass would not fit its sample (about 64 x (30 + 10)). Games rarely use all 64 with the filter
+on; the engine then runs late (the next pass starts at once, none is lost, docs/aica.md 3.6). A read started early in the channel's turn (docs/remaining.md 1)
+remains the way to make that case right.
 
 ## 5. Not verified / open
 
 * No timing closure of the pads: the SDRAM clock's phase and the input capture (`RL`) are the pins' wrapper's, to be tuned on the
   board; nothing of the memory has been on hardware.
-* The sound RAM: section 4 (a finding, not a pass).
+* The sound RAM at 64 playing channels: section 4 (the late passes).
 * GPU speed with the real video memory (above).
 * The chips' power-up wait (`wake`) comes from a counter in the top level (APF stage).

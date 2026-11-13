@@ -392,7 +392,7 @@ each with its level and pan (section 6).
 |---|---|---|
 | Steps | 128 a sample, one every 4 clocks of 22.5792 MHz: one every 17.7 clocks of 100 MHz | a step in 16 clocks; the 128 steps and one more that clears the sends take 2,064 of a sample's 2,267 clocks |
 | Multiplier | 24 x 13 bits, once a step | one DSP block, used once in 16 clocks |
-| Delay memory | one read or write a step | one request a step; an answer within 11 clocks costs nothing, a later one makes the step wait |
+| Delay memory | one read or write a step | one request a step; an answer within 15 clocks of its request costs nothing, a later one makes the next step wait (docs/mem.md 4) |
 
 Nothing here is faster than the original: one step at a time, one multiply a step. The 16 clocks of a step are spent
 on area instead: every memory of the program is a block RAM read in a phase of its own, and the two conversions of the
@@ -465,10 +465,9 @@ delay memory's floating point are multiplications by a power of two in DSP block
   in the clock after its phase; the last run still had it: 131 of 132).
 * Not verified: against a real AICA or a game's effect program (the choices of 5.4 are readings, not measurements);
   the block with the channel engine, the registers (RBL and RBP are inputs here) and the system's sound RAM; the
-  time a memory answer takes in the system. A sample has 203 clocks to spare: a program with a memory operation in
-  every step ends in time if the answers come within 12 clocks (one clock's wait a step), and not with 13 (two); the
-  bench's seeds with 13 have fewer memory steps and end in time. A program that did not end would be cut by the
-  next sample: the sound RAM's arbiter has to keep the 12 clocks (to do with `aica_top`).
+  time a memory answer takes in the system. A sample has 203 clocks to spare. Since 2026-11-13 (docs/mem.md 4) a step does not wait for its own answer but the next
+  step does: an answer within 15 clocks of its request costs nothing, and each clock more is a clock of the next step's wait (bench: answers up to 22 clocks,
+  10 seeds equal). A program that did not end would be cut by the next sample.
 
 ### 5.6 Results (measured, the block alone, 100 MHz constraint, two seeds a mode)
 
@@ -625,8 +624,8 @@ CD's sample and the 44.1 kHz output.
   with 15 channels reading and memory answers within 4 clocks).
 * The DSP needs a memory answer within 12 clocks (5.5). In this block alone the wait is the memory's latency plus an
   access in flight: the system's sound RAM must answer in about 5 clocks. **Checked against the SDRAM controller on
-  2026-11-13 (docs/mem.md 4): the bench is equal up to a fixed answer time of 7 clocks and differs from 8; the SDRAM
-  answers in 6 on a row hit and 10 or more on a miss, so it fails.** The fix is in the engine (a read started early).
+  2026-11-13 (docs/mem.md 4): the DSP now keeps its request in registers and the next step waits for the answer, so 15 clocks
+  from request to answer cost nothing; the SDRAM (6 on a row hit, 10 or more on a miss) passes the whole-block bench on 10 seeds.**
 * A register write takes effect in the clock it reaches its block: one in the middle of the channels' pass or of the
   DSP's steps changes part of that sample. The bench writes the registers the models see between passes only.
 

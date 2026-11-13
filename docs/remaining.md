@@ -9,7 +9,7 @@ Sources are public only; where one is missing the item says so.
 
 | # | Element | Blocks a game? | ALMs (est.) | M10K | Section |
 |---|---|---|---|---|---|
-| 1 | Sound RAM latency (the AICA's engine) | the sound is wrong | +100..200 | 0..1 | 1 |
+| 1 | Sound RAM latency (channels' read-ahead; the DSP part is done) | only with many channels | +100..200 | 0 | 1 |
 | 2 | PVR DMA + SH-4 DMAC channel 2 (main RAM -> the tile accelerator) | most games feed the TA this way | 250..350 | 0 | 2 |
 | 3 | G2 DMA (main RAM -> sound RAM) and the G2 FIFO status | sound upload | 120..200 | 0 | 3 |
 | 4 | GD-ROM / G1 | yes: no disc, no game | 350..500 (+1 M10K) | 1 | 4 |
@@ -17,40 +17,14 @@ Sources are public only; where one is missing the item says so.
 | 6 | The APF top level (PLL, bridge, menu, video and audio out) | yes | 250..400 | 4..8 | 6 |
 | 7 | Area and timing budget | -- | needs about -1,000 | | 7 |
 
-## 1. Sound RAM latency: the AICA's engine reads ahead
+## 1. Sound RAM latency: done for the DSP, open for the channels
 
-**Finding** (docs/mem.md 4): the AICA bench is equal with a sound RAM that answers every access in at most 7 clocks and differs from 8.
-The SDRAM answers in 6 (row open) to 10+ (row closed) and 64 channels make nearly every access a row miss.
-
-**Design: two-deep reads in both clients, no change to the models.**
-
-* `aica_chan` (`mem_need` / `mem_req` in the states CM1 / CM2, `aica_chan.sv` lines ~380-392): a pass is a loop over 64 channels of
-  about 30 clocks each. For channel c+1 the address of its sample (position + base, the `pos`/`sa` registers) is a function of
-  its own state RAM, which is read for the *next* channel in the clocks where the engine now waits for the memory. New stage
-  **PF** (prefetch) in parallel with the current channel's last states: read the next channel's registers (a second read port on the
-  same RAMs: the registers are `aica_ram4` of 32 bits, two ports available), compute the address of its first read
-  (current sample; the "sample before" read stays on demand), and issue it into a one-word **read buffer** tagged with the
-  channel number. When the channel's turn reaches CM1, `mem_data` comes from the buffer if the tag and address match (the position may
-  have changed because a register was written meanwhile: compare, else read on demand as now).
-  This hides one channel's time (about 30 clocks) of memory latency; the ADPCM channel's read is the same.
-* `aica_dsp` (a step is 16 clocks, the memory request leaves in phase 4 and the answer must be back by phase 15: a 12-clock
-  budget): the address of step n+1's read (the pointer register plus the instruction's offset) is known when the
-  instruction of step n+1 is fetched, in phase 0 of step n+1; fetch the instruction one step ahead (a 2-entry window over the
-  program RAM, 128 x 64 bits, two read ports: M10K true dual port) and the request leaves in phase 0 of the step *before*:
-  a 12+16 = 28-clock budget. Writes (MWT) stay in place (posted: the AICA's port already acks them at once, `s_wack`).
-* The whole sound block then tolerates a sound RAM that answers in <= 20 clocks *on average per 16* and any single access <= 28;
-  the SDRAM controller's worst row miss is 10 clocks, a refresh behind a burst 42 (rare: once in 700 clocks).
-
-**Cost/risk**: +100..200 ALMs (a second set of address adders for the next channel, the buffer, the DSP's 2-entry window), no new
-RAM. The verified engine changes: re-run `tools/run_chan.sh`, `run_dsp.sh`, `run_top.sh` and the 107 + 131 + 20 mutations.
-
-**Test plan**: `tb_top.cpp` with `LATFIX=n` (exists) for n = 0..20 must be equal for seeds 1-10 (today n <= 7); `make top_sdr` seeds 1-10 equal; the
-two benches already check the memory's words against a plain memory. New mutations (<= 10): the buffer's tag compare, the address of the next
-channel, the buffer used after a register write, the DSP's window slip, a write overtaking a prefetched read of the same address
-(the buffer must be invalidated by a write to its address: the case the engine does not have today).
-
-**Optional second step**: a read cache in `dc_sdram` lane S (direct mapped, 128 lines x 8 words in one M10K, filled with an 8-word burst,
-write-through) removes about 7 of 8 PCM misses; not needed if the read-ahead works. Decide after measuring `top_sdr` with the read-ahead.
+Done 2026-11-13 (docs/mem.md 4): the effects DSP keeps its request in registers and the next step waits for the answer, so the SDRAM-backed sound RAM
+passes the whole-block bench on 10 seeds. **Open**: with many channels playing, each waits for its own read (about 10 clocks on the SDRAM) and
+a pass of 64 would not fit its sample. The design for it, if a game needs it: start the read of channel c+1 while channel c finishes (the address
+of its sample is a function of its own state RAM, a second read port; the one-word buffer tagged with the channel; invalidated by a write to its
+address), which hides one channel's time (about 30 clocks). Test: `tb_top` with `LATFIX` up to 20 and `top_sdr`, with the channel count raised to 40
+in the bench. Not started: no game has been measured to need it.
 
 ## 2. PVR DMA and the SH-4's DMAC channel 2
 

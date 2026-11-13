@@ -33,3 +33,10 @@ BS = build_sys$(if $(filter 1,$(FIPR_SER)),_s1,)
 sys: $(BS)/Vdc_sys
 $(BS)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_soc.cpp ../mem/sdram_chip.h ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN -CFLAGS -DSYS -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BS) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_soc.cpp
+
+# the BIOS (a file the owner supplies, never in the repository) on dc_sys: what it touches and where it stops (tb_bios.cpp)
+#   make bios [FIPR_SER=1];  build_bios_s1/Vdc_sys <bios.bin> [+cycles=N] [+trace]
+BB = build_bios$(if $(filter 1,$(FIPR_SER)),_s1,)
+bios: $(BB)/Vdc_sys
+$(BB)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_bios.cpp ../mem/sdram_chip.h
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --public-flat-rw -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BB) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_bios.cpp
