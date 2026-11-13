@@ -530,8 +530,8 @@ module core_top (
 `else
   dc_pocket u_dc (
 `endif
-      .clk(clk), .clkp(clkp), .clk_dram(clk_dram), .rst_n(rst_n), .man_rst_n(man_rst_n),
-      .clk_74a(clk_74a), .slots_done(slots_done),
+      .clk(clk), .clkp(clkp), .clk_dram(clk_dram), .rst_n(rst_n), .man_rst_n(1'b1),      // (never a manual reset: EXPEVT would read 0x20 and the BIOS take its manual-reset path, which waits)
+      .clk_74a(clk_74a), .slots_done(slots_done && reset_n),     // (the CPU waits for the Pocket's Reset Exit as well)
       .dram_a(dram_a), .dram_ba(dram_ba), .dram_dq(dram_dq), .dram_dqm(dram_dqm), .dram_clk(dram_clk),
       .dram_cke(dram_cke), .dram_ras_n(dram_ras_n), .dram_cas_n(dram_cas_n), .dram_we_n(dram_we_n),
       .cram0_a(cram0_a), .cram1_a(cram1_a), .cram0_dq(cram0_dq), .cram1_dq(cram1_dq), .cram0_clk(cram0_clk), .cram1_clk(cram1_clk),

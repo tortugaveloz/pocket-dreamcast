@@ -26,7 +26,7 @@ onchip_reload_value @@ ../soc/dc_onchip.sv @@ new_k = zero_k ? cor_k : @@ new_k 
 onchip_prescale_16 @@ ../soc/dc_onchip.sv @@ 3'd1: tick = p[4:0] == 5'd0; @@ 3'd1: tick = p[3:0] == 4'd0; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_unf_set_by_software @@ ../soc/dc_onchip.sv @@ tcr_wr[8] = o[8] & n[8]; @@ tcr_wr[8] = n[8]; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_unie_bit @@ ../soc/dc_onchip.sv @@ {tcr2[8] && tcr2[5], tcr1[8] && tcr1[5], tcr0[8] && tcr0[5]} @@ {tcr2[8] && tcr2[5], tcr1[8] && tcr1[5], tcr0[8] && tcr0[4]} @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
-onchip_tie_to_later_channel @@ ../soc/dc_onchip.sv @@ if (lv1 > irq_lvl) @@ if (lv1 >= irq_lvl) @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
+onchip_tie_to_later_channel @@ ../soc/dc_onchip.sv @@ if (lv1 > c_lvl) @@ if (lv1 >= c_lvl) @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_ipra_field @@ ../soc/dc_onchip.sv @@ lv1 = pend[1] ? ipra[11:8] : 4'd0 @@ lv1 = pend[1] ? ipra[7:4] : 4'd0 @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_scif_status @@ ../soc/dc_onchip.sv @@ p_rdata = 32'h0060; @@ p_rdata = 32'h0020; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_tstr_width @@ ../soc/dc_onchip.sv @@ tstr <= p_wdata[2:0]; @@ tstr <= {1'b0, p_wdata[1:0]}; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
