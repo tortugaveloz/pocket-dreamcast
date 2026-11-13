@@ -447,10 +447,10 @@ module core_top (
 
 
   // every slot loaded: sticky (the CPU waits for it and for the loader to be idle)
-  reg slots_done = 0;
+  reg slots_done = 0, slot0_seen = 0;
   always @(posedge clk_74a) begin
-    if (dataslot_requestwrite) slots_done <= 0;
-    else if (dataslot_allcomplete) slots_done <= 1;
+    if (dataslot_requestwrite) begin slots_done <= 0; if (dataslot_requestwrite_id == 16'h0) slot0_seen <= 1; end
+    else if (dataslot_allcomplete && slot0_seen) slots_done <= 1;      // (an "all complete" before the boot ROM was asked for is not the load)
   end
 
   ////////////////////////////////////////////////////////////////////////////////////////
@@ -508,8 +508,21 @@ module core_top (
     if (rtc_valid_s2 && !rtc_done && rst_n && man_rst_n) begin rtc_set <= 1'b1; rtc_done <= 1'b1; end
   end
 
+  wire [11:0] audio_buffer_fill;
+  wire rs_valid;
+  wire [15:0] rs_l, rs_r;
+  reg [15:0] rs_cnt = 0;
+  reg play = 0;                                  // the FIFO is read only once 256 samples are queued (an empty read side gives silence: with a few
+                                                 // samples in it the 5-clock crossing of the write pointer leaves it empty at every sample)
+  always @(posedge clk) begin
+    if (!rst_n) play <= 0;
+    else if (audio_buffer_fill >= 12'd256) play <= 1;
+    else if (audio_buffer_fill == 12'd0) play <= 0;
+  end
+  always @(posedge clk) if (rs_valid) rs_cnt <= rs_cnt + 1;
 `ifdef BRINGUP
   dc_bringup #(.BIOS_HASH(`BIOS_HASH)) u_dc (
+      .dbg_in({audio_buffer_fill[11:0], rs_cnt[15:12]}),
 `else
   dc_pocket u_dc (
 `endif
@@ -584,18 +597,15 @@ module core_top (
   ////////////////////////////////////////////////////////////////////////////////////////
   // Sound: 44.1 kHz samples to 48 kHz
 
-  wire rs_valid;
-  wire [15:0] rs_l, rs_r;
   dc_resamp u_resamp (.clk(clk), .rst(!rst_n), .in_valid(aud_valid), .in_l(aud_l), .in_r(aud_r),
                       .out_valid(rs_valid), .out_l(rs_l), .out_r(rs_r));
-  wire [11:0] audio_buffer_fill;
   audio audio (
       .clk_74b(clk_74b),
       .clk_sys(clk),
       .reset(!rst_n),
       .audio_bus_in({rs_l, rs_r}),
       .audio_bus_wr(rs_valid),
-      .audio_playback_en(1'b1),
+      .audio_playback_en(play),
       .audio_flush(1'b0),
       .audio_buffer_fill(audio_buffer_fill),
       .audio_mclk(audio_mclk),

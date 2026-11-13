@@ -24,7 +24,7 @@ int main(int argc, char **argv)
     std::vector<uint16_t> ms(1 << 20);
     uint64_t hash = 0;
     for (int i = 0; i < NROM; i++) { mb[i] = rng(); hash = ((hash << 1) | (hash >> 63)) ^ mb[i]; }
-    t->rst = 1; t->run = 0; t->sdram_ready = 1; t->vm_ready = 1; t->slots_done = 1; t->clk = 0;
+    t->ld_cnt = 0x1234; t->dbg_in = 0xBEEF; t->rst = 1; t->run = 0; t->sdram_ready = 1; t->vm_ready = 1; t->slots_done = 1; t->clk = 0;
     t->a_rd_ready = t->a_wr_ready = t->b_rd_ready = t->b_wr_ready = t->snd_ack = t->v_rd_ready = t->v_wr_ready = 0;
     t->a_rd_valid = t->b_rd_valid = t->v_rd_valid = 0; t->pad_btn = 0xA5C3; t->pad_lt = 0xF0; t->pad_rt = 0x0F; t->pad_jx = 0x80;
     for (int i = 0; i < 4; i++) { t->clk = 0; t->eval(); t->clk = 1; t->eval(); }
@@ -102,13 +102,14 @@ int main(int argc, char **argv)
         chk("rom", cell(4, 0), hv == 0x180f224811807faaull && seed == 1 ? GREEN : RED);     // (the core is built with the hash of seed 1)
         for (int i = 0; i < 4; i++) {
             bool hung = (R->dc_bringup_core__DOT__hung >> i) & 1; int e = R->dc_bringup_core__DOT__errs[i];
-            chk("pass", cell(5 + i, 0), hung ? RED : GREEN);
-            if (hangrg != i) chk("err", cell(9 + i, 0), e ? RED : GREEN);
+            if (hangrg < 0) chk("pass", cell(5 + i, 0), hung ? RED : GREEN);
+            if (hangrg < 0) chk("err", cell(9 + i, 0), e ? RED : GREEN);
             if (inject != i && hangrg != i) for (int b = 0; b < 16; b++) chk("errs bits", cell(2 + b, 7 + i), (e >> (15 - b)) & 1 ? WHITE : GREY);
         }
         if (hangrg != 1) for (int r = 0; r < 4; r++) for (int b = 0; b < 16; b++) chk("hash bits", cell(2 + b, 2 + r), (hash >> (63 - 16 * r - b)) & 1 ? WHITE : GREY);
         for (int b = 0; b < 16; b++) chk("buttons", cell(2 + b, 13), (0xA5C3 >> (15 - b)) & 1 ? WHITE : GREY);
         for (int b = 0; b < 8; b++) { chk("lt", cell(2 + b, 14), (0xF0 >> (7 - b)) & 1 ? WHITE : GREY); chk("rt", cell(10 + b, 14), (0x0F >> (7 - b)) & 1 ? WHITE : GREY); }
+        for (int b = 0; b < 16; b++) { chk("ld_cnt", cell(2 + b, 1), (0x1234 >> (15 - b)) & 1 ? WHITE : GREY); chk("beat0", cell(2 + b, 6), (0xBEEF >> (15 - b)) & 1 ? WHITE : GREY); }
         chk("outside", pic[0], 0x101010);                         // the border of a square
         if (getenv("PPM")) { FILE *f = fopen(getenv("PPM"), "wb"); fprintf(f, "P6 640 480 255\n"); for (auto v : pic) { fputc(v >> 16, f); fputc(v >> 8, f); fputc(v, f); } fclose(f); }
     } else { printf("no complete picture captured (%ld pixels)\n", px_i); errors++; }

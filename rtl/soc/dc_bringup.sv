@@ -12,6 +12,7 @@
 //          the expected one, red = it is not), 5-8 a pass of the SDRAM main RAM / aux / sound RAM / PSRAM done (green) or hung (red),
 //          9-12 the same four: any error seen (red)
 //   rows 2-5   the boot ROM's 64-bit hash (rotate-xor over its 64-bit beats), 16 squares a row, most significant first, from column 2
+//   row 1      the loader's count of beats written (16 bits, the low ones); row 6 the top level's debug word (the audio FIFO's fill, 12 bits, and 4 slow bits counting the 48 kHz samples)
 //   row 7      error count of the main RAM (client A), 16 bits; row 8 the aux space (client B), row 9 the sound RAM, row 10 the PSRAMs
 //   row 11     passes done (8 bits each) of main RAM, aux, sound RAM, PSRAM: columns 2-9, 10-17 (the first two) -- row 12 the last two
 //   row 13     the controller's 16 buttons; row 14 the two triggers (8 bits each: columns 2-9, 10-17)
@@ -30,6 +31,8 @@ module dc_bringup_core #(
     input  wire         rst,
     input  wire         run,                    // the loader is idle and every slot is loaded: the tests start
     input  wire         sdram_ready, vm_ready, slots_done,
+    input  wire  [15:0] ld_cnt,                 // the loader's beats written to the memory (low 16 bits)
+    input  wire  [15:0] dbg_in,                 // shown on row 6 (the top level's: the audio FIFO's fill and a slow count of the 48 kHz samples)
     // main RAM (client A of dc_sdram)
     output logic        a_rd_req,
     output logic [23:3] a_rd_addr,
@@ -88,7 +91,8 @@ module dc_bringup_core #(
     logic [1:0]  rg;                            // 0 main RAM, 1 aux, 2 sound RAM, 3 PSRAM
     logic [21:0] ad;
     logic [2:0]  pass;
-    logic [63:0] hash;
+    logic [63:0] hash, hacc, beat0;             // beat0: the first beat of the last boot ROM read
+    logic [63:0] hash_dummy;                    // the ROM's hash of the last complete read, and the one being accumulated
     logic        rom_done, rom_ok;
     logic [15:0] errs [4];
     logic [7:0]  passes [4];
@@ -125,16 +129,17 @@ module dc_bringup_core #(
         hang_c <= hang_c + 22'd1;
         if (acc || snd_done || rd_v) hang_c <= 22'd0;
         case (e)
-            E_IDLE: if (run && sdram_ready && vm_ready) begin e <= E_ROM; ad <= '0; hash <= '0; rq_sent <= 1'b0; end
+            E_IDLE: if (run && sdram_ready && vm_ready) begin e <= E_ROM; ad <= '0; hacc <= '0; rq_sent <= 1'b0; end
             E_ROM: begin e <= E_ROMW; rq_sent <= 1'b0; end
             E_ROMW: begin
                 if (acc) rq_sent <= 1'b1;
                 if (rd_v) begin
-                    hash <= {hash[62:0], hash[63]} ^ rd_d;
+                    if (ad == 22'd0) beat0 <= rd_d;
+                    hacc <= {hacc[62:0], hacc[63]} ^ rd_d;
                     rq_sent <= 1'b0; ad <= ad + 22'd1;
-                    if (ad == 22'(N_ROM - 1)) begin e <= E_W; rg <= 2'd0; ad <= '0; pass <= '0; rom_done <= 1'b1; end
+                    if (ad == 22'(N_ROM - 1)) begin e <= E_W; rg <= 2'd0; ad <= '0; rom_done <= 1'b1; hash <= {hacc[62:0], hacc[63]} ^ rd_d; end
                 end
-                if (hang_c[21]) begin e <= E_W; rg <= 2'd0; ad <= '0; pass <= '0; rom_done <= 1'b1; rq_sent <= 1'b0; hang_c <= '0; end   // (the hash is then wrong)
+                if (hang_c[21]) begin e <= E_W; rg <= 2'd0; ad <= '0; rom_done <= 1'b1; rq_sent <= 1'b0; hang_c <= '0; end   // (the hash is then the old one)
             end
             E_W: begin e <= E_WW; rq_sent <= 1'b0; end
             E_WW: begin
@@ -158,12 +163,12 @@ module dc_bringup_core #(
             E_END: begin                                // the region is done: the next, and after the four a new pass
                 done_once[rg] <= 1'b1; passes[rg] <= passes[rg] + 8'd1;
                 ad <= '0; rq_sent <= 1'b0; e <= E_W; rg <= rg + 2'd1;
-                if (rg == 2'd3) pass <= pass + 3'd1;
+                if (rg == 2'd3) begin pass <= pass + 3'd1; e <= E_ROM; hacc <= '0; end      // (the boot ROM is read again every pass: the load may come late)
             end
             default: e <= E_IDLE;
         endcase
         if (rst) begin
-            e <= E_IDLE; rg <= '0; ad <= '0; pass <= '0; hash <= '0; rom_done <= 1'b0; hung <= '0; done_once <= '0; hang_c <= '0; rq_sent <= 1'b0;
+            e <= E_IDLE; rg <= '0; ad <= '0; pass <= '0; hash <= '0; rom_done <= 1'b0; hacc <= '0; hung <= '0; done_once <= '0; hang_c <= '0; rq_sent <= 1'b0;
             for (int i = 0; i < 4; i++) begin errs[i] <= '0; passes[i] <= '0; end
         end
     end
@@ -201,6 +206,8 @@ module dc_bringup_core #(
                 5'd9, 5'd10, 5'd11, 5'd12: code = errs[2'(cx - 5'd9)] != 16'd0 ? 2'd2 : done_once[2'(cx - 5'd9)] ? 2'd1 : 2'd0;
                 default: ;
             endcase
+            4'd1: if (cx >= 5'd2 && cx < 5'd18) code = ld_cnt[15 - (cx - 5'd2)] ? 2'd3 : 2'd0;
+            4'd6: if (cx >= 5'd2 && cx < 5'd18) code = dbg_in[15 - (cx - 5'd2)] ? 2'd3 : 2'd0;
             4'd2, 4'd3, 4'd4, 4'd5: if (cx >= 5'd2 && cx < 5'd18) code = hash[63 - 16 * (cy - 4'd2) - (cx - 5'd2)] ? 2'd3 : 2'd0;
             4'd7, 4'd8, 4'd9, 4'd10: if (cx >= 5'd2 && cx < 5'd18) code = errs[2'(cy - 4'd7)][15 - (cx - 5'd2)] ? 2'd3 : 2'd0;
             4'd11: if (cx >= 5'd2 && cx < 5'd10) code = passes[0][7 - (cx - 5'd2)] ? 2'd3 : 2'd0;
@@ -273,6 +280,7 @@ module dc_bringup #(
     input  wire         bridge_wr,
     input  wire  [31:0] bridge_addr,
     input  wire  [31:0] bridge_wr_data,
+    input  wire  [15:0] dbg_in,
     input  wire         disc_present,
     output wire         disc_req,
     output wire  [23:0] disc_fad,
@@ -358,7 +366,9 @@ module dc_bringup #(
         .b_rd_req, .b_rd_main(1'b0), .b_rd_addr, .b_rd_burst(1'b0), .b_rd_ready, .b_rd_valid, .b_rd_data, .b_rd_last,
         .b_wr_req, .b_wr_main, .b_wr_addr, .b_wr_data, .b_wr_be, .b_wr_ready,
         .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i);
-    dc_bringup_core #(.BIOS_HASH(BIOS_HASH)) u_core (.clk, .rst(!rst_n), .run(run), .sdram_ready(sd_ready), .vm_ready, .slots_done(done_s[1]),
+    logic [15:0] ld_cnt;
+    always_ff @(posedge clk) begin if (!rst_n) ld_cnt <= '0; else if (ld_req && ld_ready) ld_cnt <= ld_cnt + 16'd1; end
+    dc_bringup_core #(.BIOS_HASH(BIOS_HASH)) u_core (.clk, .rst(!rst_n), .run(run), .ld_cnt, .dbg_in, .sdram_ready(sd_ready), .vm_ready, .slots_done(done_s[1]),
         .a_rd_req, .a_rd_addr, .a_rd_ready, .a_rd_valid, .a_rd_data,
         .a_wr_req, .a_wr_addr, .a_wr_data, .a_wr_ready,
         .b_rd_req, .b_rd_addr, .b_rd_ready, .b_rd_valid, .b_rd_data,
