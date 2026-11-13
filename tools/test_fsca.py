@@ -62,7 +62,7 @@ r = subprocess.run(['bash', '-c', cmd], capture_output=True, text=True, env=env)
 if r.returncode: print(r.stderr[:2000]); sys.exit(2)
 nm = subprocess.run([SH4 + 'nm', d + '/r.elf'], capture_output=True, text=True, env=env).stdout
 sym = {l.split()[2]: int(l.split()[0], 16) for l in nm.splitlines() if len(l.split()) == 3}
-subprocess.run([f'{T}/sim/build_s/Vsh4_core', d + '/r.bin', f'+dump={d}/o.dump', f"+dumpbase={sym['buf']:x}", f'+dumplen={4*len(exp)+4:x}', '+maxcyc=3000000'], capture_output=True)
+subprocess.run([f'{T}/sim/build_s{"1" if os.environ.get("FIPR_SER", "0") == "1" else ""}/Vsh4_core', d + '/r.bin', f'+dump={d}/o.dump', f"+dumpbase={sym['buf']:x}", f'+dumplen={4*len(exp)+4:x}', '+maxcyc=3000000'], capture_output=True)
 got = struct.unpack('<%dI' % len(exp), open(d + '/o.dump', 'rb').read()[:4 * len(exp)])
 bad = [(i, g, x) for i, (g, x) in enumerate(zip(got, exp)) if g != x]
 print(f"fsca / fsrra ({len(angles)} angles, {len(xs)} reciprocal roots): {len(exp)} values, {len(bad)} wrong" + ("" if not bad else "   first: " + ", ".join("#%d got %08x want %08x" % b for b in bad[:6])))

@@ -100,6 +100,8 @@ int main(int argc, char **argv)
         if (m->vid_hs && !v_phs) v_hs++; v_phs = m->vid_hs;
         if (m->exit_v) { printf("exit register written: %08x\n", m->exit_code); break; }
     }
+    { auto *Tc = m->rootp->dc_sys->u_top;
+      printf("== fpu busy %d st %d fop %d fpul %08x; fetch/issue pc %08x\n", (int)Tc->u_cpu__DOT__core__DOT__fpu_busy, (int)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__st, (int)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__c_fop, (unsigned)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fpul, pc); }
     printf("== video: %ld pixel enables, %ld with DE, %ld VS, %ld HS pulses\n", v_ce, v_de, v_vs, v_hs);
     printf("== %llu cycles, last pc %08x, sleeping %d, video memory reads %ld writes %ld, SDRAM chip errors %ld\n", (unsigned long long)maxcyc, pc, (int)m->sleeping, nvr, nvw, chip_err);
     printf("== last retired pcs:"); for (auto p : lastpc) printf(" %08x", p); printf("\n");

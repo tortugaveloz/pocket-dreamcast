@@ -49,7 +49,8 @@ module sh4_fpu #(
   output logic        ser_needed,     // exceptions are possible: the issue logic serialises
   output logic        exc_v,
   output logic [31:0] exc_pc,
-  input  logic        exc_ack
+  input  logic        exc_ack,
+  output logic [10:0] dbg_f              // observation: {state, op, second pass of FSRRA, a load pending}
 );
   import sh4_pkg::*;
   import sh4_fp_pkg::*;
@@ -109,6 +110,7 @@ module sh4_fpu #(
   end
   assign start   = go_r & ~kill_r & (st == S_IDLE);
   assign busy    = busy_q;
+  assign dbg_f   = {st, c_fop, rs2, ldpend};
   assign tpend   = tpend_q;
   assign st_data = qr[0];
   assign exc_pc  = c_pc;

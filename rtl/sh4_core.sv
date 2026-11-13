@@ -74,7 +74,8 @@ module sh4_core
   output logic [1:0]  ret_n,
   output logic [31:0] dbg_pc,
   output logic        trc_v,
-  output logic [31:0] trc_pc
+  output logic [31:0] trc_pc,
+  output logic [31:0] dbg_st              // observation: the FPU's state and what the issue stage waits for
 );
   // =====================================================================================
   //  helpers
@@ -572,9 +573,9 @@ module sh4_core
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
-               .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack));
+               .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack), .dbg_f(fpu_dbg));
   end else begin : g_nofpu
-    assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0;
+    assign fpu_dbg = 11'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0;
     assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
   end endgenerate
   assign fp_sz = fpscr_o[20];
@@ -709,6 +710,8 @@ module sh4_core
   assign trc_v  = ok & ~miss;
   assign trc_pc = m.pc;
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
+  logic [10:0] fpu_dbg;
+  assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
 
   // =====================================================================================
   //  exceptions, interrupts, reset sequence

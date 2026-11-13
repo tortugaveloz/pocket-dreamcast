@@ -135,6 +135,7 @@ module dc_top #(
     // ---- observation (OBS = 1, testbench)
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
+    output logic [31:0] dbg_st,
     output logic [21:0] dbg_istnrm,
     output logic        sleeping
 );
@@ -162,7 +163,7 @@ module dc_top #(
         .irq_req, .irq_lvl, .irq_code, .nmi_req(nmi_q), .nmi_bl_en(1'b0), .irq_ack, .irq_ack_nmi, .sleeping,
         .rd_req, .rd_addr, .rd_burst, .rd_ready, .rd_valid, .rd_data, .rd_last,
         .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready,
-        .ret_n, .dbg_pc, .trc_v, .trc_pc);
+        .ret_n, .dbg_pc, .dbg_st, .trc_v, .trc_pc);
 
     // ============================================================================================ GPU
     logic        reg_we, reg_re;
