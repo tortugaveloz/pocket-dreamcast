@@ -899,6 +899,7 @@ start:  LIT32   r14,0xBFFF0000
         fail    110
 13:     CKA     0xA05F6808,0,111              /* not busy */
         CKA     0xFFA00028,0,112              /* DMATCR2 = 0 */
+        CKA     0xFFA00020,0x0C180040,118     /* SAR2 advanced by the 64 bytes */
         RD32    0xFFA0002C,r2
         LIT32   r0,0x2
         and     r0,r2

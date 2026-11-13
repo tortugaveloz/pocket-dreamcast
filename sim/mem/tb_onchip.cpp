@@ -31,7 +31,7 @@ struct Model {
     static uint32_t mg(uint32_t o, uint32_t n, int be) { uint32_t r = o; for (int i = 0; i < 4; i++) if (be >> i & 1) r = (r & ~(0xffu << 8 * i)) | (n & (0xffu << 8 * i)); return r; }
     void step(bool wr, uint32_t blk, uint32_t reg6, uint32_t d, int be) {
         // the counters first, then a write over them
-        for (int c = 0; c < 3; c++) if ((tstr >> c & 1) && tick(tcr[c] & 7, pre)) {
+        for (int c = 0; c < 3; c++) if ((pre & 3) == (uint32_t)c && (tstr >> c & 1) && tick(tcr[c] & 7, (pre - c) & 0x1FFF)) {      // (channel c looks at the prescaler in the clock whose low bits are c, c clocks late)
             if (tcnt[c] == 0) { tcnt[c] = tcor[c]; tcr[c] |= 0x100; } else tcnt[c]--;
         }
         pre = (pre + 1) & 0x1FFF;

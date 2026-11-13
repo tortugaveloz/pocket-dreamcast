@@ -61,10 +61,23 @@ module dc_dma (
         return {be[3] ? n[31:24] : o[31:24], be[2] ? n[23:16] : o[23:16], be[1] ? n[15:8] : o[15:8], be[0] ? n[7:0] : o[7:0]};
     endfunction
     // ---------------------------------------------------------------------------------------- registers
-    logic [31:0] sar2, dar2, tcr2, chcr2, dmaor;
-    logic [31:0] pv_dst, pv_len;
+    // (the registers keep only the bits that do something: addresses are 32-byte aligned and below 2^29, lengths below 2^25, the control
+    //  registers' defined bits; the rest read as zero. DAR2 is not used by the DMA to Holly: it reads back what is written, 32 bits wide.)
+    logic [28:5] sar2s;
+    logic [31:0] dar2;
+    logic [23:0] tcr2s;
+    logic [15:0] chcr2s, dmaors;
+    logic [28:5] pv_dsts;
+    logic [24:5] pv_lens;
+    wire  [31:0] sar2 = {3'd0, sar2s, 5'd0}, tcr2 = {8'd0, tcr2s}, chcr2 = {16'd0, chcr2s}, dmaor = {16'd0, dmaors};
+    wire  [31:0] pv_dst = {3'd0, pv_dsts, 5'd0}, pv_len = {7'd0, pv_lens, 5'd0};
     logic        pv_go, pv_busy;
-    logic [31:0] g_g2a, g_sh4, g_size, g_trig;
+    logic [28:5] g_g2as, g_sh4s;
+    logic        g_size31;
+    logic [24:0] g_sizel;
+    wire  [31:0] g_size = {g_size31, 6'd0, g_sizel};     // bit 31 (clear the enable at the end) and the length (the other bits are not kept)
+    logic [7:0]  g_trigs;
+    wire  [31:0] g_g2a = {3'd0, g_g2as, 5'd0}, g_sh4 = {3'd0, g_sh4s, 5'd0}, g_trig = {24'd0, g_trigs};
     logic        g_dir, g_en, g_go, g_busy;
     wire pv_hit = h_addr[15:2] == 14'h1A00 || h_addr[15:2] == 14'h1A01 || h_addr[15:2] == 14'h1A02;       // 0x5F6800 / 04 / 08
     wire g2_hit = h_addr[15:5] == 11'h3C0;                                                                // 0x5F7800 - 0x5F781F
@@ -92,7 +105,7 @@ module dc_dma (
     logic [1:0]  bt;                            // the beat of the 32-byte unit
     logic        wh;                            // the G2 DMA's word of the beat
     logic [28:3] dst;
-    logic [31:0] left;
+    logic [24:0] left;
     logic [23:3] src;
     logic [20:2] gw;                            // the next sound-block word of the G2 DMA
     logic        te_set;
@@ -111,16 +124,16 @@ module dc_dma (
         // ---- Holly's registers
         if (h_sel && h_we) begin
             if (pv_hit) case (h_addr[3:2])
-                2'd0: pv_dst <= merge(pv_dst, h_wdata, h_be);
-                2'd1: pv_len <= merge(pv_len, h_wdata, h_be);
+                2'd0: pv_dsts <= merge(pv_dst, h_wdata, h_be) >> 5;
+                2'd1: pv_lens <= merge(pv_len, h_wdata, h_be) >> 5;
                 default: if (h_be[0] && h_wdata[0]) begin pv_go <= 1'b1; pv_busy <= 1'b1; end
             endcase
             if (g2_hit) case (h_addr[4:2])
-                3'd0: g_g2a <= merge(g_g2a, h_wdata, h_be);
-                3'd1: g_sh4 <= merge(g_sh4, h_wdata, h_be);
-                3'd2: g_size <= merge(g_size, h_wdata, h_be);
+                3'd0: g_g2as <= merge(g_g2a, h_wdata, h_be) >> 5;
+                3'd1: g_sh4s <= merge(g_sh4, h_wdata, h_be) >> 5;
+                3'd2: begin g_size31 <= merge(g_size, h_wdata, h_be) >> 31; g_sizel <= merge(g_size, h_wdata, h_be); end
                 3'd3: if (h_be[0]) g_dir <= h_wdata[0];
-                3'd4: g_trig <= merge(g_trig, h_wdata, h_be);
+                3'd4: g_trigs <= merge(g_trig, h_wdata, h_be);
                 3'd5: if (h_be[0]) g_en <= h_wdata[0];
                 3'd6: if (h_be[0] && h_wdata[0]) begin g_go <= 1'b1; g_busy <= 1'b1; end
                 default: ;
@@ -128,21 +141,21 @@ module dc_dma (
         end
         // ---- the DMAC's
         if (c_sel && c_we) case (c_addr)
-            6'd8:  sar2 <= merge(sar2, c_wdata, c_be);
+            6'd8:  sar2s <= merge(sar2, c_wdata, c_be) >> 5;
             6'd9:  dar2 <= merge(dar2, c_wdata, c_be);
-            6'd10: tcr2 <= merge(tcr2, c_wdata, c_be) & 32'h00FFFFFF;
+            6'd10: tcr2s <= merge(tcr2, c_wdata, c_be);
             6'd11: begin
-                chcr2 <= {chcr_n[31:2], chcr_n[1] & chcr2[1], chcr_n[0]};                     // TE only falls (a 0 written)
+                chcr2s <= {chcr_n[15:2], chcr_n[1] & chcr2[1], chcr_n[0]};                     // TE only falls (a 0 written)
                 if (c_be[0] && !c_wdata[0] && d != D_IDLE && !who) begin d <= D_IDLE; pv_busy <= 1'b0; pv_go <= 1'b0; m_rd_req <= 1'b0; w_req <= 1'b0; end    // DE cleared: stop
             end
-            6'd16: dmaor <= merge(dmaor, c_wdata, c_be);
+            6'd16: dmaors <= merge(dmaor, c_wdata, c_be);
             default: ;
         endcase
         // ---- the transfer
         case (d)
             D_IDLE: begin
-                if (pv_ready) begin who <= 1'b0; src <= sar2[23:3]; bt <= 2'd0; dst <= pv_dst[28:3]; left <= pv_len; d <= pv_len == 32'd0 ? D_NEXT : D_RD; end
-                else if (g2_ready) begin who <= 1'b1; src <= g_sh4[23:3]; bt <= 2'd0; wh <= 1'b0; gw <= g_g2a[20:2]; left <= g_size & 32'h7FFFFFFF; d <= (g_size & 32'h7FFFFFFF) == 32'd0 ? D_NEXT : D_RD; end
+                if (pv_ready) begin who <= 1'b0; src <= sar2[23:3]; bt <= 2'd0; dst <= pv_dst[28:3]; left <= pv_len[24:0]; d <= pv_len[24:0] == 25'd0 ? D_NEXT : D_RD; end
+                else if (g2_ready) begin who <= 1'b1; src <= g_sh4[23:3]; bt <= 2'd0; wh <= 1'b0; gw <= g_g2a[20:2]; left <= g_sizel; d <= g_sizel == 25'd0 ? D_NEXT : D_RD; end
             end
             D_RD: begin m_rd_req <= 1'b1; m_rd_addr <= src; d <= D_RDW; end
             D_RDW: begin
@@ -159,10 +172,10 @@ module dc_dma (
             end
             D_NEXT: begin
                 bt <= bt + 2'd1;
-                if (bt == 2'd3 && !who) tcr2 <= tcr2 - 32'd1;
+                if (bt == 2'd3 && !who) tcr2s <= tcr2s - 24'd1;
                 if (left <= 32'd8) begin
                     d <= D_IDLE;
-                    if (!who) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2 <= 32'd0; chcr2[1] <= 1'b1; sar2 <= sar2 + pv_len; end
+                    if (!who) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= sar2s + pv_lens; end
                     else begin g_go <= 1'b0; g_busy <= 1'b0; g2_end <= 1'b1; if (g_size[31]) g_en <= 1'b0; end
                 end else begin
                     left <= left - 32'd8; src <= src + 21'd1; dst <= dst + 26'd1;
@@ -173,7 +186,7 @@ module dc_dma (
         endcase
         if (rst) begin
             d <= D_IDLE; m_rd_req <= 1'b0; w_req <= 1'b0; s_req <= 1'b0; pv_go <= 1'b0; pv_busy <= 1'b0; g_go <= 1'b0; g_busy <= 1'b0; g_en <= 1'b0; g_dir <= 1'b0;
-            sar2 <= '0; dar2 <= '0; tcr2 <= '0; chcr2 <= '0; dmaor <= '0; pv_dst <= '0; pv_len <= '0; g_g2a <= '0; g_sh4 <= '0; g_size <= '0; g_trig <= '0;
+            sar2s <= '0; dar2 <= '0; tcr2s <= '0; chcr2s <= '0; dmaors <= '0; pv_dsts <= '0; pv_lens <= '0; g_g2as <= '0; g_sh4s <= '0; g_size31 <= 1'b0; g_sizel <= '0; g_trigs <= '0;
         end
     end
 endmodule

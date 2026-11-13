@@ -114,12 +114,26 @@ module dc_onchip (
             else cnt = cnt - 32'd1;
         end
     endtask
+    // One decrementer for the three channels: channel k looks at its prescaler tick in the clock whose low bits of `pre` are k (the
+    // prescaler is seen up to two clocks later by channels 1 and 2: 20 ns of 100 MHz, below anything a program can see), so a
+    // step is at most one channel's.
     logic [31:0] n0, n1, n2; logic [15:0] r0, r1, r2;
+    wire  [1:0]  ph = pre[1:0];
+    wire  [12:0] pre_k = ph == 2'd1 ? pre - 13'd1 : ph == 2'd2 ? pre - 13'd2 : pre;
+    wire  [2:0]  tp_k  = ph == 2'd0 ? tcr0[2:0] : ph == 2'd1 ? tcr1[2:0] : tcr2[2:0];
+    wire         run_k = ph == 2'd0 ? tstr[0] : ph == 2'd1 ? tstr[1] : ph == 2'd2 ? tstr[2] : 1'b0;
+    wire  [31:0] cnt_k = ph == 2'd0 ? tcnt0 : ph == 2'd1 ? tcnt1 : tcnt2;
+    wire  [31:0] cor_k = ph == 2'd0 ? tcor0 : ph == 2'd1 ? tcor1 : tcor2;
+    wire         hit_k = run_k && tick(tp_k, pre_k);
+    wire         zero_k = cnt_k == 32'd0;
+    wire  [31:0] new_k = zero_k ? cor_k : cnt_k - 32'd1;
     always_comb begin
         n0 = tcnt0; n1 = tcnt1; n2 = tcnt2; r0 = tcr0; r1 = tcr1; r2 = tcr2;
-        step(tstr[0], tcr0[2:0], n0, tcor0, r0);
-        step(tstr[1], tcr1[2:0], n1, tcor1, r1);
-        step(tstr[2], tcr2[2:0], n2, tcor2, r2);
+        if (hit_k) case (ph)
+            2'd0: begin n0 = new_k; if (zero_k) r0[8] = 1'b1; end
+            2'd1: begin n1 = new_k; if (zero_k) r1[8] = 1'b1; end
+            default: begin n2 = new_k; if (zero_k) r2[8] = 1'b1; end
+        endcase
     end
     always_ff @(posedge clk) begin
         pre <= pre + 13'd1;
