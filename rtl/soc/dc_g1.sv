@@ -63,6 +63,16 @@ module dc_g1 (
          a_stat = p_addr == 10'h027;
     wire a_dadr = p_addr == 10'h101, a_dlen = p_addr == 10'h102, a_ddir = p_addr == 10'h103, a_den = p_addr == 10'h105,
          a_dgo  = p_addr == 10'h106, a_bpst = p_addr == 10'h13B;
+    // The register writes happen a clock after the strobe (the decode of the pb address was a path to the registers): the strobes of one
+    // access are at least three clocks apart, and a read of the register comes after.
+    logic        w_v;
+    logic [9:0]  w_a;
+    logic [3:0]  w_be;
+    logic [31:0] w_data;
+    always_ff @(posedge clk) begin w_v <= p_sel && p_we && !rst; w_a <= p_addr; w_be <= p_be; w_data <= p_wdata; end
+    wire wa_alt = w_a == 10'h006, wa_data = w_a == 10'h020, wa_err = w_a == 10'h021, wa_cnt = w_a == 10'h022, wa_sec = w_a == 10'h023, wa_cyl_l = w_a == 10'h024,
+         wa_cyl_h = w_a == 10'h025, wa_drv = w_a == 10'h026, wa_stat = w_a == 10'h027, wa_dadr = w_a == 10'h101, wa_dlen = w_a == 10'h102,
+         wa_ddir = w_a == 10'h103, wa_den = w_a == 10'h105, wa_dgo = w_a == 10'h106;
     assign p_hit = a_alt | a_data | a_err | a_cnt | a_sec | a_cyl_l | a_cyl_h | a_drv | a_stat | a_dadr | a_dlen | a_ddir | a_den | a_dgo | a_bpst;
 
     // the data FIFO: 256 words; the packet comes in through the data register, the data goes out of it
@@ -174,24 +184,24 @@ module dc_g1 (
         if (br_busy && m_rd_valid) begin br_q <= m_rd_data; br_v <= 1'b1; br_busy <= 1'b0; end
         pres_q <= disc_present;
         // ---- register writes
-        if (p_sel && p_we) begin
-            if (a_alt) begin
-                if (p_be[0]) begin nien <= p_wdata[1]; if (p_wdata[2]) begin g <= G_IDLE; status <= 8'h00; intrq <= 1'b0; ireason <= 8'd0; end end
+        if (w_v) begin
+            if (wa_alt) begin
+                if (w_be[0]) begin nien <= w_data[1]; if (w_data[2]) begin g <= G_IDLE; status <= 8'h00; intrq <= 1'b0; ireason <= 8'd0; end end
             end
-            else if (a_err) feat <= p_wdata[7:0];
-            else if (a_cnt) ireason <= p_wdata[7:0];
-            else if (a_sec) secnum <= p_wdata[7:0];
-            else if (a_cyl_l) cyl[7:0] <= p_wdata[7:0];
-            else if (a_cyl_h) cyl[15:8] <= p_wdata[7:0];
-            else if (a_drv) drvsel <= p_wdata[7:0];
-            else if (a_dadr) begin dma_a <= p_wdata[28:5]; dma_w <= 21'd0; end
-            else if (a_dlen) dma_len <= p_wdata;
-            else if (a_ddir) dma_dir <= p_wdata[0];
-            else if (a_den)  dma_en <= p_wdata[0];
-            else if (a_dgo)  begin if (p_wdata[0] && dma_en) dma_go <= 1'b1; end
-            else if (a_stat) begin                                          // a command
-                intrq <= 1'b0; status <= 8'h80; dflag <= feat[0]; op <= p_wdata[7:0];
-                case (p_wdata[7:0])
+            else if (wa_err) feat <= w_data[7:0];
+            else if (wa_cnt) ireason <= w_data[7:0];
+            else if (wa_sec) secnum <= w_data[7:0];
+            else if (wa_cyl_l) cyl[7:0] <= w_data[7:0];
+            else if (wa_cyl_h) cyl[15:8] <= w_data[7:0];
+            else if (wa_drv) drvsel <= w_data[7:0];
+            else if (wa_dadr) begin dma_a <= w_data[28:5]; dma_w <= 21'd0; end
+            else if (wa_dlen) dma_len <= w_data;
+            else if (wa_ddir) dma_dir <= w_data[0];
+            else if (wa_den)  dma_en <= w_data[0];
+            else if (wa_dgo)  begin if (w_data[0] && dma_en) dma_go <= 1'b1; end
+            else if (wa_stat) begin                                          // a command
+                intrq <= 1'b0; status <= 8'h80; dflag <= feat[0]; op <= w_data[7:0];
+                case (w_data[7:0])
                     8'hA0: begin ireason <= 8'd1; pw <= 3'd0; status <= 8'h58; g <= G_PKT; end
                     8'hEF: begin
                         if (feat == 8'd3) begin error <= 8'd0; status <= 8'h50; end else begin error <= 8'h04; status <= 8'h51; end
@@ -200,9 +210,9 @@ module dc_g1 (
                     default: begin error <= 8'h04; status <= 8'h51; intrq <= 1'b1; end
                 endcase
             end
-            else if (a_data) begin
+            else if (wa_data) begin
                 if (g == G_PKT) begin
-                    pkt[16 * pw +: 16] <= p_wdata[15:0]; pw <= pw + 3'd1;
+                    pkt[16 * pw +: 16] <= w_data[15:0]; pw <= pw + 3'd1;
                     if (pw == 3'd5) begin status <= 8'hD0; g <= G_DW1; end
                 end else if (g == G_OUTW) begin               // SET_MODE's data: taken and dropped
                     rp <= rp + 9'd1;
