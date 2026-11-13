@@ -40,7 +40,7 @@ int main(int argc, char **argv)
     m->vram_rd_ready = 0; m->vram_rd_valid = 0; m->vram_wr_ready = 1; m->pad_dq_i = 0;
     m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0; m->pad_btn = 0; m->pad_lt = 0; m->pad_rt = 0;
     m->pad_jx = 0x80; m->pad_jy = 0x80; m->pad_j2x = 0x80; m->pad_j2y = 0x80;
-    long v_ce = 0, v_de = 0, v_vs = 0, v_hs = 0; bool v_pvs = false, v_phs = false;
+    int excn = 0; long v_ce = 0, v_de = 0, v_vs = 0, v_hs = 0; bool v_pvs = false, v_phs = false;
     for (int i = 0; i < 8; i++) { m->clk = 0; m->eval(); m->clk = 1; m->eval(); }
     m->rst_n = 1;
     auto *R = m->rootp->dc_sys;
@@ -86,6 +86,14 @@ int main(int argc, char **argv)
             for (int b = 0; b < 8; b++) if ((m->vram_wr_be >> b) & 1) vram[vidx(m->vram_wr_v32, a + b)] = (m->vram_wr_data >> (8 * b)) & 0xFF;
         }
         if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
+        if (m->ret_n && pc == 0x8c00c104 && excn < 3) {          // the general exception vector: who raised it
+            excn++;
+            auto *Tc = m->rootp->dc_sys->u_top;
+            printf("== exception #%d at cycle %llu: spc %08x ssr %08x; the 40 retired PCs before:", excn, (unsigned long long)cyc, (unsigned)Tc->u_cpu__DOT__core__DOT__spc, (unsigned)Tc->u_cpu__DOT__core__DOT__ssr);
+            for (size_t i = lastpc.size() > 40 ? lastpc.size() - 40 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]);
+            printf("\n"); fflush(stdout);
+            if (excn == 3) maxcyc = cyc + 1;
+        }
         m->clk = 1; m->eval();
         if (m->vid_ce) { v_ce++; if (m->vid_de) v_de++; }
         if (m->vid_vs && !v_pvs) v_vs++; v_pvs = m->vid_vs;

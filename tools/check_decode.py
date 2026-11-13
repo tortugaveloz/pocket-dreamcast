@@ -22,8 +22,7 @@ for l in out.splitlines():
 # LDC Rm,SGR / LDC.L @Rm+,SGR (4n3a, 4n36) exist in binutils' sh4 table but are SH-4A additions;
 # the SH7750 manual has SGR read-only, so they stay illegal here.
 SH4A_ONLY = {(n<<8)|0x4036 for n in range(16)} | {(n<<8)|0x403a for n in range(16)}
-# FSCA (1111nnn011111101) and FSRRA (1111nnnn01111101) are SH-4A additions as well
-SH4A_ONLY |= {0xF0FD | (n << 9) for n in range(8)} | {0xF07D | (n << 8) for n in range(16)}
+# FSCA (1111nnn011111101) and FSRRA (1111nnnn01111101) are in the Dreamcast's SH7091 (the BIOS executes FSCA): legal here
 bad = 0
 for i in range(0x10000):
     if i in SH4A_ONLY: continue

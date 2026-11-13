@@ -25,8 +25,10 @@ How an operation flows (cycle 0 = the issue stage of the core):
 
 Instructions: FADD FSUB FMUL FDIV FSQRT FMAC FLDI0 FLDI1 FNEG FABS FCMP/EQ FCMP/GT FLOAT FTRC FCNVSD FCNVDS FIPR FTRV
 FRCHG FSCHG, FMOV in all SZ=0 and SZ=1 forms (including XD registers), FLDS FSTS, LDS/STS (.L) FPUL and FPSCR.
-**Not implemented: FSCA and FSRRA**: they are SH-4A additions, not in the SH7750/SH7091 (the decoder raises the
-illegal-instruction exception for them; `tools/check_decode.py` records the exception).
+**FSCA and FSRRA** (2026-11-13): the Dreamcast's BIOS executes FSCA (at 0x8C099634, in what looks like the start-up animation's
+rotation), so the SH7091 has them, whatever the manual of the SH7750 says. They decode as **no-ops for now** (nothing is written:
+a stop-gap so that the BIOS goes on); the real ones are to be built: FSRRA as a square root and a division on `sh4_fpu_divsqrt`,
+FSCA as a table of 256 (sin, cos) pairs of the quarter turn and a third-order step on `sh4_fpu_fma`.
 
 ## The fp64-as-fp32 rule (FPSCR.PR = 1)
 
