@@ -1,7 +1,7 @@
 // dc_overlay.sv : two debug modules of a build that runs on the Pocket without a way to look inside (macro DBG_OVERLAY, docs/apf.md):
 //   dc_vfall    a 640 x 480 raster of its own (858 x 525, the pixel enable 27/100 of clk) for when the console's video is not a 27 MHz
 //               one yet (after reset the PVR runs at 13.5 MHz, and a picture the Pocket's scaler does not accept leaves its old one)
-//   dc_overlay  64 squares of 8 x 8 pixels at the top left of any picture (two rows of 32): white = 1, most significant bit first
+//   dc_overlay  96 squares of 8 x 8 pixels at the top left of any picture (three rows of 32): white = 1, most significant bit first
 `default_nettype none
 module dc_vfall (
     input  wire         clk,
@@ -32,7 +32,7 @@ module dc_overlay (
     input  wire         clk,
     input  wire         ce, hs, vs, de,
     input  wire  [23:0] rgb,
-    input  wire  [63:0] data,
+    input  wire  [95:0] data,
     output logic        o_hs, o_vs, o_de,
     output logic [23:0] o_rgb
 );
@@ -44,8 +44,8 @@ module dc_overlay (
         else if (pde && !de) y <= y + 10'd1;
         x <= de ? x + 10'd1 : 10'd0;
         o_hs <= hs; o_vs <= vs; o_de <= de;
-        o_rgb <= (de && y < 10'd16 && x < 10'd256) ?
-                 ((x[2:0] == 3'd0 || y[2:0] == 3'd0) ? 24'h000000 : data[63 - {y[3], x[7:3]}] ? 24'hF0F0F0 : 24'h303030) : rgb;
+        o_rgb <= (de && y < 10'd24 && x < 10'd256) ?
+                 ((x[2:0] == 3'd0 || y[2:0] == 3'd0) ? 24'h000000 : data[95 - (y[4:3] * 32 + x[7:3])] ? 24'hF0F0F0 : 24'h303030) : rgb;
     end
 endmodule
 `default_nettype wire

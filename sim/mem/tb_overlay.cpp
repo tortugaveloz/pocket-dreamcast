@@ -9,8 +9,8 @@ int main(int argc, char **argv)
 {
     Verilated::commandArgs(argc, argv);
     Vovl_top *t = new Vovl_top;
-    const uint64_t W = 0x8C0DB2A0A5A53C0Full;
-    t->data = W; t->rst = 1; t->clk = 0;
+    const uint64_t W = 0x8C0DB2A0A5A53C0Full, V = 0x0123456789ABCDEFull;
+    t->data[2] = (uint32_t)(W >> 32); t->data[1] = (uint32_t)W; t->data[0] = 0x13579BDF;   // (the top row, the middle, the bottom) t->rst = 1; t->clk = 0;
     for (int i = 0; i < 4; i++) { t->clk = 0; t->eval(); t->clk = 1; t->eval(); }
     t->rst = 0;
     std::vector<uint32_t> pic(640 * 480, 0xFF00FF); long px = 0, frames = 0; bool pvs = false; long errors = 0;
@@ -22,14 +22,14 @@ int main(int argc, char **argv)
     }
     if (px != 640 * 480) { printf("%ld DE pixels in the picture, expected 307200\n", px); errors++; }
     else {
-        for (int r = 0; r < 2; r++) for (int b = 0; b < 32; b++) {
-            int bit = 63 - (r * 32 + b);
-            uint32_t want = (W >> bit) & 1 ? 0xF0F0F0 : 0x303030;
+        for (int r = 0; r < 3; r++) for (int b = 0; b < 32; b++) {
+            uint32_t word = r == 0 ? (uint32_t)(W >> 32) : r == 1 ? (uint32_t)W : 0x13579BDFu;
+            uint32_t want = (word >> (31 - b)) & 1 ? 0xF0F0F0 : 0x303030;
             uint32_t got = pic[(r * 8 + 4) * 640 + b * 8 + 4];
             if (got != want) { if (errors++ < 8) printf("square row %d col %d: %06x, expected %06x\n", r, b, got, want); }
         }
         if (pic[0] != 0x000000) { printf("the border: %06x\n", pic[0]); errors++; }
-        if (pic[20 * 640 + 20] != 0x000000 || pic[100 * 640 + 300] != 0x000000) { printf("picture outside the squares is not black\n"); errors++; }
+        if (pic[30 * 640 + 20] != 0x000000 || pic[100 * 640 + 300] != 0x000000) { printf("picture outside the squares is not black\n"); errors++; }
     }
     printf("%s\n", errors ? "FAIL" : "PASS");
     return errors ? 1 : 0;

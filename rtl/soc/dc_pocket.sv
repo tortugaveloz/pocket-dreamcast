@@ -56,6 +56,7 @@ module dc_pocket #(
     output wire         aud_valid,
     output wire  [15:0] aud_l, aud_r,
     output wire  [31:0] dbg_pc,
+    output wire  [1:0]  dbg_ret,
     output wire  [21:0] dbg_istnrm,
     output wire         ready
 );
@@ -119,7 +120,7 @@ module dc_pocket #(
         .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il,
-        .ret_n(), .dbg_pc, .dbg_istnrm, .sleeping(), .exit_v(), .exit_code());
+        .ret_n(dbg_ret), .dbg_pc, .dbg_istnrm, .sleeping(), .exit_v(), .exit_code());
     assign ready = sd_ready && vm_ready;
 endmodule
 `default_nettype wire
