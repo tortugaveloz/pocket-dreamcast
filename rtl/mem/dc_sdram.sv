@@ -1,0 +1,301 @@
+// dc_sdram.sv : the Pocket's SDR SDRAM (AS4C32M16: 64 MiB, 4 banks x 8192 rows x 1024 columns x 16 bits) at the
+// system's 100 MHz, CL 3, burst length 1: one command and one 16-bit word a clock. Docs: docs/mem.md.
+//
+// Two lanes share the command bus, each with its own banks so that neither closes the other's rows:
+//   S  the sound RAM (aica_top's port: 16-bit words, req held until ack), bank 3, 2 MiB. It goes first at every
+//      choice (the effects DSP needs an answer in 12 clocks);
+//   M  everything else, in 64-bit beats with `sh4_top`'s channel protocol, from two clients: A the CPU's main RAM and
+//      B the others (the boot ROM and flash image, the DMA engines, the loader). B names the space with b_*_main: 1 the
+//      main RAM (as A), 0 the "aux" space (bank 2: the images and the disc buffer).
+//   main RAM, 16 MiB: byte A -> bank {0, A[11]}, row A[23:12], column A[10:1]; aux, 16 MiB: bank 2, row A[23:11].
+// A beat is four words; a burst is four beats (a line, 32 bytes, in one row). Rows stay open until another row of the
+// bank is wanted or a refresh needs them closed. The order of the commands is the order of the requests of a lane;
+// the order between the lanes is not (they never touch the same bank).
+//
+// Timing, in clocks of 10 ns (AS4C32M16SB-7): tRCD 2, tRP 2, tRAS 5, tRRD 2, tRFC 7, tWR 3 (from the WRITE), a WRITE 4
+// clocks after a READ (the data bus), a refresh every 700 clocks, 200 us of wait, the mode register 0x030 (CL 3, BL 1).
+// The pads are registered here: a command decided in cycle d is on the pads in d+1, a read's word is back on pad_dq_i
+// in d+4 and registered in d+5 (RL). Where the SDRAM's clock sits, and the capture, are the pads' business (docs/mem.md).
+`default_nettype none
+
+module dc_sdram #(
+    parameter int T_INIT = 20000,
+    parameter int T_REFI = 700,
+    parameter int RL     = 5
+) (
+    input  wire         clk,
+    input  wire         rst,
+    output logic        ready,
+    // ---- S: the sound RAM
+    input  wire         snd_req,
+    input  wire         snd_we,
+    input  wire  [1:0]  snd_be,
+    input  wire  [19:0] snd_addr,
+    input  wire  [15:0] snd_wdata,
+    output logic        snd_ack,
+    output logic [15:0] snd_rdata,
+    // ---- M, client A: main RAM, the CPU's
+    input  wire         a_rd_req,
+    input  wire  [23:3] a_rd_addr,
+    input  wire         a_rd_burst,
+    output logic        a_rd_ready,
+    output logic        a_rd_valid,
+    output logic [63:0] a_rd_data,
+    output logic        a_rd_last,
+    input  wire         a_wr_req,
+    input  wire  [23:3] a_wr_addr,
+    input  wire  [63:0] a_wr_data,
+    input  wire  [7:0]  a_wr_be,
+    output logic        a_wr_ready,
+    // ---- M, client B: the others
+    input  wire         b_rd_req,
+    input  wire         b_rd_main,
+    input  wire  [23:3] b_rd_addr,
+    input  wire         b_rd_burst,
+    output logic        b_rd_ready,
+    output logic        b_rd_valid,
+    output logic [63:0] b_rd_data,
+    output logic        b_rd_last,
+    input  wire         b_wr_req,
+    input  wire         b_wr_main,
+    input  wire  [23:3] b_wr_addr,
+    input  wire  [63:0] b_wr_data,
+    input  wire  [7:0]  b_wr_be,
+    output logic        b_wr_ready,
+    // ---- the pads (registered)
+    output logic [12:0] pad_a,
+    output logic [1:0]  pad_ba,
+    output logic        pad_ras_n, pad_cas_n, pad_we_n, pad_cke,
+    output logic [1:0]  pad_dqm,
+    output logic [15:0] pad_dq_o,
+    output logic        pad_dq_oe,
+    input  wire  [15:0] pad_dq_i
+);
+    localparam logic [2:0] C_NOP = 3'b111, C_ACT = 3'b011, C_RD = 3'b101, C_WR = 3'b100, C_PRE = 3'b010,
+                           C_REF = 3'b001, C_MRS = 3'b000;
+    localparam logic [3:0] T_RCD = 4'd2, T_RP = 4'd2, T_RAS = 4'd5, T_RRD = 4'd2, T_WRP = 4'd3, T_R2W = 4'd4;
+    localparam int         T_RFC = 7;
+
+    // ---------------------------------------------------------------------------------------- state of the banks
+    logic [3:0]  open;
+    logic [12:0] row [4];
+    logic [3:0]  ca [4];                        // clocks since the ACTIVATE, the PRECHARGE, the last WRITE of the bank
+    logic [3:0]  cp [4];
+    logic [3:0]  cw [4];
+    logic [3:0]  cr, cact;                      // since a READ (any bank), since an ACTIVATE (any bank)
+    function automatic logic [3:0] sat(input logic [3:0] v); return v == 4'hF ? v : v + 4'd1; endfunction
+
+    // ---------------------------------------------------------------------------------------- the lanes' operations
+    logic        s_v, m_v;
+    logic        s_we, m_we;
+    logic [12:0] s_row, m_row;
+    logic [1:0]  m_bank;
+    logic [9:0]  s_col, m_col;
+    logic [15:0] s_wd, m_wd;
+    logic [1:0]  s_dqm, m_dqm;
+    logic        taken_s, taken_m;              // the operation goes out in this cycle (set below)
+
+    // ---------------------------------------------------------------------------------------- init, refresh
+    typedef enum logic [2:0] { S_POWER, S_REF1, S_REF2, S_MRS, S_RUN } st_t;
+    st_t         st;
+    logic [14:0] wait_c;                        // clocks left before the next command of the sequence
+    logic [9:0]  refi_c;
+    logic        ref_due;
+    wire         idle_ok = wait_c == 15'd0;
+    wire         run_ok  = st == S_RUN && idle_ok;
+    wire [3:0]   closable = {!open[3] || (ca[3] >= T_RAS && cw[3] >= T_WRP), !open[2] || (ca[2] >= T_RAS && cw[2] >= T_WRP),
+                             !open[1] || (ca[1] >= T_RAS && cw[1] >= T_WRP), !open[0] || (ca[0] >= T_RAS && cw[0] >= T_WRP)};
+    wire         none_open = open == 4'd0;
+    wire         all_pre   = cp[0] >= T_RP && cp[1] >= T_RP && cp[2] >= T_RP && cp[3] >= T_RP;
+
+    // ---------------------------------------------------------------------------------------- command choice
+    wire         s_hit = open[3] && row[3] == s_row;
+    wire         s_cas = run_ok && !ref_due && s_v && s_hit && ca[3] >= T_RCD && (!s_we || cr >= T_R2W);
+    wire         s_pre = run_ok && !ref_due && s_v && open[3] && !s_hit && ca[3] >= T_RAS && cw[3] >= T_WRP;
+    wire         s_act = run_ok && !ref_due && s_v && !open[3] && cp[3] >= T_RP && cact >= T_RRD;
+    wire         m_hit = open[m_bank] && row[m_bank] == m_row;
+    wire         m_cas = run_ok && !ref_due && m_v && m_hit && ca[m_bank] >= T_RCD && (!m_we || cr >= T_R2W);
+    wire         m_pre = run_ok && !ref_due && m_v && open[m_bank] && !m_hit && ca[m_bank] >= T_RAS && cw[m_bank] >= T_WRP;
+    wire         m_act = run_ok && !ref_due && m_v && !open[m_bank] && cp[m_bank] >= T_RP && cact >= T_RRD;
+    wire         g_scas = s_cas;
+    wire         g_sprep = !s_cas && (s_pre || s_act);
+    wire         g_mcas = !s_cas && !g_sprep && m_cas;
+    wire         g_mprep = !s_cas && !g_sprep && !m_cas && (m_pre || m_act);
+    wire         g_rpre = run_ok && ref_due && !none_open && &closable;
+    wire         g_rref = run_ok && ref_due && none_open && all_pre;
+    assign taken_s = g_scas;
+    assign taken_m = g_mcas;
+
+    // the command of this cycle
+    logic [2:0]  cmd;
+    logic [12:0] cmd_a;
+    logic [1:0]  cmd_ba;
+    logic [15:0] cmd_wd;
+    logic [1:0]  cmd_dqm;
+    logic        cmd_wr, cmd_rd, cmd_act, cmd_pre1, cmd_preall, cmd_ref;
+    logic [1:0]  cmd_bank;
+    always_comb begin
+        cmd = C_NOP; cmd_a = '0; cmd_ba = '0; cmd_wd = '0; cmd_dqm = '0;
+        cmd_wr = 1'b0; cmd_rd = 1'b0; cmd_act = 1'b0; cmd_pre1 = 1'b0; cmd_preall = 1'b0; cmd_ref = 1'b0; cmd_bank = '0;
+        if (idle_ok) case (st)
+            S_REF1, S_REF2: begin cmd = C_REF; cmd_ref = 1'b1; end
+            S_MRS:  begin cmd = C_MRS; cmd_a = 13'h030; end
+            default: ;
+        endcase
+        if (st == S_POWER && wait_c == 15'd0) begin cmd = C_PRE; cmd_a = 13'h400; cmd_preall = 1'b1; end
+        if (g_scas) begin
+            cmd = s_we ? C_WR : C_RD; cmd_ba = 2'd3; cmd_a = {3'b0, s_col}; cmd_wd = s_wd; cmd_dqm = s_dqm;
+            cmd_wr = s_we; cmd_rd = !s_we; cmd_bank = 2'd3;
+        end else if (g_sprep) begin
+            cmd_ba = 2'd3; cmd_bank = 2'd3;
+            if (s_pre) begin cmd = C_PRE; cmd_pre1 = 1'b1; end
+            else begin cmd = C_ACT; cmd_a = s_row; cmd_act = 1'b1; end
+        end else if (g_mcas) begin
+            cmd = m_we ? C_WR : C_RD; cmd_ba = m_bank; cmd_a = {3'b0, m_col}; cmd_wd = m_wd; cmd_dqm = m_dqm;
+            cmd_wr = m_we; cmd_rd = !m_we; cmd_bank = m_bank;
+        end else if (g_mprep) begin
+            cmd_ba = m_bank; cmd_bank = m_bank;
+            if (m_pre) begin cmd = C_PRE; cmd_pre1 = 1'b1; end
+            else begin cmd = C_ACT; cmd_a = m_row; cmd_act = 1'b1; end
+        end else if (g_rpre) begin
+            cmd = C_PRE; cmd_a = 13'h400; cmd_preall = 1'b1;
+        end else if (g_rref) begin
+            cmd = C_REF; cmd_ref = 1'b1;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        // the pads
+        pad_ras_n <= cmd[2]; pad_cas_n <= cmd[1]; pad_we_n <= cmd[0];
+        pad_a <= cmd_a; pad_ba <= cmd_ba;
+        pad_dq_o <= cmd_wd; pad_dq_oe <= cmd_wr; pad_dqm <= cmd_wr ? cmd_dqm : 2'b00;
+        // timers
+        for (int b = 0; b < 4; b++) begin ca[b] <= sat(ca[b]); cp[b] <= sat(cp[b]); cw[b] <= sat(cw[b]); end
+        cr <= sat(cr); cact <= sat(cact);
+        if (wait_c != 15'd0) wait_c <= wait_c - 15'd1;
+        if (refi_c != 10'd0 && st == S_RUN) refi_c <= refi_c - 10'd1;
+        if (st == S_RUN && refi_c == 10'd0) ref_due <= 1'b1;
+        if (cmd_act) begin open[cmd_bank] <= 1'b1; row[cmd_bank] <= cmd_a; ca[cmd_bank] <= 4'd1; cact <= 4'd1; end
+        if (cmd_pre1) begin open[cmd_bank] <= 1'b0; cp[cmd_bank] <= 4'd1; end
+        if (cmd_preall) begin open <= 4'd0; for (int b = 0; b < 4; b++) cp[b] <= 4'd1; end
+        if (cmd_rd) cr <= 4'd1;
+        if (cmd_wr) cw[cmd_bank] <= 4'd1;
+        case (st)
+            S_POWER: if (wait_c == 15'd0) begin st <= S_REF1; wait_c <= 15'(T_RP - 1); end
+            S_REF1: if (idle_ok) begin st <= S_REF2; wait_c <= 15'(T_RFC - 1); end
+            S_REF2: if (idle_ok) begin st <= S_MRS; wait_c <= 15'(T_RFC - 1); end
+            S_MRS:  if (idle_ok) begin st <= S_RUN; wait_c <= 15'd1; refi_c <= 10'(T_REFI); ready <= 1'b1; end
+            default: ;
+        endcase
+        if (g_rref) begin ref_due <= 1'b0; refi_c <= 10'(T_REFI); wait_c <= 15'(T_RFC - 1); end
+        if (rst) begin
+            st <= S_POWER; wait_c <= 15'(T_INIT); open <= 4'd0; ready <= 1'b0; ref_due <= 1'b0; refi_c <= 10'(T_REFI);
+            pad_cke <= 1'b1; pad_ras_n <= 1'b1; pad_cas_n <= 1'b1; pad_we_n <= 1'b1; pad_dq_oe <= 1'b0; pad_dqm <= 2'b11;
+            for (int b = 0; b < 4; b++) begin ca[b] <= 4'hF; cp[b] <= 4'hF; cw[b] <= 4'hF; end
+            cr <= 4'hF; cact <= 4'hF;
+        end
+    end
+
+    // ---------------------------------------------------------------------------------------- lane S: the sound RAM
+    logic s_busy, s_wack;                       // taken and not answered; a write's answer is a clock after it goes out
+    assign s_v   = snd_req && !s_busy && ready;
+    assign s_we  = snd_we;
+    assign s_row = {3'b000, snd_addr[19:10]};
+    assign s_col = snd_addr[9:0];
+    assign s_wd  = snd_wdata;
+    assign s_dqm = ~snd_be;
+
+    // ---------------------------------------------------------------------------------------- lane M: the beats
+    function automatic logic [22:0] map(input logic main, input logic [23:3] a);      // {bank, row, column of the beat}
+        return main ? {1'b0, a[11], 1'b0, a[23:12], a[10:3]} : {2'd2, a[23:11], a[10:3]};
+    endfunction
+    // a write beat waits in pf until the expander has room
+    logic        pf_v, pf_cl;
+    logic [22:0] pf_m;
+    logic [63:0] pf_d;
+    logic [7:0]  pf_be;
+    // the beat being turned into four words
+    logic        q_run, q_we, q_cl;
+    logic [22:0] q_m;                           // {bank, row, column of the beat (8 bits)}
+    logic [1:0]  q_h, q_nb;                     // the word, the beats left after this one
+    logic [63:0] q_d;
+    logic [7:0]  q_be;
+    logic        last_b;
+    assign m_v    = q_run;
+    assign m_we   = q_we;
+    assign m_bank = q_m[22:21];
+    assign m_row  = q_m[20:8];
+    assign m_col  = {q_m[7:0], q_h};
+    assign m_wd   = q_d[{q_h, 4'b0} +: 16];
+    assign m_dqm  = ~q_be[{q_h, 1'b0} +: 2];
+
+    wire         rd_free = ready && !q_run && !pf_v;
+    wire         a_sel   = a_rd_req && (!b_rd_req || last_b);
+    assign a_rd_ready = rd_free && a_sel;
+    assign b_rd_ready = rd_free && b_rd_req && !a_sel;
+    assign a_wr_ready = !pf_v && ready;
+    assign b_wr_ready = !pf_v && ready && !a_wr_req;
+    wire         a_wr_in = a_wr_req && a_wr_ready;
+    wire         b_wr_in = b_wr_req && b_wr_ready;
+    wire         step_end = taken_m && q_h == 2'd3;                  // the beat's last word goes out
+
+    // ---------------------------------------------------------------------------------------- read data back
+    logic [15:0] dq_q;
+    logic [63:0] asm;
+    // a tag: bit 6 valid, bit 5 lane M, bit 4 client B, bits 3:2 word, bit 1 last beat
+    logic [6:0]  tg [RL];
+    wire  [6:0]  t_new = g_scas && !s_we ? 7'b1000000 :
+                         g_mcas && !m_we ? {1'b1, 1'b1, q_cl, q_h, q_nb == 2'd0, 1'b0} : 7'd0;
+    wire  [6:0]  t_out = tg[RL-1];
+    always_ff @(posedge clk) begin
+        dq_q <= pad_dq_i;
+        tg[0] <= t_new;
+        for (int i = 1; i < RL; i++) tg[i] <= tg[i-1];
+        if (t_out[6] && t_out[5] && t_out[3:2] != 2'd3) asm[{t_out[3:2], 4'b0} +: 16] <= dq_q;
+        a_rd_valid <= t_out[6] && t_out[5] && !t_out[4] && t_out[3:2] == 2'd3;
+        b_rd_valid <= t_out[6] && t_out[5] && t_out[4] && t_out[3:2] == 2'd3;
+        a_rd_last  <= t_out[1];
+        b_rd_last  <= t_out[1];
+        a_rd_data  <= {dq_q, asm[47:0]};
+        b_rd_data  <= {dq_q, asm[47:0]};
+        s_wack <= taken_s && s_we;
+        if (taken_s) s_busy <= 1'b1;
+        if (snd_ack) s_busy <= 1'b0;
+        if (rst) begin
+            for (int i = 0; i < RL; i++) tg[i] <= 7'd0;
+            s_busy <= 1'b0; s_wack <= 1'b0; a_rd_valid <= 1'b0; b_rd_valid <= 1'b0;
+        end
+    end
+    assign snd_ack   = s_wack || (t_out[6] && !t_out[5]);
+    assign snd_rdata = dq_q;
+
+    // ---------------------------------------------------------------------------------------- the expander
+    task automatic load_write();
+        q_run <= 1'b1; q_we <= 1'b1; q_cl <= pf_cl; q_m <= pf_m; q_d <= pf_d; q_be <= pf_be; q_h <= 2'd0; pf_v <= 1'b0;
+    endtask
+    always_ff @(posedge clk) begin
+        // a write beat is taken into pf
+        if (a_wr_in) begin pf_v <= 1'b1; pf_cl <= 1'b0; pf_m <= map(1'b1, a_wr_addr); pf_d <= a_wr_data; pf_be <= a_wr_be; end
+        else if (b_wr_in) begin pf_v <= 1'b1; pf_cl <= 1'b1; pf_m <= map(b_wr_main, b_wr_addr); pf_d <= b_wr_data; pf_be <= b_wr_be; end
+        // the expander
+        if (!q_run) begin
+            if (pf_v) load_write();
+            else if (a_rd_req && a_rd_ready) begin
+                q_run <= 1'b1; q_we <= 1'b0; q_cl <= 1'b0; q_m <= map(1'b1, a_rd_addr); q_h <= 2'd0; q_nb <= a_rd_burst ? 2'd3 : 2'd0; last_b <= 1'b0;
+            end else if (b_rd_req && b_rd_ready) begin
+                q_run <= 1'b1; q_we <= 1'b0; q_cl <= 1'b1; q_m <= map(b_rd_main, b_rd_addr); q_h <= 2'd0; q_nb <= b_rd_burst ? 2'd3 : 2'd0; last_b <= 1'b1;
+            end
+        end else if (taken_m) begin
+            q_h <= q_h + 2'd1;
+            if (q_h == 2'd3) begin
+                if (q_we) begin
+                    if (pf_v) load_write(); else q_run <= 1'b0;
+                end else if (q_nb != 2'd0) begin
+                    q_nb <= q_nb - 2'd1; q_m[7:0] <= q_m[7:0] + 8'd1;
+                end else q_run <= 1'b0;
+            end
+        end
+        if (rst) begin q_run <= 1'b0; pf_v <= 1'b0; last_b <= 1'b0; end
+    end
+endmodule
+`default_nettype wire
