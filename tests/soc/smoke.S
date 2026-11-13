@@ -171,6 +171,79 @@ ckseq:  mov     #8,r4
         rts
         nop
 
+
+/* ---- the GD-ROM unit's helpers (part I). r8 = a 12-byte packet, r9 = the features byte. r0-r3 clobbered; fail 80 / 81 on a timeout */
+ata_pkt:
+        LIT32   r2,0xA05F7084
+        mov.b   r9,@r2                  /* FEATURES: bit 0 = DMA */
+        LIT32   r2,0xA05F709C
+        mov     #-96,r0                 /* 0xA0: PACKET */
+        mov.b   r0,@r2
+        LIT32   r3,400000
+1:      LIT32   r2,0xA05F7018
+        mov.b   @r2,r0
+        extu.b  r0,r0
+        and     #0x88,r0
+        cmp/eq  #8,r0                   /* BSY clear, DRQ set */
+        bt      2f
+        dt      r3
+        bf      1b
+        fail    80
+2:      LIT32   r2,0xA05F7080
+        mov     #6,r3
+3:      mov.w   @r8+,r0
+        mov.w   r0,@r2
+        dt      r3
+        bf      3b
+        rts
+        nop
+ata_wait:                               /* until BSY is clear: the alternate status in r0 */
+        LIT32   r3,2000000
+1:      LIT32   r2,0xA05F7018
+        mov.b   @r2,r0
+        extu.b  r0,r0
+        tst     #0x80,r0
+        bt      2f
+        dt      r3
+        bf      1b
+        fail    81
+2:      rts
+        nop
+/* ata_in: read the data-in phases of a command until its status phase: r5 = the sum of the 16-bit words, r6 = their count, r11 = the last chunk's byte count.
+ * r0-r4, r7 clobbered. Fails 83 if a phase is not a data-in one with DRQ */
+ata_in: mov     #0,r5
+        mov     #0,r6
+        sts.l   pr,@-r15
+1:      bsr     ata_wait
+        nop
+        mov     r0,r4                   /* the status */
+        cmp/eq  #0x58,r0
+        bt      2f
+        bra     9f
+        nop
+2:      LIT32   r2,0xA05F7090
+        mov.b   @r2,r0                  /* byte count */
+        extu.b  r0,r7
+        LIT32   r2,0xA05F7094
+        mov.b   @r2,r0
+        extu.b  r0,r0
+        shll8   r0
+        or      r0,r7
+        mov     r7,r11                  /* the byte count of the chunk */
+        shlr    r7                      /* words */
+        LIT32   r2,0xA05F7080
+3:      mov.w   @r2,r0
+        extu.w  r0,r0
+        add     r0,r5
+        add     #1,r6
+        dt      r7
+        bf      3b
+        bra     1b
+        nop
+9:      lds.l   @r15+,pr
+        rts
+        mov     r4,r0                   /* the final status */
+
 start:  LIT32   r14,0xBFFF0000
         LIT32   r15,0x8C0F0000
         LIT32   r9,PAR
@@ -670,6 +743,112 @@ start:  LIT32   r14,0xBFFF0000
         mov.b   r0,@r1
         CKA     0xFF800000,0x01237767,75
         CKA     0xFFE80010,0x00000060,76      /* SCFSR2: TDFE and TEND */
+/* ---- I: the GD-ROM unit (dc_sys, the testbench's disc): the drive's status in the sector-number register, TEST UNIT READY,
+ * REQ_MODE, REQ_SES, GET_TOC, CD_READ of two sectors by PIO and of two by DMA (to 0x0C100000). The expected sums are
+ * the testbench's (PAR + 0xA0: the TOC, 0xAC: the high-density TOC, 0xA4: sectors 150-151, 0xA8: sectors 152-153; sums of the 16-bit words) */
+        .macro  CALL f                  /* a call out of the range of bsr; r13 clobbered */
+        LIT32   r13,\f
+        jsr     @r13
+        nop
+        .endm
+        .macro  PKT l0, l1, l2          /* the packet at 0xAC1C0000 (r8) from three longwords; r0 clobbered */
+        LIT32   r8,0xAC1C0000
+        LIT32   r0,\l0
+        mov.l   r0,@r8
+        LIT32   r0,\l1
+        mov.l   r0,@(4,r8)
+        LIT32   r0,\l2
+        mov.l   r0,@(8,r8)
+        .endm
+        LIT32   r1,0xA05F708C
+        mov.b   @r1,r0
+        extu.b  r0,r2
+        ck32    r2,0x82,90                    /* a GD-ROM disc, ready */
+        PKT     0,0,0                         /* TEST UNIT READY */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_wait
+        mov     r0,r2
+        ck32    r2,0x50,91
+        LIT32   r1,0xA05F7088
+        mov.b   @r1,r0
+        extu.b  r0,r2
+        ck32    r2,3,92                       /* the status phase */
+        PKT     0x00120011,8,0                /* REQ_MODE, address 18, length 8: "Rev 5.07" */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_in
+        ck32    r6,4,93
+        ck32    r11,8,107
+        ck32    r5,0xEB2D,94
+        PKT     0x00010015,6,0                /* REQ_SES, session 1 */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_in
+        ck32    r6,3,95
+        ck32    r5,0x04A5,96
+        PKT     0x00000014,0,0                /* GET_TOC, the low-density area: 408 bytes */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_in
+        ck32    r6,204,97
+        ck32    r11,408,108
+        RD32    PAR+0xA0,r2
+        cmp/eq  r2,r5
+        bt      7f
+        fail    98
+7:      PKT     0x00000114,0,0                /* GET_TOC, the high-density area */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_in
+        ck32    r6,204,105
+        RD32    PAR+0xAC,r2
+        cmp/eq  r2,r5
+        bt      1f
+        fail    106
+1:      PKT     0x00002030,0x96,0x00020000    /* CD_READ, sectors 150 and 151, user data, PIO */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_in
+        ck32    r6,2048,99
+        ck32    r11,512,109
+        RD32    PAR+0xA4,r2
+        cmp/eq  r2,r5
+        bt      2f
+        fail    100
+2:      WRI     0xA05F6900,0x4000             /* CD_READ, sectors 152 and 153, by DMA */
+        WRI     0xA05F7404,0x0C100000
+        WRI     0xA05F7408,4096
+        WRI     0xA05F740C,1
+        WRI     0xA05F7414,1
+        PKT     0x00002030,0x98,0x00020000
+        mov     #1,r9
+        CALL    ata_pkt
+        WRI     0xA05F7418,1                  /* start */
+        LIT32   r3,2000000
+3:      RD32    0xA05F6900,r0
+        LIT32   r2,0x4000
+        tst     r2,r0
+        bf      4f
+        dt      r3
+        bf      3b
+        fail    101
+4:      CALL    ata_wait
+        mov     r0,r2
+        ck32    r2,0x50,102
+        CKA     0xA05F7418,0,103              /* the DMA is over */
+        LIT32   r1,0xAC100000
+        LIT32   r3,2048
+        mov     #0,r5
+5:      mov.w   @r1+,r0
+        extu.w  r0,r0
+        add     r0,r5
+        dt      r3
+        bf      5b
+        RD32    PAR+0xA8,r2
+        cmp/eq  r2,r5
+        bt      6f
+        fail    104
 6:
         pass
 

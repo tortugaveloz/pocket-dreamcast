@@ -1,0 +1,325 @@
+// dc_g1.sv : the G1 bus's drive: the ATA-style register block of the GD-ROM unit (0x005F7018, 0x005F7080-0x005F709C), the
+// GD-DMA registers (0x005F7404-0x005F7418), the unit's packet protocol and its data, from a disc the system supplies.
+// Sources (docs/periph.md 3): the register addresses, status bits, device select, DMA sequence and interrupts from
+// KallistiOS (`g1ata.c`, `g1ata.h`, `asic.h`); the drive's side of the protocol (packet sequence, the opcodes, the answers) from
+// the firmware of the GPL-licensed FPGA drive replacement zeldin/iceGDROM, **read as a reference for the behaviour** with the
+// owner's permission (2026-11-13): this file is written from the facts, not from its code. What that firmware does is what an
+// emulated drive does, not necessarily what a real one does.
+//
+// The disc: a block of information and a ring of raw sectors in the SDRAM's aux space (docs/remaining.md 4):
+//   INFO  0x7FF000: +0x000 TOC of the low-density area (408 bytes), +0x200 TOC of the high-density area, +0x400 disc type
+//         (0x80 GD-ROM, 0x20 XA, 0x10 CD-ROM, 0x00 CD-DA), +0x401 number of TOCs, +0x402 number of sessions, +0x408 + 4n the
+//         session entries REQ_SES returns. Loaded by the bridge before the CPU starts; `disc_present` says so.
+//   RING  0x800000: 1024 raw sectors of 2352 bytes at a stride of 4096, sector FAD at ((FAD & 1023) << 12). The system is asked
+//         for sectors with disc_req (disc_fad, disc_cnt <= 64) and answers disc_done when they are in the ring.
+// CD_READ serves 2048 bytes of user data (offset 16 of the raw sector, 24 with data-select bit 6 on an XA disc) or, with bit 4,
+// the 2352 raw bytes, over PIO (a chunk of at most 512 bytes at a time) or DMA (to 0x5F7404, up to the length of 0x5F7408, started
+// by 0x5F7418, ISTNRM bit 14 at its end). CD_PLAY and CD_SEEK are acknowledged and do nothing (no audio).
+`default_nettype none
+module dc_g1 (
+    input  logic        clk,
+    input  logic        rst,
+    // registers: p_sel a one-clock strobe (writes act on it); p_rdone the clock a read's word is taken (a read's effects act on it)
+    input  logic        p_sel,
+    input  logic        p_we,
+    input  logic        p_rdone,
+    input  logic [11:2] p_addr,                 // offset from 0x005F7000
+    input  logic [3:0]  p_be,
+    input  logic [31:0] p_wdata,
+    output logic [31:0] p_rdata,
+    output logic        p_hit,                  // the read is one of this block's registers (else the store answers)
+    // interrupts
+    output logic        irq_cmd,                // ISTEXT bit 0 (a level)
+    output logic        irq_dma,                // ISTNRM bit 14 (a pulse)
+    // the aux space (reads) and the main RAM (DMA writes), through dc_bmux masters
+    output logic        m_rd_req,
+    output logic [23:3] m_rd_addr,
+    input  logic        m_rd_ready,
+    input  logic        m_rd_valid,
+    input  logic [63:0] m_rd_data,
+    output logic        m_wr_req,
+    output logic [23:3] m_wr_addr,
+    output logic [63:0] m_wr_data,
+    input  logic        m_wr_ready,
+    // the disc service
+    input  logic        disc_present,
+    output logic        disc_req,               // a pulse: sectors disc_fad ... + disc_cnt - 1 are wanted in the ring
+    output logic [23:0] disc_fad,
+    output logic [6:0]  disc_cnt,
+    input  logic        disc_done
+);
+    localparam logic [23:3] INFO_B = 21'h0FFE00, RING_B = 21'h100000;
+    // ---------------------------------------------------------------------------------------- registers
+    logic [7:0]  status, error, ireason, secnum, feat, drvsel;
+    logic [15:0] cyl;
+    logic        nien, intrq;
+    logic [28:5] dma_a;
+    logic [31:0] dma_len;
+    logic        dma_dir, dma_en, dma_go, dma_busy;
+    logic [7:0]  dtype, ntoc, nsess;
+    logic        pres_q;
+    wire a_alt  = p_addr == 10'h006, a_data = p_addr == 10'h020, a_err = p_addr == 10'h021, a_cnt = p_addr == 10'h022,
+         a_sec  = p_addr == 10'h023, a_cyl_l = p_addr == 10'h024, a_cyl_h = p_addr == 10'h025, a_drv = p_addr == 10'h026,
+         a_stat = p_addr == 10'h027;
+    wire a_dadr = p_addr == 10'h101, a_dlen = p_addr == 10'h102, a_ddir = p_addr == 10'h103, a_den = p_addr == 10'h105,
+         a_dgo  = p_addr == 10'h106, a_bpst = p_addr == 10'h13B;
+    assign p_hit = a_alt | a_data | a_err | a_cnt | a_sec | a_cyl_l | a_cyl_h | a_drv | a_stat | a_dadr | a_dlen | a_ddir | a_den | a_dgo | a_bpst;
+
+    // the data FIFO: 256 words; the packet comes in through the data register, the data goes out of it
+    logic [15:0] ff [256];
+    logic [8:0]  wp, rp, fl;
+    logic [15:0] fq;
+    logic        ff_we; logic [7:0] ff_wa; logic [15:0] ff_wd;
+    always_ff @(posedge clk) begin
+        if (ff_we) ff[ff_wa] <= ff_wd;
+        fq <= ff[rp[7:0]];
+    end
+    always_comb begin
+        p_rdata = 32'd0;
+        if (a_alt || a_stat) p_rdata = {24'd0, status};
+        else if (a_data) p_rdata = {16'd0, fq};
+        else if (a_err)  p_rdata = {24'd0, error};
+        else if (a_cnt)  p_rdata = {24'd0, ireason};
+        else if (a_sec)  p_rdata = {24'd0, secnum};
+        else if (a_cyl_l) p_rdata = {24'd0, cyl[7:0]};
+        else if (a_cyl_h) p_rdata = {24'd0, cyl[15:8]};
+        else if (a_drv)  p_rdata = {24'd0, drvsel};
+        else if (a_dadr) p_rdata = {3'd0, dma_a, 5'd0};
+        else if (a_dlen) p_rdata = dma_len;
+        else if (a_ddir) p_rdata = {31'd0, dma_dir};
+        else if (a_den)  p_rdata = {31'd0, dma_en};
+        else if (a_dgo)  p_rdata = {31'd0, dma_busy};
+        else if (a_bpst) p_rdata = 32'd3;                                  // the bus protection's check: passed
+    end
+
+    // ---------------------------------------------------------------------------------------- one beat of the aux space
+    logic        br_go, br_busy, br_v;
+    logic [23:3] br_a;
+    logic [63:0] br_q;
+    always_ff @(posedge clk) begin
+        br_v <= 1'b0;
+        if (br_go) begin m_rd_req <= 1'b1; m_rd_addr <= br_a; br_busy <= 1'b1; end
+        if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
+        if (br_busy && m_rd_valid) begin br_q <= m_rd_data; br_v <= 1'b1; br_busy <= 1'b0; end
+        if (rst) begin m_rd_req <= 1'b0; br_busy <= 1'b0; end
+    end
+
+    // ---------------------------------------------------------------------------------------- the command
+    typedef enum logic [4:0] {
+        G_IDLE, G_PKT, G_DEC, G_CONST, G_FILL, G_FILLW, G_WORDS, G_PIO, G_OUTW, G_NEXT, G_NEED, G_NEEDW, G_CHUNK, G_DMAW,
+        G_DB, G_DBW, G_DBV, G_INFO, G_INFOW, G_FIN
+    } g_t;
+    g_t          g;
+    logic [95:0] pkt;
+    logic [2:0]  pw;
+    logic        dflag;
+    logic [7:0]  op;
+    logic        k_sect;
+    logic [2:0]  kconst;
+    logic [7:0]  nbytes;
+    logic [23:3] fa;                            // next beat to fill from
+    logic [6:0]  fleft;                         // beats left in the chunk
+    logic [63:0] fq64;
+    logic [2:0]  fw;                            // words of the beat still to push
+    logic        ses_beat;                      // the chunk is REQ_SES's six bytes
+    logic [23:0] fad;
+    logic [15:0] scnt;
+    logic [8:0]  sbeat, beats_s;
+    logic [1:0]  soffb;                         // beats before the data in the raw sector (0, 2, 3)
+    logic [23:0] win_lo, win_hi;
+    logic [20:0] dma_w;
+    logic [7:0]  ses_n;
+
+    wire [7:0] pb [12];
+    genvar gi;
+    generate for (gi = 0; gi < 12; gi++) begin : g_pb assign pb[gi] = pkt[8 * gi +: 8]; end endgenerate
+    wire [23:0] pfad     = {pb[2], pb[3], pb[4]};
+    wire [23:0] pfad_msf = (24'(pb[2]) * 24'd60 + 24'(pb[3])) * 24'd75 + 24'(pb[4]);
+    wire [15:0] pcnt     = {pb[9], pb[10]};
+    wire [20:0] sect_b   = RING_B + {fad[9:0], 9'd0} + 21'(soffb) + 21'(sbeat);        // the beat of the sector being read
+
+    function automatic logic [7:0] cbyte(input logic [2:0] k, input logic [2:0] i);
+        case (k)
+            3'd1: case (i) 3'd0: cbyte = 8'hBA; 3'd1: cbyte = 8'h06; 3'd2: cbyte = 8'h0D; 3'd3: cbyte = 8'hCA; 3'd4: cbyte = 8'h6A; default: cbyte = 8'h1F; endcase
+            3'd2: case (i) 3'd0: cbyte = "R"; 3'd1: cbyte = "e"; 3'd2: cbyte = "v"; 3'd3: cbyte = " "; 3'd4: cbyte = "5"; 3'd5: cbyte = "."; 3'd6: cbyte = "0"; default: cbyte = "7"; endcase
+            default: cbyte = 8'h00;
+        endcase
+    endfunction
+    // constant streams (<= 10 bytes): the word at index wp
+    wire [7:0] cb0 = wp[2:0] == 3'd0 && wp[3] ? 8'd0 : cbyte(kconst, {wp[1:0], 1'b0});
+    wire [7:0] cb1 = cbyte(kconst, {wp[1:0], 1'b1});
+
+    task automatic finish(input logic [7:0] e);
+        error <= e; ireason <= 8'd3; status <= e == 8'd0 ? 8'h50 : 8'h51; intrq <= 1'b1; g <= G_IDLE;
+    endtask
+    task automatic present(input logic [8:0] words);
+        ireason <= 8'd2; cyl <= {6'd0, words, 1'b0} ; fl <= words; rp <= 9'd0; status <= 8'h58; intrq <= 1'b1; g <= G_PIO;
+    endtask
+    task automatic start_fill(input logic [23:3] a, input logic [6:0] beats);
+        fa <= a; fleft <= beats; wp <= 9'd0; g <= G_FILL;
+    endtask
+
+    always_comb begin
+        ff_we = 1'b0; ff_wa = wp[7:0]; ff_wd = 16'd0;
+        if (g == G_CONST) begin ff_we = 1'b1; ff_wd = {cb1, cb0}; end
+        else if (g == G_WORDS) begin ff_we = 1'b1; ff_wd = fq64[15:0]; end
+        else if (g == G_PKT || g == G_OUTW) ff_we = 1'b0;
+    end
+
+    always_ff @(posedge clk) begin
+        disc_req <= 1'b0; irq_dma <= 1'b0; br_go <= 1'b0;
+        pres_q <= disc_present;
+        // ---- register writes
+        if (p_sel && p_we) begin
+            if (a_alt) begin
+                if (p_be[0]) begin nien <= p_wdata[1]; if (p_wdata[2]) begin g <= G_IDLE; status <= 8'h00; intrq <= 1'b0; ireason <= 8'd0; end end
+            end
+            else if (a_err) feat <= p_wdata[7:0];
+            else if (a_cnt) ireason <= p_wdata[7:0];
+            else if (a_sec) secnum <= p_wdata[7:0];
+            else if (a_cyl_l) cyl[7:0] <= p_wdata[7:0];
+            else if (a_cyl_h) cyl[15:8] <= p_wdata[7:0];
+            else if (a_drv) drvsel <= p_wdata[7:0];
+            else if (a_dadr) begin dma_a <= p_wdata[28:5]; dma_w <= 21'd0; end
+            else if (a_dlen) dma_len <= p_wdata;
+            else if (a_ddir) dma_dir <= p_wdata[0];
+            else if (a_den)  dma_en <= p_wdata[0];
+            else if (a_dgo)  begin if (p_wdata[0] && dma_en) dma_go <= 1'b1; end
+            else if (a_stat) begin                                          // a command
+                intrq <= 1'b0; status <= 8'h80; dflag <= feat[0]; op <= p_wdata[7:0];
+                case (p_wdata[7:0])
+                    8'hA0: begin ireason <= 8'd1; pw <= 3'd0; status <= 8'h58; g <= G_PKT; end
+                    8'hEF: begin
+                        if (feat == 8'd3) begin error <= 8'd0; status <= 8'h50; end else begin error <= 8'h04; status <= 8'h51; end
+                        intrq <= 1'b1;
+                    end
+                    default: begin error <= 8'h04; status <= 8'h51; intrq <= 1'b1; end
+                endcase
+            end
+            else if (a_data) begin
+                if (g == G_PKT) begin
+                    pkt[16 * pw +: 16] <= p_wdata[15:0]; pw <= pw + 3'd1;
+                    if (pw == 3'd5) begin status <= 8'hD0; g <= G_DEC; end
+                end else if (g == G_OUTW) begin               // SET_MODE's data: taken and dropped
+                    rp <= rp + 9'd1;
+                    if (rp + 9'd1 == fl) begin status <= 8'hD0; finish(8'd0); end
+                end
+            end
+        end
+        // ---- a read's effects
+        if (p_rdone) begin
+            if (a_stat) intrq <= 1'b0;
+            if (a_data && g == G_PIO) begin
+                rp <= rp + 9'd1;
+                if (rp + 9'd1 == fl) begin status <= 8'hD0; g <= G_NEXT; end
+            end
+        end
+        // ---- the disc information, once
+        if (disc_present && !pres_q && g == G_IDLE) begin br_go <= 1'b1; br_a <= INFO_B + 21'(24'h400 >> 3); g <= G_INFO; end
+        // ---- the sequencer
+        case (g)
+            G_INFO: if (br_v) begin dtype <= br_q[7:0]; ntoc <= br_q[15:8]; nsess <= br_q[23:16]; secnum <= br_q[7:0] | 8'h02; g <= G_IDLE; end
+            G_DEC: begin
+                case (op == 8'hA0 ? pb[0] : 8'hFF)
+                    8'h00, 8'h70: finish(8'd0);
+                    8'h71: begin kconst <= 3'd1; nbytes <= 8'd6; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                    8'h11: begin
+                        if (pb[2] == 8'd18 && pb[4] == 8'd8) begin kconst <= 3'd2; nbytes <= 8'd8; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                        else if (pb[2] == 8'd0 && pb[4] == 8'd10) begin kconst <= 3'd3; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                        else finish(8'h50);
+                    end
+                    8'h12: begin
+                        if (pb[2] == 8'd0 && pb[4] == 8'd10) begin ireason <= 8'd0; cyl <= 16'd10; fl <= 9'd5; rp <= 9'd0; status <= 8'h58; intrq <= 1'b1; g <= G_OUTW; end
+                        else finish(8'h50);
+                    end
+                    8'h13: begin kconst <= 3'd3; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                    8'h14: begin
+                        if (pb[1] < ntoc) begin k_sect <= 1'b0; ses_beat <= 1'b0; start_fill(INFO_B + (pb[1][0] ? 21'd64 : 21'd0), 7'd51); end
+                        else finish(8'h50);
+                    end
+                    8'h15: begin
+                        if (pb[2] < nsess) begin
+                            k_sect <= 1'b0; ses_beat <= 1'b1; ses_n <= pb[2];
+                            start_fill(INFO_B + 21'd129 + 21'(pb[2][2:1]), 7'd1);        // 0x408 + 4n: the beat 129 + n / 2, the half n[0]
+                        end else finish(8'h50);
+                    end
+                    8'h20, 8'h21: finish(8'd0);
+                    8'h30: begin
+                        fad <= pb[1][0] ? pfad_msf : pfad; scnt <= pcnt; sbeat <= 9'd0;
+                        beats_s <= pb[1][4] ? 9'd294 : 9'd256;
+                        soffb <= pb[1][4] ? 2'd0 : (pb[1][6] && dtype == 8'h20) ? 2'd3 : 2'd2;
+                        k_sect <= 1'b1; ses_beat <= 1'b0;
+                        if (pcnt == 16'd0) finish(8'd0); else g <= G_NEED;
+                    end
+                    8'h40: begin kconst <= 3'd3; nbytes <= pb[4]; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                    default: finish(8'h04);
+                endcase
+            end
+            // a constant, a word a clock into the FIFO
+            G_CONST: begin
+                wp <= wp + 9'd1;
+                if ({wp[7:0], 1'b0} + 9'd2 >= {1'b0, nbytes}) present(wp + 9'd1);
+            end
+            // beats of the aux space into the FIFO, four words each
+            G_FILL: begin br_go <= 1'b1; br_a <= fa; g <= G_FILLW; end
+            G_FILLW: if (br_v) begin
+                if (ses_beat) begin                                     // REQ_SES: the status nibble, 0, the session's entry (4 bytes)
+                    fq64 <= {16'd0, pb[2][0] ? br_q[63:48] : br_q[31:16], pb[2][0] ? br_q[47:32] : br_q[15:0], 8'd0, secnum & 8'h0F}; fw <= 3'd3;
+                end else begin fq64 <= br_q; fw <= 3'd4; end
+                g <= G_WORDS;
+            end
+            G_WORDS: begin
+                wp <= wp + 9'd1; fq64 <= {16'd0, fq64[63:16]}; fw <= fw - 3'd1;
+                if (fw == 3'd1) begin
+                    fa <= fa + 21'd1; fleft <= fleft - 7'd1;
+                    if (fleft == 7'd1) present(wp + 9'd1);        // (REQ_SES: three words)
+                    else g <= G_FILL;
+                end
+            end
+            // after the host has read a chunk
+            G_NEXT: begin
+                if (!k_sect) finish(8'd0);
+                else if (sbeat == beats_s) begin sbeat <= 9'd0; fad <= fad + 24'd1; scnt <= scnt - 16'd1; g <= G_NEED; end
+                else g <= G_CHUNK;
+            end
+            // sectors: is the next one in the ring?
+            G_NEED: begin
+                if (scnt == 16'd0) begin
+                    if (dflag) begin dma_busy <= 1'b0; dma_go <= 1'b0; irq_dma <= 1'b1; end
+                    finish(8'd0);
+                end
+                else if (fad >= win_lo && fad < win_hi) begin
+                    if (dflag) g <= G_DMAW; else g <= G_CHUNK;
+                end
+                else begin disc_req <= 1'b1; disc_fad <= fad; disc_cnt <= scnt > 16'd64 ? 7'd64 : scnt[6:0]; g <= G_NEEDW; end
+            end
+            G_NEEDW: if (disc_done) begin win_lo <= fad; win_hi <= fad + 24'(disc_cnt); g <= G_NEED; end
+            // PIO: a chunk of at most 64 beats (512 bytes) of the sector
+            G_CHUNK: begin
+                k_sect <= 1'b1;
+                start_fill(sect_b, (beats_s - sbeat > 9'd64) ? 7'd64 : 7'(beats_s - sbeat));
+                sbeat <= sbeat + ((beats_s - sbeat > 9'd64) ? 9'd64 : (beats_s - sbeat));
+            end
+            // DMA: wait for the host's start, then a beat at a time ring -> main RAM
+            G_DMAW: if (dma_go) begin dma_busy <= 1'b1; g <= G_DB; end
+            G_DB: begin
+                if (dma_len == 32'd0) begin scnt <= 16'd0; g <= G_NEED; end
+                else if (sbeat == beats_s) begin sbeat <= 9'd0; fad <= fad + 24'd1; scnt <= scnt - 16'd1; g <= G_NEED; end
+                else begin br_go <= 1'b1; br_a <= sect_b; g <= G_DBW; end
+            end
+            G_DBW: if (br_v) begin m_wr_req <= 1'b1; m_wr_addr <= {dma_a[23:5], 2'b00} + dma_w; m_wr_data <= br_q; g <= G_DBV; end
+            G_DBV: if (m_wr_req && m_wr_ready) begin
+                m_wr_req <= 1'b0; dma_w <= dma_w + 21'd1; sbeat <= sbeat + 9'd1;
+                dma_len <= dma_len > 32'd8 ? dma_len - 32'd8 : 32'd0; g <= G_DB;
+            end
+            default: ;
+        endcase
+        if (rst) begin
+            g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
+            nien <= 1'b0; intrq <= 1'b0; dma_en <= 1'b0; dma_go <= 1'b0; dma_busy <= 1'b0; dma_a <= '0; dma_len <= '0; dma_dir <= 1'b0;
+            win_lo <= '0; win_hi <= '0; dtype <= 8'd0; ntoc <= 8'd0; nsess <= 8'd0; pres_q <= 1'b0; m_wr_req <= 1'b0; dma_w <= '0;
+        end
+    end
+    assign irq_cmd = intrq && !nien;
+endmodule
+`default_nettype wire

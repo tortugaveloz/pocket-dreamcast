@@ -36,6 +36,12 @@ module dc_pocket #(
     input  wire         bridge_wr,
     input  wire  [31:0] bridge_addr,
     input  wire  [31:0] bridge_wr_data,
+    // the disc: the bridge fills the aux space's ring on disc_req and says disc_done (docs/periph.md 3)
+    input  wire         disc_present,
+    output wire         disc_req,
+    output wire  [23:0] disc_fad,
+    output wire  [6:0]  disc_cnt,
+    input  wire         disc_done,
     // the controller on port A
     input  wire  [15:0] pad_btn,
     input  wire  [7:0]  pad_lt, pad_rt, pad_jx, pad_jy, pad_j2x, pad_j2y,
@@ -103,7 +109,7 @@ module dc_pocket #(
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
         .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready,
-        .nmi_in(1'b0), .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,
+        .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il,
         .ret_n(), .dbg_pc(), .sleeping(), .exit_v(), .exit_code());

@@ -38,3 +38,5 @@ loader_main_flag @@ dc_loader.sv @@ ld_main <= q[54]; @@ ld_main <= 1'b0; @@ loa
 loader_address @@ dc_loader.sv @@ ld_addr <= q[53:33]; @@ ld_addr <= q[52:32]; @@ loader @@ for s in 1 2 3; do ./build_loader/Vdc_loader $s || exit 1; done
 loader_data @@ dc_loader.sv @@ ld_data <= {q[31:0], q[31:0]}; @@ ld_data <= {32'd0, q[31:0]}; @@ loader @@ for s in 1 2 3; do ./build_loader/Vdc_loader $s || exit 1; done
 loader_overwrite @@ dc_loader.sv @@ wire         r_en = !empty && (!ld_req || ld_ready); @@ wire         r_en = !empty; @@ loader @@ for s in 1 2 3; do ./build_loader/Vdc_loader $s || exit 1; done
+onchip_pin_mode @@ ../soc/dc_onchip.sv @@ pin[i] = pctra[2*i] ? pdtra[i] @@ pin[i] = pctra[2*i + 1] ? pdtra[i] @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
+onchip_cable_pins @@ ../soc/dc_onchip.sv @@ : !(i == 8 || i == 9); @@ : 1'b1; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done

@@ -53,6 +53,28 @@ module dc_onchip (
     end
     // (the RAMs answer a clock after the strobe: dc_sys captures the read word a clock after the strobe)
 
+    // ---------------------------------------------------------------------------------------- port A (the GPIO pins)
+    // PCTRA (0xFF80002C) gives each of the 16 pins 2 bits: the low one makes it an output, the high one switches the input's pull-up off; PDTRA (0xFF800030, 16 bits) holds the
+    // data driven. Reading PDTRA gives the pin: the data for an output, the board's level for an input - the pulled-up 1, except
+    // the two cable-detect pins (9:8) which read 0 (VGA: the Pocket's output is a progressive RGB picture). The boot code drives
+    // pins and waits to read them back (SH7750 hardware manual section on the I/O ports; the cable lines: KallistiOS `vid_check_cable`).
+    logic [31:0] pctra;
+    logic [15:0] pdtra;
+    logic [15:0] pin;
+    // pins 0 and 1 are wired to each other on the board (the boot code drives one and waits for the other to follow): an input among
+    // them reads what the other drives, the pulled-up 1 when that is an input too
+    wire  out0 = pctra[0], out1 = pctra[2];
+    always_comb begin
+        for (int i = 0; i < 16; i++) pin[i] = pctra[2*i] ? pdtra[i] : !(i == 8 || i == 9);
+        if (!out0) pin[0] = out1 ? pdtra[1] : 1'b1;
+        if (!out1) pin[1] = out0 ? pdtra[0] : 1'b1;
+    end
+    wire  [31:0] m_pctra = merge(pctra, p_wdata, p_be), m_pdtra = merge({16'd0, pdtra}, p_wdata, p_be);
+    always_ff @(posedge clk) begin
+        if (wr && blk == 4'd0 && reg6 == 6'h0B) pctra <= m_pctra;
+        if (wr && blk == 4'd0 && reg6 == 6'h0C) pdtra <= m_pdtra[15:0];
+        if (rst) begin pctra <= '0; pdtra <= '0; end
+    end
     // ---------------------------------------------------------------------------------------- INTC
     logic [15:0] icr, ipra, iprb, iprc;
     wire  [31:0] m_icr = merge({16'd0, icr}, p_wdata, p_be), m_ipra = merge({16'd0, ipra}, p_wdata, p_be),
@@ -146,6 +168,8 @@ module dc_onchip (
             6'h02: p_rdata = {16'd0, iprb};  6'h03: p_rdata = {16'd0, iprc};
             default: ;
         endcase
+        else if (blk == 4'd0 && reg6 == 6'h0B) p_rdata = pctra;
+        else if (blk == 4'd0 && reg6 == 6'h0C) p_rdata = {16'd0, pin};
         else if (blk == 4'd13 && reg6 == 6'h04) p_rdata = 32'h0060;           // FSR: TDFE and TEND
         else if (keep_blk) p_rdata = kq;
     end

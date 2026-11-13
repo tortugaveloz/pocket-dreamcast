@@ -7,6 +7,7 @@
 #include "verilated.h"
 #include "Vdc_sys___024root.h"
 #include "Vdc_sys_dc_sys.h"
+#include "Vdc_sys_dc_top__Fz1_FBz1_Oz1.h"
 #include "sdram_chip.h"
 #include <cstdio>
 #include <cstring>
@@ -43,6 +44,8 @@ int main(int argc, char **argv)
     m->rst_n = 1;
     auto *R = m->rootp->dc_sys;
     std::map<uint32_t, long> rd_zero, wr_drop, pcs; std::vector<uint32_t> lastpc;
+    std::vector<std::pair<uint64_t, uint32_t>> firstvisit; std::map<uint32_t, bool> seen; long ntr = 0; uint64_t trfrom = getenv("BUSTRACE") ? strtoull(getenv("BUSTRACE"), 0, 10) : ~0ull; bool bustrace = false;
+    uint32_t rd_pend_addr = 0; bool rd_pend = false;
     long chip_err = 0, nvr = 0, nvw = 0;
     bool vbusy = false; uint32_t vaddr = 0; int vbeats = 0, vsent = 0; uint64_t vdue = 0; bool vv32 = false;
     uint32_t pc = 0;
@@ -54,6 +57,7 @@ int main(int argc, char **argv)
             for (int b = 0; b < 8; b++) d |= (uint64_t)vram[vidx(vv32, a + b)] << (8 * b);
             m->vram_rd_valid = 1; m->vram_rd_data = d; m->vram_rd_last = vsent == vbeats - 1;
         }
+        bustrace = cyc >= trfrom;
         m->rtc_set = cyc == 20; m->rtc_val = 0x5A5A1234;
         uint16_t dq = 0;
         chip.step((long)cyc, m->pad_cke, m->pad_ras_n, m->pad_cas_n, m->pad_we_n, m->pad_ba, m->pad_a, m->pad_dqm, m->pad_dq_oe, m->pad_dq_o, dq,
@@ -66,6 +70,9 @@ int main(int argc, char **argv)
             bool known = (a < 0x00220000) || ((a >> 8) == 0x5F6C) || ((a >> 23) == 0x3F);
             if (!known) rd_zero[a]++;
         }
+        if (bustrace && R->ext_wr_req && R->ext_wr_ready && ntr < 3000) { uint32_t a = (uint32_t)R->ext_wr_addr << 3; if (!(a >= 0x200000 && a < 0x220000)) { ntr++; printf("%9llu W %08x %016llx be %02x pc %08x\n", (unsigned long long)cyc, a, (unsigned long long)R->ext_wr_data, R->ext_wr_be, pc); } }
+        if (bustrace && R->ext_rd_req && R->ext_rd_ready) { rd_pend_addr = (uint32_t)R->ext_rd_addr << 3 | (R->ext_rd_a2 ? 4 : 0); rd_pend = rd_pend_addr >= 0x00220000 && ntr < 3000; }
+        if (bustrace && rd_pend && R->ext_rd_valid) { ntr++; printf("%9llu R %08x %016llx pc %08x\n", (unsigned long long)cyc, rd_pend_addr, (unsigned long long)R->ext_rd_data, pc); rd_pend = false; }
         if (R->ext_wr_req && R->ext_wr_ready) {
             uint32_t a = (uint32_t)R->ext_wr_addr << 3;
             bool known = (a >= 0x00200000 && a < 0x00220000) || ((a >> 8) == 0x5F6C) || ((a >> 23) == 0x3F);
@@ -77,7 +84,7 @@ int main(int argc, char **argv)
             uint32_t a = (uint32_t)m->vram_wr_addr << 3; nvw++;
             for (int b = 0; b < 8; b++) if ((m->vram_wr_be >> b) & 1) vram[vidx(m->vram_wr_v32, a + b)] = (m->vram_wr_data >> (8 * b)) & 0xFF;
         }
-        if (m->ret_n) { pc = m->dbg_pc; pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 24) lastpc.erase(lastpc.begin()); }
+        if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
         m->clk = 1; m->eval();
         if (m->exit_v) { printf("exit register written: %08x\n", m->exit_code); break; }
     }
@@ -88,9 +95,20 @@ int main(int argc, char **argv)
         std::sort(v.rbegin(), v.rend()); printf("== %s (%zu addresses):\n", name, v.size());
         for (int i = 0; i < k && i < (int)v.size(); i++) printf("   %08x x%ld\n", v[i].second, v[i].first);
     };
+    printf("== first visits (32-byte blocks), cycle: pc\n"); for (size_t i = 0; i < firstvisit.size() && i < 150; i++) printf("   %9llu %08x\n", (unsigned long long)firstvisit[i].first, firstvisit[i].second);
     top(rd_zero, "ext reads that returned zeros", 30);
     top(wr_drop, "ext writes that were dropped", 30);
     { std::map<uint32_t, long> p2; for (auto &e : pcs) p2[e.first << 4] = e.second; top(p2, "program counters (16-byte blocks) by visits", 12); }
+    {   // the interrupt state at the end
+        auto *T = R->u_top; auto *O = R;
+        printf("== CPU sr.bl %d sr.imask %d sr.md %d vbr %08x\n", (int)T->u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__core__DOT__sr_imask, (int)T->u_cpu__DOT__core__DOT__sr_md, (uint32_t)T->u_cpu__DOT__core__DOT__vbr);
+        printf("== INTC icr %04x ipra %04x iprb %04x iprc %04x; TMU tstr %x tcr0 %04x tcnt0 %08x tcor0 %08x tcr1 %04x tcr2 %04x; irl_req %d lvl %d\n",
+               O->u_onchip__DOT__icr, O->u_onchip__DOT__ipra, O->u_onchip__DOT__iprb, O->u_onchip__DOT__iprc, O->u_onchip__DOT__tstr,
+               O->u_onchip__DOT__tcr0, O->u_onchip__DOT__tcnt0, O->u_onchip__DOT__tcor0, O->u_onchip__DOT__tcr1, O->u_onchip__DOT__tcr2,
+               (int)T->u_sb__DOT__irl_req, (int)T->u_sb__DOT__irl_lvl);
+        printf("== Holly ISTNRM %06x ISTEXT %x ISTERR %08x; IML2/4/6 NRM %06x %06x %06x\n", T->u_sb__DOT__istnrm, T->u_sb__DOT__istext, T->u_sb__DOT__isterr,
+               (uint32_t)T->u_sb__DOT__m_nrm[0], (uint32_t)T->u_sb__DOT__m_nrm[1], (uint32_t)T->u_sb__DOT__m_nrm[2]);
+    }
     if (getenv("DUMPRAM")) {                                                  // main RAM 0x0C000000.. as the chip holds it
         FILE *o = fopen(getenv("DUMPRAM"), "wb");
         for (uint32_t a = 0; a < (1u << 20); a++) fputc(chip.rd8_main(a), o);

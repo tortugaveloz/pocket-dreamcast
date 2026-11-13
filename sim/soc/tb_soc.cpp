@@ -529,6 +529,16 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 16; i++) w32(ram, 0x1F0000 + 4 * i, par[i]);
 #ifdef SYS
     w32(ram, 0x1F0098, 1);                                  // the flash is there to be written
+    {   // the testbench's disc (docs/periph.md 3): raw sector f byte i = (f * 131 + i * 7 + (i >> 8) * 13 + (i >> 4) * 5) & 255; the TOC byte i = (i * 3 + 1) & 255
+        auto raw = [](uint32_t f, uint32_t i) { return (uint8_t)(f * 131 + i * 7 + (i >> 8) * 13 + (i >> 4) * 5); };
+        auto sumsec = [&](uint32_t f0, uint32_t cnt) {
+            uint32_t sum = 0;
+            for (uint32_t f = f0; f < f0 + cnt; f++) for (uint32_t k = 0; k < 1024; k++) sum += raw(f, 16 + 2 * k) | raw(f, 17 + 2 * k) << 8;
+            return sum; };
+        uint32_t toc = 0; for (uint32_t k = 0; k < 204; k++) toc += ((2 * k * 3 + 1) & 255) | (((2 * k + 1) * 3 + 1) & 255) << 8;
+        uint32_t toc1 = 0; for (uint32_t k = 0; k < 204; k++) toc1 += ((2 * k * 5 + 2) & 255) | (((2 * k + 1) * 5 + 2) & 255) << 8;
+        w32(ram, 0x1F00AC, toc1); w32(ram, 0x1F00A0, toc); w32(ram, 0x1F00A4, sumsec(150, 2)); w32(ram, 0x1F00A8, sumsec(152, 2));
+    }
 #endif
     w32(ram, 0x1F0070, cx1 << 16 | cx0); w32(ram, 0x1F0074, cy1 << 16 | cy0); w32(ram, 0x1F0078, bgpb);
     w32(ram, 0x1F007C, fogcv | (uint32_t)I(0, 255) << 24); w32(ram, 0x1F0080, fm::fogcfg.den | (uint32_t)I(0, 65535) << 16);
@@ -563,6 +573,12 @@ int main(int argc, char **argv) {
     m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0;
     m->pad_btn = 0x0014; m->pad_lt = 0x11; m->pad_rt = 0x22; m->pad_jx = 0x70; m->pad_jy = 0x90; m->pad_j2x = 0x80; m->pad_j2y = 0x80;
     SdramChip chip;
+    // the disc's information block (aux 0x7FF000): the TOCs, the type, the number of TOCs and sessions, the sessions' entries
+    for (uint32_t i = 0; i < 408; i++) { chip.wr8_aux(0x7FF000 + i, (i * 3 + 1) & 255); chip.wr8_aux(0x7FF200 + i, (i * 5 + 2) & 255); }
+    chip.wr8_aux(0x7FF400, 0x80); chip.wr8_aux(0x7FF401, 2); chip.wr8_aux(0x7FF402, 2);
+    for (uint32_t n = 0; n < 4; n++) { chip.wr8_aux(0x7FF408 + 4 * n, 0xA0 + n); chip.wr8_aux(0x7FF409 + 4 * n, 1); chip.wr8_aux(0x7FF40A + 4 * n, 2); chip.wr8_aux(0x7FF40B + 4 * n, 3); }
+    m->disc_present = 1; m->disc_done = 0;
+    uint64_t disc_due = 0; uint32_t disc_f = 0, disc_c = 0;
     // the images come in through the loader port (dc_sys ld_*), beat by beat, the non-zero ones; the CPU is held in reset until done
     std::vector<std::tuple<bool, uint32_t, uint64_t>> ldq;           // main?, byte address, beat
     for (uint32_t a = 0; a < (2u << 20); a += 8) { uint64_t d; memcpy(&d, &rom[a], 8); if (d) ldq.push_back({false, a, d}); }
@@ -624,6 +640,13 @@ int main(int argc, char **argv) {
         if (ldi < ldq.size()) {                             // one beat at a time, random gaps
             if (!m->ld_req && I(0, 2) != 0) { auto &e = ldq[ldi]; m->ld_req = 1; m->ld_main = std::get<0>(e); m->ld_addr = std::get<1>(e) >> 3; m->ld_data = std::get<2>(e); m->ld_be = 0xFF; }
         } else { m->ld_req = 0; if (!m->run) run_cyc = cyc; m->run = 1; }
+        if (m->disc_req) { disc_f = m->disc_fad; disc_c = m->disc_cnt; disc_due = cyc + 300; }     // the bridge fetches sectors
+        m->disc_done = disc_due && cyc == disc_due;
+        if (m->disc_done) {
+            for (uint32_t s2 = 0; s2 < disc_c; s2++) for (uint32_t i = 0; i < 2352; i++)
+                chip.wr8_aux(0x800000 + (((disc_f + s2) & 1023) << 12) + i, (uint8_t)((disc_f + s2) * 131 + i * 7 + (i >> 8) * 13 + (i >> 4) * 5));
+            disc_due = 0;
+        }
         { uint16_t dq = 0;                                  // the SDRAM chip sees the pads as the controller drove them
           chip.step((long)cyc, m->pad_cke, m->pad_ras_n, m->pad_cas_n, m->pad_we_n, m->pad_ba, m->pad_a, m->pad_dqm, m->pad_dq_oe, m->pad_dq_o, dq,
                     [&](const char *e) { if (chip_err++ < 10) printf("cyc %llu: SDRAM chip: %s\n", (unsigned long long)cyc, e); });

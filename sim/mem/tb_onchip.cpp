@@ -62,6 +62,14 @@ struct Model {
                 case 5: return tcor[1]; case 6: return tcnt[1]; case 7: return tcr[1]; case 8: return tcor[2]; case 9: return tcnt[2]; case 10: return tcr[2]; default: return 0; }
         }
         if (blk == 10) { switch (reg6) { case 0: return icr; case 1: return ipr[0]; case 2: return ipr[1]; case 3: return ipr[2]; default: return 0; } }
+        if (blk == 0 && reg6 == 12) {                              // PDTRA: the pins
+            uint32_t pc = keep.count(0 << 6 | 11) ? keep[0 << 6 | 11] : 0, pd = keep.count(0 << 6 | 12) ? keep[0 << 6 | 12] & 0xffff : 0, v = 0;
+            for (int i = 0; i < 16; i++) v |= (((pc >> (2 * i)) & 1) ? (pd >> i) & 1 : (i == 8 || i == 9 ? 0 : 1)) << i;
+            bool o0 = pc & 1, o1 = (pc >> 2) & 1;                  // pins 0 and 1 are wired together
+            if (!o0) v = (v & ~1u) | (o1 ? (pd >> 1) & 1 : 1);
+            if (!o1) v = (v & ~2u) | (o0 ? ((pd & 1) << 1) : 2);
+            return v;
+        }
         if (blk == 13 && reg6 == 4) return 0x60;
         static const int kb[] = {0, 4, 8, 9, 12, 13, 14};
         for (int k : kb) if ((int)blk == k) return keep.count(blk << 6 | reg6) ? keep[blk << 6 | reg6] : 0;

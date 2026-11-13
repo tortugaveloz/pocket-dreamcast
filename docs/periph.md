@@ -78,18 +78,34 @@ rule; every interrupt output and register read compared every clock, 3 seeds of 
 (`onchip_*` in `tools/mem_mutations.txt`), 10 caught. `tests/soc/smoke.S` part H runs TMU channel 0 to underflow through the
 CPU's own loads and stores on `dc_sys`.
 
-## 3. GD-ROM: **not built**
+## 3. GD-ROM and the G1 bus (`rtl/soc/dc_g1.sv`, `dc_hstore.sv`)
 
-The sources available give the register addresses and bits of the G1 bus's ATA block (`0x005F7018`, `0x005F7080-0x005F709C`:
-KallistiOS `g1ata.c`), its status bits, the G1 DMA registers (`0x005F7404-0x005F7418`, `0x005F74B8`), the interrupts (ISTEXT bit 0
-for the drive, ISTNRM bit 14 for the DMA end), and the BIOS-level command and status structures (`cdrom.c`, `syscalls.h`).
-They **do not** give the PACKET protocol of the drive (the opcodes and their parameters, the interrupt-reason bits, the byte
-count handshake, the REQ_STAT / REQ_SES / CD_INFO answers, the GET_TOC wire format): KallistiOS goes through the BIOS
-system calls and says so. The BIOS drives the drive with those packets, so a GD-ROM that boots a game cannot be written from
-what has been read without inventing it. Reads of `0x005F7xxx` give zeros and writes are dropped (`ext_*`).
-Open question for the owner: the only public implementation of the drive's side that is known (`zeldin/iceGDROM`, an FPGA
-GD-ROM replacement) is source code, not documentation; whether it may be read, or another document supplied, is a decision on
-the clean-room rule.
+**Sources.** The registers, bits and DMA sequence are KallistiOS's (`g1ata.c`, `g1ata.h`, `asic.h`: public, read 2026-11-13). The drive's side of
+the protocol is not in any document that was found, so the owner allowed (2026-11-13) reading `zeldin/iceGDROM`, an open FPGA replacement for the drive
+(GPL-3.0), **as a reference for behaviour**: `dc_g1.sv` is written from the facts below, not from that code, and what that firmware does is what an
+emulated drive does, not necessarily what a real one does (unchecked against hardware).
 
-What is ready for it once the protocol is known: the disc buffer in the SDRAM's aux space (docs/mem.md 1), a bridge master
-on `dc_bmux` (index 2, reserved), and the DMA end interrupt (ISTNRM bit 14 is an input of `dc_top`'s `sb_nrm_in`).
+**What is built**
+* The ATA-style block `0x005F7018` (alternate status / device control), `0x5F7080` data (16-bit), `0x5F7084` error / features, `0x5F7088` interrupt
+  reason / sector count, `0x5F708C` sector number, `0x5F7090/94` byte count, `0x5F7098` drive select, `0x5F709C` status (a read clears the interrupt) / command.
+  The unit's status byte is in the sector-number register (disc type | 2; 6 with no disc).
+* Commands: `0xA0` PACKET (interrupt reason 1, status 0x58, six words in, status 0xD0 while it decodes), `0xEF` SET FEATURES (transfer mode 3 accepted),
+  everything else aborted (error 0x04, status 0x51). A command's end: interrupt reason 3, status 0x50 (0x51 with an error), INTRQ (= ISTEXT bit 0 while
+  nIEN is clear). A data-in phase: interrupt reason 2, byte count, status 0x58, INTRQ; after the last word of the chunk status 0xD0 and the next chunk.
+* Packet opcodes: `0x00`, `0x70` (accepted, nothing), `0x71` (six bytes `BA 06 0D CA 6A 1F`), `0x11` REQ_MODE (address 18 length 8 -> "Rev 5.07"; address 0 length 10 -> zeros),
+  `0x12` SET_MODE (10 bytes taken and dropped), `0x13` REQ_ERROR (10 zero bytes), `0x14` GET_TOC (408 bytes from the disc's information block, selector 0 or 1),
+  `0x15` REQ_SES (six bytes: status nibble, 0, the session's 4-byte entry), `0x20`/`0x21` CD_PLAY/CD_SEEK (acknowledged: no audio), `0x30` CD_READ
+  (FAD or MSF start, 16-bit count; data select bit 4 = 2352 raw bytes, else 2048 of user data at offset 16 of the raw sector (24 with bit 6 on an XA disc)),
+  `0x40` CD_SCD (zeros of the asked length; the sub-code is not modelled). `0x10` REQ_STAT is not implemented there either: the status is the sector-number register.
+* CD_READ over **PIO** (a chunk of at most 512 bytes at a time) and over **DMA** (`0x5F7404` address, `0x5F7408` length, `0x5F740C` direction, `0x5F7414` enable,
+  `0x5F7418` start / busy; the sectors go to the main RAM a beat at a time; the end raises ISTNRM bit 14, then the drive's INTRQ). `0x5F74EC` (the bus
+  protection's check) reads 3 "passed"; the other registers of Holly's G1/G2/PVR-DMA ranges (`dc_hstore`: 16 pages of 256 bytes) keep what is written.
+* The disc comes from the system (docs/remaining.md 4): an information block (TOCs, type, sessions) and a ring of 1,024 raw sectors in the SDRAM's aux space,
+  filled on request through `disc_req` / `disc_done` by whoever has the file (the APF bridge; the testbench in simulation).
+
+**Not built / not known**: audio (CD_PLAY, sub-code), `IDENTIFY PACKET DEVICE`, `DEVICE RESET`, `EXECUTE DEVICE DIAGNOSTIC`, any timing of the drive (a seek, a spin-up),
+error injection, form-2 / mode-2 sector formats other than the two listed, the exact reset signature a real drive shows, 8-bit and 32-bit accesses to the data register.
+
+**Verification**: `tests/soc/smoke.S` part I on `dc_sys` with a synthetic disc (sector byte = f * 131 + i * 7, TOC bytes patterned, sums of 16-bit words computed in C++
+by the testbench): the unit's status, TEST UNIT READY, REQ_MODE, REQ_SES, both TOCs, two sectors by PIO, two by DMA, the DMA end in ISTNRM bit 14.
+`SYS=1 tools/soc_mutate.sh` with the 10 `g1_*` mutations of `tools/sys_mutations.txt`.
