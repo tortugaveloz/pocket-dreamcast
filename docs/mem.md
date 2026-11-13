@@ -114,12 +114,39 @@ counter (150 us); the clocks (clk 100 MHz, clkp = clk / 2 with the edges togethe
 clk_74a) are its inputs: they come from the APF stage's PLL, which is not in this repository. `quartus/pocket.sdc`,
 `POCKET=1 NO_PARTS=1 tools/soc_fits.sh "1 2 3 4"` fits it.
 
-## 4. Not verified / open
+## 4. A finding: the sound RAM on the SDRAM is too slow for the AICA as built
+
+`sim/aica/tb_top.cpp` is the sound block's own bench (docs/aica.md 8.4: every sample's outputs against the three C++ models).
+Its sound RAM is a mock that answers after a wait; two experiments were added: `LATFIX=n` (every access takes exactly n clocks to
+be answered) and `make top_sdr` (`-DSDR`: the same block with its sound RAM behind `dc_sdram` lane S and the chip model,
+`sim/aica/aica_sdr.sv`). Results, seeds 1-7, 250 samples:
+
+| Sound RAM | Result |
+|---|---|
+| mock, random wait 0 to 12 clocks | equal (what docs/aica.md 8.3 had verified) |
+| mock, **every** access answered after 4, 5, 6, 7 clocks | equal |
+| mock, every access answered after **8** clocks | values differ from sample ~33 on (seeds 1, 2, 4, 5; seed 3: the DSP's steps are not over at the next sample); only seeds with few effects (6, 7) stay equal |
+| mock, every access after 10, 12 clocks | the DSP's steps are not over at the next sample |
+| `dc_sdram` lane S + chip model | all seeds 1-6 differ at sample 32-38; a read's word is always the plain memory's (checked at every answer: the memory is right, **the time is wrong**) |
+
+The controller answers in 6 clocks when the row is open and in 10 or more when it is not, and with 64 channels each reading
+its own stream, nearly every access is a row miss. So the AICA as built needs **a sound RAM that answers within 7 clocks every
+time**, and the SDRAM cannot give that (tRP + tRCD + CL alone are 7 from the command). Ways out, not done:
+
+1. **Make the channel engine latency-tolerant**: start the memory read at the beginning of the channel's turn (about 30 clocks of
+   work are available; docs/aica.md 3.6 listed it as open) and give the DSP's read the same early start. Then 15 to 20 clocks
+   of latency cost nothing. This changes the verified engine and the DSP (their models stay; their 100+ mutations are re-run).
+2. **A sound-RAM read cache** in front of lane S (direct-mapped lines of 8 words in M10K, filled with a burst): a stream's next
+   words hit after the first miss (2-3 clocks); the misses (about 1 in 8 PCM reads, 1 in 32 ADPCM) still take 10+, so this alone
+   does not meet the 7-clock rule either, only together with 1. Cost about 1 M10K and 150 ALMs.
+3. Keep 2 MiB of fast memory: not available (the SRAM chip is 256 KiB; the M10Ks are used).
+
+Until one of these is done, **the sound would play but not be right** on this memory (the values differ, as the bench shows).
+
+## 5. Not verified / open
 
 * No timing closure of the pads: the SDRAM clock's phase and the input capture (`RL`) are the pins' wrapper's, to be tuned on the
   board; nothing of the memory has been on hardware.
-* The sound RAM's latency with the real AICA traffic (64 channels, the DSP) has not been measured, only with random
-  traffic (above). The channels' "3 clocks a memory read" budget (docs/aica.md 3.6) is not met by this memory (6 at best): a
-  fully loaded sample comes late (the next pass starts at once; none is lost).
+* The sound RAM: section 4 (a finding, not a pass).
 * GPU speed with the real video memory (above).
 * The chips' power-up wait (`wake`) comes from a counter in the top level (APF stage).

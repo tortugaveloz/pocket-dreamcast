@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vpins.py <top> <rtl dir> : print VIRTUAL_PIN assignments for every port of <top> except clk."""
+"""vpins.py <top> <rtl dir> : print VIRTUAL_PIN assignments for every port of <top> except the clocks (clk, clkp, clk_dram, clk_74a) and the chips' clock outputs, which are real pins (a DDR output cannot drive a virtual one)."""
 import re, sys, glob
 top, d = sys.argv[1], sys.argv[2]
 src = ''.join(open(f).read() for f in sorted(glob.glob(d + '/*.sv')))
@@ -32,4 +32,4 @@ for decl in re.split(r',(?=\s*(?:input|output|inout))', hdr):
     if mm:
         for nm in re.split(r'\s*,\s*', mm.group(1)): names.append(nm)
 for nm in names:
-    if nm != 'clk': print(f'set_instance_assignment -name VIRTUAL_PIN ON -to {nm}')
+    if nm not in ('clk', 'clkp', 'clk_dram', 'clk_74a', 'dram_clk', 'cram0_clk', 'cram1_clk'): print(f'set_instance_assignment -name VIRTUAL_PIN ON -to {nm}')

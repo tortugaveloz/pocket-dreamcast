@@ -2,8 +2,8 @@
 // system's 100 MHz, CL 3, burst length 1: one command and one 16-bit word a clock. Docs: docs/mem.md.
 //
 // Two lanes share the command bus, each with its own banks so that neither closes the other's rows:
-//   S  the sound RAM (aica_top's port: 16-bit words, req held until ack), bank 3, 2 MiB. It goes first at every
-//      choice (the effects DSP needs an answer in 12 clocks);
+//   S  the sound RAM (aica_top's port: 16-bit words, req held until ack; taken into registers in a clock), bank 3, 2 MiB. It
+//      goes first at every choice (the effects DSP needs an answer in 12 clocks);
 //   M  everything else, in 64-bit beats with `sh4_top`'s channel protocol, from two clients: A the CPU's main RAM and
 //      B the others (the boot ROM and flash image, the DMA engines, the loader). B names the space with b_*_main: 1 the
 //      main RAM (as A), 0 the "aux" space (bank 2: the images and the disc buffer).
@@ -197,13 +197,25 @@ module dc_sdram #(
     end
 
     // ---------------------------------------------------------------------------------------- lane S: the sound RAM
-    logic s_busy, s_wack;                       // taken and not answered; a write's answer is a clock after it goes out
-    assign s_v   = snd_req && !s_busy && ready;
-    assign s_we  = snd_we;
-    assign s_row = {3'b000, snd_addr[19:10]};
-    assign s_col = snd_addr[9:0];
-    assign s_wd  = snd_wdata;
-    assign s_dqm = ~snd_be;
+    // The request is taken into registers first (a clock): the sound block's request is the output of its arbitration, a
+    // path of several levels, and the decision below also reads the open rows.
+    logic s_busy, s_wack;                       // issued and not answered; a write's answer is a clock after it goes out
+    logic s_have, s_we_q;
+    logic [1:0]  s_be_q;
+    logic [19:0] s_addr_q;
+    logic [15:0] s_wd_q;
+    wire  s_take = snd_req && !s_have && !s_busy && ready;
+    always_ff @(posedge clk) begin
+        if (s_take) begin s_have <= 1'b1; s_we_q <= snd_we; s_be_q <= snd_be; s_addr_q <= snd_addr; s_wd_q <= snd_wdata; end
+        if (taken_s) s_have <= 1'b0;
+        if (rst) s_have <= 1'b0;
+    end
+    assign s_v   = s_have;
+    assign s_we  = s_we_q;
+    assign s_row = {3'b000, s_addr_q[19:10]};
+    assign s_col = s_addr_q[9:0];
+    assign s_wd  = s_wd_q;
+    assign s_dqm = ~s_be_q;
 
     // ---------------------------------------------------------------------------------------- lane M: the beats
     function automatic logic [22:0] map(input logic main, input logic [23:3] a);      // {bank, row, column of the beat}

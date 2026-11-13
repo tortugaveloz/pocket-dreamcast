@@ -624,7 +624,9 @@ CD's sample and the 44.1 kHz output.
 * The channels' pass must end within its sample, and it does (the worst measured in the bench: clock 588 of 2,267
   with 15 channels reading and memory answers within 4 clocks).
 * The DSP needs a memory answer within 12 clocks (5.5). In this block alone the wait is the memory's latency plus an
-  access in flight: the system's sound RAM must answer in about 5 clocks. Not yet checked against `dc_top`'s memory.
+  access in flight: the system's sound RAM must answer in about 5 clocks. **Checked against the SDRAM controller on
+  2026-11-13 (docs/mem.md 4): the bench is equal up to a fixed answer time of 7 clocks and differs from 8; the SDRAM
+  answers in 6 on a row hit and 10 or more on a miss, so it fails.** The fix is in the engine (a read started early).
 * A register write takes effect in the clock it reaches its block: one in the middle of the channels' pass or of the
   DSP's steps changes part of that sample. The bench writes the registers the models see between passes only.
 
