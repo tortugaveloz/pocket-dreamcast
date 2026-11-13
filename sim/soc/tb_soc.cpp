@@ -572,7 +572,7 @@ int main(int argc, char **argv) {
     long chip_err = 0;
     int snd_wait = -1; uint32_t snd_rng = 0, snd_acc = 0, snd_shown = 0; long nsmp = 0, nsnd = 0, snd_bad = 0;
 #else
-    m->rst_n = 0; m->man_rst_n = 1; m->sb_nrm_in = 0; m->sb_ext_in = 0; m->sb_err_in = 0; m->nmi_in = 0;
+    m->rst_n = 0; m->man_rst_n = 1; m->sb_nrm_in = 0; m->sb_ext_in = 0; m->sb_err_in = 0; m->nmi_in = 0; m->x_irq_req = 0; m->x_irq_lvl = 0; m->x_irq_code = 0;
     m->ram_rd_ready = 0; m->ram_rd_valid = 0; m->ram_wr_ready = 0; m->vram_rd_ready = 0; m->vram_rd_valid = 0;
     m->vram_wr_ready = 0; m->ext_rd_ready = 0; m->ext_rd_valid = 0; m->ext_wr_ready = 0;
     m->snd_ack = 0; m->snd_rdata = 0; m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0;
