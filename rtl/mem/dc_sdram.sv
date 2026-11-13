@@ -21,7 +21,7 @@
 module dc_sdram #(
     parameter int T_INIT = 20000,
     parameter int T_REFI = 700,
-    parameter int RL     = 5
+    parameter int RL     = 6
 ) (
     input  wire         clk,
     input  wire         rst,
@@ -113,7 +113,11 @@ module dc_sdram #(
     wire         s_cas = run_ok && !ref_due && s_v && s_hit && ca[3] >= T_RCD && (!s_we || cr >= T_R2W);
     wire         s_pre = run_ok && !ref_due && s_v && open[3] && !s_hit && ca[3] >= T_RAS && cw[3] >= T_WRP;
     wire         s_act = run_ok && !ref_due && s_v && !open[3] && cp[3] >= T_RP && cact >= T_RRD;
-    wire         m_hit = open[m_bank] && row[m_bank] == m_row;
+    // (the open row of the bank asked, by a case: indexed by a variable Quartus made a RAM of the four registers, and its read
+    //  was a path of the pads)
+    logic [12:0] m_orow;
+    always_comb case (m_bank) 2'd0: m_orow = row[0]; 2'd1: m_orow = row[1]; 2'd2: m_orow = row[2]; default: m_orow = row[3]; endcase
+    wire         m_hit = open[m_bank] && m_orow == m_row;
     wire         m_cas = run_ok && !ref_due && m_v && m_hit && ca[m_bank] >= T_RCD && (!m_we || cr >= T_R2W);
     wire         m_pre = run_ok && !ref_due && m_v && open[m_bank] && !m_hit && ca[m_bank] >= T_RAS && cw[m_bank] >= T_WRP;
     wire         m_act = run_ok && !ref_due && m_v && !open[m_bank] && cp[m_bank] >= T_RP && cact >= T_RRD;
@@ -164,18 +168,26 @@ module dc_sdram #(
         end
     end
 
+    logic [2:0]  cmd_q;
+    logic [12:0] cmd_a_q;
+    logic [1:0]  cmd_ba_q, cmd_dqm_q;
+    logic [15:0] cmd_wd_q;
+    logic        cmd_wr_q;
     always_ff @(posedge clk) begin
         // the pads
-        pad_ras_n <= cmd[2]; pad_cas_n <= cmd[1]; pad_we_n <= cmd[0];
-        pad_a <= cmd_a; pad_ba <= cmd_ba;
-        pad_dq_o <= cmd_wd; pad_dq_oe <= cmd_wr; pad_dqm <= cmd_wr ? cmd_dqm : 2'b00;
+        // (the command goes through a register of its own before the pads: the decision above is several levels, and the pads' registers
+        //  sit in the I/O cells -- the extra clock is in RL)
+        cmd_q <= cmd; cmd_a_q <= cmd_a; cmd_ba_q <= cmd_ba; cmd_wd_q <= cmd_wd; cmd_wr_q <= cmd_wr; cmd_dqm_q <= cmd_dqm;
+        pad_ras_n <= cmd_q[2]; pad_cas_n <= cmd_q[1]; pad_we_n <= cmd_q[0];
+        pad_a <= cmd_a_q; pad_ba <= cmd_ba_q;
+        pad_dq_o <= cmd_wd_q; pad_dq_oe <= cmd_wr_q; pad_dqm <= cmd_wr_q ? cmd_dqm_q : 2'b00;
         // timers
         for (int b = 0; b < 4; b++) begin ca[b] <= sat(ca[b]); cp[b] <= sat(cp[b]); cw[b] <= sat(cw[b]); end
         cr <= sat(cr); cact <= sat(cact);
         if (wait_c != 15'd0) wait_c <= wait_c - 15'd1;
         if (refi_c != 10'd0 && st == S_RUN) refi_c <= refi_c - 10'd1;
         if (st == S_RUN && refi_c == 10'd0) ref_due <= 1'b1;
-        if (cmd_act) begin open[cmd_bank] <= 1'b1; row[cmd_bank] <= cmd_a; ca[cmd_bank] <= 4'd1; cact <= 4'd1; end
+        if (cmd_act) begin open[cmd_bank] <= 1'b1; begin for (int b = 0; b < 4; b++) if (cmd_bank == 2'(b)) row[b] <= cmd_a; end ca[cmd_bank] <= 4'd1; cact <= 4'd1; end
         if (cmd_pre1) begin open[cmd_bank] <= 1'b0; cp[cmd_bank] <= 4'd1; end
         if (cmd_preall) begin open <= 4'd0; for (int b = 0; b < 4; b++) cp[b] <= 4'd1; end
         if (cmd_rd) cr <= 4'd1;
@@ -190,6 +202,7 @@ module dc_sdram #(
         if (g_rref) begin ref_due <= 1'b0; refi_c <= 10'(T_REFI); wait_c <= 15'(T_RFC - 1); end
         if (rst) begin
             st <= S_POWER; wait_c <= 15'(T_INIT); open <= 4'd0; ready <= 1'b0; ref_due <= 1'b0; refi_c <= 10'(T_REFI);
+            cmd_q <= C_NOP; cmd_wr_q <= 1'b0;
             pad_cke <= 1'b1; pad_ras_n <= 1'b1; pad_cas_n <= 1'b1; pad_we_n <= 1'b1; pad_dq_oe <= 1'b0; pad_dqm <= 2'b11;
             for (int b = 0; b < 4; b++) begin ca[b] <= 4'hF; cp[b] <= 4'hF; cw[b] <= 4'hF; end
             cr <= 4'hF; cact <= 4'hF;

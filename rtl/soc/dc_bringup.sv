@@ -95,7 +95,8 @@ module dc_bringup_core #(
     logic [3:0]  hung, done_once;
     logic [21:0] hang_c;
     wire  [21:0] n_rg = rg == 2'd0 ? 22'(N_A) : rg == 2'd1 ? 22'(N_B) : rg == 2'd2 ? 22'(N_S) : 22'(N_PS);
-    wire  [63:0] want = pat(ad, pass, rg);
+    logic [63:0] want;                          // the pattern of the step, registered (it is stable in E_WW / E_RW: the states E_W / E_R before them take one clock)
+    always_ff @(posedge clk) want <= pat(ad, pass, rg);
     logic [63:0] got;
     logic        rq_sent;                       // the request of the step has been accepted (a read waits for its data)
     wire         last = ad == n_rg - 22'd1;
@@ -213,12 +214,14 @@ module dc_bringup_core #(
         endcase
     end
     wire inner = x[4:0] >= 5'd2 && x[4:0] < 5'd30 && y[4:0] >= 5'd2 && y[4:0] < 5'd30;
+    logic [1:0] code_q;
+    always_ff @(posedge clk) code_q <= code;       // (the coordinates hold for 3 clocks or more: the decode has one to settle)
     always_ff @(posedge clk) if (ce) begin
         vid_de <= act;
         vid_hs <= hc < 10'd62;
         vid_vs <= vc < 10'd6;
         vid_rgb <= !act ? 24'h0 : !inner ? 24'h101010 :
-                   code == 2'd0 ? 24'h383838 : code == 2'd1 ? 24'h20C020 : code == 2'd2 ? 24'hE02020 : 24'hF0F0F0;
+                   code_q == 2'd0 ? 24'h383838 : code_q == 2'd1 ? 24'h20C020 : code_q == 2'd2 ? 24'hE02020 : 24'hF0F0F0;
     end
 
     // ---------------------------------------------------------------------------------------- the tone

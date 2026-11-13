@@ -465,7 +465,8 @@ module core_top (
     if (!rs_s[3]) rcnt <= 0;
     else if (rcnt != 16'hFFFF) rcnt <= rcnt + 1;
   end
-  wire rst_n = rcnt == 16'hFFFF;               // ~0.65 ms after the PLLs lock
+  reg rst_n = 0;                               // registered: it fans out to the whole console; ~0.65 ms after the PLLs lock
+  always @(posedge clk) rst_n <= rcnt == 16'hFFFF;
   wire man_rst_n = mr_s[1];
 
   ////////////////////////////////////////////////////////////////////////////////////////
