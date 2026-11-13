@@ -149,7 +149,7 @@ module dc_sys #(
     // the image's place in the aux space: the ROM at 0, the flash at 0x200000
     wire  [23:3] rd_img_a = {2'b00, rd_flash, rd_rom ? ext_rd_addr[20:3] : {4'b0, ext_rd_addr[16:3]}};
     // reads of the blocks without a register: zeros (the beats of a burst the same)
-    typedef enum logic [2:0] { X_IDLE, X_ZERO, X_IMG, X_PB, X_PB2, X_PBR } xs_t;
+    typedef enum logic [2:0] { X_IDLE, X_ZERO, X_IMG, X_PB, X_PB2, X_PB3, X_PBR } xs_t;
     xs_t         xs;
     logic [1:0]  xcnt;
     logic        xburst;
@@ -173,7 +173,11 @@ module dc_sys #(
             end
             X_IMG: if (mrd_valid[0] && bm_rd_last) xs <= X_IDLE;
             X_PB: xs <= X_PB2;                          // (the strobe; a RAM behind it answers in the next clock)
-            X_PB2: begin pbq <= pb_rdata; xs <= X_PBR; end
+            // (the read data of the blocks is registered first, then selected: the decode of the address and the blocks' own muxes were a
+            //  path of their own, 10 ns)
+            X_PB2: begin rq_mp <= mp_rdata; rq_oc <= pb_dmac && dm_c_hit ? dm_c_rdata : oc_rdata; rq_hr <= g1_hit ? g1_rdata : dm_h_hit ? dm_h_rdata : hs_rdata;
+                         sq_mp <= pb_mp; sq_oc <= pb_oc; sq_hr <= pb_hr; xs <= X_PB3; end
+            X_PB3: begin pbq <= sq_mp ? rq_mp : sq_oc ? rq_oc : sq_hr ? rq_hr : 32'd0; xs <= X_PBR; end
             X_PBR: begin
                 xcnt <= xcnt + 2'd1;
                 if (!xburst || xcnt == 2'd3) xs <= X_IDLE;
@@ -213,6 +217,8 @@ module dc_sys #(
     wire  [3:0]  pb_be    = wph ? ext_wr_be[7:4] : ext_wr_be[3:0];
     wire  [31:0] pb_wdata = wph ? ext_wr_data[63:32] : ext_wr_data[31:0];
     logic [31:0] pb_rdata, mp_rdata, oc_rdata;
+    logic [31:0] rq_mp, rq_oc, rq_hr;
+    logic        sq_mp, sq_oc, sq_hr;
     assign pb_rdata = pb_mp ? mp_rdata : pb_oc ? (pb_dmac && dm_c_hit ? dm_c_rdata : oc_rdata) : pb_hr ? (g1_hit ? g1_rdata : dm_h_hit ? dm_h_rdata : hs_rdata) : 32'd0;
     always_ff @(posedge clk) begin
         if (wr_act) wph <= !wph;
