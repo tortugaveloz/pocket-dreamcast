@@ -101,7 +101,10 @@ module dc_vram_arb (
     logic        rbusy, r_g, rpref_g, rsp_v, rsp_g;
     // (from registers only: gpu_top's texel cache uses its ready late in the clock. A write accepted in the same clock
     // is queued behind the read: it is not presented while the read request waits)
-    wire  rd_free = !rq_v && !rbusy && wq_n == 2'd0;
+    // (and no write burst half way: the memory behind collects a burst's beats before it takes a read, and a write is not presented
+    //  while a read request waits -- a read accepted between two beats of a burst, with the queue empty for the moment, was a deadlock
+    //  of the board: the burst's next beat could not go to the memory, the read could not either)
+    wire  rd_free = !rq_v && !rbusy && wq_n == 2'd0 && !wlock;
     wire  rsel_g  = g_rd_req && (!c_rd_req || rpref_g);
     assign c_rd_ready = rd_free && !rsel_g;
     assign g_rd_ready = rd_free &&  rsel_g;

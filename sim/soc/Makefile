@@ -40,3 +40,8 @@ BB = build_bios$(if $(filter 1,$(FIPR_SER)),_s1,)
 bios: $(BB)/Vdc_sys
 $(BB)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_bios.cpp ../mem/sdram_chip.h
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --public-flat-rw -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BB) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_bios.cpp
+
+# the video-memory arbiter against a slave with dc_vmem's burst rule
+varb: build_varb/Vdc_vram_arb
+build_varb/Vdc_vram_arb: ../../rtl/soc/dc_vram_arb.sv tb_varb.cpp
+	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module dc_vram_arb --Mdir build_varb ../../rtl/soc/dc_vram_arb.sv tb_varb.cpp

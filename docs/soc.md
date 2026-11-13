@@ -1052,3 +1052,14 @@ blocks, only on `sh4_top`'s and `gpu_top`'s ports (docs/cpu.md 3.6, docs/gpu.md 
 The mutate scripts (`mutate.sh`, `gpu_mutate.sh`, `soc_mutate.sh`) name in their last line the mutations they could not
 run (the old text not in the RTL any more, or a build that failed) and exit non-zero for them: until 2026-11-10 they
 skipped those without counting them, and eleven of the GPU's list had gone unrun that way (docs/gpu.md 9).
+
+### 6.24 2026-11-13: a deadlock of the video-memory arbiter, found on the board (docs/apf.md)
+
+With the console on the Pocket (no sound block: `AICA_NULL`, `DBG_OVERLAY` showing the CPU's and the glue's state as squares) the BIOS ran about a
+minute, then the CPU stopped: pipeline empty, fetch waiting, the write queue of `dc_top` full with a tile-accelerator write at its head, a CPU
+read waiting for the queue to empty. The tile accelerator was in its binning state waiting for the video-memory write channel; in `dc_vmem` the
+front end was in V_COL (collecting the next beats of a write burst) with a read request standing at its port. The arbiter (`dc_vram_arb`) took a
+read between two beats of a burst while its queue was empty for the moment (the TA's beats come with gaps); `dc_vmem` takes a read only when idle
+and the arbiter presents no write while a read waits: neither could go. Fix: `rd_free` also needs `!wlock` (no burst half way at the input).
+Bench `sim/soc/tb_varb.cpp` (`make varb`): a slave with `dc_vmem`'s rule and masters whose burst beats come with gaps: without the fix it
+deadlocks in 2,000-2,400 clocks on three seeds out of three, with it 300,000 clocks, three seeds, no deadlock.
