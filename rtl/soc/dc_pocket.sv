@@ -57,6 +57,7 @@ module dc_pocket #(
     output wire  [15:0] aud_l, aud_r,
     output wire  [31:0] dbg_pc,
     output wire  [1:0]  dbg_ret,
+    output wire         dbg_run,                // the CPU is released from reset (a drop of it is a reset)
     output wire  [21:0] dbg_istnrm,
     output wire         ready
 );
@@ -122,5 +123,6 @@ module dc_pocket #(
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il,
         .ret_n(dbg_ret), .dbg_pc, .dbg_istnrm, .sleeping(), .exit_v(), .exit_code());
     assign ready = sd_ready && vm_ready;
+    assign dbg_run = run && vm_ready;
 endmodule
 `default_nettype wire

@@ -32,7 +32,7 @@ module dc_overlay (
     input  wire         clk,
     input  wire         ce, hs, vs, de,
     input  wire  [23:0] rgb,
-    input  wire  [95:0] data,
+    input  wire  [127:0] data,
     output logic        o_hs, o_vs, o_de,
     output logic [23:0] o_rgb
 );
@@ -44,8 +44,8 @@ module dc_overlay (
         else if (pde && !de) y <= y + 10'd1;
         x <= de ? x + 10'd1 : 10'd0;
         o_hs <= hs; o_vs <= vs; o_de <= de;
-        o_rgb <= (de && y < 10'd24 && x < 10'd256) ?
-                 ((x[2:0] == 3'd0 || y[2:0] == 3'd0) ? 24'h000000 : data[95 - (y[4:3] * 32 + x[7:3])] ? 24'hF0F0F0 : 24'h303030) : rgb;
+        o_rgb <= (de && y < 10'd32 && x < 10'd256) ?
+                 ((x[2:0] == 3'd0 || y[2:0] == 3'd0) ? 24'h000000 : data[127 - (y[4:3] * 32 + x[7:3])] ? 24'hF0F0F0 : 24'h303030) : rgb;
     end
 endmodule
 `default_nettype wire

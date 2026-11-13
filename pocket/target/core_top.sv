@@ -498,6 +498,7 @@ module core_top (
   wire        dc_ready;
   wire [31:0] dbg_pc;
   wire [1:0]  dbg_ret;
+  wire        dbg_run;
   wire [21:0] dbg_istnrm;
 
   // the calendar: seconds since 1950 (the Dreamcast's epoch) once, when the Pocket's clock is valid
@@ -544,7 +545,7 @@ module core_top (
       .pad_jx(j1_b[7:0]), .pad_jy(j1_b[15:8]), .pad_j2x(j1_b[23:16]), .pad_j2y(j1_b[31:24]),
       .rtc_set(rtc_set), .rtc_val(rtc_val), .cd_l(16'h0), .cd_r(16'h0),
       .vid_ce(vid_ce), .vid_hs(vid_hs), .vid_vs(vid_vs), .vid_de(vid_de), .vid_rgb(vid_rgb), .vid_field(vid_field), .vid_il(vid_il),
-      .aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r), .dbg_pc(dbg_pc), .dbg_ret(dbg_ret), .dbg_istnrm(dbg_istnrm), .ready(dc_ready));
+      .aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r), .dbg_pc(dbg_pc), .dbg_ret(dbg_ret), .dbg_run(dbg_run), .dbg_istnrm(dbg_istnrm), .ready(dc_ready));
 
   synch_3 s_rdy (dc_ready, core_ready_74, clk_74a);
 
@@ -560,8 +561,12 @@ module core_top (
   // counter and the interrupt status as squares over the picture (rtl/soc/dc_overlay.sv)
   // the values shown are taken once a frame (a picture of a moving value is a blur), and the instructions retired are counted
   reg [31:0] pc_snap = 0, ret_cnt = 0; reg [21:0] ist_snap = 0; reg pvs_q = 0;
+  reg [27:0] pc_max = 0;                         // the highest program counter seen (the part below 0x10000000: 0x8C000000 is RAM, 0xA0000000 is ROM)
+  reg [3:0]  rst_cnt = 0; reg run_q = 0;        // CPU resets (drops of the run signal)
   always @(posedge clk) begin
     ret_cnt <= ret_cnt + dbg_ret;
+    run_q <= dbg_run; if (run_q && !dbg_run && rst_cnt != 4'hF) rst_cnt <= rst_cnt + 1;
+    if (dbg_pc[27:0] > pc_max && dbg_pc[31:29] == 3'b100) pc_max <= dbg_pc[27:0];
     pvs_q <= m_vs;
     if (m_vs && !pvs_q) begin pc_snap <= dbg_pc; ist_snap <= dbg_istnrm; end
   end
@@ -576,7 +581,7 @@ module core_top (
   wire m_ce = is_vga ? vid_ce : fb_ce, m_hs = is_vga ? vid_hs : fb_hs, m_vs = is_vga ? vid_vs : fb_vs, m_de = is_vga ? vid_de : fb_de;
   wire [23:0] m_rgb = is_vga ? vid_rgb : fb_rgb;
   wire o_ce = m_ce, o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  dc_overlay u_ovl (.clk(clk), .ce(m_ce), .hs(m_hs), .vs(m_vs), .de(m_de), .rgb(m_rgb), .data({pc_snap, 10'd0, ist_snap, ret_cnt}),
+  dc_overlay u_ovl (.clk(clk), .ce(m_ce), .hs(m_hs), .vs(m_vs), .de(m_de), .rgb(m_rgb), .data({pc_snap, pc_max[27:0], rst_cnt, ist_snap[21:0], 10'd0, ret_cnt}),
                     .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = m_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
