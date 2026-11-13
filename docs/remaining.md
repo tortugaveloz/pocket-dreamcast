@@ -120,6 +120,15 @@ around the protocol, so that the missing part is a single state machine behind a
   `core_bridge_cmd`): the core asks for a byte range of the disc image's data slot and receives writes through the same `bridge_wr` path as the
   loader, into a ring of 64 sectors (128 KiB) in the aux space; `gd_cmd` waits for `disc_ready(lba)`. The disc image format is a decision (a flat
   2048-byte-sector image per track + a small table of contents file in a second data slot is the cheapest: no container parsing in hardware).
+  **The first real image** (2026-11-13, the owner's copy of a retail disc, a redump-style cue/bin set, kept outside the repository): three tracks,
+  `Track 1` MODE1/2352 = 14,564 raw sectors (34,254,528 bytes; the single-density area, ISO 9660 at sector 16, volume `SONIC_ADV`), `Track 2`
+  audio (2,500,176 bytes = 1,063 sectors), `Track 3` MODE1/2352 (1,185,760,800 bytes = 504,150 sectors; the high-density area, which a GD-ROM
+  starts at LBA 45000). The first 16 sectors' user data (offset 16 of a raw sector, 2,048 bytes) is IP.BIN: `SEGA SEGAKATANA`, maker `SEGA ENTERPRISES`,
+  `GD-ROM1/1`, area `U`, boot file `1ST_READ.BIN`. So the disc source must serve **raw 2352-byte sectors** (the drive's modes return 2048 of user data, 2336, or
+  all 2352: KallistiOS's `cdrom_change_datatype`) from a flat file of sector-ordered tracks, with the table of contents built from the cue (track
+  start sectors; the high-density track's offset is not in the cue and comes from the GD-ROM layout). A 1.2 GB image is 1.2 GB on the SD, read on demand through the
+  bridge; nothing of it fits in the core's memories (the SDRAM's 64 MiB hold the ring only).
+  **It cannot be run today**: it needs the BIOS (not in the repository; the owner's file, loaded as data slot 0) and the drive's protocol (above).
   Latency: an SD read of 64 sectors is in the milliseconds; the console's drive seeks in tens of ms, so software cannot tell.
 * **The gap**: with the protocol known, `gd_cmd` is about 300 lines (command decode, 10 byte-count/interrupt-reason sequences, TOC from the table
   file, REQ_STAT/REQ_SES/CD_INFO canned from it); with only the BIOS system calls (KallistiOS) one could instead **replace the BIOS's GD
