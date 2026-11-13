@@ -7,7 +7,7 @@
 #include "verilated.h"
 #include "Vdc_sys___024root.h"
 #include "Vdc_sys_dc_sys.h"
-#include "Vdc_sys_dc_top__Fz1_FBz1_Oz1.h"
+#include "Vdc_sys_dc_top__Fz1_FBz2_Oz1.h"
 #include "sdram_chip.h"
 #include <cstdio>
 #include <cstring>
@@ -40,6 +40,7 @@ int main(int argc, char **argv)
     m->vram_rd_ready = 0; m->vram_rd_valid = 0; m->vram_wr_ready = 1; m->pad_dq_i = 0;
     m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0; m->pad_btn = 0; m->pad_lt = 0; m->pad_rt = 0;
     m->pad_jx = 0x80; m->pad_jy = 0x80; m->pad_j2x = 0x80; m->pad_j2y = 0x80;
+    long v_ce = 0, v_de = 0, v_vs = 0, v_hs = 0; bool v_pvs = false, v_phs = false;
     for (int i = 0; i < 8; i++) { m->clk = 0; m->eval(); m->clk = 1; m->eval(); }
     m->rst_n = 1;
     auto *R = m->rootp->dc_sys;
@@ -86,8 +87,12 @@ int main(int argc, char **argv)
         }
         if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
         m->clk = 1; m->eval();
+        if (m->vid_ce) { v_ce++; if (m->vid_de) v_de++; }
+        if (m->vid_vs && !v_pvs) v_vs++; v_pvs = m->vid_vs;
+        if (m->vid_hs && !v_phs) v_hs++; v_phs = m->vid_hs;
         if (m->exit_v) { printf("exit register written: %08x\n", m->exit_code); break; }
     }
+    printf("== video: %ld pixel enables, %ld with DE, %ld VS, %ld HS pulses\n", v_ce, v_de, v_vs, v_hs);
     printf("== %llu cycles, last pc %08x, sleeping %d, video memory reads %ld writes %ld, SDRAM chip errors %ld\n", (unsigned long long)maxcyc, pc, (int)m->sleeping, nvr, nvw, chip_err);
     printf("== last retired pcs:"); for (auto p : lastpc) printf(" %08x", p); printf("\n");
     auto top = [&](std::map<uint32_t, long> &mp, const char *name, int k) {

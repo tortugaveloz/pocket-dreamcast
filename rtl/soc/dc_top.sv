@@ -135,6 +135,7 @@ module dc_top #(
     // ---- observation (OBS = 1, testbench)
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
+    output logic [21:0] dbg_istnrm,
     output logic        sleeping
 );
     // ============================================================================================ reset
@@ -337,7 +338,7 @@ module dc_top #(
     dc_sb u_sb (.clk, .rst, .we(sb_we), .w_pg(h.a[8]), .w_o({h.a[7:3], h_hi}), .w_data(h_word),
                 .r_pg(rs_a[8]), .r_o(rs_a[7:3]), .r_data(sb_rdata),
                 .ev_nrm, .lv_ext(sb_ext_in | {2'b00, a_irq, 1'b0}), .ev_err(sb_err_in),
-                .irl_req, .irl_lvl, .irl_code, .lmmode);
+                .irl_req, .irl_lvl, .irl_code, .lmmode, .dbg_istnrm);
     wire x_wins = x_irq_req && (!irl_req || x_irq_lvl > irl_lvl);
     always_ff @(posedge clk) begin                      // (registered: the CPU's input)
         irq_req <= irl_req || x_irq_req; irq_lvl <= x_wins ? x_irq_lvl : irl_lvl; irq_code <= x_wins ? x_irq_code : irl_code;

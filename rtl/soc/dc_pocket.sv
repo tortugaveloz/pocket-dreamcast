@@ -55,8 +55,15 @@ module dc_pocket #(
     output wire         vid_field, vid_il,
     output wire         aud_valid,
     output wire  [15:0] aud_l, aud_r,
+    output wire  [31:0] dbg_pc,
+    output wire  [21:0] dbg_istnrm,
     output wire         ready
 );
+`ifdef DBG_OVERLAY
+    localparam bit OBS_P = 1'b1;                    // the CPU's program counter is observed (the overlay of the picture)
+`else
+    localparam bit OBS_P = 1'b0;
+`endif
     // ---- SDRAM
     wire [12:0] pad_a; wire [1:0] pad_ba, pad_dqm; wire pad_ras_n, pad_cas_n, pad_we_n, pad_cke, pad_dq_oe;
     wire [15:0] pad_dq_o, pad_dq_i;
@@ -103,7 +110,7 @@ module dc_pocket #(
     wire run = done_s[1] && ld_idle;
     // ---- the console
     wire sd_ready;
-    dc_sys #(.FIPR_SER(FIPR_SER), .OBS(1'b0), .T_INIT(T_INIT)) u_sys (.clk, .rst_n, .man_rst_n, .run(run && vm_ready),
+    dc_sys #(.FIPR_SER(FIPR_SER), .OBS(OBS_P), .T_INIT(T_INIT)) u_sys (.clk, .rst_n, .man_rst_n, .run(run && vm_ready),
         .sdram_ready(sd_ready),
         .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
@@ -112,7 +119,7 @@ module dc_pocket #(
         .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il,
-        .ret_n(), .dbg_pc(), .sleeping(), .exit_v(), .exit_code());
+        .ret_n(), .dbg_pc, .dbg_istnrm, .sleeping(), .exit_v(), .exit_code());
     assign ready = sd_ready && vm_ready;
 endmodule
 `default_nettype wire

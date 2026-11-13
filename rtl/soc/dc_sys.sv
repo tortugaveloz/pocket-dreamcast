@@ -79,6 +79,7 @@ module dc_sys #(
     output logic        vid_il,
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
+    output logic [21:0] dbg_istnrm,
     output logic        sleeping,
     output logic        exit_v,                 // OBS: a write to 0x1FFF0000 (the tests' exit register) and its word
     output logic [31:0] exit_code
@@ -138,7 +139,7 @@ module dc_sys #(
         .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
-        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .sleeping);
+        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_istnrm, .sleeping);
 
     // ---------------------------------------------------------------------------------------- ext routing
     // A = the byte address of the beat (ext_*_addr is A[28:3])

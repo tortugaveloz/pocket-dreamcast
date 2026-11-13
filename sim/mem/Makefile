@@ -35,3 +35,8 @@ bringup: build_bringup/Vdc_bringup_core
 build_bringup/Vdc_bringup_core: ../../rtl/soc/dc_bringup.sv tb_bringup.cpp
 	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module dc_bringup_core -GN_PS=1024 -GN_A=1024 -GN_B=1024 -GN_S=1024 -GN_ROM=256 "-GBIOS_HASH=64'h180f224811807faa" \
 	    --Mdir build_bringup ../../rtl/soc/dc_bringup.sv tb_bringup.cpp
+
+# the debug overlay and the raster of its own (rtl/soc/dc_overlay.sv)
+overlay: build_overlay/Vovl_top
+build_overlay/Vovl_top: ../../rtl/soc/dc_overlay.sv ovl_top.sv tb_overlay.cpp
+	$(VERILATOR) $(VFLAGS) --top-module ovl_top --Mdir build_overlay ../../rtl/soc/dc_overlay.sv ovl_top.sv tb_overlay.cpp

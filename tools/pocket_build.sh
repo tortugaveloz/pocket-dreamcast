@@ -21,6 +21,7 @@ if [ -n "$BRINGUP" ]; then
   echo "set_global_assignment -name VERILOG_MACRO \"BIOS_HASH=$(python3 -I $T/tools/bringup_hash.py "$BRINGUP")\"" >> $D/project/dreamcast.qsf
 fi
 [ -n "$AICA_NULL" ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_NULL=1"' >> $D/project/dreamcast.qsf       # the console without the sound block (docs/apf.md)
+[ -n "$DBG_OVERLAY" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_OVERLAY=1"' >> $D/project/dreamcast.qsf   # the CPU's PC and the interrupt status as squares over the picture
 [ -n "$PHASE_PS" ] && sed -i "s/\"7000 ps\"/\"$PHASE_PS ps\"/" $D/target/dc_pll.v
 cd $D/project
 Q=$QUARTUS_BIN

@@ -496,6 +496,8 @@ module core_top (
   wire        aud_valid;
   wire [15:0] aud_l, aud_r;
   wire        dc_ready;
+  wire [31:0] dbg_pc;
+  wire [21:0] dbg_istnrm;
 
   // the calendar: seconds since 1950 (the Dreamcast's epoch) once, when the Pocket's clock is valid
   reg rtc_valid_s1 = 0, rtc_valid_s2 = 0, rtc_set = 0, rtc_done = 0;
@@ -541,7 +543,7 @@ module core_top (
       .pad_jx(j1_b[7:0]), .pad_jy(j1_b[15:8]), .pad_j2x(j1_b[23:16]), .pad_j2y(j1_b[31:24]),
       .rtc_set(rtc_set), .rtc_val(rtc_val), .cd_l(16'h0), .cd_r(16'h0),
       .vid_ce(vid_ce), .vid_hs(vid_hs), .vid_vs(vid_vs), .vid_de(vid_de), .vid_rgb(vid_rgb), .vid_field(vid_field), .vid_il(vid_il),
-      .aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r), .ready(dc_ready));
+      .aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r), .dbg_pc(dbg_pc), .dbg_istnrm(dbg_istnrm), .ready(dc_ready));
 
   synch_3 s_rdy (dc_ready, core_ready_74, clk_74a);
 
@@ -552,12 +554,34 @@ module core_top (
   always @(posedge clk_vid) rv_s <= {rv_s[2:0], rst_n};
   wire rst_n_vid = rv_s[3];
   wire vf_rd;
+`ifdef DBG_OVERLAY
+  // A build that cannot be looked into: a raster of its own until the console's video is the 27 MHz one, and the CPU's program
+  // counter and the interrupt status as squares over the picture (rtl/soc/dc_overlay.sv)
+  wire fb_ce, fb_hs, fb_vs, fb_de; wire [23:0] fb_rgb;
+  dc_vfall u_vfall (.clk(clk), .rst(!rst_n), .ce(fb_ce), .hs(fb_hs), .vs(fb_vs), .de(fb_de), .rgb(fb_rgb));
+  reg [11:0] ce_w = 0; reg [11:0] ce_n = 0; reg is_vga = 0;
+  always @(posedge clk) begin
+    ce_w <= ce_w + 1;
+    if (vid_ce) ce_n <= ce_n + 1;
+    if (ce_w == 12'hFFF) begin is_vga <= ce_n > 12'd900; ce_n <= 0; end      // 27/100 of 4096 is 1106 pixel enables, 13.5/100 is 553
+  end
+  wire m_ce = is_vga ? vid_ce : fb_ce, m_hs = is_vga ? vid_hs : fb_hs, m_vs = is_vga ? vid_vs : fb_vs, m_de = is_vga ? vid_de : fb_de;
+  wire [23:0] m_rgb = is_vga ? vid_rgb : fb_rgb;
+  wire o_ce = m_ce, o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
+  dc_overlay u_ovl (.clk(clk), .ce(m_ce), .hs(m_hs), .vs(m_vs), .de(m_de), .rgb(m_rgb), .data({dbg_pc, 10'd0, dbg_istnrm}),
+                    .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+  wire        v_ce = m_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
+  wire [23:0] v_rgb = o_rgb_w;
+`else
+  wire        v_ce = vid_ce, v_hs = vid_hs, v_vs = vid_vs, v_de = vid_de;
+  wire [23:0] v_rgb = vid_rgb;
+`endif
   wire [27:0] vf_q;
   wire        vf_empty;
   wire [4:0]  vf_level_w;
-  wire        vf_we = vid_ce && vf_level_w < 5'd14;
+  wire        vf_we = v_ce && vf_level_w < 5'd14;
   afifo #(.W(28), .AW(4)) u_vfifo (
-      .wclk(clk), .wrst(!rst_n), .w_en(vf_we), .w_data({vid_rgb[23:16] , vid_rgb[15:8], vid_rgb[7:0], vid_hs, vid_vs, vid_de, vid_field}),
+      .wclk(clk), .wrst(!rst_n), .w_en(vf_we), .w_data({v_rgb[23:16] , v_rgb[15:8], v_rgb[7:0], v_hs, v_vs, v_de, vid_field}),
       .w_level(vf_level_w),
       .rclk(clk_vid), .rrst(!rst_n_vid), .r_en(vf_rd), .r_data(vf_q), .r_empty(vf_empty));
 

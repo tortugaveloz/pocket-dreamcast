@@ -29,8 +29,10 @@ module dc_sb (
     output logic        irl_req,
     output logic [3:0]  irl_lvl,
     output logic [11:0] irl_code,
-    output logic [1:0]  lmmode
+    output logic [1:0]  lmmode,
+    output logic [21:0] dbg_istnrm              // the normal interrupt status (a debug overlay's)
 );
+    assign dbg_istnrm = istnrm;
     logic [21:0] istnrm;
     logic [31:0] isterr;
     logic [3:0]  istext;
