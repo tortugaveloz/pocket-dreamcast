@@ -40,7 +40,8 @@ module gpu_ta import gpu_ta_pkg::*; (
     output logic        vm_last,
     input  logic        vm_ready,
     output logic [4:0]  irq_list_end,
-    output logic        busy
+    output logic        busy,
+    output logic [7:0]  dbg                     // observation: {state, a half word pending, packet done, drained, vertex done}
 );
     localparam int F_X = 0, F_Y = 1, F_Z = 2, F_U = 3, F_V = 4, F_BASE = 5, F_OFF = 6, F_ZB = 7;
 
@@ -75,6 +76,7 @@ module gpu_ta import gpu_ta_pkg::*; (
     wire         w0_mv = list_open ? mv_list : (w0_list == 3'd1 || w0_list == 3'd3);
     wire         w0_64 = w0_pt == 3'd4 ? (!w0_mv && w0[5:4] == 2'd2 && ((w0[3] && w0[2]) || w0[6])) :
                          w0_pt == 3'd7 ? (mv_list || is_sprite || (g_tex && (g_ct == 2'd1 || g_vol))) : 1'b0;
+    assign dbg = {mst, hi_pend, pk_done, drained, seq_vdone};
     assign ta_ready = mst == M_IN && !hi_pend && !pk_done && drained && !seq_vdone && !seq_reset && !list_init && !list_cont;
     wire         beat = ta_valid && ta_ready;
     wire         first = beat && bcnt == 3'd0;

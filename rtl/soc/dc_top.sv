@@ -136,6 +136,7 @@ module dc_top #(
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
     output logic [31:0] dbg_st,
+    output logic [15:0] dbg_g,                  // the tile accelerator's input state
     output logic [15:0] dbg_q,                  // the glue's state: {read state, its target, write queue, head type, the RAM read channel, the CPU's read channel}
     output logic [21:0] dbg_istnrm,
     output logic        sleeping
@@ -183,7 +184,7 @@ module dc_top #(
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
     gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT)) u_gpu (
-        .clk, .rst,
+        .clk, .rst, .dbg_g,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,
         .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_v32(g_rd_v32), .vm_rd_ready(g_rd_ready),

@@ -75,6 +75,7 @@ module gpu_top #(
     output logic        irq_vblank_in,
     output logic        irq_vblank_out,
     output logic        irq_hblank,
+    output logic [15:0] dbg_g,              // observation: the tile accelerator's input
     // ---- video
     output logic        vid_ce,
     output logic        vid_hs,
@@ -586,10 +587,12 @@ module gpu_top #(
     logic [22:3] tw_addr;
     logic [63:0] tw_data;
     logic [7:0]  tw_be;
+    logic [7:0] ta_dbg;
+    assign dbg_g = {ta_area, ta_valid, tap_ready, y_ready, cmd_v, w_busy, ta_dbg[7:0]};
     gpu_ta u_ta (.clk, .rst, .r_ol_base(r_ta_ol_base[22:2]), .r_ol_limit(r_ta_ol_limit[22:2]), .r_isp_base(r_ta_isp_base),
         .r_isp_limit({1'b0, r_ta_isp_limit[22:7]}), .r_next_opb_init(r_ta_opb_init[22:2]), .r_clip_x(r_ta_clip_x),
         .r_clip_y(r_ta_clip_y), .r_alloc(r_ta_alloc), .r_alloc_down(r_ta_down), .list_init(ta_list_init),
-        .list_cont(ta_list_cont), .next_opb(ta_next_opb), .itp(ta_itp),
+        .list_cont(ta_list_cont), .next_opb(ta_next_opb), .itp(ta_itp), .dbg(ta_dbg),
         .ta_valid(ta_valid && ta_area == 2'd0), .ta_ready(tap_ready), .ta_data(ta_data),
         .vm_req(tw_req), .vm_addr(tw_addr), .vm_data(tw_data), .vm_be(tw_be), .vm_burst(tw_burst), .vm_last(tw_last),
         .vm_ready(wsel_ta && !y_req && vm_wr_ready), .irq_list_end, .busy(ta_busy));
