@@ -500,6 +500,7 @@ module core_top (
   wire [1:0]  dbg_ret;
   wire [31:0] dbg_x;
   wire [31:0] dbg_st;
+  wire [31:0] dbg_y;
   wire        dbg_run;
   wire [21:0] dbg_istnrm;
 
@@ -547,7 +548,7 @@ module core_top (
       .pad_jx(j1_b[7:0]), .pad_jy(j1_b[15:8]), .pad_j2x(j1_b[23:16]), .pad_j2y(j1_b[31:24]),
       .rtc_set(rtc_set), .rtc_val(rtc_val), .cd_l(16'h0), .cd_r(16'h0),
       .vid_ce(vid_ce), .vid_hs(vid_hs), .vid_vs(vid_vs), .vid_de(vid_de), .vid_rgb(vid_rgb), .vid_field(vid_field), .vid_il(vid_il),
-      .aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r), .dbg_pc(dbg_pc), .dbg_ret(dbg_ret), .dbg_run(dbg_run), .dbg_x(dbg_x), .dbg_st(dbg_st), .dbg_istnrm(dbg_istnrm), .ready(dc_ready));
+      .aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r), .dbg_pc(dbg_pc), .dbg_ret(dbg_ret), .dbg_run(dbg_run), .dbg_x(dbg_x), .dbg_st(dbg_st), .dbg_y(dbg_y), .dbg_istnrm(dbg_istnrm), .ready(dc_ready));
 
   synch_3 s_rdy (dc_ready, core_ready_74, clk_74a);
 
@@ -586,7 +587,7 @@ module core_top (
   wire m_ce = is_vga ? vid_ce : fb_ce, m_hs = is_vga ? vid_hs : fb_hs, m_vs = is_vga ? vid_vs : fb_vs, m_de = is_vga ? vid_de : fb_de;
   wire [23:0] m_rgb = is_vga ? vid_rgb : fb_rgb;
   wire o_ce = m_ce, o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  dc_overlay u_ovl (.clk(clk), .ce(m_ce), .hs(m_hs), .vs(m_vs), .de(m_de), .rgb(m_rgb), .data({dbg_pc, pcs0, pcs1, pcs2, dbg_st, dbg_x}),
+  dc_overlay u_ovl (.clk(clk), .ce(m_ce), .hs(m_hs), .vs(m_vs), .de(m_de), .rgb(m_rgb), .data({dbg_pc, pcs0, dbg_st, dbg_x, dbg_y, 32'd0, 32'd0}),
                     .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = m_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;

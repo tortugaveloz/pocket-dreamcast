@@ -136,6 +136,7 @@ module dc_top #(
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
     output logic [31:0] dbg_st,
+    output logic [15:0] dbg_q,                  // the glue's state: {read state, its target, write queue, head type, the RAM read channel, the CPU's read channel}
     output logic [21:0] dbg_istnrm,
     output logic        sleeping
 );
@@ -369,6 +370,7 @@ module dc_top #(
     assign c_rd_addr   = rs_a[22:3];
     assign c_rd_burst  = rs_burst;
 
+    assign dbg_q = {rs, rs_t, wq_n, h.t, ram_rd_req, ram_rd_ready, ram_rd_valid, rd_req, rd_ready};
     always_ff @(posedge clk) begin
         out_v <= 1'b0; out_last <= 1'b0;
         if (rst) begin rs <= R_IDLE; end

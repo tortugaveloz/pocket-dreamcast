@@ -26,6 +26,7 @@ module dc_sdram #(
     input  wire         clk,
     input  wire         rst,
     output logic        ready,
+    output logic [15:0] dbg,                    // {state, ready, refresh due, open banks, a sound request held, issued, the M lane's operation}
     // ---- S: the sound RAM
     input  wire         snd_req,
     input  wire         snd_we,
@@ -215,6 +216,7 @@ module dc_sdram #(
     // The request is taken into registers first (a clock): the sound block's request is the output of its arbitration, a
     // path of several levels, and the decision below also reads the open rows.
     logic s_busy, s_wack;                       // issued and not answered; a write's answer is a clock after it goes out
+    assign dbg = {st, ready, ref_due, open, s_have, s_busy, m_v, s_v, 3'd0};
     logic s_have, s_we_q;
     logic [1:0]  s_be_q;
     logic [19:0] s_addr_q;

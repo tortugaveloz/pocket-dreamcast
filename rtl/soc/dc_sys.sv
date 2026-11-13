@@ -80,6 +80,7 @@ module dc_sys #(
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
     output logic [31:0] dbg_st,
+    output logic [31:0] dbg_y,                  // {the glue's state, the SDRAM controller's}
     output logic [21:0] dbg_istnrm,
     output logic [31:0] dbg_x,                  // the external bus state: {sleeping, state, a read and a write waiting, the read address}
     output logic        sleeping,
@@ -141,7 +142,9 @@ module dc_sys #(
         .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
-        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_istnrm, .sleeping);
+        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_istnrm, .sleeping);
+    logic [15:0] dbg_q, dbg_sd;
+    assign dbg_y = {dbg_q, dbg_sd};
 
     // ---------------------------------------------------------------------------------------- ext routing
     // A = the byte address of the beat (ext_*_addr is A[28:3])
@@ -322,7 +325,7 @@ module dc_sys #(
     assign ld_ready = mwr_ready[3];
 
     // ---------------------------------------------------------------------------------------- the SDRAM
-    dc_sdram #(.T_INIT(T_INIT)) u_sdram (.clk, .rst, .ready(sdram_ready),
+    dc_sdram #(.T_INIT(T_INIT)) u_sdram (.clk, .rst, .ready(sdram_ready), .dbg(dbg_sd),
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
         .a_rd_req(ram_rd_req), .a_rd_addr(ram_rd_addr), .a_rd_burst(ram_rd_burst), .a_rd_ready(ram_rd_ready),
         .a_rd_valid(ram_rd_valid), .a_rd_data(ram_rd_data), .a_rd_last(ram_rd_last),
