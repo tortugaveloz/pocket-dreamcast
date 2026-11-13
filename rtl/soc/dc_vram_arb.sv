@@ -51,6 +51,7 @@ module dc_vram_arb (
     output logic [63:0] rsp_data,
     output logic        rsp_last,
     // external video memory
+    output logic [7:0]  dbg,                // observation: {write queue, read pending, read busy, burst lock, its owner, the read's owner}
     output logic        vram_rd_req,
     output logic [22:3] vram_rd_addr,
     output logic        vram_rd_burst,
@@ -115,6 +116,7 @@ module dc_vram_arb (
     assign g_rd_ready = rd_free &&  rsel_g;
     wire  r_acc = rd_free && (c_rd_req || g_rd_req);
     assign vram_rd_req = rq_v;
+    assign dbg = {wq_n, rq_v, rbusy, wlock, wlock_g, r_g, 1'b0};
     always_ff @(posedge clk) begin
         rsp_v <= vram_rd_valid; rsp_data <= vram_rd_data; rsp_last <= vram_rd_last; rsp_g <= r_g;
         if (rst) begin rq_v <= 1'b0; rbusy <= 1'b0; rpref_g <= 1'b0; rsp_v <= 1'b0; end

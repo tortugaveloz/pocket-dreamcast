@@ -30,7 +30,8 @@ module gpu_video #(
     output logic        vid_field,
     output logic        vid_il,
     output logic [23:0] vid_rgb,
-    output logic        underflow
+    output logic        underflow,
+    output logic        uf_pulse
 );
     logic       ce, field, field_nx, ev_line, ev_field, blank_n, o_hbl, o_vbl;
     logic [9:0] hc, lc;
@@ -39,7 +40,7 @@ module gpu_video #(
         .irq_vin, .irq_vout, .irq_hbl);
     gpu_fbread #(.URG(URG)) u_fb (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
         .ev_field, .blank_n, .vm_req, .vm_addr, .vm_urgent, .vm_ready, .vm_valid, .vm_data, .vm_last, .rgb(vid_rgb),
-        .underflow);
+        .underflow, .uf_pulse);
     assign vid_de = !(o_hbl || o_vbl);
     always_ff @(posedge clk) vid_ce <= ce && !rst;
 endmodule

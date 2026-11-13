@@ -136,7 +136,7 @@ module dc_top #(
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
     output logic [31:0] dbg_st,
-    output logic [15:0] dbg_g,                  // the tile accelerator's input state
+    output logic [63:0] dbg_s,                  // observation: the picture's reads: {window stats, state when a read waited longest}
     output logic [15:0] dbg_q,                  // the glue's state: {read state, its target, write queue, head type, the RAM read channel, the CPU's read channel}
     output logic [21:0] dbg_istnrm,
     output logic        sleeping
@@ -174,6 +174,8 @@ module dc_top #(
     logic        ta_valid, ta_ready, ta_last;
     logic [1:0]  ta_area;
     logic [63:0] ta_data;
+    logic [15:0] gpu_dbg;
+    logic        vid_uf;
     logic        g_rd_req, g_rd_burst, g_rd_v32, g_rd_ready, g_rd_valid, g_rd_urgent;
     logic [22:3] g_rd_addr;
     logic        g_wr_req, g_wr_burst, g_wr_last, g_wr_v32, g_wr_ready;
@@ -184,7 +186,7 @@ module dc_top #(
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
     gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT)) u_gpu (
-        .clk, .rst, .dbg_g,
+        .clk, .rst, .dbg_g(gpu_dbg), .vid_uf,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,
         .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_urgent(g_rd_urgent), .vm_rd_v32(g_rd_v32), .vm_rd_ready(g_rd_ready),
@@ -348,8 +350,45 @@ module dc_top #(
         if (rst) irq_req <= 1'b0;
     end
 
+
+    // ============================================================================================ observation: the picture's reads
+    // Over windows of 2^27 clocks (1.3 s): the longest wait of an urgent read-out request for its grant, the longest wait from the grant to
+    // the first beat, the runs of late pixels and their count (in 256s), and the state of the channels when the grant wait last grew.
+    // The windows' figures are held for the next one (the overlay shows the last).
+    logic [26:0] ob_t;
+    logic [11:0] ob_gw, ob_gm, ob_go, ob_dw, ob_dm, ob_do;
+    logic [7:0]  ob_ur, ob_uo, ob_pm, ob_po;
+    logic [15:0] ob_ug, ob_pc;
+    logic        ob_dwait;
+    logic [23:0] ob_snap, ob_so;
+    wire         ob_wait = g_rd_req && g_rd_urgent && !g_rd_ready;
+    wire         ob_acc  = g_rd_req && g_rd_urgent && g_rd_ready;
+    always_ff @(posedge clk) begin
+        ob_t  <= ob_t + 27'd1;
+        ob_gw <= ob_wait ? (ob_gw == 12'hFFF ? ob_gw : ob_gw + 12'd1) : 12'd0;
+        if (ob_gw > ob_gm) begin ob_gm <= ob_gw; ob_snap <= {gpu_dbg, arb_dbg}; end
+        if (ob_acc) begin ob_dwait <= 1'b1; ob_dw <= '0; end
+        else if (ob_dwait) begin
+            if (g_rd_valid) begin ob_dwait <= 1'b0; if (ob_dw > ob_dm) ob_dm <= ob_dw; end
+            else if (ob_dw != 12'hFFF) ob_dw <= ob_dw + 12'd1;
+        end
+        ob_ug <= vid_uf ? 16'd0 : (ob_ug == 16'hFFFF ? ob_ug : ob_ug + 16'd1);
+        if (vid_uf) begin
+            if (ob_ug > 16'd2000 && ob_ur != 8'hFF) ob_ur <= ob_ur + 8'd1;          // a new run (a gap of 2000 clocks: more than a line's pixel clocks)
+            ob_pc <= ob_pc + 16'd1;
+            if (ob_pc[7:0] == 8'hFF && ob_pm != 8'hFF) ob_pm <= ob_pm + 8'd1;
+        end
+        if (&ob_t) begin
+            ob_go <= ob_gm; ob_do <= ob_dm; ob_uo <= ob_ur; ob_po <= ob_pm; ob_so <= ob_snap;
+            ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0;
+        end
+        if (rst) begin ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0; ob_dwait <= 1'b0; end
+    end
+    assign dbg_s = {ob_go, ob_do, ob_uo, ob_po, ob_so};
+
     // ============================================================================================ video-memory arbiter
-    dc_vram_arb u_arb (.clk, .rst,
+    logic [7:0] arb_dbg;
+    dc_vram_arb u_arb (.clk, .rst, .dbg(arb_dbg),
         .c_rd_req, .c_rd_addr, .c_rd_burst, .c_rd_v32(rs_v32), .c_rd_ready, .c_rd_valid,
         .c_wr_req, .c_wr_addr(h.a[22:3]), .c_wr_data(h.d), .c_wr_be(h.be), .c_wr_burst(h.burst), .c_wr_last(h.last),
         .c_wr_v32(h_v32), .c_wr_ready,
