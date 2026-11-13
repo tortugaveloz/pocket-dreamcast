@@ -132,9 +132,9 @@ DMA length/alignment/direction and the interrupt bits.
 
 ## 5. 44.1 -> 48 kHz
 
-`aud_valid` pulses at 44.1 kHz (a counter in `aica_reg`: exactly 100 MHz / 2267 = 44,111.5 Hz, +0.026 %); the Pocket's I2S wants 48 kHz.
-**Design**: linear interpolation with a fractional phase accumulator in the 100 MHz domain: `phase += 44,111.5/48,000` per output sample
-(a 24-bit accumulator with the increment 0xEB7A_1E... computed once), two registers for the last two input samples, the output
+`aud_valid` pulses at 44.1 kHz (a counter in `aica_reg`: 100 MHz / 2267 = 44,111.2 Hz, +0.025 %); the Pocket's I2S wants 48 kHz.
+**Design**: linear interpolation with a fractional phase accumulator in the 100 MHz domain: `phase += 44,111.2/48,000` per output sample
+(a 24-bit accumulator with the increment 2^24 x 44,111.2 / 48,000, computed once), two registers for the last two input samples, the output
 `a + (b - a) * frac` with a 16 x 8-bit multiplier (one DSP block, 2 per side) => ~60 ALMs. Output pulse at 48 kHz from the same accumulator
 (48 kHz = 100 MHz / 2083.33: a second accumulator). The I2S serialiser of `sound_i2s.sv` / `audio.sv` (MIRLO64's, MIT) takes the 48 kHz samples.
 A better filter (8-tap polyphase, 2 DSP + 1 M10K of coefficients) is a later option: linear interpolation attenuates 20 kHz by ~3 dB and aliases
