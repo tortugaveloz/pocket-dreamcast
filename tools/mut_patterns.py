@@ -16,7 +16,7 @@ for lst, sub in (('mutations.txt', 'rtl'), ('gpu_mutations.txt', 'rtl/gpu'), ('s
                  ('arm_mutations.txt', 'rtl/aica'), ('chan_mutations.txt', 'rtl/aica'),
                  ('reg_mutations.txt', 'rtl/aica'), ('dsp_mutations.txt', 'rtl/aica'),
                  ('mix_mutations.txt', 'rtl/aica'),
-                 ('top_mutations.txt', 'rtl/aica'), ('mem_mutations.txt', 'rtl/mem')):
+                 ('top_mutations.txt', 'rtl/aica'), ('mem_mutations.txt', 'rtl/mem'), ('sys_mutations.txt', 'rtl/soc')):
     path = os.path.join(root, 'tools', lst)
     if not os.path.exists(path):
         continue

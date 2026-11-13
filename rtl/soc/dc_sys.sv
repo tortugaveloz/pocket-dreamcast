@@ -1,0 +1,239 @@
+// dc_sys.sv : the console around dc_top: the SDRAM controller (main RAM, sound RAM, the boot ROM and flash images, the
+// disc buffer) and the routing of the CPU's "ext" accesses (docs/mem.md, docs/soc.md).
+//
+//   ext reads/writes of dc_top, by address (physical, area 0):
+//     0x00000000-0x001FFFFF  boot ROM (2 MiB)      -> the aux space of the SDRAM at 0x000000 (read only)
+//     0x00200000-0x0021FFFF  flash (128 KiB)       -> the aux space at 0x200000 (the image is RAM: writes are kept)
+//     the registers of the blocks on the peripheral bus (pb_*, 32-bit)    -> see below
+//     anything else: reads give zeros, writes are dropped
+//   The video memory's port (vram_*) leaves as it is, to dc_vmem (the PSRAMs) or a model.
+//   The loader (ld_*, the APF bridge's side) writes beats into the aux space (the images, then the disc's sectors) or
+//   the main RAM; the CPU is held in reset until `run` (after the images are there).
+//   The DMA engines of the blocks are masters of dc_bmux (index 1 upwards).
+`default_nettype none
+
+module dc_sys #(
+    parameter bit FPU        = 1'b1,
+    parameter bit FIPR_SER   = 1'b1,
+    parameter bit OBS        = 1'b0,
+    parameter int T_INIT     = 20000
+) (
+    input  logic        clk,
+    input  logic        rst_n,
+    input  logic        man_rst_n,
+    input  logic        run,                    // the loader is done: the CPU may start
+    output logic        sdram_ready,
+    // ---- the SDRAM chip's pads (registered; the pins' wrapper does the tri-state and the clock)
+    output logic [12:0] pad_a,
+    output logic [1:0]  pad_ba,
+    output logic        pad_ras_n, pad_cas_n, pad_we_n, pad_cke,
+    output logic [1:0]  pad_dqm,
+    output logic [15:0] pad_dq_o,
+    output logic        pad_dq_oe,
+    input  logic [15:0] pad_dq_i,
+    // ---- video memory port (dc_top's)
+    output logic        vram_rd_req,
+    output logic [22:3] vram_rd_addr,
+    output logic        vram_rd_burst,
+    output logic        vram_rd_v32,
+    input  logic        vram_rd_ready,
+    input  logic        vram_rd_valid,
+    input  logic [63:0] vram_rd_data,
+    input  logic        vram_rd_last,
+    output logic        vram_wr_req,
+    output logic [22:3] vram_wr_addr,
+    output logic [63:0] vram_wr_data,
+    output logic [7:0]  vram_wr_be,
+    output logic        vram_wr_burst,
+    output logic        vram_wr_last,
+    output logic        vram_wr_v32,
+    input  logic        vram_wr_ready,
+    // ---- the loader (aux space, or main RAM with ld_main)
+    input  logic        ld_req,
+    input  logic        ld_main,
+    input  logic [23:3] ld_addr,
+    input  logic [63:0] ld_data,
+    input  logic [7:0]  ld_be,
+    output logic        ld_ready,
+    // ---- the rest of the console's ports (dc_top's)
+    input  logic        nmi_in,
+    // the controller on port A (buttons in the console's order, 1 = pressed; sticks 0x80 centred)
+    input  logic [15:0] pad_btn,
+    input  logic [7:0]  pad_lt, pad_rt, pad_jx, pad_jy, pad_j2x, pad_j2y,
+    input  logic [15:0] cd_l,
+    input  logic [15:0] cd_r,
+    input  logic        rtc_set,
+    input  logic [31:0] rtc_val,
+    output logic        aud_valid,
+    output logic [15:0] aud_l,
+    output logic [15:0] aud_r,
+    output logic        vid_ce, vid_hs, vid_vs, vid_de,
+    output logic [23:0] vid_rgb,
+    output logic        vid_field,
+    output logic        vid_il,
+    output logic [1:0]  ret_n,
+    output logic [31:0] dbg_pc,
+    output logic        sleeping,
+    output logic        exit_v,                 // OBS: a write to 0x1FFF0000 (the tests' exit register) and its word
+    output logic [31:0] exit_code
+);
+    // ---------------------------------------------------------------------------------------- reset
+    logic [1:0] rs;
+    logic       rst;
+    always_ff @(posedge clk) begin rs <= {rs[0], rst_n}; rst <= ~rs[1]; end
+    wire core_rst_n = rs[1] && sdram_ready && run;
+    logic        mp_rd_req, mp_wr_req, mp_irq;
+    logic [23:3] mp_rd_addr, mp_wr_addr;
+    logic [63:0] mp_wr_data;
+    logic [7:0]  mp_wr_be;
+
+    // ---------------------------------------------------------------------------------------- the console
+    logic        ram_rd_req, ram_rd_burst, ram_rd_ready, ram_rd_valid, ram_rd_last;
+    logic [23:3] ram_rd_addr;
+    logic [63:0] ram_rd_data;
+    logic        ram_wr_req, ram_wr_burst, ram_wr_last, ram_wr_ready;
+    logic [23:3] ram_wr_addr;
+    logic [63:0] ram_wr_data;
+    logic [7:0]  ram_wr_be;
+    logic        ext_rd_req, ext_rd_burst, ext_rd_a2, ext_rd_ready, ext_rd_valid, ext_rd_last;
+    logic [28:3] ext_rd_addr;
+    logic [63:0] ext_rd_data;
+    logic        ext_wr_req, ext_wr_burst, ext_wr_last, ext_wr_ready;
+    logic [28:3] ext_wr_addr;
+    logic [63:0] ext_wr_data;
+    logic [7:0]  ext_wr_be;
+    logic        snd_req, snd_we, snd_ack;
+    logic [1:0]  snd_be;
+    logic [19:0] snd_addr;
+    logic [15:0] snd_wdata, snd_rdata;
+    dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_top (
+        .clk, .rst_n(core_rst_n), .man_rst_n,
+        .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,
+        .ram_wr_req, .ram_wr_addr, .ram_wr_data, .ram_wr_be, .ram_wr_burst, .ram_wr_last, .ram_wr_ready,
+        .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
+        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
+        .ext_rd_req, .ext_rd_addr, .ext_rd_a2, .ext_rd_burst, .ext_rd_ready, .ext_rd_valid, .ext_rd_data, .ext_rd_last,
+        .ext_wr_req, .ext_wr_addr, .ext_wr_data, .ext_wr_be, .ext_wr_burst, .ext_wr_last, .ext_wr_ready,
+        .sb_nrm_in({9'd0, mp_irq, 12'd0}), .sb_ext_in(4'd0), .sb_err_in(32'd0), .nmi_in,
+        .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
+        .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
+        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .sleeping);
+
+    // ---------------------------------------------------------------------------------------- ext routing
+    // A = the byte address of the beat (ext_*_addr is A[28:3])
+    wire         rd_rom   = ext_rd_addr[28:21] == 8'd0;                         // 0x00000000-0x001FFFFF
+    wire         rd_flash = ext_rd_addr[28:17] == 12'h010;                      // 0x00200000-0x0021FFFF
+    wire         rd_img   = rd_rom || rd_flash;
+    wire         wr_flash = ext_wr_addr[28:17] == 12'h010;
+    // the image's place in the aux space: the ROM at 0, the flash at 0x200000
+    wire  [23:3] rd_img_a = {2'b00, rd_flash, rd_rom ? ext_rd_addr[20:3] : {4'b0, ext_rd_addr[16:3]}};
+    // reads of the blocks without a register: zeros (the beats of a burst the same)
+    typedef enum logic [2:0] { X_IDLE, X_ZERO, X_IMG, X_PB, X_PBR } xs_t;
+    xs_t         xs;
+    logic [1:0]  xcnt;
+    logic        xburst;
+    // master 0 of dc_bmux: the CPU's reads of the images and the writes to the flash
+    wire         m0_rd_req = ext_rd_req && rd_img && xs == X_IDLE;
+    logic [3:0]  mrd_ready, mrd_valid;
+    logic [3:0]  mwr_ready;
+    logic [63:0] bm_rd_data;
+    logic        bm_rd_last;
+    always_ff @(posedge clk) begin
+        if (rst) xs <= X_IDLE;
+        else case (xs)
+            X_IDLE: if (ext_rd_req) begin
+                if (rd_pb) begin xs <= X_PB; xburst <= ext_rd_burst; xcnt <= 2'd0; end
+                else if (rd_img) begin if (mrd_ready[0]) xs <= X_IMG; end
+                else begin xs <= X_ZERO; xcnt <= 2'd0; xburst <= ext_rd_burst; end
+            end
+            X_ZERO: begin
+                xcnt <= xcnt + 2'd1;
+                if (!xburst || xcnt == 2'd3) xs <= X_IDLE;
+            end
+            X_IMG: if (mrd_valid[0] && bm_rd_last) xs <= X_IDLE;
+            X_PB: begin pbq <= pb_rdata; xs <= X_PBR; end
+            X_PBR: begin
+                xcnt <= xcnt + 2'd1;
+                if (!xburst || xcnt == 2'd3) xs <= X_IDLE;
+            end
+            default: xs <= X_IDLE;
+        endcase
+    end
+    assign ext_rd_ready = xs == X_IDLE && (rd_pb ? 1'b1 : rd_img ? mrd_ready[0] : 1'b1);
+    assign ext_rd_valid = xs == X_ZERO || xs == X_PBR || (xs == X_IMG && mrd_valid[0]);
+    assign ext_rd_data  = xs == X_IMG ? bm_rd_data : xs == X_PBR ? {pbq, pbq} : 64'd0;
+    assign ext_rd_last  = (xs == X_ZERO || xs == X_PBR) ? (!xburst || xcnt == 2'd3) : bm_rd_last;
+    // writes: the flash goes to the image, the rest is dropped
+    wire         m0_wr_req = ext_wr_req && wr_flash;
+    // the blocks on the peripheral bus (32-bit, zero wait): Maple 0x005F6C00-0x005F6CFF
+    wire         rd_pb = ext_rd_addr[28:8] == 21'h5F6C;
+    wire         wr_pb = ext_wr_addr[28:8] == 21'h5F6C;
+    logic        wph;                                   // a write has two halves: 0 the low word, 1 the high
+    logic [31:0] pbq;
+    wire         wr_act = ext_wr_req && wr_pb && xs == X_IDLE;
+    wire         pb_sel   = xs == X_PB || (wr_act && (wph ? |ext_wr_be[7:4] : |ext_wr_be[3:0]));
+    wire         pb_we    = xs != X_PB;
+    wire  [7:2]  pb_addr  = xs == X_PB ? {ext_rd_addr[7:3], ext_rd_a2} : {ext_wr_addr[7:3], wph};
+    wire  [3:0]  pb_be    = wph ? ext_wr_be[7:4] : ext_wr_be[3:0];
+    wire  [31:0] pb_wdata = wph ? ext_wr_data[63:32] : ext_wr_data[31:0];
+    logic [31:0] pb_rdata;
+    always_ff @(posedge clk) begin
+        if (wr_act) wph <= !wph;
+        if (rst) wph <= 1'b0;
+    end
+    assign ext_wr_ready = wr_pb ? (wr_act && wph) : wr_flash ? mwr_ready[0] : 1'b1;
+
+    // the tests' exit register
+    wire ex_w = OBS && ext_wr_req && ext_wr_ready && ext_wr_addr == 26'h3FFE000;
+    always_ff @(posedge clk) begin
+        exit_v <= ex_w;
+        if (ex_w) exit_code <= |ext_wr_be[3:0] ? ext_wr_data[31:0] : ext_wr_data[63:32];
+    end
+
+    // ---------------------------------------------------------------------------------------- the masters of client B
+    logic        b_rd_req, b_rd_main, b_rd_burst, b_rd_ready, b_rd_valid, b_rd_last;
+    logic [23:3] b_rd_addr;
+    logic [63:0] b_rd_data;
+    logic        b_wr_req, b_wr_main, b_wr_ready;
+    logic [23:3] b_wr_addr;
+    logic [63:0] b_wr_data;
+    logic [7:0]  b_wr_be;
+    localparam int NM = 4;
+    dc_maple u_maple (.clk, .rst, .p_sel(pb_sel), .p_we(pb_we), .p_addr(pb_addr), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(pb_rdata),
+        .m_rd_req(mp_rd_req), .m_rd_addr(mp_rd_addr), .m_rd_ready(mrd_ready[1]), .m_rd_valid(mrd_valid[1]), .m_rd_data(bm_rd_data),
+        .m_wr_req(mp_wr_req), .m_wr_addr(mp_wr_addr), .m_wr_data(mp_wr_data), .m_wr_be(mp_wr_be), .m_wr_ready(mwr_ready[1]),
+        .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .irq_done(mp_irq));
+    logic [NM-1:0]    mrd_req, mrd_main, mrd_burst, mwr_req, mwr_main;
+    logic [NM*21-1:0] mrd_addr, mwr_addr;
+    logic [NM*64-1:0] mwr_data;
+    logic [NM*8-1:0]  mwr_be;
+    always_comb begin
+        mrd_req = '0; mrd_main = '0; mrd_burst = '0; mrd_addr = '0; mwr_req = '0; mwr_main = '0; mwr_addr = '0; mwr_data = '0; mwr_be = '0;
+        // 0: the CPU's reads of the images, its writes to the flash
+        mrd_req[0] = m0_rd_req; mrd_addr[0 +: 21] = rd_img_a; mrd_burst[0] = ext_rd_burst;
+        mwr_req[0] = m0_wr_req; mwr_addr[0 +: 21] = {2'b00, 1'b1, 4'b0, ext_wr_addr[16:3]}; mwr_data[0 +: 64] = ext_wr_data; mwr_be[0 +: 8] = ext_wr_be;
+        // 1: Maple's DMA
+        mrd_req[1] = mp_rd_req; mrd_main[1] = 1'b1; mrd_addr[21 +: 21] = mp_rd_addr; mrd_burst[1] = 1'b0;
+        mwr_req[1] = mp_wr_req; mwr_main[1] = 1'b1; mwr_addr[21 +: 21] = mp_wr_addr; mwr_data[64 +: 64] = mp_wr_data; mwr_be[8 +: 8] = mp_wr_be;
+        // 3: the loader
+        mwr_req[3] = ld_req; mwr_main[3] = ld_main; mwr_addr[63 +: 21] = ld_addr; mwr_data[192 +: 64] = ld_data; mwr_be[24 +: 8] = ld_be;
+    end
+    dc_bmux #(.N(NM)) u_bmux (.clk, .rst,
+        .m_rd_req(mrd_req), .m_rd_main(mrd_main), .m_rd_addr(mrd_addr), .m_rd_burst(mrd_burst), .m_rd_ready(mrd_ready),
+        .m_rd_valid(mrd_valid), .m_rd_data(bm_rd_data), .m_rd_last(bm_rd_last),
+        .m_wr_req(mwr_req), .m_wr_main(mwr_main), .m_wr_addr(mwr_addr), .m_wr_data(mwr_data), .m_wr_be(mwr_be), .m_wr_ready(mwr_ready),
+        .b_rd_req, .b_rd_main, .b_rd_addr, .b_rd_burst, .b_rd_ready, .b_rd_valid, .b_rd_data, .b_rd_last,
+        .b_wr_req, .b_wr_main, .b_wr_addr, .b_wr_data, .b_wr_be, .b_wr_ready);
+    assign ld_ready = mwr_ready[3];
+
+    // ---------------------------------------------------------------------------------------- the SDRAM
+    dc_sdram #(.T_INIT(T_INIT)) u_sdram (.clk, .rst, .ready(sdram_ready),
+        .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
+        .a_rd_req(ram_rd_req), .a_rd_addr(ram_rd_addr), .a_rd_burst(ram_rd_burst), .a_rd_ready(ram_rd_ready),
+        .a_rd_valid(ram_rd_valid), .a_rd_data(ram_rd_data), .a_rd_last(ram_rd_last),
+        .a_wr_req(ram_wr_req), .a_wr_addr(ram_wr_addr), .a_wr_data(ram_wr_data), .a_wr_be(ram_wr_be), .a_wr_ready(ram_wr_ready),
+        .b_rd_req, .b_rd_main, .b_rd_addr, .b_rd_burst, .b_rd_ready, .b_rd_valid, .b_rd_data, .b_rd_last,
+        .b_wr_req, .b_wr_main, .b_wr_addr, .b_wr_data, .b_wr_be, .b_wr_ready,
+        .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i);
+endmodule
+`default_nettype wire

@@ -15,13 +15,30 @@
 // the TA FIFO's YUV area: the converter's texture is among those the render reads. After the program exits: the exit
 // code, all of video memory against the expected contents, and the words the program read back.
 //   Vdc_top <smoke.bin> [+seed=N] [+tiles=N] [+ta=0|1] [+walker=0|1] [+maxcyc=N] [+lat=N] [+v]
+#ifdef SYS
+// dc_sys: the same program on the SDRAM controller (rtl/mem/dc_sdram.sv, a chip model for main RAM, sound RAM and the
+// boot ROM image in the aux space); video memory stays the testbench's array behind dc_top's port
+#include "Vdc_sys.h"
+#include "verilated.h"
+#include "Vdc_sys___024root.h"
+#include "Vdc_sys_dc_sys.h"
+#include "Vdc_sys_dc_top__Fz1_FBz1_Oz1.h"
+#include "sdram_chip.h"
+#define Vdc_top Vdc_sys
+#define DUTCORE rootp->dc_sys->u_top
+#define U_GPU_UNDERFLOW u_gpu__DOT__vid_underflow
+#else
 #include "Vdc_top.h"
 #include "verilated.h"
 #include "Vdc_top___024root.h"
 #include "Vdc_top_dc_top.h"
+#define DUTCORE rootp->dc_top
+#define U_GPU_UNDERFLOW u_gpu__DOT__vid_underflow
+#endif
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <tuple>
 #include <random>
 #include <string>
 #include <vector>
@@ -510,6 +527,9 @@ int main(int argc, char **argv) {
                         (uint32_t)pf, fogc, (uint32_t)aref, 0xA4000000u + fb0_64, (uint32_t)cmds.size(), 0xA5000000u + fb0_32,
                         (uint32_t)walker, rbase, pcfg, (uint32_t)regions.size()};
     for (int i = 0; i < 16; i++) w32(ram, 0x1F0000 + 4 * i, par[i]);
+#ifdef SYS
+    w32(ram, 0x1F0098, 1);                                  // the flash is there to be written
+#endif
     w32(ram, 0x1F0070, cx1 << 16 | cx0); w32(ram, 0x1F0074, cy1 << 16 | cy0); w32(ram, 0x1F0078, bgpb);
     w32(ram, 0x1F007C, fogcv | (uint32_t)I(0, 255) << 24); w32(ram, 0x1F0080, fm::fogcfg.den | (uint32_t)I(0, 65535) << 16);
     for (int i = 0; i < 128; i++) w32(ram, 0x1F0C00 + 4 * i, fm::fogcfg.tab[i] | (uint32_t)I(0, 65535) << 16);
@@ -537,6 +557,21 @@ int main(int argc, char **argv) {
     // ---- run
     Vdc_top *m = new Vdc_top;
     auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
+#ifdef SYS
+    m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 1; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0;
+    m->vram_rd_ready = 0; m->vram_rd_valid = 0; m->vram_wr_ready = 0; m->pad_dq_i = 0;
+    m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0;
+    m->pad_btn = 0x0014; m->pad_lt = 0x11; m->pad_rt = 0x22; m->pad_jx = 0x70; m->pad_jy = 0x90; m->pad_j2x = 0x80; m->pad_j2y = 0x80;
+    SdramChip chip;
+    // the images come in through the loader port (dc_sys ld_*), beat by beat, the non-zero ones; the CPU is held in reset until done
+    std::vector<std::tuple<bool, uint32_t, uint64_t>> ldq;           // main?, byte address, beat
+    for (uint32_t a = 0; a < (2u << 20); a += 8) { uint64_t d; memcpy(&d, &rom[a], 8); if (d) ldq.push_back({false, a, d}); }
+    for (uint32_t a = 0; a < (16u << 20); a += 8) { uint64_t d; memcpy(&d, &ram[a], 8); if (d) ldq.push_back({true, a, d}); }
+    size_t ldi = 0; bool ld_acc = false; m->run = 0; uint64_t run_cyc = 0;
+    std::vector<uint16_t> snd(1 << 20, 0);
+    long chip_err = 0;
+    int snd_wait = -1; uint32_t snd_rng = 0, snd_acc = 0, snd_shown = 0; long nsmp = 0, nsnd = 0, snd_bad = 0;
+#else
     m->rst_n = 0; m->man_rst_n = 1; m->sb_nrm_in = 0; m->sb_ext_in = 0; m->sb_err_in = 0; m->nmi_in = 0;
     m->ram_rd_ready = 0; m->ram_rd_valid = 0; m->ram_wr_ready = 0; m->vram_rd_ready = 0; m->vram_rd_valid = 0;
     m->vram_wr_ready = 0; m->ext_rd_ready = 0; m->ext_rd_valid = 0; m->ext_wr_ready = 0;
@@ -544,6 +579,7 @@ int main(int argc, char **argv) {
     // the sound RAM (16-bit words) with its own random wait of 0 to 3 clocks an access; the samples put out
     std::vector<uint16_t> snd(1 << 20, 0);
     int snd_wait = -1; uint32_t snd_rng = 12345 + seed, snd_acc = 0, snd_shown = 0; long nsmp = 0, nsnd = 0, snd_bad = 0;
+#endif
     for (int i = 0; i < 8; i++) tick();
     m->rst_n = 1;
     RdChan cr, cv, ce;
@@ -564,15 +600,37 @@ int main(int argc, char **argv) {
     long vnz = 0;                               // picture pixels that are not black (the read-out shows the texture block)
     while (!done && cyc < maxcyc) {
         bool rr, rv, rl, vr, vv, vl, er, ev, el; uint64_t rd, vd, ed;
+#ifndef SYS
         chan(cr, 0, 0, 0, &ram, (16 << 20) - 1, rr, rv, rd, rl, nrd[0]);
+#endif
         chan(cv, 0, 0, 0, &vram, (8 << 20) - 1, vr, vv, vd, vl, nrd[1]);
+#ifndef SYS
         chan(ce, 0, 0, 0, &rom, (2 << 20) - 1, er, ev, ed, el, nrd[2]);
         if (ce.busy && ce.addr >= (2u << 20)) ed = 0;
         m->ram_rd_ready = rr; m->ram_rd_valid = rv; m->ram_rd_data = rd; m->ram_rd_last = rl;
+#endif
         m->vram_rd_ready = vr; m->vram_rd_valid = vv; m->vram_rd_data = vd; m->vram_rd_last = vl;
+#ifndef SYS
         m->ext_rd_ready = er; m->ext_rd_valid = ev; m->ext_rd_data = ed; m->ext_rd_last = el;
-        m->ram_wr_ready = I(0, 3) != 0; m->vram_wr_ready = I(0, 3) != 0; m->ext_wr_ready = I(0, 3) != 0;
+        m->ram_wr_ready = I(0, 3) != 0;
+#endif
+        m->vram_wr_ready = I(0, 3) != 0;
+#ifndef SYS
+        m->ext_wr_ready = I(0, 3) != 0;
+#endif
         m->rtc_set = cyc == 20; m->rtc_val = 0x5A5A1234;
+#ifdef SYS
+        if (ld_acc) { m->ld_req = 0; ldi++; ld_acc = false; }
+        if (ldi < ldq.size()) {                             // one beat at a time, random gaps
+            if (!m->ld_req && I(0, 2) != 0) { auto &e = ldq[ldi]; m->ld_req = 1; m->ld_main = std::get<0>(e); m->ld_addr = std::get<1>(e) >> 3; m->ld_data = std::get<2>(e); m->ld_be = 0xFF; }
+        } else { m->ld_req = 0; if (!m->run) run_cyc = cyc; m->run = 1; }
+        { uint16_t dq = 0;                                  // the SDRAM chip sees the pads as the controller drove them
+          chip.step((long)cyc, m->pad_cke, m->pad_ras_n, m->pad_cas_n, m->pad_we_n, m->pad_ba, m->pad_a, m->pad_dqm, m->pad_dq_oe, m->pad_dq_o, dq,
+                    [&](const char *e) { if (chip_err++ < 10) printf("cyc %llu: SDRAM chip: %s\n", (unsigned long long)cyc, e); });
+          m->pad_dq_i = dq; }
+        m->clk = 0; m->eval();
+        if (m->ld_req && m->ld_ready) ld_acc = true;
+#else
         m->snd_ack = 0;
         m->clk = 0; m->eval();
         if (m->snd_req) {
@@ -582,6 +640,7 @@ int main(int argc, char **argv) {
             if (snd_wait == 0) { m->snd_ack = 1; m->snd_rdata = snd[m->snd_addr]; m->eval(); }
             snd_shown = 1;
         } else { if (snd_shown && snd_wait >= 0) snd_bad++; snd_shown = 0; }
+#endif
         if (m->vid_ce && m->vid_de && m->vid_rgb) vnz++;
 #ifdef TBDBG
         { auto *r = m->rootp->dc_top; static long nb = 0, np = 0, nw = 0;
@@ -596,18 +655,25 @@ int main(int argc, char **argv) {
             if (beat) { c.sent++; if (c.sent == c.beats) c.busy = false; }
             if (req && ready) { c.busy = true; c.addr = addr & ~7u; c.beats = burst ? 4 : 1; c.sent = 0; c.due = cyc + 1 + I(0, lat); cnt++; }
         };
+#ifndef SYS
         rdacc(cr, rv, m->ram_rd_req, rr, (uint32_t)m->ram_rd_addr << 3, m->ram_rd_burst, nrd[0]);
+#endif
         if (m->vram_rd_req && vr) { cv.v32 = m->vram_rd_v32; nv32[0] += cv.v32; }
         rdacc(cv, vv, m->vram_rd_req, vr, (uint32_t)m->vram_rd_addr << 3, m->vram_rd_burst, nrd[1]);
+#ifndef SYS
         rdacc(ce, ev, m->ext_rd_req, er, (uint32_t)m->ext_rd_addr << 3, m->ext_rd_burst, nrd[2]);
+#endif
         auto wrb = [&](std::vector<uint8_t> &mem, uint32_t a, uint64_t d, uint32_t be) {
             for (int b = 0; b < 8; b++) if ((be >> b) & 1) mem[a + b] = (d >> (8 * b)) & 0xFF;
         };
+#ifndef SYS
         if (m->ram_wr_req && m->ram_wr_ready) { wrb(ram, ((uint32_t)m->ram_wr_addr << 3) & 0xFFFFFF, m->ram_wr_data, m->ram_wr_be); nwr[0]++; }
+#endif
         if (m->vram_wr_req && m->vram_wr_ready) {
             uint32_t a = (uint32_t)m->vram_wr_addr << 3; nwr[1]++; nv32[1] += m->vram_wr_v32;
             for (int b = 0; b < 8; b++) if ((m->vram_wr_be >> b) & 1) vram[vidx(m->vram_wr_v32, a + b)] = (m->vram_wr_data >> (8 * b)) & 0xFF;
         }
+#ifndef SYS
         if (m->snd_req) {
             if (m->snd_ack) {
                 uint16_t mk = (m->snd_be & 1 ? 0x00FF : 0) | (m->snd_be & 2 ? 0xFF00 : 0);
@@ -615,16 +681,30 @@ int main(int argc, char **argv) {
                 snd_wait = -1; nsnd++;
             } else snd_wait--;
         }
+#endif
         if (m->aud_valid) nsmp++;
+#ifndef SYS
+#endif
+#ifdef SYS
+        if (m->exit_v) { done = true; exit_code = m->exit_code; }
+#else
         if (m->ext_wr_req && m->ext_wr_ready) {
             uint32_t a = (uint32_t)m->ext_wr_addr << 3; nwr[2]++;
             if (verbose) printf("%8llu ext write %08x %016llx %02x\n", (unsigned long long)cyc, a, (unsigned long long)m->ext_wr_data, m->ext_wr_be);
             if (a == 0x1FFF0000) { done = true; exit_code = (m->ext_wr_be & 0x0F) ? (uint32_t)m->ext_wr_data : (uint32_t)(m->ext_wr_data >> 32); }
         }
+#endif
         m->clk = 1; m->eval(); main_time += 2; cyc++;
     }
     for (int k = 0; k < 100; k++) tick();
+#ifdef SYS
+    for (uint32_t a = 0; a < (16u << 20); a++) ram[a] = chip.rd8_main(a);                           // what the chip holds, back
+    for (uint32_t w = 0; w < (1u << 20); w++) snd[w] = chip.mem[SdramChip::k_snd(w)];
+#endif
     int errors = 0;
+#ifdef SYS
+    if (chip_err) { printf("%ld SDRAM chip rule violations\n", chip_err); errors++; }
+#endif
     if (!done) { printf("timeout\n"); errors++; }
     else if (exit_code) { printf("program failed check %u\n", exit_code); errors++; }
     long bad = 0;
@@ -640,8 +720,8 @@ int main(int argc, char **argv) {
     if (rbad) { printf("%d words read back by the program differ\n", rbad); errors++; }
     // the read-out ran while the frame was rendered (it shares the video-memory read channel): it showed something and
     // never lacked a pixel. Its pixels themselves are checked in sim/gpu (tb_gpu, tb_video), not here.
-    if (done && (vnz < 500 || m->rootp->dc_top->u_gpu__DOT__vid_underflow)) {
-        printf("read-out: %ld picture pixels not black, underflow %d\n", vnz, (int)m->rootp->dc_top->u_gpu__DOT__vid_underflow); errors++;
+    if (done && (vnz < 500 || m->DUTCORE->U_GPU_UNDERFLOW)) {
+        printf("read-out: %ld picture pixels not black, underflow %d\n", vnz, (int)m->DUTCORE->U_GPU_UNDERFLOW); errors++;
     }
     // the sound block: what the program and the sound CPU left in the sound RAM, a sample every 100 MHz / 44.1 kHz
     // clocks from reset, the port's protocol
@@ -649,7 +729,11 @@ int main(int argc, char **argv) {
         static const struct { uint32_t w; uint16_t v; } SW[] = {{0x80, 0x3344}, {0x81, 0xBEEF}, {0x82, 0x5A88}, {0x83, 0x5566},
             {0x00, 0x1C02}, {0x01, 0xE3A0}, {0x08, 0x0001}, {0x09, 0xC0DE}, {0x100, 0x0001}, {0x101, 0xC0DE}};
         for (auto &e : SW) if (snd[e.w] != e.v) { printf("sound RAM word %05x: %04x, expected %04x\n", e.w, snd[e.w], e.v); errors++; }
+#ifdef SYS
+        long want = (long)((cyc - run_cyc) * 441 / 1000000);
+#else
         long want = (long)(cyc * 441 / 1000000);
+#endif
         if (labs(nsmp - want) > 2) { printf("%ld samples, expected %ld\n", nsmp, want); errors++; }
     }
     if (snd_bad) { printf("the sound RAM's port changed or dropped an access %ld times\n", snd_bad); errors++; }

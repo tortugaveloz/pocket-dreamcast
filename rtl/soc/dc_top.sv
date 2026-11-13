@@ -71,6 +71,7 @@ module dc_top #(
     // ---- everything else: boot ROM, flash, the rest of area 0, areas 2, 5, 6, 7 (full physical address)
     output logic        ext_rd_req,
     output logic [28:3] ext_rd_addr,
+    output logic        ext_rd_a2,              // bit 2 of a single read's address (the half wanted: reading the other is not harmless for registers)
     output logic        ext_rd_burst,
     input  logic        ext_rd_ready,
     input  logic        ext_rd_valid,
@@ -321,6 +322,7 @@ module dc_top #(
     // read requests to the targets, from the read state's registers
     assign ram_rd_req  = rs == R_REQ && rs_t == T_RAM;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst;
     assign ext_rd_req  = rs == R_REQ && rs_t == T_EXT;  assign ext_rd_addr = rs_a;       assign ext_rd_burst = rs_burst;
+    assign ext_rd_a2   = rs_a2;
     // video memory: in the view of the area the CPU read (bit 24 of the address)
     assign c_rd_req    = rs == R_REQ && rs_t == T_VRAM;
     assign c_rd_addr   = rs_a[22:3];

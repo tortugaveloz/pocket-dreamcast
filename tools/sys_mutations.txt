@@ -1,0 +1,22 @@
+# dc_sys and dc_bmux (rtl/soc/dc_sys.sv, rtl/mem/dc_bmux.sv): name @@ file (in rtl/soc) @@ old @@ new ; SYS=1 tools/soc_mutate.sh
+sys_flash_rd_base @@ dc_sys.sv @@ {2'b00, rd_flash, rd_rom ? @@ {2'b00, 1'b0, rd_rom ? 
+sys_flash_wr_base @@ dc_sys.sv @@ {2'b00, 1'b1, 4'b0, ext_wr_addr[16:3]} @@ {2'b00, 1'b0, 4'b0, ext_wr_addr[16:3]}
+sys_flash_wr_decode @@ dc_sys.sv @@ wire         wr_flash = ext_wr_addr[28:17] == 12'h010; @@ wire         wr_flash = ext_wr_addr[28:17] == 12'h011;
+sys_flash_rd_decode @@ dc_sys.sv @@ wire         rd_flash = ext_rd_addr[28:17] == 12'h010; @@ wire         rd_flash = ext_rd_addr[28:17] == 12'h011;
+sys_rom_burst_last @@ dc_sys.sv @@ (!xburst || xcnt == 2'd3) : bm_rd_last; @@ (!xburst || xcnt == 2'd3) : 1'b1;
+sys_loader_main @@ dc_sys.sv @@ mwr_main[3] = ld_main; @@ mwr_main[3] = 1'b1;
+sys_loader_address @@ dc_sys.sv @@ mwr_addr[63 +: 21] = ld_addr; @@ mwr_addr[63 +: 21] = ld_addr & ~21'd1;
+sys_loader_be @@ dc_sys.sv @@ mwr_be[24 +: 8] = ld_be; @@ mwr_be[24 +: 8] = 8'h0F;
+sys_bmux_data_index @@ ../mem/dc_bmux.sv @@ b_wr_data = m_wr_data[i*64 +: 64]; @@ b_wr_data = m_wr_data[0 +: 64];
+sys_run_gate @@ dc_sys.sv @@ wire core_rst_n = rs[1] && sdram_ready && run; @@ wire core_rst_n = rs[1] && sdram_ready;
+# dc_maple (rtl/soc/dc_maple.sv)
+maple_func_word @@ dc_maple.sv @@ return k == 3 ? 8'h01 : 8'h00; @@ return k == 3 ? 8'h02 : 8'h00;
+maple_func_data @@ dc_maple.sv @@ k == 5 ? 8'h0F @@ k == 5 ? 8'h0E
+maple_name_offset @@ dc_maple.sv @@ NAME[8 * (29 - (k - 18)) +: 8] @@ NAME[8 * (28 - (k - 18)) +: 8]
+maple_buttons_polarity @@ dc_maple.sv @@ cond1 <= {pad_lt, pad_rt, ~pad_btn}; @@ cond1 <= {pad_lt, pad_rt, pad_btn};
+maple_trigger_order @@ dc_maple.sv @@ cond1 <= {pad_lt, pad_rt, ~pad_btn}; @@ cond1 <= {pad_rt, pad_lt, ~pad_btn};
+maple_next_descriptor @@ dc_maple.sv @@ ptr <= ptr + 27'd3 + {19'd0, plen}; @@ ptr <= ptr + 27'd2 + {19'd0, plen};
+maple_absent_port @@ dc_maple.sv @@ if (!present) r_kind <= 2'd0; @@ if (1'b0) r_kind <= 2'd0;
+maple_addresses_swapped @@ dc_maple.sv @@ r_dst <= hdr[23:16]; r_src <= hdr[15:8]; @@ r_dst <= hdr[15:8]; r_src <= hdr[23:16];
+maple_no_interrupt @@ dc_maple.sv @@ busy <= 1'b0; irq_done <= 1'b1; end @@ busy <= 1'b0; irq_done <= 1'b0; end
+maple_result_address @@ dc_maple.sv @@ recv <= rword[28:2]; @@ recv <= rword[28:2] ^ 27'd2;

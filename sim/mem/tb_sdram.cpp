@@ -18,83 +18,16 @@ static long errors, cyc;
 #define ERR(...) do { if (errors++ < 20) { printf("cyc %ld: ", cyc); printf(__VA_ARGS__); printf("\n"); fflush(stdout); } } while (0)
 
 // ---------------------------------------------------------------------------------------------- the chip
-static std::vector<uint16_t> mem(1u << 25);
-static int rows[4]; static bool opened[4];
-static long t_act[4], t_pre[4], t_wr[4], t_ref = -1000, t_actany = -1000, t_rd = -1000, t_mrs = -1000, t_lastref = 0;
-static bool mode_set;
-static uint16_t rd_v[16]; static long rd_c[16]; static int rd_b[16];
-static long n_act, n_pre, n_rd, n_wr, n_ref;
-static uint32_t key(int ba, int row, int col) { return (uint32_t)ba << 23 | (uint32_t)row << 10 | (col & 0x3ff); }
-// the controller's map of the three spaces to chip keys, written again here from the header comment of dc_sdram.sv
-static uint32_t k_snd(uint32_t h) { return key(3, h >> 10, h & 0x3ff); }                       // sound RAM halfword
-static uint32_t k_main(uint32_t byte) { return key((byte >> 11) & 1, byte >> 12, (byte >> 1) & 0x3ff); }
-static uint32_t k_aux(uint32_t byte) { return key(2, byte >> 11, (byte >> 1) & 0x3ff); }
-
+#include "sdram_chip.h"
+static SdramChip chip;
+static std::vector<uint16_t> &mem = chip.mem;
+static long &n_act = chip.n_act, &n_pre = chip.n_pre, &n_rd = chip.n_rd, &n_wr = chip.n_wr, &n_ref = chip.n_ref;
 static void chip_step()
 {
-    static const long N_RCD = 2, N_RP = 2, N_RAS = 5, N_RFC = 7, N_RRD = 2, N_WR = 3, N_MRD = 2;
-    bool cke = t->pad_cke;
-    int ba = t->pad_ba, a = t->pad_a, dm = t->pad_dqm;
-    bool oe = t->pad_dq_oe;
-    // the read data due now
-    bool driving = false;
-    for (int i = 0; i < 16; i++) if (rd_c[i] == cyc) { t->pad_dq_i = rd_v[i]; driving = true; if (oe) ERR("DQ contention"); }
-    if (!driving) t->pad_dq_i = 0xDEAD ^ (uint16_t)cyc;                                       // rubbish when nobody drives
-    if (!cke) return;
-    int c = t->pad_ras_n << 2 | t->pad_cas_n << 1 | t->pad_we_n;
-    if (c != 7 && mode_set == false && c != 0 && cyc - t_mrs < 0) {}
-    if (c != 7 && cyc - t_ref < N_RFC) ERR("command %d inside tRFC", c);
-    if (c != 7 && c != 0 && c != 1 && c != 2 && !mode_set) ERR("command %d before the mode register", c);
-    if (c != 7 && mode_set && cyc - t_mrs < N_MRD) ERR("command %d inside tMRD", c);
-    switch (c) {
-    case 3:
-        if (opened[ba]) ERR("ACT to open bank %d", ba);
-        if (cyc - t_pre[ba] < N_RP) ERR("tRP before ACT");
-        if (cyc - t_actany < N_RRD) ERR("tRRD");
-        if (cyc - t_act[ba] < N_RAS + N_RP) ERR("tRC");
-        opened[ba] = true; rows[ba] = a; t_act[ba] = cyc; t_actany = cyc; n_act++; break;
-    case 2:
-        for (int b = 0; b < 4; b++) if ((a & 0x400) || b == ba) {
-            if (opened[b] && cyc - t_act[b] < N_RAS) ERR("tRAS");
-            if (opened[b] && cyc - t_wr[b] < N_WR) ERR("tWR");
-            for (int i = 0; i < 16; i++) if (rd_c[i] >= cyc + 3 && rd_b[i] == b) ERR("PRECHARGE cuts a read short");
-            opened[b] = false; t_pre[b] = cyc;
-        }
-        n_pre++; break;
-    case 4: {
-        if (!opened[ba]) ERR("WRITE to closed bank %d", ba);
-        if (cyc - t_act[ba] < N_RCD) ERR("tRCD (write)");
-        if (!oe) ERR("WRITE without DQ driven");
-        for (int i = 0; i < 16; i++) if (rd_c[i] == cyc || rd_c[i] == cyc + 1) {}
-        uint32_t k = key(ba, rows[ba], a & 0x3ff);
-        uint16_t v = mem[k];
-        if (!(dm & 1)) v = (v & 0xff00) | (t->pad_dq_o & 0x00ff);
-        if (!(dm & 2)) v = (v & 0x00ff) | (t->pad_dq_o & 0xff00);
-        mem[k] = v; t_wr[ba] = cyc; n_wr++;
-        break;
-    }
-    case 5: {
-        if (!opened[ba]) ERR("READ from closed bank %d", ba);
-        if (cyc - t_act[ba] < N_RCD) ERR("tRCD (read)");
-        if (oe) ERR("READ while DQ driven");
-        int s = (int)((cyc + 3) & 15);
-        rd_c[s] = cyc + 3; rd_v[s] = mem[key(ba, rows[ba], a & 0x3ff)]; rd_b[s] = ba; t_rd = cyc; n_rd++;
-        break;
-    }
-    case 1:
-        for (int b = 0; b < 4; b++) {
-            if (opened[b]) ERR("REF with bank %d open", b);
-            if (cyc - t_pre[b] < N_RP) ERR("REF inside tRP");
-        }
-        if (mode_set && cyc - t_lastref > 800) ERR("refresh interval %ld clocks", cyc - t_lastref);
-        t_ref = cyc; t_lastref = cyc; n_ref++; break;
-    case 0:
-        for (int b = 0; b < 4; b++) if (opened[b]) ERR("MRS with bank %d open", b);
-        if (a != 0x030) ERR("mode register %04x (CL 3, BL 1 is 0030)", a);
-        mode_set = true; t_mrs = cyc; break;
-    default: break;
-    }
-    if (mode_set && cyc - t_lastref > 800 && n_ref > 0) { ERR("no refresh for %ld clocks", cyc - t_lastref); t_lastref = cyc; }
+    uint16_t dq = 0;
+    chip.step(cyc, t->pad_cke, t->pad_ras_n, t->pad_cas_n, t->pad_we_n, t->pad_ba, t->pad_a, t->pad_dqm, t->pad_dq_oe, t->pad_dq_o, dq,
+              [&](const char *m) { if (errors++ < 20) { printf("cyc %ld: %s\n", cyc, m); fflush(stdout); } });
+    t->pad_dq_i = dq;
 }
 
 // ---------------------------------------------------------------------------------------------- the clients
@@ -112,15 +45,12 @@ int main(int argc, char **argv)
     long clocks = argc > 2 ? strtol(argv[2], 0, 0) : 300000;
     rng.seed(seed);
     t = new Vdc_sdram;
-    for (auto &x : mem) x = 0;
-    for (int i = 0; i < 16; i++) rd_c[i] = -1;
-    for (int b = 0; b < 4; b++) t_act[b] = t_pre[b] = t_wr[b] = -1000;
     // client state
     struct { bool busy; bool we; uint32_t addr; uint16_t d; uint8_t be; int wait; } S = {};
     struct Cl {
         bool rd_busy = false, wr_busy = false;
-        uint32_t rd_addr, wr_addr; bool rd_burst; bool main; int got; int wait;
-        uint64_t wd; uint8_t be; uint32_t base;
+        uint32_t rd_addr = 0, wr_addr = 0; bool rd_burst = false; bool main = true; int got = 0; int wait = 0;
+        uint64_t wd = 0; uint8_t be = 0; uint32_t base = 0;
         int tag;
     } A, B;
     A.base = 0x000000; B.base = 0x800000;                       // A: main 0-8 MiB; B: main 8-16 MiB and the aux space

@@ -25,3 +25,11 @@ $(B)/Vdc_top: $(CPU) $(GPU) $(AICA) $(SOC) tb_soc.cpp ../gpu/isp_model.h ../gpu/
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module dc_top -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GTA_INTERIM=$(TA_INTERIM) --Mdir $(B) $(CPU) $(GPU) $(AICA) $(SOC) tb_soc.cpp
 clean:
 	rm -rf build build_s1 build_i build_s1_i
+
+# dc_sys: the same program through the SDRAM controller (rtl/mem) and the ext routing, a chip model behind the pads
+#   make sys [FIPR_SER=1]   build_sys/Vdc_sys, build_sys_s1/Vdc_sys
+MEM = ../../rtl/mem/dc_sdram.sv ../../rtl/mem/dc_bmux.sv ../../rtl/soc/dc_maple.sv ../../rtl/soc/dc_sys.sv
+BS = build_sys$(if $(filter 1,$(FIPR_SER)),_s1,)
+sys: $(BS)/Vdc_sys
+$(BS)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_soc.cpp ../mem/sdram_chip.h ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN -CFLAGS -DSYS -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BS) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_soc.cpp

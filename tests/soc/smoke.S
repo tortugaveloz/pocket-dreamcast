@@ -19,6 +19,8 @@
  *      and the real-time clock (set by the testbench) read; five words of ARM code at 0 of the sound RAM, the sound
  *      CPU let go (0x2C00), its mark at 0x200; the sample interrupt enabled for the main CPU (MCIEB): SB_ISTEXT bit 1
  *      up, and down again when it is disabled. The testbench checks the sound RAM and counts the samples
+ *   G  (dc_sys) Maple: a command list for port A's controller (device info, condition) and an empty port, the DMA end in ISTNRM bit 12
+ *   F  the boot ROM image read (uncached, and a cached line fill) and, in dc_sys, the flash written and read back
  * Exit: store to physical 0x1FFF0000 (0 = pass, else the number of the failed check).
  */
 #include "sys.inc"
@@ -544,6 +546,61 @@ start:  LIT32   r14,0xBFFF0000
         bt      5f
         fail    49
 5:
+/* ---- F: the boot ROM image (the stub's literals: uncached, and a line fill through the cache) and, in dc_sys (PAR + 0x98
+ * not zero), the flash: words written and read back */
+        CKA     0xA0000020,0xFF00001C,50
+        CKA     0xA0000028,0x8C010000,51
+        CKA     0x80000020,0xFF00001C,52
+        CKA     0x80000024,0x00000909,53
+        CKA     0x80000028,0x8C010000,54
+        RD32    PAR+0x98,r3
+        tst     r3,r3
+        bt      6f
+        WRI     0xA0200010,0x12345678
+        WRI     0xA0200014,0x9ABCDEF0
+        WRI     0xA0200018,0x0F1E2D3C
+        CKA     0xA0200010,0x12345678,55
+        CKA     0xA0200014,0x9ABCDEF0,56
+        CKA     0x80200010,0x12345678,57
+        CKA     0x80200018,0x0F1E2D3C,58
+        CKA     0xA0000020,0xFF00001C,59      /* the ROM next to the flash is not touched */
+/* ---- G: Maple (dc_sys): three descriptors at 0x0C1D0000: device info of port A's controller, its condition (the
+ * testbench holds buttons 0x0014, triggers 0x11 / 0x22, sticks 0x70 / 0x90), and a request to port B (no unit) */
+        WRI     0xAC1D0000,0x00000000         /* A: no parameter words, port 0 */
+        WRI     0xAC1D0004,0x0C1D1000         /*    the answer's address */
+        WRI     0xAC1D0008,0x00002001         /*    command 1, to 0x20 (port A's unit), from 0 */
+        WRI     0xAC1D000C,0x00000001         /* B: one parameter word */
+        WRI     0xAC1D0010,0x0C1D2000
+        WRI     0xAC1D0014,0x01002009         /*    command 9, one word */
+        WRI     0xAC1D0018,0x01000000         /*    the controller function */
+        WRI     0xAC1D001C,0x80010000         /* C: port 1, the last */
+        WRI     0xAC1D0020,0x0C1D3000
+        WRI     0xAC1D0024,0x00406001         /*    command 1, to 0x60 (port B's unit), from 0x40 */
+        WRI     0xAC1D1000,0x12345678
+        WRI     0xAC1D3000,0x12345678
+        WRI     0xA05F6C14,1                  /* the bus on */
+        WRI     0xA05F6C04,0x0C1D0000
+        WRI     0xA05F6900,0x1000             /* ISTNRM bit 12 (Maple DMA end) cleared */
+        WRI     0xA05F6C18,1
+        LIT32   r3,200000
+7:      RD32    0xA05F6900,r0
+        LIT32   r2,0x1000
+        tst     r2,r0
+        bf      8f
+        dt      r3
+        bf      7b
+        fail    60
+8:      CKA     0xA05F6C18,0,61               /* the DMA is over */
+        CKA     0xAC1D1000,0x1C200005,62      /* device info: code 5, from 0x20, 28 words */
+        CKA     0xAC1D1004,0x01000000,63
+        CKA     0xAC1D1008,0xFE060F00,64
+        CKA     0xAC1D1014,0x724400FF,65      /* area 0xFF, direction 0, "Dr" */
+        CKA     0xAC1D2000,0x03200008,66      /* condition: code 8, three words */
+        CKA     0xAC1D2004,0x01000000,67
+        CKA     0xAC1D2008,0x1122FFEB,68      /* triggers 0x11 0x22, buttons active low */
+        CKA     0xAC1D200C,0x80809070,69
+        CKA     0xAC1D3000,0xFFFFFFFF,70      /* no unit on port B */
+6:
         pass
 
 /* sqcopy: 8 words from r12 to r10, both advanced. r0, r4 clobbered */
