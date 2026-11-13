@@ -10,7 +10,12 @@ create_clock -name vclk -period 10.000
 set_clock_latency -source 4.2 [get_clocks vclk]
 derive_clock_uncertainty
 set_clock_groups -asynchronous -group {clk clkp} -group {clk_dram} -group {clk_74a}
-set_input_delay  -clock vclk -max 2.5 [remove_from_collection [all_inputs] [get_ports {clk clkp clk_dram clk_74a}]]
+# the bridge's ports belong to clk_74a (its own tree: the same 4.2 ns of insertion delay is taken)
+create_clock -name vclk74 -period 13.468
+set_clock_latency -source 4.2 [get_clocks vclk74]
+set_input_delay -clock vclk74 -max 2.5 [get_ports {bridge_wr bridge_addr* bridge_wr_data* slots_done}]
+set_input_delay  -clock vclk -max 2.5 [remove_from_collection [all_inputs] [get_ports {clk clkp clk_dram clk_74a bridge_wr bridge_addr* bridge_wr_data* slots_done}]]
 set_output_delay -clock vclk -max 1.0 [all_outputs]
 set_false_path -hold -from [remove_from_collection [all_inputs] [get_ports {clk clkp clk_dram clk_74a}]]
+set_clock_groups -asynchronous -group {vclk74 clk_74a}
 set_false_path -hold -to [all_outputs]
