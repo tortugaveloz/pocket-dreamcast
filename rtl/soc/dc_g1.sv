@@ -23,7 +23,8 @@ module dc_g1 (
     input  logic        p_sel,
     input  logic        p_we,
     input  logic        p_rdone,
-    input  logic [11:2] p_addr,                 // offset from 0x005F7000
+    input  logic [11:2] p_addr,                 // offset from 0x005F7000: a write's (the strobe's)
+    input  logic [11:2] p_raddr,                // a read's, from registers (the decode of the data read and of its effects)
     input  logic [3:0]  p_be,
     input  logic [31:0] p_wdata,
     output logic [31:0] p_rdata,
@@ -58,11 +59,11 @@ module dc_g1 (
     logic        dma_dir, dma_en, dma_go, dma_busy;
     logic [7:0]  dtype, ntoc, nsess;
     logic        pres_q;
-    wire a_alt  = p_addr == 10'h006, a_data = p_addr == 10'h020, a_err = p_addr == 10'h021, a_cnt = p_addr == 10'h022,
-         a_sec  = p_addr == 10'h023, a_cyl_l = p_addr == 10'h024, a_cyl_h = p_addr == 10'h025, a_drv = p_addr == 10'h026,
-         a_stat = p_addr == 10'h027;
-    wire a_dadr = p_addr == 10'h101, a_dlen = p_addr == 10'h102, a_ddir = p_addr == 10'h103, a_den = p_addr == 10'h105,
-         a_dgo  = p_addr == 10'h106, a_bpst = p_addr == 10'h13B;
+    wire a_alt  = p_raddr == 10'h006, a_data = p_raddr == 10'h020, a_err = p_raddr == 10'h021, a_cnt = p_raddr == 10'h022,
+         a_sec  = p_raddr == 10'h023, a_cyl_l = p_raddr == 10'h024, a_cyl_h = p_raddr == 10'h025, a_drv = p_raddr == 10'h026,
+         a_stat = p_raddr == 10'h027;
+    wire a_dadr = p_raddr == 10'h101, a_dlen = p_raddr == 10'h102, a_ddir = p_raddr == 10'h103, a_den = p_raddr == 10'h105,
+         a_dgo  = p_raddr == 10'h106, a_bpst = p_raddr == 10'h13B;
     // The register writes happen a clock after the strobe (the decode of the pb address was a path to the registers): the strobes of one
     // access are at least three clocks apart, and a read of the register comes after.
     logic        w_v;
