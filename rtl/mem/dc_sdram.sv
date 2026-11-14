@@ -85,6 +85,9 @@ module dc_sdram #(
     logic [3:0]  cw [4];
     logic [3:0]  cr, cact;                      // since a READ (any bank), since an ACTIVATE (any bank)
     function automatic logic [3:0] sat(input logic [3:0] v); return v == 4'hF ? v : v + 4'd1; endfunction
+    // the timers' compares, registered: every decision below starts from these (the timers' next values are known a clock ahead)
+    logic [3:0]  f_ras, f_rcd, f_rp, f_wrp;     // ca >= T_RAS, ca >= T_RCD, cp >= T_RP, cw >= T_WRP of each bank
+    logic        f_r2w, f_rrd;                  // cr >= T_R2W, cact >= T_RRD
 
     // ---------------------------------------------------------------------------------------- the lanes' operations
     logic        s_v, m_v;
@@ -105,24 +108,24 @@ module dc_sdram #(
     wire         idle_ok = wait_c == 15'd0;
     logic        pwr_z;                         // the power-up wait is over (wait_c == 0), registered: wait_c only counts down in S_POWER
     wire         run_ok  = st == S_RUN && idle_ok;
-    wire [3:0]   closable = {!open[3] || (ca[3] >= T_RAS && cw[3] >= T_WRP), !open[2] || (ca[2] >= T_RAS && cw[2] >= T_WRP),
-                             !open[1] || (ca[1] >= T_RAS && cw[1] >= T_WRP), !open[0] || (ca[0] >= T_RAS && cw[0] >= T_WRP)};
+    wire [3:0]   closable = {!open[3] || (f_ras[3] && f_wrp[3]), !open[2] || (f_ras[2] && f_wrp[2]),
+                             !open[1] || (f_ras[1] && f_wrp[1]), !open[0] || (f_ras[0] && f_wrp[0])};
     wire         none_open = open == 4'd0;
-    wire         all_pre   = cp[0] >= T_RP && cp[1] >= T_RP && cp[2] >= T_RP && cp[3] >= T_RP;
+    wire         all_pre   = &f_rp;
 
     // ---------------------------------------------------------------------------------------- command choice
     wire         s_hit = open[3] && row[3] == s_row;
-    wire         s_cas = run_ok && !ref_due && s_v && s_hit && ca[3] >= T_RCD && (!s_we || cr >= T_R2W);
-    wire         s_pre = run_ok && !ref_due && s_v && open[3] && !s_hit && ca[3] >= T_RAS && cw[3] >= T_WRP;
-    wire         s_act = run_ok && !ref_due && s_v && !open[3] && cp[3] >= T_RP && cact >= T_RRD;
+    wire         s_cas = run_ok && !ref_due && s_v && s_hit && f_rcd[3] && (!s_we || f_r2w);
+    wire         s_pre = run_ok && !ref_due && s_v && open[3] && !s_hit && f_ras[3] && f_wrp[3];
+    wire         s_act = run_ok && !ref_due && s_v && !open[3] && f_rp[3] && f_rrd;
     // (the open row of the bank asked, by a case: indexed by a variable Quartus made a RAM of the four registers, and its read
     //  was a path of the pads)
     logic [12:0] m_orow;
     always_comb case (m_bank) 2'd0: m_orow = row[0]; 2'd1: m_orow = row[1]; 2'd2: m_orow = row[2]; default: m_orow = row[3]; endcase
     wire         m_hit = open[m_bank] && m_orow == m_row;
-    wire         m_cas = run_ok && !ref_due && m_v && m_hit && ca[m_bank] >= T_RCD && (!m_we || cr >= T_R2W);
-    wire         m_pre = run_ok && !ref_due && m_v && open[m_bank] && !m_hit && ca[m_bank] >= T_RAS && cw[m_bank] >= T_WRP;
-    wire         m_act = run_ok && !ref_due && m_v && !open[m_bank] && cp[m_bank] >= T_RP && cact >= T_RRD;
+    wire         m_cas = run_ok && !ref_due && m_v && m_hit && f_rcd[m_bank] && (!m_we || f_r2w);
+    wire         m_pre = run_ok && !ref_due && m_v && open[m_bank] && !m_hit && f_ras[m_bank] && f_wrp[m_bank];
+    wire         m_act = run_ok && !ref_due && m_v && !open[m_bank] && f_rp[m_bank] && f_rrd;
     wire         g_scas = s_cas;
     wire         g_sprep = !s_cas && (s_pre || s_act);
     wire         g_mcas = !s_cas && !g_sprep && m_cas;
@@ -175,6 +178,27 @@ module dc_sdram #(
     logic [1:0]  cmd_ba_q, cmd_dqm_q;
     logic [15:0] cmd_wd_q;
     logic        cmd_wr_q;
+    // next values of the timers (the same as the sequential block's: count, then the command's loads)
+    logic [3:0]  ca_n [4], cp_n [4], cw_n [4];
+    logic [3:0]  cr_n, cact_n;
+    always_comb begin
+        for (int b = 0; b < 4; b++) begin
+            ca_n[b] = sat(ca[b]); cp_n[b] = sat(cp[b]); cw_n[b] = sat(cw[b]);
+            if (cmd_act && cmd_bank == 2'(b)) ca_n[b] = 4'd1;
+            if ((cmd_pre1 && cmd_bank == 2'(b)) || cmd_preall) cp_n[b] = 4'd1;
+            if (cmd_wr && cmd_bank == 2'(b)) cw_n[b] = 4'd1;
+        end
+        cr_n = cmd_rd ? 4'd1 : sat(cr);
+        cact_n = cmd_act ? 4'd1 : sat(cact);
+    end
+    always_ff @(posedge clk) begin
+        for (int b = 0; b < 4; b++) begin
+            f_ras[b] <= ca_n[b] >= T_RAS; f_rcd[b] <= ca_n[b] >= T_RCD; f_rp[b] <= cp_n[b] >= T_RP; f_wrp[b] <= cw_n[b] >= T_WRP;
+        end
+        f_r2w <= cr_n >= T_R2W; f_rrd <= cact_n >= T_RRD;
+        if (rst) begin f_ras <= '1; f_rcd <= '1; f_rp <= '1; f_wrp <= '1; f_r2w <= 1'b1; f_rrd <= 1'b1; end
+    end
+
     always_ff @(posedge clk) begin
         // the pads
         // (the command goes through a register of its own before the pads: the decision above is several levels, and the pads' registers
