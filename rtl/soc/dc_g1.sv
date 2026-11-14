@@ -375,22 +375,18 @@ module dc_g1 (
         if (rst) begin d_np <= '0; d_nr <= '0; d_op <= '0; end
     end
     assign dbg = {d_op, d_np, d_nr};
-    logic [31:0] h_tc;                          // a free clock count
-    logic [31:0] h_t0;
-    logic [15:0] h_tf, h_te;                    // the first CD_READ: clocks (in 4096s) until its sectors were in the ring, until the DMA ended
-    logic        h_seen, h_f_ok, h_e_ok;
-    logic [31:0] h_o;                           // the 4 packets' opcodes from the first CD_READ on
-    logic [2:0]  h_k;
+    // the first 8 accesses to the unit's registers after the first DMA end: {write, address (word, 10 bits), the low byte of the data, 5 zeros}
+    logic [191:0] h_tr;
+    logic [3:0]  h_tn;
+    logic        h_on;
     always_ff @(posedge clk) begin
-        h_tc <= h_tc + 32'd1;
-        if (g == G_DEC && !d_dec) begin
-            if (pb[0] == 8'h30 && !h_seen) begin h_seen <= 1'b1; h_t0 <= h_tc; end
-            if ((h_seen || pb[0] == 8'h30) && h_k != 3'd4) begin h_o[8 * h_k +: 8] <= pb[0]; h_k <= h_k + 3'd1; end
+        if (irq_dma) h_on <= 1'b1;
+        if (h_on && h_tn != 4'd8) begin
+            if (w_v) begin h_tr[24 * h_tn +: 24] <= {1'b1, w_a, w_data[7:0], 5'd0}; h_tn <= h_tn + 4'd1; end
+            else if (p_rdone) begin h_tr[24 * h_tn +: 24] <= {1'b0, p_raddr, p_rdata[7:0], 5'd0}; h_tn <= h_tn + 4'd1; end
         end
-        if (g == G_NEEDW && disc_done && h_seen && !h_f_ok) begin h_tf <= 16'((h_tc - h_t0) >> 12); h_f_ok <= 1'b1; end
-        if (irq_dma && h_seen && !h_e_ok) begin h_te <= 16'((h_tc - h_t0) >> 12); h_e_ok <= 1'b1; end
-        if (rst) begin h_tc <= '0; h_t0 <= '0; h_tf <= '0; h_te <= '0; h_seen <= 1'b0; h_f_ok <= 1'b0; h_e_ok <= 1'b0; h_o <= '0; h_k <= '0; end
+        if (rst) begin h_tr <= '0; h_tn <= '0; h_on <= 1'b0; end
     end
-    assign dbg_h = {h_tf, h_te, h_o, 128'd0};
+    assign dbg_h = h_tr;
 endmodule
 `default_nettype wire
