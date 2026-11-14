@@ -58,7 +58,7 @@ module dc_g1 (
     logic        nien, intrq;
     logic [28:5] dma_a;
     logic [31:0] dma_len;                       // as written (the unit never changes it)
-    logic [31:0] dma_rem, gd_ard, gd_lend;      // bytes left in this transfer; GDSTARD (0x5F74F4: the address now), GDLEND (0x5F74F8: bytes done)
+    logic [31:0] gd_lend;                       // GDLEND (0x5F74F8): bytes done; the bytes left are dma_len - gd_lend, GDSTARD (0x5F74F4) is the start address + gd_lend
     logic        dma_dir, dma_en, dma_go, dma_busy;
     logic [7:0]  dtype, ntoc, nsess;
     logic        pres_q;
@@ -104,7 +104,7 @@ module dc_g1 (
         else if (a_den)  p_rdata = {31'd0, dma_en};
         else if (a_dgo)  p_rdata = {31'd0, dma_busy};
         else if (a_bpst) p_rdata = 32'd3;                                  // the bus protection's check: passed
-        else if (a_ard)  p_rdata = gd_ard;
+        else if (a_ard)  p_rdata = {3'd0, dma_a, 5'd0} + gd_lend;
         else if (a_lend) p_rdata = gd_lend & 32'h01FFFFE0;
     end
 
@@ -215,7 +215,7 @@ module dc_g1 (
             else if (wa_dlen) dma_len <= w_data;
             else if (wa_ddir) dma_dir <= w_data[0];
             else if (wa_den)  dma_en <= w_data[0];
-            else if (wa_dgo)  begin if (w_data[0] && dma_en) begin dma_go <= 1'b1; dma_rem <= dma_len; gd_ard <= {3'd0, dma_a, 5'd0}; gd_lend <= 32'd0; end end
+            else if (wa_dgo)  begin if (w_data[0] && dma_en) begin dma_go <= 1'b1; gd_lend <= 32'd0; end end
             else if (wa_stat) begin                                          // a command
                 intrq <= 1'b0; status <= 8'h80; dflag <= feat[0]; op <= w_data[7:0];
                 case (w_data[7:0])
@@ -339,21 +339,21 @@ module dc_g1 (
             // DMA: wait for the host's start, then a beat at a time ring -> main RAM
             G_DMAW: if (dma_go) begin dma_busy <= 1'b1; g <= G_DB; end
             G_DB: begin
-                if (dma_rem == 32'd0) begin scnt <= 16'd0; g <= G_NEED; end
+                if (gd_lend >= dma_len) begin scnt <= 16'd0; g <= G_NEED; end
                 else if (sbeat == beats_s) begin sbeat <= 9'd0; fad <= fad + 24'd1; scnt <= scnt - 16'd1; g <= G_NEED; end
                 else begin br_go <= 1'b1; br_a <= sect_b; g <= G_DBW; end
             end
             G_DBW: if (br_v) begin m_wr_req <= 1'b1; m_wr_addr <= {dma_a[23:5], 2'b00} + dma_w; m_wr_data <= br_q; g <= G_DBV; end
             G_DBV: if (m_wr_req && m_wr_ready) begin
                 m_wr_req <= 1'b0; dma_w <= dma_w + 21'd1; sbeat <= sbeat + 9'd1;
-                dma_rem <= dma_rem > 32'd8 ? dma_rem - 32'd8 : 32'd0; gd_ard <= gd_ard + 32'd8; gd_lend <= gd_lend + 32'd8; g <= G_DB;
+                gd_lend <= gd_lend + 32'd8; g <= G_DB;
             end
             default: ;
         endcase
         if (rst) begin
             m_rd_req <= 1'b0; br_busy <= 1'b0;
             g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
-            nien <= 1'b0; intrq <= 1'b0; dma_en <= 1'b0; dma_go <= 1'b0; dma_busy <= 1'b0; dma_a <= '0; dma_len <= '0; dma_rem <= '0; gd_ard <= '0; gd_lend <= '0; dma_dir <= 1'b0;
+            nien <= 1'b0; intrq <= 1'b0; dma_en <= 1'b0; dma_go <= 1'b0; dma_busy <= 1'b0; dma_a <= '0; dma_len <= '0; gd_lend <= '0; dma_dir <= 1'b0;
             win_lo <= '0; win_n <= '0; dtype <= 8'd0; ntoc <= 8'd0; nsess <= 8'd0; pres_q <= 1'b0; m_wr_req <= 1'b0; dma_w <= '0;
         end
     end

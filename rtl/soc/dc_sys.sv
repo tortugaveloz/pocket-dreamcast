@@ -132,7 +132,15 @@ module dc_sys #(
     logic [1:0]  snd_be;
     logic [19:0] snd_addr;
     logic [15:0] snd_wdata, snd_rdata;
-    dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS), .VID_LONG(VID_LONG)) u_top (
+    // (area experiments of the Pocket build: ISP_L1 puts one pixel a clock through the ISP, ISP_NOSORT drops the translucent layers; neither is the design)
+    dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS), .VID_LONG(VID_LONG)
+`ifdef ISP_L1
+             , .ISP_L(1)
+`endif
+`ifdef ISP_NOSORT
+             , .ISP_AUTOSORT(1'b0)
+`endif
+             ) u_top (
         .clk, .rst_n(core_rst_n), .man_rst_n,
         .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,
         .ram_wr_req, .ram_wr_addr, .ram_wr_data, .ram_wr_be, .ram_wr_burst, .ram_wr_last, .ram_wr_ready,
