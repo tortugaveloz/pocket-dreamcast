@@ -679,8 +679,11 @@ start:  LIT32   r14,0xBFFF0000
         CKA     0x80000028,0x8C010000,54
         RD32    PAR+0x98,r3
         tst     r3,r3
-        bt      6f
-        WRI     0xA0200010,0x12345678
+        bf      7001f
+        LIT32   r2,6f                         /* (the block below is long: a far jump) */
+        jmp     @r2
+        nop
+7001:   WRI     0xA0200010,0x12345678
         WRI     0xA0200014,0x9ABCDEF0
         WRI     0xA0200018,0x0F1E2D3C
         CKA     0xA0200010,0x12345678,55
@@ -807,6 +810,12 @@ start:  LIT32   r14,0xBFFF0000
         CALL    ata_in
         ck32    r6,3,95
         ck32    r5,0x04A5,96
+        PKT     0x00000013,10,0               /* REQ_ERROR: F0 and nine zeros */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_in
+        ck32    r6,5,140
+        ck32    r5,0xF0,141
         PKT     0x00000140,10,0               /* CD_SCD, format 1 with a length the drive does not know: an error */
         mov     #0,r9
         CALL    ata_pkt
@@ -877,6 +886,9 @@ start:  LIT32   r14,0xBFFF0000
         mov     r0,r2
         ck32    r2,0x50,102
         CKA     0xA05F7418,0,103              /* the DMA is over */
+        CKA     0xA05F7408,4096,137           /* the length register keeps what was written */
+        CKA     0xA05F74F8,4096,138           /* GDLEND: the bytes transferred */
+        CKA     0xA05F74F4,0x0C101000,139     /* GDSTARD: the address after them */
         LIT32   r1,0xAC100000
         LIT32   r3,2048
         mov     #0,r5

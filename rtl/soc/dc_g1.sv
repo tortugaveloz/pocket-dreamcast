@@ -57,7 +57,8 @@ module dc_g1 (
     logic [15:0] cyl;
     logic        nien, intrq;
     logic [28:5] dma_a;
-    logic [31:0] dma_len;
+    logic [31:0] dma_len;                       // as written (the unit never changes it)
+    logic [31:0] dma_rem, gd_ard, gd_lend;      // bytes left in this transfer; GDSTARD (0x5F74F4: the address now), GDLEND (0x5F74F8: bytes done)
     logic        dma_dir, dma_en, dma_go, dma_busy;
     logic [7:0]  dtype, ntoc, nsess;
     logic        pres_q;
@@ -65,7 +66,7 @@ module dc_g1 (
          a_sec  = p_raddr == 10'h023, a_cyl_l = p_raddr == 10'h024, a_cyl_h = p_raddr == 10'h025, a_drv = p_raddr == 10'h026,
          a_stat = p_raddr == 10'h027;
     wire a_dadr = p_raddr == 10'h101, a_dlen = p_raddr == 10'h102, a_ddir = p_raddr == 10'h103, a_den = p_raddr == 10'h105,
-         a_dgo  = p_raddr == 10'h106, a_bpst = p_raddr == 10'h13B;
+         a_dgo  = p_raddr == 10'h106, a_bpst = p_raddr == 10'h13B, a_ard = p_raddr == 10'h13D, a_lend = p_raddr == 10'h13E;
     // The register writes happen a clock after the strobe (the decode of the pb address was a path to the registers): the strobes of one
     // access are at least three clocks apart, and a read of the register comes after.
     logic        w_v;
@@ -76,7 +77,7 @@ module dc_g1 (
     wire wa_alt = w_a == 10'h006, wa_data = w_a == 10'h020, wa_err = w_a == 10'h021, wa_cnt = w_a == 10'h022, wa_sec = w_a == 10'h023, wa_cyl_l = w_a == 10'h024,
          wa_cyl_h = w_a == 10'h025, wa_drv = w_a == 10'h026, wa_stat = w_a == 10'h027, wa_dadr = w_a == 10'h101, wa_dlen = w_a == 10'h102,
          wa_ddir = w_a == 10'h103, wa_den = w_a == 10'h105, wa_dgo = w_a == 10'h106;
-    assign p_hit = a_alt | a_data | a_err | a_cnt | a_sec | a_cyl_l | a_cyl_h | a_drv | a_stat | a_dadr | a_dlen | a_ddir | a_den | a_dgo | a_bpst;
+    assign p_hit = a_alt | a_data | a_err | a_cnt | a_sec | a_cyl_l | a_cyl_h | a_drv | a_stat | a_dadr | a_dlen | a_ddir | a_den | a_dgo | a_bpst | a_ard | a_lend;
 
     // the data FIFO: 256 words; the packet comes in through the data register, the data goes out of it
     logic [15:0] ff [256];
@@ -103,6 +104,8 @@ module dc_g1 (
         else if (a_den)  p_rdata = {31'd0, dma_en};
         else if (a_dgo)  p_rdata = {31'd0, dma_busy};
         else if (a_bpst) p_rdata = 32'd3;                                  // the bus protection's check: passed
+        else if (a_ard)  p_rdata = gd_ard;
+        else if (a_lend) p_rdata = gd_lend & 32'h01FFFFE0;
     end
 
     // ---------------------------------------------------------------------------------------- one beat of the aux space
@@ -168,7 +171,8 @@ module dc_g1 (
         return n < 9'd84 ? 8'h3F : 8'h7F;
     endfunction
     // constant streams (<= 10 bytes; CD_SCD: up to 100): the word at index wp
-    wire [7:0] cb0 = kconst == 3'd4 ? scdb({wp[7:0], 1'b0}, scd_f0) : wp[2:0] == 3'd0 && wp[3] ? 8'd0 : cbyte(kconst, {wp[1:0], 1'b0});
+    wire [7:0] cb0 = kconst == 3'd5 ? (wp == 9'd0 ? 8'hF0 : 8'h00) :             // REQ_ERROR: a valid, current error record (0xF0), sense key 0, the rest zero
+                     kconst == 3'd4 ? scdb({wp[7:0], 1'b0}, scd_f0) : wp[2:0] == 3'd0 && wp[3] ? 8'd0 : cbyte(kconst, {wp[1:0], 1'b0});
     wire [7:0] cb1 = kconst == 3'd4 ? scdb({wp[7:0], 1'b1}, scd_f0) : cbyte(kconst, {wp[1:0], 1'b1});
 
     task automatic finish(input logic [7:0] e);
@@ -211,7 +215,7 @@ module dc_g1 (
             else if (wa_dlen) dma_len <= w_data;
             else if (wa_ddir) dma_dir <= w_data[0];
             else if (wa_den)  dma_en <= w_data[0];
-            else if (wa_dgo)  begin if (w_data[0] && dma_en) dma_go <= 1'b1; end
+            else if (wa_dgo)  begin if (w_data[0] && dma_en) begin dma_go <= 1'b1; dma_rem <= dma_len; gd_ard <= {3'd0, dma_a, 5'd0}; gd_lend <= 32'd0; end end
             else if (wa_stat) begin                                          // a command
                 intrq <= 1'b0; status <= 8'h80; dflag <= feat[0]; op <= w_data[7:0];
                 case (w_data[7:0])
@@ -259,7 +263,7 @@ module dc_g1 (
                         if (f_11b) begin ireason <= 8'd0; cyl <= 16'd10; fl <= 9'd5; rp <= 9'd0; status <= 8'h58; intrq <= 1'b1; g <= G_OUTW; end
                         else finish(8'h50);
                     end
-                    8'h13: begin kconst <= 3'd3; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                    8'h13: begin kconst <= 3'd5; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
                     8'h14: begin
                         if (f_toc) begin k_sect <= 1'b0; ses_beat <= 1'b0; start_fill(INFO_B + (pb[1][0] ? 21'd64 : 21'd0), 7'd51); end
                         else finish(8'h50);
@@ -335,21 +339,21 @@ module dc_g1 (
             // DMA: wait for the host's start, then a beat at a time ring -> main RAM
             G_DMAW: if (dma_go) begin dma_busy <= 1'b1; g <= G_DB; end
             G_DB: begin
-                if (dma_len == 32'd0) begin scnt <= 16'd0; g <= G_NEED; end
+                if (dma_rem == 32'd0) begin scnt <= 16'd0; g <= G_NEED; end
                 else if (sbeat == beats_s) begin sbeat <= 9'd0; fad <= fad + 24'd1; scnt <= scnt - 16'd1; g <= G_NEED; end
                 else begin br_go <= 1'b1; br_a <= sect_b; g <= G_DBW; end
             end
             G_DBW: if (br_v) begin m_wr_req <= 1'b1; m_wr_addr <= {dma_a[23:5], 2'b00} + dma_w; m_wr_data <= br_q; g <= G_DBV; end
             G_DBV: if (m_wr_req && m_wr_ready) begin
                 m_wr_req <= 1'b0; dma_w <= dma_w + 21'd1; sbeat <= sbeat + 9'd1;
-                dma_len <= dma_len > 32'd8 ? dma_len - 32'd8 : 32'd0; g <= G_DB;
+                dma_rem <= dma_rem > 32'd8 ? dma_rem - 32'd8 : 32'd0; gd_ard <= gd_ard + 32'd8; gd_lend <= gd_lend + 32'd8; g <= G_DB;
             end
             default: ;
         endcase
         if (rst) begin
             m_rd_req <= 1'b0; br_busy <= 1'b0;
             g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
-            nien <= 1'b0; intrq <= 1'b0; dma_en <= 1'b0; dma_go <= 1'b0; dma_busy <= 1'b0; dma_a <= '0; dma_len <= '0; dma_dir <= 1'b0;
+            nien <= 1'b0; intrq <= 1'b0; dma_en <= 1'b0; dma_go <= 1'b0; dma_busy <= 1'b0; dma_a <= '0; dma_len <= '0; dma_rem <= '0; gd_ard <= '0; gd_lend <= '0; dma_dir <= 1'b0;
             win_lo <= '0; win_n <= '0; dtype <= 8'd0; ntoc <= 8'd0; nsess <= 8'd0; pres_q <= 1'b0; m_wr_req <= 1'b0; dma_w <= '0;
         end
     end
