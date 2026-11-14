@@ -136,38 +136,22 @@ endmodule
 module sh4_mt
   import sh4_pkg::*;
 (
-  input  logic [5:0]  op,
   input  logic [31:0] a,
   input  logic [31:0] b,
-  output logic [31:0] res,
-  output logic        t_out,
-  output logic        c_eq, c_ltu, c_lts, c_gtu, c_gts, c_pz, c_pl, c_str, c_tst    // the conditions, for a one-hot select outside (> from a compare of its own: no AND with the equality after the carry chain)
+  input  logic        sgn,            // the ordering compares are signed (CMP/GE, CMP/GT)
+  input  logic        strict,         // and strict (CMP/HI, CMP/GT): a > b, else a >= b
+  output logic        c_eq, c_ge, c_pz, c_pl, c_str, c_tst    // the conditions, for a one-hot select outside
 );
-  logic eq, lt_u, lt_s, gt_u, gt_s;
-  logic [3:0] byt;
+  // the four orderings from one carry chain: a + ~b + (strict ? 0 : 1) carries out iff a > b (or a >= b); the signed ones with the sign bits flipped
+  logic [31:0] ax, bx;
+  logic [32:0] cs;
+  logic [3:0]  byt;
   always_comb begin
-    eq   = (a == b);
-    lt_u = (a < b);
-    lt_s = ($signed(a) < $signed(b));
-    gt_u = (b < a);
-    gt_s = ($signed(b) < $signed(a));
+    ax = {a[31] ^ sgn, a[30:0]};
+    bx = {b[31] ^ sgn, b[30:0]};
+    cs = {1'b0, ax} + {1'b0, ~bx} + {32'd0, ~strict};
+    c_ge = cs[32];
     byt  = {(a[31:24] == b[31:24]), (a[23:16] == b[23:16]), (a[15:8] == b[15:8]), (a[7:0] == b[7:0])};
-    res  = b;
-    c_eq = eq; c_ltu = lt_u; c_lts = lt_s; c_gtu = gt_u; c_gts = gt_s; c_pz = ~a[31]; c_pl = ~a[31] & (a != 32'd0); c_str = |byt; c_tst = ((a & b) == 32'd0);
-    t_out = 1'b0;
-    case (op)
-      M_EQ:   t_out = eq;
-      M_HS:   t_out = ~lt_u;
-      M_GE:   t_out = ~lt_s;
-      M_HI:   t_out = gt_u;
-      M_GT:   t_out = gt_s;
-      M_PZ:   t_out = ~a[31];
-      M_PL:   t_out = ~a[31] & (a != 32'd0);
-      M_STR:  t_out = |byt;
-      M_TST:  t_out = ((a & b) == 32'd0);
-      M_SETT: t_out = 1'b1;
-      M_CLRT: t_out = 1'b0;
-      default: t_out = 1'b0;
-    endcase
+    c_eq = (a == b); c_pz = ~a[31]; c_pl = ~a[31] & (a != 32'd0); c_str = |byt; c_tst = ((a & b) == 32'd0);
   end
 endmodule

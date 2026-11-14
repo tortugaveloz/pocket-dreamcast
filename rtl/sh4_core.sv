@@ -484,11 +484,11 @@ module sh4_core
     if (m.v && m.mq_we) begin m_f = m.m_val; q_f = m.q_val; end
   end
 
-  logic [31:0] alu_b, alu_res, mt_res, alu_sum, alu_shd, alu_oth;  logic alu_tsum, alu_toth, a_tc, a_tv, a_tdt, a_td1;
-  logic c_eq, c_ltu, c_lts, c_gtu, c_gts, c_pz, c_pl, c_str, c_tst;  logic alu_t, alu_m, alu_q, mt_t;
+  logic [31:0] alu_b, alu_res, alu_sum, alu_shd, alu_oth;  logic alu_tsum, alu_toth, a_tc, a_tv, a_tdt, a_td1;
+  logic c_eq, c_ge, c_pz, c_pl, c_str, c_tst;  logic alu_t, alu_m, alu_q;
   assign alu_b = opb;                       // immediates are put in the operand at issue
   sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .t_sum(alu_tsum), .t_oth(alu_toth), .t_c(a_tc), .t_v(a_tv), .t_dt(a_tdt), .t_d1(a_td1), .m_out(alu_m), .q_out(alu_q));
-  sh4_mt  mt  (.op(e.u.aop), .a(opa), .b(alu_b), .res(mt_res), .t_out(mt_t), .c_eq, .c_ltu, .c_lts, .c_gtu, .c_gts, .c_pz, .c_pl, .c_str, .c_tst);
+  sh4_mt  mt  (.a(opa), .b(alu_b), .sgn(e.ts[8] | e.ts[10]), .strict(e.ts[9] | e.ts[10]), .c_eq, .c_ge, .c_pz, .c_pl, .c_str, .c_tst);
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)
   logic [31:0] ls_ea, ls_sd;
@@ -625,7 +625,7 @@ module sh4_core
     m_n.fpl = is_memop(e.u) & e.u.fpl; m_n.fn5 = e.u.fn;
     m_n.t_we = e.u.wr_t;
     m_n.t_val = (e.ts[0] & a_tc) | (e.ts[1] & ~a_tc) | (e.ts[2] & a_tv) | (e.ts[3] & a_tdt) | (e.ts[4] & a_td1) | (e.ts[5] & alu_toth) |
-                (e.ts[6] & c_eq) | (e.ts[7] & ~c_ltu) | (e.ts[8] & ~c_lts) | (e.ts[9] & c_gtu) | (e.ts[10] & c_gts) |
+                (e.ts[6] & c_eq) | ((e.ts[7] | e.ts[8] | e.ts[9] | e.ts[10]) & c_ge) |
                 (e.ts[11] & c_pz) | (e.ts[12] & c_pl) | (e.ts[13] & c_str) | (e.ts[14] & c_tst) | e.ts[15];
     m_n.mq_we = e.u.wr_mq; m_n.m_val = alu_m; m_n.q_val = alu_q;
     m_n.cw = e.u.crw; m_n.cr = e.u.cr;
