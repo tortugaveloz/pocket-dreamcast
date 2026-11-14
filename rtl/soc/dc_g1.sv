@@ -367,21 +367,18 @@ module dc_g1 (
         if (rst) begin d_np <= '0; d_nr <= '0; d_op <= '0; end
     end
     assign dbg = {d_op, d_np, d_nr};
-    logic [95:0] h_rd;                          // the first 3 CD_READs: {flags (byte 1), FAD (low 16 bits), count (low byte)}
-    logic [1:0]  h_r;
-    logic [31:0] h_da, h_dl;                    // the DMA registers as the last CD_READ found them: {address >> 5, enable, direction, the packet's DMA flag}, length
-    logic [7:0]  h_dgo, h_ddn;                  // DMA starts, DMA ends (counts)
-    logic        h_gq;
+    logic [63:0] h_f, h_l;                      // the first and the last beat the DMA wrote to the main RAM (the last transfer's)
+    logic [63:0] h_o;                           // the 8 packets' opcodes from the first CD_READ on (opcode k at [8k +: 8])
+    logic [3:0]  h_k;
+    logic        h_seen;
     always_ff @(posedge clk) begin
-        h_gq <= dma_go;
-        if (dma_go && !h_gq && h_dgo != 8'hFF) h_dgo <= h_dgo + 8'd1;
-        if (irq_dma && h_ddn != 8'hFF) h_ddn <= h_ddn + 8'd1;
-        if (g == G_DEC && !d_dec && pb[0] == 8'h30) begin
-            if (h_r != 2'd3) begin h_rd[32 * h_r +: 32] <= {pb[1], pfad[15:0], pcnt[7:0]}; h_r <= h_r + 2'd1; end
-            h_da <= {dma_a, dma_en, dma_dir, dflag, 5'd0}; h_dl <= dma_len;
+        if (g == G_DBW && br_v) begin if (dma_w == 21'd0) h_f <= br_q; h_l <= br_q; end
+        if (g == G_DEC && !d_dec) begin
+            if (pb[0] == 8'h30) h_seen <= 1'b1;
+            if ((h_seen || pb[0] == 8'h30) && h_k != 4'd8) begin h_o[8 * h_k +: 8] <= pb[0]; h_k <= h_k + 4'd1; end
         end
-        if (rst) begin h_r <= '0; h_rd <= '0; h_da <= '0; h_dl <= '0; h_dgo <= '0; h_ddn <= '0; end
+        if (rst) begin h_f <= '0; h_l <= '0; h_o <= '0; h_k <= '0; h_seen <= 1'b0; end
     end
-    assign dbg_h = {h_rd, h_da, h_dl, h_dgo, h_ddn, 3'd0, 5'(g), nien, intrq, 6'd0};
+    assign dbg_h = {h_f, h_l, h_o};
 endmodule
 `default_nettype wire
