@@ -597,7 +597,7 @@ module core_top (
   wire m_ce = is_vga ? vid_ce : fb_ce, m_hs = is_vga ? vid_hs : fb_hs, m_vs = is_vga ? vid_vs : fb_vs, m_de = is_vga ? vid_de : fb_de;
   wire [23:0] m_rgb = is_vga ? vid_rgb : fb_rgb;
   wire o_ce = m_ce, o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  dc_overlay u_ovl (.clk(clk), .ce(m_ce), .hs(m_hs), .vs(m_vs), .de(m_de), .rgb(m_rgb), .data({dbg_pc, pcs0, dbg_d, dbg_y, dbg_s, dbg_vm, 16'd0}),
+  dc_overlay u_ovl (.clk(clk), .ce(m_ce), .hs(m_hs), .vs(m_vs), .de(m_de), .rgb(m_rgb), .data({dbg_pc, pcs0, dbg_d, 32'd0, 64'd0, 32'd0}),                    // (the rows of the video-memory statistics and of the glue are off: dbg_y, dbg_s, dbg_vm)
                     .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = m_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
