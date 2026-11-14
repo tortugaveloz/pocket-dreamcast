@@ -56,6 +56,7 @@ int main(int argc, char **argv)
     m->rst_n = 1;
     auto *R = m->rootp->dc_sys;
     std::map<uint32_t, long> rd_zero, wr_drop, pcs; std::vector<uint32_t> lastpc;
+    bool g1log = getenv("GD_LOG") != nullptr;
     int tmuskip = getenv("TMUSKIP") ? atoi(getenv("TMUSKIP")) : 0;
     std::vector<std::pair<uint64_t, uint32_t>> firstvisit; std::map<uint32_t, bool> seen; long ntr = 0; uint64_t trfrom = getenv("BUSTRACE") ? strtoull(getenv("BUSTRACE"), 0, 10) : ~0ull; bool bustrace = false;
     uint32_t rd_pend_addr = 0; bool rd_pend = false;
@@ -117,6 +118,15 @@ int main(int argc, char **argv)
         if (m->vram_wr_req && m->vram_wr_ready) {
             uint32_t a = (uint32_t)m->vram_wr_addr << 3; nvw++;
             for (int b = 0; b < 8; b++) if ((m->vram_wr_be >> b) & 1) vram[vidx(m->vram_wr_v32, a + b)] = (m->vram_wr_data >> (8 * b)) & 0xFF;
+        }
+        if (g1log) {                                  // GD_LOG=1: the unit's register accesses after the first disc request, and its interrupts
+            static int nlog = 0; static bool pi = false, pd = false;
+            if (g_pk >= 18 && nlog < 4000) {
+                if (R->u_g1__DOT__p_sel && R->u_g1__DOT__p_we) { nlog++; printf("%11llu G1 W %03x <- %08x be %x\n", (unsigned long long)cyc, (unsigned)R->u_g1__DOT__p_addr << 2, (unsigned)R->u_g1__DOT__p_wdata, (unsigned)R->u_g1__DOT__p_be); }
+                if (R->u_g1__DOT__p_rdone) { nlog++; printf("%11llu G1 R %03x -> %08x\n", (unsigned long long)cyc, (unsigned)R->u_g1__DOT__p_raddr << 2, (unsigned)R->u_g1__DOT__p_rdata); }
+                if ((bool)R->u_g1__DOT__irq_cmd != pi) { pi = R->u_g1__DOT__irq_cmd; nlog++; printf("%11llu G1 irq_cmd %d\n", (unsigned long long)cyc, (int)pi); }
+                if ((bool)R->u_g1__DOT__irq_dma != pd) { pd = R->u_g1__DOT__irq_dma; nlog++; printf("%11llu G1 irq_dma %d\n", (unsigned long long)cyc, (int)pd); }
+            }
         }
         if (getenv("TMUDBG") && cyc % 2000000 == 0) printf("%11llu tcnt0 %08x tcr0 %04x tstr %x pc %08x\n", (unsigned long long)cyc, (unsigned)R->u_onchip__DOT__tcnt0, (unsigned)R->u_onchip__DOT__tcr0, (unsigned)R->u_onchip__DOT__tstr, (unsigned)m->dbg_pc);
         if (tmuskip && cyc > 25000000 && g_pk < 18 && (cyc & 63) == 0) R->u_onchip__DOT__tcnt0 = R->u_onchip__DOT__tcnt0 - 7 * tmuskip;   // TMUSKIP=k: the TMU0 counts (1+k) times as fast until the first sector read (a boot of 10 s of the console's time)

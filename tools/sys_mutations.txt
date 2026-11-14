@@ -50,3 +50,7 @@ g1_scd_args @@ dc_g1.sv @@ (pb[1] == 8'd1 && pb[4] == 8'd14) @@ (pb[1] == 8'd1)
 g1_gdlend_count @@ dc_g1.sv @@ gd_lend <= gd_lend + 32'd8; @@ gd_lend <= gd_lend + 32'd16;
 g1_gdstard_start @@ dc_g1.sv @@ gd_lend <= 32'd0; end end @@ gd_lend <= 32'd32; end end
 g1_gdlen_kept @@ dc_g1.sv @@ gd_lend <= gd_lend + 32'd8; g <= G_DB; @@ gd_lend <= gd_lend + 32'd8; dma_len <= dma_len > 32'd8 ? dma_len - 32'd8 : 32'd0; g <= G_DB;
+
+# the drive's status after 0x71 (tests/soc/smoke.S, 142-143)
+g1_pause_after_71 @@ dc_g1.sv @@ secnum[3:0] <= (dtype == 8'h80 || dtype == 8'h20) ? 4'd1 : 4'd2; @@ secnum[3:0] <= 4'd2; 
+g1_pause_xa_only @@ dc_g1.sv @@ (dtype == 8'h80 || dtype == 8'h20) ? 4'd1 : 4'd2; @@ (dtype == 8'h20) ? 4'd1 : 4'd2; 

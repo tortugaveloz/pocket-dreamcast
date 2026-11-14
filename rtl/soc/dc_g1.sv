@@ -253,7 +253,8 @@ module dc_g1 (
             G_DEC: begin
                 case (opc)
                     8'h00, 8'h70: finish(8'd0);
-                    8'h71: begin kconst <= 3'd1; nbytes <= 8'd6; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                    8'h71: begin kconst <= 3'd1; nbytes <= 8'd6; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST;
+                        secnum[3:0] <= (dtype == 8'h80 || dtype == 8'h20) ? 4'd1 : 4'd2; end    // the drive spun up: PAUSE (a GD-ROM or an XA disc), else STANDBY
                     8'h11: begin
                         if (f_11a) begin kconst <= 3'd2; nbytes <= 8'd8; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
                         else if (f_11b) begin kconst <= 3'd3; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end

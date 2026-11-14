@@ -816,6 +816,15 @@ start:  LIT32   r14,0xBFFF0000
         CALL    ata_in
         ck32    r6,5,140
         ck32    r5,0xF0,141
+        PKT     0x00000071,6,0                /* 0x71 (the BIOS sends it at start): six bytes; the drive has spun up: PAUSE, as the reference emulator reports */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_in
+        ck32    r6,3,142
+        LIT32   r1,0xA05F708C
+        mov.b   @r1,r0
+        extu.b  r0,r2
+        ck32    r2,0x81,143                   /* a GD-ROM disc, paused */
         PKT     0x00000140,10,0               /* CD_SCD, format 1 with a length the drive does not know: an error */
         mov     #0,r9
         CALL    ata_pkt
