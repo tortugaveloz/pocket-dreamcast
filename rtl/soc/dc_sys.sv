@@ -371,7 +371,27 @@ module dc_sys #(
 
     // ---- observation, macro EV_IML4: the history of Holly's level 4 normal mask (IML4NRM): the last six values it took, each with bits 11:2 of the PC
     //  retired when it changed ({value (22), pc[11:2] (10)}, the newest in the low word); else the drive's (dc_g1)
-`ifdef EV_IML4
+`ifdef EV_PAGES
+    // macro EV_PAGES: the first 16 pages of 4 KB of RAM code (0x8cXXX000) the CPU retires an instruction in after the first end of a GD DMA, in order
+    // of first visit (12 bits each, the first in the top bits); a RAM of one bit a page tells the visited ones
+    logic [11:0]  pg_last, pg_a, pg_b;
+    logic         pg_av, pg_bv, vis_q;
+    logic         vis_m [4096];
+    logic [191:0] pg_h;
+    logic [4:0]   pg_n;
+    always_ff @(posedge clk) begin
+        pg_av <= 1'b0;
+        if (ev_armed && ret_n && dbg_pc[31:24] == 8'h8C && dbg_pc[23:12] != pg_last) begin pg_last <= dbg_pc[23:12]; pg_a <= dbg_pc[23:12]; pg_av <= 1'b1; end
+        vis_q <= vis_m[pg_a];
+        pg_b <= pg_a; pg_bv <= pg_av;
+        if (pg_bv && !vis_q) begin
+            vis_m[pg_b] <= 1'b1;
+            if (pg_n != 5'd16) begin pg_h <= {pg_h[179:0], pg_b}; pg_n <= pg_n + 5'd1; end
+        end
+        if (!core_rst_n) begin pg_last <= '0; pg_h <= '0; pg_n <= '0; pg_av <= 1'b0; pg_bv <= 1'b0; end
+    end
+    assign dbg_h = pg_h;
+`elsif EV_IML4
     logic [21:0]  m4_q;
     logic [191:0] m4_h;
     always_ff @(posedge clk) begin
