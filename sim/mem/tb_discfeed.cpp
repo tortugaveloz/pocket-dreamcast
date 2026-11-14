@@ -54,7 +54,7 @@ int main(int argc, char **argv)
             else if (!got.empty()) got.pop_front();                      // (a retry of the info after an error)
         } else if (phase == 3) {                                        // a request
             if (req_i >= nreq) break;
-            uint32_t fad = 150 + (rng() % 500000); if (rng() % 8 == 0) fad = rng() % 200; int cnt = 1 + rng() % (rng() % 4 == 0 ? 64 : 4);
+            uint32_t fad = 150 + (rng() % 500000); if (rng() % 8 == 0) fad = rng() % 200; if (rng() % 4 == 0) fad = (fad & ~1023u) + 1024 - (rng() % 40); int cnt = 1 + rng() % (rng() % 2 == 0 ? 64 : 4);
             t->disc_fad = fad; t->disc_cnt = cnt; t->disc_req = 1;
             exp_fad = fad; exp_left = cnt; fail0 = t->nfail; phase = 4; deadline = clocks + 200000; got.clear();
         } else if (phase == 4) {
@@ -65,14 +65,15 @@ int main(int argc, char **argv)
                     if (!v.empty() && v.back().id == c.id && v.back().off == c.off && v.back().addr == c.addr && v.back().len == c.len) { if (++rep > 3) { printf("a command repeated more than three times\n"); errors++; } }
                     else { v.push_back(c); rep = 0; }
                 }
-                if (errs && got.size() != (size_t)exp_left + (t->nfail - fail0)) { printf("request %d: %zu commands for %d sectors and %u failures\n", req_i, got.size(), exp_left, t->nfail - fail0); errors++; }
-                if ((int)v.size() != exp_left) { printf("request %d (fad %u count %d): %zu commands\n", req_i, exp_fad, exp_left, v.size()); errors++; }
-                for (size_t k = 0; k < v.size() && k < (size_t)exp_left; k++) {
-                    uint32_t fad = exp_fad + k, lba = fad >= 150 ? fad - 150 : 0;
-                    uint32_t eo = 0x1000 + 2352 * lba, ea = 0x800000 + ((fad & 1023) << 12);
-                    if (v[k].id != 2 || v[k].off != eo || v[k].addr != ea || v[k].len != 2352) {
-                        printf("request %d sector %zu (fad %u): command off %x addr %x len %u, wanted off %x addr %x len 2352\n", req_i, k, fad, v[k].off, v[k].addr, v[k].len, eo, ea); errors++; }
-                }
+                if (errs && got.size() != (size_t)((exp_left + (int)(exp_fad & 1023) > 1024) ? 2 : 1) + (t->nfail - fail0)) { printf("request %d: %zu commands (count %d, failures %u)\n", req_i, got.size(), exp_left, t->nfail - fail0); errors++; }
+                // the commands wanted: runs of the request up to the ring's wrap (2352 bytes a slot, the file contiguous too)
+                std::vector<Cmd> want; { uint32_t fad = exp_fad; int left = exp_left; while (left > 0) {
+                    int room = 1024 - (fad & 1023); int run = left > room ? room : left; uint32_t lba = fad >= 150 ? fad - 150 : 0;
+                    want.push_back({2, 0x1000 + 2352 * lba, 0x800000 + 2352 * (fad & 1023), (uint32_t)(2352 * run)}); fad += run; left -= run; } }
+                if (v.size() != want.size()) { printf("request %d (fad %u count %d): %zu commands, wanted %zu\n", req_i, exp_fad, exp_left, v.size(), want.size()); errors++; }
+                for (size_t k = 0; k < v.size() && k < want.size(); k++)
+                    if (v[k].id != 2 || v[k].off != want[k].off || v[k].addr != want[k].addr || v[k].len != want[k].len) {
+                        printf("request %d command %zu: off %x addr %x len %u, wanted off %x addr %x len %u\n", req_i, k, v[k].off, v[k].addr, v[k].len, want[k].off, want[k].addr, want[k].len); errors++; }
                 got.clear(); phase = 3; req_i++;
             } else if (clocks > deadline) { printf("request %d (fad %u count %d) never done\n", req_i, exp_fad, exp_left); errors++; }
         }

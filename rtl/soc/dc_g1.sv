@@ -10,7 +10,7 @@
 //   INFO  0x7FF000: +0x000 TOC of the low-density area (408 bytes), +0x200 TOC of the high-density area, +0x400 disc type
 //         (0x80 GD-ROM, 0x20 XA, 0x10 CD-ROM, 0x00 CD-DA), +0x401 number of TOCs, +0x402 number of sessions, +0x408 + 4n the
 //         session entries REQ_SES returns. Loaded by the bridge before the CPU starts; `disc_present` says so.
-//   RING  0x800000: 1024 raw sectors of 2352 bytes at a stride of 4096, sector FAD at ((FAD & 1023) << 12). The system is asked
+//   RING  0x800000: 1024 raw sectors of 2352 bytes, contiguous, sector FAD at 0x800000 + (FAD & 1023) * 2352. The system is asked
 //         for sectors with disc_req (disc_fad, disc_cnt <= 64) and answers disc_done when they are in the ring.
 // CD_READ serves 2048 bytes of user data (offset 16 of the raw sector, 24 with data-select bit 6 on an XA disc) or, with bit 4,
 // the 2352 raw bytes, over PIO (a chunk of at most 512 bytes at a time) or DMA (to 0x5F7404, up to the length of 0x5F7408, started
@@ -146,7 +146,11 @@ module dc_g1 (
     wire [23:0] pfad     = {pb[2], pb[3], pb[4]};
     // (CD_READ's minutes / seconds / frames form is not built: the sector number is always the FAD of bytes 2-4)
     wire [15:0] pcnt     = {pb[9], pb[10]};
-    wire [20:0] sect_b   = RING_B + {fad[9:0], 9'd0} + 21'(soffb) + 21'(sbeat);        // the beat of the sector being read
+    // the ring is contiguous (2352 bytes = 294 beats a slot, so that the bridge can fill many sectors with one command): the slot's first beat,
+    // a register (it follows `fad` a clock later; the sequencer is more than a clock from using it)
+    logic [18:0] rbase;
+    always_ff @(posedge clk) rbase <= 19'({9'd0, fad[9:0]} << 8) + 19'({9'd0, fad[9:0]} << 5) + 19'({9'd0, fad[9:0]} << 2) + 19'({9'd0, fad[9:0]} << 1);
+    wire [20:0] sect_b   = RING_B + 21'(rbase) + 21'(soffb) + 21'(sbeat);        // the beat of the sector being read
 
     function automatic logic [7:0] cbyte(input logic [2:0] k, input logic [2:0] i);
         case (k)
@@ -367,18 +371,22 @@ module dc_g1 (
         if (rst) begin d_np <= '0; d_nr <= '0; d_op <= '0; end
     end
     assign dbg = {d_op, d_np, d_nr};
-    logic [63:0] h_f, h_l;                      // the first and the last beat the DMA wrote to the main RAM (the last transfer's)
-    logic [63:0] h_o;                           // the 8 packets' opcodes from the first CD_READ on (opcode k at [8k +: 8])
-    logic [3:0]  h_k;
-    logic        h_seen;
+    logic [31:0] h_tc;                          // a free clock count
+    logic [31:0] h_t0;
+    logic [15:0] h_tf, h_te;                    // the first CD_READ: clocks (in 4096s) until its sectors were in the ring, until the DMA ended
+    logic        h_seen, h_f_ok, h_e_ok;
+    logic [31:0] h_o;                           // the 4 packets' opcodes from the first CD_READ on
+    logic [2:0]  h_k;
     always_ff @(posedge clk) begin
-        if (g == G_DBW && br_v) begin if (dma_w == 21'd0) h_f <= br_q; h_l <= br_q; end
+        h_tc <= h_tc + 32'd1;
         if (g == G_DEC && !d_dec) begin
-            if (pb[0] == 8'h30) h_seen <= 1'b1;
-            if ((h_seen || pb[0] == 8'h30) && h_k != 4'd8) begin h_o[8 * h_k +: 8] <= pb[0]; h_k <= h_k + 4'd1; end
+            if (pb[0] == 8'h30 && !h_seen) begin h_seen <= 1'b1; h_t0 <= h_tc; end
+            if ((h_seen || pb[0] == 8'h30) && h_k != 3'd4) begin h_o[8 * h_k +: 8] <= pb[0]; h_k <= h_k + 3'd1; end
         end
-        if (rst) begin h_f <= '0; h_l <= '0; h_o <= '0; h_k <= '0; h_seen <= 1'b0; end
+        if (g == G_NEEDW && disc_done && h_seen && !h_f_ok) begin h_tf <= 16'((h_tc - h_t0) >> 12); h_f_ok <= 1'b1; end
+        if (irq_dma && h_seen && !h_e_ok) begin h_te <= 16'((h_tc - h_t0) >> 12); h_e_ok <= 1'b1; end
+        if (rst) begin h_tc <= '0; h_t0 <= '0; h_tf <= '0; h_te <= '0; h_seen <= 1'b0; h_f_ok <= 1'b0; h_e_ok <= 1'b0; h_o <= '0; h_k <= '0; end
     end
-    assign dbg_h = {h_f, h_l, h_o};
+    assign dbg_h = {h_tf, h_te, h_o, 128'd0};
 endmodule
 `default_nettype wire

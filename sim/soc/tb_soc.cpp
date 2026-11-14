@@ -649,7 +649,7 @@ int main(int argc, char **argv) {
         m->disc_done = disc_due && cyc == disc_due;
         if (m->disc_done) {
             for (uint32_t s2 = 0; s2 < disc_c; s2++) for (uint32_t i = 0; i < 2352; i++)
-                chip.wr8_aux(0x800000 + (((disc_f + s2) & 1023) << 12) + i, (uint8_t)((disc_f + s2) * 131 + i * 7 + (i >> 8) * 13 + (i >> 4) * 5));
+                chip.wr8_aux(0x800000 + ((disc_f + s2) & 1023) * 2352 + i, (uint8_t)((disc_f + s2) * 131 + i * 7 + (i >> 8) * 13 + (i >> 4) * 5));
             disc_due = 0;
         }
         { uint16_t dq = 0;                                  // the SDRAM chip sees the pads as the controller drove them

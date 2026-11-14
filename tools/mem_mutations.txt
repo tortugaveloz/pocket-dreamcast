@@ -45,14 +45,14 @@ onchip_pin_mode @@ ../soc/dc_onchip.sv @@ pin[i] = pctra[2*i] ? pdtra[i] @@ pin[
 onchip_cable_pins @@ ../soc/dc_onchip.sv @@ : !(i == 8 || i == 9); @@ : 1'b1; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 
 # dc_discfeed (rtl/soc/dc_discfeed.sv), bench sim/soc/tb_discfeed.cpp (make discfeed in sim/soc)
-discfeed_lba_term @@ dc_discfeed.sv @@ (lba << 4) @@ (lba << 3) @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
-discfeed_fad_base @@ dc_discfeed.sv @@ fad >= 24'd150 ? fad - 24'd150 @@ fad >= 24'd151 ? fad - 24'd151 @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
-discfeed_ring_slot @@ dc_discfeed.sv @@ {18'd0, fad[9:0], 12'd0} @@ {19'd0, fad[8:0], 12'd0} @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
-discfeed_error_seen @@ dc_discfeed.sv @@ bad <= err_sync; @@ bad <= 1'b0; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
-discfeed_retries @@ dc_discfeed.sv @@ if (bad && tries != 2'd3) @@ if (bad && tries != 2'd0) @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
-discfeed_length @@ dc_discfeed.sv @@ j_len_q  <= 32'd2352; @@ j_len_q  <= 32'd2048; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
-discfeed_next_fad @@ dc_discfeed.sv @@ fad <= fad + 24'd1; @@ fad <= fad + 24'd2; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
-discfeed_info_len @@ dc_discfeed.sv @@ j_addr_q <= INFO; j_len_q <= 32'h1000; @@ j_addr_q <= INFO; j_len_q <= 32'h800; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 60 1 | grep -q PASS || exit 1; done
+discfeed_lba_term @@ ../soc/dc_discfeed.sv @@ + (x << 4); @@ + (x << 3); @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done
+discfeed_fad_base @@ ../soc/dc_discfeed.sv @@ fad >= 24'd150 ? fad - 24'd150 @@ fad >= 24'd151 ? fad - 24'd151 @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done
+discfeed_ring_slot @@ ../soc/dc_discfeed.sv @@ x2352({22'd0, fad[9:0]}) @@ x2352({23'd0, fad[8:0]}) @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done
+discfeed_error_seen @@ ../soc/dc_discfeed.sv @@ bad <= err_sync; @@ bad <= 1'b0; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done
+discfeed_retries @@ ../soc/dc_discfeed.sv @@ if (bad && tries != 2'd3) @@ if (bad && tries != 2'd0) @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done
+discfeed_length @@ ../soc/dc_discfeed.sv @@ j_len_q  <= x2352({25'd0, run}); @@ j_len_q  <= x2352({25'd0, run}) - 32'd16; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done
+discfeed_next_fad @@ ../soc/dc_discfeed.sv @@ fad <= fad + 24'(run); @@ fad <= fad + 24'd1; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done
+discfeed_info_len @@ ../soc/dc_discfeed.sv @@ j_addr_q <= INFO; j_len_q <= 32'h1000; @@ j_addr_q <= INFO; j_len_q <= 32'h800; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done
 
 # dc_vmem's long read (rtl/mem/dc_vmem.sv), bench sim/mem/tb_vmem.sv (random long reads of the 32-bit view)
 vmem_long_need @@ dc_vmem.sv @@ {1'b0, bi, 2'b00} + 8'd4 @@ {1'b0, bi, 2'b00} + 8'd2 @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
@@ -62,3 +62,5 @@ vmem_long_beats @@ dc_vmem.sv @@ vram_rd_long && vram_rd_v32 ? 5'd31 : 5'd3 @@ v
 vmem_long_idx @@ dc_vmem.sv @@ j_idx <= {vram_rd_addr[21:8], 7'b0000000}; @@ j_idx <= {vram_rd_addr[21:8], 7'b0000010}; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_long_kv @@ dc_vmem.sv @@ if (kvq && kq >= need) @@ if (kq >= need) @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_long_end @@ dc_vmem.sv @@ if (nb == 5'd0) vst <= c_long ? V_RUN : V_IDLE; @@ if (nb == 5'd0) vst <= V_IDLE; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
+
+discfeed_run_wrap @@ ../soc/dc_discfeed.sv @@ run <= (11'(left) > room) ? room[6:0] : left; @@ run <= left; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done

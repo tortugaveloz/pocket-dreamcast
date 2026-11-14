@@ -8,7 +8,8 @@
 //                         the cores starts and again whenever the Pocket reloads the slot
 //   0x001000 + 2352 * LBA the raw sector LBA (FAD = LBA + 150), from LBA 0: the gap between the low and the high density areas
 //                         (to LBA 45000) is zeros in the file (tools/make_disc_image.py)
-// Sectors go to the ring at RING + ((FAD & 1023) << 12), one command a sector (2352 bytes: the ring's stride is 4096).
+// Sectors go to the ring at RING + (FAD & 1023) * 2352 (the ring is contiguous, like the file: a request is a command for all its sectors, up to
+// the ring's wrap, so at most two).
 //
 // Clock domains: the commands' side is clk_74a (a small state machine), the request side clk. The job (offset, address, length) is held
 // stable while `go` is up; `go` crosses with a synchroniser, and `fin` comes back the same way. A command that fails is repeated up to
@@ -73,6 +74,12 @@ module dc_discfeed #(
     logic [5:0]  dly;
     logic        tgl_q, tgl_p, info_go, is_info, bad;
     logic [31:0] lba;
+    logic [6:0]  run;                           // the sectors of the command: up to the end of the request and the ring's wrap
+    wire  [10:0] room = 11'd1024 - {1'b0, fad[9:0]};
+    // x * 2352 = (x << 11) + (x << 8) + (x << 5) + (x << 4)
+    function automatic logic [31:0] x2352(input logic [31:0] x);
+        return (x << 11) + (x << 8) + (x << 5) + (x << 4);
+    endfunction
     synch_3 #(.WIDTH(1)) u_tgl (info_tgl, tgl_q, clk);
     always_ff @(posedge clk) begin
         tgl_p <= tgl_q;
@@ -88,11 +95,15 @@ module dc_discfeed #(
                     else disc_done <= 1'b1;                                            // no disc (or nothing asked): the drive reports it
                 end
             end
-            J_SECT: begin lba <= {8'd0, fad >= 24'd150 ? fad - 24'd150 : 24'd0}; jst <= J_MUL; end
-            J_MUL: begin                                                               // 2352 = 2048 + 256 + 32 + 16, after the 0x1000 of the information block
-                j_off_q  <= 32'h1000 + (lba << 11) + (lba << 8) + (lba << 5) + (lba << 4);
-                j_addr_q <= RING + {18'd0, fad[9:0], 12'd0};
-                j_len_q  <= 32'd2352;
+            J_SECT: begin
+                lba <= {8'd0, fad >= 24'd150 ? fad - 24'd150 : 24'd0};
+                run <= (11'(left) > room) ? room[6:0] : left;
+                jst <= J_MUL;
+            end
+            J_MUL: begin                                                               // the sectors of the file are contiguous, the ring's too (2352 bytes a slot)
+                j_off_q  <= 32'h1000 + x2352(lba);
+                j_addr_q <= RING + x2352({22'd0, fad[9:0]});
+                j_len_q  <= x2352({25'd0, run});
                 go_q <= 1'b1; jst <= J_RUN;
             end
             J_RUN: if (fin_sync) begin go_q <= 1'b0; bad <= err_sync; jst <= J_WFALL; end
@@ -104,8 +115,8 @@ module dc_discfeed #(
                 dly <= dly + 6'd1;
                 if (dly[5] && ld_idle) begin
                     if (is_info) begin disc_present <= !bad; jst <= J_IDLE; end
-                    else if (left == 7'd1) begin disc_done <= 1'b1; jst <= J_IDLE; end
-                    else begin left <= left - 7'd1; fad <= fad + 24'd1; tries <= '0; jst <= J_SECT; end
+                    else if (left == run) begin disc_done <= 1'b1; jst <= J_IDLE; end
+                    else begin left <= left - run; fad <= fad + 24'(run); tries <= '0; jst <= J_SECT; end
                 end
             end
             default: jst <= J_IDLE;

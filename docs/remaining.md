@@ -106,7 +106,7 @@ around the protocol, so that the missing part is a single state machine behind a
   `dc_disc.dcimg` in the platform's common folder) and the data comes back through the loader into the ring; the image is a flat file made by
   `tools/make_disc_image.py` from the cue sheet: a 4 KiB information block (TOCs, type, sessions), then raw sector LBA at 0x1000 + 2352 * LBA (the gap to
   the high-density area at LBA 45000 is zeros). Bench `sim/mem/tb_discfeed.cpp` (`make discfeed`, 8 mutations in `tools/mem_mutations.txt`),
-  `tools/test_disc_image.py`. A command a sector (2352 bytes: the ring's stride is 4096), repeated up to three times on an error.
+  `tools/test_disc_image.py`. A command for all the sectors of a request (up to 64, split at the ring's wrap; the ring is contiguous, 2352 bytes a slot, like the file), repeated up to three times on an error. (The first version made a command a sector with a stride of 4096: the BIOS restarted the drive's initialisation after the first read, 7 sectors, and gave the disc up: too slow for its timeout.)
   **Not yet run on the board.**
   Latency: an SD read of 64 sectors is in the milliseconds; the console's drive seeks in tens of ms, so software cannot tell.
 * **The gap**: with the protocol known, `gd_cmd` is about 300 lines (command decode, 10 byte-count/interrupt-reason sequences, TOC from the table

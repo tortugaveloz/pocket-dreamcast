@@ -3,8 +3,9 @@
 // as a beat of its own with the byte enables of its half (the SDRAM's byte masks do the rest). A word's place:
 // bridge_addr[27:25] = 0 selects the loader's window; bit 24 = 0 the aux space (the boot ROM image at 0, the flash image at
 // 0x200000), 1 the main RAM; bits 23:2 the word. `idle` says nothing is left to write (the CPU is held until then).
-// The FIFO has 512 words and no full check: the bridge cannot be stopped, and the controller takes a word in about five
-// clocks of 100 MHz against the bridge's one in eight or more of 74.25 MHz.
+// The FIFO has 1024 words and no full check: the bridge cannot be stopped, and the controller takes a word in about five
+// clocks of 100 MHz against the bridge's one in eight or more of 74.25 MHz. (A disc command brings up to 64 sectors, 37,632 words, at the
+// bridge's pace: the loader is the lowest master of the SDRAM's second client, and it has to keep up with what the console does meanwhile.)
 `default_nettype none
 module dc_loader (
     input  wire         clk_74a,
@@ -24,11 +25,11 @@ module dc_loader (
     logic prev_wr;
     always_ff @(posedge clk_74a) prev_wr <= bridge_wr;
     wire         w_en = bridge_wr && !prev_wr && bridge_addr[31:25] == 7'd0;
-    logic [9:0]  w_level;
+    logic [10:0] w_level;
     logic [54:0] q;
     logic        empty;
     wire         r_en = !empty && (!ld_req || ld_ready);
-    afifo #(.W(55), .AW(9)) u_fifo (.wclk(clk_74a), .wrst(1'b0), .w_en, .w_data({bridge_addr[24], bridge_addr[23:2], bridge_wr_data}), .w_level,
+    afifo #(.W(55), .AW(10)) u_fifo (.wclk(clk_74a), .wrst(1'b0), .w_en, .w_data({bridge_addr[24], bridge_addr[23:2], bridge_wr_data}), .w_level,
                                     .rclk(clk), .rrst(rst), .r_en, .r_data(q), .r_empty(empty));
     always_ff @(posedge clk) begin
         if (ld_req && ld_ready) ld_req <= 1'b0;
