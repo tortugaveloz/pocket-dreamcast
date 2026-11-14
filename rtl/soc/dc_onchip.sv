@@ -122,14 +122,19 @@ module dc_onchip (
     wire  [12:0] pre_k = ph == 2'd1 ? pre - 13'd1 : ph == 2'd2 ? pre - 13'd2 : pre;
     wire  [2:0]  tp_k  = ph == 2'd0 ? tcr0[2:0] : ph == 2'd1 ? tcr1[2:0] : tcr2[2:0];
     wire         run_k = ph == 2'd0 ? tstr[0] : ph == 2'd1 ? tstr[1] : ph == 2'd2 ? tstr[2] : 1'b0;
-    wire  [31:0] cnt_k = ph == 2'd0 ? tcnt0 : ph == 2'd1 ? tcnt1 : tcnt2;
-    wire  [31:0] cor_k = ph == 2'd0 ? tcor0 : ph == 2'd1 ? tcor1 : tcor2;
-    wire         hit_k = run_k && tick(tp_k, pre_k);
-    wire         zero_k = cnt_k == 32'd0;
-    wire  [31:0] new_k = zero_k ? cor_k : cnt_k - 32'd1;
+    wire         hit_a = run_k && tick(tp_k, pre_k);
+    // (the step itself a clock after the decision, from registers: the prescaler is seen one clock later still by every channel, 30 ns of the 100 MHz
+    //  at most, and the counters are as accurate as before at every rate a program can set)
+    logic        hit_k;
+    logic [1:0]  ph_q;
+    always_ff @(posedge clk) begin hit_k <= hit_a; ph_q <= ph; if (rst) hit_k <= 1'b0; end
+    wire  [31:0] cnt_q = ph_q == 2'd0 ? tcnt0 : ph_q == 2'd1 ? tcnt1 : tcnt2;
+    wire  [31:0] cor_q = ph_q == 2'd0 ? tcor0 : ph_q == 2'd1 ? tcor1 : tcor2;
+    wire         zero_k = cnt_q == 32'd0;
+    wire  [31:0] new_k = zero_k ? cor_q : cnt_q - 32'd1;
     always_comb begin
         n0 = tcnt0; n1 = tcnt1; n2 = tcnt2; r0 = tcr0; r1 = tcr1; r2 = tcr2;
-        if (hit_k) case (ph)
+        if (hit_k) case (ph_q)
             2'd0: begin n0 = new_k; if (zero_k) r0[8] = 1'b1; end
             2'd1: begin n1 = new_k; if (zero_k) r1[8] = 1'b1; end
             default: begin n2 = new_k; if (zero_k) r2[8] = 1'b1; end

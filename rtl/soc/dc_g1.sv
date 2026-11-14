@@ -122,6 +122,9 @@ module dc_g1 (
     logic [7:0]  op;
     logic        k_sect;
     logic [2:0]  kconst;
+    // the packet's checks, registers (the bytes they read come with the first three words of the packet, long before the decode)
+    logic [7:0]  opc;
+    logic        f_11a, f_11b, f_toc, f_ses, f_scd;
     logic        scd_f0;                        // CD_SCD's format 0 (100 bytes: the Q bits spread one to a byte); format 1 is 14 bytes
     logic [7:0]  nbytes;
     logic [23:3] fa;                            // next beat to fill from
@@ -240,25 +243,25 @@ module dc_g1 (
         case (g)
             G_INFO: if (br_v) begin dtype <= br_q[7:0]; ntoc <= br_q[15:8]; nsess <= br_q[23:16]; secnum <= br_q[7:0] | 8'h02; g <= G_IDLE; end
             G_DEC: begin
-                case (op == 8'hA0 ? pb[0] : 8'hFF)
+                case (opc)
                     8'h00, 8'h70: finish(8'd0);
                     8'h71: begin kconst <= 3'd1; nbytes <= 8'd6; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
                     8'h11: begin
-                        if (pb[2] == 8'd18 && pb[4] == 8'd8) begin kconst <= 3'd2; nbytes <= 8'd8; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
-                        else if (pb[2] == 8'd0 && pb[4] == 8'd10) begin kconst <= 3'd3; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                        if (f_11a) begin kconst <= 3'd2; nbytes <= 8'd8; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                        else if (f_11b) begin kconst <= 3'd3; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
                         else finish(8'h50);
                     end
                     8'h12: begin
-                        if (pb[2] == 8'd0 && pb[4] == 8'd10) begin ireason <= 8'd0; cyl <= 16'd10; fl <= 9'd5; rp <= 9'd0; status <= 8'h58; intrq <= 1'b1; g <= G_OUTW; end
+                        if (f_11b) begin ireason <= 8'd0; cyl <= 16'd10; fl <= 9'd5; rp <= 9'd0; status <= 8'h58; intrq <= 1'b1; g <= G_OUTW; end
                         else finish(8'h50);
                     end
                     8'h13: begin kconst <= 3'd3; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
                     8'h14: begin
-                        if (pb[1] < ntoc) begin k_sect <= 1'b0; ses_beat <= 1'b0; start_fill(INFO_B + (pb[1][0] ? 21'd64 : 21'd0), 7'd51); end
+                        if (f_toc) begin k_sect <= 1'b0; ses_beat <= 1'b0; start_fill(INFO_B + (pb[1][0] ? 21'd64 : 21'd0), 7'd51); end
                         else finish(8'h50);
                     end
                     8'h15: begin
-                        if (pb[2] < nsess) begin
+                        if (f_ses) begin
                             k_sect <= 1'b0; ses_beat <= 1'b1; ses_n <= pb[2];
                             start_fill(INFO_B + 21'd129 + 21'(pb[2][2:1]), 7'd1);        // 0x408 + 4n: the beat 129 + n / 2, the half n[0]
                         end else finish(8'h50);
@@ -273,7 +276,7 @@ module dc_g1 (
                     end
                     8'h40: begin
                         // (the drive answers a length it does not know with an error: 14 for format 1, 100 for format 0, exactly)
-                        if (pb[3] == 8'd0 && ((pb[1] == 8'd1 && pb[4] == 8'd14) || (pb[1] == 8'd0 && pb[4] == 8'd100))) begin
+                        if (f_scd) begin
                             kconst <= 3'd4; scd_f0 <= pb[1] == 8'd0; nbytes <= pb[4]; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST;
                         end else finish(8'h04);
                     end
@@ -347,6 +350,14 @@ module dc_g1 (
         end
     end
     assign irq_cmd = intrq && !nien;
+    always_ff @(posedge clk) begin
+        opc   <= op == 8'hA0 ? pb[0] : 8'hFF;
+        f_11a <= pb[2] == 8'd18 && pb[4] == 8'd8;
+        f_11b <= pb[2] == 8'd0 && pb[4] == 8'd10;
+        f_toc <= pb[1] < ntoc;
+        f_ses <= pb[2] < nsess;
+        f_scd <= pb[3] == 8'd0 && ((pb[1] == 8'd1 && pb[4] == 8'd14) || (pb[1] == 8'd0 && pb[4] == 8'd100));
+    end
     logic [7:0] d_op;
     logic [3:0] d_np, d_nr;
     logic       d_dec;

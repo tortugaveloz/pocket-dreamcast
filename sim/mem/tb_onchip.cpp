@@ -19,10 +19,10 @@ static long errors, cyc, nties;
 #define ERR(...) do { if (errors++ < 20) { printf("cyc %ld: ", cyc); printf(__VA_ARGS__); printf("\n"); fflush(stdout); } } while (0)
 
 struct Model {
-    uint32_t tcor[3], tcnt[3]; uint16_t tcr[3]; uint8_t tstr, tocr; uint16_t icr, ipr[3]; uint32_t pre;
+    uint32_t tcor[3], tcnt[3]; uint16_t tcr[3]; uint8_t tstr, tocr; uint16_t icr, ipr[3]; uint32_t pre; int pend = -1;
     std::map<uint32_t, uint32_t> keep;                         // by {block, word}
     Model() { reset(); }
-    void reset() { for (int c = 0; c < 3; c++) { tcor[c] = tcnt[c] = 0xFFFFFFFF; tcr[c] = 0; } tstr = tocr = 0; icr = 0; ipr[0] = ipr[1] = ipr[2] = 0; pre = 0; keep.clear(); }
+    void reset() { for (int c = 0; c < 3; c++) { tcor[c] = tcnt[c] = 0xFFFFFFFF; tcr[c] = 0; } tstr = tocr = 0; icr = 0; ipr[0] = ipr[1] = ipr[2] = 0; pre = 0; pend = -1; keep.clear(); }
     static bool tick(int tpsc, uint32_t p) {
         static const int sh[6] = {3, 5, 7, 9, 11, 13};
         return tpsc < 6 && (p & ((1u << sh[tpsc]) - 1)) == 0;
@@ -31,9 +31,11 @@ struct Model {
     static uint32_t mg(uint32_t o, uint32_t n, int be) { uint32_t r = o; for (int i = 0; i < 4; i++) if (be >> i & 1) r = (r & ~(0xffu << 8 * i)) | (n & (0xffu << 8 * i)); return r; }
     void step(bool wr, uint32_t blk, uint32_t reg6, uint32_t d, int be) {
         // the counters first, then a write over them
-        for (int c = 0; c < 3; c++) if ((pre & 3) == (uint32_t)c && (tstr >> c & 1) && tick(tcr[c] & 7, (pre - c) & 0x1FFF)) {      // (channel c looks at the prescaler in the clock whose low bits are c, c clocks late)
-            if (tcnt[c] == 0) { tcnt[c] = tcor[c]; tcr[c] |= 0x100; } else tcnt[c]--;
-        }
+        // (channel c looks at the prescaler in the clock whose low bits are c, c clocks late; the step itself is made a clock after the decision)
+        int dec = -1;
+        for (int c = 0; c < 3; c++) if ((pre & 3) == (uint32_t)c && (tstr >> c & 1) && tick(tcr[c] & 7, (pre - c) & 0x1FFF)) dec = c;
+        if (pend >= 0) { int c = pend; if (tcnt[c] == 0) { tcnt[c] = tcor[c]; tcr[c] |= 0x100; } else tcnt[c]--; }
+        pend = dec;
         pre = (pre + 1) & 0x1FFF;
         if (!wr) return;
         if (blk == 11) {

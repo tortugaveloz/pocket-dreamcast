@@ -22,7 +22,7 @@ vmem_high_word_place @@ dc_vmem.sv @@ c_hi <= {vram_wr_be[7:4], vram_wr_data[63:
 vmem_line_length @@ dc_vmem.sv @@ j_len <= burst ? 5'd8 : 5'd2; @@ j_len <= burst ? 5'd7 : 5'd2; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 # dc_onchip (rtl/soc/dc_onchip.sv), bench sim/mem/tb_onchip.cpp
 onchip_unf_not_set @@ ../soc/dc_onchip.sv @@ begin n0 = new_k; if (zero_k) r0[8] = 1'b1; end @@ begin n0 = new_k; if (zero_k) r0[8] = 1'b0; end @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
-onchip_reload_value @@ ../soc/dc_onchip.sv @@ new_k = zero_k ? cor_k : @@ new_k = zero_k ? 32'hFFFFFFFF : @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
+onchip_reload_value @@ ../soc/dc_onchip.sv @@ new_k = zero_k ? cor_q : @@ new_k = zero_k ? 32'hFFFFFFFF : @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_prescale_16 @@ ../soc/dc_onchip.sv @@ 3'd1: tick = p[4:0] == 5'd0; @@ 3'd1: tick = p[3:0] == 4'd0; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_unf_set_by_software @@ ../soc/dc_onchip.sv @@ tcr_wr[8] = o[8] & n[8]; @@ tcr_wr[8] = n[8]; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_unie_bit @@ ../soc/dc_onchip.sv @@ {tcr2[8] && tcr2[5], tcr1[8] && tcr1[5], tcr0[8] && tcr0[5]} @@ {tcr2[8] && tcr2[5], tcr1[8] && tcr1[5], tcr0[8] && tcr0[4]} @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
@@ -32,7 +32,7 @@ onchip_scif_status @@ ../soc/dc_onchip.sv @@ p_rdata = 32'h0060; @@ p_rdata = 32
 onchip_tstr_width @@ ../soc/dc_onchip.sv @@ tstr <= p_wdata[2:0]; @@ tstr <= {1'b0, p_wdata[1:0]}; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_byte_lane @@ ../soc/dc_onchip.sv @@ kr1[kidx] <= p_wdata[15:8]; @@ kr1[kidx] <= p_wdata[7:0]; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_tmu_phase_channel @@ ../soc/dc_onchip.sv @@ ph == 2'd1 ? tcr1[2:0] @@ ph == 2'd1 ? tcr0[2:0] @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
-onchip_tmu_decrement @@ ../soc/dc_onchip.sv @@ cnt_k - 32'd1; @@ cnt_k - 32'd2; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
+onchip_tmu_decrement @@ ../soc/dc_onchip.sv @@ cnt_q - 32'd1; @@ cnt_q - 32'd2; @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 onchip_tmu_phase_offset @@ ../soc/dc_onchip.sv @@ ph == 2'd1 ? pre - 13'd1 @@ ph == 2'd1 ? pre @@ onchip @@ for s in 1 2 3; do ./build_onchip/Vdc_onchip $s 150000 || exit 1; done
 # dc_loader (rtl/mem/dc_loader.sv), bench sim/mem/tb_loader.cpp
 loader_window @@ dc_loader.sv @@ bridge_addr[31:25] == 7'd0; @@ bridge_addr[31:26] == 6'd0; @@ loader @@ for s in 1 2 3; do ./build_loader/Vdc_loader $s || exit 1; done
