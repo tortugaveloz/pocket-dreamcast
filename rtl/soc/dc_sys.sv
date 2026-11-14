@@ -102,6 +102,7 @@ module dc_sys #(
     logic [63:0] mp_wr_data;
     logic [7:0]  mp_wr_be;
     logic        g1_irq_cmd, g1_irq_dma, pvr_end, g2_end, dmte2;
+    wire  [73:0] dbg_ic;
     logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
     logic [28:3] dm_w_addr;
     logic [63:0] dm_w_data;
@@ -155,7 +156,7 @@ module dc_sys #(
         .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
-        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_s, .dbg_istnrm, .sleeping);
+        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_s, .dbg_istnrm, .dbg_ic, .sleeping);
     logic [15:0] dbg_q, dbg_sd;
     assign dbg_y = {dbg_q, dbg_sd};
 
@@ -296,7 +297,7 @@ module dc_sys #(
         .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
         .m_rd_req(g1_rd_req), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
-        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h);
+        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h());
     logic [31:0] dm_h_rdata, dm_c_rdata;
     logic        dm_h_hit, dm_c_hit;
     wire         pb_dmac = pb_oc && pb_addr[22:19] == 4'd4;
@@ -346,5 +347,27 @@ module dc_sys #(
         .b_rd_req, .b_rd_main, .b_rd_addr, .b_rd_burst, .b_rd_ready, .b_rd_valid, .b_rd_data, .b_rd_last,
         .b_wr_req, .b_wr_main, .b_wr_addr, .b_wr_data, .b_wr_be, .b_wr_ready,
         .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i);
+
+    // ---- observation (the overlay of the Pocket): the frame events after the first drive DMA, which the BIOS waits for (docs/remaining.md 4).
+    //  dbg_h = {8 saturating counts of the rising edges of ISTNRM bits 0, 1, 2, 3, 4, 5, 14, 19 (8 bits each), the retirements of the PC that sets the
+    //  BIOS's wait flag (0x8c09b918) and of the one that clears it (0x8c09aeb2) (12 bits each), ISTNRM (24), {ISTEXT, the level the CPU sees} (8),
+    //  the three masks (24 each: level 2, 4, 6)}; the counts start at the first end of a GD DMA
+    logic        ev_armed;
+    logic [21:0] ev_ist_q;
+    logic [7:0]  ev_c [8];
+    logic [11:0] ev_set, ev_clr;
+    localparam int EV_BIT [8] = '{0, 1, 2, 3, 4, 5, 14, 19};
+    always_ff @(posedge clk) begin
+        ev_ist_q <= dbg_istnrm;
+        if (g1_irq_dma) ev_armed <= 1'b1;
+        if (ev_armed) begin
+            for (int i = 0; i < 8; i++) if (dbg_istnrm[EV_BIT[i]] && !ev_ist_q[EV_BIT[i]] && ev_c[i] != 8'hFF) ev_c[i] <= ev_c[i] + 8'd1;
+            if (ret_n && dbg_pc == 32'h8c09b918 && ev_set != 12'hFFF) ev_set <= ev_set + 12'd1;
+            if (ret_n && dbg_pc == 32'h8c09aeb2 && ev_clr != 12'hFFF) ev_clr <= ev_clr + 12'd1;
+        end
+        if (!core_rst_n) begin ev_armed <= 1'b0; ev_set <= '0; ev_clr <= '0; for (int i = 0; i < 8; i++) ev_c[i] <= '0; end
+    end
+    assign dbg_h = {ev_c[0], ev_c[1], ev_c[2], ev_c[3], ev_c[4], ev_c[5], ev_c[6], ev_c[7], ev_set, ev_clr, 2'b00, dbg_istnrm,
+                    dbg_ic[7:4], dbg_ic[3:0], 2'b00, dbg_ic[73:52], 2'b00, dbg_ic[51:30], 2'b00, dbg_ic[29:8]};
 endmodule
 `default_nettype wire

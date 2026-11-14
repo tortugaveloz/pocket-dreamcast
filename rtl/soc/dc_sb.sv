@@ -30,9 +30,11 @@ module dc_sb (
     output logic [3:0]  irl_lvl,
     output logic [11:0] irl_code,
     output logic [1:0]  lmmode,
-    output logic [21:0] dbg_istnrm              // the normal interrupt status (a debug overlay's)
+    output logic [21:0] dbg_istnrm,             // the normal interrupt status (a debug overlay's)
+    output logic [73:0] dbg_ic                  // {the three normal masks (level 2, 4, 6), the external status, the level the CPU sees}
 );
     assign dbg_istnrm = istnrm;
+    assign dbg_ic = {m_nrm[0], m_nrm[1], m_nrm[2], istext, irl_lvl};
     logic [21:0] istnrm;
     logic [31:0] isterr;
     logic [3:0]  istext;

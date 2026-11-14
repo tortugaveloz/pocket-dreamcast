@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <unistd.h>
+#include <sys/wait.h>
 static int g_pk = 0;
 static uint32_t v64to32(uint32_t a) { return ((a >> 2) & 1) << 22 | ((a >> 3) << 2 & 0x3FFFFC) | (a & 3); }
 static uint32_t vidx(bool v32, uint32_t a) { a &= 0x7FFFFF; return v32 ? a : v64to32(a); }
@@ -66,7 +68,48 @@ int main(int argc, char **argv)
     // after the first DMA end of the drive: the 16-byte blocks of code the CPU visits until the drive gets the next packet (what the BIOS does with
     // the data it was given), in order of first visit; then the RAM is dumped (DUMPRAM) and the run ends
     bool win = false, win_done = false; std::vector<std::pair<uint64_t, uint32_t>> wblocks; std::map<uint32_t, bool> wseen; int win_np = -1; long win_ret = 0;
+    // SNAP_AT=cycle SNAP_N=k SNAP_RUN=cycles SNAP_DIR=dir: at that cycle the process forks k-1 children; child i applies hack i to the drive (bit 0: the
+    // status without DSC, bit 1: the sector-number register's status PAUSE instead of STANDBY) from then on, logs into dir/snap_i.log, and all run
+    // SNAP_RUN more cycles, printing the BIOS's wait variables every million (a diagnostic of the boot: the long wait to the first read is done once)
+    uint64_t snap_at = getenv("SNAP_AT") ? strtoull(getenv("SNAP_AT"), 0, 10) : ~0ull; int snap_n = getenv("SNAP_N") ? atoi(getenv("SNAP_N")) : 0;
+    uint64_t snap_run = getenv("SNAP_RUN") ? strtoull(getenv("SNAP_RUN"), 0, 10) : 60000000ull; int hack = 0; std::vector<pid_t> kids;
+    auto rd32 = [&](uint32_t a) { return (uint32_t)chip.rd8_main(a) | (uint32_t)chip.rd8_main(a + 1) << 8 | (uint32_t)chip.rd8_main(a + 2) << 16 | (uint32_t)chip.rd8_main(a + 3) << 24; };
+    // ASIC_FROM=cycle: from then on, every change of Holly's interrupt state (ISTNRM, ISTEXT, the three masks, the level the CPU sees) and the retirement of the
+    // BIOS's wait-flag writes (0x8c09b918 sets 0x8c202cfc, 0x8c09aeb2 clears it: the frame event's handler) with the cycle and the PC
+    uint64_t asic_from = getenv("ASIC_FROM") ? strtoull(getenv("ASIC_FROM"), 0, 10) : ~0ull;
+    uint32_t a_ist = ~0u, a_ext = ~0u, a_m0 = ~0u, a_m1 = ~0u, a_m2 = ~0u, a_lvl = ~0u; long a_n = 0;
     for (uint64_t cyc = 0; cyc < maxcyc; cyc++) {
+        if (cyc >= asic_from && a_n < 200000) {
+            auto *Tc = m->rootp->dc_sys->u_top;
+            uint32_t ist = Tc->u_sb__DOT__istnrm, ext = Tc->u_sb__DOT__istext, m0 = (uint32_t)Tc->u_sb__DOT__m_nrm[0], m1 = (uint32_t)Tc->u_sb__DOT__m_nrm[1], m2 = (uint32_t)Tc->u_sb__DOT__m_nrm[2];
+            uint32_t lvl = Tc->u_sb__DOT__irl_req ? (uint32_t)Tc->u_sb__DOT__irl_lvl : 0;
+            if (ist != a_ist || ext != a_ext || m0 != a_m0 || m1 != a_m1 || m2 != a_m2 || lvl != a_lvl) {
+                a_n++; printf("%11llu ASIC istnrm %06x istext %x iml2 %06x iml4 %06x iml6 %06x irl %u pc %08x\n", (unsigned long long)cyc, ist, ext, m0, m1, m2, lvl, (unsigned)m->dbg_pc);
+                a_ist = ist; a_ext = ext; a_m0 = m0; a_m1 = m1; a_m2 = m2; a_lvl = lvl;
+            }
+            if (m->ret_n && (m->dbg_pc == 0x8c09b918 || m->dbg_pc == 0x8c09aeb2)) { a_n++; printf("%11llu FLAG %s pc %08x\n", (unsigned long long)cyc, m->dbg_pc == 0x8c09b918 ? "set" : "clear", (unsigned)m->dbg_pc); }
+        }
+        if (cyc == snap_at) {
+            fflush(stdout);
+            for (int k = 1; k < snap_n; k++) {
+                pid_t p = fork();
+                if (p == 0) {
+                    hack = k; char fn[512]; snprintf(fn, sizeof fn, "%s/snap_%d.log", getenv("SNAP_DIR") ? getenv("SNAP_DIR") : ".", k);
+                    if (!freopen(fn, "w", stdout)) return 1;
+                    setvbuf(stdout, nullptr, _IOLBF, 0); kids.clear();
+                    snprintf(fn, sizeof fn, "%s/snap_%d.ram", getenv("SNAP_DIR") ? getenv("SNAP_DIR") : ".", k); setenv("DUMPRAM", fn, 1);
+                    break;
+                } else kids.push_back(p);
+            }
+            maxcyc = cyc + snap_run;
+        }
+        if (cyc >= snap_at) {
+            if (hack & 1) R->u_g1__DOT__status &= ~0x10;
+            if ((hack & 2) && (R->u_g1__DOT__secnum & 15) == 2) R->u_g1__DOT__secnum = (R->u_g1__DOT__secnum & 0xF0) | 1;
+            if ((cyc - snap_at) % 1000000 == 0)
+                printf("%11llu hack %d W 2303b0 %08x (->%08x) 2303ac %08x 230268 %08x 23026c %08x 2302ac %08x 2302b0 %08x; pc %08x\n", (unsigned long long)cyc, hack,
+                       rd32(0x2303b0), rd32(rd32(0x2303b0) & 0xFFFFFF), rd32(0x2303ac), rd32(0x230268), rd32(0x23026c), rd32(0x2302ac), rd32(0x2302b0), (unsigned)m->dbg_pc);
+        }
         // video memory: one read at a time, 8 clocks of wait, a beat a clock
         m->vram_rd_ready = !vbusy; m->vram_rd_valid = 0; m->vram_rd_last = 0; m->vram_rd_data = 0;
         if (vbusy && vdue <= cyc) {
@@ -173,8 +216,9 @@ int main(int argc, char **argv)
     if (getenv("DUMPVRAM")) { FILE *o = fopen(getenv("DUMPVRAM"), "wb"); fwrite(vram.data(), 1, vram.size(), o); fclose(o); }
     if (getenv("DUMPRAM")) {                                                  // main RAM 0x0C000000.. as the chip holds it
         FILE *o = fopen(getenv("DUMPRAM"), "wb");
-        for (uint32_t a = 0; a < (1u << 20); a++) fputc(chip.rd8_main(a), o);
+        for (uint32_t a = 0; a < (1u << 22); a++) fputc(chip.rd8_main(a), o);
         fclose(o);
     }
+    for (pid_t p : kids) waitpid(p, nullptr, 0);
     return 0;
 }
