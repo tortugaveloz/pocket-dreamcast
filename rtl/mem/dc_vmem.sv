@@ -235,7 +235,7 @@ module dc_vmem (
     logic [3:0]  o_bm_n, p_cfg;
     psram #(.SYNC(1)) u_ps (.clk(clkp), .rst(rstp), .wake(wakep),
         .x_valid(1'b0), .x_we(1'b0), .x_addr(23'd0), .x_wdata(32'd0), .x_be(4'hF), .x_ack(), .x_rdata(),
-        .b_valid, .b_we(j_we), .b_addr({2'b00, j_idx}), .b_len(j_len), .b_ready, .b_wnext, .b_wdata, .b_wbe, .b_rvalid, .b_rdata,
+        .b_valid, .b_we(p_we), .b_addr({2'b00, p_idx}), .b_len(p_len), .b_ready, .b_wnext, .b_wdata, .b_wbe, .b_rvalid, .b_rdata,
         .ready(p_ready), .cal_ok(p_cal), .cfg(p_cfg), .o_a, .o_dq, .o_dq_oe, .o_adv_n, .o_oe_n, .o_we_n, .o_cre,
         .o_ce_n, .o_bm_n, .o_clk_en, .i_dq);
     psram_phy u_phy (.clk(clkp), .clk2x(clk), .o_a, .o_dq, .o_dq_oe, .o_adv_n, .o_oe_n, .o_we_n, .o_cre, .o_ce_n, .o_bm_n,
@@ -244,13 +244,18 @@ module dc_vmem (
         .cram0_ce0_n, .cram0_ce1_n, .cram1_ce0_n, .cram1_ce1_n, .cram0_oe_n, .cram1_oe_n, .cram0_we_n, .cram1_we_n,
         .cram0_ub_n, .cram0_lb_n, .cram1_ub_n, .cram1_lb_n);
 
-    typedef enum logic [1:0] { C_IDLE, C_CMD, C_RUN, C_FIN } cst_t;
+    // the job's fields as clkp sees them: copied when it starts (they are held while the job runs), so that the chips' side has no
+    // path from the system side's registers into its logic (a hold check of a few ps, in a clock the placement was not kind to)
+    logic        p_we;
+    logic [20:0] p_idx;
+    logic [7:0]  p_len;
+    typedef enum logic [2:0] { C_IDLE, C_PRE, C_CMD, C_RUN, C_FIN } cst_t;
     cst_t        cst;
-    assign dbg = {vst, j_req, j_done, cst, vram_wr_req, vram_rd_req, ready, 5'd0};
+    assign dbg = {vst, j_req, j_done, cst, vram_wr_req, vram_rd_req, ready, 4'd0};
     logic [7:0]  k;                             // words pulled / brought
     logic        kv;                            // k counts this job's words
     always_ff @(posedge clk) begin kq <= k; kvq <= kv; end
-    wire         wlast = b_wnext && k == j_len - 8'd1;
+    wire         wlast = b_wnext && k == p_len - 8'd1;
     // the word the next pull needs: its place in wram (the RAM answers a clock later)
     wire  [7:0]  kn = k + {7'd0, b_wnext};
     wire  [3:0]  w_ra = j_typ == T_32S ? j_dst : kn[3:0];
@@ -265,12 +270,13 @@ module dc_vmem (
     always_ff @(posedge clkp) begin
         if (b_rvalid) rram[rwa] <= b_rdata;
         case (cst)
-        C_IDLE: if (j_req && !j_done) begin k <= 8'd0; kv <= 1'b1; b_valid <= 1'b1; cst <= C_CMD; end
+        C_IDLE: if (j_req && !j_done) begin p_we <= j_we; p_idx <= j_idx; p_len <= j_len; cst <= C_PRE; end
+        C_PRE: begin k <= 8'd0; kv <= 1'b1; b_valid <= 1'b1; cst <= C_CMD; end
         C_CMD: if (b_ready) begin b_valid <= 1'b0; cst <= C_RUN; end
         C_RUN: begin
             if (b_wnext) k <= k + 8'd1;
             if (b_rvalid) k <= k + 8'd1;
-            if (j_we ? wlast : (b_rvalid && k == j_len - 8'd1)) begin j_done <= 1'b1; cst <= C_FIN; end
+            if (p_we ? wlast : (b_rvalid && k == p_len - 8'd1)) begin j_done <= 1'b1; cst <= C_FIN; end
         end
         C_FIN: if (!j_req) begin j_done <= 1'b0; kv <= 1'b0; cst <= C_IDLE; end
         endcase
