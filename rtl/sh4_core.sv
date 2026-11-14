@@ -792,6 +792,15 @@ module sh4_core
   assign resp_ok   = if_rvalid & (f_stale == 3'd0) & ~x_start;
   assign off_r     = {1'b0, if_rtag[1:0]};
   assign enq_n     = resp_ok ? (3'd4 - off_r) : 3'd0;
+  // the fetch queue's tail after a response: the candidates from registers, the late signals (the response's offset and valid) only choose
+  wire [QB-1:0] qt_pz = qt + QB'(pzw);
+  logic [QB-1:0] qt_enq;
+  always_comb case (off_r[1:0])
+    2'd0: qt_enq = qt_pz + QB'(3'd4);
+    2'd1: qt_enq = qt_pz + QB'(3'd3);
+    2'd2: qt_enq = qt_pz + QB'(3'd2);
+    default: qt_enq = qt_pz + QB'(3'd1);
+  endcase
   assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
   assign pzw       = pz_pend | pz_seq;
   assign dec_take  = dq_v & (~ib0.v | iss) & ~srw_pend & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
@@ -995,7 +1004,7 @@ module sh4_core
           // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
           qc <= (if_rvalid & (f_stale == 3'd0)) ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00);
 
-          qt <= (if_rvalid & (f_stale == 3'd0)) ? qt + QB'(3'd4 - off_r) + QB'(pzw) : qt + QB'(pzw);
+          qt <= (if_rvalid & (f_stale == 3'd0)) ? qt_enq : qt_pz;
           if (pz_pend) pz_pend <= 1'b0;
           if (pz_seq) f_halt <= 1'b1;
         end
