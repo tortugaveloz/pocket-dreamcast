@@ -612,8 +612,6 @@ module sh4_core
     m_n.memop = is_memop(e.u);
     m_n.mem_int = is_memop(e.u) & ls_core_sel;
     m_n.creg    = is_memop(e.u) & ls_creg_sel;
-    m_n.rsel    = {1'b0, ls_core_sel & (ls_ea[7:2] == 6'h0A), ls_core_sel & (ls_ea[7:2] == 6'h09),
-                   ls_core_sel & (ls_ea[7:2] == 6'h08), ls_core_sel & (ls_ea[7:2] == 6'h03)};
     m_n.ld = is_memop(e.u) & e.u.is_ld;
     m_n.ld_sz = e.u.sz; m_n.ld_sx = e.u.sx;
     case (e.u.sz)
@@ -656,8 +654,10 @@ module sh4_core
       default: int_rdata = 32'd0;
     endcase
     // dr_data is zero for the core's own registers and carries the cache-block registers (sh4_dcache); OR the core's in
-    raw_ld = ({32{m.rsel[0]}} & reg_tea) | ({32{m.rsel[1]}} & {22'd0, reg_tra, 2'b00}) | ({32{m.rsel[2]}} & {20'd0, reg_expevt}) |
-             ({32{m.rsel[3]}} & {20'd0, reg_intevt}) | dr_data;
+    // the core register being read: decided here from the registered address (it was a register of its own, set from the sum of the operands: SR.RB ->
+    // the bank mux -> the adder -> the compare was a path of the execute stage); m.mem_int already holds the page's compare
+    raw_ld = ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h03)}} & reg_tea) | ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h08)}} & {22'd0, reg_tra, 2'b00}) |
+             ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h09)}} & {20'd0, reg_expevt}) | ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h0A)}} & {20'd0, reg_intevt}) | dr_data;
     if (!BE) begin                       // little endian: AND-OR with the selects decided in EX
       logic sgn;
       sgn = |(m.lsb & {raw_ld[31], raw_ld[23], raw_ld[15], raw_ld[7]});
