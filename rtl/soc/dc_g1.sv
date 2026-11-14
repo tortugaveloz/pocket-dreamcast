@@ -44,6 +44,7 @@ module dc_g1 (
     input  logic        m_wr_ready,
     // the disc service
     input  logic        disc_present,
+    output logic [191:0] dbg_h,                 // observation: the first 12 packets' opcodes, the first 3 CD_READs' {FAD, count (low byte)}
     output logic [15:0] dbg,                    // observation: {the last packet's opcode, packets taken (mod 16), CD_READs taken (mod 16)}
     output logic        disc_req,               // a pulse: sectors disc_fad ... + disc_cnt - 1 are wanted in the ring
     output logic [23:0] disc_fad,
@@ -355,5 +356,17 @@ module dc_g1 (
         if (rst) begin d_np <= '0; d_nr <= '0; d_op <= '0; end
     end
     assign dbg = {d_op, d_np, d_nr};
+    logic [95:0] h_op;                          // opcode k at [8k +: 8]
+    logic [95:0] h_rd;                          // CD_READ j at [32j +: 32]
+    logic [3:0]  h_n;
+    logic [1:0]  h_r;
+    always_ff @(posedge clk) begin
+        if (g == G_DEC && !d_dec) begin
+            if (h_n != 4'd12) begin h_op[8 * h_n +: 8] <= pb[0]; h_n <= h_n + 4'd1; end
+            if (pb[0] == 8'h30 && h_r != 2'd3) begin h_rd[32 * h_r +: 32] <= {pfad, pcnt[7:0]}; h_r <= h_r + 2'd1; end
+        end
+        if (rst) begin h_n <= '0; h_r <= '0; h_op <= '0; h_rd <= '0; end
+    end
+    assign dbg_h = {h_rd, h_op};
 endmodule
 `default_nettype wire

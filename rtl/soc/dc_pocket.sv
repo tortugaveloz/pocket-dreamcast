@@ -64,6 +64,7 @@ module dc_pocket #(
     output wire  [31:0] dbg_st,
     output wire  [31:0] dbg_y,
     output wire  [63:0] dbg_s,
+    output wire  [191:0] dbg_h,
     output wire  [31:0] dbg_d,                  // {the drive's packets, the disc supply}
     output wire  [15:0] dbg_vm,
     output wire         ready
@@ -135,7 +136,7 @@ module dc_pocket #(
         .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il,
-        .ret_n(dbg_ret), .dbg_pc, .dbg_st, .dbg_y, .dbg_s, .dbg_g1, .dbg_istnrm, .dbg_x, .sleeping(), .exit_v(), .exit_code());
+        .ret_n(dbg_ret), .dbg_pc, .dbg_st, .dbg_y, .dbg_s, .dbg_g1, .dbg_h, .dbg_istnrm, .dbg_x, .sleeping(), .exit_v(), .exit_code());
     assign ready = sd_ready && vm_ready;
     assign dbg_run = run && vm_ready;
 endmodule
