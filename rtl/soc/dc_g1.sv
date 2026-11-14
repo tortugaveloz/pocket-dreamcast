@@ -376,17 +376,20 @@ module dc_g1 (
     end
     assign dbg = {d_op, d_np, d_nr};
     // the first 8 accesses to the ATA registers (not the DMA's and the timing's) after the first DMA end: {write, address (word, 10 bits), the low byte of the data, 5 zeros}
-    logic [191:0] h_tr;                         // a shift register: the oldest entry at the top once 8 have come
+    logic [143:0] h_tr;                         // a shift register: the oldest entry at the top once 6 have come
     logic [3:0]  h_tn;
     logic        h_on;
+    logic [31:0] h_sum;                         // the sum of the 32-bit words of the last DMA transfer
+    logic [31:0] h_bytes;
     always_ff @(posedge clk) begin
         if (irq_dma) h_on <= 1'b1;
-        if (h_on && h_tn != 4'd8) begin
-            if (w_v && w_a < 10'h100) begin h_tr <= {h_tr[167:0], 1'b1, w_a, w_data[7:0], 5'd0}; h_tn <= h_tn + 4'd1; end
-            else if (p_rdone && p_raddr < 10'h100) begin h_tr <= {h_tr[167:0], 1'b0, p_raddr, p_rdata[7:0], 5'd0}; h_tn <= h_tn + 4'd1; end
+        if (h_on && h_tn != 4'd6) begin
+            if (w_v && w_a < 10'h100) begin h_tr <= {h_tr[119:0], 1'b1, w_a, w_data[7:0], 5'd0}; h_tn <= h_tn + 4'd1; end
+            else if (p_rdone && p_raddr < 10'h100) begin h_tr <= {h_tr[119:0], 1'b0, p_raddr, p_rdata[7:0], 5'd0}; h_tn <= h_tn + 4'd1; end
         end
-        if (rst) begin h_tr <= '0; h_tn <= '0; h_on <= 1'b0; end
+        if (g == G_DBW && br_v) begin h_sum <= (dma_w == 21'd0 ? 32'd0 : h_sum) + br_q[31:0] + br_q[63:32]; end
+        if (rst) begin h_tr <= '0; h_tn <= '0; h_on <= 1'b0; h_sum <= '0; end
     end
-    assign dbg_h = h_tr;
+    assign dbg_h = {h_tr, h_sum, 16'd0};
 endmodule
 `default_nettype wire
