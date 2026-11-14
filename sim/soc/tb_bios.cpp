@@ -20,11 +20,12 @@ static uint32_t vidx(bool v32, uint32_t a) { a &= 0x7FFFFF; return v32 ? a : v64
 int main(int argc, char **argv)
 {
     Verilated::commandArgs(argc, argv);
-    std::string img; uint64_t maxcyc = 20000000; bool trace = false;
+    std::string img, discimg; uint64_t maxcyc = 20000000; bool trace = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a.rfind("+cycles=", 0) == 0) maxcyc = strtoull(a.c_str() + 8, 0, 10);
         else if (a == "+trace") trace = true;
+        else if (a.rfind("+disc=", 0) == 0) discimg = a.substr(6);
         else if (a[0] != '+') img = a;
     }
     FILE *f = fopen(img.c_str(), "rb");
@@ -35,9 +36,17 @@ int main(int argc, char **argv)
     SdramChip chip;
     for (uint32_t a = 0; a < n; a++) chip.wr8_aux(a, rom[a]);
     for (uint32_t a = 0; a < (128u << 10); a++) chip.wr8_aux(0x200000 + a, 0xFF);                 // an erased flash
+    // a disc: the flat image of tools/make_disc_image.py (information block, then 2352 bytes a sector from LBA 0); the ring is filled on disc_req
+    FILE *df = nullptr; uint64_t disc_due = 0; uint32_t disc_f = 0, disc_c = 0; int disc_n = 0;
+    if (!discimg.empty()) {
+        df = fopen(discimg.c_str(), "rb"); if (!df) { perror(discimg.c_str()); return 2; }
+        std::vector<uint8_t> info(0x1000); if (fread(info.data(), 1, info.size(), df) != info.size()) { printf("short disc image\n"); return 2; }
+        for (uint32_t a = 0; a < 0x1000; a++) chip.wr8_aux(0x7FF000 + a, info[a]);
+    }
     std::vector<uint8_t> vram(8 << 20, 0);
     m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 1; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0;
     m->vram_rd_ready = 0; m->vram_rd_valid = 0; m->vram_wr_ready = 1; m->pad_dq_i = 0;
+    m->disc_present = df ? 1 : 0; m->disc_done = 0;
     m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0; m->pad_btn = 0; m->pad_lt = 0; m->pad_rt = 0;
     m->pad_jx = 0x80; m->pad_jy = 0x80; m->pad_j2x = 0x80; m->pad_j2y = 0x80;
     int excn = 0; long v_ce = 0, v_de = 0, v_vs = 0, v_hs = 0; bool v_pvs = false, v_phs = false;
@@ -50,6 +59,9 @@ int main(int argc, char **argv)
     long chip_err = 0, nvr = 0, nvw = 0;
     bool vbusy = false; uint32_t vaddr = 0; int vbeats = 0, vsent = 0; uint64_t vdue = 0; bool vv32 = false;
     uint32_t pc = 0;
+    // after the first DMA end of the drive: the 16-byte blocks of code the CPU visits until the drive gets the next packet (what the BIOS does with
+    // the data it was given), in order of first visit; then the RAM is dumped (DUMPRAM) and the run ends
+    bool win = false, win_done = false; std::vector<std::pair<uint64_t, uint32_t>> wblocks; std::map<uint32_t, bool> wseen; int win_np = -1; long win_ret = 0;
     for (uint64_t cyc = 0; cyc < maxcyc; cyc++) {
         // video memory: one read at a time, 8 clocks of wait, a beat a clock
         m->vram_rd_ready = !vbusy; m->vram_rd_valid = 0; m->vram_rd_last = 0; m->vram_rd_data = 0;
@@ -64,6 +76,24 @@ int main(int argc, char **argv)
         chip.step((long)cyc, m->pad_cke, m->pad_ras_n, m->pad_cas_n, m->pad_we_n, m->pad_ba, m->pad_a, m->pad_dqm, m->pad_dq_oe, m->pad_dq_o, dq,
                   [&](const char *e) { if (chip_err++ < 5) printf("cyc %llu: SDRAM chip: %s\n", (unsigned long long)cyc, e); });
         m->pad_dq_i = dq;
+        if (df) {                                           // the bridge fetches the sectors of a request into the ring
+            if (m->disc_req) { disc_f = m->disc_fad; disc_c = m->disc_cnt; disc_due = cyc + 300; disc_n++;
+                printf("%11llu disc request #%d: FAD %u, %u sectors\n", (unsigned long long)cyc, disc_n, disc_f, disc_c); fflush(stdout); }
+            m->disc_done = disc_due && cyc == disc_due;
+            if (m->disc_done) {
+                std::vector<uint8_t> b(2352);
+                for (uint32_t s2 = 0; s2 < disc_c; s2++) {
+                    uint32_t fad = disc_f + s2, lba = fad >= 150 ? fad - 150 : 0;
+                    fseek(df, 0x1000 + (long)lba * 2352, SEEK_SET); if (fread(b.data(), 1, 2352, df) != 2352) std::fill(b.begin(), b.end(), 0);
+                    for (uint32_t i = 0; i < 2352; i++) chip.wr8_aux(0x800000 + (fad & 1023) * 2352 + i, b[i]);
+                }
+                disc_due = 0;
+            }
+            if (R->u_g1__DOT__irq_dma && !win && !win_done) { win = true; win_np = R->u_g1__DOT__d_np; printf("%11llu first DMA end: recording the code visited\n", (unsigned long long)cyc); }
+            static int last_np = -1, pk_total = 0;
+            if (win && (int)R->u_g1__DOT__d_np != win_np) { win = false; win_done = true; printf("%11llu next GD packet (opcode %02x) after %ld retired instructions: %zu blocks visited\n", (unsigned long long)cyc, (unsigned)R->u_g1__DOT__d_op, win_ret, wblocks.size()); for (auto &b : wblocks) printf("   %11llu %08x\n", (unsigned long long)b.first, b.second << 4); maxcyc = cyc + 2000; }
+            if ((int)R->u_g1__DOT__d_np != last_np) { last_np = R->u_g1__DOT__d_np; pk_total++; printf("%11llu GD packet #%d opcode %02x (CD_READs %d) FAD %u scnt %u status %02x\n", (unsigned long long)cyc, pk_total, (unsigned)R->u_g1__DOT__d_op, (int)R->u_g1__DOT__d_nr, (unsigned)R->u_g1__DOT__fad, (unsigned)R->u_g1__DOT__scnt, (unsigned)R->u_g1__DOT__status); fflush(stdout); }
+        }
         m->clk = 0; m->eval();
         // what the system does not answer
         if (R->ext_rd_req && R->ext_rd_ready) {
@@ -85,6 +115,7 @@ int main(int argc, char **argv)
             uint32_t a = (uint32_t)m->vram_wr_addr << 3; nvw++;
             for (int b = 0; b < 8; b++) if ((m->vram_wr_be >> b) & 1) vram[vidx(m->vram_wr_v32, a + b)] = (m->vram_wr_data >> (8 * b)) & 0xFF;
         }
+        if (m->ret_n && win) { win_ret++; uint32_t pb = m->dbg_pc >> 4; if (!wseen[pb]) { wseen[pb] = true; wblocks.push_back({cyc, pb}); } }
         if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
         if (m->ret_n && pc == 0x8c00c104 && excn < 3) {          // the general exception vector: who raised it
             excn++;
