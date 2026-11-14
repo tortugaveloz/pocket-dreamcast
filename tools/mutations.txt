@@ -35,3 +35,11 @@ dq_pred_in_slot @@ sh4_core.sv @@ & ~fe_redir & ~x_start & ~q_pz[qh] & ~ld_ds & 
 shift_amount_no_mem_bypass @@ sh4_core.sv @@ shb = (m_p0.en && m_p0.idx == ib0.pb) ? m_p0.data : bvb; @@ shb = bvb; @@ rand
 seq_slot_dropped @@ sh4_core.sv @@ assign kd = dq_v & dec_ds & rr_keep & ~x_fire & ~rp_v & (~ib0.v | k0); @@ assign kd = 1'b0; @@ sys
 sq_conflict_ignored @@ sh4_core.sv @@ assign miss    = (dr_mv & dr_miss) | sq_conf; @@ assign miss    = dr_mv & dr_miss; @@ cache
+
+# the on-chip RAM (CCR.ORA) in sh4_mem.sv, tests/asm/ocram1.S
+ocr_off @@ sh4_mem.sv @@ assign ccr_ora = ccr[5]; @@ assign ccr_ora = 1'b0; @@ cache
+ocr_alias @@ sh4_mem.sv @@ {ccr_oix ? e_addr[25] : e_addr[13], e_addr[11:2]} @@ {e_addr[13], e_addr[12:2]} @@ cache
+ocr_write @@ sh4_mem.sv @@       .we(st_commit && w_ocr) @@       .we(1'b0) @@ cache
+ocr_bytes @@ sh4_mem.sv @@       .we(st_commit && w_ocr), .be(w_be) @@       .we(st_commit && w_ocr), .be(4'hF) @@ cache
+ocr_conflict @@ sh4_mem.sv @@     else if (sel_ocr)  serve = !conflict; @@     else if (sel_ocr)  serve = 1'b1; @@ cache
+ocr_bit13 @@ sh4_mem.sv @@ {ccr_oix ? w_addr[25] : w_addr[13], w_addr[11:2]} @@ {ccr_oix ? w_addr[25] : 1'b0, w_addr[11:2]} @@ cache

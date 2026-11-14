@@ -27,6 +27,8 @@ endmodule
 //   Stores are written into the line when it is present and always queued for the bus (8-entry write buffer).
 //   Uncached (P2, or CCR.OCE = 0) loads are one bus read of the word, kept in a one-word buffer for the re-executed load.
 //   P4: store queues SQ0/SQ1 (E0000000..E3FFFFFF) with the PREF burst, CCR and QACR0/1. Cache array access is not implemented.
+//   CCR.ORA = 1: the on-chip RAM, 0x7C000000-0x7FFFFFFF: 8 KB of its own (the real chip takes half of its cache for it), no bus traffic; the
+//   word is {addr[13] (CCR.OIX = 0) or addr[25] (OIX = 1), addr[11:2]} (the way Flycast maps it): a disc's license code has its stack there.
 module sh4_dcache (
   input  logic        clk,
   input  logic        rst,
@@ -81,6 +83,9 @@ module sh4_dcache (
   logic [31:0] ccr, qacr0, qacr1;
   logic        ccr_oce;
   assign ccr_oce = ccr[0];
+  logic        ccr_ora, ccr_oix;
+  assign ccr_ora = ccr[5];
+  assign ccr_oix = ccr[7];
   assign ccr_ice = ccr[8];
 
   // ---------------------------------------------------------------- EX -> MEM address
@@ -92,18 +97,24 @@ module sh4_dcache (
   // in this core: their accesses go out on the bus as uncached accesses to physical 0x1F800000-0x1FFFFFFF, for the system
   // around the core to answer (docs/periph.md). The control registers of the cache block (0xFF00xxxx) stay here.
   wire         e_onchip = (e_addr[31:23] == 9'h1FF);
-  logic        p2, p4, cacheable;
+  wire         e_ocr = ccr_ora && (e_addr[31:26] == 6'b011111);      // 0x7C000000-0x7FFFFFFF with ORA: the on-chip RAM
+  logic        p2, p4, cacheable, sel_ocr;
   always_ff @(posedge clk) begin
     p2 <= (e_addr[31:29] == 3'b101);
     p4 <= (e_addr[31:29] == 3'b111) && !e_onchip;
-    cacheable <= ccr_oce & (e_addr[31:29] != 3'b101) & (e_addr[31:29] != 3'b111);
+    cacheable <= ccr_oce & (e_addr[31:29] != 3'b101) & (e_addr[31:29] != 3'b111) & ~e_ocr;
+    sel_ocr <= e_ocr;
   end
   logic        sel_ev, sel_od, sel_ub;
   always_ff @(posedge clk) begin
-    sel_ev <= ccr_oce & (e_addr[31:29] != 3'b101) & (e_addr[31:29] != 3'b111) & ~e_addr[2];
-    sel_od <= ccr_oce & (e_addr[31:29] != 3'b101) & (e_addr[31:29] != 3'b111) &  e_addr[2];
-    sel_ub <= ((~ccr_oce | (e_addr[31:29] == 3'b101)) & (e_addr[31:29] != 3'b111)) | e_onchip;
+    sel_ev <= ccr_oce & (e_addr[31:29] != 3'b101) & (e_addr[31:29] != 3'b111) & ~e_addr[2] & ~e_ocr;
+    sel_od <= ccr_oce & (e_addr[31:29] != 3'b101) & (e_addr[31:29] != 3'b111) &  e_addr[2] & ~e_ocr;
+    sel_ub <= (((~ccr_oce | (e_addr[31:29] == 3'b101)) & (e_addr[31:29] != 3'b111)) | e_onchip) & ~e_ocr;
   end
+  // the on-chip RAM (written in MEM by the commit of a store, read in EX like the cache's arrays)
+  logic [31:0] ocr_q;
+  logic        w_ocr;
+
 
   // ---------------------------------------------------------------- arrays
   typedef enum logic [2:0] {S_IDLE, S_WAIT, S_RD, S_DATA, S_INV} st_t;
@@ -164,9 +175,12 @@ module sh4_dcache (
   assign pref_commit = w_req && (w_op == 3'd2);
   assign w_p4        = (w_addr[31:29] == 3'b111) && (w_addr[31:23] != 9'h1FF);
   assign w_sq        = (w_addr[31:26] == 6'b111000);
-  assign w_cacheable = ccr_oce && (w_addr[31:29] != 3'b101) && (w_addr[31:29] != 3'b111);
+  assign w_ocr       = ccr_ora && (w_addr[31:26] == 6'b011111);
+  assign w_cacheable = ccr_oce && (w_addr[31:29] != 3'b101) && (w_addr[31:29] != 3'b111) && !w_ocr;
   assign st_hit      = w_cacheable && tag_hit;          // (the access in MEM is the one whose tag was read in EX)
-  assign push        = st_commit && !w_p4;
+  assign push        = st_commit && !w_p4 && !w_ocr;
+  sh4_sdp #(.AW(11), .DW(32)) ocram (.clk, .ra({ccr_oix ? e_addr[25] : e_addr[13], e_addr[11:2]}), .rq(ocr_q),
+      .we(st_commit && w_ocr), .be(w_be), .wa({ccr_oix ? w_addr[25] : w_addr[13], w_addr[11:2]}), .wd(w_data));
   // write buffer / store queue RAM write port
   assign bq_wa    = w_p4 ? {1'b1, w_addr[5:3]} : {1'b0, wf_w};
   assign bq_wd_hi = w_p4 ? w_data : {1'b0, w_addr[28:2], w_be};
@@ -196,10 +210,11 @@ module sh4_dcache (
   assign is_p4_ld = p4;
   always_comb begin
     if (is_p4_ld)      serve = 1'b1;
+    else if (sel_ocr)  serve = !conflict;
     else if (cacheable) serve = tag_hit && !conflict && !busy;
     else               serve = ub_hit && !busy;
     // (zero for P4 addresses other than the cache-block registers, so that the core can OR its own registers in)
-    m_rdata = ({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q) | ({32{sel_ub}} & ub_rd) | creg_rdata;
+    m_rdata = ({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q) | ({32{sel_ub}} & ub_rd) | ({32{sel_ocr}} & ocr_q) | creg_rdata;
     m_miss  = m_mv && !serve;
   end
   assign hold = busy | (sq_st != SQ_IDLE);   // (a store-queue access replayed by the core waits for the burst too)
