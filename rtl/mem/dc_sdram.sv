@@ -216,7 +216,14 @@ module dc_sdram #(
         pwr_z <= st == S_POWER && wait_c <= 15'd1 && !rst;
         if (refi_c != 10'd0 && st == S_RUN) refi_c <= refi_c - 10'd1;
         if (st == S_RUN && refi_c == 10'd0) ref_due <= 1'b1;
-        if (cmd_act) begin open[cmd_bank] <= 1'b1; begin for (int b = 0; b < 4; b++) if (cmd_bank == 2'(b)) row[b] <= cmd_a; end ca[cmd_bank] <= 4'd1; cact <= 4'd1; end
+        // the row of a bank that is closed follows the candidate's (the one an ACT would open: the slave's for bank 3, else the master's): the
+        // register is not read until the bank is open, and the ACT of this clock finds it written -- the decision chain is not in its path
+        for (int b = 0; b < 4; b++)
+            if (!open[b]) begin
+                if (b == 3 && s_v) row[3] <= s_row;
+                else if (m_bank == 2'(b)) row[b] <= m_row;
+            end
+        if (cmd_act) begin open[cmd_bank] <= 1'b1; ca[cmd_bank] <= 4'd1; cact <= 4'd1; end
         if (cmd_pre1) begin open[cmd_bank] <= 1'b0; cp[cmd_bank] <= 4'd1; end
         if (cmd_preall) begin open <= 4'd0; for (int b = 0; b < 4; b++) cp[b] <= 4'd1; end
         if (cmd_rd) cr <= 4'd1;

@@ -63,4 +63,6 @@ vmem_long_idx @@ dc_vmem.sv @@ j_idx <= {vram_rd_addr[21:8], 7'b0000000}; @@ j_i
 vmem_long_kv @@ dc_vmem.sv @@ if (kvq && kq >= need) @@ if (kq >= need) @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_long_end @@ dc_vmem.sv @@ if (nb == 5'd0) vst <= c_long ? V_RUN : V_IDLE; @@ if (nb == 5'd0) vst <= V_IDLE; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 
-discfeed_run_wrap @@ ../soc/dc_discfeed.sv @@ run <= (11'(left) > room) ? room[6:0] : left; @@ run <= left; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done
+discfeed_run_wrap @@ ../soc/dc_discfeed.sv @@ run <= (11'(left) > room) ? room[6:0] : left; @@ run <= left; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; donesdram_row_follow_master_off @@ dc_sdram.sv @@ else if (m_bank == 2'(b)) row[b] <= m_row; @@ else if (1'b0) row[b] <= m_row; @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
+sdram_row_follow_slave_off @@ dc_sdram.sv @@ if (b == 3 && s_v) row[3] <= s_row; @@ if (1'b0) row[3] <= s_row; @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
+sdram_row_follow_open_ignored @@ dc_sdram.sv @@             if (!open[b]) begin @@             if (1'b1) begin @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
