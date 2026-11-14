@@ -105,7 +105,8 @@ module dc_sdram #(
     logic [14:0] wait_c;                        // clocks left before the next command of the sequence
     logic [9:0]  refi_c;
     logic        ref_due;
-    wire         idle_ok = wait_c == 15'd0;
+    logic        wait_z;                        // wait_c == 0, a register (every command decision starts from it)
+    wire         idle_ok = wait_z;
     logic        pwr_z;                         // the power-up wait is over (wait_c == 0), registered: wait_c only counts down in S_POWER
     wire         run_ok  = st == S_RUN && idle_ok;
     wire [3:0]   closable = {!open[3] || (f_ras[3] && f_wrp[3]), !open[2] || (f_ras[2] && f_wrp[2]),
@@ -211,6 +212,7 @@ module dc_sdram #(
         for (int b = 0; b < 4; b++) begin ca[b] <= sat(ca[b]); cp[b] <= sat(cp[b]); cw[b] <= sat(cw[b]); end
         cr <= sat(cr); cact <= sat(cact);
         if (wait_c != 15'd0) wait_c <= wait_c - 15'd1;
+        wait_z <= wait_c <= 15'd1;                              // (the loads below say 0 for it: they all load a non-zero count)
         pwr_z <= st == S_POWER && wait_c <= 15'd1 && !rst;
         if (refi_c != 10'd0 && st == S_RUN) refi_c <= refi_c - 10'd1;
         if (st == S_RUN && refi_c == 10'd0) ref_due <= 1'b1;
@@ -220,15 +222,15 @@ module dc_sdram #(
         if (cmd_rd) cr <= 4'd1;
         if (cmd_wr) cw[cmd_bank] <= 4'd1;
         case (st)
-            S_POWER: if (pwr_z) begin st <= S_REF1; wait_c <= 15'(T_RP - 1); end
-            S_REF1: if (idle_ok) begin st <= S_REF2; wait_c <= 15'(T_RFC - 1); end
-            S_REF2: if (idle_ok) begin st <= S_MRS; wait_c <= 15'(T_RFC - 1); end
-            S_MRS:  if (idle_ok) begin st <= S_RUN; wait_c <= 15'd1; refi_c <= 10'(T_REFI); ready <= 1'b1; end
+            S_POWER: if (pwr_z) begin st <= S_REF1; wait_c <= 15'(T_RP - 1); wait_z <= 1'b0; end
+            S_REF1: if (idle_ok) begin st <= S_REF2; wait_c <= 15'(T_RFC - 1); wait_z <= 1'b0; end
+            S_REF2: if (idle_ok) begin st <= S_MRS; wait_c <= 15'(T_RFC - 1); wait_z <= 1'b0; end
+            S_MRS:  if (idle_ok) begin st <= S_RUN; wait_c <= 15'd1; wait_z <= 1'b0; refi_c <= 10'(T_REFI); ready <= 1'b1; end
             default: ;
         endcase
-        if (g_rref) begin ref_due <= 1'b0; refi_c <= 10'(T_REFI); wait_c <= 15'(T_RFC - 1); end
+        if (g_rref) begin ref_due <= 1'b0; refi_c <= 10'(T_REFI); wait_c <= 15'(T_RFC - 1); wait_z <= 1'b0; end
         if (rst) begin
-            st <= S_POWER; wait_c <= 15'(T_INIT); open <= 4'd0; ready <= 1'b0; ref_due <= 1'b0; refi_c <= 10'(T_REFI);
+            st <= S_POWER; wait_c <= 15'(T_INIT); wait_z <= 1'b0; open <= 4'd0; ready <= 1'b0; ref_due <= 1'b0; refi_c <= 10'(T_REFI);
             cmd_q <= C_NOP; cmd_wr_q <= 1'b0;
             pad_cke <= 1'b1; pad_ras_n <= 1'b1; pad_cas_n <= 1'b1; pad_we_n <= 1'b1; pad_dq_oe <= 1'b0; pad_dqm <= 2'b11;
             for (int b = 0; b < 4; b++) begin ca[b] <= 4'hF; cp[b] <= 4'hF; cw[b] <= 4'hF; end
