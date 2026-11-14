@@ -15,11 +15,13 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+static int g_pk = 0;
 static uint32_t v64to32(uint32_t a) { return ((a >> 2) & 1) << 22 | ((a >> 3) << 2 & 0x3FFFFC) | (a & 3); }
 static uint32_t vidx(bool v32, uint32_t a) { a &= 0x7FFFFF; return v32 ? a : v64to32(a); }
 int main(int argc, char **argv)
 {
     Verilated::commandArgs(argc, argv);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
     std::string img, discimg; uint64_t maxcyc = 20000000; bool trace = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -54,6 +56,7 @@ int main(int argc, char **argv)
     m->rst_n = 1;
     auto *R = m->rootp->dc_sys;
     std::map<uint32_t, long> rd_zero, wr_drop, pcs; std::vector<uint32_t> lastpc;
+    int tmuskip = getenv("TMUSKIP") ? atoi(getenv("TMUSKIP")) : 0;
     std::vector<std::pair<uint64_t, uint32_t>> firstvisit; std::map<uint32_t, bool> seen; long ntr = 0; uint64_t trfrom = getenv("BUSTRACE") ? strtoull(getenv("BUSTRACE"), 0, 10) : ~0ull; bool bustrace = false;
     uint32_t rd_pend_addr = 0; bool rd_pend = false;
     long chip_err = 0, nvr = 0, nvw = 0;
@@ -92,7 +95,7 @@ int main(int argc, char **argv)
             if (R->u_g1__DOT__irq_dma && !win && !win_done) { win = true; win_np = R->u_g1__DOT__d_np; printf("%11llu first DMA end: recording the code visited\n", (unsigned long long)cyc); }
             static int last_np = -1, pk_total = 0;
             if (win && (int)R->u_g1__DOT__d_np != win_np) { win = false; win_done = true; printf("%11llu next GD packet (opcode %02x) after %ld retired instructions: %zu blocks visited\n", (unsigned long long)cyc, (unsigned)R->u_g1__DOT__d_op, win_ret, wblocks.size()); for (auto &b : wblocks) printf("   %11llu %08x\n", (unsigned long long)b.first, b.second << 4); maxcyc = cyc + 2000; }
-            if ((int)R->u_g1__DOT__d_np != last_np) { last_np = R->u_g1__DOT__d_np; pk_total++; printf("%11llu GD packet #%d opcode %02x (CD_READs %d) FAD %u scnt %u status %02x\n", (unsigned long long)cyc, pk_total, (unsigned)R->u_g1__DOT__d_op, (int)R->u_g1__DOT__d_nr, (unsigned)R->u_g1__DOT__fad, (unsigned)R->u_g1__DOT__scnt, (unsigned)R->u_g1__DOT__status); fflush(stdout); }
+            if ((int)R->u_g1__DOT__d_np != last_np) { last_np = R->u_g1__DOT__d_np; pk_total++; g_pk = pk_total; printf("%11llu GD packet #%d opcode %02x (CD_READs %d) FAD %u scnt %u status %02x\n", (unsigned long long)cyc, pk_total, (unsigned)R->u_g1__DOT__d_op, (int)R->u_g1__DOT__d_nr, (unsigned)R->u_g1__DOT__fad, (unsigned)R->u_g1__DOT__scnt, (unsigned)R->u_g1__DOT__status); fflush(stdout); }
         }
         m->clk = 0; m->eval();
         // what the system does not answer
@@ -115,6 +118,8 @@ int main(int argc, char **argv)
             uint32_t a = (uint32_t)m->vram_wr_addr << 3; nvw++;
             for (int b = 0; b < 8; b++) if ((m->vram_wr_be >> b) & 1) vram[vidx(m->vram_wr_v32, a + b)] = (m->vram_wr_data >> (8 * b)) & 0xFF;
         }
+        if (getenv("TMUDBG") && cyc % 2000000 == 0) printf("%11llu tcnt0 %08x tcr0 %04x tstr %x pc %08x\n", (unsigned long long)cyc, (unsigned)R->u_onchip__DOT__tcnt0, (unsigned)R->u_onchip__DOT__tcr0, (unsigned)R->u_onchip__DOT__tstr, (unsigned)m->dbg_pc);
+        if (tmuskip && cyc > 25000000 && g_pk < 18 && (cyc & 63) == 0) R->u_onchip__DOT__tcnt0 = R->u_onchip__DOT__tcnt0 - 7 * tmuskip;   // TMUSKIP=k: the TMU0 counts (1+k) times as fast until the first sector read (a boot of 10 s of the console's time)
         if (m->ret_n && win) { win_ret++; uint32_t pb = m->dbg_pc >> 4; if (!wseen[pb]) { wseen[pb] = true; wblocks.push_back({cyc, pb}); } }
         if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
         if (m->ret_n && pc == 0x8c00c104 && excn < 3) {          // the general exception vector: who raised it
