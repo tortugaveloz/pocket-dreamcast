@@ -121,6 +121,7 @@ module dc_g1 (
     logic [7:0]  op;
     logic        k_sect;
     logic [2:0]  kconst;
+    logic        scd_f0;                        // CD_SCD's format 0 (100 bytes: the Q bits spread one to a byte); format 1 is 14 bytes
     logic [7:0]  nbytes;
     logic [23:3] fa;                            // next beat to fill from
     logic [6:0]  fleft;                         // beats left in the chunk
@@ -150,9 +151,17 @@ module dc_g1 (
             default: cbyte = 8'h00;
         endcase
     endfunction
-    // constant streams (<= 10 bytes): the word at index wp
-    wire [7:0] cb0 = wp[2:0] == 3'd0 && wp[3] ? 8'd0 : cbyte(kconst, {wp[1:0], 1'b0});
-    wire [7:0] cb1 = cbyte(kconst, {wp[1:0], 1'b1});
+    // CD_SCD (sub-code Q) with the Q buffer all zero, as an idle drive of a data disc has it: the header (0, audio status 0 = none playing, 0, the
+    // total length), then in format 1 ten more bytes of zero and in format 0 the 96 bytes of the Q bits (a 0 is 0x3F, a 1 is 0x7F) of Q = 0 and its
+    // CRC (the complement of the CRC-16 of zeros: 0xFFFF)
+    function automatic logic [7:0] scdb(input logic [8:0] n, input logic f0);
+        if (n == 9'd3) return f0 ? 8'd100 : 8'd14;
+        if (n < 9'd4 || !f0) return 8'd0;
+        return n < 9'd84 ? 8'h3F : 8'h7F;
+    endfunction
+    // constant streams (<= 10 bytes; CD_SCD: up to 100): the word at index wp
+    wire [7:0] cb0 = kconst == 3'd4 ? scdb({wp[7:0], 1'b0}, scd_f0) : wp[2:0] == 3'd0 && wp[3] ? 8'd0 : cbyte(kconst, {wp[1:0], 1'b0});
+    wire [7:0] cb1 = kconst == 3'd4 ? scdb({wp[7:0], 1'b1}, scd_f0) : cbyte(kconst, {wp[1:0], 1'b1});
 
     task automatic finish(input logic [7:0] e);
         error <= e; ireason <= 8'd3; status <= e == 8'd0 ? 8'h50 : 8'h51; intrq <= 1'b1; g <= G_IDLE;
@@ -261,7 +270,12 @@ module dc_g1 (
                         k_sect <= 1'b1; ses_beat <= 1'b0;
                         if (pcnt == 16'd0) finish(8'd0); else g <= G_NEED;
                     end
-                    8'h40: begin kconst <= 3'd3; nbytes <= pb[4]; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                    8'h40: begin
+                        // (the drive answers a length it does not know with an error: 14 for format 1, 100 for format 0, exactly)
+                        if (pb[3] == 8'd0 && ((pb[1] == 8'd1 && pb[4] == 8'd14) || (pb[1] == 8'd0 && pb[4] == 8'd100))) begin
+                            kconst <= 3'd4; scd_f0 <= pb[1] == 8'd0; nbytes <= pb[4]; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST;
+                        end else finish(8'h04);
+                    end
                     default: finish(8'h04);
                 endcase
             end

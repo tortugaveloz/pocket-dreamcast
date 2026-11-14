@@ -807,6 +807,26 @@ start:  LIT32   r14,0xBFFF0000
         CALL    ata_in
         ck32    r6,3,95
         ck32    r5,0x04A5,96
+        PKT     0x00000140,10,0               /* CD_SCD, format 1 with a length the drive does not know: an error */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_wait
+        mov     r0,r2
+        ck32    r2,0x51,136
+        PKT     0x00000140,14,0               /* CD_SCD, format 1: 14 bytes, the header's last byte is the length */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_in
+        ck32    r6,7,130
+        ck32    r11,14,131
+        ck32    r5,0x0E00,132
+        PKT     0x00000040,100,0              /* CD_SCD, format 0: 100 bytes (Q bits as bytes 0x3F / 0x7F, the CRC's ones) */
+        mov     #0,r9
+        CALL    ata_pkt
+        CALL    ata_in
+        ck32    r6,50,133
+        ck32    r11,100,134
+        ck32    r5,0xE41D0,135
         PKT     0x00000014,0,0                /* GET_TOC, the low-density area: 408 bytes */
         mov     #0,r9
         CALL    ata_pkt
