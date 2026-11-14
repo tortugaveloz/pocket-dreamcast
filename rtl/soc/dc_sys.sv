@@ -297,7 +297,7 @@ module dc_sys #(
         .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
         .m_rd_req(g1_rd_req), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
-        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h());
+        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(dbg_h));
     logic [31:0] dm_h_rdata, dm_c_rdata;
     logic        dm_h_hit, dm_c_hit;
     wire         pb_dmac = pb_oc && pb_addr[22:19] == 4'd4;
@@ -367,7 +367,5 @@ module dc_sys #(
         end
         if (!core_rst_n) begin ev_armed <= 1'b0; ev_set <= '0; ev_clr <= '0; for (int i = 0; i < 8; i++) ev_c[i] <= '0; end
     end
-    assign dbg_h = {ev_c[0], ev_c[1], ev_c[2], ev_c[3], ev_c[4], ev_c[5], ev_c[6], ev_c[7], ev_set, ev_clr, 2'b00, dbg_istnrm,
-                    dbg_ic[7:4], dbg_ic[3:0], 2'b00, dbg_ic[73:52], 2'b00, dbg_ic[51:30], 2'b00, dbg_ic[29:8]};
 endmodule
 `default_nettype wire

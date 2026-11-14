@@ -376,21 +376,18 @@ module dc_g1 (
         if (rst) begin d_np <= '0; d_nr <= '0; d_op <= '0; end
     end
     assign dbg = {d_op, d_np, d_nr};
-    // the first 8 accesses to the ATA registers (not the DMA's and the timing's) after the first DMA end: {write, address (word, 10 bits), the low byte of the data, 5 zeros}
-    logic [143:0] h_tr;                         // a shift register: the oldest entry at the top once 6 have come
-    logic [3:0]  h_tn;
-    logic        h_on;
-    logic [31:0] h_sum;                         // the sum of the 32-bit words of the last DMA transfer
-    logic [31:0] h_bytes;
+    // observation (the overlay): the first four CD_READs {FAD, count} (32 bits each: the FAD's 24 bits, a zero, the count's 7) and the opcodes of the
+    // last eight packets (the newest in the low byte)
+    logic [127:0] h_rd;
+    logic [63:0]  h_op;
+    logic [2:0]   h_rn;
+    logic         h_dec;
     always_ff @(posedge clk) begin
-        if (irq_dma) h_on <= 1'b1;
-        if (h_on && h_tn != 4'd6) begin
-            if (w_v && w_a < 10'h100) begin h_tr <= {h_tr[119:0], 1'b1, w_a, w_data[7:0], 5'd0}; h_tn <= h_tn + 4'd1; end
-            else if (p_rdone && p_raddr < 10'h100) begin h_tr <= {h_tr[119:0], 1'b0, p_raddr, p_rdata[7:0], 5'd0}; h_tn <= h_tn + 4'd1; end
-        end
-        if (g == G_DBW && br_v) begin h_sum <= (dma_w == 21'd0 ? 32'd0 : h_sum) + br_q[31:0] + br_q[63:32]; end
-        if (rst) begin h_tr <= '0; h_tn <= '0; h_on <= 1'b0; h_sum <= '0; end
+        h_dec <= g == G_DEC;
+        if (g == G_DEC && !h_dec) h_op <= {h_op[55:0], pb[0]};
+        if (disc_req && h_rn != 3'd4) begin h_rd <= {h_rd[95:0], disc_fad, 1'b0, disc_cnt}; h_rn <= h_rn + 3'd1; end
+        if (rst) begin h_rd <= '0; h_op <= '0; h_rn <= '0; end
     end
-    assign dbg_h = {h_tr, h_sum, 16'd0};
+    assign dbg_h = {h_rd, h_op};
 endmodule
 `default_nettype wire
