@@ -36,15 +36,22 @@ and, where there is one, in the whole system. 1 ALM is about 1.5 ALUT here.
 | 1 | **The effects DSP and the output mixer for it** (`aica_dsp`, `aica_mix`: the 128-step program, its coefficients, the 16 effect outputs, the reverb ring in the sound RAM; the CD's two inputs, which the Pocket ties to 0 anyway). The channels' sends (`mix_we`) go nowhere. The registers 0x2000-0x207f and 0x3000-0x3bff are still kept and read back as written (the games' drivers write and read them), only nothing runs on them | `aica_top` 3,341 -> 2,902 ALUT (-439), whole core 29,201 -> 28,739 (-462), 4 DSP blocks, 18 M10K | no reverb, chorus or other DSP effect: the dry sound only. Games that route a voice to the DSP only (never to the direct output) are silent for that voice |
 | 2 | **The channels' low-pass filter and its envelope** (`AICA_NOFILT`: states F0-F5 and the filter envelope's steps, the two filter-state RAMs, the filter envelope's rate registers read nothing). `aica_reg`'s monitor read of the filter envelope reads 0 | with 3: `aica_chan` 1,471 -> 1,202 ALUT (-269), `aica_top` 2,902 -> 2,647 | every channel sounds as if its filter were off (LPOFF): brighter, with no filter sweeps. Voices that use a low-pass for their tone sound harsher |
 | 3 | **The pitch and amplitude LFOs** (`AICA_NOLFO`: the depths read as 0, the LFO phase RAM, its counter and the wave tables go) | (with 2) | no vibrato, tremolo or LFO wah of the music and the effects; the voices play at their plain pitch and level |
-| 4 | **YUV conversion in the four texel decoders** (`GPU_YUV` = 2). The YUV converter (`gpu_yuv`, TA_YUV_*) stays, with its interrupt, so a game that waits for it does not hang | `tsp_front` 4,263 -> 3,845 ALUT (-418), 8 M10K | video (FMV) textures in YUV422 format decode to 0 (transparent black): the movies are not seen; the sound of the movie and the game flow go on. All other texture formats are unchanged (bench `tb_tex`: only format 3 differs) |
+| 4 | **YUV conversion in the four texel decoders** (`GPU_YUV` = 2) and, with it, **the YUV converter's work** (`gpu_yuv` becomes `gpu_yuv_stub`: it takes the macroblocks' beats, counts them in TA_YUV_TEX_CNT and raises the end-of-frame interrupt, so a game that waits for the converter does not hang, but nothing is written to video memory) | `tsp_front` 4,263 -> 3,845 ALUT (-418), 8 M10K; the converter 142 -> 25 ALMs (a1 and a5 fits), 4 M10K | video (FMV) textures in YUV422 format decode to 0 (transparent black): the movies are not seen; the sound of the movie and the game flow go on. All other texture formats are unchanged (bench `tb_tex`: only format 3 differs) |
 | 5 | **Modifier volumes** (`ISP_MODVOL` = 0: the volumes' triangles are dropped at the ISP's input, the parity and shadow buffers go) | `isp_tile` 2,249 -> 2,139 ALUT (-110) | no cheap shadows (character and object shadows drawn with modifier volumes) |
 | 6 | **The ISP at one pixel a clock** (`ISP_L` = 1; it was 2) | `isp_tile` 2,129 -> 1,669 ALUT (-460), standalone, no autosort, no volumes | the rasteriser takes about twice as many clocks for a large triangle (bench: whole `gpu_top` runs take 31-39 % more clocks, 127,430 -> 166,842 and 216,917 -> 302,343 for seeds 1; small triangles are limited by the setup and change little); the picture is the same, the frame rate falls in scenes with much overdraw |
+
 
 Cuts already in the baseline the main session measures (`router_ns.qsf`'s `ISP_NOSORT=1`: no translucent or punch-through
 layers) are not mine and are not counted here.
 
 ### Tried and not taken
 
+* **The sound CPU answered a clock later, from a register** (`ed04a7c`, reverted in `18121dd`): the SDRAM's word reached the
+  ARM7's register file in the clock of the answer (-0.27 ns in one fit, round a6). The fix costs about 25 ALMs and in round a7 two
+  of four seeds then needed 1,851 LABs against 1,848 (the other two: -0.43 and -0.46 ns). The design is at the device's limit, so the
+  RTL went back to the one of a5 / a6.
+* **The CPU without static branch prediction** (`BP = 0`, -194 ALUT): the core does not run correctly with it (the regression
+  fails): not a usable option.
 * The AICA's ADPCM, the interpolation and the envelopes: needed by almost every game's music and effects.
 * `dc_g1`: CD_SCD (-45 ALUT), reading GDSTARD / GDLEND (-79 ALUT): the BIOS and the games read them; no BIOS bench here to prove
   they are not needed, so they stay.
