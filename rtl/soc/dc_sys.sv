@@ -577,6 +577,20 @@ module dc_sys #(
 `elsif EV_PVR
     // macro EV_PVR: the last value written to FB_R_CTRL, FB_R_SIZE, FB_R_SOF1, SPG_CONTROL, VO_CONTROL and SPG_LOAD (in that order, one per word)
     assign dbg_h = pv_x;
+`elsif EV_GE
+    // macro EV_GE: per read of the drive, are its two interrupts raised and acknowledged? Edge counters (16 bits, saturating): {ISTNRM bit 14 (GD-DMA end) set, cleared},
+    // {ISTEXT bit 0 (the drive's command interrupt) set, cleared}, {CD_READs taken, packets taken}, {the last CD_READ's FAD, count}, {ISTEXT, IRL level, ISTNRM now},
+    // {the drive's state, status, error, interrupt reason}
+    logic [15:0] ge_r14, ge_f14, ge_re0, ge_fe0; logic ge_q14, ge_qe0;
+    always_ff @(posedge clk) begin
+        ge_q14 <= dbg_istnrm[14]; ge_qe0 <= dbg_ic[4];
+        if (dbg_istnrm[14] && !ge_q14 && ge_r14 != 16'hFFFF) ge_r14 <= ge_r14 + 16'd1;
+        if (!dbg_istnrm[14] && ge_q14 && ge_f14 != 16'hFFFF) ge_f14 <= ge_f14 + 16'd1;
+        if (dbg_ic[4] && !ge_qe0 && ge_re0 != 16'hFFFF) ge_re0 <= ge_re0 + 16'd1;
+        if (!dbg_ic[4] && ge_qe0 && ge_fe0 != 16'hFFFF) ge_fe0 <= ge_fe0 + 16'd1;
+        if (!core_rst_n) begin ge_r14 <= '0; ge_f14 <= '0; ge_re0 <= '0; ge_fe0 <= '0; ge_q14 <= 1'b0; ge_qe0 <= 1'b0; end
+    end
+    assign dbg_h = {ge_r14, ge_f14, ge_re0, ge_fe0, g1_x[159:128], g1_x[191:160], dbg_ic[7:4], dbg_ic[3:0], 2'd0, dbg_istnrm[21:0], g1_x[127:96]};
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};
