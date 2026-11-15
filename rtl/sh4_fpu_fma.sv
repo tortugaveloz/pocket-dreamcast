@@ -83,7 +83,10 @@ module sh4_fpu_fma
     e0 = ecn - $signed(ep2); e1 = ecn - $signed(ep2) - 10'sd1;   // C - P
     f0 = $signed(ep2) - ecn; f1 = $signed(ep2) + 10'sd1 - ecn;   // P - C
     ecp = pm2[47] ? e1 : e0; epc = pm2[47] ? f1 : f0;
-    cgt = pm2[47] ? (cn > pm2) : (cn > {pm2[46:0], 1'b0});
+    // C > P for both sources of C (the chained sum, or the addend: its low 24 bits are zero, so only the top 24 bits of P count), the
+    // source chosen after the compares
+    cgt = ch2[1] ? (pm2[47] ? (acc_m > pm2) : (acc_m > {pm2[46:0], 1'b0}))
+                 : (pm2[47] ? (mc2 > pm2[47:24]) : (mc2 > pm2[46:23]));
     sw  = pz2 | (~czn & ((ecp > 10'sd0) | ((ecp == 10'sd0) & cgt)));
     // |difference| (the order only matters when it is 0 or when the smaller operand is zero), at most 63
     dd  = ecp[9] ? epc : ecp;
