@@ -493,6 +493,18 @@ module dc_sys #(
         if (!core_rst_n) begin src_h <= '0; src_frz <= 1'b0; src_prev <= '0; end
     end
     assign dbg_h = src_h;
+`elsif EV_PC
+    // macro EV_PC: a profile of the program counter: {the instructions retired (32), the PC sampled at every 2^22 retirements, the newest in the low word (5 samples)}
+    logic [31:0]  pc_cnt;
+    logic [159:0] pc_smp;
+    always_ff @(posedge clk) begin
+        if (ret_n) begin
+            pc_cnt <= pc_cnt + 32'd1;
+            if (pc_cnt[21:0] == 22'd0) pc_smp <= {pc_smp[127:0], dbg_pc};
+        end
+        if (!core_rst_n) begin pc_cnt <= '0; pc_smp <= '0; end
+    end
+    assign dbg_h = {pc_cnt, pc_smp};
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};
