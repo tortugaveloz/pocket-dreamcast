@@ -142,6 +142,7 @@ module dc_top #(
     output logic [15:0] dbg_q,                  // the glue's state: {read state, its target, write queue, head type, the RAM read channel, the CPU's read channel}
     output logic [21:0] dbg_istnrm,
     output logic [73:0] dbg_ic,
+    output logic [95:0] dbg_rt,
     output logic        sleeping
 );
     // ============================================================================================ reset
@@ -314,8 +315,9 @@ module dc_top #(
         if (s_ack) a_q <= s_rdata;
     end
 `ifdef AICA_NULL
-    aica_null u_aica (.clk, .rst,
+    aica_null u_aica (.clk, .rst, .dbg_rt,
 `else
+    assign dbg_rt = '0;
     aica_top u_aica (.clk, .rst,
 `endif
         .s_req, .s_we(g2_gnt || !a_rd), .s_sel(g2_gnt ? g2_s_sel : {a_a[23], !a_a[23] && a_a[16]}),

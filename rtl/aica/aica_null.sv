@@ -28,7 +28,8 @@ module aica_null (
     input  logic [31:0] rtc_val,
     output logic        smp_valid,
     output logic [15:0] out_l,
-    output logic [15:0] out_r
+    output logic [15:0] out_r,
+    output logic [95:0] dbg_rt          // observation: {the clock, the value the host last loaded, CPU reads of the clock (16 bits), writes (8), loads (8)}
 );
     assign sh4_irq = 1'b0; assign smp_valid = 1'b0; assign out_l = '0; assign out_r = '0;
     typedef enum logic [1:0] { N_IDLE, N_LO, N_HI, N_DONE } n_t;
@@ -43,6 +44,10 @@ module aica_null (
     logic [26:0] rsec;
     logic        ren;
     wire         rtc_sel = s_sel == 2'd1;
+    logic [31:0] rt_last;
+    logic [15:0] rt_rd;
+    logic [7:0]  rt_wr, rt_ld;
+    assign dbg_rt = {rt, rt_last, rt_rd, rt_wr, rt_ld};
     always_ff @(posedge clk) begin
         rsec <= rsec == 27'd99_999_999 ? 27'd0 : rsec + 27'd1;
         if (rsec == 27'd99_999_999) rt <= rt + 32'd1;
@@ -52,8 +57,12 @@ module aica_null (
             2'd2:    ren <= s_wdata[0];
             default: ;
         endcase
-        if (rtc_set) rt <= rtc_val;
-        if (rst) begin rsec <= '0; ren <= 1'b0; rt <= RT_DEFAULT; end
+        if (rtc_set) begin rt <= rtc_val; rt_last <= rtc_val; if (rt_ld != 8'hFF) rt_ld <= rt_ld + 8'd1; end
+        if (s_req && rtc_sel && n == N_IDLE) begin
+            if (s_we) begin if (rt_wr != 8'hFF) rt_wr <= rt_wr + 8'd1; end
+            else if (rt_rd != 16'hFFFF) rt_rd <= rt_rd + 16'd1;
+        end
+        if (rst) begin rsec <= '0; ren <= 1'b0; rt <= RT_DEFAULT; rt_last <= '0; rt_rd <= '0; rt_wr <= '0; rt_ld <= '0; end
     end
     assign ram_we    = s_we;
     assign ram_req   = (n == N_LO || n == N_HI) && s_req;

@@ -103,6 +103,7 @@ module dc_sys #(
     logic [7:0]  mp_wr_be;
     logic        g1_irq_cmd, g1_irq_dma, pvr_end, g2_end, dmte2;
     wire  [73:0] dbg_ic;
+    wire  [95:0] dbg_rt;
     wire  [191:0] g1_h;
     logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
     logic [28:3] dm_w_addr;
@@ -157,7 +158,7 @@ module dc_sys #(
         .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
-        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_s, .dbg_istnrm, .dbg_ic, .sleeping);
+        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_s, .dbg_istnrm, .dbg_ic, .dbg_rt, .sleeping);
     logic [15:0] dbg_q, dbg_sd;
     assign dbg_y = {dbg_q, dbg_sd};
 
@@ -492,6 +493,9 @@ module dc_sys #(
         if (!core_rst_n) begin src_h <= '0; src_frz <= 1'b0; src_prev <= '0; end
     end
     assign dbg_h = src_h;
+`elsif EV_RTC
+    // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
+    assign dbg_h = {dbg_rt, 96'd0};
 `elsif EV_FLASH
     // macro EV_FLASH: what the CPU gets from the flash image (0x00200000..): its first three reads in the system partition (0x1C000..0x1CFFF), each as
     // {64-bit word address (14 bits), the half (1), the word (32)}, then the count of the flash reads and of the writes to it (16 bits each)
