@@ -160,8 +160,14 @@ module gpu_fbread #(
     wire [15:0] p16 = sub ? wd[31:16] : wd[15:0];
     wire [23:0] c16 = r_depth[0] ? {p16[15:11], r_concat, p16[10:5], r_concat[1:0], p16[4:0], r_concat}
                                  : {p16[14:10], r_concat, p16[9:5], r_concat, p16[4:0], r_concat};
+`ifdef GPU_NO888P
+    // (docs/audio-cuts.md: no 888 packed mode, four pixels in three words: a frame buffer set to it is shown as 0888)
+    wire [23:0] c24 = wd[23:0];
+    wire        wtake = !r_depth[1] ? sub : 1'b1;                                // the pixel is the word's last
+`else
     wire [23:0] c24 = ph == 2'd0 ? wd[23:0] : ph == 2'd1 ? {wd[15:0], keep[7:0]} : ph == 2'd2 ? {wd[7:0], keep} : wd[31:8];
     wire        wtake = !r_depth[1] ? sub : r_depth[0] ? 1'b1 : ph != 2'd2;     // the pixel is the word's last
+`endif
     wire        use_hi = hsel || !fq[64];
     wire        popb   = use_hi || !fq[65];
     wire        wfill  = !wv && hv && !flush;
@@ -187,7 +193,11 @@ module gpu_fbread #(
             pv <= 1'b1; px <= r_depth[1] ? c24 : c16; p_last <= wtake && w_last; p_eof <= wtake && w_eof;
             if (wtake) wv <= 1'b0;
             sub  <= !sub && !(wtake && w_last);
+`ifdef GPU_NO888P
+            ph   <= 2'd0;
+`else
             ph   <= (wtake && w_last) || r_depth != 2'd2 ? 2'd0 : ph + 1'b1;
+`endif
             keep <= ph == 2'd0 ? {8'd0, wd[31:24]} : wd[31:16];
             if (r_depth[1]) sub <= 1'b0;
         end
