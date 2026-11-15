@@ -542,6 +542,17 @@ module dc_sys #(
         if (!core_rst_n) begin rn_cnt <= '0; rn_idle <= '0; rn_smp <= '0; end
     end
     assign dbg_h = {dbg_pc, sleeping, 1'b0, rn_cnt, rn_idle, rn_smp};
+`elsif EV_IRQ
+    // macro EV_IRQ: Holly's interrupts as the CPU sees them: {ISTNRM now, ISTNRM bits ever set, the level 2, 4 and 6 normal masks (each 22 bits, in the low bits of a word),
+    // the IRL level now (4) and ISTEXT (4) and the number of IRL requests (24)}
+    logic [21:0] ir_ever; logic [23:0] ir_cnt; logic ir_q;
+    always_ff @(posedge clk) begin
+        ir_ever <= ir_ever | dbg_istnrm[21:0];
+        ir_q <= |dbg_ic[3:0];
+        if (|dbg_ic[3:0] && !ir_q && ir_cnt != 24'hFFFFFF) ir_cnt <= ir_cnt + 24'd1;
+        if (!core_rst_n) begin ir_ever <= '0; ir_cnt <= '0; ir_q <= 1'b0; end
+    end
+    assign dbg_h = {10'd0, dbg_istnrm[21:0], 10'd0, ir_ever, 10'd0, dbg_ic[73:52], 10'd0, dbg_ic[51:30], 10'd0, dbg_ic[29:8], dbg_ic[3:0], dbg_ic[7:4], ir_cnt};
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};
