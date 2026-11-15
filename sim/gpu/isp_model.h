@@ -5,7 +5,7 @@
 #include <cmath>
 #include <vector>
 #include <algorithm>
-static const int L = LANES, LG = (L == 2 ? 1 : L == 4 ? 2 : 3), D = 1024 / L;
+static const int L = LANES, LG = (L == 1 ? 0 : L == 2 ? 1 : L == 4 ? 2 : 3), D = 1024 / L;
 // mv: a modifier volume's triangle (cmp is then the volume instruction: 1 / 2 = last of an inclusion / exclusion volume);
 // mv = 2: no triangle, the volume's end alone
 struct Rec { int32_t x[3], y[3]; int bias[3]; int ze; uint32_t z0; int64_t dzx, dzy; uint32_t tag; int cmp, zwd; int mv = 0; };

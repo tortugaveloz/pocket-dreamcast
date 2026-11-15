@@ -92,6 +92,7 @@ module gpu_top #(
 );
     localparam int AW = $clog2(1024 / L);
     localparam int LG = $clog2(L);
+    localparam int LGW = LG > 0 ? LG : 1;       // the lane counter's width (L = 1: one bit that stays 0)
 
     // =====================================================================================================
     // Registers
@@ -310,7 +311,7 @@ module gpu_top #(
     logic [L-1:0]  tw_hit, tw_shd;
     logic [AW-1:0] tw_a;
     logic        tw_v, tw_pend;
-    logic [LG-1:0] lane;
+    logic [LGW-1:0] lane;
     logic        cbuf;                          // the colour buffer of the tile being shaded
     logic        fe_v, fe_ready, fe_idle, tsp_idle, tsp_in_ready;
     logic        tile_end;                      // the tile's last pass is out: write it back when the TSP is empty
@@ -329,7 +330,7 @@ module gpu_top #(
     wire [2:0] tw_out = {2'b0, tw_v} + {2'b0, tw_pend} + {2'b0, rd_v1} + {2'b0, rd_v2};
     wire can_read = sh_v && !sh_rd_done && tw_out < 3'd2;
     wire pix_go   = tw_v && (!fe_v || fe_ready);
-    wire tw_pop   = pix_go && lane == LG'(L - 1);
+    wire tw_pop   = pix_go && lane == LGW'(L - 1);
     assign tsp_set  = sh_set;
     assign tsp_addr = can_read ? sh_addr : ra_h;
     wire         tw_load  = (rd_v2 || tw_pend) && (!tw_v || tw_pop);    // the word at the port moves to the register
@@ -379,7 +380,7 @@ module gpu_top #(
                 if (tw_pop) tw_v <= 1'b0;
                 if (rd_v2) tw_pend <= 1'b1;
             end
-            if (pix_go) lane <= lane + 1'b1;
+            if (pix_go) lane <= (L == 1) ? '0 : lane + 1'b1;
             // all of the set read: it goes back to the ISP; all of its pixels offered: the pass is over
             if (sh_v && sh_rd_done && !rd_v1 && !rd_v2 && !tw_pend && !rel_sent) begin
                 tsp_release <= 1'b1; tsp_release_set <= sh_set; rel_sent <= 1'b1;
@@ -401,7 +402,7 @@ module gpu_top #(
             // punch-through and the opaque pass of a tile whose depth is kept: the pass's pixels only)
             if (!fe_v || fe_ready) begin
                 fe_v   <= tw_v && (!(sh_trans || sh_pt || sh_end[14]) || lane_hit);
-                fe_pix <= {tw_a[AW-1 -: 5], tw_a[AW-6:0], lane};
+                fe_pix <= (L == 1) ? 10'(tw_a) : 10'({tw_a, lane});
                 fe_tag <= lane_tag; fe_z <= lane_z; fe_bg <= !lane_hit; fe_shd <= tw_shd[lane] && r_shad[8];
                 fe_tx  <= sh_end[10:5]; fe_ty <= sh_end[4:0];
             end
