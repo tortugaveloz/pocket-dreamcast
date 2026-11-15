@@ -607,6 +607,24 @@ module dc_sys #(
 `elsif EV_GS
     // macro EV_GS: the sums of the 32-bit words written to main RAM by the last six GD-DMA transfers, the newest in the low word (dc_g1)
     assign dbg_h = g1_ds;
+`elsif EV_MV
+    // macro EV_MV (Sonic Adventure's movie library, loaded at 0x0CEB0000): instructions retired in 0x8CEB0000-0x8CEBFFFF, 0x8CEC0000-0x8CECFFFF, 0x8CED0000-0x8CEDFFFF and
+    // 0x8CEE0000-0x8CEFFFFF (32 bits each), then the entries to 0x8CEB0000 (16 bits) and the PC now (the low word)
+    logic [31:0] mv_b, mv_c, mv_d, mv_e;
+    logic [15:0] mv_ent; logic mv_q;
+    wire  [15:0] mv_hi = dbg_pc[31:16];
+    always_ff @(posedge clk) begin
+        mv_q <= dbg_pc == 32'h8ceb0000;
+        if (ret_n != 2'd0) begin
+            if (mv_hi == 16'h8ceb) mv_b <= mv_b + 32'd1;
+            if (mv_hi == 16'h8cec) mv_c <= mv_c + 32'd1;
+            if (mv_hi == 16'h8ced) mv_d <= mv_d + 32'd1;
+            if (mv_hi == 16'h8cee || mv_hi == 16'h8cef) mv_e <= mv_e + 32'd1;
+        end
+        if (dbg_pc == 32'h8ceb0000 && !mv_q && mv_ent != 16'hFFFF) mv_ent <= mv_ent + 16'd1;
+        if (!core_rst_n) begin mv_b <= '0; mv_c <= '0; mv_d <= '0; mv_e <= '0; mv_ent <= '0; mv_q <= 1'b0; end
+    end
+    assign dbg_h = {mv_b, mv_c, mv_d, mv_e, 16'd0, mv_ent, dbg_pc};
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};
