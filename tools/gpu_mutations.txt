@@ -5,7 +5,7 @@ tc_pal_conflict @@ tsp_tcache.sv @@ sq4 = v4 && pq4 && pal_acc; @@ sq4 = 1'b0; @
 tc_oldest_fill @@ tsp_tcache.sv @@ else if (sq2 && !v3 && !v4 && !v5) begin @@ else if (sq2) begin @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
 tc_nibble @@ tsp_tcache.sv @@ nb = n3[k] ? by[7:4] : by[3:0]; @@ nb = n3[k] ? by[3:0] : by[7:4]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_cb_bank @@ tsp_tcache.sv @@ t16[k] = cd_q[s5[k]]; @@ t16[k] = cd_q[k]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
-tc_cb_entry @@ tsp_tcache.sv @@ w4[k] <= 32'(cb3 + 20'(by)); @@ w4[k] <= 32'(cb3 + 20'(by) + 1'b1); @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_cb_entry @@ tsp_tcache.sv @@ 32'({lowsum[8] ? cbp3 : cb3[19:8], lowsum[7:0]}) @@ 32'({lowsum[8] ? cbp3 : cb3[19:8], lowsum[7:0]} + 20'd1) @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_cb_tag @@ tsp_tcache.sv @@ if (q5 && !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8])) sq5 = v5; @@ if (1'b0) sq5 = v5; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_yuv_pair @@ tsp_tcache.sv @@ p16[k] = o5[k] ? w5[k][15:0] : w5[k][31:16]; @@ p16[k] = w5[k][15:0]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_payload @@ tsp_tcache.sv @@ assign p_ra = e7[5:0]; @@ assign p_ra = e6[5:0]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
@@ -440,3 +440,5 @@ sh_fin_round @@ tsp_shade.sv @@ t = p + {4'd0, a, 1'b1, 7'd0}; @@ t = p + {4'd0,
 sh_fin_base @@ tsp_shade.sv @@ t = p + {4'd0, a, 1'b1, 7'd0}; @@ t = p + {4'd0, 8'd0, 1'b1, 7'd0}; @@ tsp @@ for s in 1 2 3; do ./build_tsp/Vtsp_shade +seed=$s | tail -1; done
 tc_rewind_k4 @@ tsp_tcache.sv @@ wire  [6:0]  rd_b = sq4 ? e4 : @@ wire  [6:0]  rd_b = sq4 ? e5 : @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_rewind_k5 @@ tsp_tcache.sv @@ if (sq5)               rd <= e5; @@ if (sq5)               rd <= e4; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+
+tc_cb_carry @@ tsp_tcache.sv @@ lowsum[8] ? cbp3 : cb3[19:8] @@ cb3[19:8] @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000

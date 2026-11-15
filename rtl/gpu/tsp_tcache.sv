@@ -222,10 +222,11 @@ module tsp_tcache #(
     logic [2:0]  f3;
     logic        q3;
     logic [19:0] cb3;
+    logic [11:0] cbp3;                          // cb3[19:8] + 1, formed a stage ahead: the code-book address is then an 8-bit add and a select
     logic [5:0]  ps3;
     always_ff @(posedge clk) begin
         for (int k = 0; k < 4; k++) lo3[k] <= a2[k][2:0];
-        n3 <= n2; s3 <= s2; f3 <= f2; q3 <= q2 && !x2; cb3 <= cb2; ps3 <= ps2; x3 <= x2;
+        n3 <= n2; s3 <= s2; f3 <= f2; q3 <= q2 && !x2; cb3 <= cb2; cbp3 <= cb2[19:8] + 12'd1; ps3 <= ps2; x3 <= x2;
     end
 
     // ---- K3: select from the words
@@ -236,11 +237,12 @@ module tsp_tcache #(
     logic        q4, pq4;
     always_ff @(posedge clk) begin
         for (int k = 0; k < 4; k++) begin
-            logic [31:0] h; logic [7:0] by; logic [3:0] nb;
+            logic [31:0] h; logic [7:0] by; logic [3:0] nb; logic [8:0] lowsum;
             h  = lo3[k][2] ? dt_q[k][63:32] : dt_q[k][31:0];
             by = dt_q[k][8*lo3[k] +: 8];
             nb = n3[k] ? by[7:4] : by[3:0];
-            if (q3)              w4[k] <= 32'(cb3 + 20'(by));
+            lowsum = 9'(cb3[7:0]) + 9'(by);
+            if (q3)              w4[k] <= 32'({lowsum[8] ? cbp3 : cb3[19:8], lowsum[7:0]});    // (= cb3 + by)
             else if (f3 == 3'd5) w4[k] <= 32'({ps3, nb});
             else if (f3 == 3'd6) w4[k] <= 32'({ps3[5:4], by});
             else                 w4[k] <= h;
