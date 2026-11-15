@@ -44,6 +44,7 @@ module dc_g1 (
     input  logic        m_wr_ready,
     // the disc service
     input  logic        disc_present,
+    output logic [191:0] dbg_r,                 // observation (macro EV_GR): the last six different register reads {address (10), 0, hit, the word's low 16 bits}
     output logic [191:0] dbg_x,                 // observation (macro EV_GD): the last CD_READ, the counts, the state and the last packet
     output logic [191:0] dbg_h,                 // observation: the first 12 packets' opcodes, the first 3 CD_READs' {FAD, count (low byte)}
     output logic [15:0] dbg,                    // observation: {the last packet's opcode, packets taken (mod 16), CD_READs taken (mod 16)}
@@ -390,6 +391,14 @@ module dc_g1 (
         if (rst) begin h_rd <= '0; h_op <= '0; h_rn <= '0; end
     end
     assign dbg_h = {h_rd, h_op};
+    // observation (macro EV_GR): the last six reads of this block's registers that differ from the one before them: {the read's address (10 bits), 6'd0, the low 16 bits of the word}
+    logic [191:0] r_h; logic [25:0] r_last;
+    wire  [25:0]  r_now = {p_raddr, p_rdata[15:0]};
+    always_ff @(posedge clk) begin
+        if (p_rdone && r_now != r_last) begin r_last <= r_now; r_h <= {r_h[159:0], 6'd0, p_raddr, p_rdata[15:0]}; end
+        if (rst) begin r_h <= '0; r_last <= '0; end
+    end
+    assign dbg_r = r_h;
     // observation (macro EV_GD): {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,
     // interrupt reason} {the DMA flags, GDLEND} {the last packet's bytes 0..3} {0, the DMA length}
     logic [23:0] x_fad; logic [6:0] x_cnt; logic [15:0] x_nr, x_np; logic x_dec;
