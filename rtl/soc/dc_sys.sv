@@ -554,8 +554,9 @@ module dc_sys #(
     end
     assign dbg_h = {10'd0, dbg_istnrm[21:0], 10'd0, ir_ever, 10'd0, dbg_ic[73:52], 10'd0, dbg_ic[51:30], 10'd0, dbg_ic[29:8], dbg_ic[3:0], dbg_ic[7:4], ir_cnt};
 `elsif EV_GD
-    // macro EV_GD: the drive (dc_g1): the last CD_READ's {FAD, count}, the CD_READs and packets taken, the state and registers, the last packet's first eight bytes
-    assign dbg_h = g1_x;
+    // macro EV_GD: the drive (dc_g1): the last CD_READ's {FAD, count}; Holly's ISTEXT (4), the IRL level (4) and ISTNRM now (22, in the low bits); then the drive's command
+    // state, status, error, interrupt reason; its DMA flags and GDLEND; the last packet's bytes 0..3 and the DMA length
+    assign dbg_h = {g1_x[191:160], dbg_ic[7:4], dbg_ic[3:0], 2'd0, dbg_istnrm[21:0], g1_x[127:0]};
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};

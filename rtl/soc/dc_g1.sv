@@ -391,7 +391,7 @@ module dc_g1 (
     end
     assign dbg_h = {h_rd, h_op};
     // observation (macro EV_GD): {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,
-    // interrupt reason} {sector number, features, drive select, the last opcode} and the last packet's bytes 0..7
+    // interrupt reason} {the DMA flags, GDLEND} {the last packet's bytes 0..3} {0, the DMA length}
     logic [23:0] x_fad; logic [6:0] x_cnt; logic [15:0] x_nr, x_np; logic x_dec;
     always_ff @(posedge clk) begin
         x_dec <= g == G_DEC;
@@ -399,7 +399,9 @@ module dc_g1 (
         if (g == G_DEC && !x_dec) x_np <= x_np + 16'd1;
         if (rst) begin x_fad <= '0; x_cnt <= '0; x_nr <= '0; x_np <= '0; end
     end
-    assign dbg_x = {x_fad, 1'b0, x_cnt, x_nr, x_np, 3'd0, 5'(g), status, error, ireason, secnum, feat, drvsel, op,
-                    pb[0], pb[1], pb[2], pb[3], pb[4], pb[5], pb[6], pb[7]};
+    // the DMA: {enable, go, busy, direction, the command interrupt level, nien, dflag, the sector's feature bit 0}, GDLEND, the DMA length
+    assign dbg_x = {x_fad, 1'b0, x_cnt, x_nr, x_np, 3'd0, 5'(g), status, error, ireason,
+                    dma_en, dma_go, dma_busy, dma_dir, intrq, nien, dflag, feat[0], gd_lend[23:0],
+                    pb[0], pb[1], pb[2], pb[3], 8'd0, dma_len[23:0]};
 endmodule
 `default_nettype wire
