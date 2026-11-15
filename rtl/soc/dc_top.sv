@@ -446,6 +446,12 @@ module dc_top #(
     assign c_rd_addr   = rs_a[22:3];
     assign c_rd_burst  = rs_burst;
 
+    // rs_t as one hot as well (a register of its own, loaded with it): the selects of the return register are then one flag each
+    logic [6:0]  rt1;                                   // {NUL/TA/other, AICA, SB, PVR, VRAM, EXT, RAM}
+    wire         rt_ram = rt1[0], rt_ext = rt1[1], rt_vram = rt1[2], rt_pvr = rt1[3], rt_sb = rt1[4], rt_aica = rt1[5], rt_oth = rt1[6];
+    function automatic logic [6:0] oh(input tgt_t t);
+        return {t != T_RAM && t != T_EXT && t != T_VRAM && t != T_PVR && t != T_SB && t != T_AICA, t == T_AICA, t == T_SB, t == T_PVR, t == T_VRAM, t == T_EXT, t == T_RAM};
+    endfunction
     assign dbg_q = {rs, rs_t, wq_n, h.t, ram_rd_req, ram_rd_ready, ram_rd_valid, rd_req, rd_ready};
     always_ff @(posedge clk) begin
         out_v <= 1'b0; out_last <= 1'b0;
@@ -456,19 +462,19 @@ module dc_top #(
             rd_uses_reg <= (rs == R_REQ && rs_t == T_PVR) || rs == R_PVR0;
             case (rs)
                 R_IDLE: if (rd_req && rd_ready) begin
-                    rs <= R_REQ; rs_t <= dec(rd_addr[28:3], 1'b0, rd_burst); rs_a <= rd_addr[28:3]; rs_burst <= rd_burst;
+                    rs <= R_REQ; rs_t <= dec(rd_addr[28:3], 1'b0, rd_burst); rt1 <= oh(dec(rd_addr[28:3], 1'b0, rd_burst)); rs_a <= rd_addr[28:3]; rs_burst <= rd_burst;
                     rs_rom <= rd_addr[28:21] == 8'd0; rs_flash <= rd_addr[28:17] == 12'h010;
                     rs_v32 <= rd_addr[24]; rs_a2 <= rd_addr[2]; rs_cnt <= '0;
                 end
-                R_REQ: case (rs_t)
-                    T_RAM:  if (ram_rd_ready) rs <= R_WAIT;
-                    T_EXT:  if (ext_rd_ready) rs <= R_WAIT;
-                    T_VRAM: if (c_rd_ready) rs <= R_WAIT;
-                    T_PVR:  rs <= R_PVR0;
-                    T_SB:   begin out_d <= sb_rdata; rs <= R_RET; end
-                    T_AICA: if (a_done) begin out_d <= {a_q, a_q}; rs <= R_RET; end
-                    default: begin out_d <= '1; rs <= R_RET; end
-                endcase
+                R_REQ: begin
+                    if (rt_ram  && ram_rd_ready) rs <= R_WAIT;
+                    if (rt_ext  && ext_rd_ready) rs <= R_WAIT;
+                    if (rt_vram && c_rd_ready)   rs <= R_WAIT;
+                    if (rt_pvr)                  rs <= R_PVR0;
+                    if (rt_sb)                   begin out_d <= sb_rdata; rs <= R_RET; end
+                    if (rt_aica && a_done)       begin out_d <= {a_q, a_q}; rs <= R_RET; end
+                    if (rt_oth)                  begin out_d <= '1; rs <= R_RET; end
+                end
                 // the values that do not come from a memory are put together in the return register itself
                 R_PVR0: rs <= R_PVR1;
                 R_PVR1: begin out_d[31:0] <= reg_rdata; rs <= R_PVR2; end
@@ -480,18 +486,17 @@ module dc_top #(
                 default: ;
             endcase
             // data from the memories
-            if (rs == R_WAIT || rs == R_REQ) case (rs_t)
-                T_RAM: if (ram_rd_valid) begin
+            if (rs == R_WAIT || rs == R_REQ) begin
+                if (rt_ram && ram_rd_valid) begin
                     out_v <= 1'b1; out_d <= ram_rd_data; out_last <= ram_rd_last; if (ram_rd_last) rs <= R_IDLE;
                 end
-                T_EXT: if (ext_rd_valid) begin
+                if (rt_ext && ext_rd_valid) begin
                     out_v <= 1'b1; out_d <= ext_rd_data; out_last <= ext_rd_last; if (ext_rd_last) rs <= R_IDLE;
                 end
-                T_VRAM: if (c_rd_valid) begin
+                if (rt_vram && c_rd_valid) begin
                     out_v <= 1'b1; out_d <= rsp_data; out_last <= rsp_last; if (rsp_last) rs <= R_IDLE;
                 end
-                default: ;
-            endcase
+            end
         end
     end
 endmodule
