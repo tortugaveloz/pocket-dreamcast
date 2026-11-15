@@ -407,6 +407,24 @@ module dc_sys #(
         if (!core_rst_n) begin src_h <= '0; src_frz <= 1'b0; src_prev <= '0; end
     end
     assign dbg_h = src_h;
+`elsif EV_FLASH
+    // macro EV_FLASH: what the CPU gets from the flash image (0x00200000..): its first three reads in the system partition (0x1C000..0x1CFFF), each as
+    // {64-bit word address (14 bits), the half (1), the word (32)}, then the count of the flash reads and of the writes to it (16 bits each)
+    logic [13:0]  fl_a;
+    logic         fl_h, fl_w, fl_first;
+    logic [46:0]  fl_e [3];
+    logic [1:0]   fl_n;
+    logic [15:0]  fl_rc, fl_wc;
+    always_ff @(posedge clk) begin
+        if (ext_rd_req && ext_rd_ready && rd_flash) begin fl_a <= ext_rd_addr[16:3]; fl_h <= ext_rd_a2; fl_w <= 1'b1; fl_first <= 1'b1; if (fl_rc != 16'hFFFF) fl_rc <= fl_rc + 16'd1; end
+        if (fl_w && ext_rd_valid && xs == X_IMG && fl_first) begin
+            fl_first <= 1'b0; fl_w <= 1'b0;
+            if (fl_a[13:9] == 5'b11100 && fl_n != 2'd3) begin fl_e[fl_n] <= {fl_a, fl_h, fl_h ? ext_rd_data[63:32] : ext_rd_data[31:0]}; fl_n <= fl_n + 2'd1; end
+        end
+        if (ext_wr_req && ext_wr_ready && wr_flash && fl_wc != 16'hFFFF) fl_wc <= fl_wc + 16'd1;
+        if (!core_rst_n) begin fl_n <= '0; fl_rc <= '0; fl_wc <= '0; fl_w <= 1'b0; for (int i = 0; i < 3; i++) fl_e[i] <= '0; end
+    end
+    assign dbg_h = {fl_e[0], fl_e[1], fl_e[2], fl_rc, fl_wc, 19'd0};
 `elsif EV_IML4
     logic [21:0]  m4_q;
     logic [191:0] m4_h;
