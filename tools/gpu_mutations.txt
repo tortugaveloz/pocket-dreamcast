@@ -1,6 +1,6 @@
 # GPU mutations (tools/gpu_mutate.sh): name @@ file @@ old @@ new @@ make target @@ test command
 tc_tag_compare @@ tsp_tcache.sv @@ h1 = tg_q[k][25] && tg_q[k][24:13] == a2[k][22:11]; @@ h1 = tg_q[k][25]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
-tc_rewind @@ tsp_tcache.sv @@ else if (sq2)  rd <= e2; @@ else if (sq2)  rd <= e3; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_rewind @@ tsp_tcache.sv @@ else if (sq2 && !sq4)  rd <= e2; @@ else if (sq2 && !sq4)  rd <= e3; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_pal_conflict @@ tsp_tcache.sv @@ sq4 = v4 && pq4 && pal_acc; @@ sq4 = 1'b0; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_oldest_fill @@ tsp_tcache.sv @@ else if (sq2 && !v3 && !v4 && !v5) begin @@ else if (sq2) begin @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
 tc_nibble @@ tsp_tcache.sv @@ nb = n3[k] ? by[7:4] : by[3:0]; @@ nb = n3[k] ? by[3:0] : by[7:4]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
@@ -438,3 +438,5 @@ fb_long_align @@ gpu_fbread.sv @@ lg <= LONG && ba[4:0] == 5'd0 && (le[20:1] - b
 fb_long_room @@ gpu_fbread.sv @@ room_l <= cnt_n <= 9'd220; @@ room_l <= cnt_n <= 9'd252; @@ video POL=1 LONGV=1 @@ ./build_video_p1_l1/Vgpu_video +seed=1 +n=40
 sh_fin_round @@ tsp_shade.sv @@ t = p + {4'd0, a, 1'b1, 7'd0}; @@ t = p + {4'd0, a, 1'b0, 7'd0}; @@ tsp @@ for s in 1 2 3; do ./build_tsp/Vtsp_shade +seed=$s | tail -1; done
 sh_fin_base @@ tsp_shade.sv @@ t = p + {4'd0, a, 1'b1, 7'd0}; @@ t = p + {4'd0, 8'd0, 1'b1, 7'd0}; @@ tsp @@ for s in 1 2 3; do ./build_tsp/Vtsp_shade +seed=$s | tail -1; done
+tc_rewind_k4 @@ tsp_tcache.sv @@ wire  [6:0]  rd_b = sq4 ? e4 : @@ wire  [6:0]  rd_b = sq4 ? e5 : @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_rewind_k5 @@ tsp_tcache.sv @@ if (sq5)               rd <= e5; @@ if (sq5)               rd <= e4; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
