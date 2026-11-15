@@ -241,7 +241,7 @@ module isp_tile #(
             endcase
             if (start) begin issuing <= 1'b1; k <= 3'd1; end
             else if (issuing) begin
-                k <= k + 1'b1;
+                k <= (k == 3'd4) ? 3'd0 : k + 1'b1;               // (k is 0 whenever nothing is issued: the first step needs no select on `start`)
                 if (k == 3'd4) begin issuing <= 1'b0; p0_v <= 1'b0; end
             end
         end
@@ -275,10 +275,10 @@ module isp_tile #(
         if (rst) begin m0_v <= 1'b0; m1_v <= 1'b0; m2_v <= 1'b0; ro_v <= 1'b0; ro_busy <= 1'b0; end
         else begin
             m0_v <= start || issuing;
-            m0_k <= start ? 3'd0 : k;
+            m0_k <= k;
             begin
                 logic [2:0] kk; logic signed [21:0] dx0, dy0;
-                kk = start ? 3'd0 : k;
+                kk = k;
                 dx0 = 22'($signed({1'b0, bsx})) - 22'(p0_x[0]);
                 dy0 = 22'($signed({1'b0, bsy})) - 22'(p0_y[0]);
                 case (kk)
