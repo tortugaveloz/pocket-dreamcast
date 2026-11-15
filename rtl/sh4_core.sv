@@ -222,6 +222,13 @@ module sh4_core
     r.frf = mk_frf(uu, pr);
     r.crm = cr_rmask(uu);
     r.srw = srw_of(uu);
+    r.h_tt   = touches_t(uu);
+    r.h_shd  = uu.is_alu & (uu.aop == A_SHAD || uu.aop == A_SHLD);
+    r.h_srr  = uu.crr & (uu.cr == CR_SR);
+    r.h_maca = uu.mac_rd & (uu.mulk == MU_NONE || uu.mulk == MU_CLR);
+    r.h_macb = uu.mac_rd | (uu.mulk != MU_NONE);
+    r.h_mf   = uu.mulk != MU_NONE || uu.fp;
+    r.h_stm  = uu.is_st | (uu.mop != MO_NONE);
     r.u = uu;
     // (@Rm+: the decoder sets ALU ADD with the size as immediate: the pointer update; the address adder computes the address)
     r.pa = phys(uu.ra, bank); r.pb = phys(uu.rb, bank); r.pr = phys(6'd0, bank);
@@ -296,16 +303,16 @@ module sh4_core
   always_comb begin
     hz_ld  = hz_ld_q;                    // (a register: the compare of the issue register's sources with EX's load destination, made a clock ahead)
     hz_cr  = |(cr_r_u & (cr_w_e | cr_w_m));
-    hz_mac = (u.mac_rd & (u.mulk == MU_NONE || u.mulk == MU_CLR) & (mul_busy | mulk_in_e))
-           | ((u.mac_rd | (u.mulk != MU_NONE)) & (cr_w_e[CR_MACH] | cr_w_e[CR_MACL] | cr_w_m[CR_MACH] | cr_w_m[CR_MACL]));
+    hz_mac = (ib0.h_maca & (mul_busy | mulk_in_e))
+           | (ib0.h_macb & (cr_w_e[CR_MACH] | cr_w_e[CR_MACL] | cr_w_m[CR_MACH] | cr_w_m[CR_MACL]));
     hz_fp  = (u.fp & (fpu_busy | e_fp | m_fplong | (u.fe & fpu_ser & ~pipe_empty)))
-           | (touches_t(u) & (fpu_tpend | e_fcmp));
+           | (ib0.h_tt & (fpu_tpend | e_fcmp));
     // irreversible starts (multiplier, FPU) and stores/maintenance when the store path is full
-    hz_misc = ((u.mulk != MU_NONE || u.fp) & e_ld) | ((u.is_st | (u.mop != MO_NONE)) & dw_full)
+    hz_misc = (ib0.h_mf & e_ld) | (ib0.h_stm & dw_full)
             // STC SR reads T / M / Q at issue: a writer of them in EX or MEM is waited for
-            | (u.crr & (u.cr == CR_SR) & ((e.v & (e.u.wr_t | e.u.wr_mq)) | (m.v & (m.t_we | m.mq_we))))
+            | (ib0.h_srr & ((e.v & (e.u.wr_t | e.u.wr_mq)) | (m.v & (m.t_we | m.mq_we))))
             // the shift amount of SHAD / SHLD is read at issue: a load in MEM (or a producer in EX, which the sequence excludes) waits
-            | (u.is_alu & (u.aop == A_SHAD || u.aop == A_SHLD) & ((m_p1.en & (m_p1.idx == ib0.pb)) | (ex_w0 & (e.pw0 == ib0.pb))));
+            | (ib0.h_shd & ((m_p1.en & (m_p1.idx == ib0.pb)) | (ex_w0 & (e.pw0 == ib0.pb))));
   end
   assign need_ds = u.br & u.dly & ~ib0_ex;
   logic rr_any;  assign rr_any = rr_e_v | rr_i_v | rp_v;

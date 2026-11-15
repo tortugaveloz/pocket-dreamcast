@@ -4,7 +4,9 @@ div1_q_wrong @@ sh4_alu.sv @@ sq_ = (a[31] == m_in) ? @@ sq_ = (a[31] != m_in) ?
 shad_fill_wrong @@ sh4_alu.sv @@ fill     = sh_sgn && a[31]; @@ fill     = 1'b0; @@ rand
 shld_fill_wrong @@ sh4_core.sv @@ e_n.shf = shb[31] & (e_n.u.aop == A_SHAD); @@ e_n.shf = shb[31]; @@ rand
 fwd_w_load_missing @@ sh4_core.sv @@ s_w1 = mp1.en && (mp1.idx == idx); @@ s_w1 = 1'b0; @@ rand
-load_use_hazard_missing @@ sh4_core.sv @@ hz_ld  = e_ldw & @@ hz_ld  = 1'b0 & @@ rand
+load_use_hazard_missing @@ sh4_core.sv @@ hz_ld  = hz_ld_q; @@ hz_ld  = 1'b0; @@ rand
+load_use_hazard_ahead_b @@ sh4_core.sv @@ (d_ent.u.use_b && d_ent.pb == ib0.pw1) @@ (d_ent.u.use_b && d_ent.pa == ib0.pw1) @@ rand
+load_use_hazard_ahead_r0 @@ sh4_core.sv @@ | (d_ent.u.use_r0 && d_ent.pr == ib0.pw1)); @@ ); @@ rand
 delay_slot_killed @@ sh4_core.sv @@ e_kill <= br_redir & ~e.u.dly & @@ e_kill <= br_redir & @@ rand
 load_sign_ext_wrong @@ sh4_core.sv @@ sgn = |(m.lsb & {raw_ld[31], raw_ld[23], raw_ld[15], raw_ld[7]}); @@ sgn = 1'b0; @@ rand
 muls_w_unsigned @@ sh4_mul.sv @@ MU_MULSW, MU_MACW: begin a1 @@ MU_MACW: begin a1 @@ rand

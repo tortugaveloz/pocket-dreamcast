@@ -266,6 +266,7 @@ package sh4_pkg;
     logic        fpud;      // FPU instruction: disabled when SR.FD
     logic [2:0]  frf;       // FPR read index selection of an FP-class micro-op: {vector, double, store}
     logic [11:0] crm;       // control registers the micro-op reads (one-hot mask)
+    logic        h_tt, h_shd, h_srr, h_maca, h_macb, h_mf, h_stm;   // parts of the issue hazards that depend on the micro-op alone, formed at decode
     logic        srw;       // the instruction (any of its micro-ops) changes SR / FPSCR: later decode waits for it to commit
     logic [1:0]  agb;       // address generation: base 0 = register, 1 = GBR, 2 = zero
     logic [2:0]  agi;       // ... index 0 = zero, 1 = immediate, 2 = R0, 3 = minus size, 4 = plus size
