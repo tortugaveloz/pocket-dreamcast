@@ -813,10 +813,14 @@ module sh4_core
   assign dt_base = dq_v & ~srw_pend & ~x_busy & ~rp_wait & ~rp_v;
   assign dc_i0 = ~dq_v | (dt_base & ~ib0.v & d_last);
   assign dc_i1 = ~dq_v | (dt_base & d_last);
-  assign qc_00 = qc - (QB+1)'((qc != '0) & dc_i0) + (QB+1)'(pzw);
-  assign qc_01 = qc - (QB+1)'((qc != '0) & dc_i1) + (QB+1)'(pzw);
-  assign qc_10 = qc - (QB+1)'(((qc != '0) | ~pzw) & dc_i0) + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw);
-  assign qc_11 = qc - (QB+1)'(((qc != '0) | ~pzw) & dc_i1) + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw);
+  // (the count with and without the instruction leaving DQ, formed apart: dc_i0 / dc_i1 are late - the decode of the micro-op's last step -
+  //  and only choose between the two sums)
+  wire [QB:0] qn_k = qc + (QB+1)'(pzw), qn_d = qc - (QB+1)'(1) + (QB+1)'(pzw);                     // no response: stays / one leaves
+  wire [QB:0] qr_k = qc + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw), qr_d = qr_k - (QB+1)'(1);       // a response: stays / one leaves
+  assign qc_00 = ((qc != '0) & dc_i0) ? qn_d : qn_k;
+  assign qc_01 = ((qc != '0) & dc_i1) ? qn_d : qn_k;
+  assign qc_10 = (((qc != '0) | ~pzw) & dc_i0) ? qr_d : qr_k;
+  assign qc_11 = (((qc != '0) | ~pzw) & dc_i1) ? qr_d : qr_k;
 `ifdef VERILATOR
   always_ff @(posedge clk) if (!rst_any && !x_start && !fe_redir &&
       ((resp_ok ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00)) != qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw)))

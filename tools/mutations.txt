@@ -53,3 +53,5 @@ core_rsel_intevt_off @@ sh4_core.sv @@ {32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'
 rr_keep_ex_slot_lost @@ sh4_core.sv @@ & ~rp_v & ~miss) ? e.u.dly : (br_iss @@ & ~rp_v & ~miss) ? 1'b0 : (br_iss @@ rand
 fma_cmp_addend @@ sh4_fpu_fma.sv @@ : (pm2[47] ? (mc2 > pm2[47:24]) : (mc2 > pm2[46:23])); @@ : (pm2[47] ? (mc2 < pm2[47:24]) : (mc2 > pm2[46:23])); @@ unit
 fma_cmp_addend_norm @@ sh4_fpu_fma.sv @@ : (pm2[47] ? (mc2 > pm2[47:24]) : (mc2 > pm2[46:23])); @@ : (pm2[47] ? (mc2 > pm2[47:24]) : (mc2 > pm2[47:24])); @@ unit
+qc_leave_wrong @@ sh4_core.sv @@ assign qc_01 = ((qc != '0) & dc_i1) ? qn_d : qn_k; @@ assign qc_01 = ((qc != '0) & dc_i1) ? qn_k : qn_k; @@ rand
+qc_resp_leave_wrong @@ sh4_core.sv @@ qr_d = qr_k - (QB+1)'(1); @@ qr_d = qr_k; @@ rand
