@@ -528,6 +528,20 @@ module dc_sys #(
         if (!core_rst_n) begin jm_prev <= '0; jm_h <= '0; end
     end
     assign dbg_h = jm_h;
+`elsif EV_RUN
+    // macro EV_RUN: {the PC now (32), the retiring cycles (30) with the sleep flag on top (bit 31), the cycles since the last retirement (32, saturating), the PC sampled every
+    // 2^24 retiring cycles, three samples, the newest in the low word}
+    logic [29:0] rn_cnt;
+    logic [31:0] rn_idle;
+    logic [95:0] rn_smp;
+    always_ff @(posedge clk) begin
+        if (ret_n != 2'd0) begin
+            rn_cnt <= rn_cnt + 30'd1; rn_idle <= '0;
+            if (rn_cnt[23:0] == 24'd0) rn_smp <= {rn_smp[63:0], dbg_pc};
+        end else if (rn_idle != 32'hFFFFFFFF) rn_idle <= rn_idle + 32'd1;
+        if (!core_rst_n) begin rn_cnt <= '0; rn_idle <= '0; rn_smp <= '0; end
+    end
+    assign dbg_h = {dbg_pc, sleeping, 1'b0, rn_cnt, rn_idle, rn_smp};
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};
