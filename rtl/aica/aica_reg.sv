@@ -177,25 +177,37 @@ module aica_reg (
     end
 
     // ------------------------------------------------------------------------------------------ reads
+    // The read word is put together from the address as it was decoded in the clock before (the request's first clock): flags in registers,
+    // the bus holds the address until the answer. The decode of the bus' address, the compares of `ci` and the mux were one path.
+    logic        f_hi, f_rtc, f_a3, f_a2, f_chan, f_ch0;
+    logic        f_c0, f_c2, f_c4, f_c5, f_c23, f_c28, f_c2e, f_c100, f_c140;
+    always_ff @(posedge clk) begin
+        f_hi <= addr[14]; f_rtc <= rtc; f_a3 <= addr[3]; f_a2 <= addr[2];
+        f_chan <= !rtc && chan; f_ch0 <= addr[6:2] == 5'd0;
+        f_c0 <= !rtc && !chan && com && ci == 9'h000;   f_c2 <= !rtc && !chan && com && ci == 9'h002;
+        f_c4 <= !rtc && !chan && com && ci == 9'h004;   f_c5 <= !rtc && !chan && com && ci == 9'h005;
+        f_c23 <= !rtc && !chan && com && ci == 9'h023;  f_c28 <= !rtc && !chan && com && ci == 9'h028;
+        f_c2e <= !rtc && !chan && com && ci == 9'h02e;  f_c100 <= !rtc && !chan && com && ci == 9'h100;
+        f_c140 <= !rtc && !chan && com && ci == 9'h140;
+    end
     logic [15:0] rv;
     always_comb begin
-        rv = addr[14] ? 16'd0 : q;
-        if (rtc) rv = addr[3] ? 16'd0 : addr[2] ? rt[15:0] : rt[31:16];
-        else if (chan) begin
-            if (addr[6:2] == 5'd0) rv[15] = 1'b0;               // KYONEX reads 0
-        end else if (com) case (ci)
-            9'h000: rv = 16'h0010;                              // the version, and nothing of what was written
-            9'h002: rv = 16'h0900;                              // MIDI: nothing received, nothing waiting to go
+        rv = f_hi ? 16'd0 : q;
+        if (f_rtc) rv = f_a3 ? 16'd0 : f_a2 ? rt[15:0] : rt[31:16];
+        else if (f_chan) begin
+            if (f_ch0) rv[15] = 1'b0;                           // KYONEX reads 0
+        end else begin
+            if (f_c0) rv = 16'h0010;                            // the version, and nothing of what was written
+            if (f_c2) rv = 16'h0900;                            // MIDI: nothing received, nothing waiting to go
             // the amplitude envelope up to 0x3bf, anything quieter as 0x1fff
-            9'h004: rv = afsel ? {mon_lp, mon_fs, mon_feg} : {mon_lp, mon_sgc, &mon_eg[9:6] ? 13'h1fff : {3'b000, mon_eg}};
-            9'h005: rv = mon_ca;
-            9'h023: rv[0] = 1'b0;                               // DEXE
-            9'h028: rv = {5'd0, scipd[4], 1'b0, scipd[3:0], 5'd0};
-            9'h02e: rv = {5'd0, mcipd[4], 1'b0, mcipd[3:0], 5'd0};
-            9'h100: rv = {15'd0, arm_rst};
-            9'h140: rv = {13'd0, lreq};
-            default: ;
-        endcase
+            if (f_c4) rv = afsel ? {mon_lp, mon_fs, mon_feg} : {mon_lp, mon_sgc, &mon_eg[9:6] ? 13'h1fff : {3'b000, mon_eg}};
+            if (f_c5) rv = mon_ca;
+            if (f_c23) rv[0] = 1'b0;                            // DEXE
+            if (f_c28) rv = {5'd0, scipd[4], 1'b0, scipd[3:0], 5'd0};
+            if (f_c2e) rv = {5'd0, mcipd[4], 1'b0, mcipd[3:0], 5'd0};
+            if (f_c100) rv = {15'd0, arm_rst};
+            if (f_c140) rv = {13'd0, lreq};
+        end
     end
     assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h004;
     always_ff @(posedge clk) begin

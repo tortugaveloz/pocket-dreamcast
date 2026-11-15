@@ -79,27 +79,27 @@ rtc_enable_stays @@ aica_reg.sv @@ begin if (ren) rt[31:16] <= wdata; ren <= 1'b
 rtc_enable_any_write @@ aica_reg.sv @@ 2'd2:    ren <= wdata[0]; @@ 2'd2:    ren <= 1'b1; @@ reg
 rtc_halves_swapped_on_write @@ aica_reg.sv @@ 2'd1:    if (ren) rt[15:0] <= wdata; @@ 2'd1:    if (ren) rt[31:16] <= wdata; @@ reg
 rtc_not_set @@ aica_reg.sv @@ if (rtc_set) rt <= rtc_val; @@ if (rtc_set) rt <= rt; @@ reg
-rtc_read_swapped @@ aica_reg.sv @@ addr[2] ? rt[15:0] : rt[31:16] @@ addr[2] ? rt[31:16] : rt[15:0] @@ reg
-rtc_read_enable_register @@ aica_reg.sv @@ if (rtc) rv = addr[3] ? 16'd0 : @@ if (rtc) rv = addr[3] ? 16'd1 : @@ reg
-read_above_4000 @@ aica_reg.sv @@ rv = addr[14] ? 16'd0 : q; @@ rv = q; @@ reg
-read_kyonex @@ aica_reg.sv @@ if (addr[6:2] == 5'd0) rv[15] = 1'b0; @@ if (addr[6:2] == 5'd0) rv[15] = q[15]; @@ reg
-read_kyonex_every_register @@ aica_reg.sv @@ if (addr[6:2] == 5'd0) rv[15] = 1'b0; @@ rv[15] = 1'b0; @@ reg
-read_version @@ aica_reg.sv @@ 9'h000: rv = 16'h0010; @@ 9'h000: rv = 16'h0001; @@ reg
-read_version_low_byte_only @@ aica_reg.sv @@ 9'h000: rv = 16'h0010; @@ 9'h000: rv[7:0] = 8'h10; @@ reg
-read_midi @@ aica_reg.sv @@ 9'h002: rv = 16'h0900; @@ 9'h002: rv = 16'h0000; @@ reg
+rtc_read_swapped @@ aica_reg.sv @@ f_a2 ? rt[15:0] : rt[31:16] @@ f_a2 ? rt[31:16] : rt[15:0] @@ reg
+rtc_read_enable_register @@ aica_reg.sv @@ if (f_rtc) rv = f_a3 ? 16'd0 : @@ if (f_rtc) rv = f_a3 ? 16'd1 : @@ reg
+read_above_4000 @@ aica_reg.sv @@ rv = f_hi ? 16'd0 : q; @@ rv = q; @@ reg
+read_kyonex @@ aica_reg.sv @@ if (f_ch0) rv[15] = 1'b0; @@ if (f_ch0) rv[15] = q[15]; @@ reg
+read_kyonex_every_register @@ aica_reg.sv @@ if (f_ch0) rv[15] = 1'b0; @@ rv[15] = 1'b0; @@ reg
+read_version @@ aica_reg.sv @@ if (f_c0) rv = 16'h0010; @@ if (f_c0) rv = 16'h0001; @@ reg
+read_version_low_byte_only @@ aica_reg.sv @@ if (f_c0) rv = 16'h0010; @@ if (f_c0) rv[7:0] = 8'h10; @@ reg
+read_midi @@ aica_reg.sv @@ if (f_c2) rv = 16'h0900; @@ if (f_c2) rv = 16'h0000; @@ reg
 read_monitor_no_select @@ aica_reg.sv @@ rv = afsel ? {mon_lp, mon_fs, mon_feg} : {mon_lp, mon_sgc, @@ rv = {mon_lp, mon_sgc, @@ reg
 read_monitor_envelope_place @@ aica_reg.sv @@ &mon_eg[9:6] ? 13'h1fff : {3'b000, mon_eg}}; @@ &mon_eg[9:6] ? 13'h1fff : {mon_eg, 3'b000}}; @@ reg
 read_monitor_no_floor @@ aica_reg.sv @@ &mon_eg[9:6] ? 13'h1fff : {3'b000, mon_eg}}; @@ {3'b000, mon_eg}}; @@ reg
 read_monitor_floor_at_380 @@ aica_reg.sv @@ &mon_eg[9:6] ? 13'h1fff : @@ &mon_eg[9:7] ? 13'h1fff : @@ reg
 read_monitor_floor_at_3ff @@ aica_reg.sv @@ &mon_eg[9:6] ? 13'h1fff : @@ &mon_eg ? 13'h1fff : @@ reg
 read_monitor_no_loop_flag @@ aica_reg.sv @@ rv = afsel ? {mon_lp, mon_fs, mon_feg} : @@ rv = afsel ? {1'b0, mon_fs, mon_feg} : @@ reg
-read_position @@ aica_reg.sv @@ 9'h005: rv = mon_ca; @@ 9'h005: rv = q; @@ reg
-read_dexe @@ aica_reg.sv @@ 9'h023: rv[0] = 1'b0; @@ 9'h023: rv[0] = q[0]; @@ reg
-read_scipd_place @@ aica_reg.sv @@ 9'h028: rv = {5'd0, scipd[4], 1'b0, scipd[3:0], 5'd0}; @@ 9'h028: rv = {6'd0, scipd, 5'd0}; @@ reg
-read_mcipd_from_sound @@ aica_reg.sv @@ 9'h02e: rv = {5'd0, mcipd[4], 1'b0, mcipd[3:0], 5'd0}; @@ 9'h02e: rv = {5'd0, scipd[4], 1'b0, scipd[3:0], 5'd0}; @@ reg
-read_arm_reset @@ aica_reg.sv @@ 9'h100: rv = {15'd0, arm_rst}; @@ 9'h100: rv = q; @@ reg
-read_level @@ aica_reg.sv @@ 9'h140: rv = {13'd0, lreq}; @@ 9'h140: rv = q; @@ reg
-read_common_outside @@ aica_reg.sv @@ end else if (com) case (ci) @@ end else case (ci) @@ reg
+read_position @@ aica_reg.sv @@ if (f_c5) rv = mon_ca; @@ if (f_c5) rv = q; @@ reg
+read_dexe @@ aica_reg.sv @@ if (f_c23) rv[0] = 1'b0; @@ if (f_c23) rv[0] = q[0]; @@ reg
+read_scipd_place @@ aica_reg.sv @@ if (f_c28) rv = {5'd0, scipd[4], 1'b0, scipd[3:0], 5'd0}; @@ if (f_c28) rv = {6'd0, scipd, 5'd0}; @@ reg
+read_mcipd_from_sound @@ aica_reg.sv @@ if (f_c2e) rv = {5'd0, mcipd[4], 1'b0, mcipd[3:0], 5'd0}; @@ if (f_c2e) rv = {5'd0, scipd[4], 1'b0, scipd[3:0], 5'd0}; @@ reg
+read_arm_reset @@ aica_reg.sv @@ if (f_c100) rv = {15'd0, arm_rst}; @@ if (f_c100) rv = q; @@ reg
+read_level @@ aica_reg.sv @@ if (f_c140) rv = {13'd0, lreq}; @@ if (f_c140) rv = q; @@ reg
+read_common_outside @@ aica_reg.sv @@ f_c0 <= !rtc && !chan && com && ci == 9'h000; @@ f_c0 <= !rtc && !chan && ci == 9'h000; @@ reg
 loop_clear_on_write @@ aica_reg.sv @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h004; @@ assign mon_clr = ph == 2'd1 && !rtc && com && ci == 9'h004; @@ reg
 loop_clear_address @@ aica_reg.sv @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h004; @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h005; @@ reg
 loop_clear_two_clocks @@ aica_reg.sv @@ assign mon_clr = ph == 2'd1 && !we && !rtc && com && ci == 9'h004; @@ assign mon_clr = ph != 2'd0 && !we && !rtc && com && ci == 9'h004; @@ reg
