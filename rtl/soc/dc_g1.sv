@@ -395,7 +395,7 @@ module dc_g1 (
     logic [191:0] r_h; logic [25:0] r_last, r_q; logic r_v;
     always_ff @(posedge clk) begin
         r_q <= {p_raddr, p_rdata[15:0]}; r_v <= p_rdone;                  // registered first: the word comes out of a long mux
-        if (r_v && r_q != r_last) begin r_last <= r_q; r_h <= {r_h[159:0], 6'd0, r_q}; end
+        if (r_v && r_q[25:16] < 10'h140 && r_q != r_last) begin r_last <= r_q; r_h <= {r_h[159:0], 6'd0, r_q}; end      // only 0x5F7000..0x5F74FF (the G2 DMA channels are polled all the time)
         if (rst) begin r_h <= '0; r_last <= '0; r_v <= 1'b0; end
     end
     assign dbg_r = r_h;
