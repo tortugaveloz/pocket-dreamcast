@@ -42,7 +42,8 @@ module aica_top #(
     output logic [15:0] out_r
 );
     // ------------------------------------------------------------------------------------------- the blocks
-    logic        m_req, m_we, m_byte, m_fetch, m_ack;
+    logic        m_req, m_we, m_byte, m_fetch, m_ack, m_ack_q;
+    logic [31:0] m_rdq;
     logic [31:0] m_addr, m_wdata;
     logic        arm_rst, fiq, cyc, tick;
     logic        r_req, r_we, r_ack;
@@ -66,7 +67,7 @@ module aica_top #(
     logic [31:0] c_rdata;
 
     arm7_core u_arm (.clk, .rst(rst || arm_rst), .fiq, .irq(1'b0), .cyc, .m_req, .m_we, .m_byte, .m_fetch, .m_addr,
-                     .m_wdata, .m_ack, .m_rdata(c_rdata));
+                     .m_wdata, .m_ack, .m_rdata(m_rdq));
     aica_reg u_reg (.clk, .rst, .req(r_req), .rtc(c_rtc), .we(r_we), .be(r_be), .addr(r_addr), .wdata(w16), .ack(r_ack),
                     .rdata(r_rdata), .ch_we, .fx_we, .dsp_we, .cyc, .tick, .mvol, .mono, .mon_ch, .mon_clr, .mon_lp,
                     .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca, .rbl, .rbp, .arm_rst, .fiq, .sh4_irq, .rtc_set,
@@ -106,7 +107,11 @@ module aica_top #(
     logic [31:0] c_wdata;
 
     // the main CPU's turn: when it asks alone, or after an access of the sound CPU's
-    wire        pick  = s_req && (!m_req || !own);
+    // The sound CPU is answered a clock after the bus is done: its word comes from a register (the SDRAM's data
+    // reached the CPU's register file in the clock of the answer: a path of the whole system), and its request, still up
+    // in that clock, is not taken again.
+    wire         m_reqg = m_req && !m_ack_q;
+    wire        pick  = s_req && (!m_reqg || !own);
     wire        p_reg = pick ? !s_sel[1] : m_addr[23];
     wire [3:0]  p_be  = pick ? s_be : m_byte ? 4'b0001 << m_addr[1:0] : 4'b1111;
     wire        p_lo  = |p_be[1:0];
@@ -124,10 +129,12 @@ module aica_top #(
 
     assign c_rdata = c_reg ? {16'd0, r_rdata} : {ram_rdata, lo_q};
     assign s_rdata = c_rdata;
-    assign m_ack   = c_ack && !own;
+    assign m_ack   = m_ack_q;
     assign s_ack   = c_ack && own;
 
     always_ff @(posedge clk) begin
+        m_ack_q <= c_ack && !own && !rst;
+        if (c_ack) m_rdq <= c_rdata;
         case (st)
             // 0x0000-0x207f (the channels, the effect levels) and 0x3000-0x3bff (the DSP's program)
             SWEEP: if (r_ack) begin
@@ -135,7 +142,7 @@ module aica_top #(
                 if (sw == (FX != 0 ? 12'heff : 12'h81f)) st <= IDLE;
             end
             // an access to the registers that has none of their two bytes is answered with nothing
-            IDLE: if (m_req || s_req) begin
+            IDLE: if (m_reqg || s_req) begin
                 own     <= pick;
                 c_we    <= pick ? s_we : m_we;
                 c_reg   <= p_reg;
