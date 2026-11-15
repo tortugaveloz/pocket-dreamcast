@@ -74,6 +74,7 @@ module dc_top #(
     output logic        ext_rd_req,
     output logic [28:3] ext_rd_addr,
     output logic        ext_rd_a2,              // bit 2 of a single read's address (the half wanted: reading the other is not harmless for registers)
+    output logic        ext_rd_rom, ext_rd_flash, // the address is in the boot ROM image / the flash image (0x00000000-0x001FFFFF, 0x00200000-0x0021FFFF), decided as it is registered
     output logic        ext_rd_burst,
     input  logic        ext_rd_ready,
     input  logic        ext_rd_valid,
@@ -274,7 +275,7 @@ module dc_top #(
     // ---- write dispatch from the head of the queue (not to a target whose read request is still waiting)
     wire rd_wait_ram = rs == R_REQ && rs_t == T_RAM;
     wire rd_wait_ext = rs == R_REQ && rs_t == T_EXT;
-    wire rd_uses_reg = rs_t == T_PVR && (rs == R_REQ || rs == R_PVR1);
+    logic rd_uses_reg;                                   // rs_t == T_PVR && (rs == R_REQ || rs == R_PVR1), a register: it selects the register address (decoded by the GPU)
     assign ram_wr_req   = h_v && h.t == T_RAM && !rd_wait_ram;
     assign ram_wr_addr  = h.a[23:3]; assign ram_wr_data = h.d; assign ram_wr_be = h.be;
     assign ram_wr_burst = h.burst;   assign ram_wr_last = h.last;
@@ -410,6 +411,8 @@ module dc_top #(
     assign ram_rd_req  = rs == R_REQ && rs_t == T_RAM;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst;
     assign ext_rd_req  = rs == R_REQ && rs_t == T_EXT;  assign ext_rd_addr = rs_a;       assign ext_rd_burst = rs_burst;
     assign ext_rd_a2   = rs_a2;
+    logic        rs_rom, rs_flash;
+    assign ext_rd_rom  = rs_rom;  assign ext_rd_flash = rs_flash;
     // video memory: in the view of the area the CPU read (bit 24 of the address)
     assign c_rd_req    = rs == R_REQ && rs_t == T_VRAM;
     assign c_rd_addr   = rs_a[22:3];
@@ -418,11 +421,14 @@ module dc_top #(
     assign dbg_q = {rs, rs_t, wq_n, h.t, ram_rd_req, ram_rd_ready, ram_rd_valid, rd_req, rd_ready};
     always_ff @(posedge clk) begin
         out_v <= 1'b0; out_last <= 1'b0;
-        if (rst) begin rs <= R_IDLE; end
+        if (rst) begin rs <= R_IDLE; rd_uses_reg <= 1'b0; end
         else begin
+            // (the next value of the state test: the register read is taken now, or it is in R_REQ and goes to R_PVR1)
+            rd_uses_reg <= (rs == R_IDLE && rd_req && rd_ready && dec(rd_addr[28:3], 1'b0, rd_burst) == T_PVR) || (rs == R_REQ && rs_t == T_PVR);
             case (rs)
                 R_IDLE: if (rd_req && rd_ready) begin
                     rs <= R_REQ; rs_t <= dec(rd_addr[28:3], 1'b0, rd_burst); rs_a <= rd_addr[28:3]; rs_burst <= rd_burst;
+                    rs_rom <= rd_addr[28:21] == 8'd0; rs_flash <= rd_addr[28:17] == 12'h010;
                     rs_v32 <= rd_addr[24]; rs_a2 <= rd_addr[2]; rs_cnt <= '0;
                 end
                 R_REQ: case (rs_t)
