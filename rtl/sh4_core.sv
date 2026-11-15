@@ -935,8 +935,11 @@ module sh4_core
       if (fpu_t_we) sr_t <= fpu_t_val;
 
       // ---------------------------------------------------------------- exception sequence
-      if (x_start) begin
-        x_cnt <= 2'd2; sleep_q <= 1'b0;
+      if (x_start) begin x_cnt <= 2'd2; sleep_q <= 1'b0; end
+      else if (x_busy) x_cnt <= x_cnt - 2'd1;
+      // (the sequence's registers load in every clock the sequence is idle, not only in the one that starts it: nothing reads them before
+      //  x_fire, and the clock enable is then one term, not take / fpx_go / irq_go behind it)
+      if (!x_busy) begin
         if (take) begin
           x_kind <= sr_bl ? 2'd2 : 2'd0;
           x_code <= m.trapa ? EX_TRAPA : m.ecode;
@@ -953,7 +956,7 @@ module sh4_core
           x_code <= (nmi_in & (~sr_bl | nmi_bl_en_r | sleep_q)) ? EX_NMI : irq_code_r;
           x_spcv <= spc_next; x_has_tea <= 1'b0; x_is_trapa <= 1'b0; x_tra <= 8'd0; x_teav <= 32'd0; x_offv <= 32'h600;
         end
-      end else if (x_busy) x_cnt <= x_cnt - 2'd1;
+      end
       if (x_fire) begin
         case (x_kind)
           2'd0, 2'd1: begin
