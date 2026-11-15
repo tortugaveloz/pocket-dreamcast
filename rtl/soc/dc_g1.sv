@@ -62,6 +62,7 @@ module dc_g1 (
     logic [31:0] dma_len;                       // as written (the unit never changes it)
     logic [31:0] gd_lend;                       // GDLEND (0x5F74F8): bytes done; the bytes left are dma_len - gd_lend, GDSTARD (0x5F74F4) is the start address + gd_lend
     logic        dma_dir, dma_en, dma_go, dma_busy;
+    logic        dfin, dwt;                     // gd_lend >= dma_len, registered; the first clock of G_DB has passed
     logic [7:0]  dtype, ntoc, nsess;
     logic        pres_q;
     wire a_alt  = p_raddr == 10'h006, a_data = p_raddr == 10'h020, a_err = p_raddr == 10'h021, a_cnt = p_raddr == 10'h022,
@@ -204,6 +205,7 @@ module dc_g1 (
         if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
         if (br_busy && m_rd_valid) begin br_q <= m_rd_data; br_v <= 1'b1; br_busy <= 1'b0; end
         pres_q <= disc_present;
+        dfin <= gd_lend >= dma_len;
         // ---- register writes
         if (w_v) begin
             if (wa_alt) begin
@@ -343,8 +345,11 @@ module dc_g1 (
             end
             // DMA: wait for the host's start, then a beat at a time ring -> main RAM
             G_DMAW: if (dma_go) begin dma_busy <= 1'b1; g <= G_DB; end
-            G_DB: begin
-                if (gd_lend >= dma_len) begin scnt <= 16'd0; g <= G_NEED; end
+            // (the compare of the bytes done with the length is registered (dfin) and read in the second clock of the state: it was a 32-bit
+            //  compare into the state register)
+            G_DB: if (!dwt) dwt <= 1'b1; else begin
+                dwt <= 1'b0;
+                if (dfin) begin scnt <= 16'd0; g <= G_NEED; end
                 else if (sbeat == beats_s) begin sbeat <= 9'd0; fad <= fad + 24'd1; scnt <= scnt - 16'd1; g <= G_NEED; end
                 else begin br_go <= 1'b1; br_a <= sect_b; g <= G_DBW; end
             end
@@ -357,7 +362,7 @@ module dc_g1 (
         endcase
         if (rst) begin
             m_rd_req <= 1'b0; br_busy <= 1'b0;
-            g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
+            dwt <= 1'b0; g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
             nien <= 1'b0; intrq <= 1'b0; dma_en <= 1'b0; dma_go <= 1'b0; dma_busy <= 1'b0; dma_a <= '0; dma_len <= '0; gd_lend <= '0; dma_dir <= 1'b0;
             win_lo <= '0; win_n <= '0; dtype <= 8'd0; ntoc <= 8'd0; nsess <= 8'd0; pres_q <= 1'b0; m_wr_req <= 1'b0; dma_w <= '0;
         end
