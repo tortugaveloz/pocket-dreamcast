@@ -293,6 +293,7 @@ package sh4_pkg;
     logic [11:0] cwm;            // control registers the micro-op writes
     logic [5:0]  adc;            // adder controls (adder_ctl)
     logic        shn;            // SHAD / SHLD: the amount register is negative (shift right) ...
+    logic        shf;            // ... and, for SHAD only, the sign fills the vacated bits: shn && aop == A_SHAD (decided at issue)
     logic [4:0]  sha;            // ... and the right-shift amount less one bit (decided at issue)
     logic [5:0]  rs;             // result select, one-hot: 0 adder, 1 shifter, 2 other ALU ops (3-5 unused)
     logic [15:0] ts;             // T select, one-hot (decided at issue): 0 carry, 1 borrow, 2 overflow, 3 DT, 4 DIV1, 5 other ALU,

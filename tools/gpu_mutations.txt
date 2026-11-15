@@ -1,6 +1,6 @@
 # GPU mutations (tools/gpu_mutate.sh): name @@ file @@ old @@ new @@ make target @@ test command
 tc_tag_compare @@ tsp_tcache.sv @@ h1 = tg_q[k][25] && tg_q[k][24:13] == a2[k][22:11]; @@ h1 = tg_q[k][25]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
-tc_rewind @@ tsp_tcache.sv @@ else if (sq2)  rd <= e2; @@ else if (sq2)  rd <= e3; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_rewind @@ tsp_tcache.sv @@ else if (sq2 && !sq4)  rd <= e2; @@ else if (sq2 && !sq4)  rd <= e3; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_pal_conflict @@ tsp_tcache.sv @@ sq4 = v4 && pq4 && pal_acc; @@ sq4 = 1'b0; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_oldest_fill @@ tsp_tcache.sv @@ else if (sq2 && !v3 && !v4 && !v5) begin @@ else if (sq2) begin @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
 tc_nibble @@ tsp_tcache.sv @@ nb = n3[k] ? by[7:4] : by[3:0]; @@ nb = n3[k] ? by[3:0] : by[7:4]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
@@ -86,7 +86,7 @@ ta_k_centre @@ gpu_ta.sv @@ + $signed({10'b0, m0r}) + 14'sd3; @@ + $signed({10'b
 ta_cull @@ gpu_ta.sv @@ wire         d_neg_eff = dneg != par_t; @@ wire         d_neg_eff = dneg; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_uclip_out @@ gpu_ta.sv @@ kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1) @@ kill_box <= bempty @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_uclip_in @@ gpu_ta.sv @@ lx1 <= g_uc == 2'd2 ? smin({6'b0, r_clip_x}, ux1) @@ lx1 <= g_uc == 2'd3 ? smin({6'b0, r_clip_x}, ux1) @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
-ta_isp_limit @@ gpu_ta.sv @@ || ({1'b0, itp} + 18'd1 > {1'b0, r_isp_limit}) || itp[16]; @@ || itp[16]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_isp_limit @@ gpu_ta.sv @@ || ({1'b0, itp} >= {1'b0, r_isp_limit}) || itp[16]; @@ || itp[16]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_bias @@ gpu_ta.sv @@ bias[1] = !incl(!dy12n && !dy12z, dy12z, dx12n); @@ bias[1] = !incl(!dy12n && !dy12z, dy12z, !dx12n); @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_umask @@ gpu_ta.sv @@ wire  [24:0] u0m = clampu ? qa[24:0] : (qa[24:0] & umask); @@ wire  [24:0] u0m = qa[24:0]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_off_zero @@ gpu_ta.sv @@ 4'd11: eb <= {offon ? qb[31:0] : 32'd0, qa[31:0]}; @@ 4'd11: eb <= {qb[31:0], qa[31:0]}; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
@@ -245,8 +245,9 @@ ow_pt_trans_after @@ gpu_olw.sv @@ else if (!no_trn) begin ph <= 2'd2; st <= W_P
 # fog: the table's factor in the front end (tb_front), the two fog colours (tb_tsp), the registers (tb_gpu)
 fg_prod_bits @@ tsp_front.sv @@ fg_p3 <= {1'b1, f2[22:11]} * fog_m; @@ fg_p3 <= {1'b1, f2[21:10]} * fog_m; @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
 fg_exp_bias @@ tsp_front.sv @@ - 11'sd127 + 11'(fog_e); @@ - 11'sd126 + 11'(fog_e); @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
+fg_exp_carry_bias @@ tsp_front.sv @@ fg_x3b <= $signed({3'b0, e2}) - 11'sd126 + 11'(fog_e); @@ fg_x3b <= $signed({3'b0, e2}) - 11'sd125 + 11'(fog_e); @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
 fg_exp_den @@ tsp_front.sv @@ - 11'sd127 + 11'(fog_e); @@ - 11'sd127; @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
-fg_carry @@ tsp_front.sv @@ x = fg_x3 + $signed({10'd0, fg_p3[20]}); @@ x = fg_x3; @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
+fg_carry @@ tsp_front.sv @@ x = fg_p3[20] ? fg_x3b : fg_x3; @@ x = fg_x3; @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
 fg_mant_sel @@ tsp_front.sv @@ mant = fg_p3[20] ? fg_p3[19:8] : fg_p3[18:7]; @@ mant = fg_p3[18:7]; @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
 fg_zero_den @@ tsp_front.sv @@ if (fog_m == 8'd0 || x < 0) @@ if (x < 0) @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
 fg_lo_clamp @@ tsp_front.sv @@ if (fog_m == 8'd0 || x < 0) @@ if (fog_m == 8'd0 || x < 1) @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
@@ -435,3 +436,7 @@ bg_vertices_skipped_off @@ gpu_olw.sv @@ b_p <= b_vs * b_vn; @@ b_p <= b_vn * b_
 # the read-out's long reads (gpu_fbread.sv LONG=1), bench sim/gpu/tb_video.cpp with its 32-beat memory
 fb_long_align @@ gpu_fbread.sv @@ lg <= LONG && ba[4:0] == 5'd0 && (le[20:1] - ba) >= 20'd31; @@ lg <= LONG && (le[20:1] - ba) >= 20'd31; @@ video POL=1 LONGV=1 @@ ./build_video_p1_l1/Vgpu_video +seed=1 +n=40
 fb_long_room @@ gpu_fbread.sv @@ room_l <= cnt_n <= 9'd220; @@ room_l <= cnt_n <= 9'd252; @@ video POL=1 LONGV=1 @@ ./build_video_p1_l1/Vgpu_video +seed=1 +n=40
+sh_fin_round @@ tsp_shade.sv @@ t = p + {4'd0, a, 1'b1, 7'd0}; @@ t = p + {4'd0, a, 1'b0, 7'd0}; @@ tsp @@ for s in 1 2 3; do ./build_tsp/Vtsp_shade +seed=$s | tail -1; done
+sh_fin_base @@ tsp_shade.sv @@ t = p + {4'd0, a, 1'b1, 7'd0}; @@ t = p + {4'd0, 8'd0, 1'b1, 7'd0}; @@ tsp @@ for s in 1 2 3; do ./build_tsp/Vtsp_shade +seed=$s | tail -1; done
+tc_rewind_k4 @@ tsp_tcache.sv @@ wire  [6:0]  rd_b = sq4 ? e4 : @@ wire  [6:0]  rd_b = sq4 ? e5 : @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+tc_rewind_k5 @@ tsp_tcache.sv @@ if (sq5)               rd <= e5; @@ if (sq5)               rd <= e4; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000

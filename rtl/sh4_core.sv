@@ -166,7 +166,7 @@ module sh4_core
 
   // redirect requests, registered
   logic        rr_e_v, rr_i_v, rp_v, rp_wait, miss;
-  logic        rr_e_dly, rr_i_dly, rr_keep;   // the redirecting branch has a delay slot: it is kept
+  logic        rr_keep;                       // the redirecting branch (rr_e_v: EX's, else rr_i_v: the issue's) has a delay slot: it is kept; a register of its own, from the same terms as rr_e_v / rr_i_v
   // static prediction in DEC (BRA / BSR, BT / BF backward): the redirect acts in the next cycle, once the delay slot is in DQ
   logic        rr_d_v, rr_d_dly, d_go, fe_dg, ib_flush, dq_keep;
   // ... and earlier still for a backward BT / BF without delay slot: predicted from the raw halfword as it is loaded into DQ
@@ -308,7 +308,6 @@ module sh4_core
   end
   assign need_ds = u.br & u.dly & ~ib0_ex;
   logic rr_any;  assign rr_any = rr_e_v | rr_i_v | rp_v;
-  assign rr_keep = rr_e_v ? rr_e_dly : rr_i_v & rr_i_dly;
   logic irq_hold;
   assign blk = srw_e | srw_m | (ib0.ds & rte_in_flight);
   assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~(dq_v & dec_ds));
@@ -415,7 +414,7 @@ module sh4_core
     begin
       logic [31:0] shb;                          // Rm with the MEM-stage result bypassed (only bits 31 and 4:0 are used)
       shb = (m_p0.en && m_p0.idx == ib0.pb) ? m_p0.data : bvb;
-      e_n.shn = shb[31]; e_n.sha = shb[31] ? ~shb[4:0] : shb[4:0];
+      e_n.shn = shb[31]; e_n.sha = shb[31] ? ~shb[4:0] : shb[4:0]; e_n.shf = shb[31] & (e_n.u.aop == A_SHAD);
     end
     jp_iss = u.br & ((u.bk == B_RTS) | ((u.bk == B_JMP || u.bk == B_JSR) && fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1) == 2'b00));
     e_n.pred = ib0.pred | jp_iss;
@@ -487,7 +486,7 @@ module sh4_core
   logic [31:0] alu_b, alu_res, alu_sum, alu_shd, alu_oth;  logic alu_tsum, alu_toth, a_tc, a_tv, a_tdt, a_td1;
   logic c_eq, c_ge, c_pz, c_pl, c_str, c_tst;  logic alu_t, alu_m, alu_q;
   assign alu_b = opb;                       // immediates are put in the operand at issue
-  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .t_sum(alu_tsum), .t_oth(alu_toth), .t_c(a_tc), .t_v(a_tv), .t_dt(a_tdt), .t_d1(a_td1), .m_out(alu_m), .q_out(alu_q));
+  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_sgn(e.shf), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .t_sum(alu_tsum), .t_oth(alu_toth), .t_c(a_tc), .t_v(a_tv), .t_dt(a_tdt), .t_d1(a_td1), .m_out(alu_m), .q_out(alu_q));
   sh4_mt  mt  (.a(opa), .b(alu_b), .sgn(e.ts[8] | e.ts[10]), .strict(e.ts[9] | e.ts[10]), .c_eq, .c_ge, .c_pz, .c_pl, .c_str, .c_tst);
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)
@@ -814,10 +813,14 @@ module sh4_core
   assign dt_base = dq_v & ~srw_pend & ~x_busy & ~rp_wait & ~rp_v;
   assign dc_i0 = ~dq_v | (dt_base & ~ib0.v & d_last);
   assign dc_i1 = ~dq_v | (dt_base & d_last);
-  assign qc_00 = qc - (QB+1)'((qc != '0) & dc_i0) + (QB+1)'(pzw);
-  assign qc_01 = qc - (QB+1)'((qc != '0) & dc_i1) + (QB+1)'(pzw);
-  assign qc_10 = qc - (QB+1)'(((qc != '0) | ~pzw) & dc_i0) + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw);
-  assign qc_11 = qc - (QB+1)'(((qc != '0) | ~pzw) & dc_i1) + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw);
+  // (the count with and without the instruction leaving DQ, formed apart: dc_i0 / dc_i1 are late - the decode of the micro-op's last step -
+  //  and only choose between the two sums)
+  wire [QB:0] qn_k = qc + (QB+1)'(pzw), qn_d = qc - (QB+1)'(1) + (QB+1)'(pzw);                     // no response: stays / one leaves
+  wire [QB:0] qr_k = qc + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw), qr_d = qr_k - (QB+1)'(1);       // a response: stays / one leaves
+  assign qc_00 = ((qc != '0) & dc_i0) ? qn_d : qn_k;
+  assign qc_01 = ((qc != '0) & dc_i1) ? qn_d : qn_k;
+  assign qc_10 = (((qc != '0) | ~pzw) & dc_i0) ? qr_d : qr_k;
+  assign qc_11 = (((qc != '0) | ~pzw) & dc_i1) ? qr_d : qr_k;
 `ifdef VERILATOR
   always_ff @(posedge clk) if (!rst_any && !x_start && !fe_redir &&
       ((resp_ok ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00)) != qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw)))
@@ -860,7 +863,7 @@ module sh4_core
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
       qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
-      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
+      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rr_keep <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
       if (dec_take) ib0 <= d_ent;
@@ -877,9 +880,9 @@ module sh4_core
 
       // ---------------------------------------------------------------- redirect requests (registered)
       rr_e_v <= br_redir & ~x_start & ~rp_v & ~miss;
-      rr_e_tgt <= re_tgt; rr_e_dly <= e.u.dly;
+      rr_e_tgt <= re_tgt;
+      rr_keep <= (br_redir & ~x_start & ~rp_v & ~miss) ? e.u.dly : (br_iss & ~x_start & u.dly);   // (rr_e_v ? EX's slot flag : rr_i_v & the issue's)
       rr_i_v <= br_iss & ~x_start;
-      rr_i_dly <= u.dly;
       // (while a DEC prediction waits for its slot, its branch is in ib0: no register-indirect branch is there)
       if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
         rr_id_tgt <= d_pc + 32'd4 + ((d_ir[15:13] == 3'b101) ? {{19{d_ir[11]}}, d_ir[11:0], 1'b0} : {{23{d_ir[7]}}, d_ir[7:0], 1'b0});
@@ -936,8 +939,11 @@ module sh4_core
       if (fpu_t_we) sr_t <= fpu_t_val;
 
       // ---------------------------------------------------------------- exception sequence
-      if (x_start) begin
-        x_cnt <= 2'd2; sleep_q <= 1'b0;
+      if (x_start) begin x_cnt <= 2'd2; sleep_q <= 1'b0; end
+      else if (x_busy) x_cnt <= x_cnt - 2'd1;
+      // (the sequence's registers load in every clock the sequence is idle, not only in the one that starts it: nothing reads them before
+      //  x_fire, and the clock enable is then one term, not take / fpx_go / irq_go behind it)
+      if (!x_busy) begin
         if (take) begin
           x_kind <= sr_bl ? 2'd2 : 2'd0;
           x_code <= m.trapa ? EX_TRAPA : m.ecode;
@@ -954,7 +960,7 @@ module sh4_core
           x_code <= (nmi_in & (~sr_bl | nmi_bl_en_r | sleep_q)) ? EX_NMI : irq_code_r;
           x_spcv <= spc_next; x_has_tea <= 1'b0; x_is_trapa <= 1'b0; x_tra <= 8'd0; x_teav <= 32'd0; x_offv <= 32'h600;
         end
-      end else if (x_busy) x_cnt <= x_cnt - 2'd1;
+      end
       if (x_fire) begin
         case (x_kind)
           2'd0, 2'd1: begin

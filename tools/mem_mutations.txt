@@ -1,5 +1,11 @@
 # dc_sdram (rtl/mem/dc_sdram.sv), bench sim/mem/tb_sdram.cpp: name @@ file @@ old @@ new @@ target @@ test
-sdram_trcd_short @@ dc_sdram.sv @@ T_RCD = 4'd2 @@ T_RCD = 4'd1 @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
+sdram_trcd_mask_dropped @@ dc_sdram.sv @@ e_rcd = f_rcd & ~act_q, @@ e_rcd = f_rcd, @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
+sdram_tras_mask_dropped @@ dc_sdram.sv @@ e_ras = f_ras & ~act_q, @@ e_ras = f_ras, @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
+sdram_trp_mask_dropped @@ dc_sdram.sv @@ e_rp = f_rp & ~pre_q, @@ e_rp = f_rp, @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
+sdram_twr_mask_dropped @@ dc_sdram.sv @@ e_wrp = f_wrp & ~wr_q; @@ e_wrp = f_wrp; @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
+sdram_trrd_mask_dropped @@ dc_sdram.sv @@ e_rrd = f_rrd & ~acta_q; @@ e_rrd = f_rrd; @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
+sdram_timer_load_early @@ dc_sdram.sv @@ ca_n[b] = act_q[b] ? 4'd2 : @@ ca_n[b] = act_q[b] ? 4'd3 : @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
+sdram_wr_timer_load_early @@ dc_sdram.sv @@ cw_n[b] = wr_q[b]  ? 4'd2 : @@ cw_n[b] = wr_q[b]  ? 4'd3 : @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
 sdram_tras_short @@ dc_sdram.sv @@ T_RAS = 4'd5 @@ T_RAS = 4'd3 @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
 sdram_tr2w_short @@ dc_sdram.sv @@ T_R2W = 4'd4 @@ T_R2W = 4'd1 @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
 sdram_twr_short @@ dc_sdram.sv @@ T_WRP = 4'd3 @@ T_WRP = 4'd1 @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done

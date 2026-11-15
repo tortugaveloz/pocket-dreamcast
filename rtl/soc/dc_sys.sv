@@ -124,7 +124,7 @@ module dc_sys #(
     logic [23:3] ram_wr_addr;
     logic [63:0] ram_wr_data;
     logic [7:0]  ram_wr_be;
-    logic        ext_rd_req, ext_rd_burst, ext_rd_a2, ext_rd_ready, ext_rd_valid, ext_rd_last;
+    logic        ext_rd_req, ext_rd_burst, ext_rd_a2, ext_rd_rom, ext_rd_flash, ext_rd_ready, ext_rd_valid, ext_rd_last;
     logic [28:3] ext_rd_addr;
     logic [63:0] ext_rd_data;
     logic        ext_wr_req, ext_wr_burst, ext_wr_last, ext_wr_ready;
@@ -149,7 +149,7 @@ module dc_sys #(
         .ram_wr_req, .ram_wr_addr, .ram_wr_data, .ram_wr_be, .ram_wr_burst, .ram_wr_last, .ram_wr_ready,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
-        .ext_rd_req, .ext_rd_addr, .ext_rd_a2, .ext_rd_burst, .ext_rd_ready, .ext_rd_valid, .ext_rd_data, .ext_rd_last,
+        .ext_rd_req, .ext_rd_addr, .ext_rd_a2, .ext_rd_rom, .ext_rd_flash, .ext_rd_burst, .ext_rd_ready, .ext_rd_valid, .ext_rd_data, .ext_rd_last,
         .ext_wr_req, .ext_wr_addr, .ext_wr_data, .ext_wr_be, .ext_wr_burst, .ext_wr_last, .ext_wr_ready,
         .dma_wr_req(dm_w_req), .dma_wr_addr(dm_w_addr), .dma_wr_data(dm_w_data), .dma_wr_be(8'hFF), .dma_wr_burst(dm_w_burst), .dma_wr_last(dm_w_last), .dma_wr_ready(dm_w_ready),
         .g2_s_req(dm_s_req), .g2_s_sel(dm_s_sel), .g2_s_addr(dm_s_addr), .g2_s_wdata(dm_s_wdata), .g2_s_ack(dm_s_ack),
@@ -164,8 +164,8 @@ module dc_sys #(
 
     // ---------------------------------------------------------------------------------------- ext routing
     // A = the byte address of the beat (ext_*_addr is A[28:3])
-    wire         rd_rom   = ext_rd_addr[28:21] == 8'd0;                         // 0x00000000-0x001FFFFF
-    wire         rd_flash = ext_rd_addr[28:17] == 12'h010;                      // 0x00200000-0x0021FFFF
+    wire         rd_rom   = ext_rd_rom;                                         // 0x00000000-0x001FFFFF (decided where the address is registered, dc_top)
+    wire         rd_flash = ext_rd_flash;                                       // 0x00200000-0x0021FFFF
     wire         rd_img   = rd_rom || rd_flash;
     wire         wr_flash = ext_wr_addr[28:17] == 12'h010;
     // the image's place in the aux space: the ROM at 0, the flash at 0x200000

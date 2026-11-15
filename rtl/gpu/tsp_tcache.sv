@@ -161,15 +161,16 @@ module tsp_tcache #(
     logic        sq2, sq4, sq5;
     wire         iss = (rd != wr) && !busy;
     wire         sqa = sq2 || sq4 || sq5;
+    wire  [6:0]  rd_b = sq4 ? e4 : iss ? rd + 1'b1 : rd;      // the next issue pointer when neither the K2 nor the K5 squash acts
     always_ff @(posedge clk) begin
         if (rst) begin
             rd <= '0; fr <= '0;
             {v1, v2, v3, v4, v5, v6, v7, v8} <= '0;
         end else begin
-            if (sq5)       rd <= e5;
-            else if (sq4)  rd <= e4;
-            else if (sq2)  rd <= e2;
-            else if (iss)  rd <= rd + 1'b1;
+            // (sq2 and sq5 come from the tag RAMs' outputs, the rest is early: rd_b is formed apart and each bit is one LUT after them)
+            if (sq5)               rd <= e5;
+            else if (sq2 && !sq4)  rd <= e2;
+            else                   rd <= rd_b;
             v1 <= iss && !sqa;  v2 <= v1 && !sqa;  v3 <= v2 && !sqa;
             v4 <= v3 && !sq4 && !sq5;  v5 <= v4 && !sq4 && !sq5;
             v6 <= v5 && !sq5;  v7 <= v6;  v8 <= v7;
