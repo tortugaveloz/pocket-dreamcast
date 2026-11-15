@@ -557,6 +557,19 @@ module dc_sys #(
     // macro EV_GD: the drive (dc_g1): the last CD_READ's {FAD, count}; Holly's ISTEXT (4), the IRL level (4) and ISTNRM now (22, in the low bits); then the drive's command
     // state, status, error, interrupt reason; its DMA flags and GDLEND; the last packet's bytes 0..3 and the DMA length
     assign dbg_h = {g1_x[191:160], dbg_ic[7:4], dbg_ic[3:0], 2'd0, dbg_istnrm[21:0], g1_x[127:0]};
+`elsif EV_CNT
+    // macro EV_CNT (a diagnostic of Sonic Adventure's wait loop): how many times the head of the instruction queue entered each of six addresses (edges, 32 bits each):
+    // 8c651bd8 (the V-blank handler's acknowledge and tick), 8c651f08 (the busy flag cleared), 8c641f60 (the flag set), 8c642050 (the wait loop's poll),
+    // 8c642080 (its exit), 8c652352 (the most frequent acknowledge)
+    logic [31:0] cn [6];
+    logic [5:0]  cn_q;
+    wire  [5:0]  cn_m = {dbg_pc == 32'h8c652352, dbg_pc == 32'h8c642080, dbg_pc == 32'h8c642050, dbg_pc == 32'h8c641f60, dbg_pc == 32'h8c651f08, dbg_pc == 32'h8c651bd8};
+    always_ff @(posedge clk) begin
+        cn_q <= cn_m;
+        for (int i = 0; i < 6; i++) if (cn_m[i] && !cn_q[i] && cn[i] != 32'hFFFFFFFF) cn[i] <= cn[i] + 32'd1;
+        if (!core_rst_n) begin for (int i = 0; i < 6; i++) cn[i] <= '0; cn_q <= '0; end
+    end
+    assign dbg_h = {cn[5], cn[4], cn[3], cn[2], cn[1], cn[0]};
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};
