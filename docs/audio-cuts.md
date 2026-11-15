@@ -130,3 +130,40 @@ After each change (all of them on this tree; `tools/soc_check.sh quick` once at 
   2,267.57 (0.025 % apart: the interpolation phase saturates, inaudible); the open item of docs/aica.md 3.6 and docs/remaining.md 1:
   with the sound RAM on the SDRAM every channel waits about 10 clocks for its sample, so a pass of more than about 50 busy
   channels no longer fits the 2,267 clocks of a sample (a sample would come late); typical music uses fewer.
+
+## 6. Second phase: shortening the paths that fail (rounds b1-b5)
+
+The first phase ended with 12 seeds that fitted and none that closed; the failing paths were the console's. This phase merges
+`aica` (the drive's status after a command; later the default of the Pocket build ISP: L = 2 with the translucent layers) and
+takes the paths one class at a time, each fix a separate commit, each checked against the module's bench and mutations, the
+smoke test (`tools/sys_smoke.sh "1 2 3"`) and, for the CPU, `tools/regress.sh quick` with both FIPR_SER. The failing endpoints of
+each round were read with `quartus_sta` on the kept fit databases (`report_timing -npaths 600 -nworst 1`, slow 85 C and 0 C).
+
+| Class (worst slack seen) | Fix | Commit subject |
+|---|---|---|
+| `dcache` / `rd_busy` -> `rd_uses_reg` (-0.25 .. -0.68, three seeds of four) | the register read gets a state of its own (`R_PVR0`): the flag is decided from registers alone, one clock more for a PVR register read | dc_top: the register read gets a state of its own |
+| `dc_g1` `gd_lend` -> `g` (-0.12) | the compare with the DMA length is registered, read in the second clock of `G_DB` | dc_g1: the compare ... is registered |
+| `rs_t` / `xs` -> `fl.*` (-0.08 .. -0.44) | the identity read's exit takes `xs == X_IDLE` (the same value as `ext_rd_ready` there) | dc_sys, dc_onchip, dc_hstore, dc_dma |
+| `pbw_a` -> `pctra`, `pbr_a` -> `rq_hr`, `pbr_h` -> `g1.intrq` (-0.79 .. -0.17) | the peripheral bus' reads decode from the read register, the writes from the write register (the muxed `pb_addr` was in front of both) | same, and dc_sys: the GD-ROM unit's strobes |
+| `isp_tile` `cst` / `issuing` -> `m0_a1` (-0.10) | `k` is 0 whenever nothing is issued: the first product step needs no select on `start` | isp_tile: k is 0 |
+| front end `F_MREQ`, `fbread room_l`, `olw cmd_v` -> `dc_top.rs` / `olw st` (-0.3 .. -0.84) | the read channel keeps its choice of source in a register and presents that source's own live request; only the walker's request can be taken back | gpu_top: the read channel ... |
+| `ib0.pb` / `e.pw1` -> `stall` -> `iss` -> `qc`, `dq_*`, `fpc` (-0.25 .. -1.3) | the load-use hazard is a register decided a clock ahead (a simulation check compares it with the direct compare every clock); the parts of the other hazards that depend on the micro-op alone are formed at decode | sh4_core (two commits) |
+| `dc_sdram` `s_addr_q` -> `wr_q` / `pre_q` / `open` (-0.28) | the sound lane's row compare is a register formed from the next values | dc_sdram: the sound lane's row compare |
+| `dc_sdram` `dq_q` -> the sound CPU's register file, instruction register, the channels (-0.27 .. -0.96) | the sound block's answer and word leave `dc_sdram` through registers of their own: a sound access takes a clock more | dc_sdram: the sound block's answer |
+| `arm7_core` pre-read of the registers from the SDRAM's word | the registers an instruction names are read in `S_PD` from the instruction register | arm7_core |
+| `aica_top` `c_addr` -> `aica_reg` `rdata` (-0.06) | the read word is selected from address flags registered in the request's first clock | aica_reg |
+
+Not touched: `gpu_ta` `r7` -> `fixv` -> `creg` / `sr_wd` (the microcode's result stage, a write one stage later would change the
+sequencer's hazards), the texel cache's tag RAM -> hit -> `rd`, `fp` and `fma` internal paths, `icache` tags -> `dq_ir` (the
+bypass of the first halfword; removing it costs a clock on every fetch after a redirect), the audio FIFO's gray-code crossing
+(the framework's `dcfifo`, -0.40 in one seed).
+
+Round results (same seeds 1-4 each round; **b1-b4 were built with `ISP_NOSORT=1` in `router_ns.qsf`, that is without the translucent and
+punch-through layers, which the user has since removed from the baseline: they are references for the path work only**):
+
+| Round | What | ALMs | Worst slack per seed (ns) |
+|---|---|---|---|
+| b1 | merge of `aica` only | - | -0.305 / -1.308 / -0.789 / -0.471 |
+| b2 | + register read, g1 compare, bus ports, `k`, read channel, load-use register | 18,239 / 18,240 / 18,221 / 18,240 | -0.839 / -0.757 / -0.505 / -0.302 |
+| b3 | + walker-only withdraw | 18,236 / 18,221 / 18,219 / 18,247 | -0.279 / -0.045 / -0.400 / -0.401 |
+| b4 | + decode-time hazard flags, sound lane row compare, ARM pre-read in S_PD, `aica_reg` flags (1,848 / 1,845 / 1,848 / 1,847 LABs) | 18,197 / 18,221 / 18,241 / 18,238 | -0.957 / -0.187 / **+0.005 (seed 3: all 16 analyses >= 0, with `ISP_NOSORT`)** / -0.410 |
