@@ -80,6 +80,7 @@ module isp_tile #(
     localparam int LG = $clog2(L);
     localparam int D  = 1024 / L;
     localparam int SW = 5 - LG;                 // segment index bits
+    localparam logic [11:0] LM = 12'(L - 1);     // the lane's bits of a pixel's x (L = 1: none; written so that no zero-width part is needed)
     localparam int EW = 35;                     // edge and depth arithmetic in the lanes (depth modulo 2^35)
 
     localparam logic [1:0] OP_TILE = 2'd0, OP_PASS = 2'd1, OP_TRI = 2'd2, OP_END = 2'd3;
@@ -232,7 +233,7 @@ module isp_tile #(
                 end
                 2'd2: begin
                     bseg0 <= c_x0[4:LG]; bseg1 <= c_x1[4:LG]; bby0 <= c_y0[4:0]; bby1 <= c_y1[4:0];
-                    bsx <= {c_x0[11:0] & ~12'(L - 1), 4'd8};          // first sample of the box, segment-aligned
+                    bsx <= {c_x0[11:0] & ~LM, 4'd8};          // first sample of the box, segment-aligned
                     bsy <= {c_y0[11:0], 4'd8};
                     if (c_empty) p0_v <= 1'b0; else cst <= 2'd3;
                 end
@@ -426,7 +427,7 @@ module isp_tile #(
         if (rst) begin s2_v <= 1'b0; s2_cm <= 1'b0; end
         else begin
             s2_v <= s1_v || cm_valid; s2_cm <= cm_valid;
-            s2_a <= rd_a; s2_in <= cm_valid ? L'(1) << (cm_pix[LG:0] & (LG+1)'(L - 1)) : s1_in;
+            s2_a <= rd_a; s2_in <= cm_valid ? L'(1) << (cm_pix[3:0] & LM[3:0]) : s1_in;
             s2_ze <= s1_ze; s2_tag <= s1_tag; s2_cmp <= s1_cmp; s2_zwd <= s1_zwd; s2_mv <= s1_mv && !cm_valid;
             for (int i = 0; i < L; i++) begin
                 logic [5:0] lz;

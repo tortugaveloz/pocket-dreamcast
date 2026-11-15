@@ -34,6 +34,7 @@ fi
 [ -n "$PHASE_PS" ] && sed -i "s/\"7000 ps\"/\"$PHASE_PS ps\"/" $D/target/dc_pll.v
 cd $D/project
 Q=$QUARTUS_BIN
+if [ -n "$ELAB_ONLY" ]; then $Q/quartus_map --analysis_and_elaboration dreamcast > syn.log 2>&1 && echo "$tag s$seed: elaboration ok" || { grep "Error (" syn.log | head -10; echo "$tag s$seed: ELABORATION FAILED"; }; exit 0; fi   # ELAB_ONLY=1: parse and elaborate only (a few minutes): run it before a round
 $Q/quartus_map dreamcast > syn.log 2>&1 || { grep "Error (" syn.log | head -10; echo "$tag s$seed: SYNTHESIS FAILED"; exit 1; }
 if [ -n "$MAP_ONLY" ]; then grep -h "Estimate of Logic utilization" syn.log; echo "$tag s$seed: synthesis only"; exit 0; fi   # MAP_ONLY=1: synthesis alone (the per-entity ALM estimates are in output_files/dreamcast.map.rpt)
 $Q/quartus_fit dreamcast > fit.log 2>&1 || { grep "Error (" fit.log | head -10; echo "$tag s$seed: FIT FAILED"; exit 1; }
