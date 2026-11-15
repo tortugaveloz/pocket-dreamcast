@@ -64,9 +64,9 @@ Slack = the minimum of all 16 "Worst-case setup / hold / recovery / removal slac
 
 | Round | RTL (commit) | Seeds | ALMs | LABs | M10K | DSP | Worst slack (ns) |
 |---|---|---|---|---|---|---|---|
-| a1 | `2d0df39` (FX = 0 only) | 1-4 | 19,113-19,149 (103-104 %) | 1,932-1,939 needed of 1,848 | 235 | 59 | does not fit |
+| a1 | `2d0df39` (FX = 0 only) | 1-4 | 19,113-19,149 (103-104 %) | 1,932-1,939 needed of 1,848 | 235 (report) | 59 | does not fit |
 | a2 | - | - | - | - | - | - | stopped in synthesis (a syntax error of mine in `isp_tile`); no data |
-| a3 | `5c781b6`-1 (+ no filter, no LFO, YUV = 2, no volumes, ISP at L = 1) | 1-4 | 18,328-18,375 (99 %) | 1,849-1,857 needed | 205 | 59 | does not fit (1 to 9 LABs over) |
+| a3 | `5c781b6` (+ no filter, no LFO, YUV = 2, no volumes, ISP at L = 1) | 1-4 | 18,328-18,375 (99 %) | 1,849-1,857 needed | - | 59 | does not fit (1 to 9 LABs over) |
 | a4 | - | - | - | - | - | - | all four builds died: I edited `pocket_build.sh` while they ran; no data |
 | a5 | `c31287f` (+ the YUV stub) | 1-4 | 18,231 / 18,218 / 18,256 / 18,241 | 1,847 / 1,847 / 1,846 / 1,848 | 205 | 59 | **-0.154 / -0.091 / -0.916 / -0.721** |
 | a6 | same RTL | 5-8 | 18,270 / 18,265 / 18,263 / 18,254 | 1,848 / 1,848 / 1,847 / 1,848 | 205 | 59 | **-0.144 / -0.051 / -0.389 / -0.272** |
@@ -97,7 +97,7 @@ Per module, ALMs of the fitter (seed 1 of a1 and of a5; `dc_top` is the CPU + GP
 | whole `apf_top` | 19,076 | 18,231 | |
 
 The whole core with `AICA_NULL` (the main session's null build, same `router_ns.qsf`) is 17,170-17,290 ALMs: the real sound block
-costs about **+1,000 ALMs net** after these cuts (+1,900 before them), and the 99 % ALM / 100 % LAB point is where the fitter
+costs about **+1,000 ALMs net** after these cuts (+1,850 with only the effects DSP cut), and the 99 % ALM / 100 % LAB point is where the fitter
 runs out of room: round a3 (18,330-18,375) did not fit at all, round a7 lost two seeds to LABs for +25 ALMs.
 
 ## 4. Tests
