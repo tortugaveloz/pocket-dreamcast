@@ -178,7 +178,9 @@ module dc_g1 (
     wire [7:0] cb1 = kconst == 3'd4 ? scdb({wp[7:0], 1'b1}, scd_f0) : cbyte(kconst, {wp[1:0], 1'b1});
 
     task automatic finish(input logic [7:0] e);
-        error <= e; ireason <= 8'd3; status <= e == 8'd0 ? 8'h50 : 8'h51; intrq <= 1'b1; g <= G_IDLE;
+        // a command that ended well leaves DRDY alone (0x40, as the reference emulator reports it): the game's drive server polls the alternate status
+        // after the last read's DMA and the sector read stalled there with 0x50 (DRDY + DSC)
+        error <= e; ireason <= 8'd3; status <= e == 8'd0 ? 8'h40 : 8'h51; intrq <= 1'b1; g <= G_IDLE;
     endtask
     task automatic present(input logic [8:0] words);
         ireason <= 8'd2; cyl <= {6'd0, words, 1'b0} ; fl <= words; rp <= 9'd0; status <= 8'h58; intrq <= 1'b1; g <= G_PIO;
@@ -392,11 +394,11 @@ module dc_g1 (
     end
     assign dbg_h = {h_rd, h_op};
     // observation (macro EV_GR): the last six reads of this block's registers that differ from the one before them: {the read's address (10 bits), 6'd0, the low 16 bits of the word}
-    logic [191:0] r_h; logic [25:0] r_last;
-    wire  [25:0]  r_now = {p_raddr, p_rdata[15:0]};
+    logic [191:0] r_h; logic [25:0] r_last, r_q; logic r_v;
     always_ff @(posedge clk) begin
-        if (p_rdone && r_now != r_last) begin r_last <= r_now; r_h <= {r_h[159:0], 6'd0, p_raddr, p_rdata[15:0]}; end
-        if (rst) begin r_h <= '0; r_last <= '0; end
+        r_q <= {p_raddr, p_rdata[15:0]}; r_v <= p_rdone;                  // registered first: the word comes out of a long mux
+        if (r_v && r_q[25:16] < 10'h140 && r_q != r_last) begin r_last <= r_q; r_h <= {r_h[159:0], 6'd0, r_q}; end      // only 0x5F7000..0x5F74FF (the G2 DMA channels are polled all the time)
+        if (rst) begin r_h <= '0; r_last <= '0; r_v <= 1'b0; end
     end
     assign dbg_r = r_h;
     // observation (macro EV_GD): {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,

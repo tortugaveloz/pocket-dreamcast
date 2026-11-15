@@ -104,6 +104,7 @@ module dc_sys #(
     logic        g1_irq_cmd, g1_irq_dma, pvr_end, g2_end, dmte2;
     wire  [73:0] dbg_ic;
     wire  [95:0] dbg_rt;
+    wire  [191:0] pv_x;
     wire  [191:0] g1_h, g1_x, g1_r;
     logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
     logic [28:3] dm_w_addr;
@@ -164,7 +165,7 @@ module dc_sys #(
         .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
-        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_s, .dbg_istnrm, .dbg_ic, .dbg_rt, .sleeping);
+        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_s, .dbg_istnrm, .dbg_ic, .dbg_rt, .dbg_pv(pv_x), .sleeping);
     logic [15:0] dbg_q, dbg_sd;
     assign dbg_y = {dbg_q, dbg_sd};
 
@@ -579,6 +580,9 @@ module dc_sys #(
 `elsif EV_GR
     // macro EV_GR: the last six different reads of the drive's registers (dc_g1), the newest in the low word: {0, address bits 11:2 (10), the word's low 16 bits}
     assign dbg_h = g1_r;
+`elsif EV_PVR
+    // macro EV_PVR: the last value written to FB_R_CTRL, FB_R_SIZE, FB_R_SOF1, SPG_CONTROL, VO_CONTROL and SPG_LOAD (in that order, one per word)
+    assign dbg_h = pv_x;
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};

@@ -147,6 +147,7 @@ module dc_top #(
     output logic [21:0] dbg_istnrm,
     output logic [73:0] dbg_ic,
     output logic [95:0] dbg_rt,
+    output logic [191:0] dbg_pv,                // observation (macro EV_PVR): the last value written to FB_R_CTRL, FB_R_SIZE, FB_R_SOF1, SPG_CONTROL, VO_CONTROL, SPG_LOAD
     output logic        sleeping
 );
     // ============================================================================================ reset
@@ -295,6 +296,20 @@ module dc_top #(
     wire   h_hi   = |h.be[7:4];
     wire   [31:0] h_word = h_hi ? h.d[63:32] : h.d[31:0];
     assign reg_we    = h_v && h.t == T_PVR && !rd_uses_reg;
+    logic [31:0] pv [6];
+    always_ff @(posedge clk) begin
+        if (reg_we) case (reg_addr)
+            11'h011: pv[0] <= reg_wdata;            // 0x05F8044 FB_R_CTRL
+            11'h017: pv[1] <= reg_wdata;            // 0x05F805C FB_R_SIZE
+            11'h014: pv[2] <= reg_wdata;            // 0x05F8050 FB_R_SOF1
+            11'h034: pv[3] <= reg_wdata;            // 0x05F80D0 SPG_CONTROL
+            11'h03A: pv[4] <= reg_wdata;            // 0x05F80E8 VO_CONTROL
+            11'h032: pv[5] <= reg_wdata;            // 0x05F80C8 SPG_LOAD
+            default: ;
+        endcase
+        if (rst) for (int i = 0; i < 6; i++) pv[i] <= '0;
+    end
+    assign dbg_pv = {pv[0], pv[1], pv[2], pv[3], pv[4], pv[5]};
     assign reg_wdata = h_word;
     assign reg_re    = rd_uses_reg;
     assign reg_addr  = rd_uses_reg ? {rs_a[12:3], rs == R_PVR1} : {h.a[12:3], h_hi};
