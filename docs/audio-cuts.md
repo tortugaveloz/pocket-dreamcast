@@ -167,3 +167,19 @@ punch-through layers, which the user has since removed from the baseline: they a
 | b2 | + register read, g1 compare, bus ports, `k`, read channel, load-use register | 18,239 / 18,240 / 18,221 / 18,240 | -0.839 / -0.757 / -0.505 / -0.302 |
 | b3 | + walker-only withdraw | 18,236 / 18,221 / 18,219 / 18,247 | -0.279 / -0.045 / -0.400 / -0.401 |
 | b4 | + decode-time hazard flags, sound lane row compare, ARM pre-read in S_PD, `aica_reg` flags (1,848 / 1,845 / 1,848 / 1,847 LABs) | 18,197 / 18,221 / 18,241 / 18,238 | -0.957 / -0.187 / **+0.005 (seed 3: all 16 analyses >= 0, with `ISP_NOSORT`)** / -0.410 |
+
+Rounds with the ISP as the Pocket build now has it (no `ISP_NOSORT`: translucent and punch-through layers kept; ISP at L = 1, my cut 6,
+against the default L = 2):
+
+| Round | RTL | ALMs | LABs needed (device 1,848) | Result |
+|---|---|---|---|---|
+| b5 (seeds 1-4) | HEAD after the merge of `aica` | 18,366 / 18,312 / 18,341 / 18,350 | 1,859 / 1,849 / 1,852 / 1,857 | does not fit |
+| b6 (seeds 5-8) | same | 18,348 / 18,298 / 18,359 / 18,374 | 1,854 / 1,849 / 1,854 / 1,856 | does not fit |
+
+The layers cost about +165 ALMs at L = 1 (measured by synthesis: `gpu_top` 11,188 -> 11,454 ALUT with `AUTOSORT`); at L = 2 with the layers
+it would be another +440. With them the design is 50-130 ALMs above the point where the fitter still finds room (the fits of rounds a5-a8
+and b2-b4, 18,200-18,260 ALMs, all had 1,845-1,848 LABs). **The one clean seed of this work is b4 seed 3 (worst of the 16 analyses +0.005 ns,
+18,241 ALMs, 1,848 LABs), built with `ISP_NOSORT`: it is not a build that shows a game.** What is left to fit the layers, measured: the
+G2 DMA channel (`dc_dma` 510 -> 325 ALUT without it, but games that load the sound RAM by DMA would stop), the registered row compare and read
+ports added here cost about 40 ALMs together; smaller candidates (noise voices -13 ALUT, the 888 read-out, the sample-and-hold resampler
+-65 ALMs with audible images, `MUL` in the ARM7 -37 ALMs) do not reach the 130 needed together without a visible loss.
