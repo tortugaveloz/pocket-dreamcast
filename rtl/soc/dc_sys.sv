@@ -104,7 +104,7 @@ module dc_sys #(
     logic        g1_irq_cmd, g1_irq_dma, pvr_end, g2_end, dmte2;
     wire  [73:0] dbg_ic;
     wire  [95:0] dbg_rt;
-    wire  [191:0] g1_h;
+    wire  [191:0] g1_h, g1_x;
     logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
     logic [28:3] dm_w_addr;
     logic [63:0] dm_w_data;
@@ -384,7 +384,7 @@ module dc_sys #(
         .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
         .m_rd_req(g1_rd_req), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
-        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h));
+        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h), .dbg_x(g1_x));
     logic [31:0] dm_h_rdata, dm_c_rdata;
     logic        dm_h_hit, dm_c_hit;
     wire         pb_dmac = pb_oc && pb_addr[22:19] == 4'd4;
@@ -553,6 +553,9 @@ module dc_sys #(
         if (!core_rst_n) begin ir_ever <= '0; ir_cnt <= '0; ir_q <= 1'b0; end
     end
     assign dbg_h = {10'd0, dbg_istnrm[21:0], 10'd0, ir_ever, 10'd0, dbg_ic[73:52], 10'd0, dbg_ic[51:30], 10'd0, dbg_ic[29:8], dbg_ic[3:0], dbg_ic[7:4], ir_cnt};
+`elsif EV_GD
+    // macro EV_GD: the drive (dc_g1): the last CD_READ's {FAD, count}, the CD_READs and packets taken, the state and registers, the last packet's first eight bytes
+    assign dbg_h = g1_x;
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};
