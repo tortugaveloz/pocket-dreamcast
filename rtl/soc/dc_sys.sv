@@ -391,6 +391,22 @@ module dc_sys #(
         if (!core_rst_n) begin pg_last <= '0; pg_h <= '0; pg_n <= '0; pg_av <= 1'b0; pg_bv <= 1'b0; end
     end
     assign dbg_h = pg_h;
+`elsif EV_SRC
+    // macro EV_SRC: the sources of the last six jumps (the PC retired before a non-sequential PC) up to and including the first entry, after the first end
+    // of a GD DMA, into page 0x8c00d000 (the BIOS's library-handle scan), then frozen; the newest in the low word
+    logic [31:0]  src_prev;
+    logic [191:0] src_h;
+    logic         src_frz;
+    wire  [31:0]  src_d = dbg_pc - src_prev;
+    always_ff @(posedge clk) begin
+        if (ret_n) begin
+            src_prev <= dbg_pc;
+            if (!src_frz && (src_d > 32'd8)) src_h <= {src_h[159:0], src_prev};
+            if (ev_armed && !src_frz && dbg_pc[31:12] == 20'h8C00D) begin src_frz <= 1'b1; src_h <= {src_h[127:0], src_prev, dbg_pc}; end
+        end
+        if (!core_rst_n) begin src_h <= '0; src_frz <= 1'b0; src_prev <= '0; end
+    end
+    assign dbg_h = src_h;
 `elsif EV_IML4
     logic [21:0]  m4_q;
     logic [191:0] m4_h;
