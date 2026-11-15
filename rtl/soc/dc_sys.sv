@@ -143,6 +143,12 @@ module dc_sys #(
 `ifdef ISP_NOSORT
              , .ISP_AUTOSORT(1'b0)
 `endif
+`ifdef GPU_NOMODVOL
+             , .ISP_MODVOL(1'b0)                 // docs/audio-cuts.md: no modifier volumes (no shadows)
+`endif
+`ifdef GPU_NOYUV
+             , .GPU_YUV(2)                       // docs/audio-cuts.md: no YUV conversion in the texel decoders
+`endif
              ) u_top (
         .clk, .rst_n(core_rst_n), .man_rst_n,
         .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,

@@ -33,6 +33,7 @@
 module gpu_top #(
     parameter int L        = 2,
     parameter bit AUTOSORT = 1'b1,
+    parameter bit MODVOL   = 1'b1,              // modifier volumes (0: the volumes' triangles are dropped, no shadows; docs/audio-cuts.md)
     parameter int YUV      = 3,                 // the texel decoders' YUV conversion: 3 tables (8 M10K), 1 logic, 0 DSP blocks
     parameter bit INTERIM  = 1'b0,              // simulation only: the interim ISP commands on ta_area 3
     parameter bit VLONG    = 1'b0               // the read-out asks for 32-beat reads (dc_vmem)
@@ -274,7 +275,7 @@ module gpu_top #(
     logic        ao_valid, ao_pass;             // the TSP's answer for a pixel: written (the alpha test)
     logic [9:0]  ao_pix;
     logic        sh_v, sh_pt;
-    isp_tile #(.L(L), .AUTOSORT(AUTOSORT)) u_isp (
+    isp_tile #(.L(L), .AUTOSORT(AUTOSORT), .MODVOL(MODVOL)) u_isp (
         .clk, .rst, .in_valid(i_v), .in_ready(isp_ready), .in_op(i_op), .in_tx(i_tx), .in_ty(i_ty),
         .in_bgz(i_w ? r_bg_z[30:0] : cw[47:17]), .in_trans(i_w ? w_trans : cw[15]), .in_pt(i_w && w_pt), .in_presort(i_w && w_ps), .in_keep(i_w && w_kp), .in_first(i_w ? w_first : cw[16]),
         .in_x0(cw[67:48]), .in_y0(cw[87:68]), .in_x1(cw[107:88]), .in_y1(cw[127:108]), .in_x2(cw[147:128]), .in_y2(cw[167:148]),

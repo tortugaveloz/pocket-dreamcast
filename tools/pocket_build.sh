@@ -21,6 +21,13 @@ if [ -n "$BRINGUP" ]; then
   echo "set_global_assignment -name VERILOG_MACRO \"BIOS_HASH=$(python3 -I $T/tools/bringup_hash.py "$BRINGUP")\"" >> $D/project/dreamcast.qsf
 fi
 [ -n "$AICA_NULL" ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_NULL=1"' >> $D/project/dreamcast.qsf       # the console without the sound block (docs/apf.md)
+# the cuts that make room for the real sound block (docs/audio-cuts.md): each one on unless its CUT_* is 0; the build with AICA_NULL has no sound block and none of them
+if [ -z "$AICA_NULL" ]; then
+  [ "${CUT_FILT:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_NOFILT=1"' >> $D/project/dreamcast.qsf       # no low-pass filter in the channels
+  [ "${CUT_LFO:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_NOLFO=1"' >> $D/project/dreamcast.qsf         # no pitch / amplitude LFO
+  [ "${CUT_YUV:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NOYUV=1"' >> $D/project/dreamcast.qsf          # no YUV conversion in the texel decoders
+  [ "${CUT_MODVOL:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NOMODVOL=1"' >> $D/project/dreamcast.qsf    # no modifier volumes
+fi
 [ -n "$DBG_OVERLAY" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_OVERLAY=1"' >> $D/project/dreamcast.qsf   # the CPU's PC and the interrupt status as squares over the picture
 [ -n "$EXTRA_QSF" ] && cat "$EXTRA_QSF" >> $D/project/dreamcast.qsf       # an experiment's extra assignments (a file of .qsf lines)
 [ -n "$PHASE_PS" ] && sed -i "s/\"7000 ps\"/\"$PHASE_PS ps\"/" $D/target/dc_pll.v

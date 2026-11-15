@@ -213,7 +213,8 @@ module isp_tile #(
             p0_v <= 1'b0; cst <= '0; issuing <= 1'b0; k <= '0;
         end else begin
             if (tri_acc) begin
-                p0_v <= !(in_mv && in_void && MODVOL); cst <= 2'd0; p0_bias <= in_bias; p0_mv <= in_mv && MODVOL && !kind;
+                p0_v <= !(in_mv && (in_void || !MODVOL)); cst <= 2'd0;      // MODVOL = 0: the modifier volumes' triangles are dropped
+                p0_bias <= in_bias; p0_mv <= in_mv && MODVOL && !kind;
                 p0_x[0] <= in_x0; p0_y[0] <= in_y0; p0_x[1] <= in_x1; p0_y[1] <= in_y1; p0_x[2] <= in_x2; p0_y[2] <= in_y2;
                 p0_meta <= {in_ze, in_z0, in_dzx, in_dzy, in_tag, in_cmp, in_zwd};
             end else if (p0_v) case (cst)
