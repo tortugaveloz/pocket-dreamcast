@@ -88,6 +88,7 @@ module dc_top #(
     output logic [63:0] ext_wr_data,
     output logic [7:0]  ext_wr_be,
     output logic        ext_wr_burst,
+    output logic        ext_wr_mp, ext_wr_oc, ext_wr_hr, ext_wr_fl,   // the head's address class (Maple, on-chip peripherals, Holly's registers, flash), decided when it enters the queue
     output logic        ext_wr_last,
     input  logic        ext_wr_ready,
     // ---- interrupts of the blocks not built: ISTNRM events (pulses; OR-ed with the GPU's), ISTEXT lines, ISTERR events
@@ -228,6 +229,7 @@ module dc_top #(
         logic [63:0] d;
         logic [7:0]  be;
         logic        burst, last;
+        logic        pmp, poc, phr, pfl;                // the address class for dc_sys (not the decode of a register in front of its handshake)
     } wq_t;
     wq_t        h, wq_s, w_in;
     logic [1:0] wq_n;
@@ -237,11 +239,18 @@ module dc_top #(
     wire  h_v  = wq_n != 2'd0;
     wire  push = (wr_req || dma_wr_req) && wr_ready;
     assign dma_wr_ready = wr_ready && !wr_req;
+    function automatic logic [3:0] pcls(input logic [28:3] a);          // {Maple, on-chip, Holly's registers, flash}
+        logic mp;
+        mp = a[28:8] == 21'h5F6C;
+        return {mp, a[28:23] == 6'h3F, a[28:16] == 13'h005F && a[15:11] >= 5'b01101 && !mp, a[28:17] == 12'h010};
+    endfunction
     always_comb begin
         if (wr_req || !dma_wr_req) begin
+            {w_in.pmp, w_in.poc, w_in.phr, w_in.pfl} = pcls(wr_addr[28:3]);
             w_in.t = dec(wr_addr[28:3], 1'b1, wr_burst);
             w_in.a = wr_addr[28:3]; w_in.d = wr_data; w_in.be = wr_be; w_in.burst = wr_burst; w_in.last = wr_last;
         end else begin
+            {w_in.pmp, w_in.poc, w_in.phr, w_in.pfl} = pcls(dma_wr_addr);
             w_in.t = dec(dma_wr_addr, 1'b1, dma_wr_burst);
             w_in.a = dma_wr_addr; w_in.d = dma_wr_data; w_in.be = dma_wr_be; w_in.burst = dma_wr_burst; w_in.last = dma_wr_last;
         end
@@ -286,6 +295,7 @@ module dc_top #(
     assign ext_wr_req   = h_v && h.t == T_EXT && !rd_wait_ext;
     assign ext_wr_addr  = h.a;       assign ext_wr_data = h.d; assign ext_wr_be = h.be;
     assign ext_wr_burst = h.burst;   assign ext_wr_last = h.last;
+    assign ext_wr_mp = h.pmp; assign ext_wr_oc = h.poc; assign ext_wr_hr = h.phr; assign ext_wr_fl = h.pfl;
     assign ta_valid     = h_v && h.t == T_TA;
     // The interim ISP commands are up to 6 beats and a store-queue burst is 4: an interim packet is 64 bytes (SQ0 then
     // SQ1) and ends with the burst whose address has bit 5 set. The YUV area ends a packet with every burst.

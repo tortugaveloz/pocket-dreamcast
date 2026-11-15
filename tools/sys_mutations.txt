@@ -1,7 +1,9 @@
 # dc_sys and dc_bmux (rtl/soc/dc_sys.sv, rtl/mem/dc_bmux.sv): name @@ file (in rtl/soc) @@ old @@ new ; SYS=1 tools/soc_mutate.sh
 sys_flash_rd_base @@ dc_sys.sv @@ {2'b00, rd_flash, rd_rom ? @@ {2'b00, 1'b0, rd_rom ? 
 sys_flash_wr_base @@ dc_sys.sv @@ {2'b00, 1'b1, 4'b0, ext_wr_addr[16:3]} @@ {2'b00, 1'b0, 4'b0, ext_wr_addr[16:3]}
-sys_flash_wr_decode @@ dc_sys.sv @@ wire         wr_flash = ext_wr_addr[28:17] == 12'h010; @@ wire         wr_flash = ext_wr_addr[28:17] == 12'h011;
+sys_flash_wr_decode @@ dc_top.sv @@ a[28:17] == 12'h010} @@ a[28:17] == 12'h011}
+sys_wr_class_oc @@ dc_top.sv @@ return {mp, a[28:23] == 6'h3F, @@ return {mp, a[28:23] == 6'h3E,
+sys_wr_class_hr @@ dc_top.sv @@ a[15:11] >= 5'b01101 && !mp @@ a[15:11] >= 5'b01110 && !mp
 sys_flash_rd_decode @@ dc_top.sv @@ rs_flash <= rd_addr[28:17] == 12'h010; @@ rs_flash <= rd_addr[28:17] == 12'h011;
 sys_rom_burst_last @@ dc_sys.sv @@ (!xburst || xcnt == 2'd3) : bm_rd_last; @@ (!xburst || xcnt == 2'd3) : 1'b1;
 sys_loader_main @@ dc_sys.sv @@ mwr_main[3] = ld_main; @@ mwr_main[3] = 1'b1;
