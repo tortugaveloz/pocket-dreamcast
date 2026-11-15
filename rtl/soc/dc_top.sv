@@ -229,6 +229,7 @@ module dc_top #(
         logic [63:0] d;
         logic [7:0]  be;
         logic        burst, last;
+        logic [7:0]  t1;                                // t as one hot: the head's dispatch tests are one flag each
         logic        pmp, poc, phr, pfl;                // the address class for dc_sys (not the decode of a register in front of its handshake)
     } wq_t;
     wq_t        h, wq_s, w_in;
@@ -247,11 +248,11 @@ module dc_top #(
     always_comb begin
         if (wr_req || !dma_wr_req) begin
             {w_in.pmp, w_in.poc, w_in.phr, w_in.pfl} = pcls(wr_addr[28:3]);
-            w_in.t = dec(wr_addr[28:3], 1'b1, wr_burst);
+            w_in.t = dec(wr_addr[28:3], 1'b1, wr_burst); w_in.t1 = 8'd1 << dec(wr_addr[28:3], 1'b1, wr_burst);
             w_in.a = wr_addr[28:3]; w_in.d = wr_data; w_in.be = wr_be; w_in.burst = wr_burst; w_in.last = wr_last;
         end else begin
             {w_in.pmp, w_in.poc, w_in.phr, w_in.pfl} = pcls(dma_wr_addr);
-            w_in.t = dec(dma_wr_addr, 1'b1, dma_wr_burst);
+            w_in.t = dec(dma_wr_addr, 1'b1, dma_wr_burst); w_in.t1 = 8'd1 << dec(dma_wr_addr, 1'b1, dma_wr_burst);
             w_in.a = dma_wr_addr; w_in.d = dma_wr_data; w_in.be = dma_wr_be; w_in.burst = dma_wr_burst; w_in.last = dma_wr_last;
         end
     end
@@ -282,21 +283,21 @@ module dc_top #(
     logic        c_rd_req, c_rd_burst, c_rd_ready, c_rd_valid;
     logic [22:3] c_rd_addr;
     logic        c_wr_req, c_wr_ready;
-    assign c_wr_req   = h_v && h.t == T_VRAM;
+    assign c_wr_req   = h_v && h.t1[T_VRAM];
     wire  c_wr_go     = c_wr_req && c_wr_ready;
 
     // ---- write dispatch from the head of the queue (not to a target whose read request is still waiting)
     wire rd_wait_ram = rs == R_REQ && rs_t == T_RAM;
     wire rd_wait_ext = rs == R_REQ && rs_t == T_EXT;
     logic rd_uses_reg;                                   // rs == R_PVR0 || rs == R_PVR1, a register (a clock after the state R_REQ of a register read): it selects the register address (decoded by the GPU)
-    assign ram_wr_req   = h_v && h.t == T_RAM && !rd_wait_ram;
+    assign ram_wr_req   = h_v && h.t1[T_RAM] && !rd_wait_ram;
     assign ram_wr_addr  = h.a[23:3]; assign ram_wr_data = h.d; assign ram_wr_be = h.be;
     assign ram_wr_burst = h.burst;   assign ram_wr_last = h.last;
-    assign ext_wr_req   = h_v && h.t == T_EXT && !rd_wait_ext;
+    assign ext_wr_req   = h_v && h.t1[T_EXT] && !rd_wait_ext;
     assign ext_wr_addr  = h.a;       assign ext_wr_data = h.d; assign ext_wr_be = h.be;
     assign ext_wr_burst = h.burst;   assign ext_wr_last = h.last;
     assign ext_wr_mp = h.pmp; assign ext_wr_oc = h.poc; assign ext_wr_hr = h.phr; assign ext_wr_fl = h.pfl;
-    assign ta_valid     = h_v && h.t == T_TA;
+    assign ta_valid     = h_v && h.t1[T_TA];
     // The interim ISP commands are up to 6 beats and a store-queue burst is 4: an interim packet is 64 bytes (SQ0 then
     // SQ1) and ends with the burst whose address has bit 5 set. The YUV area ends a packet with every burst.
     assign ta_data      = h.d;
@@ -305,7 +306,7 @@ module dc_top #(
     // 32-bit registers: the word is in the half the byte enables select; narrower writes write the whole register
     wire   h_hi   = |h.be[7:4];
     wire   [31:0] h_word = h_hi ? h.d[63:32] : h.d[31:0];
-    assign reg_we    = h_v && h.t == T_PVR && !rd_uses_reg;
+    assign reg_we    = h_v && h.t1[T_PVR] && !rd_uses_reg;
     logic [31:0] pv [6];
     always_ff @(posedge clk) begin
         if (reg_we) case (reg_addr)
@@ -323,14 +324,14 @@ module dc_top #(
     assign reg_wdata = h_word;
     assign reg_re    = rd_uses_reg;
     assign reg_addr  = rd_uses_reg ? {rs_a[12:3], rs == R_PVR1} : {h.a[12:3], h_hi};
-    wire   sb_we     = h_v && h.t == T_SB;
+    wire   sb_we     = h_v && h.t1[T_SB];
     // The sound block: one 32-bit access at a time on its main-CPU port, the word a read's address names (the CPU
     // gives bit 2 of a single read) or the word of the write at the head of the queue. The answer is used a clock
     // later (a_done), with the request down in that clock.
     logic        s_req, s_ack, a_irq, a_done;
     logic [31:0] s_rdata, a_q;
     wire         a_rd = rs == R_REQ && rs_t == T_AICA;
-    wire         a_wr = h_v && h.t == T_AICA && !a_rd;
+    wire         a_wr = h_v && h.t1[T_AICA] && !a_rd;
     wire  [28:3] a_a  = a_rd ? rs_a : h.a;
     logic        g2_gnt;                         // a DMA word is on the port (the CPU's access waits)
     wire         g2_go = g2_s_req && !(a_rd || a_wr) && !g2_gnt && !a_done;
@@ -355,17 +356,10 @@ module dc_top #(
         .ram_req(snd_req), .ram_we(snd_we), .ram_be(snd_be), .ram_addr(snd_addr), .ram_wdata(snd_wdata),
         .ram_ack(snd_ack), .ram_rdata(snd_rdata), .cd_l, .cd_r, .rtc_set, .rtc_val,
         .smp_valid(aud_valid), .out_l(aud_l), .out_r(aud_r));
-    always_comb begin
-        case (h.t)
-            T_RAM:   pop = ram_wr_req && ram_wr_ready;
-            T_EXT:   pop = ext_wr_req && ext_wr_ready;
-            T_TA:    pop = ta_valid && ta_ready;
-            T_PVR:   pop = reg_we;
-            T_VRAM:  pop = c_wr_go;
-            T_AICA:  pop = a_done && !a_rd;
-            default: pop = h_v;                 // T_SB (written now), T_NUL (dropped)
-        endcase
-    end
+    // (the head's target as flags: an AND-OR instead of a case on a 3-bit field)
+    assign pop = (h.t1[T_RAM]  && ram_wr_req && ram_wr_ready) || (h.t1[T_EXT]  && ext_wr_req && ext_wr_ready) || (h.t1[T_TA]   && ta_valid && ta_ready) ||
+                 (h.t1[T_PVR]  && reg_we)                     || (h.t1[T_VRAM] && c_wr_go)                   || (h.t1[T_AICA] && a_done && !a_rd) ||
+                 ((h.t1[T_SB] || h.t1[T_NUL]) && h_v);          // T_SB (written now), T_NUL (dropped)
 
     // ============================================================================================ system block subset
     logic [63:0] sb_rdata;

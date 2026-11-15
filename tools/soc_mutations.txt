@@ -30,6 +30,6 @@ aica_ram_as_registers @@ dc_top.sv @@ g2_gnt ? g2_s_sel : {a_a[23], !a_a[23] && 
 aica_read_low_word @@ dc_top.sv @@ a_rd ? rs_a2 : h_hi @@ a_rd ? 1'b0 : h_hi
 aica_write_low_word @@ dc_top.sv @@ a_rd ? rs_a2 : h_hi @@ a_rd ? rs_a2 : 1'b0
 aica_write_all_bytes @@ dc_top.sv @@ a_rd ? 4'b1111 : h_hi ? h.be[7:4] : h.be[3:0] @@ 4'b1111
-aica_write_not_waited @@ dc_top.sv @@ T_AICA:  pop = a_done && !a_rd; @@ T_AICA:  pop = h_v;
+aica_write_not_waited @@ dc_top.sv @@ (h.t1[T_AICA] && a_done && !a_rd) @@ (h.t1[T_AICA] && h_v)
 aica_line_on_bit_0 @@ dc_top.sv @@ {2'b00, a_irq, 1'b0} @@ {3'b000, a_irq}
 aica_read_low_lane @@ dc_top.sv @@ out_d <= {a_q, a_q}; @@ out_d <= {32'd0, a_q};
