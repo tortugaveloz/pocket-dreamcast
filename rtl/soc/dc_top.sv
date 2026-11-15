@@ -254,7 +254,7 @@ module dc_top #(
     end
 
     // ============================================================================================ read state
-    typedef enum logic [2:0] { R_IDLE, R_REQ, R_WAIT, R_PVR1, R_PVR2, R_RET } rst_t;
+    typedef enum logic [2:0] { R_IDLE, R_REQ, R_WAIT, R_PVR0, R_PVR1, R_PVR2, R_RET } rst_t;
     rst_t        rs;
     tgt_t        rs_t;
     logic [28:3] rs_a;
@@ -279,7 +279,7 @@ module dc_top #(
     // ---- write dispatch from the head of the queue (not to a target whose read request is still waiting)
     wire rd_wait_ram = rs == R_REQ && rs_t == T_RAM;
     wire rd_wait_ext = rs == R_REQ && rs_t == T_EXT;
-    logic rd_uses_reg;                                   // rs_t == T_PVR && (rs == R_REQ || rs == R_PVR1), a register: it selects the register address (decoded by the GPU)
+    logic rd_uses_reg;                                   // rs == R_PVR0 || rs == R_PVR1, a register (a clock after the state R_REQ of a register read): it selects the register address (decoded by the GPU)
     assign ram_wr_req   = h_v && h.t == T_RAM && !rd_wait_ram;
     assign ram_wr_addr  = h.a[23:3]; assign ram_wr_data = h.d; assign ram_wr_be = h.be;
     assign ram_wr_burst = h.burst;   assign ram_wr_last = h.last;
@@ -441,8 +441,9 @@ module dc_top #(
         out_v <= 1'b0; out_last <= 1'b0;
         if (rst) begin rs <= R_IDLE; rd_uses_reg <= 1'b0; end
         else begin
-            // (the next value of the state test: the register read is taken now, or it is in R_REQ and goes to R_PVR1)
-            rd_uses_reg <= (rs == R_IDLE && rd_req && rd_ready && dec(rd_addr[28:3], 1'b0, rd_burst) == T_PVR) || (rs == R_REQ && rs_t == T_PVR);
+            // (the next value of the state test, from registers alone: the read is in R_REQ and goes to R_PVR0, or it is in R_PVR0 and goes to R_PVR1;
+            //  the decode of the CPU's address and the cache's request were a path into it)
+            rd_uses_reg <= (rs == R_REQ && rs_t == T_PVR) || rs == R_PVR0;
             case (rs)
                 R_IDLE: if (rd_req && rd_ready) begin
                     rs <= R_REQ; rs_t <= dec(rd_addr[28:3], 1'b0, rd_burst); rs_a <= rd_addr[28:3]; rs_burst <= rd_burst;
@@ -453,12 +454,13 @@ module dc_top #(
                     T_RAM:  if (ram_rd_ready) rs <= R_WAIT;
                     T_EXT:  if (ext_rd_ready) rs <= R_WAIT;
                     T_VRAM: if (c_rd_ready) rs <= R_WAIT;
-                    T_PVR:  rs <= R_PVR1;
+                    T_PVR:  rs <= R_PVR0;
                     T_SB:   begin out_d <= sb_rdata; rs <= R_RET; end
                     T_AICA: if (a_done) begin out_d <= {a_q, a_q}; rs <= R_RET; end
                     default: begin out_d <= '1; rs <= R_RET; end
                 endcase
                 // the values that do not come from a memory are put together in the return register itself
+                R_PVR0: rs <= R_PVR1;
                 R_PVR1: begin out_d[31:0] <= reg_rdata; rs <= R_PVR2; end
                 R_PVR2: begin out_d[63:32] <= reg_rdata; rs <= R_RET; end
                 R_RET: begin
