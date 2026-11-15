@@ -290,10 +290,11 @@ module sh4_core
   logic ex_w0;  assign ex_w0 = e.v & e.u.wr0 & ~e.exc;
   logic hz_ld, hz_cr, hz_mac, hz_fp, hz_misc, blk, need_ds, stall, iss;
   logic e_ldw;  logic [4:0] e_ldi;
+  logic hz_ld_q;
   assign e_ldw = e.v & e.ef[4];
   assign e_ldi = e.pw1;
   always_comb begin
-    hz_ld  = e_ldw & ((u.use_a && ib0.pa == e_ldi) | (u.use_b && ib0.pb == e_ldi) | (u.use_r0 && ib0.pr == e_ldi));
+    hz_ld  = hz_ld_q;                    // (a register: the compare of the issue register's sources with EX's load destination, made a clock ahead)
     hz_cr  = |(cr_r_u & (cr_w_e | cr_w_m));
     hz_mac = (u.mac_rd & (u.mulk == MU_NONE || u.mulk == MU_CLR) & (mul_busy | mulk_in_e))
            | ((u.mac_rd | (u.mulk != MU_NONE)) & (cr_w_e[CR_MACH] | cr_w_e[CR_MACL] | cr_w_m[CR_MACH] | cr_w_m[CR_MACL]));
@@ -822,6 +823,8 @@ module sh4_core
   assign qc_10 = (((qc != '0) | ~pzw) & dc_i0) ? qr_d : qr_k;
   assign qc_11 = (((qc != '0) | ~pzw) & dc_i1) ? qr_d : qr_k;
 `ifdef VERILATOR
+  logic x_start_q; always_ff @(posedge clk) x_start_q <= x_start | rp_v;
+  always_ff @(posedge clk) if (!rst_any && !x_start_q && (e_ldw & ((u.use_a && ib0.pa == e_ldi) | (u.use_b && ib0.pb == e_ldi) | (u.use_r0 && ib0.pr == e_ldi))) != hz_ld_q) $error("load-use hazard register disagrees");
   always_ff @(posedge clk) if (!rst_any && !x_start && !fe_redir &&
       ((resp_ok ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00)) != qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw)))
     $error("queue count candidates disagree");
@@ -856,7 +859,7 @@ module sh4_core
 
   always_ff @(posedge clk) begin
     if (rst_any) begin
-      e.v <= 1'b0; m.v <= 1'b0; m_p0.en <= 1'b0; m_p1.en <= 1'b0; w_p0.en <= 1'b0; w_p1.en <= 1'b0; ib0.v <= 1'b0; e_kill <= 1'b0;   // (valid bits only)
+      hz_ld_q <= 1'b0; e.v <= 1'b0; m.v <= 1'b0; m_p0.en <= 1'b0; m_p1.en <= 1'b0; w_p0.en <= 1'b0; w_p1.en <= 1'b0; ib0.v <= 1'b0; e_kill <= 1'b0;   // (valid bits only)
       sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF;
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 12'h20 : 12'h0;
@@ -867,6 +870,10 @@ module sh4_core
     end else begin
       // ---------------------------------------------------------------- pipeline registers
       if (dec_take) ib0 <= d_ent;
+      // the load-use hazard of the next clock: EX holds this clock's issue (its destination, ib0.pw1, if it is a load) and ib0 the
+      // instruction DEC hands over now; both are known here, the late `iss` and `dec_take` only choose
+      hz_ld_q <= iss & ~x_start & ~rp_v & u.wr1 & ~ib0_ex & dec_take &
+                 ((d_ent.u.use_a && d_ent.pa == ib0.pw1) | (d_ent.u.use_b && d_ent.pb == ib0.pw1) | (d_ent.u.use_r0 && d_ent.pr == ib0.pw1));
       ib0.v <= ib0_vn;
       if (x_start) ib0.pr <= 5'd23;             // R15 is read through the R0 port for SGR (ib0 is discarded at x_fire)
       e <= e_n; if (x_start | rp_v) e.v <= 1'b0;          // (every use of a bundle's fields is qualified by its valid bit)
