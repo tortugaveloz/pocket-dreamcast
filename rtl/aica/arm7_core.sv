@@ -99,7 +99,7 @@ module arm7_core (
             <= {e_mul, e_swp, e_mrs, e_msr, e_dp, e_dprs, e_ls, e_lm, e_b, e_swi, e_und};
     wire       noshift = ir[11:7] == 5'd0 && ir[6:5] == LSL;
 
-    logic cond;
+    logic cond, cond_q;                         // cond_q: the condition as it was in S_PD (the flags do not change between the fetch and the decode)
     always_comb begin
         unique case (ir[31:29])
             3'd0: cond = fz;
@@ -202,7 +202,7 @@ module arm7_core (
         else                     dcost = 5'd2;
         chg = 5'd0;
         if (st == S_FETCH && m_ack) chg = take_fiq || take_irq ? 5'd3 : 5'd1;
-        if (st == S_DEC && cond)    chg = dcost;
+        if (st == S_DEC && cond_q)  chg = dcost;
         if (st == S_M1 && res != 32'd0 && mt) chg = 5'd1;
     end
     always_ff @(posedge clk) begin
@@ -306,7 +306,7 @@ module arm7_core (
                 end else
                     st <= S_PD;
             end
-            S_PD: st <= S_DEC;
+            S_PD: begin st <= S_DEC; cond_q <= cond; end
             S_DEC: begin
                 // operands
                 ra    <= (rn == 4'd15 || d_b || d_swi || d_und) ? {pcinc, 2'b00} : paq;
@@ -318,7 +318,7 @@ module arm7_core (
                 aop   <= ir[24:21];
                 bsel  <= 2'd0;
                 lbyte <= 1'b0;
-                if (!cond)
+                if (!cond_q)
                     st <= S_FETCH;
                 else if (d_und || d_swi) begin                 // the link value: this instruction's address + 8, less 4
                     xk   <= d_swi ? K_SWI : K_UND;

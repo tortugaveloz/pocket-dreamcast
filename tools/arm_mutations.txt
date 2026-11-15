@@ -93,7 +93,7 @@ pace_no_brake @@ arm7_core.sv @@ assign m_req   = (st == S_FETCH && go) || st ==
 pace_credit_wraps @@ arm7_core.sv @@ 6'(cyc && cr != 6'sd31) @@ 6'(cyc) @@ rand
 pace_fetch_free @@ arm7_core.sv @@ chg = take_fiq || take_irq ? 5'd3 : 5'd1; @@ chg = take_fiq || take_irq ? 5'd3 : 5'd0; @@ rand
 pace_interrupt_as_an_instruction @@ arm7_core.sv @@ chg = take_fiq || take_irq ? 5'd3 : 5'd1; @@ chg = 5'd1; @@ rand
-pace_failed_condition_charged @@ arm7_core.sv @@ if (st == S_DEC && cond)    chg = dcost; @@ if (st == S_DEC)    chg = dcost; @@ rand
+pace_failed_condition_charged @@ arm7_core.sv @@ if (st == S_DEC && cond_q)  chg = dcost; @@ if (st == S_DEC)    chg = dcost; @@ rand
 pace_undefined @@ arm7_core.sv @@ if (d_und)               dcost = 5'd3; @@ if (d_und)               dcost = 5'd2; @@ rand
 pace_swi @@ arm7_core.sv @@ else if (d_swi)          dcost = 5'd2; @@ else if (d_swi)          dcost = 5'd1; @@ rand
 pace_mla @@ arm7_core.sv @@ dcost = 5'd1 + 5'(ir[21]); @@ dcost = 5'd1; @@ rand
@@ -115,3 +115,5 @@ pd_skipped @@ arm7_core.sv @@                     st <= S_PD; @@                
 class_mrs_msr_swapped @@ arm7_core.sv @@ <= {e_mul, e_swp, e_mrs, e_msr, @@ <= {e_mul, e_swp, e_msr, e_mrs, @@ rand
 class_dp_dprs_swapped @@ arm7_core.sv @@ e_msr, e_dp, e_dprs, e_ls, e_lm, e_b, e_swi, e_und}; @@ e_msr, e_dprs, e_dp, e_ls, e_lm, e_b, e_swi, e_und}; @@ rand
 class_ls_lm_swapped @@ arm7_core.sv @@ e_ls, e_lm, e_b, e_swi, e_und}; @@ e_lm, e_ls, e_b, e_swi, e_und}; @@ rand
+
+cond_taken_late @@ arm7_core.sv @@ S_PD: begin st <= S_DEC; cond_q <= cond; end @@ S_PD: begin st <= S_DEC; cond_q <= 1'b1; end @@ rand
