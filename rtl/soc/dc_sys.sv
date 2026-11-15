@@ -505,6 +505,16 @@ module dc_sys #(
         if (!core_rst_n) begin pc_cnt <= '0; pc_smp <= '0; end
     end
     assign dbg_h = {pc_cnt, pc_smp};
+`elsif EV_HANG
+    // macro EV_HANG: where the CPU stopped: {the PC now (32), the issue/FPU state dbg_st (32), the retiring cycles (32), the interrupt pending/mask bits dbg_ic (32),
+    // the cycles since the last retirement (32, saturating), the PC of the last retirement (32)}
+    logic [31:0] hg_cnt, hg_idle, hg_last;
+    always_ff @(posedge clk) begin
+        if (ret_n != 2'd0) begin hg_cnt <= hg_cnt + 32'd1; hg_idle <= '0; hg_last <= dbg_pc; end
+        else if (hg_idle != 32'hFFFFFFFF) hg_idle <= hg_idle + 32'd1;
+        if (!core_rst_n) begin hg_cnt <= '0; hg_idle <= '0; hg_last <= '0; end
+    end
+    assign dbg_h = {dbg_pc, dbg_st, hg_cnt, dbg_ic[31:0], hg_idle, hg_last};
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};
