@@ -126,19 +126,20 @@ module dc_onchip (
     // (the step itself a clock after the decision, from registers: the prescaler is seen one clock later still by every channel, 30 ns of the 100 MHz
     //  at most, and the counters are as accurate as before at every rate a program can set)
     logic        hit_k;
-    logic [1:0]  ph_q;
-    always_ff @(posedge clk) begin hit_k <= hit_a; ph_q <= ph; if (rst) hit_k <= 1'b0; end
-    wire  [31:0] cnt_q = ph_q == 2'd0 ? tcnt0 : ph_q == 2'd1 ? tcnt1 : tcnt2;
-    wire  [31:0] cor_q = ph_q == 2'd0 ? tcor0 : ph_q == 2'd1 ? tcor1 : tcor2;
-    wire         zero_k = cnt_q == 32'd0;
+    logic [2:0]  ph_o;                          // the channel of the step, one hot (hit_k is never set for the phase 3)
+    always_ff @(posedge clk) begin hit_k <= hit_a; ph_o <= {ph == 2'd2, ph == 2'd1, ph == 2'd0}; if (rst) hit_k <= 1'b0; end
+    wire  [31:0] cnt_q = ({32{ph_o[0]}} & tcnt0) | ({32{ph_o[1]}} & tcnt1) | ({32{ph_o[2]}} & tcnt2);
+    wire  [31:0] cor_q = ({32{ph_o[0]}} & tcor0) | ({32{ph_o[1]}} & tcor1) | ({32{ph_o[2]}} & tcor2);
+    // (zero of each counter, then chosen: the choice does not come before the compare)
+    wire         zero_k = (ph_o[0] && tcnt0 == 32'd0) || (ph_o[1] && tcnt1 == 32'd0) || (ph_o[2] && tcnt2 == 32'd0);
     wire  [31:0] new_k = zero_k ? cor_q : cnt_q - 32'd1;
     always_comb begin
         n0 = tcnt0; n1 = tcnt1; n2 = tcnt2; r0 = tcr0; r1 = tcr1; r2 = tcr2;
-        if (hit_k) case (ph_q)
-            2'd0: begin n0 = new_k; if (zero_k) r0[8] = 1'b1; end
-            2'd1: begin n1 = new_k; if (zero_k) r1[8] = 1'b1; end
-            default: begin n2 = new_k; if (zero_k) r2[8] = 1'b1; end
-        endcase
+        if (hit_k) begin
+            if (ph_o[0]) begin n0 = new_k; if (zero_k) r0[8] = 1'b1; end
+            if (ph_o[1]) begin n1 = new_k; if (zero_k) r1[8] = 1'b1; end
+            if (ph_o[2]) begin n2 = new_k; if (zero_k) r2[8] = 1'b1; end
+        end
     end
     always_ff @(posedge clk) begin
         pre <= pre + 13'd1;
