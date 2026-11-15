@@ -136,13 +136,14 @@ module dc_sys #(
     logic [1:0]  snd_be;
     logic [19:0] snd_addr;
     logic [15:0] snd_wdata, snd_rdata;
-    // (area options of the Pocket build: ISP_L1 / ISP_L2 put one / two pixels a clock through the ISP, ISP_NOSORT drops the translucent and punch-through layers: the game's windows, logos and sprites are drawn with them, so a build that is to show a game needs the layers and ISP_L2 pays for them)
+    // (options of the Pocket build: the ISP takes two pixels a clock by default (ISP_L1: one, ISP_L4: four) and keeps the translucent and punch-through layers; ISP_NOSORT, an area experiment that is NOT for a build meant to show a game, drops them: the games' windows, logos and sprites are drawn with those layers)
     dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS), .VID_LONG(VID_LONG)
 `ifdef ISP_L1
              , .ISP_L(1)
-`endif
-`ifdef ISP_L2
-             , .ISP_L(2)
+`elsif ISP_L4
+             , .ISP_L(4)
+`else
+             , .ISP_L(2)                                    // the default of the Pocket build: two pixels a clock, with the translucent and punch-through layers (autosort)
 `endif
 `ifdef ISP_NOSORT
              , .ISP_AUTOSORT(1'b0)
