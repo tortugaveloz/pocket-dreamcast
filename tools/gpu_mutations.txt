@@ -86,7 +86,7 @@ ta_k_centre @@ gpu_ta.sv @@ + $signed({10'b0, m0r}) + 14'sd3; @@ + $signed({10'b
 ta_cull @@ gpu_ta.sv @@ wire         d_neg_eff = dneg != par_t; @@ wire         d_neg_eff = dneg; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_uclip_out @@ gpu_ta.sv @@ kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1) @@ kill_box <= bempty @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_uclip_in @@ gpu_ta.sv @@ lx1 <= g_uc == 2'd2 ? smin({6'b0, r_clip_x}, ux1) @@ lx1 <= g_uc == 2'd3 ? smin({6'b0, r_clip_x}, ux1) @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
-ta_isp_limit @@ gpu_ta.sv @@ || ({1'b0, itp} + 18'd1 > {1'b0, r_isp_limit}) || itp[16]; @@ || itp[16]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_isp_limit @@ gpu_ta.sv @@ || ({1'b0, itp} >= {1'b0, r_isp_limit}) || itp[16]; @@ || itp[16]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_bias @@ gpu_ta.sv @@ bias[1] = !incl(!dy12n && !dy12z, dy12z, dx12n); @@ bias[1] = !incl(!dy12n && !dy12z, dy12z, !dx12n); @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_umask @@ gpu_ta.sv @@ wire  [24:0] u0m = clampu ? qa[24:0] : (qa[24:0] & umask); @@ wire  [24:0] u0m = qa[24:0]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_off_zero @@ gpu_ta.sv @@ 4'd11: eb <= {offon ? qb[31:0] : 32'd0, qa[31:0]}; @@ 4'd11: eb <= {qb[31:0], qa[31:0]}; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
@@ -245,8 +245,9 @@ ow_pt_trans_after @@ gpu_olw.sv @@ else if (!no_trn) begin ph <= 2'd2; st <= W_P
 # fog: the table's factor in the front end (tb_front), the two fog colours (tb_tsp), the registers (tb_gpu)
 fg_prod_bits @@ tsp_front.sv @@ fg_p3 <= {1'b1, f2[22:11]} * fog_m; @@ fg_p3 <= {1'b1, f2[21:10]} * fog_m; @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
 fg_exp_bias @@ tsp_front.sv @@ - 11'sd127 + 11'(fog_e); @@ - 11'sd126 + 11'(fog_e); @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
+fg_exp_carry_bias @@ tsp_front.sv @@ fg_x3b <= $signed({3'b0, e2}) - 11'sd126 + 11'(fog_e); @@ fg_x3b <= $signed({3'b0, e2}) - 11'sd125 + 11'(fog_e); @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
 fg_exp_den @@ tsp_front.sv @@ - 11'sd127 + 11'(fog_e); @@ - 11'sd127; @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
-fg_carry @@ tsp_front.sv @@ x = fg_x3 + $signed({10'd0, fg_p3[20]}); @@ x = fg_x3; @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
+fg_carry @@ tsp_front.sv @@ x = fg_p3[20] ? fg_x3b : fg_x3; @@ x = fg_x3; @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
 fg_mant_sel @@ tsp_front.sv @@ mant = fg_p3[20] ? fg_p3[19:8] : fg_p3[18:7]; @@ mant = fg_p3[18:7]; @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
 fg_zero_den @@ tsp_front.sv @@ if (fog_m == 8'd0 || x < 0) @@ if (x < 0) @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done
 fg_lo_clamp @@ tsp_front.sv @@ if (fog_m == 8'd0 || x < 0) @@ if (fog_m == 8'd0 || x < 1) @@ front @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_front/Vtsp_front +seed=$s | tail -1; done

@@ -482,7 +482,7 @@ module gpu_ta import gpu_ta_pkg::*; (
         bx0 <= nx0; bx1 <= nx1; by0 <= ny0; by1 <= ny1;
         bempty <= px0 > px1 || py0 > py1 || lempty || tx0 > lx1 || lx0 > tx1 || ty0 > ly1 || ly0 > ty1;
         kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1)
-                    || ({1'b0, itp} + 18'd1 > {1'b0, r_isp_limit}) || itp[16];
+                    || ({1'b0, itp} >= {1'b0, r_isp_limit}) || itp[16];
     end
     wire         d_neg_eff = dneg != par_t;
     assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box;

@@ -441,7 +441,7 @@ module tsp_front #(
     end
     // table fog, stages 3-8, then carried to stage 15
     logic [20:0] fg_p3;                           // 1/w's mantissa * the density's: Q2.19 in [1, 4)
-    logic signed [10:0] fg_x3;                    // the exponents' sum
+    logic signed [10:0] fg_x3, fg_x3b;            // the exponents' sum, and the sum plus one (the one the product's carry adds, ready before it)
     logic [6:0]  fg_i4;
     logic [7:0]  fg_f4, fg_f5, fg_f6, fg_h6, fg_h7, fg_t8, fg_t15;
     logic [15:0] fg_q;
@@ -452,7 +452,8 @@ module tsp_front #(
         logic signed [10:0] x; logic [11:0] mant;
         fg_p3 <= {1'b1, f2[22:11]} * fog_m;
         fg_x3 <= $signed({3'b0, e2}) - 11'sd127 + 11'(fog_e);
-        x = fg_x3 + $signed({10'd0, fg_p3[20]}); mant = fg_p3[20] ? fg_p3[19:8] : fg_p3[18:7];
+        fg_x3b <= $signed({3'b0, e2}) - 11'sd126 + 11'(fog_e);
+        x = fg_p3[20] ? fg_x3b : fg_x3; mant = fg_p3[20] ? fg_p3[19:8] : fg_p3[18:7];
         if (fog_m == 8'd0 || x < 0) {fg_i4, fg_f4} <= '0;
         else if (x > 7) {fg_i4, fg_f4} <= '1;
         else {fg_i4, fg_f4} <= {x[2:0], mant};
