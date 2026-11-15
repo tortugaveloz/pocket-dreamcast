@@ -515,6 +515,19 @@ module dc_sys #(
         if (!core_rst_n) begin hg_cnt <= '0; hg_idle <= '0; hg_last <= '0; end
     end
     assign dbg_h = {dbg_pc, dbg_st, hg_cnt, dbg_ic[31:0], hg_idle, hg_last};
+`elsif EV_JMP
+    // macro EV_JMP: the last three jumps (the PC changed by more than one instruction pair): {from, to} each, the newest first
+    logic [31:0]  jm_prev;
+    logic [191:0] jm_h;
+    wire  [31:0]  jm_d = dbg_pc - jm_prev;
+    always_ff @(posedge clk) begin
+        if (ret_n != 2'd0) begin
+            jm_prev <= dbg_pc;
+            if (jm_d > 32'd6) jm_h <= {jm_prev, dbg_pc, jm_h[191:64]};
+        end
+        if (!core_rst_n) begin jm_prev <= '0; jm_h <= '0; end
+    end
+    assign dbg_h = jm_h;
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};
