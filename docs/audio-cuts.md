@@ -44,6 +44,13 @@ and, where there is one, in the whole system. 1 ALM is about 1.5 ALUT here.
 Cuts already in the baseline the main session measures (`router_ns.qsf`'s `ISP_NOSORT=1`: no translucent or punch-through
 layers) are not mine and are not counted here.
 
+| 8 | **888 packed read-out** (`GPU_NO888P`: four pixels in three words; a frame buffer set to that mode is shown as 0888) | `gpu_fbread` 389 -> 350 ALUT (-26 ALMs) | pictures in the 24-bit packed mode are wrong; 0555, 565 and 0888 are unchanged (Sonic uses 565) |
+| 9 | **Noise voices** (`AICA_NONOISE`: the noise bit is read as 0) | `aica_chan` 1,202 -> 1,189 ALUT | a channel set to noise plays the sound memory's data instead; explosions, wind and hi-hats made with the noise generator are silent or wrong |
+| 10 | **The 44.1 -> 48 kHz resampler holds the newest sample** (`AUD_HOLD`) | `dc_resamp` 193 -> 67 ALUT (-84 ALMs) | no interpolation: every ninth or tenth sample is repeated, the images of that are audible as a slight roughness in high frequencies |
+
+(8-10 are switched by `CUT_888P`, `CUT_NOISE`, `CUT_HOLD`; the benches that compare with a model of the full behaviour, `tb_resamp` and the packed
+mode of `tb_video`, run on the default build.)
+
 ### Tried and not taken
 
 * **The sound CPU answered a clock later, from a register** (`ed04a7c`, reverted in `18121dd`): the SDRAM's word reached the
