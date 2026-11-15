@@ -237,8 +237,11 @@ module arm7_core (
         pa_re = 1'b0; pa_r = m_rdata[19:16];
         pb_re = 1'b0; pb_r = m_rdata[3:0]; pb_u = 1'b0;
         unique case (st)
-            S_FETCH: begin
-                pa_re = m_ack; pb_re = m_ack;
+            // the registers the instruction names are read in the clock after its fetch (S_PD), from the instruction register: the fetched
+            // word came from the SDRAM straight into the register RAM's read addresses (-0.27 ns in a whole-system fit); S_DEC takes them as before
+            S_PD: begin
+                pa_re = 1'b1; pa_r = ir[19:16];
+                pb_re = 1'b1; pb_r = ir[3:0];
             end
             S_DEC: begin
                 pa_re = 1'b1;
