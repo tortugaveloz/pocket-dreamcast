@@ -63,7 +63,12 @@ module aica_chan (
             aica_ram4 u (.clk, .ra, .q({R[2 * j + 1], R[2 * j]}), .be, .wa(rw_ch), .d({rw_data, rw_data}));
         end
     endgenerate
-    wire        kyonb = R[0][14], noise = R[0][10], loop = R[0][9];
+    wire        kyonb = R[0][14], loop = R[0][9];
+`ifdef AICA_NONOISE
+    wire        noise = 1'b0;                                      // no noise voices (docs/audio-cuts.md): the noise bit is read as 0
+`else
+    wire        noise = R[0][10];
+`endif
     wire [1:0]  fmt = R[0][8:7];
     wire [22:0] sa = {R[0][6:0], R[1]};
     wire [15:0] lsa = R[2], lea = R[3];

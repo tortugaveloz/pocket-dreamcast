@@ -83,7 +83,11 @@ struct AicaModel {
     void fetch(unsigned c, Chan &s, unsigned p, bool to_prev) {
         const uint16_t *R = reg[c];
         unsigned fmt = (R[0] >> 7) & 3, sa = (R[0] & 0x7f) << 16 | R[1];
+#ifdef NONOISE
+        bool noise = false;                             // no noise voices (docs/audio-cuts.md)
+#else
         bool noise = R[0] & 0x400;
+#endif
         int v = 0;
         if (fmt == 0) v = (int16_t)(noise ? lfsr & 0xffff : mem16(sa + 2 * p - (to_prev ? 2 : 0)));
         else if (fmt == 1) {

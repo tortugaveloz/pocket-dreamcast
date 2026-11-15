@@ -24,6 +24,9 @@ fi
 # the cuts that make room for the real sound block (docs/audio-cuts.md): each one on unless its CUT_* is 0; the build with AICA_NULL has no sound block and none of them
 if [ -z "$AICA_NULL" ]; then
   [ "${CUT_FILT:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_NOFILT=1"' >> $D/project/dreamcast.qsf       # no low-pass filter in the channels
+  [ "${CUT_NOISE:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_NONOISE=1"' >> $D/project/dreamcast.qsf       # no noise voices
+  [ "${CUT_888P:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NO888P=1"' >> $D/project/dreamcast.qsf          # no 888 packed read-out
+  [ "${CUT_HOLD:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "AUD_HOLD=1"' >> $D/project/dreamcast.qsf            # the resampler holds the sample (no interpolation)
   [ "${CUT_LFO:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_NOLFO=1"' >> $D/project/dreamcast.qsf         # no pitch / amplitude LFO
   [ "${CUT_YUV:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NOYUV=1"' >> $D/project/dreamcast.qsf          # no YUV conversion in the texel decoders
   [ "${CUT_ISPL1:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "ISP_L1=1"' >> $D/project/dreamcast.qsf           # the ISP at one pixel a clock

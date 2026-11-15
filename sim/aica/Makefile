@@ -19,7 +19,7 @@ build_chan/Vaica_chan: $(CHAN) tb_chan.cpp aica_model.h
 # the channels as the Pocket builds them: no low-pass filter, no LFOs (docs/audio-cuts.md); the model with NOFILT and NOLFO
 chan_cut: build_chan_cut/Vaica_chan
 build_chan_cut/Vaica_chan: $(CHAN) tb_chan.cpp aica_model.h
-	$(VERILATOR) $(VFLAGS) --public-flat-rw -DAICA_NOFILT -DAICA_NOLFO -CFLAGS -DNOFILT -CFLAGS -DNOLFO --top-module aica_chan --Mdir build_chan_cut $(CHAN) tb_chan.cpp
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -DAICA_NOFILT -DAICA_NOLFO -DAICA_NONOISE -CFLAGS -DNOFILT -CFLAGS -DNOLFO -CFLAGS -DNONOISE --top-module aica_chan --Mdir build_chan_cut $(CHAN) tb_chan.cpp
 # the registers, timers, interrupts and clocks against the model (aica_reg_model.h)
 REG = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_reg.sv
 reg: build_reg/Vaica_reg
@@ -50,13 +50,13 @@ build_top_nofx/Vaica_top: $(TOP) tb_top.cpp aica_model.h aica_dsp_model.h aica_m
 # the whole block as the Pocket builds it: FX = 0, no filter, no LFOs (make top_cut)
 top_cut: build_top_cut/Vaica_top
 build_top_cut/Vaica_top: $(TOP) tb_top.cpp aica_model.h aica_dsp_model.h aica_mix_model.h
-	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -DAICA_NOFILT -DAICA_NOLFO -CFLAGS -DNOFX -CFLAGS -DNOFILT -CFLAGS -DNOLFO --top-module aica_top --Mdir build_top_cut $(TOP) tb_top.cpp
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -DAICA_NOFILT -DAICA_NOLFO -DAICA_NONOISE -CFLAGS -DNOFX -CFLAGS -DNOFILT -CFLAGS -DNOLFO -CFLAGS -DNONOISE --top-module aica_top --Mdir build_top_cut $(TOP) tb_top.cpp
 
 # the same bench with the sound RAM behind the SDRAM controller and the chip model (make top_sdr; run build_top_sdr/Vaica_sdr)
 # the same with FX = 0 (as the Pocket builds it: the effects DSP's 12-clock answer limit does not apply) and the cut features switched off in the model
 top_sdr_cut: build_top_sdr_cut/Vaica_sdr
 build_top_sdr_cut/Vaica_sdr: $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp ../mem/sdram_chip.h aica_model.h aica_dsp_model.h aica_mix_model.h
-	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -DAICA_NOFILT -DAICA_NOLFO -CFLAGS -DSDR -CFLAGS -DNOFX -CFLAGS -DNOFILT -CFLAGS -DNOLFO -CFLAGS -I$(CURDIR)/../mem --top-module aica_sdr --Mdir build_top_sdr_cut $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -DAICA_NOFILT -DAICA_NOLFO -DAICA_NONOISE -CFLAGS -DSDR -CFLAGS -DNOFX -CFLAGS -DNOFILT -CFLAGS -DNOLFO -CFLAGS -DNONOISE -CFLAGS -I$(CURDIR)/../mem --top-module aica_sdr --Mdir build_top_sdr_cut $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp
 top_sdr: build_top_sdr/Vaica_sdr
 build_top_sdr/Vaica_sdr: $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp ../mem/sdram_chip.h aica_model.h aica_dsp_model.h aica_mix_model.h
 	$(VERILATOR) $(VFLAGS) --public-flat-rw -CFLAGS -DSDR -CFLAGS -I$(CURDIR)/../mem --top-module aica_sdr --Mdir build_top_sdr $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp
