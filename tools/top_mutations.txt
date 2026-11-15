@@ -9,7 +9,7 @@ high_half_bytes_low @@ aica_top.sv @@ hi ? c_be[3:2] : c_be[1:0] @@ c_be[1:0] @@
 high_half_same_address @@ aica_top.sv @@ {c_addr, hi} @@ {c_addr, 1'b0} @@ top
 low_half_not_kept @@ aica_top.sv @@ lo_q <= ram_rdata; @@ lo_q <= 16'd0; @@ top
 high_half_skipped @@ aica_top.sv @@ st   <= |c_be[3:2] ? HI : DONE; @@ st   <= DONE; @@ top
-ack_to_both @@ aica_top.sv @@ m_ack_q <= c_ack && !own && !rst; @@ m_ack_q <= c_ack && !rst; @@ top
+ack_to_both @@ aica_top.sv @@ assign m_ack   = c_ack && !own; @@ assign m_ack   = c_ack; @@ top
 sweep_no_effect_levels @@ aica_top.sv @@ sw == 12'h81f ? 12'hc00 @@ sw == 12'h7ff ? 12'hc00 @@ top
 sweep_no_dsp @@ aica_top.sv @@ if (sw == (FX != 0 ? 12'heff : 12'h81f)) st <= IDLE; @@ if (sw == 12'h81f) st <= IDLE; @@ top
 sweep_from_channel_1 @@ aica_top.sv @@ st <= SWEEP; sw <= '0; @@ st <= SWEEP; sw <= 12'h020; @@ top
