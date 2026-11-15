@@ -132,6 +132,7 @@ module dc_g1 (
     logic [2:0]  kconst;
     // the packet's checks, registers (the bytes they read come with the first three words of the packet, long before the decode)
     logic [7:0]  opc;
+    logic        o_fin0, o_71, o_11, o_12, o_13, o_14, o_15, o_20, o_30, o_40;     // the opcode's class, one flag each
     logic        f_11a, f_11b, f_toc, f_ses, f_scd;
     logic        scd_f0;                        // CD_SCD's format 0 (100 bytes: the Q bits spread one to a byte); format 1 is 14 bytes
     logic [7:0]  nbytes;
@@ -259,39 +260,39 @@ module dc_g1 (
         case (g)
             G_INFO: if (br_v) begin dtype <= br_q[7:0]; ntoc <= br_q[15:8]; nsess <= br_q[23:16]; secnum <= br_q[7:0] | 8'h02; g <= G_IDLE; end
             G_DEC: begin
-                case (opc)
-                    8'h00, 8'h70: finish(8'd0);
-                    8'h71: begin kconst <= 3'd1; nbytes <= 8'd6; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST;
+                case (1'b1)                                            // (the opcode as one-hot flags, registered with it)
+                    o_fin0: finish(8'd0);
+                    o_71: begin kconst <= 3'd1; nbytes <= 8'd6; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST;
                         secnum[3:0] <= (dtype == 8'h80 || dtype == 8'h20) ? 4'd1 : 4'd2; end    // the drive spun up: PAUSE (a GD-ROM or an XA disc), else STANDBY
-                    8'h11: begin
+                    o_11: begin
                         if (f_11a) begin kconst <= 3'd2; nbytes <= 8'd8; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
                         else if (f_11b) begin kconst <= 3'd3; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
                         else finish(8'h50);
                     end
-                    8'h12: begin
+                    o_12: begin
                         if (f_11b) begin ireason <= 8'd0; cyl <= 16'd10; fl <= 9'd5; rp <= 9'd0; status <= 8'h58; intrq <= 1'b1; g <= G_OUTW; end
                         else finish(8'h50);
                     end
-                    8'h13: begin kconst <= 3'd5; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
-                    8'h14: begin
+                    o_13: begin kconst <= 3'd5; nbytes <= 8'd10; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST; end
+                    o_14: begin
                         if (f_toc) begin k_sect <= 1'b0; ses_beat <= 1'b0; start_fill(INFO_B + (pb[1][0] ? 21'd64 : 21'd0), 7'd51); end
                         else finish(8'h50);
                     end
-                    8'h15: begin
+                    o_15: begin
                         if (f_ses) begin
                             k_sect <= 1'b0; ses_beat <= 1'b1; ses_n <= pb[2];
                             start_fill(INFO_B + 21'd129 + 21'(pb[2][2:1]), 7'd1);        // 0x408 + 4n: the beat 129 + n / 2, the half n[0]
                         end else finish(8'h50);
                     end
-                    8'h20, 8'h21: finish(8'd0);
-                    8'h30: begin
+                    o_20: finish(8'd0);
+                    o_30: begin
                         fad <= pfad; scnt <= pcnt; sbeat <= 9'd0;
                         beats_s <= pb[1][4] ? 9'd294 : 9'd256;
                         soffb <= pb[1][4] ? 2'd0 : (pb[1][6] && dtype == 8'h20) ? 2'd3 : 2'd2;
                         k_sect <= 1'b1; ses_beat <= 1'b0;
                         if (pcnt == 16'd0) finish(8'd0); else g <= G_NEED;
                     end
-                    8'h40: begin
+                    o_40: begin
                         // (the drive answers a length it does not know with an error: 14 for format 1, 100 for format 0, exactly)
                         if (f_scd) begin
                             kconst <= 3'd4; scd_f0 <= pb[1] == 8'd0; nbytes <= pb[4]; wp <= 9'd0; k_sect <= 1'b0; g <= G_CONST;
@@ -372,6 +373,11 @@ module dc_g1 (
     assign irq_cmd = intrq && !nien;
     always_ff @(posedge clk) begin
         opc   <= op == 8'hA0 ? pb[0] : 8'hFF;
+        begin
+            logic [7:0] opn; opn = op == 8'hA0 ? pb[0] : 8'hFF;
+            o_fin0 <= opn == 8'h00 || opn == 8'h70; o_71 <= opn == 8'h71; o_11 <= opn == 8'h11; o_12 <= opn == 8'h12; o_13 <= opn == 8'h13;
+            o_14 <= opn == 8'h14; o_15 <= opn == 8'h15; o_20 <= opn == 8'h20 || opn == 8'h21; o_30 <= opn == 8'h30; o_40 <= opn == 8'h40;
+        end
         f_11a <= pb[2] == 8'd18 && pb[4] == 8'd8;
         f_11b <= pb[2] == 8'd0 && pb[4] == 8'd10;
         f_toc <= pb[1] < ntoc;
