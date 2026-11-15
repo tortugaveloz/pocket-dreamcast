@@ -247,7 +247,9 @@ int main(int argc, char **argv) {
     // The channels' LFOs are not reset, and they go on while the registers are being cleared after it (docs/aica.md
     // 8.3): the model takes them from the machine here, once, between two samples
     while (!window() && !bad) clk();
+#ifndef NOLFO
     for (unsigned c = 0; c < 64; c++) { unsigned q = R->RV(u_chan__DOT__u_l__DOT__m)[c]; cm->ch[c].lfo_phase = q >> 10 & 0xff; cm->ch[c].lfo_cnt = q & 0x3ff; }
+#endif
     // 3. the registers: some channels (never the first and the last), the effect levels (the CD's in the odd seeds),
     //    the ring at 0x80000, a DSP program in steps 4-119 with coefficients for 8-115 and 60 of the 64 addresses
     unsigned nch = 4 + rn(13);

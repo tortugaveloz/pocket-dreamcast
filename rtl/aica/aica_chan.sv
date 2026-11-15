@@ -72,10 +72,19 @@ module aica_chan (
     wire        lpslnk = R[5][14], lfore = R[7][15];
     wire [10:0] fns = R[6][10:0];
     wire [1:0]  pws = R[7][9:8], aws = R[7][4:3];
+    `ifdef AICA_NOLFO
+    wire [2:0]  pd = 3'd0, ad = 3'd0;                              // no pitch or amplitude LFO (docs/audio-cuts.md): the depths read as 0
+`else
     wire [2:0]  pd = R[7][7:5], ad = R[7][2:0];
+`endif
     wire [3:0]  il = R[8][7:4], disdl = R[9][11:8];
     wire [4:0]  pan = R[9][4:0], qres = R[10][4:0];
-    wire        voff = R[10][6], lpoff = R[10][5];
+    wire        voff = R[10][6];
+`ifdef AICA_NOFILT
+    wire        lpoff = 1'b1;                                      // no low-pass filter (docs/audio-cuts.md): every channel is as if its filter were off
+`else
+    wire        lpoff = R[10][5];
+`endif
 
     // ---- the channels' state
     logic [17:0] lq, fracq;  logic [15:0] posq, prevq, curq, lcurq;  logic [14:0] adsq, lstepq;
@@ -141,10 +150,14 @@ module aica_chan (
     wire [7:0] ptri  = (lpx[7] ? ~{lpx[6:0], 1'b0} : {lpx[6:0], 1'b0}) ^ 8'h80;
     wire [7:0] atri  = lph[7] ? ~{lph[6:0], 1'b0} : {lph[6:0], 1'b0};
     logic [7:0] pw, aw;
+`ifdef AICA_NOLFO
+    always_comb begin pw = 8'd0; aw = 8'd0; end
+`else
     always_comb begin
         case (pws) 2'd0: pw = lph; 2'd1: pw = {lph[7], {7{~lph[7]}}}; 2'd2: pw = ptri; default: pw = lfsr[7:0]; endcase
         case (aws) 2'd0: aw = lph; 2'd1: aw = {8{lph[7]}};            2'd2: aw = atri; default: aw = lfsr[7:0]; endcase
     end
+`endif
 
     // ---- level: envelope + total level + amplitude LFO, as exponent and mantissa. Free-running registers: every
     //      input is steady from C1 on and the first use (F4, V1) comes more than four clocks later
@@ -260,10 +273,14 @@ module aica_chan (
             X_SA:   xv = 27'(sa);
             X_CUR:  xv = 27'(signed'(curq));
             X_POS:  xv = 27'(posq);
+`ifndef AICA_NOFILT
             X_Y1:   xv = 27'(signed'(y1q));
+`endif
             X_ACCL: xv = 27'(accl);
             X_ACCR: xv = 27'(accr);
+`ifndef AICA_NOFILT
             X_FEG:  xv = 27'(e_feg);
+`endif
             X_V:    xv = 27'(signed'(v));
             default: xv = '0;
         endcase
@@ -275,10 +292,12 @@ module aica_chan (
             Y_LSA:  yv = 27'(lsa);
             Y_C:    yv = 27'(yc);
             Y_PREV: yv = 27'(signed'(prevq));
+`ifndef AICA_NOFILT
             Y_Y1:   yv = 27'(signed'(y1q));
             Y_Y2:   yv = 27'(signed'(y2q));
             Y_TGT:  yv = 27'(tgt);
             Y_STP:  yv = stp_v ? 27'd1 << stp_lg : '0;
+`endif
             Y_TSH:  yv = fmt == 2'd0 ? {t[25:0], 1'b0} : fmt == 2'd2 ? {1'b0, t[26:1]} : t;
             Y_ADS:  yv = 27'(adsq);
             Y_V:    yv = 27'(signed'(v));
@@ -302,15 +321,19 @@ module aica_chan (
         if (la) case (am)
             A_FNS:  ma <= 27'(fns ^ 11'h400);
             A_MP:   ma <= mp[26:0];
+`ifndef AICA_NOFILT
             A_T16:  ma <= 27'($signed(tc16));
+`endif
             default: ma <= res;
         endcase
         if (lb) case (bs)
             B_OH:   mb <= 19'd1 << (oct ^ 4'h8);
             B_PW:   mb <= 19'(signed'(pw));
             B_FRAC: mb <= {1'b0, fracq};
+`ifndef AICA_NOFILT
             B_M9:   mb <= {11'd1, e_feg[7:0]};
             B_Q:    mb <= 19'(qres);
+`endif
             B_MANT: mb <= 19'(mant);
             B_N:    mb <= 19'({nib_c[2:0], 1'b1});
             default: mb <= 19'(adtab);
@@ -396,7 +419,11 @@ module aica_chan (
             CI0: begin sub = 1; la = 1; lb = 1; bs = B_FRAC; nx = CI1; end
             CI1: begin xm = XM_0; lt = 1; nx = CI2; end
             CI2: begin ly = 1; nx = CI3; end
+`ifdef AICA_NOFILT
+            CI3: begin lt = 1; la = 1; ly = 1; lb = 1; bs = B_MANT; nx = V1; end
+`else
             CI3: begin lt = 1; la = 1; ly = 1; ys = Y_Y1; if (lpoff) begin lb = 1; bs = B_MANT; nx = V1; end else nx = F0; end
+`endif
             // ADPCM: one decoder step for each sample the position advances. t = the position, y = 1
             A0: begin w_prev = 1; d_prev = curq; lt = 1; ly = 1; ys = Y_LEA; nx = A1; end
             A1: begin sub = 1; ly = 1; ys = Y_LSA; nx = res[26] ? CLS : loop ? A2 : CEND; end
@@ -413,6 +440,7 @@ module aica_chan (
             D3: begin sub = nq[3]; lt = 1; ly = 1; nx = D4; end
             D4: begin w_cur = 1; d_cur = tc16; w_lcur = eq_lsa; xm = XM_0; lt = 1; nx = D5; end
             D5: begin w_ads = 1; w_lstep = eq_lsa; nx = ANX; end
+`ifndef AICA_NOFILT
             // the filter: y1 + f * (in - y1) + q * (y1 - y2). t = in, y = y1
             F0: begin sub = 1; la = 1; lb = 1; bs = B_M9; lx = 1; xs = X_Y1; ly = 1; ys = Y_Y2; nx = F1; end
             F1: begin sub = 1; la = 1; lb = 1; bs = B_Q; nx = F2; end
@@ -420,10 +448,16 @@ module aica_chan (
             F3: begin lt = 1; ly = 1; nx = F4; end
             F4: begin lt = 1; nx = F5; end
             F5: begin la = 1; am = A_T16; lb = 1; bs = B_MANT; nx = V1; end
+`endif
             // level and sends: the product shifted three ways
             V1: begin w_y = !lpoff; nx = V2; end
             V2: begin ly = 1; ymute = disdl == 4'd0 || pl == 4'd15; lx = 1; xs = X_ACCL; nx = V3; end
             V3: begin lacl = 1; ly = 1; ymute = disdl == 4'd0 || pr == 4'd15; lx = 1; xs = X_ACCR; rsel = 1; nx = V4; end
+`ifdef AICA_NOFILT
+            V4: begin lacr = 1; ly = 1; nx = V5; end
+            V5: begin mix_we = il != 4'd0; nx = E1; end
+            E1: begin w_e = 1; nx = NX; end                                             // the amplitude's envelope is ready in eg_r
+`else
             V4: begin lacr = 1; ly = 1; lx = 1; xs = X_FEG; nx = V5; end
             V5: begin mix_we = il != 4'd0; ly = 1; ys = Y_TGT; nx = E1; end
             // the envelopes: the amplitude's is ready in eg_r; the filter's steps towards its target. t = it, y = target
@@ -431,6 +465,7 @@ module aica_chan (
             E2: begin sub = !fneg; lt = !fzero; ly = 1; ys = Y_TGT; nx = fzero ? E4 : E3; end
             E3: begin sub = 1; nx = E4; end
             E4: begin w_g = 1; nx = NX; end
+`endif
             CEND: begin w_e = 1; d_e = {1'b0, 1'b1, e_st, 10'h3ff}; w_g = 1; d_g = {e_fs, e_feg}; nx = NX; end
             CCL: begin w_e = 1; d_e = {1'b0, 1'b0, eq[11:0]}; nx = NX; end
             NX: begin w_l = 1; nx = ch == 6'd63 ? FIN0 : C0; end
@@ -457,8 +492,10 @@ module aica_chan (
             CI1: shn <= 6'd18;
             D1: shn <= 6'd3;
             D2: shn <= 6'd8;
+`ifndef AICA_NOFILT
             F1: shn <= 6'd9 + 6'(e_feg[12:8] ^ 5'h1f);
             F2: shn <= 6'd5;
+`endif
             V1: shn <= shl;
             V2: shn <= shr;
             V3: shn <= shm;
@@ -482,7 +519,11 @@ module aica_chan (
                 e_feg <= kon_c ? R[11][12:0] : gq[12:0];
                 if (mon_me) begin
                     mon_lp <= lp_q; mon_act <= act_q; mon_sgc <= eq[11:10]; mon_eg <= eq[9:0];
+`ifdef AICA_NOFILT
+                    mon_fs <= 2'd0; mon_feg <= 13'd0; mon_ca <= posq;
+`else
                     mon_fs <= gq[14:13]; mon_feg <= gq[12:0]; mon_ca <= posq;
+`endif
                 end
             end
             C7: begin advz <= thi == 9'd0; adv1 <= thi == 9'd1; acnt <= t[20:18]; end
@@ -493,8 +534,10 @@ module aica_chan (
             A3, ANX: acnt <= acnt - 3'd1;
             D0: nq <= nib_c;
             E1: begin fneg <= res[26]; fzero <= res == '0; if (mon_me) clr_pend <= mon_clr; end
+`ifndef AICA_NOFILT
             E2: begin reached <= 1'b1; ovs <= 1'b0; end
             E3: begin reached <= res == '0 || res[26] != fneg; ovs <= res != '0 && res[26] != fneg; end
+`endif
             CEND: begin ended <= 1'b1; if (mon_me) clr_pend <= mon_clr; end
             CCL: clr_pend <= mon_clr;
             NX: ch <= ch + 6'd1;

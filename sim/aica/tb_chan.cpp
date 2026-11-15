@@ -114,7 +114,11 @@ int main(int argc, char **argv) {
         bool bad = (int16_t)d->out_l != m.out_l || (int16_t)d->out_r != m.out_r;
         for (unsigned i = 0; i < 16; i++) bad |= mix[i] != m.mixs[i];
         bool mbad = d->mon_act != before.active || d->mon_lp != before.lp || d->mon_sgc != before.eg_state || d->mon_eg != before.eg ||
-                    d->mon_fs != before.feg_state || d->mon_feg != before.feg || (before.active && d->mon_ca != before.pos);
+                    
+#ifndef NOFILT
+                    d->mon_fs != before.feg_state || d->mon_feg != before.feg ||
+#endif
+                    (before.active && d->mon_ca != before.pos);
         if (bad || mbad) {
             printf("seed %u: DIFFERENCE at sample %u: out %d %d, model %d %d%s\n", seed, t, (int16_t)d->out_l, (int16_t)d->out_r, m.out_l, m.out_r, mbad ? " (monitor)" : "");
             for (unsigned i = 0; i < 16; i++) if (mix[i] != m.mixs[i]) printf("  send %u: %d, model %d\n", i, mix[i], m.mixs[i]);

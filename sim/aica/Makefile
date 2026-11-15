@@ -16,6 +16,10 @@ CHAN = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_chan.sv
 chan: build_chan/Vaica_chan
 build_chan/Vaica_chan: $(CHAN) tb_chan.cpp aica_model.h
 	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module aica_chan --Mdir build_chan $(CHAN) tb_chan.cpp
+# the channels as the Pocket builds them: no low-pass filter, no LFOs (docs/audio-cuts.md); the model with NOFILT and NOLFO
+chan_cut: build_chan_cut/Vaica_chan
+build_chan_cut/Vaica_chan: $(CHAN) tb_chan.cpp aica_model.h
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -DAICA_NOFILT -DAICA_NOLFO -CFLAGS -DNOFILT -CFLAGS -DNOLFO --top-module aica_chan --Mdir build_chan_cut $(CHAN) tb_chan.cpp
 # the registers, timers, interrupts and clocks against the model (aica_reg_model.h)
 REG = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_reg.sv
 reg: build_reg/Vaica_reg
@@ -42,6 +46,11 @@ build_top/Vaica_top: $(TOP) tb_top.cpp aica_model.h aica_dsp_model.h aica_mix_mo
 top_nofx: build_top_nofx/Vaica_top
 build_top_nofx/Vaica_top: $(TOP) tb_top.cpp aica_model.h aica_dsp_model.h aica_mix_model.h
 	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -CFLAGS -DNOFX --top-module aica_top --Mdir build_top_nofx $(TOP) tb_top.cpp
+
+# the whole block as the Pocket builds it: FX = 0, no filter, no LFOs (make top_cut)
+top_cut: build_top_cut/Vaica_top
+build_top_cut/Vaica_top: $(TOP) tb_top.cpp aica_model.h aica_dsp_model.h aica_mix_model.h
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -DAICA_NOFILT -DAICA_NOLFO -CFLAGS -DNOFX -CFLAGS -DNOFILT -CFLAGS -DNOLFO --top-module aica_top --Mdir build_top_cut $(TOP) tb_top.cpp
 
 # the same bench with the sound RAM behind the SDRAM controller and the chip model (make top_sdr; run build_top_sdr/Vaica_sdr)
 top_sdr: build_top_sdr/Vaica_sdr

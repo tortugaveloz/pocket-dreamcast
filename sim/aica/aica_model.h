@@ -100,7 +100,11 @@ struct AicaModel {
 
     void key_on(unsigned c, Chan &s) {
         s.active = true; s.eg_state = 0; s.eg = 0x280;
+#ifdef NOFILT
+        s.feg_state = 0; s.feg = 0;                      // no filter envelope (docs/audio-cuts.md)
+#else
         s.feg_state = 0; s.feg = reg[c][11] & 0x1fff;
+#endif
         s.pos = 0; s.frac = 0; s.prev = s.cur = 0; s.adstep = 127; s.y1 = s.y2 = 0;      // the loop's saved decoder state stays
     }
 
@@ -112,7 +116,11 @@ struct AicaModel {
         if (kx) {
             bool kb = R[0] & 0x4000;
             if (kb && (!s.active || s.eg_state == 3)) { key_on(c, s); kon = true; }
+#ifdef NOFILT
+            else if (!kb && s.active) s.eg_state = 3;
+#else
             else if (!kb && s.active) s.eg_state = s.feg_state = 3;
+#endif
         }
         // the LFO runs always
         unsigned lfo = s.lfo_phase;                     // the sample uses the phase before its step
@@ -128,6 +136,9 @@ struct AicaModel {
         } else {
             unsigned inc = (fns ^ 0x400) << (oct ^ 8);
             unsigned pws = (R[7] >> 8) & 3, pd = (R[7] >> 5) & 7;
+#ifdef NOLFO
+            pd = 0;                                     // no pitch LFO (docs/audio-cuts.md)
+#endif
             if (pd) {
                 unsigned x = (lfo + 64) & 0xff;
                 int pw = pws == 0 ? (int8_t)lfo : pws == 1 ? (lfo < 128 ? 127 : -128)
@@ -187,6 +198,7 @@ struct AicaModel {
         }
         if (s.eg_state == 1 && s.eg >= ((R[5] >> 5) & 31) << 5) s.eg_state = 2;
         if (s.eg > 0x3bf) { s.eg = 0x3ff; s.active = false; }
+#ifndef NOFILT
         {
             unsigned frate = s.feg_state == 0 ? (R[16] >> 8) & 31 : s.feg_state == 1 ? R[16] & 31
                            : s.feg_state == 2 ? (R[17] >> 8) & 31 : R[17] & 31;
@@ -208,8 +220,12 @@ struct AicaModel {
             smp = clamp16(s.y1 + asr((int64_t)m9 * (smp - s.y1), sh) + asr((int64_t)(R[10] & 31) * (s.y1 - s.y2), 5));
             s.y2 = s.y1; s.y1 = smp;
         }
+#endif
 
         unsigned as = (R[7] >> 3) & 3, ad = R[7] & 7, att = 0;
+#ifdef NOLFO
+        ad = 0;                                         // no amplitude LFO (docs/audio-cuts.md)
+#endif
         if (!(R[10] & 0x40)) {
             unsigned aw = as == 0 ? lfo : as == 1 ? (lfo < 128 ? 0 : 255) : as == 2 ? (lfo < 128 ? 2 * lfo : 511 - 2 * lfo)
                         : lfsr & 0xff;
