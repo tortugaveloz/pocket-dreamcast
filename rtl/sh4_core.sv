@@ -166,7 +166,7 @@ module sh4_core
 
   // redirect requests, registered
   logic        rr_e_v, rr_i_v, rp_v, rp_wait, miss;
-  logic        rr_e_dly, rr_i_dly, rr_keep;   // the redirecting branch has a delay slot: it is kept
+  logic        rr_keep;                       // the redirecting branch (rr_e_v: EX's, else rr_i_v: the issue's) has a delay slot: it is kept; a register of its own, from the same terms as rr_e_v / rr_i_v
   // static prediction in DEC (BRA / BSR, BT / BF backward): the redirect acts in the next cycle, once the delay slot is in DQ
   logic        rr_d_v, rr_d_dly, d_go, fe_dg, ib_flush, dq_keep;
   // ... and earlier still for a backward BT / BF without delay slot: predicted from the raw halfword as it is loaded into DQ
@@ -308,7 +308,6 @@ module sh4_core
   end
   assign need_ds = u.br & u.dly & ~ib0_ex;
   logic rr_any;  assign rr_any = rr_e_v | rr_i_v | rp_v;
-  assign rr_keep = rr_e_v ? rr_e_dly : rr_i_v & rr_i_dly;
   logic irq_hold;
   assign blk = srw_e | srw_m | (ib0.ds & rte_in_flight);
   assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~(dq_v & dec_ds));
@@ -860,7 +859,7 @@ module sh4_core
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
       qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
-      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
+      rr_e_v <= 1'b0; rr_i_v <= 1'b0; rr_keep <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
       if (dec_take) ib0 <= d_ent;
@@ -877,9 +876,9 @@ module sh4_core
 
       // ---------------------------------------------------------------- redirect requests (registered)
       rr_e_v <= br_redir & ~x_start & ~rp_v & ~miss;
-      rr_e_tgt <= re_tgt; rr_e_dly <= e.u.dly;
+      rr_e_tgt <= re_tgt;
+      rr_keep <= (br_redir & ~x_start & ~rp_v & ~miss) ? e.u.dly : (br_iss & ~x_start & u.dly);   // (rr_e_v ? EX's slot flag : rr_i_v & the issue's)
       rr_i_v <= br_iss & ~x_start;
-      rr_i_dly <= u.dly;
       // (while a DEC prediction waits for its slot, its branch is in ib0: no register-indirect branch is there)
       if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
         rr_id_tgt <= d_pc + 32'd4 + ((d_ir[15:13] == 3'b101) ? {{19{d_ir[11]}}, d_ir[11:0], 1'b0} : {{23{d_ir[7]}}, d_ir[7:0], 1'b0});
