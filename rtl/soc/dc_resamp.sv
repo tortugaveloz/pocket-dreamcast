@@ -26,6 +26,16 @@ module dc_resamp (
     logic [16:0] frac;
     logic signed [17:0] dd;
     logic signed [35:0] mp;
+`ifdef AUD_HOLD
+    // (docs/audio-cuts.md) the newest input sample is held and given at every output tick: no interpolation, no multiplier
+    always_ff @(posedge clk) begin
+        out_valid <= 1'b0;
+        acc <= tick ? acc + 27'd48000 - 27'd100000000 : acc + 27'd48000;
+        if (in_valid) begin s1l <= in_l; s1r <= in_r; end
+        if (tick) begin out_l <= s1l; out_r <= s1r; out_valid <= 1'b1; end
+        if (rst) begin acc <= '0; s1l <= '0; s1r <= '0; out_l <= '0; out_r <= '0; end
+    end
+`else
     always_ff @(posedge clk) begin
         out_valid <= 1'b0;
         acc <= tick ? acc + 27'd48000 - 27'd100000000 : acc + 27'd48000;
@@ -46,5 +56,6 @@ module dc_resamp (
         endcase
         if (rst) begin st <= T_IDLE; acc <= '0; ci <= 12'hFFF; s0l <= '0; s0r <= '0; s1l <= '0; s1r <= '0; out_l <= '0; out_r <= '0; end
     end
+`endif
 endmodule
 `default_nettype wire
