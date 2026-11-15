@@ -883,7 +883,7 @@ start:  LIT32   r14,0xBFFF0000
         CALL    ata_pkt
         CALL    ata_wait
         mov     r0,r2
-        ck32    r2,0x50,91
+        ck32    r2,0x40,91                    /* DRDY alone, as the reference emulator reports it after a command */
         LIT32   r1,0xA05F7088
         mov.b   @r1,r0
         extu.b  r0,r2
@@ -984,7 +984,7 @@ start:  LIT32   r14,0xBFFF0000
         fail    101
 4:      CALL    ata_wait
         mov     r0,r2
-        ck32    r2,0x50,102
+        ck32    r2,0x40,102
         CKA     0xA05F7418,0,103              /* the DMA is over */
         CKA     0xA05F7408,4096,137           /* the length register keeps what was written */
         CKA     0xA05F74F8,4096,138           /* GDLEND: the bytes transferred */

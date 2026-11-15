@@ -178,7 +178,9 @@ module dc_g1 (
     wire [7:0] cb1 = kconst == 3'd4 ? scdb({wp[7:0], 1'b1}, scd_f0) : cbyte(kconst, {wp[1:0], 1'b1});
 
     task automatic finish(input logic [7:0] e);
-        error <= e; ireason <= 8'd3; status <= e == 8'd0 ? 8'h50 : 8'h51; intrq <= 1'b1; g <= G_IDLE;
+        // a command that ended well leaves DRDY alone (0x40, as the reference emulator reports it): the game's drive server polls the alternate status
+        // after the last read's DMA and the sector read stalled there with 0x50 (DRDY + DSC)
+        error <= e; ireason <= 8'd3; status <= e == 8'd0 ? 8'h40 : 8'h51; intrq <= 1'b1; g <= G_IDLE;
     endtask
     task automatic present(input logic [8:0] words);
         ireason <= 8'd2; cyl <= {6'd0, words, 1'b0} ; fl <= words; rp <= 9'd0; status <= 8'h58; intrq <= 1'b1; g <= G_PIO;
