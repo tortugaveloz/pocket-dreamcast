@@ -30,6 +30,7 @@ module dc_top #(
     parameter bit TA_INTERIM = 1'b0,
     parameter int ISP_L      = 2,                // the ISP's pixels a clock (docs/gpu.md 4.4)
     parameter bit ISP_AUTOSORT = 1'b1,           // the translucent layers (0: for an area measurement only)
+    parameter bit AICA_FX    = 1'b0,             // the sound block's effects DSP and its output mixer (docs/audio-cuts.md): off in the Pocket's area budget
     parameter bit VID_LONG   = 1'b0              // the read-out asks for 32-beat reads of the video memory (dc_vmem's long read)
 ) (
     input  logic        clk,
@@ -319,7 +320,7 @@ module dc_top #(
     aica_null u_aica (.clk, .rst, .dbg_rt,
 `else
     assign dbg_rt = '0;
-    aica_top u_aica (.clk, .rst,
+    aica_top #(.FX(AICA_FX)) u_aica (.clk, .rst,
 `endif
         .s_req, .s_we(g2_gnt || !a_rd), .s_sel(g2_gnt ? g2_s_sel : {a_a[23], !a_a[23] && a_a[16]}),
         .s_be(g2_gnt ? 4'b1111 : a_rd ? 4'b1111 : h_hi ? h.be[7:4] : h.be[3:0]),

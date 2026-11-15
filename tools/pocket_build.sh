@@ -27,6 +27,7 @@ fi
 cd $D/project
 Q=$QUARTUS_BIN
 $Q/quartus_map dreamcast > syn.log 2>&1 || { grep "Error (" syn.log | head -10; echo "$tag s$seed: SYNTHESIS FAILED"; exit 1; }
+if [ -n "$MAP_ONLY" ]; then grep -h "Estimate of Logic utilization" syn.log; echo "$tag s$seed: synthesis only"; exit 0; fi   # MAP_ONLY=1: synthesis alone (the per-entity ALM estimates are in output_files/dreamcast.map.rpt)
 $Q/quartus_fit dreamcast > fit.log 2>&1 || { grep "Error (" fit.log | head -10; echo "$tag s$seed: FIT FAILED"; exit 1; }
 $Q/quartus_sta dreamcast > sta.log 2>&1 || true
 $Q/quartus_asm dreamcast > asm.log 2>&1 || true

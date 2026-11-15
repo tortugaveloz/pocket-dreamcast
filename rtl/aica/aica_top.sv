@@ -8,7 +8,9 @@
 //   * after reset, the copies of the registers that the blocks keep in their own RAMs (the channels' registers, the
 //     effect levels, the DSP's program) are written with 0 through the bus, as the registers block clears its own.
 // docs/aica.md 8.
-module aica_top (
+module aica_top #(
+    parameter FX = 1                            // 0: no effects DSP and no output mixer for it (docs/audio-cuts.md): the channels' sends go nowhere, the CD is not mixed
+) (
     input  logic        clk,
     input  logic        rst,
     // the main CPU's side: s_req with the rest held until s_ack; the data of a read in that clock
@@ -73,11 +75,23 @@ module aica_top (
                       .rw_data(w16), .mvol, .mono, .fx_l, .fx_r, .mem_req(ch_req), .mem_addr(ch_addr),
                       .mem_ack(ch_ack), .mem_data(ram_rdata), .smp_valid, .out_l, .out_r, .mix_we, .mix_sel, .mix_val,
                       .mon_ch, .mon_clr, .mon_lp, .mon_act(), .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca);
-    aica_dsp u_dsp (.clk, .rst, .tick, .dsp_we, .be(r_be), .addr(r_addr), .wdata(w16), .rbl, .rbp, .mix_we, .mix_sel,
-                    .mix_val, .mem_req(dsp_req), .mem_we(dsp_mwe), .mem_addr(dsp_addr), .mem_wdata(dsp_wdata),
-                    .mem_ack(dsp_ack), .mem_rdata(ram_rdata), .ef_addr, .ef_data, .run);
-    aica_mix u_mix (.clk, .rst, .run, .fx_we, .be(r_be), .addr(r_addr[6:2]), .wdata(w16), .mono, .ef_addr, .ef_data,
-                    .cd_l, .cd_r, .fx_l, .fx_r);
+    generate if (FX != 0) begin : g_fx
+        aica_dsp u_dsp (.clk, .rst, .tick, .dsp_we, .be(r_be), .addr(r_addr), .wdata(w16), .rbl, .rbp, .mix_we, .mix_sel,
+                        .mix_val, .mem_req(dsp_req), .mem_we(dsp_mwe), .mem_addr(dsp_addr), .mem_wdata(dsp_wdata),
+                        .mem_ack(dsp_ack), .mem_rdata(ram_rdata), .ef_addr, .ef_data, .run);
+        aica_mix u_mix (.clk, .rst, .run, .fx_we, .be(r_be), .addr(r_addr[6:2]), .wdata(w16), .mono, .ef_addr, .ef_data,
+                        .cd_l, .cd_r, .fx_l, .fx_r);
+    end else begin : g_nofx
+        assign dsp_req = 1'b0;
+        assign dsp_mwe = 1'b0;
+        assign dsp_addr = '0;
+        assign dsp_wdata = '0;
+        assign run = 1'b0;
+        assign ef_data = '0;
+        assign ef_addr = '0;
+        assign fx_l = '0;
+        assign fx_r = '0;
+    end endgenerate
 
     // ------------------------------------------------------------------------------------------- the CPUs' bus
     typedef enum logic [2:0] {SWEEP, IDLE, REG, LO, HI, DONE} st_t;
@@ -118,7 +132,7 @@ module aica_top (
             // 0x0000-0x207f (the channels, the effect levels) and 0x3000-0x3bff (the DSP's program)
             SWEEP: if (r_ack) begin
                 sw <= sw == 12'h81f ? 12'hc00 : sw + 12'd1;
-                if (sw == 12'heff) st <= IDLE;
+                if (sw == (FX != 0 ? 12'heff : 12'h81f)) st <= IDLE;
             end
             // an access to the registers that has none of their two bytes is answered with nothing
             IDLE: if (m_req || s_req) begin

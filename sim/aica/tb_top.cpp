@@ -22,6 +22,11 @@
 #define RV(x) x
 #define ROOT_INST aica_top
 #endif
+#ifdef NOFX
+#define DSP_RUN 0                                  // aica_top with FX = 0: no effects DSP, no output mixer for it (docs/audio-cuts.md)
+#else
+#define DSP_RUN R->RV(g_fx__DOT__u_dsp__DOT__run)
+#endif
 #include "aica_model.h"
 #include "aica_dsp_model.h"
 #include "aica_mix_model.h"
@@ -69,13 +74,16 @@ static void fail(const char *what, long long a = 0, long long b = 0) {
 // the output mixer's sums of this sample are what the channels' next sample starts from
 static void on_tick() {
     if (nsamp && !smp_seen) fail("the channels were not done at the next sample");
-    if (R->RV(u_dsp__DOT__run)) fail("the DSP's steps were not over at the next sample");
+    if (DSP_RUN) fail("the DSP's steps were not over at the next sample");
     if (nsamp) dm->end_sample(bus); else memcpy(dm->mixs, bus, sizeof bus);
     memset(bus, 0, sizeof bus); memset(sums, 0, sizeof sums);
     cm->fx_l = fx_l; cm->fx_r = fx_r; cm->sample();
     for (unsigned n = 0; n < 128; n++) { dm->fetch(n); dm->exec(); }
     dm->ops.clear();
     int32_t l, r; xm->mix(dm->efreg, cd_l, cd_r, mono, l, r); fx_l = l; fx_r = r;
+#ifdef NOFX
+    fx_l = fx_r = 0; l = r = 0;                    // no effects, no CD in the mix
+#endif
     wet += l != 0 || r != 0;
     smp_seen = false; nsamp++; if (arm_on) ticks_arm++;
 }
@@ -140,7 +148,7 @@ static void clk() {
         if (top->smp_valid && !smp_prev) on_sample();
     }
     smp_prev = top->smp_valid;
-    age = tick ? 0 : age + 1; run_low = R->RV(u_dsp__DOT__run) ? 0 : run_low + 1;
+    age = tick ? 0 : age + 1; run_low = DSP_RUN ? 0 : run_low + 1;
     s_acked = top->s_ack; s_rd = top->s_rdata;
     top->clk = 1; top->eval(); top->clk = 0; top->eval(); nclk++;
 }
@@ -283,7 +291,9 @@ int main(int argc, char **argv) {
     // what is left in the sound RAM, once the sample's DSP steps are done: the DSP's ring, the main CPU's part, the
     // sound CPU's
     while (!window() && !bad) clk();
+    #ifndef NOFX
     for (unsigned i = 0x40000; i < 0x50000 && !bad; i++) CMP("the DSP's ring", ram[i], dm->ram[i]);
+#endif
     for (unsigned o = 0; o < 0x10000 && !bad; o += 2) CMP("the main CPU's part of the sound RAM", ram[(0x40000 + o) >> 1], sh[o] | sh[o + 1] << 8);
     uint32_t r1 = 0;
     for (unsigned a = 0x1000; a < 0x1800 && !bad; a += 8) {
