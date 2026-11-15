@@ -26,6 +26,7 @@ if [ -z "$AICA_NULL" ]; then
   [ "${CUT_FILT:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_NOFILT=1"' >> $D/project/dreamcast.qsf       # no low-pass filter in the channels
   [ "${CUT_LFO:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_NOLFO=1"' >> $D/project/dreamcast.qsf         # no pitch / amplitude LFO
   [ "${CUT_YUV:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NOYUV=1"' >> $D/project/dreamcast.qsf          # no YUV conversion in the texel decoders
+  [ "${CUT_ISPL1:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "ISP_L1=1"' >> $D/project/dreamcast.qsf           # the ISP at one pixel a clock
   [ "${CUT_MODVOL:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NOMODVOL=1"' >> $D/project/dreamcast.qsf    # no modifier volumes
 fi
 [ -n "$DBG_OVERLAY" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_OVERLAY=1"' >> $D/project/dreamcast.qsf   # the CPU's PC and the interrupt status as squares over the picture
