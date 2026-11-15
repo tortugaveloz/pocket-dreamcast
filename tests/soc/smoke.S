@@ -264,6 +264,31 @@ ata_in: mov     #0,r5
 start:  LIT32   r14,0xBFFF0000
         LIT32   r15,0x8C0F0000
         LIT32   r9,PAR
+#ifdef RTCNULL
+/* -DRTCNULL (the build with the sound block's stub, AICA_NULL; tools/run_anull_sys.sh): only the real-time clock of aica_null is exercised. The testbench
+ * sets it to 0x5A5A1234 at cycle 20; it must read back, and count a second after 100 M clocks is not waited for here (bench tb_anull does that) */
+        LIT32   r1,RTC
+        mov.l   @r1,r2
+        ck32    r2,0x5A5A,1
+        LIT32   r1,RTC+4
+        mov.l   @r1,r2
+        ck32    r2,0x1234,2
+        LIT32   r1,RTC+8
+        mov.l   @r1,r2
+        ck32    r2,0,3
+        LIT32   r1,RTC+8                      /* enable the write, set the high half: the low half's write follows */
+        mov     #1,r0
+        mov.l   r0,@r1
+        LIT32   r1,RTC
+        LIT32   r0,0x4321
+        mov.l   r0,@r1
+        mov.l   @r1,r2
+        ck32    r2,0x4321,4
+        LIT32   r1,RTC+4
+        mov.l   @r1,r2
+        ck32    r2,0x1234,5                   /* (the enable fell with the high half: the low is not taken) */
+        pass
+#endif
 /* ---- A: registers */
         CKA     PVR,0x17FD11DB,1
         mov.l   @(8,r9),r3

@@ -175,7 +175,7 @@ module dc_sys #(
     logic [1:0]  xcnt;
     logic        xburst;
     // master 0 of dc_bmux: the CPU's reads of the images and the writes to the flash
-    wire         fl_busy = er_busy || pg_pend;
+    wire         fl_busy = er_busy || pg_pend || fl_v;
     wire         fl_id   = fl == FL_ID && rd_flash;
     wire         m0_rd_req = ext_rd_req && rd_img && xs == X_IDLE && !(rd_flash && (fl_busy || fl_id));
     logic [4:0]  mrd_ready, mrd_valid;
@@ -226,14 +226,15 @@ module dc_sys #(
     // (it does not poll), so a write or read waits while the image is being erased.
     typedef enum logic [3:0] { FL_N, FL_I1, FL_I2, FL_PRG, FL_E1, FL_E2, FL_E3, FL_ID } fl_t;
     fl_t         fl;
-    logic [16:0] fl_ea;                         // the byte address of the write being taken (offset in the image)
-    logic [7:0]  fl_ed;
+    logic [16:0] fl_ea;                         // the byte address of the write being handled (offset in the image): a register
+    logic [7:0]  fl_ed;                         // its byte
+    logic [63:0] fl_ew;                         // its beat and byte enables, for a programmed byte
+    logic [7:0]  fl_eb;
+    logic        fl_v;                          // a write is held in the registers above: the chip's state machine takes it in this clock
     logic [2:0]  fl_lane;
     always_comb begin
         fl_lane = 3'd0;
         for (int i = 7; i >= 0; i--) if (ext_wr_be[i]) fl_lane = 3'(i);
-        fl_ed = ext_wr_data[8 * fl_lane +: 8];
-        fl_ea = {ext_wr_addr[16:3], fl_lane};
     end
     wire         fl_c555  = fl_ea[11:0] == 12'h555 || fl_ea[11:0] == 12'hAAA;
     wire         fl_c2aa  = fl_ea[15:0] == 16'h02AA || fl_ea[15:0] == 16'h2AAA || fl_ea[11:0] == 12'h555;
@@ -243,8 +244,13 @@ module dc_sys #(
     logic [13:0] pg_a;
     logic [63:0] pg_d;
     logic [7:0]  pg_be;
-    wire         fl_wr_take = ext_wr_req && wr_flash && !er_busy && !pg_pend;
+    wire         fl_wr_take = fl_v;
+    wire         fl_in = ext_wr_req && wr_flash && !er_busy && !pg_pend && !fl_v;       // the write is taken into the registers
     always_ff @(posedge clk) begin
+        fl_v <= 1'b0;
+        if (fl_in) begin
+            fl_v <= 1'b1; fl_ea <= {ext_wr_addr[16:3], fl_lane}; fl_ed <= ext_wr_data[8 * fl_lane +: 8]; fl_ew <= ext_wr_data; fl_eb <= ext_wr_be;
+        end
         if (fl_wr_take) begin
             case (fl)
                 FL_N:  if (fl_ed == 8'hAA && fl_c555) fl <= FL_I1;
@@ -256,7 +262,7 @@ module dc_sys #(
                 FL_PRG: begin
                     fl <= FL_N;
                     if (fl_ea[16:13] != 4'b1101) begin                                   // 0x1A000-0x1BFFF is the factory's
-                        pg_pend <= 1'b1; pg_a <= ext_wr_addr[16:3]; pg_d <= ext_wr_data; pg_be <= ext_wr_be;
+                        pg_pend <= 1'b1; pg_a <= fl_ea[16:3]; pg_d <= fl_ew; pg_be <= fl_eb;
                     end
                 end
                 FL_E1: fl <= (fl_ed == 8'hAA && fl_c555) ? FL_E2 : FL_N;
@@ -287,7 +293,7 @@ module dc_sys #(
         end
         // the read that gets the identity ends the mode
         if (fl == FL_ID && ext_rd_req && rd_flash && ext_rd_ready) fl <= FL_N;
-        if (rst) begin fl <= FL_N; er_busy <= 1'b0; er_chip <= 1'b0; pg_pend <= 1'b0; end
+        if (rst) begin fl <= FL_N; er_busy <= 1'b0; er_chip <= 1'b0; pg_pend <= 1'b0; fl_v <= 1'b0; end
     end
     wire         m0_wr_req = pg_pend || er_busy;
     wire  [20:0] m0_wr_addr = {2'b00, 1'b1, 4'b0, er_busy ? er_a : pg_a};
@@ -345,7 +351,7 @@ module dc_sys #(
         if (wr_act) wph <= !wph;
         if (rst) wph <= 1'b0;
     end
-    assign ext_wr_ready = wr_pb ? (wr_act && wph) : wr_flash ? (!er_busy && !pg_pend) : 1'b1;
+    assign ext_wr_ready = wr_pb ? (wr_act && wph) : wr_flash ? fl_in : 1'b1;
 
     // the tests' exit register
     wire ex_w = OBS && ext_wr_req && ext_wr_ready && ext_wr_addr == 26'h3FFE000;
