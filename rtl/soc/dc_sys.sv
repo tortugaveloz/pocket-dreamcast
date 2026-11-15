@@ -105,7 +105,7 @@ module dc_sys #(
     wire  [73:0] dbg_ic;
     wire  [95:0] dbg_rt;
     wire  [191:0] pv_x;
-    wire  [191:0] g1_h, g1_x, g1_r;
+    wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds;
     logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
     logic [28:3] dm_w_addr;
     logic [63:0] dm_w_data;
@@ -136,10 +136,14 @@ module dc_sys #(
     logic [1:0]  snd_be;
     logic [19:0] snd_addr;
     logic [15:0] snd_wdata, snd_rdata;
-    // (area experiments of the Pocket build: ISP_L1 puts one pixel a clock through the ISP, ISP_NOSORT drops the translucent layers; neither is the design)
+    // (options of the Pocket build: the ISP takes two pixels a clock by default (ISP_L1: one, ISP_L4: four) and keeps the translucent and punch-through layers; ISP_NOSORT, an area experiment that is NOT for a build meant to show a game, drops them: the games' windows, logos and sprites are drawn with those layers)
     dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS), .VID_LONG(VID_LONG)
 `ifdef ISP_L1
              , .ISP_L(1)
+`elsif ISP_L4
+             , .ISP_L(4)
+`else
+             , .ISP_L(2)                                    // the default of the Pocket build: two pixels a clock, with the translucent and punch-through layers (autosort)
 `endif
 `ifdef ISP_NOSORT
              , .ISP_AUTOSORT(1'b0)
@@ -391,7 +395,7 @@ module dc_sys #(
         .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
         .m_rd_req(g1_rd_req), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
-        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h), .dbg_x(g1_x), .dbg_r(g1_r));
+        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h), .dbg_x(g1_x), .dbg_r(g1_r), .dbg_q6(g1_q6), .dbg_ds(g1_ds));
     logic [31:0] dm_h_rdata, dm_c_rdata;
     logic        dm_h_hit, dm_c_hit;
     wire         pb_dmac = pbr_o && pbr_a[22:19] == 4'd4;                   // (a read's)
@@ -583,6 +587,26 @@ module dc_sys #(
 `elsif EV_PVR
     // macro EV_PVR: the last value written to FB_R_CTRL, FB_R_SIZE, FB_R_SOF1, SPG_CONTROL, VO_CONTROL and SPG_LOAD (in that order, one per word)
     assign dbg_h = pv_x;
+`elsif EV_GE
+    // macro EV_GE: per read of the drive, are its two interrupts raised and acknowledged? Edge counters (16 bits, saturating): {ISTNRM bit 14 (GD-DMA end) set, cleared},
+    // {ISTEXT bit 0 (the drive's command interrupt) set, cleared}, {CD_READs taken, packets taken}, {the last CD_READ's FAD, count}, {ISTEXT, IRL level, ISTNRM now},
+    // {the drive's state, status, error, interrupt reason}
+    logic [15:0] ge_r14, ge_f14, ge_re0, ge_fe0; logic ge_q14, ge_qe0;
+    always_ff @(posedge clk) begin
+        ge_q14 <= dbg_istnrm[14]; ge_qe0 <= dbg_ic[4];
+        if (dbg_istnrm[14] && !ge_q14 && ge_r14 != 16'hFFFF) ge_r14 <= ge_r14 + 16'd1;
+        if (!dbg_istnrm[14] && ge_q14 && ge_f14 != 16'hFFFF) ge_f14 <= ge_f14 + 16'd1;
+        if (dbg_ic[4] && !ge_qe0 && ge_re0 != 16'hFFFF) ge_re0 <= ge_re0 + 16'd1;
+        if (!dbg_ic[4] && ge_qe0 && ge_fe0 != 16'hFFFF) ge_fe0 <= ge_fe0 + 16'd1;
+        if (!core_rst_n) begin ge_r14 <= '0; ge_f14 <= '0; ge_re0 <= '0; ge_fe0 <= '0; ge_q14 <= 1'b0; ge_qe0 <= 1'b0; end
+    end
+    assign dbg_h = {ge_r14, ge_f14, ge_re0, ge_fe0, g1_x[159:128], g1_x[191:160], dbg_ic[7:4], dbg_ic[3:0], 2'd0, dbg_istnrm[21:0], g1_x[127:96]};
+`elsif EV_GQ
+    // macro EV_GQ: the last six disc requests of the drive {FAD (24), 0, count (7)}, the newest in the low word
+    assign dbg_h = g1_q6;
+`elsif EV_GS
+    // macro EV_GS: the sums of the 32-bit words written to main RAM by the last six GD-DMA transfers, the newest in the low word (dc_g1)
+    assign dbg_h = g1_ds;
 `elsif EV_RTC
     // macro EV_RTC: the sound stub's real-time clock: {the clock now, the value the host last loaded into it, CPU reads (16), writes (8), loads (8)}
     assign dbg_h = {dbg_rt, 96'd0};
