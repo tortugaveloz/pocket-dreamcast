@@ -520,7 +520,9 @@ module core_top (
   always @(posedge clk) begin
     rtc_valid_s1 <= rtc_valid; rtc_valid_s2 <= rtc_valid_s1;
     epoch_a <= rtc_epoch_seconds; epoch_b <= epoch_a;
-    rtc_val <= epoch_b + 32'd631152000;                      // the Dreamcast counts from 1950: 20 years before the Unix epoch
+    // the Dreamcast counts from 1950: 20 years before the Unix epoch; a date before 2001 (a host clock that was never set) becomes 2001-01-01:
+    // the BIOS takes anything earlier than 1998 as an unset clock and asks for the date before it starts the disc
+    rtc_val <= (epoch_b + 32'd631152000 < 32'd1609459200) ? 32'd1609459200 : epoch_b + 32'd631152000;
     rtc_set <= 1'b0;
     if (rtc_valid_s2 && !rtc_done && rst_n && man_rst_n) begin rtc_set <= 1'b1; rtc_done <= 1'b1; end
   end

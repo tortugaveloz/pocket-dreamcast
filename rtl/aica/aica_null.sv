@@ -37,6 +37,8 @@ module aica_null (
     wire  ram_sel = s_sel == 2'd2;
     // the real-time clock (0x00710000 RTC1 high, +4 low, +8 enable; seconds since 1950, the same as aica_reg's): the BIOS takes a clock that reads 0 as
     // unset and goes to its menu instead of starting the disc (found with the reference emulator: only the clock reading 0 stops the boot after the first read)
+    // a clock the BIOS accepts when the host gives none (it takes a date before 1998 as unset and shows its Set Date/Time screen): 2001-01-01
+    localparam logic [31:0] RT_DEFAULT = 32'd1609459200;
     logic [31:0] rt;
     logic [26:0] rsec;
     logic        ren;
@@ -51,7 +53,7 @@ module aica_null (
             default: ;
         endcase
         if (rtc_set) rt <= rtc_val;
-        if (rst) begin rsec <= '0; ren <= 1'b0; end
+        if (rst) begin rsec <= '0; ren <= 1'b0; rt <= RT_DEFAULT; end
     end
     assign ram_we    = s_we;
     assign ram_req   = (n == N_LO || n == N_HI) && s_req;
