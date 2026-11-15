@@ -439,7 +439,12 @@ module gpu_top #(
     wire         p_w = !p_v && !f_vm_req && w_vm_req;
     wire         take = !rq_v && rd_own == 2'd0 && (p_v || p_f || p_w);
     wire         s_f = rq_src == 2'd1, s_v = rq_src == 2'd3;
-    wire         rq_live = s_f ? f_vm_req : s_v ? v_vm_req : w_vm_req;
+    // (only the walker takes its request back; the front end's and the read-out's stay up until their ready: a register `rq_v` is what the
+    //  arbiter sees for them, a simulation check watches that they do)
+    wire         rq_live = rq_src != 2'd2 || w_vm_req;
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!rst && rq_v && ((s_f && !f_vm_req) || (s_v && !v_vm_req))) $error("a read request was taken back");
+`endif
     wire         rq_go = rq_v && rq_live;
     assign vm_rd_req   = rq_go;
     assign vm_rd_urgent = rq_go && s_v && v_vm_urgent;
