@@ -392,11 +392,11 @@ module dc_g1 (
     end
     assign dbg_h = {h_rd, h_op};
     // observation (macro EV_GR): the last six reads of this block's registers that differ from the one before them: {the read's address (10 bits), 6'd0, the low 16 bits of the word}
-    logic [191:0] r_h; logic [25:0] r_last;
-    wire  [25:0]  r_now = {p_raddr, p_rdata[15:0]};
+    logic [191:0] r_h; logic [25:0] r_last, r_q; logic r_v;
     always_ff @(posedge clk) begin
-        if (p_rdone && r_now != r_last) begin r_last <= r_now; r_h <= {r_h[159:0], 6'd0, p_raddr, p_rdata[15:0]}; end
-        if (rst) begin r_h <= '0; r_last <= '0; end
+        r_q <= {p_raddr, p_rdata[15:0]}; r_v <= p_rdone;                  // registered first: the word comes out of a long mux
+        if (r_v && r_q != r_last) begin r_last <= r_q; r_h <= {r_h[159:0], 6'd0, r_q}; end
+        if (rst) begin r_h <= '0; r_last <= '0; r_v <= 1'b0; end
     end
     assign dbg_r = r_h;
     // observation (macro EV_GD): {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,
