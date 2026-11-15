@@ -190,3 +190,20 @@ and b2-b4, 18,200-18,260 ALMs, all had 1,845-1,848 LABs). **The one clean seed o
 G2 DMA channel (`dc_dma` 510 -> 325 ALUT without it, but games that load the sound RAM by DMA would stop), the registered row compare and read
 ports added here cost about 40 ALMs together; smaller candidates (noise voices -13 ALUT, the 888 read-out, the sample-and-hold resampler
 -65 ALMs with audible images, `MUL` in the ARM7 -37 ALMs) do not reach the 130 needed together without a visible loss.
+
+### Third phase: the layers kept, cuts 8-10, more paths (rounds c1-c4; L = 1 with autosort, no `ISP_NOSORT`)
+
+Cuts 8-10 (888 packed read-out, noise voices, the sample-and-hold resampler) took about 120 ALMs off the design of b5/b6 and every seed fits again.
+More paths were shortened: the head of the write queue carries its address class (`dc_top` / `dc_sys`), SHAD / SHLD's hazard flag is decoded from the opcode,
+the code-book address of the texel cache is an 8-bit add and a select, the ARM7's condition is registered in `S_PD`.
+
+| Round | Seeds | ALMs | Worst slack (ns) | What failed (examples) |
+|---|---|---|---|---|
+| c1 (cuts 8-10) | 1-4 | 18,242 / 18,241 / 18,269 / 18,277 | -0.145 / -0.298 / -0.440 / -0.348 | ISP candidate RAM -> `s4_bet`, `ib0.h_shd`, `h.t` -> `h.a`, FPU `lv` -> `fma in1` |
+| c2 (+ write-queue class, flat SHAD flag) | 1-4 | 18,294 / 18,318 / 18,286 / 18,2xx | seeds 1-3 do not fit (1,851-1,852 LABs); seed 4 -0.280 | texel cache data RAM -> `w4` |
+| c3 (+ code-book add) | 1-4 | 18,252 / 18,259 / 18,233 / 18,277 | -0.842 / -0.507 / -0.657 / -0.361 | ARM7 `ir` -> `rb`, `rs_t` -> `out_d`, `e.v` -> `qc`, front end -> walker |
+| c4 (+ ARM7 condition register) | 5-8 | 18,243 / 18,236 / 18,234 / 18,211 | -0.347 / -0.689 / -0.189 / -0.203 | not analysed (no round left) |
+
+**No seed with the layers has closed.** The difference of +-40 ALMs from one RTL change to the next (register duplication, placement) is as large as the margin
+to the LAB limit: c2's three failures to fit came with a 40-ALM rise that no entity of the fit report explains. The only clean seed of the work stays b4 seed 3
+(with `ISP_NOSORT`).
