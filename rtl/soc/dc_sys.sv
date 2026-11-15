@@ -136,10 +136,13 @@ module dc_sys #(
     logic [1:0]  snd_be;
     logic [19:0] snd_addr;
     logic [15:0] snd_wdata, snd_rdata;
-    // (area experiments of the Pocket build: ISP_L1 puts one pixel a clock through the ISP, ISP_NOSORT drops the translucent layers; neither is the design)
+    // (area options of the Pocket build: ISP_L1 / ISP_L2 put one / two pixels a clock through the ISP, ISP_NOSORT drops the translucent and punch-through layers: the game's windows, logos and sprites are drawn with them, so a build that is to show a game needs the layers and ISP_L2 pays for them)
     dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS), .VID_LONG(VID_LONG)
 `ifdef ISP_L1
              , .ISP_L(1)
+`endif
+`ifdef ISP_L2
+             , .ISP_L(2)
 `endif
 `ifdef ISP_NOSORT
              , .ISP_AUTOSORT(1'b0)
