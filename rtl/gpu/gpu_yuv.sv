@@ -103,3 +103,50 @@ module gpu_yuv (
         end
     end
 endmodule
+
+// gpu_yuv_stub: the converter's registers, counts and interrupt with nothing converted (docs/audio-cuts.md): the beats of the YUV area
+// are taken (a frame's macroblocks counted, 48 beats each), TA_YUV_TEX_CNT and the end-of-frame interrupt behave as the converter's, and
+// nothing is written to video memory. A game that waits for the converter's interrupt goes on; the movie's picture is not made.
+module gpu_yuv_stub (
+    input  logic        clk,
+    input  logic        rst,
+    input  logic        restart,
+    input  logic [22:3] r_base,
+    input  logic [5:0]  r_usz,
+    input  logic [5:0]  r_vsz,
+    input  logic        r_tex,
+    input  logic        in_valid,
+    output logic        in_ready,
+    input  logic [63:0] in_data,
+    input  logic        hold,
+    output logic        vm_req,
+    output logic [22:3] vm_addr,
+    output logic [63:0] vm_data,
+    input  logic        vm_ready,
+    output logic [12:0] count,
+    output logic        irq_done
+);
+    logic [5:0] bc, mx, my;
+    logic       rs, fin;
+    wire        last = mx == r_usz && my == r_vsz;
+    wire        go   = !rs && !restart;
+    assign in_ready = go;
+    assign vm_req = 1'b0;
+    assign vm_addr = '0;
+    assign vm_data = '0;
+    always_ff @(posedge clk) begin
+        irq_done <= 1'b0;
+        if (rs) begin rs <= 1'b0; fin <= 1'b0; bc <= '0; mx <= '0; my <= '0; count <= '0; end
+        else if (in_valid && go) begin
+            if (fin) begin fin <= 1'b0; count <= '0; end
+            if (bc == 6'd47) begin
+                bc <= '0; count <= (fin ? 13'd0 : count) + 1'b1;
+                if (mx != r_usz) mx <= mx + 1'b1;
+                else begin mx <= '0; my <= my + 1'b1; end
+                if (last) begin my <= '0; fin <= 1'b1; irq_done <= 1'b1; end
+            end else bc <= bc + 1'b1;
+        end
+        if (restart) rs <= 1'b1;
+        if (rst) begin rs <= 1'b1; irq_done <= 1'b0; end
+    end
+endmodule

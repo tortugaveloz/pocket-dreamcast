@@ -607,10 +607,18 @@ module gpu_top #(
     logic        y_req;
     logic [22:3] y_addr;
     logic [63:0] y_data;
-    gpu_yuv u_yuv (.clk, .rst, .restart(yuv_restart), .r_base(r_yuv_base), .r_usz(r_yuv_usz), .r_vsz(r_yuv_vsz),
-        .r_tex(r_yuv_tex), .in_valid(ta_valid && ta_area == 2'd1), .in_ready(y_ready), .in_data(ta_data), .hold(ta_busy),
-        .vm_req(y_req), .vm_addr(y_addr), .vm_data(y_data), .vm_ready(wsel_ta && vm_wr_ready), .count(yuv_count),
-        .irq_done(irq_yuv));
+    // YUV = 2 (no YUV in the texel decoders): the converter's output could not be shown, so it only counts and raises its interrupt (gpu_yuv_stub)
+    generate if (YUV == 2) begin : g_yuv
+        gpu_yuv_stub u_yuv (.clk, .rst, .restart(yuv_restart), .r_base(r_yuv_base), .r_usz(r_yuv_usz), .r_vsz(r_yuv_vsz),
+            .r_tex(r_yuv_tex), .in_valid(ta_valid && ta_area == 2'd1), .in_ready(y_ready), .in_data(ta_data), .hold(ta_busy),
+            .vm_req(y_req), .vm_addr(y_addr), .vm_data(y_data), .vm_ready(wsel_ta && vm_wr_ready), .count(yuv_count),
+            .irq_done(irq_yuv));
+    end else begin : g_yuv
+        gpu_yuv u_yuv (.clk, .rst, .restart(yuv_restart), .r_base(r_yuv_base), .r_usz(r_yuv_usz), .r_vsz(r_yuv_vsz),
+            .r_tex(r_yuv_tex), .in_valid(ta_valid && ta_area == 2'd1), .in_ready(y_ready), .in_data(ta_data), .hold(ta_busy),
+            .vm_req(y_req), .vm_addr(y_addr), .vm_data(y_data), .vm_ready(wsel_ta && vm_wr_ready), .count(yuv_count),
+            .irq_done(irq_yuv));
+    end endgenerate
     wire t_req = tw_req || y_req;
     wire wb_mid = bt_n[1:0] != 2'd0;            // the write-back is inside a burst
     wire wr_end = vm_wr_req && vm_wr_ready && vm_wr_last;

@@ -39,6 +39,12 @@ static void put(std::vector<uint64_t> &w, int lo, int n, uint64_t v) {
 
 // the YUV converter (gpu_yuv): YUV420 macroblocks, 48 beats each (U, V, four blocks of Y), to UYVY texture data in the
 // 64-bit view; TA_YUV_TEX_BASE, TA_YUV_TEX_CTRL (macroblocks a row - 1, rows - 1, bit 16: a texture a macroblock)
+// -DYUV2 (gpu_top with YUV = 2: no YUV in the texel decoders, gpu_yuv_stub): no YUV422 textures in the scenes, and the converter writes nothing
+#ifdef YUV2
+#define PICKFMT() ([&]() { int f = I(0, 6); return f == 3 ? 2 : f; })()
+#else
+#define PICKFMT() I(0, 6)
+#endif
 struct YuvModel {
     uint32_t base = 0; int usz = 0, vsz = 0, tex = 0, n = 0, mx = 0, my = 0, idx = 0, cnt = 0, irqs = 0; bool fin = false;
     uint8_t u[64], v[64];
@@ -187,7 +193,7 @@ int main(int argc, char **argv) {
             v[i].base = (uint32_t)rng(); v[i].off = (uint32_t)rng();
         }
         if (I(0, 3) == 0) for (int i = 1; i < 3; i++) { v[i].base = v[0].base; v[i].off = v[0].off; }
-        int mipm = I(0, 2) == 0, fmt = I(0, 6), vq = fmt <= 4 && I(0, 3) == 0, usz = I(0, 7), vsz = mipm ? usz : I(0, 7);
+        int mipm = I(0, 2) == 0, fmt = PICKFMT(), vq = fmt <= 4 && I(0, 3) == 0, usz = I(0, 7), vsz = mipm ? usz : I(0, 7);
         int scan = !vq && fmt <= 4 && I(0, 3) == 0;
         if (scan) mipm = 0;
         uint32_t tsp = ((uint32_t)rng() & ~0x3Fu) | usz << 3 | vsz;
@@ -301,7 +307,7 @@ int main(int argc, char **argv) {
                 if (getenv("NOTRANS") && l == 2) ns = 0;
                 for (int k = 0; k < ns; k++) {
                     int ct = I(0, 2), tex = getenv("NOTEX") ? 0 : I(0, 5) != 0, off = I(0, 1), gour = I(0, 3) != 0, u16 = I(0, 3) == 0;
-                    int mipm = I(0, 2) == 0, fmt = I(0, 6), vq = fmt <= 4 && I(0, 3) == 0, usz = I(0, 7), vsz = mipm ? usz : I(0, 7);
+                    int mipm = I(0, 2) == 0, fmt = PICKFMT(), vq = fmt <= 4 && I(0, 3) == 0, usz = I(0, 7), vsz = mipm ? usz : I(0, 7);
                     int scan = !vq && fmt <= 4 && I(0, 3) == 0;
                     if (scan) mipm = 0;
                     uint32_t tsp = ((uint32_t)rng() & ~0x3Fu) | usz << 3 | vsz;
@@ -621,6 +627,12 @@ int main(int argc, char **argv) {
     // A frame may follow the one before without a register write (the converter starts over by itself), and a frame
     // may be cut short by the next one's registers, in the middle of a macroblock too
     struct YEv { bool reg; uint32_t off, val; uint64_t data; };
+    std::vector<uint8_t> ymem_dummy(8 << 20, 0);
+#ifdef YUV2
+    std::vector<uint8_t> &ymem = ymem_dummy;
+#else
+    std::vector<uint8_t> &ymem = expect;
+#endif
     std::vector<YEv> yev; YuvModel ym; size_t ypos = 0; bool yhold = false; int yirq = 0, yframes = 0; long ymb = 0;
     if (!getenv("NOYUV")) {
         int nfr = I(1, 3); bool whole = false;
@@ -636,7 +648,7 @@ int main(int argc, char **argv) {
             int total = (ym.usz + 1) * (ym.vsz + 1) * 48;
             whole = I(0, 3) != 0;
             int nb = whole ? total : I(0, total - 1);
-            for (int b = 0; b < nb; b++) { uint64_t d = (uint64_t)rng() << 32 | (uint32_t)rng(); yev.push_back({false, 0, 0, d}); ym.beat(d, expect); }
+            for (int b = 0; b < nb; b++) { uint64_t d = (uint64_t)rng() << 32 | (uint32_t)rng(); yev.push_back({false, 0, 0, d}); ym.beat(d, ymem); }
             yframes++; ymb += nb / 48;
         }
     }

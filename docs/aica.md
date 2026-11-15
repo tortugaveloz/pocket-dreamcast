@@ -669,3 +669,13 @@ All four close. The tightest paths: the channels' register RAM to the engine's d
 register to its register address, the clearing state to the registers block. Two earlier versions did not close
 (-0.12 to -0.63 ns, then -0.002 to -0.57 ns): the first had the channels' request reach the sound CPU's acknowledge
 through the arbiter in one clock, the second had a CPU's address reach the blocks' RAMs through the bus.
+
+## 9. The block in the Pocket's budget (2026-11-15, branch `audio`)
+
+The full block above (2,248-2,261 ALMs balanced) does not fit next to the rest of the console: the whole Pocket core with it
+needed 19,124 ALMs (FX = 0 already) against 18,480 (docs/audio-cuts.md). The Pocket builds therefore use `aica_top`
+with `FX = 0` (no effects DSP, no output mixer for it) and the macros `AICA_NOFILT` / `AICA_NOLFO` in `aica_chan` (no
+low-pass filter and filter envelope, no LFOs). With all three the block is 2,647 ALUTs standalone (3,341 full), about 1,520
+ALMs in the whole system (a1 fit, FX = 0 only: ARM7 485, channels 859, registers 211, glue 138). The full block stays the
+default of every file and of every bench; `make top_nofx`, `make chan_cut` and `make top_cut` (sim/aica) build the cut
+versions against the same models with the cut features switched off in the model (`NOFX`, `NOFILT`, `NOLFO`).
