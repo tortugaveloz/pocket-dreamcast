@@ -427,23 +427,39 @@ module gpu_top #(
     logic [1:0]  rd_own;                        // 0 none, 1 front end, 2 walker, 3 read-out
     logic        v_vm_req, v_vm_urgent, v_vm_long;
     logic [22:3] v_vm_addr;
-    wire         g_v = rd_own == 2'd0 && v_vm_req && (v_vm_urgent || (!f_vm_req && !w_vm_req));
-    wire         g_f = rd_own == 2'd0 && !g_v && f_vm_req;
-    wire         g_w = rd_own == 2'd0 && !g_v && !f_vm_req && w_vm_req;
-    assign vm_rd_req   = g_f || g_w || g_v;
-    assign vm_rd_urgent = g_v && v_vm_urgent;
-    assign vm_rd_long   = g_v && v_vm_long;
-    assign vm_rd_addr  = g_v ? v_vm_addr : g_f ? f_vm_addr : w_vm_addr;
-    assign vm_rd_burst = g_v ? 1'b1 : g_f ? f_vm_burst : w_vm_burst;
-    assign vm_rd_v32   = !g_f || f_vm_v32;             // textures alone are read in the 64-bit view
+    // Which source is asked for is chosen in one clock and held in a register (rq_src) until its read is accepted: the choice, the
+    // memory's ready and the sources' states were one path across the front end, the walker and the arbiter. The request itself, its
+    // address and its flags are the chosen source's own, live (they may change while the request waits); a source that takes its
+    // request back (the walker, when a command arrives) lets the choice go. Nothing is chosen while a choice is held or a read is
+    // in flight (rd_own).
+    logic        rq_v;
+    logic [1:0]  rq_src;
+    wire         p_v = v_vm_req && (v_vm_urgent || (!f_vm_req && !w_vm_req));
+    wire         p_f = !p_v && f_vm_req;
+    wire         p_w = !p_v && !f_vm_req && w_vm_req;
+    wire         take = !rq_v && rd_own == 2'd0 && (p_v || p_f || p_w);
+    wire         s_f = rq_src == 2'd1, s_v = rq_src == 2'd3;
+    wire         rq_live = s_f ? f_vm_req : s_v ? v_vm_req : w_vm_req;
+    wire         rq_go = rq_v && rq_live;
+    assign vm_rd_req   = rq_go;
+    assign vm_rd_urgent = rq_go && s_v && v_vm_urgent;
+    assign vm_rd_long   = rq_go && s_v && v_vm_long;
+    assign vm_rd_addr  = s_v ? v_vm_addr : s_f ? f_vm_addr : w_vm_addr;
+    assign vm_rd_burst = s_v ? 1'b1 : s_f ? f_vm_burst : w_vm_burst;
+    assign vm_rd_v32   = !s_f || f_vm_v32;             // textures alone are read in the 64-bit view
+    wire         g_v = rq_go && s_v, g_f = rq_go && s_f, g_w = rq_go && rq_src == 2'd2;
     assign f_vm_ready  = g_f && vm_rd_ready;
     assign w_vm_ready  = g_w && vm_rd_ready;
     assign f_vm_valid  = rd_own == 2'd1 && vm_rd_valid;
     assign w_vm_valid  = rd_own == 2'd2 && vm_rd_valid;
     always_ff @(posedge clk) begin
-        if (rst) rd_own <= '0;
-        else if (vm_rd_req && vm_rd_ready) rd_own <= g_v ? 2'd3 : g_f ? 2'd1 : 2'd2;
-        else if (vm_rd_valid && vm_rd_last) rd_own <= '0;
+        if (rst) begin rd_own <= '0; rq_v <= 1'b0; end
+        else begin
+            if (take) begin rq_v <= 1'b1; rq_src <= p_v ? 2'd3 : p_f ? 2'd1 : 2'd2; end
+            if (rq_go && vm_rd_ready) begin rq_v <= 1'b0; rd_own <= rq_src; end
+            else if (rq_v && !rq_live) rq_v <= 1'b0;
+            else if (vm_rd_valid && vm_rd_last) rd_own <= '0;
+        end
     end
     tsp_front #(.YUV(YUV)) u_front (
         .clk, .rst, .inval(render_end), .in_valid(fe_v), .in_ready(fe_ready), .in_tag(fe_tag), .in_z(fe_z), .in_pix(fe_pix),

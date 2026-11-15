@@ -161,8 +161,8 @@ fb_field_end @@ gpu_fbread.sv @@ if (ev_field) begin vact <= 1'b0; armed <= 1'b0
 fb_eof @@ gpu_fbread.sv @@ if (p_last) begin lact <= 1'b0; ldone <= 1'b1; if (p_eof) vact <= 1'b0; end @@ if (p_last) begin lact <= 1'b0; ldone <= 1'b1; end @@ video @@ ./build_video_p1/Vgpu_video +n=300 +directed=0
 fb_underflow_flag @@ gpu_fbread.sv @@ if (!show) underflow <= 1'b1; @@ if (!show) underflow <= 1'b0; @@ video @@ ./build_video_p1/Vgpu_video +n=5
 gt_vid_priority @@ gpu_top.sv @@ v_vm_req && (v_vm_urgent || (!f_vm_req && !w_vm_req)); @@ v_vm_req && (!f_vm_req && !w_vm_req) && !v_vm_urgent; @@ gput @@ for s in 1 2 3 4 5 6; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
-gt_vid_owner @@ gpu_top.sv @@ rd_own <= g_v ? 2'd3 : g_f ? 2'd1 : 2'd2; @@ rd_own <= g_f ? 2'd1 : 2'd2; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
-gt_vid_addr @@ gpu_top.sv @@ assign vm_rd_addr  = g_v ? v_vm_addr : g_f ? f_vm_addr : w_vm_addr; @@ assign vm_rd_addr  = g_f ? f_vm_addr : w_vm_addr; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_vid_owner @@ gpu_top.sv @@ rd_own <= rq_src; @@ rd_own <= rq_src & 2'd1; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
+gt_vid_addr @@ gpu_top.sv @@ assign vm_rd_addr  = s_v ? v_vm_addr : s_f ? f_vm_addr : w_vm_addr; @@ assign vm_rd_addr  = s_f ? f_vm_addr : w_vm_addr; @@ gput @@ for s in 1 2 3; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
 gt_wb_888_beat2 @@ gpu_top.sv @@ bq_wd <= {wc, acc_e[6:0], w24[7:0], acc[55:0]}; acc[15:0] <= w24[23:8]; @@ bq_wd <= {wc, acc_e[6:0], w24[7:0], acc[55:0]}; acc[15:0] <= w24[15:0]; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
 gt_wb_888_rows @@ gpu_top.sv @@ wire        row_end = bt_c == (wb24 ? 4'd11 : wb32 ? 4'd15 : 4'd7); @@ wire        row_end = bt_c == (wb24 ? 4'd12 : wb32 ? 4'd15 : 4'd7); @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
 gt_wb_888_xoff @@ gpu_top.sv @@ x_off  <= wb24 ? 23'({wb_tx, 6'b0}) + 23'({wb_tx, 5'b0}) : @@ x_off  <= wb24 ? 23'({wb_tx, 7'b0}) : @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./build_gput/Vgpu_top +seed=$s +ta=1 || exit 1; done
@@ -187,8 +187,8 @@ gt_tw_keep @@ gpu_top.sv @@ if (tw_pop) tw_v <= 1'b0;\n                if (rd_v2
 # the view of video memory a request is in (docs/gpu.md 6)
 vw_front_all32 @@ tsp_front.sv @@ assign vm_v32   = grant_p; @@ assign vm_v32   = 1'b1; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1 +walker=1
 vw_front_all64 @@ tsp_front.sv @@ assign vm_v32   = grant_p; @@ assign vm_v32   = 1'b0; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1 +walker=1
-vw_walker_view @@ gpu_top.sv @@ assign vm_rd_v32   = !g_f || f_vm_v32; @@ assign vm_rd_v32   = g_v || f_vm_v32; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1 +walker=1
-vw_readout_view @@ gpu_top.sv @@ assign vm_rd_v32   = !g_f || f_vm_v32; @@ assign vm_rd_v32   = g_w || f_vm_v32; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1 +walker=1
+vw_walker_view @@ gpu_top.sv @@ assign vm_rd_v32   = !s_f || f_vm_v32; @@ assign vm_rd_v32   = s_v || f_vm_v32; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1 +walker=1
+vw_readout_view @@ gpu_top.sv @@ assign vm_rd_v32   = !s_f || f_vm_v32; @@ assign vm_rd_v32   = rq_src == 2'd2 || f_vm_v32; @@ gpu @@ ./build_gpu/Vgpu_top +seed=1 +walker=1
 vw_fb_view @@ gpu_top.sv @@ assign vm_wr_v32   = wsel_ta ? !y_req : !sof_tex; @@ assign vm_wr_v32   = wsel_ta ? !y_req : 1'b0; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +walker=1 | tail -1; done
 vw_fb_to_texture @@ gpu_top.sv @@ assign vm_wr_v32   = wsel_ta ? !y_req : !sof_tex; @@ assign vm_wr_v32   = wsel_ta ? !y_req : 1'b1; @@ gpu @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gpu/Vgpu_top +seed=$s +walker=1 | tail -1; done
 vw_fb_view_field2 @@ gpu_top.sv @@ wire         sof_tex = r_wfield2 ? r_fbw_sof2[24] : r_fbw_sof[24]; @@ wire         sof_tex = r_fbw_sof[24]; @@ gpu @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gpu/Vgpu_top +seed=$s +walker=1 | tail -1; done
