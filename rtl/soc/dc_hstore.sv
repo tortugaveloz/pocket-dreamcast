@@ -41,6 +41,12 @@ module dc_hstore (
         q <= {h3[ix], h2[ix], h1[ix], h0[ix]};
         okq <= ok;
     end
-    assign p_rdata = okq ? q : 32'd0;
+    // Read-only registers with a value at reset (they cannot be written, and the RAM would read 0): the game reads SB_SBREV at start and leaves for
+    // the BIOS when it is below 10 (found on the Pocket: the console jumped to the game's exit pointer, 0x8C000000, and slept)
+    logic [7:0] hi_q; logic [5:0] lo_q;
+    always_ff @(posedge clk) begin hi_q <= hi; lo_q <= p_addr[7:2]; end
+    wire sbrev = hi_q == 8'h68 && lo_q == 6'h27;            // 0x005F689C SB_SBREV: system bus revision, 0x0B
+    wire g2id  = hi_q == 8'h78 && lo_q == 6'h20;            // 0x005F7880 SB_G2ID: G2 bus version, 0x12
+    assign p_rdata = sbrev ? 32'h0000_000B : g2id ? 32'h0000_0012 : okq ? q : 32'd0;
 endmodule
 `default_nettype wire

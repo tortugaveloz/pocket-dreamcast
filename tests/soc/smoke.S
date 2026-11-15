@@ -778,6 +778,10 @@ start:  LIT32   r14,0xBFFF0000
         CKB     0xA0200004,0x04,152             /* (the same in the high half of the beat) */
         CKB     0xA0210008,0x3C,72
         CKA     0xA0000020,0xFF00001C,59      /* the ROM next to the flash is not touched */
+        CKA     0xA05F689C,0x0B,160           /* SB_SBREV: the game leaves for the BIOS when it is below 10 */
+        CKA     0xA05F7880,0x12,161           /* SB_G2ID */
+        WRI     0xA05F689C,0x00000000
+        CKA     0xA05F689C,0x0B,162           /* read only */
 /* ---- G: Maple (dc_sys): three descriptors at 0x0C1D0000: device info of port A's controller, its condition (the
  * testbench holds buttons 0x0014, triggers 0x11 / 0x22, sticks 0x70 / 0x90), and a request to port B (no unit) */
         WRI     0xAC1D0000,0x00000000         /* A: no parameter words, port 0 */
