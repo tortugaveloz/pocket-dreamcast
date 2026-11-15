@@ -9,7 +9,12 @@
 #include "Vaica_sdr.h"
 #include "Vaica_sdr___024root.h"
 #include "Vaica_sdr_aica_sdr.h"
+#ifdef NOFX
+#include "Vaica_sdr_aica_top__F0.h"                // (aica_top with FX = 0 is a parametrised copy)
+#define Vaica_sdr_aica_top Vaica_sdr_aica_top__F0
+#else
 #include "Vaica_sdr_aica_top.h"
+#endif
 #include "sdram_chip.h"
 #define Vaica_top Vaica_sdr
 #define Vaica_top_aica_top Vaica_sdr_aica_top
@@ -168,7 +173,11 @@ static uint32_t sbus(bool we, unsigned sel, unsigned a, unsigned be, uint32_t d)
 }
 // The models take a register's write between two samples; the machine takes it when it comes. So the writes that the
 // models see are made when the sample's work is over: the channels done, the DSP's steps and the output mix ended
+#ifdef SDR
+static bool window() { return smp_seen && run_low >= 48 && age <= 2150; }     // (an access of the sound CPU's behind the SDRAM takes longer: the write must still land before the next sample)
+#else
 static bool window() { return smp_seen && run_low >= 48 && age <= 2240; }
+#endif
 static void cfg(unsigned a, unsigned v, unsigned be = 3) {
     while (!window() && !bad) clk();
     uint16_t mk = (be & 1 ? 0xff : 0) | (be & 2 ? 0xff00 : 0);

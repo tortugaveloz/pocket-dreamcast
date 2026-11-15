@@ -1,7 +1,7 @@
 // aica_sdr.sv : aica_top on the SDRAM controller (rtl/mem/dc_sdram.sv, lane S only) for sim/aica/tb_top.cpp -DSDR: the sound
 // block's own bench with the sound RAM behind the real memory path, to see what the SDRAM's latency does to the passes.
 // The controller is reset by power-up only (the bench resets the sound block in the middle of a run).
-module aica_sdr (
+module aica_sdr #(parameter FX = 1) (
     input  logic        clk,
     input  logic        rst,
     input  logic        s_req,
@@ -33,7 +33,7 @@ module aica_sdr (
     logic [1:0]  ram_be;
     logic [19:0] ram_addr;
     logic [15:0] ram_wdata, ram_rdata;
-    aica_top u_aica (.clk, .rst, .s_req, .s_we, .s_sel, .s_be, .s_addr, .s_wdata, .s_ack, .s_rdata, .sh4_irq,
+    aica_top #(.FX(FX)) u_aica (.clk, .rst, .s_req, .s_we, .s_sel, .s_be, .s_addr, .s_wdata, .s_ack, .s_rdata, .sh4_irq,
         .ram_req, .ram_we, .ram_be, .ram_addr, .ram_wdata, .ram_ack, .ram_rdata, .cd_l, .cd_r, .rtc_set, .rtc_val,
         .smp_valid, .out_l, .out_r);
     logic [1:0] por = 2'b11;

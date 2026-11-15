@@ -53,6 +53,10 @@ build_top_cut/Vaica_top: $(TOP) tb_top.cpp aica_model.h aica_dsp_model.h aica_mi
 	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -DAICA_NOFILT -DAICA_NOLFO -CFLAGS -DNOFX -CFLAGS -DNOFILT -CFLAGS -DNOLFO --top-module aica_top --Mdir build_top_cut $(TOP) tb_top.cpp
 
 # the same bench with the sound RAM behind the SDRAM controller and the chip model (make top_sdr; run build_top_sdr/Vaica_sdr)
+# the same with FX = 0 (as the Pocket builds it: the effects DSP's 12-clock answer limit does not apply) and the cut features switched off in the model
+top_sdr_cut: build_top_sdr_cut/Vaica_sdr
+build_top_sdr_cut/Vaica_sdr: $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp ../mem/sdram_chip.h aica_model.h aica_dsp_model.h aica_mix_model.h
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -DAICA_NOFILT -DAICA_NOLFO -CFLAGS -DSDR -CFLAGS -DNOFX -CFLAGS -DNOFILT -CFLAGS -DNOLFO -CFLAGS -I$(CURDIR)/../mem --top-module aica_sdr --Mdir build_top_sdr_cut $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp
 top_sdr: build_top_sdr/Vaica_sdr
 build_top_sdr/Vaica_sdr: $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp ../mem/sdram_chip.h aica_model.h aica_dsp_model.h aica_mix_model.h
 	$(VERILATOR) $(VFLAGS) --public-flat-rw -CFLAGS -DSDR -CFLAGS -I$(CURDIR)/../mem --top-module aica_sdr --Mdir build_top_sdr $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp

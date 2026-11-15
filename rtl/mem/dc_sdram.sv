@@ -348,8 +348,17 @@ module dc_sdram #(
             s_busy <= 1'b0; s_wack <= 1'b0; a_rd_valid <= 1'b0; b_rd_valid <= 1'b0;
         end
     end
-    assign snd_ack   = s_wack || (t_out[6] && !t_out[5]);
-    assign snd_rdata = dq_q;
+    // The sound block's answer and word leave through registers of their own (a clock later than the pads' register has them): dq_q
+    // fed the whole sound block (the channels, the CPU's register file and instruction register) as well as the other lane: -0.96 ns in a
+    // whole-system fit, all of it wire. A sound access is one clock slower.
+    logic        snd_ack_q;
+    logic [15:0] snd_rdata_q;
+    always_ff @(posedge clk) begin
+        snd_ack_q   <= (s_wack || (t_out[6] && !t_out[5])) && !rst;
+        snd_rdata_q <= dq_q;
+    end
+    assign snd_ack   = snd_ack_q;
+    assign snd_rdata = snd_rdata_q;
 
     // ---------------------------------------------------------------------------------------- the expander
     task automatic load_write();
