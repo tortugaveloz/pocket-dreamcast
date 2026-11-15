@@ -56,3 +56,77 @@ layers) are not mine and are not counted here.
 * `dc_g1`: CD_SCD (-45 ALUT), reading GDSTARD / GDLEND (-79 ALUT): the BIOS and the games read them; no BIOS bench here to prove
   they are not needed, so they stay.
 * Per-instance synthesis technique: ignored by this Quartus (docs/soc.md 6.20).
+
+## 3. Whole-system fits (`tools/pocket_build.sh`, no `AICA_NULL`, `router_ns.qsf`, one 100 MHz clock, no constraint touched)
+
+Slack = the minimum of all 16 "Worst-case setup / hold / recovery / removal slack" lines of `project/sta.log` (slow 85 C and
+0 C, fast 85 C and 0 C). A seed closes when that minimum is >= 0. Builds: `$SCRATCH/pocket_<tag>_s<seed>/`.
+
+| Round | RTL (commit) | Seeds | ALMs | LABs | M10K | DSP | Worst slack (ns) |
+|---|---|---|---|---|---|---|---|
+| a1 | `2d0df39` (FX = 0 only) | 1-4 | 19,113-19,149 (103-104 %) | 1,932-1,939 needed of 1,848 | 235 | 59 | does not fit |
+| a2 | - | - | - | - | - | - | stopped in synthesis (a syntax error of mine in `isp_tile`); no data |
+| a3 | `5c781b6`-1 (+ no filter, no LFO, YUV = 2, no volumes, ISP at L = 1) | 1-4 | 18,328-18,375 (99 %) | 1,849-1,857 needed | 205 | 59 | does not fit (1 to 9 LABs over) |
+| a4 | - | - | - | - | - | - | all four builds died: I edited `pocket_build.sh` while they ran; no data |
+| a5 | `c31287f` (+ the YUV stub) | 1-4 | 18,231 / 18,218 / 18,256 / 18,241 | 1,847 / 1,847 / 1,846 / 1,848 | 205 | 59 | **-0.154 / -0.091 / -0.916 / -0.721** |
+| a6 | same RTL | 5-8 | 18,270 / 18,265 / 18,263 / 18,254 | 1,848 / 1,848 / 1,847 / 1,848 | 205 | 59 | **-0.144 / -0.051 / -0.389 / -0.272** |
+| a7 | `ed04a7c` (a5 + the sound CPU answered from a register, +33 registers) | 9-12 | 18,289 / 18,269 / 18,210 / 18,258 | 1,851 (no fit) / 1,848 / 1,847 / 1,851 (no fit) | 205 | 59 | no fit / -0.432 / -0.461 / no fit |
+| a8 | `18121dd` (= a5's RTL again) | 13-16 | 18,267 / 18,239 / 18,242 / 18,251 | 1,848 / 1,847 / 1,847 / 1,848 | 205 | 59 | **-0.370 / -0.519 / -0.226 / -0.364** |
+
+**No seed closed.** 12 seeds fitted and have a full `sta.log`; the best is a6 seed 6 (`pocket_a6_s6/`): setup -0.051 ns (slow 85 C),
++0.090 (slow 0 C), hold +0.29 / +0.11, recovery and removal positive, 99 % of the ALMs and 100 % of the LABs. It must not go on the SD
+card. In every near-miss seed the failing endpoints are in the console, not in the sound block (a6: `sh4_core` `rr_keep` -> `qc`,
+`sh4_dcache` -> `rd_uses_reg`, `dc_g1` `gd_lend` -> `g`, the flash chip's `rs_t` -> `fl.*`, `gpu_top` `rd_own` -> `h.be`, one path
+of the sound block: `aica_top` `c_addr` -> `aica_reg` `rdata`, -0.056, and one from the SDRAM's input register into the ARM7's
+register file, -0.27, seed 8): the classes docs/timing.md lists as not fixed.
+
+Per module, ALMs of the fitter (seed 1 of a1 and of a5; `dc_top` is the CPU + GPU + sound block):
+
+| Entity | a1 (FX = 0 only) | a5 (all the cuts) | The block alone, balanced, full (docs/aica.md 8.5) |
+|---|---|---|---|
+| `aica_chan` (channels) | 859 | 648 | 1,076-1,081 |
+| `arm7_core` | 485 | 453 | 641-642 |
+| `aica_reg` | 211 | 207 | 346-349 |
+| `aica_top`'s own glue (bus, arbiter) | 138 | 147 | - |
+| **`aica_top`** | **1,693** | **1,455** | 2,248-2,261 (with the DSP and the mixer: 2,121 in the system) |
+| `isp_tile` | 1,373 | 1,045 | |
+| `tsp_front` (with the texel cache) | 2,569 | 2,404 | |
+| `gpu_yuv` / `gpu_yuv_stub` | 142 | 25 | |
+| `gpu_top` | 7,605 | 6,860 | |
+| `dc_top` | 15,310 | 14,487 | |
+| whole `apf_top` | 19,076 | 18,231 | |
+
+The whole core with `AICA_NULL` (the main session's null build, same `router_ns.qsf`) is 17,170-17,290 ALMs: the real sound block
+costs about **+1,000 ALMs net** after these cuts (+1,900 before them), and the 99 % ALM / 100 % LAB point is where the fitter
+runs out of room: round a3 (18,330-18,375) did not fit at all, round a7 lost two seeds to LABs for +25 ALMs.
+
+## 4. Tests
+
+After each change (all of them on this tree; `tools/soc_check.sh quick` once at the end):
+
+* the sound block, default (full) build: `tools/run_top.sh 1 10` (10 seeds equal), `run_chan.sh 1 10 3000`, `run_reg.sh 1 10`,
+  `run_dsp.sh 1 10`, `run_mix.sh 1 10`, `make top_sdr` seeds 1-4 (the sound RAM behind the SDRAM controller): all equal;
+* the cut builds against the same models with the cut features switched off in them: `make top_nofx`, `make chan_cut`, `make top_cut`
+  (seeds 1-10 equal);
+* mutations: `top_mutations.txt` 20 of 20 caught (one pattern adapted for the sweep's end), `chan_mutations.txt` all 107 caught on the full
+  build (the cut macros sit in `ifdef` regions the full build keeps); the CPU's and the ARM7's are untouched;
+* the GPU: `tb_isp` at L = 1, 2 and 4 (seeds 1-10, plain and `+chase=1`), `tb_gpu` `+ta=1` and `+walker=1` at L = 2 (default) and
+  with `-GL=1`, and with `-GYUV=2 -GL=1 -DYUV2` (the stub's counts and interrupts checked), `tb_tex` with `YUV=2` (only YUV422
+  texels differ), the two `gpu_mutations.txt` lines that touch the changed text (both caught);
+* `tools/sys_smoke.sh "1 2 3"` (smoke part E exercises the sound block through the real bus): PASS, after every RTL change;
+  `tools/regress.sh quick` both FIPR_SER (the CPU is untouched): PASS; `sim/mem` `make resamp` (the 44.1 -> 48 kHz resampler): PASS;
+* `tools/mut_patterns.py`: five patterns not found (`dcache_no_write_through`, `vmem_last_beat`, `vmem_line_length`,
+  `sys_flash_wr_base`, `g1_dma_length`) are the same on the base commit `fbc7d6e`: not from this work.
+
+(`tools/sys_smoke.sh 1 2 3` as three arguments runs seed 1 only; the seeds are one quoted argument.)
+
+## 5. What is wired and what is not verified in the audio path
+
+* Wired end to end: `aica_top` (`smp_valid`, `out_l`, `out_r`: the channels' two sums, 44,100 Hz exactly: 100 MHz x 441 / 15,625 /
+  64) -> `dc_top` `aud_*` -> `dc_resamp` (linear interpolation to 48 kHz, bench passes) -> MIRLO64's audio FIFO and I2S (`audio.sv`,
+  `sound_i2s.sv`), which `core_top` starts once 256 samples are queued. The sound RAM is in the SDRAM (`snd_*` -> `dc_sdram`).
+* Not verified: anything on the board (no bitstream was installed and none of these builds is clean); a game's sound driver (the
+  tests are the models' and the smoke test's); the resampler's constants assume 2,267 clocks a sample (44,111 Hz), the block makes
+  2,267.57 (0.025 % apart: the interpolation phase saturates, inaudible); the open item of docs/aica.md 3.6 and docs/remaining.md 1:
+  with the sound RAM on the SDRAM every channel waits about 10 clocks for its sample, so a pass of more than about 50 busy
+  channels no longer fits the 2,267 clocks of a sample (a sample would come late); typical music uses fewer.
