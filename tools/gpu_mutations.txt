@@ -442,3 +442,4 @@ tc_rewind_k4 @@ tsp_tcache.sv @@ wire  [6:0]  rd_b = sq4 ? e4 : @@ wire  [6:0]  
 tc_rewind_k5 @@ tsp_tcache.sv @@ if (sq5)               rd <= e5; @@ if (sq5)               rd <= e4; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 
 tc_cb_carry @@ tsp_tcache.sv @@ lowsum[8] ? cbp3 : cb3[19:8] @@ cb3[19:8] @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
+ow_tri_buffer_wait @@ gpu_olw.sv @@ begin if (!cmd_v) begin blk <= e[15:0]; @@ begin if (1'b1) begin blk <= e[15:0]; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1 | grep -q 'PASS' || echo FAIL; done

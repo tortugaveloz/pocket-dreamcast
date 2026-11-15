@@ -103,7 +103,7 @@ module gpu_olw (
     wire         no_trn = p_trn[31];
     wire         no_pt  = !type2 || rw[ro + 3'd5][31];                     // the punch-through list (type 2's sixth word)
     wire  [22:0] rp_nx  = rp + (type2 ? 23'd24 : 23'd20);
-    assign vm_req   = st == W_BREQ || st == W_RREQ || st == W_LREQ || (st == W_TREQ && !cmd_v);
+    assign vm_req   = st == W_BREQ || st == W_RREQ || st == W_LREQ || st == W_TREQ;                              // (no longer taken back: the entry waits for the buffer before it asks)
     assign vm_burst = st != W_RREQ && st != W_BREQ;
     always_comb begin
         case (st)
@@ -166,12 +166,12 @@ module gpu_olw (
                             if (li == 3'd7) st <= W_LREQ;
                         end
                     end
-                    else if (e[31:30] == 2'b00) begin blk <= e[15:0]; bc <= '0; st <= W_TREQ; end
+                    else if (e[31:30] == 2'b00) begin if (!cmd_v) begin blk <= e[15:0]; bc <= '0; st <= W_TREQ; end end     // (the buffer is free before the request goes out and its beats are written)
                     else if (e[31:30] == 2'b10) begin lp <= e[22:2]; st <= W_LREQ; end
                     else if (ph == 2'd0 && !mvl && !p_omv[31] && !cmd_kp) begin mvl <= 1'b1; lp <= p_omv[22:2]; st <= W_LREQ; end
                     else st <= W_END;
                 end
-                W_TREQ: if (vm_ready && !cmd_v) st <= W_TDAT;     // the buffer is free before its beats are written
+                W_TREQ: if (vm_ready) st <= W_TDAT;
                 W_TDAT: if (vm_valid) begin
                     rec_we <= 1'b1; rec_k <= bc; rec_d <= vm_data; bc <= bc + 1'b1;
                     if (bc == 2'd3) begin cmd_cmp <= vm_data[41:39]; cmd_zwd <= vm_data[42]; end

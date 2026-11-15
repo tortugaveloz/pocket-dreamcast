@@ -439,13 +439,11 @@ module gpu_top #(
     wire         p_w = !p_v && !f_vm_req && w_vm_req;
     wire         take = !rq_v && rd_own == 2'd0 && (p_v || p_f || p_w);
     wire         s_f = rq_src == 2'd1, s_v = rq_src == 2'd3;
-    // (only the walker takes its request back; the front end's and the read-out's stay up until their ready: a register `rq_v` is what the
-    //  arbiter sees for them, a simulation check watches that they do)
-    wire         rq_live = rq_src != 2'd2 || w_vm_req;
+    // (no source takes its request back before its ready: the arbiter sees the register `rq_v`; a simulation check watches that none does)
 `ifdef VERILATOR
-    always_ff @(posedge clk) if (!rst && rq_v && ((s_f && !f_vm_req) || (s_v && !v_vm_req))) $error("a read request was taken back");
+    always_ff @(posedge clk) if (!rst && rq_v && ((s_f && !f_vm_req) || (s_v && !v_vm_req) || (rq_src == 2'd2 && !w_vm_req))) $error("a read request was taken back");
 `endif
-    wire         rq_go = rq_v && rq_live;
+    wire         rq_go = rq_v;
     assign vm_rd_req   = rq_go;
     assign vm_rd_urgent = rq_go && s_v && v_vm_urgent;
     assign vm_rd_long   = rq_go && s_v && v_vm_long;
@@ -462,7 +460,6 @@ module gpu_top #(
         else begin
             if (take) begin rq_v <= 1'b1; rq_src <= p_v ? 2'd3 : p_f ? 2'd1 : 2'd2; end
             if (rq_go && vm_rd_ready) begin rq_v <= 1'b0; rd_own <= rq_src; end
-            else if (rq_v && !rq_live) rq_v <= 1'b0;
             else if (vm_rd_valid && vm_rd_last) rd_own <= '0;
         end
     end
