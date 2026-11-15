@@ -1,7 +1,8 @@
 addc_cin_dropped @@ sh4_alu.sv @@ 2'd2: cin = t_in; @@ 2'd2: cin = 1'b0; @@ rand
 subv_ovf_wrong @@ sh4_alu.sv @@ t_c = sum[32]; t_v = ovf; @@ t_c = sum[32]; t_v = sum[32]; @@ rand
 div1_q_wrong @@ sh4_alu.sv @@ sq_ = (a[31] == m_in) ? @@ sq_ = (a[31] != m_in) ? @@ rand
-shad_fill_wrong @@ sh4_alu.sv @@ fill     = (op == A_SHAD) && neg && a[31]; @@ fill     = 1'b0; @@ rand
+shad_fill_wrong @@ sh4_alu.sv @@ fill     = sh_sgn && a[31]; @@ fill     = 1'b0; @@ rand
+shld_fill_wrong @@ sh4_core.sv @@ e_n.shf = shb[31] & (e_n.u.aop == A_SHAD); @@ e_n.shf = shb[31]; @@ rand
 fwd_w_load_missing @@ sh4_core.sv @@ s_w1 = mp1.en && (mp1.idx == idx); @@ s_w1 = 1'b0; @@ rand
 load_use_hazard_missing @@ sh4_core.sv @@ hz_ld  = e_ldw & @@ hz_ld  = 1'b0 & @@ rand
 delay_slot_killed @@ sh4_core.sv @@ e_kill <= br_redir & ~e.u.dly & @@ e_kill <= br_redir & @@ rand
