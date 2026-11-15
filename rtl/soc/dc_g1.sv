@@ -44,6 +44,7 @@ module dc_g1 (
     input  logic        m_wr_ready,
     // the disc service
     input  logic        disc_present,
+    output logic [191:0] dbg_q6,                // observation (macro EV_GQ): the last six disc requests {FAD (24), 0, count (7)}, the newest in the low word
     output logic [191:0] dbg_r,                 // observation (macro EV_GR): the last six different register reads {address (10), 0, hit, the word's low 16 bits}
     output logic [191:0] dbg_x,                 // observation (macro EV_GD): the last CD_READ, the counts, the state and the last packet
     output logic [191:0] dbg_h,                 // observation: the first 12 packets' opcodes, the first 3 CD_READs' {FAD, count (low byte)}
@@ -401,6 +402,12 @@ module dc_g1 (
         if (rst) begin r_h <= '0; r_last <= '0; r_v <= 1'b0; end
     end
     assign dbg_r = r_h;
+    logic [191:0] q6_h;
+    always_ff @(posedge clk) begin
+        if (disc_req) q6_h <= {q6_h[159:0], disc_fad, 1'b0, disc_cnt};
+        if (rst) q6_h <= '0;
+    end
+    assign dbg_q6 = q6_h;
     // observation (macro EV_GD): {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,
     // interrupt reason} {the DMA flags, GDLEND} {the last packet's bytes 0..3} {0, the DMA length}
     logic [23:0] x_fad; logic [6:0] x_cnt; logic [15:0] x_nr, x_np; logic x_dec;
