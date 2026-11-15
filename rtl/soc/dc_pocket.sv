@@ -124,7 +124,15 @@ module dc_pocket #(
     assign dbg_d = {dbg_g1, dbg_feed};
     logic [1:0] done_s;
     always_ff @(posedge clk) done_s <= {done_s[0], slots_done};
-    wire run = done_s[1] && ld_idle;
+    // The CPU starts when every slot is loaded and the loader has written all it was given, and from then on it keeps running: the loader is busy again every time a
+    // sector of the disc arrives (the feeder writes it through the same port), and running on `done_s[1] && ld_idle` reset the console at every disc read (the BIOS
+    // booted, read the first sector, was reset, booted again...). Only the host's resets stop it.
+    logic run_l;
+    always_ff @(posedge clk) begin
+        if (!rst_n || !man_rst_n) run_l <= 1'b0;
+        else if (done_s[1] && ld_idle) run_l <= 1'b1;
+    end
+    wire run = run_l;
     // ---- the console
     wire sd_ready;
     dc_sys #(.FIPR_SER(FIPR_SER), .OBS(OBS_P), .T_INIT(T_INIT), .VID_LONG(1'b1)) u_sys (.clk, .rst_n, .man_rst_n, .run(run && vm_ready),
