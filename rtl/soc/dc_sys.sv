@@ -210,7 +210,7 @@ module dc_sys #(
             // (the read data of the blocks is registered first, then selected: the decode of the address and the blocks' own muxes were a
             //  path of their own, 10 ns)
             X_PB2: begin rq_mp <= mp_rdata; rq_oc <= pb_dmac && dm_c_hit ? dm_c_rdata : oc_rdata; rq_hr <= g1_hit ? g1_rdata : dm_h_hit ? dm_h_rdata : hs_rdata;
-                         sq_mp <= pb_mp; sq_oc <= pb_oc; sq_hr <= pb_hr; xs <= X_PB3; end
+                         sq_mp <= pbr_m; sq_oc <= pbr_o; sq_hr <= pbr_h; xs <= X_PB3; end
             X_PB3: begin pbq <= sq_mp ? rq_mp : sq_oc ? rq_oc : sq_hr ? rq_hr : 32'd0; xs <= X_PBR; end
             X_PBR: begin
                 xcnt <= xcnt + 2'd1;
@@ -300,7 +300,7 @@ module dc_sys #(
             else er_a <= (er_chip && er_a == 14'h33FF) ? 14'h3800 : er_a + 14'd1;
         end
         // the read that gets the identity ends the mode
-        if (fl == FL_ID && ext_rd_req && rd_flash && ext_rd_ready) fl <= FL_N;
+        if (fl == FL_ID && ext_rd_req && rd_flash && xs == X_IDLE) fl <= FL_N;      // (ext_rd_ready is xs == X_IDLE here: the identity read is answered at once)
         if (rst) begin fl <= FL_N; er_busy <= 1'b0; er_chip <= 1'b0; pg_pend <= 1'b0; fl_v <= 1'b0; end
     end
     wire         m0_wr_req = pg_pend || er_busy;
@@ -394,15 +394,15 @@ module dc_sys #(
         .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h), .dbg_x(g1_x), .dbg_r(g1_r));
     logic [31:0] dm_h_rdata, dm_c_rdata;
     logic        dm_h_hit, dm_c_hit;
-    wire         pb_dmac = pb_oc && pb_addr[22:19] == 4'd4;
-    dc_dma u_dma (.clk, .rst, .h_sel(pb_sel && pb_hr), .h_we(pb_we), .h_addr(pb_addr[15:2]), .h_be(pb_be), .h_wdata(pb_wdata), .h_rdata(dm_h_rdata), .h_hit(dm_h_hit),
-        .c_sel(pb_sel && pb_dmac), .c_we(pb_we), .c_addr(pb_addr[7:2]), .c_be(pb_be), .c_wdata(pb_wdata), .c_rdata(dm_c_rdata), .c_hit(dm_c_hit), .dmte2,
+    wire         pb_dmac = pbr_o && pbr_a[22:19] == 4'd4;                   // (a read's)
+    dc_dma u_dma (.clk, .rst, .h_sel(pbw_v && pbw_h), .h_we(1'b1), .h_addr(pbw_a[15:2]), .h_raddr(pbr_a[15:2]), .h_be(pb_be), .h_wdata(pb_wdata), .h_rdata(dm_h_rdata), .h_hit(dm_h_hit),
+        .c_sel(pbw_v && pbw_o && pbw_a[22:19] == 4'd4), .c_we(1'b1), .c_addr(pbw_a[7:2]), .c_raddr(pbr_a[7:2]), .c_be(pb_be), .c_wdata(pb_wdata), .c_rdata(dm_c_rdata), .c_hit(dm_c_hit), .dmte2,
         .pvr_end, .g2_end,
         .m_rd_req(dm_rd_req), .m_rd_addr(dm_rd_addr), .m_rd_ready(mrd_ready[4]), .m_rd_valid(mrd_valid[4]), .m_rd_data(bm_rd_data),
         .w_req(dm_w_req), .w_addr(dm_w_addr), .w_data(dm_w_data), .w_burst(dm_w_burst), .w_last(dm_w_last), .w_ready(dm_w_ready),
         .s_req(dm_s_req), .s_sel(dm_s_sel), .s_addr(dm_s_addr), .s_wdata(dm_s_wdata), .s_ack(dm_s_ack));
-    dc_hstore u_hstore (.clk, .p_sel(pb_sel && pb_hr), .p_we(pb_we), .p_addr(pb_addr[15:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(hs_rdata));
-    dc_onchip u_onchip (.clk, .rst, .p_sel(pb_sel && pb_oc), .p_we(pb_we), .p_addr(pb_addr), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(oc_rdata),
+    dc_hstore u_hstore (.clk, .p_sel(pbw_v && pbw_h), .p_we(1'b1), .p_addr(pbw_a[15:2]), .p_raddr(pbr_a[15:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(hs_rdata));
+    dc_onchip u_onchip (.clk, .rst, .p_sel(pbw_v && pbw_o), .p_we(1'b1), .p_addr(pbw_a), .p_raddr(pbr_a), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(oc_rdata),
         .dmte2, .irq_req(oc_irq_req), .irq_lvl(oc_irq_lvl), .irq_code(oc_irq_code), .tx_v(scif_tx_v), .tx_data(scif_tx));
     logic [NM-1:0]    mrd_req, mrd_main, mrd_burst, mwr_req, mwr_main;
     logic [NM*21-1:0] mrd_addr, mwr_addr;

@@ -20,7 +20,8 @@ module dc_dma (
     // Holly's registers (page 0x5F68 / 0x5F78): strobe, write, 0x5F6800..: address bits 15:2
     input  logic        h_sel,
     input  logic        h_we,
-    input  logic [15:2] h_addr,
+    input  logic [15:2] h_addr,                 // a write's (from the write register)
+    input  logic [15:2] h_raddr,                // a read's (from the read register)
     input  logic [3:0]  h_be,
     input  logic [31:0] h_wdata,
     output logic [31:0] h_rdata,
@@ -28,7 +29,8 @@ module dc_dma (
     // the SH-4's DMAC registers (0xFFA000xx): word index 7:2 from the block
     input  logic        c_sel,
     input  logic        c_we,
-    input  logic [7:2]  c_addr,
+    input  logic [7:2]  c_addr,                 // a write's
+    input  logic [7:2]  c_raddr,                // a read's
     input  logic [3:0]  c_be,
     input  logic [31:0] c_wdata,
     output logic [31:0] c_rdata,
@@ -79,21 +81,23 @@ module dc_dma (
     logic [7:0]  g_trigs;
     wire  [31:0] g_g2a = {3'd0, g_g2as, 5'd0}, g_sh4 = {3'd0, g_sh4s, 5'd0}, g_trig = {24'd0, g_trigs};
     logic        g_dir, g_en, g_go, g_busy;
-    wire pv_hit = h_addr[15:2] == 14'h1A00 || h_addr[15:2] == 14'h1A01 || h_addr[15:2] == 14'h1A02;       // 0x5F6800 / 04 / 08
+    wire pv_hit = h_addr[15:2] == 14'h1A00 || h_addr[15:2] == 14'h1A01 || h_addr[15:2] == 14'h1A02;       // 0x5F6800 / 04 / 08 (the write's)
     wire g2_hit = h_addr[15:5] == 11'h3C0;                                                                // 0x5F7800 - 0x5F781F
-    assign h_hit = pv_hit || g2_hit;
+    wire pv_rhit = h_raddr[15:2] == 14'h1A00 || h_raddr[15:2] == 14'h1A01 || h_raddr[15:2] == 14'h1A02;   // the read's
+    wire g2_rhit = h_raddr[15:5] == 11'h3C0;
+    assign h_hit = pv_rhit || g2_rhit;
     always_comb begin
         h_rdata = 32'd0;
-        if (pv_hit) case (h_addr[3:2]) 2'd0: h_rdata = pv_dst; 2'd1: h_rdata = pv_len; default: h_rdata = {31'd0, pv_busy}; endcase
-        else if (g2_hit) case (h_addr[4:2])
+        if (pv_rhit) case (h_raddr[3:2]) 2'd0: h_rdata = pv_dst; 2'd1: h_rdata = pv_len; default: h_rdata = {31'd0, pv_busy}; endcase
+        else if (g2_rhit) case (h_raddr[4:2])
             3'd0: h_rdata = g_g2a; 3'd1: h_rdata = g_sh4; 3'd2: h_rdata = g_size; 3'd3: h_rdata = {31'd0, g_dir};
             3'd4: h_rdata = g_trig; 3'd5: h_rdata = {31'd0, g_en}; 3'd6: h_rdata = {31'd0, g_busy}; default: h_rdata = 32'd0;
         endcase
     end
-    assign c_hit = c_addr == 6'd8 || c_addr == 6'd9 || c_addr == 6'd10 || c_addr == 6'd11 || c_addr == 6'd16;
+    assign c_hit = c_raddr == 6'd8 || c_raddr == 6'd9 || c_raddr == 6'd10 || c_raddr == 6'd11 || c_raddr == 6'd16;
     always_comb begin
         c_rdata = 32'd0;
-        case (c_addr) 6'd8: c_rdata = sar2; 6'd9: c_rdata = dar2; 6'd10: c_rdata = tcr2; 6'd11: c_rdata = chcr2; 6'd16: c_rdata = dmaor; default: ; endcase
+        case (c_raddr) 6'd8: c_rdata = sar2; 6'd9: c_rdata = dar2; 6'd10: c_rdata = tcr2; 6'd11: c_rdata = chcr2; 6'd16: c_rdata = dmaor; default: ; endcase
     end
     assign dmte2 = chcr2[1] && chcr2[2];
 

@@ -124,7 +124,7 @@ int main(int argc, char **argv)
             phase = 1;
         }
         t->p_sel = phase == 1 || (phase == 2 && false);
-        t->p_we = is_wr; t->p_addr = (blk << 17) | (reg6 << 0); t->p_be = is_wr ? be : 0xF; t->p_wdata = wd;
+        t->p_we = is_wr; t->p_addr = (blk << 17) | (reg6 << 0); t->p_raddr = t->p_addr; t->p_be = is_wr ? be : 0xF; t->p_wdata = wd;
         if (phase == 0) t->p_sel = 0;
         t->clk = 0; t->eval();
         // outputs before the edge: the interrupt and the read word

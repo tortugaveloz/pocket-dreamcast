@@ -18,7 +18,8 @@ module dc_onchip (
     input  logic        rst,
     input  logic        p_sel,
     input  logic        p_we,
-    input  logic [22:2] p_addr,                 // offset from 0x1F800000
+    input  logic [22:2] p_addr,                 // offset from 0x1F800000: a write's (straight from the write register)
+    input  logic [22:2] p_raddr,                // a read's (straight from the read register): the muxed bus address was a path into both
     input  logic [3:0]  p_be,
     input  logic [31:0] p_wdata,
     output logic [31:0] p_rdata,
@@ -32,6 +33,8 @@ module dc_onchip (
     wire [3:0] blk = p_addr[22:19];
     wire [5:0] reg6 = p_addr[7:2];              // word within the block's first 256 bytes
     wire       wr  = p_sel && p_we;
+    wire [3:0] rblk = p_raddr[22:19];
+    wire [5:0] rreg6 = p_raddr[7:2];
     function automatic logic [31:0] merge(input logic [31:0] o, input logic [31:0] n, input logic [3:0] be);
         return {be[3] ? n[31:24] : o[31:24], be[2] ? n[23:16] : o[23:16], be[1] ? n[15:8] : o[15:8], be[0] ? n[7:0] : o[7:0]};
     endfunction
@@ -39,6 +42,8 @@ module dc_onchip (
     // ---------------------------------------------------------------------------------------- registers that keep their value
     // blocks 0 BSC, 4 DMAC, 8 CPG, 9 RTC, 12 SCI, 13 SCIF (its registers, but FSR), 14 UBC: a slot of 64 words each, in four RAMs of a byte
     wire        keep_blk = blk == 4'd0 || blk == 4'd4 || blk == 4'd8 || blk == 4'd9 || blk == 4'd12 || blk == 4'd13 || blk == 4'd14;
+    wire        rkeep = rblk == 4'd0 || rblk == 4'd4 || rblk == 4'd8 || rblk == 4'd9 || rblk == 4'd12 || rblk == 4'd13 || rblk == 4'd14;
+    wire [8:0]  rkidx = {rblk == 4'd0 ? 3'd0 : rblk == 4'd4 ? 3'd1 : rblk == 4'd8 ? 3'd2 : rblk == 4'd9 ? 3'd3 : rblk == 4'd12 ? 3'd4 : rblk == 4'd13 ? 3'd5 : 3'd6, rreg6};
     wire [8:0]  kidx = {blk == 4'd0 ? 3'd0 : blk == 4'd4 ? 3'd1 : blk == 4'd8 ? 3'd2 : blk == 4'd9 ? 3'd3 : blk == 4'd12 ? 3'd4 : blk == 4'd13 ? 3'd5 : 3'd6, reg6};
     (* ramstyle = "M10K" *) logic [7:0] kr0 [512];
     (* ramstyle = "M10K" *) logic [7:0] kr1 [512];
@@ -50,7 +55,7 @@ module dc_onchip (
         if (wr && keep_blk && p_be[1]) kr1[kidx] <= p_wdata[15:8];
         if (wr && keep_blk && p_be[2]) kr2[kidx] <= p_wdata[23:16];
         if (wr && keep_blk && p_be[3]) kr3[kidx] <= p_wdata[31:24];
-        kq <= {kr3[kidx], kr2[kidx], kr1[kidx], kr0[kidx]};
+        kq <= {kr3[rkidx], kr2[rkidx], kr1[rkidx], kr0[rkidx]};
     end
     // (the RAMs answer a clock after the strobe: dc_sys captures the read word a clock after the strobe)
 
@@ -176,7 +181,7 @@ module dc_onchip (
     // ---------------------------------------------------------------------------------------- reads
     always_comb begin
         p_rdata = 32'd0;
-        if (blk == 4'd11) case (reg6)
+        if (rblk == 4'd11) case (rreg6)
             6'h00: p_rdata = {24'd0, tocr};
             6'h01: p_rdata = {29'd0, tstr};
             6'h02: p_rdata = tcor0;  6'h03: p_rdata = tcnt0;  6'h04: p_rdata = {16'd0, tcr0};
@@ -184,15 +189,15 @@ module dc_onchip (
             6'h08: p_rdata = tcor2;  6'h09: p_rdata = tcnt2;  6'h0A: p_rdata = {16'd0, tcr2};
             default: ;
         endcase
-        else if (blk == 4'd10) case (reg6)
+        else if (rblk == 4'd10) case (rreg6)
             6'h00: p_rdata = {16'd0, icr};   6'h01: p_rdata = {16'd0, ipra};
             6'h02: p_rdata = {16'd0, iprb};  6'h03: p_rdata = {16'd0, iprc};
             default: ;
         endcase
-        else if (blk == 4'd0 && reg6 == 6'h0B) p_rdata = pctra;
-        else if (blk == 4'd0 && reg6 == 6'h0C) p_rdata = {16'd0, pin};
-        else if (blk == 4'd13 && reg6 == 6'h04) p_rdata = 32'h0060;           // FSR: TDFE and TEND
-        else if (keep_blk) p_rdata = kq;
+        else if (rblk == 4'd0 && rreg6 == 6'h0B) p_rdata = pctra;
+        else if (rblk == 4'd0 && rreg6 == 6'h0C) p_rdata = {16'd0, pin};
+        else if (rblk == 4'd13 && rreg6 == 6'h04) p_rdata = 32'h0060;           // FSR: TDFE and TEND
+        else if (rkeep) p_rdata = kq;
     end
 
     // ---------------------------------------------------------------------------------------- the interrupt
