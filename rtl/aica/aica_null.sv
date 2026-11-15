@@ -35,13 +35,31 @@ module aica_null (
     n_t n;
     logic [15:0] lo, lo_hi;
     wire  ram_sel = s_sel == 2'd2;
+    // the real-time clock (0x00710000 RTC1 high, +4 low, +8 enable; seconds since 1950, the same as aica_reg's): the BIOS takes a clock that reads 0 as
+    // unset and goes to its menu instead of starting the disc (found with the reference emulator: only the clock reading 0 stops the boot after the first read)
+    logic [31:0] rt;
+    logic [26:0] rsec;
+    logic        ren;
+    wire         rtc_sel = s_sel == 2'd1;
+    always_ff @(posedge clk) begin
+        rsec <= rsec == 27'd99_999_999 ? 27'd0 : rsec + 27'd1;
+        if (rsec == 27'd99_999_999) rt <= rt + 32'd1;
+        if (s_req && s_we && rtc_sel && n == N_IDLE) case (s_addr[3:2])
+            2'd0:    begin if (ren) rt[31:16] <= s_wdata[15:0]; ren <= 1'b0; end
+            2'd1:    if (ren) rt[15:0] <= s_wdata[15:0];
+            2'd2:    ren <= s_wdata[0];
+            default: ;
+        endcase
+        if (rtc_set) rt <= rtc_val;
+        if (rst) begin rsec <= '0; ren <= 1'b0; end
+    end
     assign ram_we    = s_we;
     assign ram_req   = (n == N_LO || n == N_HI) && s_req;
     assign ram_addr  = {s_addr[20:2], n == N_HI};
     assign ram_be    = n == N_HI ? s_be[3:2] : s_be[1:0];
     assign ram_wdata = n == N_HI ? s_wdata[31:16] : s_wdata[15:0];
     assign s_ack     = ram_sel ? n == N_DONE : s_req && n == N_IDLE;
-    assign s_rdata   = ram_sel ? {lo_hi, lo} : 32'd0;
+    assign s_rdata   = ram_sel ? {lo_hi, lo} : rtc_sel ? {16'd0, s_addr[3] ? 16'd0 : s_addr[2] ? rt[15:0] : rt[31:16]} : 32'd0;
     always_ff @(posedge clk) begin
         case (n)
             N_IDLE: if (s_req && ram_sel) n <= N_LO;
