@@ -54,3 +54,12 @@ g1_gdlen_kept @@ dc_g1.sv @@ gd_lend <= gd_lend + 32'd8; g <= G_DB; @@ gd_lend <
 # the drive's status after 0x71 (tests/soc/smoke.S, 142-143)
 g1_pause_after_71 @@ dc_g1.sv @@ secnum[3:0] <= (dtype == 8'h80 || dtype == 8'h20) ? 4'd1 : 4'd2; @@ secnum[3:0] <= 4'd2; 
 g1_pause_xa_only @@ dc_g1.sv @@ (dtype == 8'h80 || dtype == 8'h20) ? 4'd1 : 4'd2; @@ (dtype == 8'h20) ? 4'd1 : 4'd2; 
+
+# the flash chip (dc_sys.sv), tests/soc/smoke.S part F
+sys_flash_factory_programmable @@ dc_sys.sv @@ if (fl_ea[16:13] != 4'b1101) begin @@ if (1'b1) begin
+sys_flash_erase_zero @@ dc_sys.sv @@ er_busy ? 64'hFFFF_FFFF_FFFF_FFFF : pg_d @@ er_busy ? 64'd0 : pg_d
+sys_flash_sector0_too_long @@ dc_sys.sv @@ er_a <= 14'd0;       er_end <= 14'h1FFF; end @@ er_a <= 14'd0;       er_end <= 14'h3FFF; end
+sys_flash_id_mfr @@ dc_sys.sv @@ 8'hB0, 8'h04, 8'd0, fl_prot, 8'hB0, 8'h04} @@ 8'hB0, 8'h05, 8'd0, fl_prot, 8'hB0, 8'h04}
+sys_flash_prog_never @@ dc_sys.sv @@ else if (fl_ed == 8'hA0 && fl_c5555) fl <= FL_PRG; @@ else if (fl_ed == 8'hA0 && fl_c5555) fl <= FL_N;
+sys_flash_sector4_start @@ dc_sys.sv @@ er_a <= 14'h3800;    er_end <= 14'h3FFF; end   // 0x1C000-0x1FFFF @@ er_a <= 14'h3400;    er_end <= 14'h3FFF; end   // 0x1C000-0x1FFFF
+sys_flash_cmd_any_addr @@ dc_sys.sv @@ FL_N:  if (fl_ed == 8'hAA && fl_c555) fl <= FL_I1; @@ FL_N:  if (fl_ed == 8'hAA) fl <= FL_I1;

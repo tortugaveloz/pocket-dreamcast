@@ -56,6 +56,22 @@
         RD32    \addr,r2
         ck32    r2,\val,\n
         .endm
+        .macro  WRB addr, val           /* store a byte (r0, r1 clobbered) */
+        LIT32   r1,\addr
+        LIT32   r0,\val
+        mov.b   r0,@r1
+        .endm
+        .macro  CKB addr, val, n        /* the byte at addr must be val (r0-r2 clobbered) */
+        LIT32   r1,\addr
+        mov.b   @r1,r2
+        extu.b  r2,r2
+        ck32    r2,\val,\n
+        .endm
+        .macro  FCMD c, a2, v           /* a flash command: 0xAA @ 0x5555, 0x55 @ 0x2AAA, then v at a2 */
+        WRB     0xA0205555,0xAA
+        WRB     0xA0202AAA,0x55
+        WRB     \a2,\v
+        .endm
 
 /* Back-to-back PREFs to the two store queues (as KallistiOS's sq_cpy does) were lost by sh4_top before main 7f5e31f (docs/soc.md
  * 5.1). -DSQ_WORKAROUND puts the old uncached load before each PREF; the default is the real sequence. */
@@ -683,13 +699,59 @@ start:  LIT32   r14,0xBFFF0000
         LIT32   r2,6f                         /* (the block below is long: a far jump) */
         jmp     @r2
         nop
-7001:   WRI     0xA0200010,0x12345678
-        WRI     0xA0200014,0x9ABCDEF0
-        WRI     0xA0200018,0x0F1E2D3C
-        CKA     0xA0200010,0x12345678,55
-        CKA     0xA0200014,0x9ABCDEF0,56
-        CKA     0x80200010,0x12345678,57
-        CKA     0x80200018,0x0F1E2D3C,58
+7001:   /* the flash is a chip (dc_sys): a write outside a command sequence changes nothing; a byte is programmed after 0xAA, 0x55, 0xA0; a sector erase
+         * (0x80, 0xAA, 0x55, 0x30) makes it 0xFF and leaves the others; the factory's sector (0x1A000) is never programmed or erased; 0x90 makes the
+         * next read the chip's identity */
+        WRB     0xA0200020,0x77                /* no command: ignored (the image starts as zero) */
+        CKB     0xA0200020,0x00,55
+        FCMD    0,0xA0205555,0xA0              /* program 0x5A at 0x10 and 0x3C at 0x10008 (sector 1) and 0x11 at 0x1C010 (sector 4) */
+        WRB     0xA0200010,0x5A
+        FCMD    0,0xA0205555,0xA0
+        WRB     0xA0210008,0x3C
+        FCMD    0,0xA0205555,0xA0
+        WRB     0xA021C010,0x11
+        CKB     0xA0200010,0x5A,56
+        CKB     0xA0210008,0x3C,57
+        CKB     0xA021C010,0x11,58
+        CKB     0xA0205555,0x00,60             /* the command bytes went to no memory */
+        CKB     0xA0202AAA,0x00,61
+        FCMD    0,0xA0205555,0xA0              /* the factory's sector: not programmed */
+        WRB     0xA021A010,0x66
+        CKB     0xA021A010,0x00,62
+        FCMD    0,0xA0205555,0x80              /* erase sector 0 (0x00000-0x0FFFF) */
+        WRB     0xA0205555,0xAA
+        WRB     0xA0202AAA,0x55
+        WRB     0xA0200000,0x30
+        CKB     0xA0200010,0xFF,63
+        CKB     0xA020FFF8,0xFF,64
+        CKB     0xA0210008,0x3C,65             /* sector 1 untouched */
+        CKB     0xA021C010,0x11,66             /* sector 4 untouched */
+        FCMD    0,0xA0205555,0x80              /* the factory's sector: an erase is ignored */
+        WRB     0xA0205555,0xAA
+        WRB     0xA0202AAA,0x55
+        WRB     0xA021A000,0x30
+        FCMD    0,0xA0205555,0xA0
+        WRB     0xA0200030,0x00
+        FCMD    0,0xA0205555,0x80              /* erase sector 4 (0x1C000-0x1FFFF) */
+        WRB     0xA0205555,0xAA
+        WRB     0xA0202AAA,0x55
+        WRB     0xA021C000,0x30
+        CKB     0xA021C010,0xFF,67
+        CKB     0xA0210008,0x3C,68
+        CKB     0xA021A010,0x00,150            /* the factory's sector is still as it was */
+        WRB     0xA0200100,0xAA                /* 0xAA at an address that is not the command's: no sequence starts */
+        WRB     0xA0202AAA,0x55
+        WRB     0xA0205555,0xA0
+        WRB     0xA0200040,0x7E
+        CKB     0xA0200040,0xFF,151
+        FCMD    0,0xA0205555,0x90              /* the identity: the next read, then the data again */
+        CKB     0xA0200000,0x04,69
+        CKB     0xA0200001,0xFF,70             /* (the image's byte, erased: the mode is over) */
+        FCMD    0,0xA0205555,0x90
+        CKB     0xA0200001,0xB0,71
+        FCMD    0,0xA0205555,0x90
+        CKB     0xA0200004,0x04,152             /* (the same in the high half of the beat) */
+        CKB     0xA0210008,0x3C,72
         CKA     0xA0000020,0xFF00001C,59      /* the ROM next to the flash is not touched */
 /* ---- G: Maple (dc_sys): three descriptors at 0x0C1D0000: device info of port A's controller, its condition (the
  * testbench holds buttons 0x0014, triggers 0x11 / 0x22, sticks 0x70 / 0x90), and a request to port B (no unit) */

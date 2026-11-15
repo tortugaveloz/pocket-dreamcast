@@ -3,7 +3,7 @@
 //
 //   ext reads/writes of dc_top, by address (physical, area 0):
 //     0x00000000-0x001FFFFF  boot ROM (2 MiB)      -> the aux space of the SDRAM at 0x000000 (read only)
-//     0x00200000-0x0021FFFF  flash (128 KiB)       -> the aux space at 0x200000 (the image is RAM: writes are kept)
+//     0x00200000-0x0021FFFF  flash (128 KiB)       -> the aux space at 0x200000 (a flash chip: its command sequences, byte program, sector erase, identity)
 //     the registers of the blocks on the peripheral bus (pb_*, 32-bit)    -> see below
 //     anything else: reads give zeros, writes are dropped
 //   The video memory's port (vram_*) leaves as it is, to dc_vmem (the PSRAMs) or a model.
@@ -170,12 +170,14 @@ module dc_sys #(
     // the image's place in the aux space: the ROM at 0, the flash at 0x200000
     wire  [23:3] rd_img_a = {2'b00, rd_flash, rd_rom ? ext_rd_addr[20:3] : {4'b0, ext_rd_addr[16:3]}};
     // reads of the blocks without a register: zeros (the beats of a burst the same)
-    typedef enum logic [2:0] { X_IDLE, X_ZERO, X_IMG, X_PB0, X_PB, X_PB2, X_PB3, X_PBR } xs_t;
+    typedef enum logic [3:0] { X_IDLE, X_ZERO, X_IMG, X_PB0, X_PB, X_PB2, X_PB3, X_PBR, X_FID } xs_t;
     xs_t         xs;
     logic [1:0]  xcnt;
     logic        xburst;
     // master 0 of dc_bmux: the CPU's reads of the images and the writes to the flash
-    wire         m0_rd_req = ext_rd_req && rd_img && xs == X_IDLE;
+    wire         fl_busy = er_busy || pg_pend;
+    wire         fl_id   = fl == FL_ID && rd_flash;
+    wire         m0_rd_req = ext_rd_req && rd_img && xs == X_IDLE && !(rd_flash && (fl_busy || fl_id));
     logic [4:0]  mrd_ready, mrd_valid;
     logic [4:0]  mwr_ready;
     logic [63:0] bm_rd_data;
@@ -185,7 +187,8 @@ module dc_sys #(
         else case (xs)
             X_IDLE: if (ext_rd_req) begin
                 if (rd_pb) begin xs <= X_PB0; xburst <= ext_rd_burst; xcnt <= 2'd0; end
-                else if (rd_img) begin if (mrd_ready[0]) xs <= X_IMG; end
+                else if (fl_id) xs <= X_FID;
+                else if (rd_img) begin if (mrd_ready[0] && !(rd_flash && fl_busy)) xs <= X_IMG; end
                 else begin xs <= X_ZERO; xcnt <= 2'd0; xburst <= ext_rd_burst; end
             end
             X_ZERO: begin
@@ -193,6 +196,7 @@ module dc_sys #(
                 if (!xburst || xcnt == 2'd3) xs <= X_IDLE;
             end
             X_IMG: if (mrd_valid[0] && bm_rd_last) xs <= X_IDLE;
+            X_FID: xs <= X_IDLE;
             X_PB0: xs <= X_PB;                          // (the request is in registers; the strobe is the next clock)
             X_PB: xs <= X_PB2;                          // (the strobe; a RAM behind it answers in the next clock)
             // (the read data of the blocks is registered first, then selected: the decode of the address and the blocks' own muxes were a
@@ -208,12 +212,87 @@ module dc_sys #(
         endcase
     end
     assign dbg_x = {sleeping, xs, ext_rd_req, ext_wr_req, ext_rd_addr};
-    assign ext_rd_ready = xs == X_IDLE && (rd_pb ? 1'b1 : rd_img ? mrd_ready[0] : 1'b1);
-    assign ext_rd_valid = xs == X_ZERO || xs == X_PBR || (xs == X_IMG && mrd_valid[0]);
-    assign ext_rd_data  = xs == X_IMG ? bm_rd_data : xs == X_PBR ? {pbq, pbq} : 64'd0;
-    assign ext_rd_last  = (xs == X_ZERO || xs == X_PBR) ? (!xburst || xcnt == 2'd3) : bm_rd_last;
+    assign ext_rd_ready = xs == X_IDLE && (rd_pb ? 1'b1 : fl_id ? 1'b1 : rd_img ? (mrd_ready[0] && !(rd_flash && fl_busy)) : 1'b1);
+    assign ext_rd_valid = xs == X_ZERO || xs == X_PBR || xs == X_FID || (xs == X_IMG && mrd_valid[0]);
+    // the chip's identity: the manufacturer's code at byte 0, the device's at 1, the sector's protection at 2 (the factory's sector is protected)
+    wire  [7:0]  fl_prot = {7'd0, ext_rd_addr[16:13] == 4'b1101};
+    assign ext_rd_data  = xs == X_IMG ? bm_rd_data : xs == X_PBR ? {pbq, pbq} : xs == X_FID ? {8'd0, fl_prot, 8'hB0, 8'h04, 8'd0, fl_prot, 8'hB0, 8'h04} : 64'd0;
+    assign ext_rd_last  = xs == X_FID ? 1'b1 : (xs == X_ZERO || xs == X_PBR) ? (!xburst || xcnt == 2'd3) : bm_rd_last;
     // writes: the flash goes to the image, the rest is dropped
-    wire         m0_wr_req = ext_wr_req && wr_flash;
+    // ---- the flash chip (Macronix 29LV160 as the console has it, 128 KiB seen; the command sequences as the reference emulator's model): the writes to it are
+    // commands, not data. 0xAA @ 0x555/0xAAA, 0x55 @ 0x2AA/0x2AAA/0x555, then 0xA0 (program a byte: the next write's byte lands in the image), 0x80 and the same two
+    // again and 0x10 (erase the chip) or 0x30 @ a sector (erase it), or 0x90 (the next read returns the chip's identity). Sectors: 0x00000-0x0FFFF,
+    // 0x10000-0x17FFF, 0x18000-0x19FFF, 0x1A000-0x1BFFF (the factory's: never written or erased), 0x1C000-0x1FFFF. The chip is done in no time, as seen from the CPU
+    // (it does not poll), so a write or read waits while the image is being erased.
+    typedef enum logic [3:0] { FL_N, FL_I1, FL_I2, FL_PRG, FL_E1, FL_E2, FL_E3, FL_ID } fl_t;
+    fl_t         fl;
+    logic [16:0] fl_ea;                         // the byte address of the write being taken (offset in the image)
+    logic [7:0]  fl_ed;
+    logic [2:0]  fl_lane;
+    always_comb begin
+        fl_lane = 3'd0;
+        for (int i = 7; i >= 0; i--) if (ext_wr_be[i]) fl_lane = 3'(i);
+        fl_ed = ext_wr_data[8 * fl_lane +: 8];
+        fl_ea = {ext_wr_addr[16:3], fl_lane};
+    end
+    wire         fl_c555  = fl_ea[11:0] == 12'h555 || fl_ea[11:0] == 12'hAAA;
+    wire         fl_c2aa  = fl_ea[15:0] == 16'h02AA || fl_ea[15:0] == 16'h2AAA || fl_ea[11:0] == 12'h555;
+    wire         fl_c5555 = fl_ea[15:0] == 16'h0555 || fl_ea[15:0] == 16'h5555 || fl_ea[11:0] == 12'hAAA;
+    logic        er_busy, er_chip, pg_pend;
+    logic [13:0] er_a, er_end;                  // the beat being erased / the last beat (64-bit words)
+    logic [13:0] pg_a;
+    logic [63:0] pg_d;
+    logic [7:0]  pg_be;
+    wire         fl_wr_take = ext_wr_req && wr_flash && !er_busy && !pg_pend;
+    always_ff @(posedge clk) begin
+        if (fl_wr_take) begin
+            case (fl)
+                FL_N:  if (fl_ed == 8'hAA && fl_c555) fl <= FL_I1;
+                FL_I1: fl <= (fl_ed == 8'h55 && fl_c2aa) ? FL_I2 : FL_N;
+                FL_I2: if (fl_ed == 8'h80 && fl_c5555) fl <= FL_E1;
+                       else if (fl_ed == 8'hA0 && fl_c5555) fl <= FL_PRG;
+                       else if (fl_ed == 8'h90 && fl_ea[15:0] == 16'h5555) fl <= FL_ID;
+                       else fl <= FL_N;
+                FL_PRG: begin
+                    fl <= FL_N;
+                    if (fl_ea[16:13] != 4'b1101) begin                                   // 0x1A000-0x1BFFF is the factory's
+                        pg_pend <= 1'b1; pg_a <= ext_wr_addr[16:3]; pg_d <= ext_wr_data; pg_be <= ext_wr_be;
+                    end
+                end
+                FL_E1: fl <= (fl_ed == 8'hAA && fl_c555) ? FL_E2 : FL_N;
+                FL_E2: fl <= (fl_ed == 8'h55 && fl_c2aa) ? FL_E3 : FL_N;
+                FL_E3: begin
+                    fl <= FL_N;
+                    if (fl_ed == 8'h10 && fl_c555) begin              // the chip: all but the factory's sector
+                        er_busy <= 1'b1; er_chip <= 1'b1; er_a <= 14'd0; er_end <= 14'h3FFF;
+                    end else if (fl_ed == 8'h30) begin
+                        casez (fl_ea[16:13])
+                            4'b0???:                            begin er_busy <= 1'b1; er_chip <= 1'b0; er_a <= 14'd0;       er_end <= 14'h1FFF; end   // 0x00000-0x0FFFF
+                            4'b10??:                            begin er_busy <= 1'b1; er_chip <= 1'b0; er_a <= 14'h2000;    er_end <= 14'h2FFF; end   // 0x10000-0x17FFF
+                            4'b1100:                            begin er_busy <= 1'b1; er_chip <= 1'b0; er_a <= 14'h3000;    er_end <= 14'h33FF; end   // 0x18000-0x19FFF
+                            4'b111?:                            begin er_busy <= 1'b1; er_chip <= 1'b0; er_a <= 14'h3800;    er_end <= 14'h3FFF; end   // 0x1C000-0x1FFFF
+                            default: ;                                                                                           // 0x1A000: the factory's
+                        endcase
+                    end
+                end
+                FL_ID: fl <= FL_N;
+                default: fl <= FL_N;
+            endcase
+            if (fl_ed == 8'hF0 || fl_ed == 8'hFF) fl <= FL_N;
+        end
+        if (pg_pend && mwr_ready[0]) pg_pend <= 1'b0;
+        if (er_busy && mwr_ready[0]) begin
+            if (er_a == er_end) begin er_busy <= 1'b0; er_chip <= 1'b0; end
+            else er_a <= (er_chip && er_a == 14'h33FF) ? 14'h3800 : er_a + 14'd1;
+        end
+        // the read that gets the identity ends the mode
+        if (fl == FL_ID && ext_rd_req && rd_flash && ext_rd_ready) fl <= FL_N;
+        if (rst) begin fl <= FL_N; er_busy <= 1'b0; er_chip <= 1'b0; pg_pend <= 1'b0; end
+    end
+    wire         m0_wr_req = pg_pend || er_busy;
+    wire  [20:0] m0_wr_addr = {2'b00, 1'b1, 4'b0, er_busy ? er_a : pg_a};
+    wire  [63:0] m0_wr_data = er_busy ? 64'hFFFF_FFFF_FFFF_FFFF : pg_d;
+    wire  [7:0]  m0_wr_be   = er_busy ? 8'hFF : pg_be;
     // the blocks on the peripheral bus (32-bit, zero wait): Maple 0x005F6C00-0x005F6CFF
     wire         rd_mp = ext_rd_addr[28:8] == 21'h5F6C;                // Maple 0x005F6C00-0x005F6CFF
     wire         wr_mp = ext_wr_addr[28:8] == 21'h5F6C;
@@ -266,7 +345,7 @@ module dc_sys #(
         if (wr_act) wph <= !wph;
         if (rst) wph <= 1'b0;
     end
-    assign ext_wr_ready = wr_pb ? (wr_act && wph) : wr_flash ? mwr_ready[0] : 1'b1;
+    assign ext_wr_ready = wr_pb ? (wr_act && wph) : wr_flash ? (!er_busy && !pg_pend) : 1'b1;
 
     // the tests' exit register
     wire ex_w = OBS && ext_wr_req && ext_wr_ready && ext_wr_addr == 26'h3FFE000;
@@ -319,7 +398,7 @@ module dc_sys #(
         mrd_req = '0; mrd_main = '0; mrd_burst = '0; mrd_addr = '0; mwr_req = '0; mwr_main = '0; mwr_addr = '0; mwr_data = '0; mwr_be = '0;
         // 0: the CPU's reads of the images, its writes to the flash
         mrd_req[0] = m0_rd_req; mrd_addr[0 +: 21] = rd_img_a; mrd_burst[0] = ext_rd_burst;
-        mwr_req[0] = m0_wr_req; mwr_addr[0 +: 21] = {2'b00, 1'b1, 4'b0, ext_wr_addr[16:3]}; mwr_data[0 +: 64] = ext_wr_data; mwr_be[0 +: 8] = ext_wr_be;
+        mwr_req[0] = m0_wr_req; mwr_addr[0 +: 21] = m0_wr_addr; mwr_data[0 +: 64] = m0_wr_data; mwr_be[0 +: 8] = m0_wr_be;
         // 1: Maple's DMA
         mrd_req[1] = mp_rd_req; mrd_main[1] = 1'b1; mrd_addr[21 +: 21] = mp_rd_addr; mrd_burst[1] = 1'b0;
         mwr_req[1] = mp_wr_req; mwr_main[1] = 1'b1; mwr_addr[21 +: 21] = mp_wr_addr; mwr_data[64 +: 64] = mp_wr_data; mwr_be[8 +: 8] = mp_wr_be;
