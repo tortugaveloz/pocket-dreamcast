@@ -123,7 +123,8 @@ module dc_sdram #(
     wire         all_pre   = &e_rp;
 
     // ---------------------------------------------------------------------------------------- command choice
-    wire         s_hit = open[3] && row[3] == s_row;
+    logic        s_rm_q;                                // row[3] == s_row, a register (below, next to the sound lane's request registers)
+    wire         s_hit = open[3] && s_rm_q;
     wire         s_cas = run_ok && !ref_due && s_v && s_hit && e_rcd[3] && (!s_we || e_r2w);
     wire         s_pre = run_ok && !ref_due && s_v && open[3] && !s_hit && e_ras[3] && e_wrp[3];
     wire         s_act = run_ok && !ref_due && s_v && !open[3] && e_rp[3] && e_rrd;
@@ -273,6 +274,13 @@ module dc_sdram #(
         if (rst) s_have <= 1'b0;
     end
     assign s_v   = s_have;
+    // (row[3] == s_row as a register: its next value from the next values of both; the compare was in front of the whole decision)
+    wire  [12:0] row3_n = !open[3] ? (s_v ? s_row : (m_bank == 2'd3 ? m_row : row[3])) : row[3];
+    wire  [12:0] srow_n = s_take ? {3'b000, snd_addr[19:10]} : s_row;
+    always_ff @(posedge clk) s_rm_q <= row3_n == srow_n;
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!rst && ready && s_rm_q != (row[3] == s_row)) $error("dc_sdram: the registered row compare of the sound lane disagrees");
+`endif
     assign s_we  = s_we_q;
     assign s_row = {3'b000, s_addr_q[19:10]};
     assign s_col = s_addr_q[9:0];
