@@ -74,6 +74,14 @@ static void main_write(unsigned sel, unsigned byte_addr, uint32_t data, unsigned
     top->s_req = 0; clk(); clk();
 }
 
+static uint32_t main_read(unsigned sel, unsigned byte_addr, unsigned be) {
+    top->s_req = 1; top->s_we = 0; top->s_sel = sel; top->s_addr = byte_addr >> 2; top->s_wdata = 0; top->s_be = be;
+    uint32_t v = 0xdeadbeef;
+    for (int i = 0; i < 4000; i++) { clk(); if (top->s_ack) { v = top->s_rdata; break; } }
+    top->s_req = 0; clk(); clk();
+    return v;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: Vaica_drv <image> [clocks] [byte addresses]\n"); return 2; }
     long total = argc > 2 ? atol(argv[2]) : 60000000;
@@ -97,6 +105,8 @@ int main(int argc, char **argv) {
     for (unsigned a : watch) printf(" %05x=%08x", a, peek(a));
     printf("\n");
     (void)before;
+    printf("RTC reads after reset (main CPU port, select 1): +0 %08x  +4 %08x  +8 %08x\n", main_read(1, 0x710000, 0xf), main_read(1, 0x710004, 0xf), main_read(1, 0x710008, 0xf));
+    printf("reg 0x2c00 after reset: %08x (Flycast reads 0 here at boot); 0x2800: %08x\n", main_read(0, 0x2c00, 0xf), main_read(0, 0x2800, 0xf));
     track = true;
     main_write(0, 0x2c00, 0x0000, 3);                          // the sound CPU's reset released
     printf("reset released at clock %llu\n", (unsigned long long)nclk);

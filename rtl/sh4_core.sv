@@ -835,7 +835,7 @@ module sh4_core
 `ifdef VERILATOR
   logic x_start_q; always_ff @(posedge clk) x_start_q <= x_start | rp_v;
   always_ff @(posedge clk) if (!rst_any && !x_start_q && ib0.v && ib0.h_shd && (((m_p1.en & (m_p1.idx == ib0.pb)) | (ex_w0 & (e.pw0 == ib0.pb))) != ((m_p1.en & shd_a_q) | shd_b_q))) $error("shift-amount hazard registers disagree");
-  always_ff @(posedge clk) if (!rst_any && !x_start_q && (e_ldw & ((u.use_a && ib0.pa == e_ldi) | (u.use_b && ib0.pb == e_ldi) | (u.use_r0 && ib0.pr == e_ldi))) != hz_ld_q) $error("load-use hazard register disagrees");
+  always_ff @(posedge clk) if (!rst_any && !x_start_q && ib0.v && (e_ldw & ((u.use_a && ib0.pa == e_ldi) | (u.use_b && ib0.pb == e_ldi) | (u.use_r0 && ib0.pr == e_ldi))) != hz_ld_q) $error("load-use hazard register disagrees");
   always_ff @(posedge clk) if (!rst_any && !x_start && !fe_redir &&
       ((resp_ok ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00)) != qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw)))
     $error("queue count candidates disagree");

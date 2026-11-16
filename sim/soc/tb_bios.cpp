@@ -7,7 +7,7 @@
 #include "verilated.h"
 #include "Vdc_sys___024root.h"
 #include "Vdc_sys_dc_sys.h"
-#include "Vdc_sys_dc_top__Fz1_FBz2_Oz1_Vz2.h"
+#include "Vdc_sys_dc_top__Fz1_FBz2_Oz1_Vz2_VB3.h"
 #include "sdram_chip.h"
 #include <cstdio>
 #include <cstring>
