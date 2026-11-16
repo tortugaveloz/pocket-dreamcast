@@ -129,7 +129,7 @@ module dc_sys #(
     logic [28:3] ext_rd_addr;
     logic [63:0] ext_rd_data;
     logic        ext_wr_req, ext_wr_burst, ext_wr_last, ext_wr_ready;
-    logic        ext_wr_mp, ext_wr_oc, ext_wr_hr, ext_wr_fl;
+    logic        ext_wr_mp, ext_wr_oc, ext_wr_hr, ext_wr_fl, ext_rd_mp, ext_rd_oc, ext_rd_hr;
     logic [28:3] ext_wr_addr;
     logic [63:0] ext_wr_data;
     logic [7:0]  ext_wr_be;
@@ -162,7 +162,7 @@ module dc_sys #(
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
         .ext_rd_req, .ext_rd_addr, .ext_rd_a2, .ext_rd_rom, .ext_rd_flash, .ext_rd_burst, .ext_rd_ready, .ext_rd_valid, .ext_rd_data, .ext_rd_last,
-        .ext_wr_req, .ext_wr_addr, .ext_wr_data, .ext_wr_be, .ext_wr_burst, .ext_wr_mp, .ext_wr_oc, .ext_wr_hr, .ext_wr_fl, .ext_wr_last, .ext_wr_ready,
+        .ext_wr_req, .ext_wr_addr, .ext_wr_data, .ext_wr_be, .ext_wr_burst, .ext_rd_mp, .ext_rd_oc, .ext_rd_hr, .ext_wr_mp, .ext_wr_oc, .ext_wr_hr, .ext_wr_fl, .ext_wr_last, .ext_wr_ready,
         .dma_wr_req(dm_w_req), .dma_wr_addr(dm_w_addr), .dma_wr_data(dm_w_data), .dma_wr_be(8'hFF), .dma_wr_burst(dm_w_burst), .dma_wr_last(dm_w_last), .dma_wr_ready(dm_w_ready),
         .g2_s_req(dm_s_req), .g2_s_sel(dm_s_sel), .g2_s_addr(dm_s_addr), .g2_s_wdata(dm_s_wdata), .g2_s_ack(dm_s_ack),
         .x_irq_req(oc_irq_req), .x_irq_lvl(oc_irq_lvl), .x_irq_code(oc_irq_code),
@@ -313,12 +313,12 @@ module dc_sys #(
     wire  [63:0] m0_wr_data = er_busy ? 64'hFFFF_FFFF_FFFF_FFFF : pg_d;
     wire  [7:0]  m0_wr_be   = er_busy ? 8'hFF : pg_be;
     // the blocks on the peripheral bus (32-bit, zero wait): Maple 0x005F6C00-0x005F6CFF
-    wire         rd_mp = ext_rd_addr[28:8] == 21'h5F6C;                // Maple 0x005F6C00-0x005F6CFF
+    wire         rd_mp = ext_rd_mp;                                    // Maple 0x005F6C00-0x005F6CFF (the class of the read's address comes from dc_top's read state)
     wire         wr_mp = ext_wr_mp;
-    wire         rd_oc = ext_rd_addr[28:23] == 6'h3F;                  // the CPU's on-chip peripherals 0x1F800000-0x1FFFFFFF
+    wire         rd_oc = ext_rd_oc;                                    // the CPU's on-chip peripherals 0x1F800000-0x1FFFFFFF
     wire         wr_oc = ext_wr_oc;
     // Holly's system registers 0x005F6800-0x005F7FFF outside dc_sb's and Maple's: the GD-ROM unit's, the rest kept in dc_hstore
-    wire         rd_hr = ext_rd_addr[28:16] == 13'h005F && ext_rd_addr[15:11] >= 5'b01101 && !rd_mp;
+    wire         rd_hr = ext_rd_hr;
     wire         wr_hr = ext_wr_hr;
     wire         rd_pb = rd_mp || rd_oc || rd_hr;
     wire         wr_pb = wr_mp || wr_oc || wr_hr;

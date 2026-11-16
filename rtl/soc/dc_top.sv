@@ -88,6 +88,7 @@ module dc_top #(
     output logic [63:0] ext_wr_data,
     output logic [7:0]  ext_wr_be,
     output logic        ext_wr_burst,
+    output logic        ext_rd_mp, ext_rd_oc, ext_rd_hr,               // the read's address class (Maple, on-chip peripherals, Holly's registers), decided when the read is taken
     output logic        ext_wr_mp, ext_wr_oc, ext_wr_hr, ext_wr_fl,   // the head's address class (Maple, on-chip peripherals, Holly's registers, flash), decided when it enters the queue
     output logic        ext_wr_last,
     input  logic        ext_wr_ready,
@@ -433,6 +434,8 @@ module dc_top #(
     assign ram_rd_req  = rs == R_REQ && rs_t == T_RAM;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst;
     assign ext_rd_req  = rs == R_REQ && rs_t == T_EXT;  assign ext_rd_addr = rs_a;       assign ext_rd_burst = rs_burst;
     assign ext_rd_a2   = rs_a2;
+    logic [3:0]  rs_pc;
+    assign {ext_rd_mp, ext_rd_oc, ext_rd_hr} = rs_pc[3:1];
     logic        rs_rom, rs_flash;
     assign ext_rd_rom  = rs_rom;  assign ext_rd_flash = rs_flash;
     // video memory: in the view of the area the CPU read (bit 24 of the address)
@@ -457,7 +460,7 @@ module dc_top #(
             case (rs)
                 R_IDLE: if (rd_req && rd_ready) begin
                     rs <= R_REQ; rs_t <= dec(rd_addr[28:3], 1'b0, rd_burst); rt1 <= oh(dec(rd_addr[28:3], 1'b0, rd_burst)); rs_a <= rd_addr[28:3]; rs_burst <= rd_burst;
-                    rs_rom <= rd_addr[28:21] == 8'd0; rs_flash <= rd_addr[28:17] == 12'h010;
+                    rs_pc <= pcls(rd_addr[28:3]); rs_rom <= rd_addr[28:21] == 8'd0; rs_flash <= rd_addr[28:17] == 12'h010;
                     rs_v32 <= rd_addr[24]; rs_a2 <= rd_addr[2]; rs_cnt <= '0;
                 end
                 R_REQ: begin
