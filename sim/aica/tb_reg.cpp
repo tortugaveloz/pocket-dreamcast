@@ -134,7 +134,8 @@ static void directed() {
     EXPECT("the position", rd(0x2814), 0xbeef);
     wr(0x280c, 0x4500); EXPECT("the filter envelope", rd(0x2810), 0x8000 | 1 << 13 | 0x1abc);
     wr(0x2810, 0); EXPECT("a write clears nothing", seen_clr, 2);
-    // the real-time clock
+    // the real-time clock: after a reset it reads a date the BIOS accepts (2001-01-01 = 0x5fee6600 seconds since 1950; a second or two may have passed)
+    EXPECT("clock after reset, high", bus(false, true, 0, 0), 0x5fee);
     top->rtc_set = 1; top->rtc_val = 0x12345678; clk1(); top->rtc_set = 0;
     EXPECT("clock, high", bus(false, true, 0, 0), 0x1234); EXPECT("clock, low", bus(false, true, 4, 0), 0x5678);
     bus(true, true, 4, 0x1111); EXPECT("no write without the enable", bus(false, true, 4, 0), 0x5678);

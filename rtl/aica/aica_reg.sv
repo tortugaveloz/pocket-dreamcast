@@ -173,7 +173,9 @@ module aica_reg (
             default: ;
         endcase
         if (rtc_set) rt <= rtc_val;
-        if (rst) begin rdiv <= '0; ren <= 1'b0; end
+        // a clock the BIOS accepts when the host gives none (it takes a date before 1998 as unset and shows its Set Date/Time screen at every start): 2001-01-01 (1,609,459,200 s since 1950),
+        // the same default as aica_null's (found on the Pocket with the real sound block: the clock read 0 and the BIOS asked for the date)
+        if (rst) begin rdiv <= '0; ren <= 1'b0; rt <= 32'd1609459200; end
     end
 
     // ------------------------------------------------------------------------------------------ reads
