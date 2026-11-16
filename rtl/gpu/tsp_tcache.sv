@@ -224,9 +224,11 @@ module tsp_tcache #(
     logic [19:0] cb3;
     logic [11:0] cbp3;                          // cb3[19:8] + 1, formed a stage ahead: the code-book address is then an 8-bit add and a select
     logic [5:0]  ps3;
+    logic        m3q, m3p4, m3p8, m3h;                  // the K3 format as one-hot flags (registered with f3 / q3): the select of w4 is an AND-OR
     always_ff @(posedge clk) begin
         for (int k = 0; k < 4; k++) lo3[k] <= a2[k][2:0];
-        n3 <= n2; s3 <= s2; f3 <= f2; q3 <= q2 && !x2; cb3 <= cb2; cbp3 <= cb2[19:8] + 12'd1; ps3 <= ps2; x3 <= x2;
+        n3 <= n2; s3 <= s2; f3 <= f2; q3 <= q2 && !x2; cb3 <= cb2; cbp3 <= cb2[19:8] + 12'd1;
+        m3q <= q2 && !x2; m3p4 <= !(q2 && !x2) && f2 == 3'd5; m3p8 <= !(q2 && !x2) && f2 == 3'd6; m3h <= !(q2 && !x2) && f2 != 3'd5 && f2 != 3'd6; ps3 <= ps2; x3 <= x2;
     end
 
     // ---- K3: select from the words
@@ -242,10 +244,10 @@ module tsp_tcache #(
             by = dt_q[k][8*lo3[k] +: 8];
             nb = n3[k] ? by[7:4] : by[3:0];
             lowsum = 9'(cb3[7:0]) + 9'(by);
-            if (q3)              w4[k] <= 32'({lowsum[8] ? cbp3 : cb3[19:8], lowsum[7:0]});    // (= cb3 + by)
-            else if (f3 == 3'd5) w4[k] <= 32'({ps3, nb});
-            else if (f3 == 3'd6) w4[k] <= 32'({ps3[5:4], by});
-            else                 w4[k] <= h;
+            w4[k] <= ({32{m3q}}  & 32'({lowsum[8] ? cbp3 : cb3[19:8], lowsum[7:0]}))      // (= cb3 + by)
+                   | ({32{m3p4}} & 32'({ps3, nb}))
+                   | ({32{m3p8}} & 32'({ps3[5:4], by}))
+                   | ({32{m3h}}  & h);
             o4[k] <= lo3[k][1];
         end
         s4 <= s3; f4 <= f3; q4 <= q3; pq4 <= !x3 && !q3 && (f3 == 3'd5 || f3 == 3'd6);
