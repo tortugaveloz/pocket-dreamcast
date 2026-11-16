@@ -162,7 +162,8 @@ module dc_top #(
     logic [3:0]  irq_lvl;
     logic [11:0] irq_code;
     logic        rd_req, rd_burst, rd_ready, rd_valid, rd_last;
-    logic [28:0] rd_addr;
+    logic [28:0] rd_addr, rd_addr_d, rd_addr_i;
+    logic        rd_burst_d, rd_burst_i, rd_pick_d;
     logic [63:0] rd_data;
     logic        wr_req, wr_burst, wr_last, wr_ready;
     logic [28:0] wr_addr;
@@ -174,7 +175,7 @@ module dc_top #(
     sh4_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_cpu (
         .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0),
         .irq_req, .irq_lvl, .irq_code, .nmi_req(nmi_q), .nmi_bl_en(1'b0), .irq_ack, .irq_ack_nmi, .sleeping,
-        .rd_req, .rd_addr, .rd_burst, .rd_ready, .rd_valid, .rd_data, .rd_last,
+        .rd_req, .rd_addr, .rd_addr_d, .rd_addr_i, .rd_burst_d, .rd_burst_i, .rd_pick_d, .rd_burst, .rd_ready, .rd_valid, .rd_data, .rd_last,
         .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready,
         .ret_n, .dbg_pc, .dbg_st, .trc_v, .trc_pc);
 
@@ -238,7 +239,7 @@ module dc_top #(
     logic       pop;
     logic [1:0] lmmode;
     assign wr_ready = wq_n != 2'd2;
-    wire  h_v  = wq_n != 2'd0;
+    logic h_v;                                                 // = wq_n != 0, a register of its own (the head's strobes and enables all start from it)
     wire  push = (wr_req || dma_wr_req) && wr_ready;
     assign dma_wr_ready = wr_ready && !wr_req;
     function automatic logic [3:0] pcls(input logic [28:3] a);          // {Maple, on-chip, Holly's registers, flash}
@@ -257,17 +258,24 @@ module dc_top #(
             w_in.a = dma_wr_addr; w_in.d = dma_wr_data; w_in.be = dma_wr_be; w_in.burst = dma_wr_burst; w_in.last = dma_wr_last;
         end
     end
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!rst && h_v != (wq_n != 2'd0)) $error("h_v disagrees with wq_n");
+`endif
     always_ff @(posedge clk) begin
         if (wq_n != 2'd2) wq_s <= w_in;                       // (used only when a beat was accepted behind a full head)
         if (pop || wq_n == 2'd0) h <= wq_n[1] ? wq_s : w_in;  // (an empty head follows the input; h_v says when it counts)
-        if (rst) wq_n <= '0;
-        else     wq_n <= wq_n + (push ? 2'd1 : 2'd0) - (pop ? 2'd1 : 2'd0);
+        if (rst) begin wq_n <= '0; h_v <= 1'b0; end
+        else begin
+            wq_n <= wq_n + (push ? 2'd1 : 2'd0) - (pop ? 2'd1 : 2'd0);
+            h_v  <= (wq_n + (push ? 2'd1 : 2'd0) - (pop ? 2'd1 : 2'd0)) != 2'd0;
+        end
     end
 
     // ============================================================================================ read state
     typedef enum logic [2:0] { R_IDLE, R_REQ, R_WAIT, R_PVR0, R_PVR1, R_PVR2, R_RET } rst_t;
     rst_t        rs;
     // rs_t as one hot as well (a register of its own, loaded with it): the selects of the return register are then one flag each
+    logic        rq_ram, rq_ext, rq_vram;               // rs == R_REQ && rt_ram / rt_ext / rt_vram as registers of their own (the memories' requests)
     logic [6:0]  rt1;                                   // {NUL/TA/other, AICA, SB, PVR, VRAM, EXT, RAM}
     wire         rt_ram = rt1[0], rt_ext = rt1[1], rt_vram = rt1[2], rt_pvr = rt1[3], rt_sb = rt1[4], rt_aica = rt1[5], rt_oth = rt1[6];
     tgt_t        rs_t;
@@ -291,8 +299,8 @@ module dc_top #(
     wire  c_wr_go     = c_wr_req && c_wr_ready;
 
     // ---- write dispatch from the head of the queue (not to a target whose read request is still waiting)
-    wire rd_wait_ram = rs == R_REQ && rt_ram;
-    wire rd_wait_ext = rs == R_REQ && rt_ext;
+    wire rd_wait_ram = rq_ram;
+    wire rd_wait_ext = rq_ext;
     logic rd_uses_reg;                                   // rs == R_PVR0 || rs == R_PVR1, a register (a clock after the state R_REQ of a register read): it selects the register address (decoded by the GPU)
     assign ram_wr_req   = h_v && h.t1[T_RAM] && !rd_wait_ram;
     assign ram_wr_addr  = h.a[23:3]; assign ram_wr_data = h.d; assign ram_wr_be = h.be;
@@ -434,15 +442,15 @@ module dc_top #(
 
     // ============================================================================================ reads
     // read requests to the targets, from the read state's registers
-    assign ram_rd_req  = rs == R_REQ && rt_ram;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst;
-    assign ext_rd_req  = rs == R_REQ && rt_ext;  assign ext_rd_addr = rs_a;       assign ext_rd_burst = rs_burst;
+    assign ram_rd_req  = rq_ram;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst;
+    assign ext_rd_req  = rq_ext;  assign ext_rd_addr = rs_a;       assign ext_rd_burst = rs_burst;
     assign ext_rd_a2   = rs_a2;
     logic [3:0]  rs_pc;
     assign {ext_rd_mp, ext_rd_oc, ext_rd_hr} = rs_pc[3:1];
     logic        rs_rom, rs_flash;
     assign ext_rd_rom  = rs_rom;  assign ext_rd_flash = rs_flash;
     // video memory: in the view of the area the CPU read (bit 24 of the address)
-    assign c_rd_req    = rs == R_REQ && rt_vram;
+    assign c_rd_req    = rq_vram;
     assign c_rd_addr   = rs_a[22:3];
     assign c_rd_burst  = rs_burst;
 
@@ -450,18 +458,37 @@ module dc_top #(
         return {t != T_RAM && t != T_EXT && t != T_VRAM && t != T_PVR && t != T_SB && t != T_AICA, t == T_AICA, t == T_SB, t == T_PVR, t == T_VRAM, t == T_EXT, t == T_RAM};
     endfunction
     assign dbg_q = {rs, rs_t, wq_n, h.t, ram_rd_req, ram_rd_ready, ram_rd_valid, rd_req, rd_ready};
+    // the read's address decoded for each of the CPU's two sources apart (the data side's and the instruction side's own address, ahead of the
+    // arbiter's choice) and the decoded fields selected: the arbiter's grant and the address mux were in front of the decode
+    typedef struct packed { tgt_t t; logic [6:0] o; logic [28:3] a; logic b; logic [3:0] pc; logic rom, fl, v32, a2; } rdd_t;
+    function automatic rdd_t rdec(input logic [28:0] ad, input logic bu);
+        rdd_t r;
+        r.t = dec(ad[28:3], 1'b0, bu); r.o = oh(dec(ad[28:3], 1'b0, bu)); r.a = ad[28:3]; r.b = bu; r.pc = pcls(ad[28:3]);
+        r.rom = ad[28:21] == 8'd0; r.fl = ad[28:17] == 12'h010; r.v32 = ad[24]; r.a2 = ad[2];
+        return r;
+    endfunction
+    rdd_t rdd_d, rdd_i, rdd;
+    assign rdd_d = rdec(rd_addr_d, rd_burst_d), rdd_i = rdec(rd_addr_i, rd_burst_i);
+    assign rdd = rd_pick_d ? rdd_d : rdd_i;
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!rst && (rq_ram != (rs == R_REQ && rt_ram) || rq_ext != (rs == R_REQ && rt_ext) || rq_vram != (rs == R_REQ && rt_vram))) $error("read request registers disagree with the state");
+`endif
     always_ff @(posedge clk) begin
         out_v <= 1'b0; out_last <= 1'b0;
-        if (rst) begin rs <= R_IDLE; rd_uses_reg <= 1'b0; end
+        if (rst) begin rs <= R_IDLE; rd_uses_reg <= 1'b0; rq_ram <= 1'b0; rq_ext <= 1'b0; rq_vram <= 1'b0; end
         else begin
             // (the next value of the state test, from registers alone: the read is in R_REQ and goes to R_PVR0, or it is in R_PVR0 and goes to R_PVR1;
             //  the decode of the CPU's address and the cache's request were a path into it)
             rd_uses_reg <= (rs == R_REQ && rs_t == T_PVR) || rs == R_PVR0;
+            // the requests of the next clock: a read taken in R_IDLE for that target, or the one in R_REQ that is not answered yet
+            rq_ram  <= (rs == R_IDLE && rd_req && rd_ready && rdd.o[0]) || (rq_ram  && !ram_rd_ready && !(ram_rd_valid && ram_rd_last));
+            rq_ext  <= (rs == R_IDLE && rd_req && rd_ready && rdd.o[1]) || (rq_ext  && !ext_rd_ready && !(ext_rd_valid && ext_rd_last));
+            rq_vram <= (rs == R_IDLE && rd_req && rd_ready && rdd.o[2]) || (rq_vram && !c_rd_ready   && !(c_rd_valid && rsp_last));
             case (rs)
                 R_IDLE: if (rd_req && rd_ready) begin
-                    rs <= R_REQ; rs_t <= dec(rd_addr[28:3], 1'b0, rd_burst); rt1 <= oh(dec(rd_addr[28:3], 1'b0, rd_burst)); rs_a <= rd_addr[28:3]; rs_burst <= rd_burst;
-                    rs_pc <= pcls(rd_addr[28:3]); rs_rom <= rd_addr[28:21] == 8'd0; rs_flash <= rd_addr[28:17] == 12'h010;
-                    rs_v32 <= rd_addr[24]; rs_a2 <= rd_addr[2]; rs_cnt <= '0;
+                    rs <= R_REQ; rs_t <= rdd.t; rt1 <= rdd.o; rs_a <= rdd.a; rs_burst <= rdd.b;
+                    rs_pc <= rdd.pc; rs_rom <= rdd.rom; rs_flash <= rdd.fl;
+                    rs_v32 <= rdd.v32; rs_a2 <= rdd.a2; rs_cnt <= '0;
                 end
                 R_REQ: begin
                     if (rt_ram  && ram_rd_ready) rs <= R_WAIT;

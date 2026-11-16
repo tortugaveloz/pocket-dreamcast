@@ -4,7 +4,7 @@ sys_flash_wr_base @@ dc_sys.sv @@ {2'b00, 1'b1, 4'b0, ext_wr_addr[16:3]} @@ {2'b
 sys_flash_wr_decode @@ dc_top.sv @@ a[28:17] == 12'h010} @@ a[28:17] == 12'h011}
 sys_wr_class_oc @@ dc_top.sv @@ return {mp, a[28:23] == 6'h3F, @@ return {mp, a[28:23] == 6'h3E,
 sys_wr_class_hr @@ dc_top.sv @@ a[15:11] >= 5'b01101 && !mp @@ a[15:11] >= 5'b01110 && !mp
-sys_flash_rd_decode @@ dc_top.sv @@ rs_flash <= rd_addr[28:17] == 12'h010; @@ rs_flash <= rd_addr[28:17] == 12'h011;
+sys_flash_rd_decode @@ dc_top.sv @@ r.fl = ad[28:17] == 12'h010; @@ r.fl = ad[28:17] == 12'h011;
 sys_rom_burst_last @@ dc_sys.sv @@ (!xburst || xcnt == 2'd3) : bm_rd_last; @@ (!xburst || xcnt == 2'd3) : 1'b1;
 sys_loader_main @@ dc_sys.sv @@ mwr_main[3] = ld_main; @@ mwr_main[3] = 1'b1;
 sys_loader_address @@ dc_sys.sv @@ mwr_addr[63 +: 21] = ld_addr; @@ mwr_addr[63 +: 21] = ld_addr & ~21'd1;
@@ -69,11 +69,15 @@ sys_flash_stage_lane @@ dc_sys.sv @@ fl_ea <= {ext_wr_addr[16:3], fl_lane}; @@ f
 sys_hstore_sbrev_value @@ dc_hstore.sv @@ sbrev ? 32'h0000_000B @@ sbrev ? 32'h0000_0009
 sys_hstore_sbrev_addr @@ dc_hstore.sv @@ lo_q == 6'h27; @@ lo_q == 6'h26;
 sys_hstore_g2id_value @@ dc_hstore.sv @@ g2id ? 32'h0000_0012 @@ g2id ? 32'h0000_0013
-sys_rom_rd_decode @@ dc_top.sv @@ rs_rom <= rd_addr[28:21] == 8'd0; @@ rs_rom <= rd_addr[28:21] == 8'd1;
+sys_rom_rd_decode @@ dc_top.sv @@ r.rom = ad[28:21] == 8'd0; @@ r.rom = ad[28:21] == 8'd1;
 sys_reg_read_state_pvr1 @@ dc_top.sv @@ rd_uses_reg <= (rs == R_REQ && rs_t == T_PVR) || rs == R_PVR0; @@ rd_uses_reg <= (rs == R_REQ && rs_t == T_PVR);
 sys_reg_read_state_req @@ dc_top.sv @@ rd_uses_reg <= (rs == R_REQ && rs_t == T_PVR) || rs == R_PVR0; @@ rd_uses_reg <= rs == R_PVR0;
 sys_g1_done_status_dsc @@ dc_g1.sv @@ status <= e == 8'd0 ? 8'h40 : 8'h51; @@ status <= e == 8'd0 ? 8'h50 : 8'h51;
 
 g1_opcode_flag_read @@ dc_g1.sv @@ o_30 <= opn == 8'h30; @@ o_30 <= opn == 8'h31;
 g1_opcode_flag_toc @@ dc_g1.sv @@ o_14 <= opn == 8'h14; @@ o_14 <= opn == 8'h16;
-sys_rd_class_off @@ dc_top.sv @@ rs_pc <= pcls(rd_addr[28:3]); @@ rs_pc <= 4'd0;
+sys_rd_class_off @@ dc_top.sv @@ r.pc = pcls(ad[28:3]); @@ r.pc = 4'd0;
+sys_rq_ram_hold @@ dc_top.sv @@ || (rq_ram  && !ram_rd_ready && !(ram_rd_valid && ram_rd_last)); @@ ;
+sys_rq_vram_new @@ dc_top.sv @@ (rs == R_IDLE && rd_req && rd_ready && rdd.o[2]) @@ (rs == R_IDLE && rd_req && rd_ready && rdd.o[3])
+sys_rd_pick_src @@ dc_top.sv @@ assign rdd = rd_pick_d ? rdd_d : rdd_i; @@ assign rdd = rdd_d;
+sys_hv_register @@ dc_top.sv @@ h_v  <= (wq_n + (push ? 2'd1 : 2'd0) - (pop ? 2'd1 : 2'd0)) != 2'd0; @@ h_v  <= (wq_n + (push ? 2'd1 : 2'd0)) != 2'd0;

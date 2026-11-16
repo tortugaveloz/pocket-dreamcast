@@ -21,6 +21,8 @@ module sh4_top #(
   // bus read channel: one request at a time, data returned in order
   output logic        rd_req,
   output logic [28:0] rd_addr,
+  output logic [28:0] rd_addr_d, rd_addr_i,                    // the two sources' own addresses and burst flags, and the choice (= rd_addr / rd_burst):
+  output logic        rd_burst_d, rd_burst_i, rd_pick_d,       // the receiver decodes both and selects the decoded flags
   output logic        rd_burst,
   input  logic        rd_ready,
   input  logic        rd_valid,
@@ -90,6 +92,7 @@ module sh4_top #(
   assign rd_req   = grant_d | grant_i;
   assign rd_addr  = grant_d ? d_rd_addr : i_rd_addr;
   assign rd_burst = grant_d ? d_rd_burst : i_rd_burst;
+  assign rd_addr_d = d_rd_addr; assign rd_addr_i = i_rd_addr; assign rd_burst_d = d_rd_burst; assign rd_burst_i = i_rd_burst; assign rd_pick_d = grant_d;
   assign d_rd_ready = grant_d & rd_ready;
   assign i_rd_ready = grant_i & rd_ready;
   assign d_rd_valid = rd_valid & rd_busy & ~rd_own_i;
