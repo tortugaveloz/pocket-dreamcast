@@ -220,3 +220,7 @@ as one-hot flags; the texel cache's K3 format as one-hot flags.
 | d1 | HEAD of phase 3 (c4) | 9-12 | 18,200 / 18,254 / 18,225 / 18,245 | -0.557 / -0.142 / -0.278 / -0.545 |
 | d2 | + `rt1`, walker waits for its buffer | 13-16 | 18,207 / 18,225 / 18,227 / 18,228 | -0.341 / -0.345 / -0.435 / -0.509 |
 | d3 | + `h.t1`, GD-ROM opcode flags | 17-20 | 18,168 / 18,224 / 18,196 / 18,203 | -0.344 / -0.106 / -0.584 / -0.289 |
+| d4 | + read class (`rs_pc`), tcache K3 flags | 21-24 | 18,193 / 18,129 / 18,226 / 18,183 | -0.323 / -0.226 / -0.310 / -0.275 |
+| d5 | + RAM/EXT/VRAM requests on `rt1`, `rd_own` flags | 25-28 | 18,167 / 18,154 / 18,181 / 18,159 | -0.398 / -0.129 / -0.325 / -0.113 |
+
+No seed with layers closed in this phase (worst slack between -0.106 and -0.584 ns, 5 to 63 failing endpoints; every seed fits, 18,129-18,254 ALMs). The remaining classes change from seed to seed: the CPU issue cone (`e.v`, `ib0.pb` -> `qc`), the FPU (`fma`), the texel cache tag -> `rd`, the shading pipeline `s6_p` -> `s7_col`, the write queue -> multiplier enable, the sound lane of the SDRAM controller.
