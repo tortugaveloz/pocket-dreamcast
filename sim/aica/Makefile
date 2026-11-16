@@ -60,3 +60,8 @@ build_top_sdr_cut/Vaica_sdr: $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top
 top_sdr: build_top_sdr/Vaica_sdr
 build_top_sdr/Vaica_sdr: $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp ../mem/sdram_chip.h aica_model.h aica_dsp_model.h aica_mix_model.h
 	$(VERILATOR) $(VFLAGS) --public-flat-rw -CFLAGS -DSDR -CFLAGS -I$(CURDIR)/../mem --top-module aica_sdr --Mdir build_top_sdr $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp
+
+# the whole block as the Pocket builds it, running a real game's sound driver from a sound RAM image (tb_drv.cpp; make drv; run build_drv/Vaica_drv <image>)
+drv: build_drv/Vaica_top
+build_drv/Vaica_top: $(TOP) tb_drv.cpp
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -DAICA_NOFILT -DAICA_NOLFO -DAICA_NONOISE --top-module aica_top --Mdir build_drv $(TOP) tb_drv.cpp
