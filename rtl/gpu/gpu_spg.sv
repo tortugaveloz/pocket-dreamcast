@@ -21,7 +21,11 @@
 // Every compare of a counter with a register is registered a clock before the enable uses it (the enables are at
 // least three clocks apart), so no path is longer than a 10-bit compare or increment.
 module gpu_spg #(
-    parameter bit POL = 1'b0                    // 1: hs / vs take VO_CONTROL's polarity bits; 0: always active high
+    parameter bit POL = 1'b0,                   // 1: hs / vs take VO_CONTROL's polarity bits; 0: always active high
+    parameter int XSH = 0                       // extra lines at the end of the frame, inside the vertical blanking: SPG_LOAD.vcount >> XSH (0: none). The console's CPU is slower than the
+                                                // original's, and a game's per-frame routine that starts at V-blank-in must be over before the line a frame-sync loop waits for
+                                                // (found with Sonic Adventure: its movie start waits for line 0 and never sees it; the reference emulator with a CPU twice as slow
+                                                // stalls the same way, and passes with 1/16 extra lines)
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -94,13 +98,17 @@ module gpu_spg #(
     logic       f_hmax, f_half, f_vmax, f_hbs, f_hbe, f_vbs, f_vbe, f_hs, f_vs, f_vin, f_vout, f_hbi, f_lcv, f_c1;
     wire  [4:0] vsw = r_il ? {r_vsw, 1'b0} : {1'b0, r_vsw};
     always_ff @(posedge clk) begin
-        f_hmax <= hc == r_hcount; f_half <= hc == {1'b0, r_hcount[9:1]}; f_vmax <= vc == r_vcount;
+        f_hmax <= hc == r_hcount; f_half <= hc == {1'b0, r_hcount[9:1]}; f_vmax <= vc == vmax;
         f_hbs  <= hc == r_hbs;    f_hbe  <= hc == r_hbe;  f_vbs <= vc == r_vbs;  f_vbe <= vc == r_vbe;
         f_hs   <= hc <= {3'b0, r_hsw};
         f_vs   <= vc < {5'b0, vsw};
         f_vin  <= vc == r_vin;    f_vout <= vc == r_vout; f_hbi <= hc == r_hbi;  f_lcv <= vc == r_lcv;
         f_c1   <= cnt <= 10'd1;
     end
+    // the last line: SPG_LOAD.vcount plus the extra lines (kept below 1024)
+    wire [10:0] vmax_w = {1'b0, r_vcount} + (XSH == 0 ? 11'd0 : ({1'b0, r_vcount} >> XSH));
+    logic [9:0] vmax;
+    always_ff @(posedge clk) vmax <= vmax_w[10] ? 10'h3FF : vmax_w[9:0];
     wire vstep = f_hmax || (r_il && f_half);
     wire hbl_n = f_hbs ? 1'b1 : f_hbe ? 1'b0 : hbl;
     wire vbl_n = f_vbs ? 1'b1 : f_vbe ? 1'b0 : vbl;

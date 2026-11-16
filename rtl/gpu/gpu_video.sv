@@ -3,7 +3,8 @@
 module gpu_video #(
     parameter bit POL = 1'b0,                   // 1: the syncs take VO_CONTROL's polarity bits; 0: always active high
     parameter int URG = 64,
-    parameter bit LONG = 1'b0
+    parameter bit LONG = 1'b0,
+    parameter int XSH = 0
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -37,7 +38,7 @@ module gpu_video #(
 );
     logic       ce, field, field_nx, ev_line, ev_field, blank_n, o_hbl, o_vbl;
     logic [9:0] hc, lc;
-    gpu_spg #(.POL(POL)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
+    gpu_spg #(.POL(POL), .XSH(XSH)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
         .ev_field, .blank_n, .o_hs(vid_hs), .o_vs(vid_vs), .o_hbl, .o_vbl, .o_field(vid_field), .o_il(vid_il), .status,
         .irq_vin, .irq_vout, .irq_hbl);
     gpu_fbread #(.URG(URG), .LONG(LONG)) u_fb (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,

@@ -155,6 +155,11 @@ module dc_sys #(
 `ifdef GPU_NOYUV
              , .GPU_YUV(2)                       // docs/audio-cuts.md: no YUV conversion in the texel decoders
 `endif
+`ifdef VBL_NOX
+             , .VID_XSH(0)
+`else
+             , .VID_XSH(3)                                  // the default: 1/8 of SPG_LOAD.vcount extra lines of vertical blanking (the CPU is slower than the original's; see gpu_spg)
+`endif
              ) u_top (
         .clk, .rst_n(core_rst_n), .man_rst_n,
         .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,

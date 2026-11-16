@@ -23,9 +23,9 @@
 #include "Vdc_sys___024root.h"
 #include "Vdc_sys_dc_sys.h"
 #ifdef VLONG
-#include "Vdc_sys_dc_top__Fz1_FBz1_Oz1_Vz1.h"
+#include "Vdc_sys_dc_top__Fz1_FBz1_Oz1_Vz1_VB3.h"
 #else
-#include "Vdc_sys_dc_top__Fz1_FBz1_Oz1_Vz2.h"
+#include "Vdc_sys_dc_top__Fz1_FBz1_Oz1_Vz2_VB3.h"
 #endif
 #include "sdram_chip.h"
 #define Vdc_top Vdc_sys

@@ -33,7 +33,8 @@ module dc_top #(
     parameter bit ISP_MODVOL = 1'b1,             // modifier volumes (0: no shadows)
     parameter int GPU_YUV    = 3,                // the texel decoders' YUV conversion (2: none: YUV422 textures show wrong colours)
     parameter bit AICA_FX    = 1'b0,             // the sound block's effects DSP and its output mixer (docs/audio-cuts.md): off in the Pocket's area budget
-    parameter bit VID_LONG   = 1'b0              // the read-out asks for 32-beat reads of the video memory (dc_vmem's long read)
+    parameter bit VID_LONG   = 1'b0,             // the read-out asks for 32-beat reads of the video memory (dc_vmem's long read)
+    parameter int VID_XSH    = 0                 // extra lines of vertical blanking: SPG_LOAD.vcount >> VID_XSH (0: none; gpu_spg)
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -197,7 +198,7 @@ module dc_top #(
     logic        rsp_last;
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
-    gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT), .MODVOL(ISP_MODVOL), .YUV(GPU_YUV), .VLONG(VID_LONG)) u_gpu (
+    gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT), .MODVOL(ISP_MODVOL), .YUV(GPU_YUV), .VLONG(VID_LONG), .VXSH(VID_XSH)) u_gpu (
         .clk, .rst, .dbg_g(gpu_dbg), .vid_uf,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,
