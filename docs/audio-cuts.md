@@ -207,3 +207,16 @@ the code-book address of the texel cache is an 8-bit add and a select, the ARM7'
 **No seed with the layers has closed.** The difference of +-40 ALMs from one RTL change to the next (register duplication, placement) is as large as the margin
 to the LAB limit: c2's three failures to fit came with a 40-ALM rise that no entity of the fit report explains. The only clean seed of the work stays b4 seed 3
 (with `ISP_NOSORT`).
+
+### Fourth phase: CPU and GPU paths, seeds 9 onwards (rounds d1-d5; layers kept, L = 1)
+
+Each round uses seeds not used before. Fixes of this phase (each a commit with its bench and mutations): the return register of `dc_top` selects with
+one-hot flags of the read's target (`rt1`); the walker waits for its buffer before it asks, so no source takes a request back (`gpu_olw`, `gpu_top`);
+the write queue's head target as one-hot flags (`h.t1`) with its address class; the read's address class likewise (`rs_pc`); the GD-ROM unit's opcode
+as one-hot flags; the texel cache's K3 format as one-hot flags.
+
+| Round | RTL | Seeds | ALMs | Worst slack (ns) |
+|---|---|---|---|---|
+| d1 | HEAD of phase 3 (c4) | 9-12 | 18,200 / 18,254 / 18,225 / 18,245 | -0.557 / -0.142 / -0.278 / -0.545 |
+| d2 | + `rt1`, walker waits for its buffer | 13-16 | 18,207 / 18,225 / 18,227 / 18,228 | -0.341 / -0.345 / -0.435 / -0.509 |
+| d3 | + `h.t1`, GD-ROM opcode flags | 17-20 | 18,168 / 18,224 / 18,196 / 18,203 | -0.344 / -0.106 / -0.584 / -0.289 |
