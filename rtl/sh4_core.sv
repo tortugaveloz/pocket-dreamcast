@@ -254,13 +254,13 @@ module sh4_core
     d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && d_ir[7] && !(&d_ir[6:1])));
     d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_last;
     d_ent.crm = crm_of(d_ir, dstep);           // flat from the opcode (= cr_rmask of the micro-op)
-    d_ent.h_shd = (d_ir[15:12] == 4'h4) && (d_ir[3:1] == 3'b110);     // SHAD / SHLD, flat from the opcode (= the micro-op's test): one level, not the decoder's output
+    d_ent.h_shd = (d_ir[15:12] == 4'h4) && (d_ir[3:1] == 3'b110) && (dstep != '0);   // SHAD / SHLD, flat from the opcode (= the micro-op's test, which is the second micro-op's only: the first is A_SHPRE): one level, not the decoder's output
     // read addresses straight from the opcode (sh4_pkg::ra_of / rb_of; equal to the decoder's where the operand is used)
     d_ent.pa = phys(ra_of(d_ir, dstep, fp_sz), bk); d_ent.pb = phys(rb_of(d_ir, dstep, fp_sz), bk);
     d_ent.pw0 = phys(wd0_of(d_ir, dstep, fp_sz), bk);     // the same for write port 0's destination (where wr0 is set)
   end
 `ifdef VERILATOR
-  always_ff @(posedge clk) if (dq_v && !d_seq && !dp.ill && d_ent.h_shd != (d_entp.u.is_alu & (d_entp.u.aop == A_SHAD || d_entp.u.aop == A_SHLD))) $error("h_shd disagrees with the decoder: %h", d_ir);
+  always_ff @(posedge clk) if (dq_v && !dp.ill && d_ent.h_shd != (d_seq ? d_ents.h_shd : d_entp.h_shd)) $error("h_shd disagrees with the decoder: %h", d_ir);
   always_ff @(posedge clk) if (dq_v && d_seq != (dp.seq | (dp.fmov2 & fp_sz))) $error("seq_of disagrees with the decoder: %h", d_ir);
   always_ff @(posedge clk) if (dq_v && d_seq && !dp.ill && d_last != dsl) $error("seq_lastidx disagrees with the decoder: %h %d", d_ir, dstep);
 `endif
