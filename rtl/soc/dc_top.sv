@@ -267,6 +267,9 @@ module dc_top #(
     // ============================================================================================ read state
     typedef enum logic [2:0] { R_IDLE, R_REQ, R_WAIT, R_PVR0, R_PVR1, R_PVR2, R_RET } rst_t;
     rst_t        rs;
+    // rs_t as one hot as well (a register of its own, loaded with it): the selects of the return register are then one flag each
+    logic [6:0]  rt1;                                   // {NUL/TA/other, AICA, SB, PVR, VRAM, EXT, RAM}
+    wire         rt_ram = rt1[0], rt_ext = rt1[1], rt_vram = rt1[2], rt_pvr = rt1[3], rt_sb = rt1[4], rt_aica = rt1[5], rt_oth = rt1[6];
     tgt_t        rs_t;
     logic [28:3] rs_a;
     logic        rs_burst, rs_v32, rs_a2;
@@ -288,8 +291,8 @@ module dc_top #(
     wire  c_wr_go     = c_wr_req && c_wr_ready;
 
     // ---- write dispatch from the head of the queue (not to a target whose read request is still waiting)
-    wire rd_wait_ram = rs == R_REQ && rs_t == T_RAM;
-    wire rd_wait_ext = rs == R_REQ && rs_t == T_EXT;
+    wire rd_wait_ram = rs == R_REQ && rt_ram;
+    wire rd_wait_ext = rs == R_REQ && rt_ext;
     logic rd_uses_reg;                                   // rs == R_PVR0 || rs == R_PVR1, a register (a clock after the state R_REQ of a register read): it selects the register address (decoded by the GPU)
     assign ram_wr_req   = h_v && h.t1[T_RAM] && !rd_wait_ram;
     assign ram_wr_addr  = h.a[23:3]; assign ram_wr_data = h.d; assign ram_wr_be = h.be;
@@ -431,21 +434,18 @@ module dc_top #(
 
     // ============================================================================================ reads
     // read requests to the targets, from the read state's registers
-    assign ram_rd_req  = rs == R_REQ && rs_t == T_RAM;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst;
-    assign ext_rd_req  = rs == R_REQ && rs_t == T_EXT;  assign ext_rd_addr = rs_a;       assign ext_rd_burst = rs_burst;
+    assign ram_rd_req  = rs == R_REQ && rt_ram;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst;
+    assign ext_rd_req  = rs == R_REQ && rt_ext;  assign ext_rd_addr = rs_a;       assign ext_rd_burst = rs_burst;
     assign ext_rd_a2   = rs_a2;
     logic [3:0]  rs_pc;
     assign {ext_rd_mp, ext_rd_oc, ext_rd_hr} = rs_pc[3:1];
     logic        rs_rom, rs_flash;
     assign ext_rd_rom  = rs_rom;  assign ext_rd_flash = rs_flash;
     // video memory: in the view of the area the CPU read (bit 24 of the address)
-    assign c_rd_req    = rs == R_REQ && rs_t == T_VRAM;
+    assign c_rd_req    = rs == R_REQ && rt_vram;
     assign c_rd_addr   = rs_a[22:3];
     assign c_rd_burst  = rs_burst;
 
-    // rs_t as one hot as well (a register of its own, loaded with it): the selects of the return register are then one flag each
-    logic [6:0]  rt1;                                   // {NUL/TA/other, AICA, SB, PVR, VRAM, EXT, RAM}
-    wire         rt_ram = rt1[0], rt_ext = rt1[1], rt_vram = rt1[2], rt_pvr = rt1[3], rt_sb = rt1[4], rt_aica = rt1[5], rt_oth = rt1[6];
     function automatic logic [6:0] oh(input tgt_t t);
         return {t != T_RAM && t != T_EXT && t != T_VRAM && t != T_PVR && t != T_SB && t != T_AICA, t == T_AICA, t == T_SB, t == T_PVR, t == T_VRAM, t == T_EXT, t == T_RAM};
     endfunction
