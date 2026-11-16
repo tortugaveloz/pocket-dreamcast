@@ -453,14 +453,15 @@ module gpu_top #(
     wire         g_v = rq_go && s_v, g_f = rq_go && s_f, g_w = rq_go && rq_src == 2'd2;
     assign f_vm_ready  = g_f && vm_rd_ready;
     assign w_vm_ready  = g_w && vm_rd_ready;
-    assign f_vm_valid  = rd_own == 2'd1 && vm_rd_valid;
-    assign w_vm_valid  = rd_own == 2'd2 && vm_rd_valid;
+    logic        rdf, rdw;                                // rd_own == 1, rd_own == 2 as flags of their own (the beats' owner is one flag, not a compare)
+    assign f_vm_valid  = rdf && vm_rd_valid;
+    assign w_vm_valid  = rdw && vm_rd_valid;
     always_ff @(posedge clk) begin
-        if (rst) begin rd_own <= '0; rq_v <= 1'b0; end
+        if (rst) begin rd_own <= '0; rq_v <= 1'b0; rdf <= 1'b0; rdw <= 1'b0; end
         else begin
             if (take) begin rq_v <= 1'b1; rq_src <= p_v ? 2'd3 : p_f ? 2'd1 : 2'd2; end
-            if (rq_go && vm_rd_ready) begin rq_v <= 1'b0; rd_own <= rq_src; end
-            else if (vm_rd_valid && vm_rd_last) rd_own <= '0;
+            if (rq_go && vm_rd_ready) begin rq_v <= 1'b0; rd_own <= rq_src; rdf <= rq_src == 2'd1; rdw <= rq_src == 2'd2; end
+            else if (vm_rd_valid && vm_rd_last) begin rd_own <= '0; rdf <= 1'b0; rdw <= 1'b0; end
         end
     end
     tsp_front #(.YUV(YUV)) u_front (
