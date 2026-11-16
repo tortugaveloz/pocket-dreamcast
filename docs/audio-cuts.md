@@ -224,3 +224,27 @@ as one-hot flags; the texel cache's K3 format as one-hot flags.
 | d5 | + RAM/EXT/VRAM requests on `rt1`, `rd_own` flags | 25-28 | 18,167 / 18,154 / 18,181 / 18,159 | -0.398 / -0.129 / -0.325 / -0.113 |
 
 No seed with layers closed in this phase (worst slack between -0.106 and -0.584 ns, 5 to 63 failing endpoints; every seed fits, 18,129-18,254 ALMs). The remaining classes change from seed to seed: the CPU issue cone (`e.v`, `ib0.pb` -> `qc`), the FPU (`fma`), the texel cache tag -> `rd`, the shading pipeline `s6_p` -> `s7_col`, the write queue -> multiplier enable, the sound lane of the SDRAM controller.
+
+### Fifth phase: rounds d6 and d7, the first clean seeds with the layers
+
+Fixes of this phase (each its own commit, with its tests): the SHAD / SHLD hazard flag is the second micro-op's only (the flat decode had also
+stalled the first micro-op, A_SHPRE; the simulation check now covers sequenced micro-ops), the same hazard's compares against MEM's load port and
+EX's write port are registers made a clock ahead (`ib0.pb -> qc`), `tsp_shade.fin()` is an 8-bit add with the carry `p[7]` (`s6_p -> s7_col`), the
+read's address is decoded for each of the CPU's two sources apart and the decoded fields selected by the arbiter's grant (`rd_busy -> rt1`),
+`h_v` (the write queue's head valid) and the memories' read requests (`rs == R_REQ && target`) are registers of their own. Each has a simulation
+check where it replaces a combinational value; the test `tests/asm/shad_haz.S` covers the shift amount produced just before a SHAD / SHLD.
+
+| Round | RTL | Seeds | ALMs | Worst slack (ns) |
+|---|---|---|---|---|
+| d6 | + `tsp_shade.fin`, SHAD hazard flag fix and registers | 29-32 | 18,164 / 18,175 / 18,184 / 18,228 | -0.416 / -0.574 / -0.022 / -0.454 |
+| d7 | + split read decode, `h_v`, read request registers | 33-36 | 18,171 / 18,170 / 18,211 / 18,165 | **+0.100** / **+0.072** / -0.392 / -0.078 |
+
+Seeds 33 and 34 of d7 close all 16 analyses (setup +0.124 / +0.096, hold +0.100 / +0.072, recovery, removal and pulse width positive) with the
+real sound block, the layers (L = 1 with the autosort, no ISP_NOSORT) and every cut that is on by default in `tools/pocket_build.sh`:
+`AICA_NOFILT`, `AICA_NONOISE`, `AICA_NOLFO` (no filter, no noise voices, no LFO), `GPU_NO888P`, `AUD_HOLD` (the resampler holds the newest sample),
+`GPU_NOYUV`, `ISP_L1` (one pixel a clock) and `GPU_NOMODVOL` (no modifier volumes). The router options of the rounds (`ROUTER_TIMING_OPTIMIZATION_LEVEL
+MAXIMUM`, `ROUTER_EFFORT_MULTIPLIER 3.0`) were on. RTL: branch `audio` at 2445da4.
+
+Clean seeds (kept): `pocket_d7_s33` and `pocket_d7_s34` in the scratch area of the audio work (`.../scratchpad/audio/`), each with
+`project/output_files/dreamcast.rbf`, `dreamcast.fit.summary` and `project/sta.log`.
+
