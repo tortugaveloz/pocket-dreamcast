@@ -140,6 +140,7 @@ int main(int argc, char **argv) {
         printf("\nFIQ rising edges: %ld\n", fiqs);
     }
     printf("ram: c38=%08x (flags c38 c39 c3a bytes) 13418=%08x 13000=%08x 13004=%08x\n", peek(0xc38), peek(0x13418), peek(0x13000), peek(0x13004));
+    printf("RTC at the end (clock %llu): +0 %08x +4 %08x\n", (unsigned long long)nclk, main_read(1, 0x710000, 0xf), main_read(1, 0x710004, 0xf));
     printf("end: clock %llu, samples %ld, watched:", (unsigned long long)nclk, nsamp);
     for (unsigned a : watch) printf(" %05x=%08x", a, peek(a));
     printf("\n");

@@ -559,7 +559,10 @@ module core_top (
       .t_addr(target_dataslot_bridgeaddr), .t_len(target_dataslot_length), .t_done(target_dataslot_done), .t_err(target_dataslot_err),
       .pad_btn(pad_btn_dc), .pad_lt(pad_lt), .pad_rt(pad_rt),
       .pad_jx(j1_b[7:0]), .pad_jy(j1_b[15:8]), .pad_j2x(j1_b[23:16]), .pad_j2y(j1_b[31:24]),
-      .rtc_set(rtc_set), .rtc_val(rtc_val), .cd_l(16'h0), .cd_r(16'h0),
+      // The Pocket's calendar is NOT loaded into the console's clock (rtc_set is held low): the flash image (dc_flash.bin) stores the date
+      // 2001-01-01, the BIOS takes a clock earlier than that stored date, or later than it by about a year or more, as unset and asks for the date
+      // at every start (measured with the reference emulator: -60 s fails, +30 days passes, +1 year fails), and the clock starts at that date.
+      .rtc_set(1'b0), .rtc_val(rtc_val), .cd_l(16'h0), .cd_r(16'h0),
       .vid_ce(vid_ce), .vid_hs(vid_hs), .vid_vs(vid_vs), .vid_de(vid_de), .vid_rgb(vid_rgb), .vid_field(vid_field), .vid_il(vid_il),
       .aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r), .dbg_pc(dbg_pc), .dbg_ret(dbg_ret), .dbg_run(dbg_run), .dbg_x(dbg_x), .dbg_st(dbg_st), .dbg_y(dbg_y), .dbg_s(dbg_s), .dbg_d(dbg_d), .dbg_h(dbg_h), .dbg_vm(dbg_vm), .dbg_istnrm(dbg_istnrm), .ready(dc_ready));
 
