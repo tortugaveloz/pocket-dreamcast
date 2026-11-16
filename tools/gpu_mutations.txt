@@ -436,8 +436,8 @@ bg_vertices_skipped_off @@ gpu_olw.sv @@ b_p <= b_vs * b_vn; @@ b_p <= b_vn * b_
 # the read-out's long reads (gpu_fbread.sv LONG=1), bench sim/gpu/tb_video.cpp with its 32-beat memory
 fb_long_align @@ gpu_fbread.sv @@ lg <= LONG && ba[4:0] == 5'd0 && (le[20:1] - ba) >= 20'd31; @@ lg <= LONG && (le[20:1] - ba) >= 20'd31; @@ video POL=1 LONGV=1 @@ ./build_video_p1_l1/Vgpu_video +seed=1 +n=40
 fb_long_room @@ gpu_fbread.sv @@ room_l <= cnt_n <= 9'd220; @@ room_l <= cnt_n <= 9'd252; @@ video POL=1 LONGV=1 @@ ./build_video_p1_l1/Vgpu_video +seed=1 +n=40
-sh_fin_round @@ tsp_shade.sv @@ t = p + {4'd0, a, 1'b1, 7'd0}; @@ t = p + {4'd0, a, 1'b0, 7'd0}; @@ tsp @@ for s in 1 2 3; do ./build_tsp/Vtsp_shade +seed=$s | tail -1; done
-sh_fin_base @@ tsp_shade.sv @@ t = p + {4'd0, a, 1'b1, 7'd0}; @@ t = p + {4'd0, 8'd0, 1'b1, 7'd0}; @@ tsp @@ for s in 1 2 3; do ./build_tsp/Vtsp_shade +seed=$s | tail -1; done
+sh_fin_round @@ tsp_shade.sv @@ return p[15:8] + a + {7'd0, p[7]}; @@ return p[15:8] + a; @@ tsp @@ for s in 1 2 3; do ./build_tsp/Vtsp_shade +seed=$s | tail -1; done
+sh_fin_base @@ tsp_shade.sv @@ return p[15:8] + a + {7'd0, p[7]}; @@ return p[15:8] + 8'd0 + {7'd0, p[7]}; @@ tsp @@ for s in 1 2 3; do ./build_tsp/Vtsp_shade +seed=$s | tail -1; done
 tc_rewind_k4 @@ tsp_tcache.sv @@ wire  [6:0]  rd_b = sq4 ? e4 : @@ wire  [6:0]  rd_b = sq4 ? e5 : @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 tc_rewind_k5 @@ tsp_tcache.sv @@ if (sq5)               rd <= e5; @@ if (sq5)               rd <= e4; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 

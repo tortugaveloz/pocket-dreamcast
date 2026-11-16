@@ -71,8 +71,8 @@ module tsp_shade #(
     endfunction
     // a + ((p + 128) >> 8), mod 256: one adder, bits 15:8 of p + 128 + (a << 8) (the 128 and the a do not overlap)
     function automatic logic [7:0] fin(input logic [7:0] a, input logic signed [19:0] p);
-        logic [19:0] t; t = p + {4'd0, a, 1'b1, 7'd0};
-        return t[15:8];
+        // (p + {a, 1, 7'd0})[15:8]: the carry out of the low byte is p[7] alone (the added low byte is 8'h80), so an 8-bit add with a carry in
+        return p[15:8] + a + {7'd0, p[7]};
     endfunction
     function automatic logic [7:0] sat(input logic [8:0] v); return v[8] ? 8'hFF : v[7:0]; endfunction
     // the packed operand of two lerps a1 -> b1, a2 -> b2 (see the header): {b2 - a2, 8'b0, b1 - a1 + 256}
