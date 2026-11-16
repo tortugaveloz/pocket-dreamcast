@@ -18,8 +18,9 @@ static Vaica_top *top;
 static std::vector<uint16_t> ram(1 << 20, 0);
 static uint64_t nclk = 0;
 static int lat = -1;
-static long nsamp = 0;
-struct Wr { long dt; unsigned off, size; uint32_t data; };
+static FILE *pcm = nullptr;
+static long nsamp = 0, nsnz = 0; static int maxabs = 0;
+struct Wr { long dt; char kind; unsigned off; uint32_t data; std::vector<uint8_t> bytes; };
 static std::vector<Wr> replay; static size_t rpos = 0;      // the main CPU's writes to the sound RAM, in samples since the sound CPU's reset was released
 static std::map<uint32_t, long> fetches;       // the sound CPU's instruction fetches (word addresses) since the reset's release
 static long fiqs = 0; static bool fiq_p = false, track = false;
@@ -41,6 +42,7 @@ static void clk() {
     top->clk = 1; top->eval();
     nclk++;
     nsamp += top->smp_valid;
+    if (top->smp_valid) { int l = (int16_t)top->out_l, r = (int16_t)top->out_r; if (pcm) { int16_t lr[2] = { (int16_t)l, (int16_t)r }; fwrite(lr, 2, 2, pcm); } if (l || r) nsnz++; if (abs(l) > maxabs) maxabs = abs(l); if (abs(r) > maxabs) maxabs = abs(r); }
     if (track) {
         auto *r = top->rootp->aica_top;
         if (r->m_req && r->m_fetch) fetches[r->m_addr]++;
@@ -57,11 +59,13 @@ static void clk() {
     }
 }
 
+static void main_write(unsigned sel, unsigned byte_addr, uint32_t data, unsigned be);
 static void apply_replay() {
     while (rpos < replay.size() && replay[rpos].dt <= nsamp) {
         const Wr &w = replay[rpos++];
-        for (unsigned b = 0; b < w.size; b++) {
-            unsigned o = w.off + b; uint8_t v = w.data >> (8 * b);
+        if (w.kind == 'R') { main_write(0, w.off, w.data, 0xf); continue; }      // a register of the AICA (the sound CPU's reset, the interrupts...)
+        for (size_t b = 0; b < w.bytes.size(); b++) {
+            unsigned o = w.off + (unsigned)b; uint8_t v = w.bytes[b];
             uint16_t &h = ram[o / 2];
             h = (o & 1) ? (h & 0x00ff) | v << 8 : (h & 0xff00) | v;
         }
@@ -94,6 +98,7 @@ int main(int argc, char **argv) {
     size_t n = fread(img.data(), 1, img.size(), f); fclose(f);
     for (size_t i = 0; i + 1 < n; i += 2) ram[i / 2] = img[i] | img[i + 1] << 8;
     top = new Vaica_top;
+    if (getenv("PCMOUT")) pcm = fopen(getenv("PCMOUT"), "wb");
     top->rst = 1; top->s_req = 0; top->s_we = 0; top->s_sel = 0; top->s_be = 0; top->s_addr = 0; top->s_wdata = 0; top->ram_ack = 0;
     top->cd_l = 0; top->cd_r = 0; top->rtc_set = 0; top->rtc_val = 0;
     for (int i = 0; i < 16; i++) clk();
@@ -114,10 +119,20 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < watch.size(); i++) last[i] = peek(watch[i]);
     int lines = 0;
     if (getenv("REPLAY")) {
-        FILE *rf = fopen(getenv("REPLAY"), "r"); long dt; unsigned off, sz; unsigned long dat;
-        while (rf && fscanf(rf, "%ld %u %u %lx", &dt, &off, &sz, &dat) == 4) replay.push_back({dt, off, sz, (uint32_t)dat});
+        FILE *rf = fopen(getenv("REPLAY"), "r"); long maxdt = getenv("REPLAY_MAX") ? atol(getenv("REPLAY_MAX")) : (1L << 60);
+        static char buf[1 << 20]; long dt; char k; unsigned off;
+        while (rf && fgets(buf, sizeof buf, rf)) {
+            char hexs[1 << 19]; unsigned long val;
+            if (sscanf(buf, "%ld %c %u %s", &dt, &k, &off, hexs) != 4) continue;
+            if (dt > maxdt) break;
+            Wr w; w.dt = dt; w.kind = k; w.off = off; w.data = 0;
+            if (k == 'R') { w.data = (uint32_t)strtoul(hexs, nullptr, 16); }
+            else { for (size_t i = 0; hexs[i] && hexs[i + 1]; i += 2) { char t[3] = {hexs[i], hexs[i + 1], 0}; w.bytes.push_back((uint8_t)strtoul(t, nullptr, 16)); } }
+            (void)val;
+            replay.push_back(std::move(w));
+        }
         if (rf) fclose(rf);
-        printf("replaying %zu main CPU writes\n", replay.size());
+        printf("replaying %zu main CPU writes (up to %ld samples)\n", replay.size(), maxdt);
     }
     for (long c = 0; c < total; c++) {
         clk();
@@ -126,7 +141,7 @@ int main(int argc, char **argv) {
             for (size_t i = 0; i < watch.size(); i++) {
                 uint32_t v = peek(watch[i]);
                 if (v != last[i]) {
-                    if (lines++ < 120) printf("clock %9llu (sample %6ld): %05x = %08x\n", (unsigned long long)nclk, nsamp, watch[i], v);
+                    if (lines++ < 400000) printf("clock %9llu (sample %6ld): %05x = %08x\n", (unsigned long long)nclk, nsamp, watch[i], v);
                     last[i] = v;
                 }
             }
@@ -141,6 +156,8 @@ int main(int argc, char **argv) {
     }
     printf("ram: c38=%08x (flags c38 c39 c3a bytes) 13418=%08x 13000=%08x 13004=%08x\n", peek(0xc38), peek(0x13418), peek(0x13000), peek(0x13004));
     printf("RTC at the end (clock %llu): +0 %08x +4 %08x\n", (unsigned long long)nclk, main_read(1, 0x710000, 0xf), main_read(1, 0x710004, 0xf));
+    printf("output samples non-zero: %ld of %ld (largest |value| %d)\n", nsnz, nsamp, maxabs);
+    if (pcm) fclose(pcm);
     printf("end: clock %llu, samples %ld, watched:", (unsigned long long)nclk, nsamp);
     for (unsigned a : watch) printf(" %05x=%08x", a, peek(a));
     printf("\n");
