@@ -575,7 +575,21 @@ module core_top (
   always @(posedge clk_vid) rv_s <= {rv_s[2:0], rst_n};
   wire rst_n_vid = rv_s[3];
   wire vf_rd;
-`ifdef DBG_OVERLAY
+`ifdef DBG_PC
+  // The smallest look inside (macro DBG_PC): squares of 8 x 8 pixels at the top left of the picture, three rows of 32, white = 1,
+  // most significant bit first: row 0 and row 1 are the CPU's program counter (bits 28..1) sampled every 2^23 clocks, the older one
+  // in row 1; row 2 is the normal interrupt status (22 bits, in its low end). The picture itself is the console's.
+  reg [22:0] pc_tmr = 0; reg [27:0] pcs0 = 0, pcs1 = 0; reg [21:0] ist0 = 0;
+  always @(posedge clk) begin
+    pc_tmr <= pc_tmr + 23'd1;
+    if (pc_tmr == 23'd0) begin pcs1 <= pcs0; pcs0 <= dbg_pc[28:1]; ist0 <= dbg_istnrm; end
+  end
+  wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
+  dc_overlay #(.N(96), .H(24)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
+                    .data({pcs0, 4'b0, pcs1, 4'b0, 10'b0, ist0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+  wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
+  wire [23:0] v_rgb = o_rgb_w;
+`elsif DBG_OVERLAY
   // A build that cannot be looked into: a raster of its own until the console's video is the 27 MHz one, and the CPU's program
   // counter and the interrupt status as squares over the picture (rtl/soc/dc_overlay.sv)
   // the values shown are taken once a frame (a picture of a moving value is a blur), and the instructions retired are counted
