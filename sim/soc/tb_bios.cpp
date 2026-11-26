@@ -8,6 +8,7 @@
 #include "Vdc_sys___024root.h"
 #include "Vdc_sys_dc_sys.h"
 #include "Vdc_sys_dc_top__Fz1_FBz2_Oz1_Vz2_VB3.h"
+#include "Vdc_sys_aica_top__Fz2.h"
 #include "sdram_chip.h"
 #include <cstdio>
 #include <cstring>
@@ -64,7 +65,7 @@ int main(int argc, char **argv)
     uint32_t rd_pend_addr = 0; bool rd_pend = false;
     long chip_err = 0, nvr = 0, nvw = 0;
     bool vbusy = false; uint32_t vaddr = 0; int vbeats = 0, vsent = 0; uint64_t vdue = 0; bool vv32 = false;
-    uint32_t pc = 0; long aw_reg = 0, aw_ram = 0, aud_n = 0, aud_nz = 0; uint64_t aud_first = 0; int aud_max = 0;
+    uint32_t pc = 0; long aw_reg = 0, aw_ram = 0, arm_f = 0, ch_r = 0, aud_n = 0, aud_nz = 0; uint64_t aud_first = 0; int aud_max = 0;
     // after the first DMA end of the drive: the 16-byte blocks of code the CPU visits until the drive gets the next packet (what the BIOS does with
     // the data it was given), in order of first visit; then the RAM is dumped (DUMPRAM) and the run ends
     bool win = false, win_done = false; std::vector<std::pair<uint64_t, uint32_t>> wblocks; std::map<uint32_t, bool> wseen; int win_np = -1; long win_ret = 0;
@@ -153,8 +154,6 @@ int main(int argc, char **argv)
         if (bustrace && rd_pend && R->ext_rd_valid) { ntr++; printf("%9llu R %08x %016llx pc %08x\n", (unsigned long long)cyc, rd_pend_addr, (unsigned long long)R->ext_rd_data, pc); rd_pend = false; }
         if (R->ext_wr_req && R->ext_wr_ready) {
             uint32_t a = (uint32_t)R->ext_wr_addr << 3;
-            if (a >= 0x00700000 && a < 0x00710000) { if (aw_reg++ < 60) printf("%11llu AICA reg W %08x %016llx be %02x pc %08x\n", (unsigned long long)cyc, a, (unsigned long long)R->ext_wr_data, R->ext_wr_be, pc); }
-            else if (a >= 0x00800000 && a < 0x01000000) { aw_ram++; if (aw_ram == 1) printf("%11llu first sound RAM write %08x pc %08x\n", (unsigned long long)cyc, a, pc); }
             bool known = (a >= 0x00200000 && a < 0x00220000) || ((a >> 8) == 0x5F6C) || ((a >> 23) == 0x3F);
             if (!known) wr_drop[a | ((m->exit_v) ? 0 : 0)]++;
         }
@@ -186,8 +185,16 @@ int main(int argc, char **argv)
             if (excn == 3) maxcyc = cyc + 1;
         }
         m->clk = 1; m->eval();
+        { auto *Ta = m->rootp->dc_sys->u_top;               // the sound block: the main CPU's accesses (dc_top's port to it), the sound CPU's state
+          static bool pa = false; bool acc = Ta->s_req && Ta->s_ack;
+          if (acc && !pa) { aw_ram++; if (aw_reg++ < 80) printf("%11llu AICA access a_a %07x pc %08x\n", (unsigned long long)cyc, (unsigned)Ta->a_a, pc); }
+          pa = acc;
+          bool rel = !Ta->u_aica->arm_rst; static bool prel = false;
+          if (rel != prel) { printf("%11llu sound CPU reset %s\n", (unsigned long long)cyc, rel ? "released" : "asserted"); prel = rel; }
+          if (rel && Ta->u_aica->m_req && Ta->u_aica->m_fetch && Ta->u_aica->m_ack) arm_f++;
+          if (Ta->u_aica->ch_req) ch_r++; }
         if (m->aud_valid) { aud_n++; int l = (int16_t)m->aud_l, r = (int16_t)m->aud_r; if (l || r) { if (!aud_nz) aud_first = cyc; aud_nz++; } if (abs(l) > aud_max) aud_max = abs(l); if (abs(r) > aud_max) aud_max = abs(r); }
-        if (getenv("AUDLOG") && cyc % 10000000 == 0) printf("%11llu audio: %ld samples, %ld non-zero (first at %llu, largest %d); sound RAM writes %ld; pc %08x\n", (unsigned long long)cyc, aud_n, aud_nz, (unsigned long long)aud_first, aud_max, aw_ram, pc);
+        if (getenv("AUDLOG") && cyc % 10000000 == 0) printf("%11llu audio: %ld samples, %ld non-zero (first at %llu, largest %d); accesses %ld, ARM fetches %ld, channel reads %ld; pc %08x\n", (unsigned long long)cyc, aud_n, aud_nz, (unsigned long long)aud_first, aud_max, aw_ram, arm_f, ch_r, pc);
         if (m->vid_ce) { v_ce++; if (m->vid_de) v_de++; }
         if (m->vid_vs && !v_pvs) v_vs++; v_pvs = m->vid_vs;
         if (m->vid_hs && !v_phs) v_hs++; v_phs = m->vid_hs;
@@ -195,7 +202,7 @@ int main(int argc, char **argv)
     }
     { auto *Tc = m->rootp->dc_sys->u_top;
       printf("== fpu busy %d st %d fop %d fpul %08x; fetch/issue pc %08x\n", (int)Tc->u_cpu__DOT__core__DOT__fpu_busy, (int)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__st, (int)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__c_fop, (unsigned)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fpul, pc); }
-    printf("== audio: %ld samples, %ld non-zero, largest %d; sound RAM writes %ld, register writes %ld\n", aud_n, aud_nz, aud_max, aw_ram, aw_reg);
+    printf("== audio: %ld samples, %ld non-zero, largest %d; main CPU accesses to the sound block %ld; sound CPU fetches %ld; channel RAM reads %ld\n", aud_n, aud_nz, aud_max, aw_ram, arm_f, ch_r);
     printf("== video: %ld pixel enables, %ld with DE, %ld VS, %ld HS pulses\n", v_ce, v_de, v_vs, v_hs);
     printf("== %llu cycles, last pc %08x, sleeping %d, video memory reads %ld writes %ld, SDRAM chip errors %ld\n", (unsigned long long)maxcyc, pc, (int)m->sleeping, nvr, nvw, chip_err);
     printf("== last retired pcs:"); for (auto p : lastpc) printf(" %08x", p); printf("\n");

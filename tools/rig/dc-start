@@ -27,7 +27,7 @@ os.makedirs(out, exist_ok=True)
 
 # a core that runs (or any screen that is neither the main menu nor a dark Pocket): quit it first, the way pocket-to-pc does
 _im = P.grab()
-if _im is not None and not P.is_off(_im) and not P.is_main_menu(_im):
+if not P.is_mounted() and _im is not None and not P.is_off(_im) and not P.is_main_menu(_im):
     P.log("something runs: ./pocket-to-pc --no-mount first")
     subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "pocket-to-pc"), "--no-mount"], check=True)
 P.lock()

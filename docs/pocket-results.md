@@ -33,6 +33,16 @@ main CPU releases the sound CPU's reset; the main CPU's traffic can be replayed 
 lines: `A` bytes written to sound RAM, `R` register writes). The counters the main CPU polls (0x13a18 / 0x13a38) advance like
 the emulator's and the movie's audio level matches within 5-10 %. What is not proven: the I2S output and resampler on hardware.
 
+## Sound probe (2026-11-26): kit `~/pocket-bitstreams/dreamcast-aud-s114` (macro DBG_AUD, clean +0.110 ns)
+
+Eight flags that stay set, drawn as squares at the top left of the picture (the leftmost square is bit 7): sample valid, a non-zero
+sample, the sound CPU's reset released, 256 sound CPU fetches, its FIQ, a write by it, a write by the main CPU into the sound RAM,
+a channel read the sound RAM. On the Pocket, after the SEGA screen: bits 0, 2, 3, 4, 5, 6 set; **bit 7 (no channel ever read the RAM) and
+bit 1 (no sample that is not 0) clear**. The sound CPU runs and gets its fast interrupts, the main CPU writes the sound RAM, but no channel
+ever plays. The capture card's audio (hw:2,0, N64 reads RMS 2500-4000 there) is digital silence for the whole run.
+The BIOS bench (`sim/soc` `make bios`, `AUDLOG=1`) agrees up to 120 M cycles: the BIOS clears the registers (~500 k accesses), releases the
+sound CPU at 30.78 M cycles, 1.1 M fetches by 120 M, no channel reads yet.
+
 ## Open items
 
 - After the SEGA logo the picture stays black. Candidates: the movie plays with no picture because the YUV conversion is a stub
