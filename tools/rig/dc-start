@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""dc-start : the whole way to Sonic (or whatever the Dreamcast core boots) with no hand work.
+  the card back to the Pocket -> the Pi's controller daemon restarted (after a power cycle the Pocket ignores the old
+  handshake: every pad press just queues) -> power on -> main menu -> openFPGA -> Console -> Dreamcast -> Run (A, A)
+  -> optionally the game's "Memory card not ready" alert dismissed -> frames and the HDMI audio recorded.
+
+  dc-start [--alert] [--frames N] [--audio SECONDS] [--out DIR] [--no-restart]
+    --alert       after the Dreamcast logo hold Start, B and A (0.3 s each) once the alert is on screen (~70 s after Run)
+    --frames N    N frames, one every 10 s after Run, as DIR/f<i>.jpg (default 12) plus a montage DIR/montage.png
+    --audio SEC   record the capture card's HDMI audio (hw:2,0, needs sudo) from Run for SEC seconds to DIR/audio.wav and print its level
+    --out DIR     default /tmp/dc_start_<time>
+  The card may be on this PC (mounted or not): it is unmounted and given back (SDWire). A core that runs is quit first (pocket-to-pc).
+"""
+import argparse, math, os, struct, subprocess, sys, time, wave
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pocketlib as P
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--alert", action="store_true")
+ap.add_argument("--frames", type=int, default=12)
+ap.add_argument("--audio", type=int, default=0)
+ap.add_argument("--out")
+ap.add_argument("--no-restart", action="store_true")
+a = ap.parse_args()
+out = a.out or time.strftime("/tmp/dc_start_%H%M%S")
+os.makedirs(out, exist_ok=True)
+
+# a core that runs (or any screen that is neither the main menu nor a dark Pocket): quit it first, the way pocket-to-pc does
+_im = P.grab()
+if _im is not None and not P.is_off(_im) and not P.is_main_menu(_im):
+    P.log("something runs: ./pocket-to-pc --no-mount first")
+    subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "pocket-to-pc"), "--no-mount"], check=True)
+P.lock()
+if P.is_mounted():
+    subprocess.run(["sudo", "-n", "umount", P.MOUNT]); P.log("unmounted")
+P.sdwire("target")
+
+def restart_daemon():
+    if a.no_restart: return
+    subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", P.PI, "sudo systemctl restart procon-emu; sleep 3"],
+                   timeout=40)
+    P.log("controller daemon restarted")
+
+im = P.grab()
+if P.is_off(im) or not P.is_main_menu(im):
+    P.log("power on")
+    restart_daemon(); P.pad("tap home")
+else:
+    restart_daemon()
+P.wait_for(P.is_main_menu, 90, "the main menu")
+time.sleep(2)
+c = P.cursor(P.grab())
+P.pad(*((["tap down"] * (2 - c) if c < 2 else ["tap up"] * (c - 2)) + ["tap a"]))          # openFPGA is row 2
+def cats(f): return P.bg(f) == "light" and P.cursor(f) is not None
+P.wait_for(cats, 400, "openFPGA's categories (they take a few minutes)")
+time.sleep(2)
+c = P.cursor(P.grab())
+P.pad(*((["tap down"] * (5 - c) if c < 5 else ["tap up"] * (c - 5)) + ["tap a"]))          # Console is row 5
+time.sleep(8); P.settle()
+# the list does not wrap: Up x30 reaches 32X at the top, Dreamcast is the tenth entry (index 9: after CreatiVision)
+P.log("Console list: to Dreamcast")
+P.pad(*(["tap up"] * 30), gap=0.15)
+P.pad(*(["tap down"] * 9), gap=0.4)
+time.sleep(6); P.grab().save(os.path.join(out, "list.jpg"))
+P.pad("tap a"); time.sleep(8); P.settle(); P.grab().save(os.path.join(out, "platform.jpg"))   # the platform page (Run first)
+rec = None
+if a.audio:
+    wav = os.path.join(out, "audio.wav")
+    rec = subprocess.Popen(["sudo", "-n", "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "alsa", "-i", "hw:2,0", "-t", str(a.audio), wav])
+t0 = time.time()
+P.pad("tap a"); P.log("Run pressed: frames in %s" % out)
+alerted = False
+for i in range(a.frames):
+    time.sleep(max(0, t0 + 10 * (i + 1) - time.time()))
+    f = P.grab(); f.save(os.path.join(out, "f%d.jpg" % i))
+    if a.alert and not alerted and time.time() - t0 > 70:
+        P.pad("tap start 0.3"); P.pad("tap b 0.3"); P.pad("tap a 0.3"); alerted = True; P.log("alert keys sent")
+try:
+    from PIL import Image
+    n = a.frames; cols = 4; rows = (n + cols - 1) // cols
+    m = Image.new("L", (cols * 320, rows * 180))
+    for i in range(n):
+        m.paste(Image.open(os.path.join(out, "f%d.jpg" % i)).convert("L").resize((320, 180)), ((i % cols) * 320, (i // cols) * 180))
+    m.save(os.path.join(out, "montage.png"))
+except Exception as e:
+    P.log("no montage: %s" % e)
+if rec:
+    rec.wait()
+    subprocess.run(["sudo", "-n", "chown", str(os.getuid()), os.path.join(out, "audio.wav")])
+    w = wave.open(os.path.join(out, "audio.wav")); d = w.readframes(w.getnframes())
+    s = struct.unpack("<%dh" % (len(d) // 2), d)
+    per = 48000 * 2                                           # one second of stereo samples
+    lv = [int(math.sqrt(sum(x * x for x in s[k:k + per]) / max(1, len(s[k:k + per])))) for k in range(0, len(s), per)]
+    P.log("audio rms per second: %s (max %d)" % (lv, max(map(abs, s)) if s else 0))
+P.log("done: %s" % out)
