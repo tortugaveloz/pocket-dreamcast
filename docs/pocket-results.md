@@ -1,0 +1,47 @@
+# Dreamcast on the Pocket: hardware results and how they were measured
+
+Notes kept in the repository so the progress is not lost with a scratch directory. Dates are 2026.
+
+## Kits tried (Sonic Adventure, USA Rev A)
+
+| kit | what it is | result on the Pocket |
+|---|---|---|
+| hq7 | null sound block | boots |
+| hx6 | null sound block + extra vertical blanking (XSH=3) | Dreamcast logo, Sonic's "Memory card not ready" alert, then black |
+| xt48 | real AICA (with the cuts in `audio-cuts.md`) + XSH | BIOS "Set Date/Time" screen (clock 0 -> see below) |
+| xv62 | same, clock starts at 2001-01-01 | date screen again (the Pocket's 2026 calendar was loaded into the clock) |
+| xc94 (clean, +0.113 ns) | same, Pocket calendar not loaded (`core_top`: `rtc_set` held low, commit e22a7d4) | 2026-11-26: no date screen; logo (rotated 90 degrees, torn), "PRESENTED BY SEGA" (grey), alert, SEGA logo, black for more than 2 minutes; Start has no effect |
+
+The bitstream of xc94 is kept in `~/pocket-bitstreams/dreamcast-xc94-from-sd/` (a copy of the SD's `Cores/tortuga.Dreamcast`).
+
+## BIOS "Set Date/Time" rule (measured with a reference emulator)
+
+The BIOS accepts the clock only if the date stored in the flash (system block at 0x1c042, seconds since 1950 in two
+16-bit halves) <= clock < stored + (about 30 days .. 1 year); a stored 0 is "unset". The Pocket's flash image stores
+2001-01-01 (1609459200 = 0x5FEE6600), so the clock must start at that date and the Pocket's calendar must not be loaded.
+
+## Sonic's movie start stall
+
+The CPU is about twice as slow as the original's; Sonic's per-frame routine from V-blank-in outlasts the blanking and its
+frame sync (wait for line 0) never runs. Extra blanking lines (`gpu_spg` XSH: `SPG_LOAD.vcount >> XSH`, default 3 in the Pocket
+build) fix it in the reference emulator with a CPU twice as slow. Frame: 589 lines, 53 Hz.
+
+## Sound block in simulation
+
+`sim/aica` `make drv` runs `aica_top` (with the Pocket cuts) on Sonic's sound driver from a sound RAM image taken when the
+main CPU releases the sound CPU's reset; the main CPU's traffic can be replayed (`REPLAY`, a log of `dt kind offset data`
+lines: `A` bytes written to sound RAM, `R` register writes). The counters the main CPU polls (0x13a18 / 0x13a38) advance like
+the emulator's and the movie's audio level matches within 5-10 %. What is not proven: the I2S output and resampler on hardware.
+
+## Open items
+
+- After the SEGA logo the picture stays black. Candidates: the movie plays with no picture because the YUV conversion is a stub
+  (writes nothing: `audio-cuts.md`), or the game is stalled. Sound is not yet heard by anyone.
+- Logo rotated 90 degrees and torn lines on the first screens (suspect 589-line frames against the Pocket's scaler).
+
+## Test rig (outside the repository: `~/projects/pocket-rig`)
+
+`pocket-to-pc` (Pocket off, SD to the PC, mounted at `/mnt/pocket`), copy the core, `dc-run` (SD back, power on, openFPGA
+Console list; the list keeps the last platform highlighted, so go to Dreamcast by hand: it sits three rows below Channel F),
+A to open, A to run; pad presses go through `ssh 192.168.1.67 procon tap <button> [seconds]` (hold 0.3 s for the game to see
+them). HDMI capture at `/dev/shm/pocket_hdmi/latest.jpg` lags about 5 s.
