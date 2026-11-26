@@ -133,6 +133,7 @@ module dc_top #(
     output logic        aud_valid,
     output logic [15:0] aud_l,
     output logic [15:0] aud_r,
+    output logic [7:0]  dbg_au,                // the sound block's flags (aica_top dbg_f; 0 with the stub)
     // ---- video (gpu_top's sync generator)
     output logic        vid_ce,
     output logic        vid_hs,
@@ -358,10 +359,11 @@ module dc_top #(
         if (s_ack) a_q <= s_rdata;
     end
 `ifdef AICA_NULL
+    assign dbg_au = '0;
     aica_null u_aica (.clk, .rst, .dbg_rt,
 `else
     assign dbg_rt = '0;
-    aica_top #(.FX(AICA_FX)) u_aica (.clk, .rst,
+    aica_top #(.FX(AICA_FX)) u_aica (.clk, .rst, .dbg_f(dbg_au),
 `endif
         .s_req, .s_we(g2_gnt || !a_rd), .s_sel(g2_gnt ? g2_s_sel : {a_a[23], !a_a[23] && a_a[16]}),
         .s_be(g2_gnt ? 4'b1111 : a_rd ? 4'b1111 : h_hi ? h.be[7:4] : h.be[3:0]),

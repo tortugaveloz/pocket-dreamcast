@@ -75,6 +75,7 @@ module dc_sys #(
     output logic        aud_valid,
     output logic [15:0] aud_l,
     output logic [15:0] aud_r,
+    output logic [7:0]  dbg_au,
     output logic        vid_ce, vid_hs, vid_vs, vid_de,
     output logic [23:0] vid_rgb,
     output logic        vid_field,
@@ -174,7 +175,7 @@ module dc_sys #(
         .sb_nrm_in({2'd0, pvr_end, 3'd0, g2_end, g1_irq_dma, 1'b0, mp_irq, 12'd0}),       // bits 19: PVR DMA end, 15: G2 DMA end, 14: GD-DMA end, 12: Maple DMA end
         .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
-        .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
+        .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r, .dbg_au,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_s, .dbg_istnrm, .dbg_ic, .dbg_rt, .dbg_pv(pv_x), .sleeping);
     logic [15:0] dbg_q, dbg_sd;
     assign dbg_y = {dbg_q, dbg_sd};

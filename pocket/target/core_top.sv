@@ -513,6 +513,7 @@ module core_top (
   wire [191:0] dbg_h;
   wire        dbg_run;
   wire [21:0] dbg_istnrm;
+  wire [7:0]  dbg_au;
 
   // the calendar: seconds since 1950 (the Dreamcast's epoch) once, when the Pocket's clock is valid
   reg rtc_valid_s1 = 0, rtc_valid_s2 = 0, rtc_set = 0, rtc_done = 0;
@@ -564,7 +565,9 @@ module core_top (
       // at every start (measured with the reference emulator: -60 s fails, +30 days passes, +1 year fails), and the clock starts at that date.
       .rtc_set(1'b0), .rtc_val(rtc_val), .cd_l(16'h0), .cd_r(16'h0),
       .vid_ce(vid_ce), .vid_hs(vid_hs), .vid_vs(vid_vs), .vid_de(vid_de), .vid_rgb(vid_rgb), .vid_field(vid_field), .vid_il(vid_il),
-      .aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r), .dbg_pc(dbg_pc), .dbg_ret(dbg_ret), .dbg_run(dbg_run), .dbg_x(dbg_x), .dbg_st(dbg_st), .dbg_y(dbg_y), .dbg_s(dbg_s), .dbg_d(dbg_d), .dbg_h(dbg_h), .dbg_vm(dbg_vm), .dbg_istnrm(dbg_istnrm), .ready(dc_ready));
+      .aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r),
+      .dbg_au(dbg_au),
+      .dbg_pc(dbg_pc), .dbg_ret(dbg_ret), .dbg_run(dbg_run), .dbg_x(dbg_x), .dbg_st(dbg_st), .dbg_y(dbg_y), .dbg_s(dbg_s), .dbg_d(dbg_d), .dbg_h(dbg_h), .dbg_vm(dbg_vm), .dbg_istnrm(dbg_istnrm), .ready(dc_ready));
 
   synch_3 s_rdy (dc_ready, core_ready_74, clk_74a);
 
@@ -575,7 +578,16 @@ module core_top (
   always @(posedge clk_vid) rv_s <= {rv_s[2:0], rst_n};
   wire rst_n_vid = rv_s[3];
   wire vf_rd;
-`ifdef DBG_PC
+`ifdef DBG_AUD
+  // The sound block's eight flags (aica_top dbg_f) as squares at the top left of the picture: one row of eight, white = set, the first at the left:
+  // 0 sample valid, 1 a sample that is not 0, 2 the sound CPU's reset released, 3 256 fetches of the sound CPU, 4 its fast interrupt,
+  // 5 a write by it, 6 a write by the main CPU into the sound RAM, 7 a channel read the sound RAM (so a channel plays)
+  wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
+  dc_overlay #(.N(8), .H(8), .W(8)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
+                    .data(dbg_au), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+  wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
+  wire [23:0] v_rgb = o_rgb_w;
+`elsif DBG_PC
   // The smallest look inside (macro DBG_PC): squares of 8 x 8 pixels at the top left of the picture, three rows of 32, white = 1,
   // most significant bit first: row 0 and row 1 are the CPU's program counter (bits 28..1) sampled every 2^23 clocks, the older one
   // in row 1; row 2 is the normal interrupt status (22 bits, in its low end). The picture itself is the console's.

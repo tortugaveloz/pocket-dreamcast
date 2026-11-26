@@ -39,7 +39,10 @@ module aica_top #(
     // the sample: 44.1 kHz
     output logic        smp_valid,
     output logic [15:0] out_l,
-    output logic [15:0] out_r
+    output logic [15:0] out_r,
+    // eight flags that stay set (a look inside for the Pocket build, macro DBG_AUD in core_top): sample valid, a sample not 0, the sound CPU's
+    // reset released, 256 of its fetches, its fast interrupt, a write by it, a write by the main CPU to the sound RAM, a channel reading the RAM
+    output logic [7:0]  dbg_f
 );
     // ------------------------------------------------------------------------------------------- the blocks
     logic        m_req, m_we, m_byte, m_fetch, m_ack;
@@ -65,6 +68,17 @@ module aica_top #(
     logic signed [20:0] fx_l, fx_r;
     logic [31:0] c_rdata;
 
+    logic [7:0] dbg_n;
+    always_ff @(posedge clk) begin
+        if (smp_valid) begin dbg_f[0] <= 1'b1; if (out_l != 16'd0 || out_r != 16'd0) dbg_f[1] <= 1'b1; end
+        if (!arm_rst) dbg_f[2] <= 1'b1;
+        if (m_req && m_fetch && m_ack && !arm_rst) begin if (dbg_n != 8'hFF) dbg_n <= dbg_n + 8'd1; else dbg_f[3] <= 1'b1; end
+        if (fiq) dbg_f[4] <= 1'b1;
+        if (m_req && m_we && m_ack) dbg_f[5] <= 1'b1;
+        if (s_req && s_we && s_ack && s_sel == 2'd2) dbg_f[6] <= 1'b1;
+        if (ch_req) dbg_f[7] <= 1'b1;
+        if (rst) begin dbg_f <= '0; dbg_n <= '0; end
+    end
     arm7_core u_arm (.clk, .rst(rst || arm_rst), .fiq, .irq(1'b0), .cyc, .m_req, .m_we, .m_byte, .m_fetch, .m_addr,
                      .m_wdata, .m_ack, .m_rdata(c_rdata));
     aica_reg u_reg (.clk, .rst, .req(r_req), .rtc(c_rtc), .we(r_we), .be(r_be), .addr(r_addr), .wdata(w16), .ack(r_ack),

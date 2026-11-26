@@ -56,6 +56,7 @@ module dc_pocket #(
     output wire         vid_field, vid_il,
     output wire         aud_valid,
     output wire  [15:0] aud_l, aud_r,
+    output wire  [7:0]  dbg_au,
     output wire  [31:0] dbg_pc,
     output wire  [1:0]  dbg_ret,
     output wire         dbg_run,                // the CPU is released from reset (a drop of it is a reset)
@@ -142,7 +143,7 @@ module dc_pocket #(
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
         .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready,
         .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,
-        .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r,
+        .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r, .dbg_au,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il,
         .ret_n(dbg_ret), .dbg_pc, .dbg_st, .dbg_y, .dbg_s, .dbg_g1, .dbg_h, .dbg_istnrm, .dbg_x, .sleeping(), .exit_v(), .exit_code());
     assign ready = sd_ready && vm_ready;

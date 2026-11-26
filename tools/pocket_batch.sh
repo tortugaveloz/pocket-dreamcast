@@ -1,14 +1,14 @@
 #!/bin/bash
-# pocket_batch.sh <tag> <seed>... : whole-system Pocket builds, all the seeds at once (at most 4: the owner's limit), then one line a seed
+# pocket_batch.sh <tag> <seed>... : whole-system Pocket builds, all the seeds at once (at most 3 fits at once: the owner's limit), then one line a seed
 #   with the ALMs and the worst of the 16 STA analyses (a seed is clean when that is >= 0). Router options on (EXTRA_QSF); the
 #   work areas stay in $DC_SCRATCH/pocket_<tag>_s<seed> (keep the clean ones). Environment passes through (DBG_PC=1, CUT_* ...).
-#   Example: DBG_PC=1 tools/pocket_batch.sh pc 1 2 3 4
+#   Example: DBG_PC=1 tools/pocket_batch.sh pc 1 2 3
 cd "$(dirname "$0")/.." || exit 1
 . tools/env.sh
 export DC_SCRATCH=${DC_SCRATCH:-/tmp/pocket-dreamcast}
 mkdir -p "$DC_SCRATCH"
 tag=$1; shift
-[ $# -le 4 ] || { echo "at most 4 seeds at once"; exit 2; }
+[ $# -le 3 ] || { echo "at most 3 seeds at once"; exit 2; }
 q=$DC_SCRATCH/router.qsf
 printf 'set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM\nset_global_assignment -name ROUTER_EFFORT_MULTIPLIER 3.0\n' > $q
 for k in "$@"; do (EXTRA_QSF=$q tools/pocket_build.sh $k $tag > $DC_SCRATCH/${tag}_s$k.log 2>&1 &); done

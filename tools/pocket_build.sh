@@ -32,6 +32,7 @@ if [ -z "$AICA_NULL" ]; then
   [ "${CUT_ISPL1:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "ISP_L1=1"' >> $D/project/dreamcast.qsf           # the ISP at one pixel a clock
   [ "${CUT_MODVOL:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NOMODVOL=1"' >> $D/project/dreamcast.qsf    # no modifier volumes
 fi
+[ -n "$DBG_AUD" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_AUD=1"' >> $D/project/dreamcast.qsf   # eight flags of the sound block as squares over the picture
 [ -n "$DBG_PC" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_PC=1"' >> $D/project/dreamcast.qsf   # the smallest look inside: the PC (two samples) and the interrupt status as squares over the picture
 [ -n "$DBG_OVERLAY" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_OVERLAY=1"' >> $D/project/dreamcast.qsf   # the CPU's PC and the interrupt status as squares over the picture
 [ -n "$EXTRA_QSF" ] && cat "$EXTRA_QSF" >> $D/project/dreamcast.qsf       # an experiment's extra assignments (a file of .qsf lines)
