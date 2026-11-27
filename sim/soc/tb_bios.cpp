@@ -41,6 +41,11 @@ int main(int argc, char **argv)
     SdramChip chip;
     for (uint32_t a = 0; a < n; a++) chip.wr8_aux(a, rom[a]);
     for (uint32_t a = 0; a < (128u << 10); a++) chip.wr8_aux(0x200000 + a, 0xFF);                 // an erased flash
+    if (getenv("FLASH")) {                                                                          // FLASH=file: the flash image the Pocket's SD holds (dc_flash.bin, 128 KiB), not an erased one
+        FILE *ff = fopen(getenv("FLASH"), "rb"); if (!ff) { perror(getenv("FLASH")); return 2; }
+        std::vector<uint8_t> fl(128 << 10, 0xFF); size_t nf = fread(fl.data(), 1, fl.size(), ff); fclose(ff); (void)nf;
+        for (uint32_t a = 0; a < fl.size(); a++) chip.wr8_aux(0x200000 + a, fl[a]);
+    }
     // a disc: the flat image of tools/make_disc_image.py (information block, then 2352 bytes a sector from LBA 0); the ring is filled on disc_req
     FILE *df = nullptr; uint64_t disc_due = 0; uint32_t disc_f = 0, disc_c = 0; int disc_n = 0;
     if (!discimg.empty()) {

@@ -587,6 +587,20 @@ module core_top (
                     .data(dbg_au), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
+`elsif DBG_AUDPC
+  // Both looks at once (the smallest one that tells the two stories): rows of eight squares at the top left, white = 1, most significant bit
+  // first. Row 0: the sound block's eight flags (see DBG_AUD). Rows 1-3: the CPU's program counter (bits 24..1) sampled every 2^23 clocks
+  // (the newest), rows 4-6 the sample before it.
+  reg [22:0] pc_tmr = 0; reg [23:0] pcs0 = 0, pcs1 = 0;
+  always @(posedge clk) begin
+    pc_tmr <= pc_tmr + 23'd1;
+    if (pc_tmr == 23'd0) begin pcs1 <= pcs0; pcs0 <= dbg_pc[24:1]; end
+  end
+  wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
+  dc_overlay #(.N(56), .H(56), .W(8)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
+                    .data({dbg_au, pcs0, pcs1}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+  wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
+  wire [23:0] v_rgb = o_rgb_w;
 `elsif DBG_PC
   // The smallest look inside (macro DBG_PC): squares of 8 x 8 pixels at the top left of the picture, three rows of 32, white = 1,
   // most significant bit first: row 0 and row 1 are the CPU's program counter (bits 28..1) sampled every 2^23 clocks, the older one
