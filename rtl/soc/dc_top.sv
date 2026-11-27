@@ -150,6 +150,7 @@ module dc_top #(
     output logic [15:0] dbg_q,                  // the glue's state: {read state, its target, write queue, head type, the RAM read channel, the CPU's read channel}
     output logic [21:0] dbg_istnrm,
     output logic [73:0] dbg_ic,
+    output logic [63:0] dbg_cn,
     output logic [95:0] dbg_rt,
     output logic [191:0] dbg_pv,                // observation (macro EV_PVR): the last value written to FB_R_CTRL, FB_R_SIZE, FB_R_SOF1, SPG_CONTROL, VO_CONTROL, SPG_LOAD
     output logic        sleeping
@@ -386,7 +387,7 @@ module dc_top #(
     dc_sb u_sb (.clk, .rst, .we(sb_we), .w_pg(h.a[8]), .w_o({h.a[7:3], h_hi}), .w_data(h_word),
                 .r_pg(rs_a[8]), .r_o(rs_a[7:3]), .r_data(sb_rdata),
                 .ev_nrm, .lv_ext(sb_ext_in | {2'b00, a_irq, 1'b0}), .ev_err(sb_err_in),
-                .irl_req, .irl_lvl, .irl_code, .lmmode, .dbg_istnrm, .dbg_ic);
+                .irl_req, .irl_lvl, .irl_code, .lmmode, .dbg_istnrm, .dbg_ic, .dbg_cn);
     wire x_wins = x_irq_req && (!irl_req || x_irq_lvl > irl_lvl);
     always_ff @(posedge clk) begin                      // (registered: the CPU's input)
         irq_req <= irl_req || x_irq_req; irq_lvl <= x_wins ? x_irq_lvl : irl_lvl; irq_code <= x_wins ? x_irq_code : irl_code;

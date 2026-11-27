@@ -31,9 +31,21 @@ module dc_sb (
     output logic [11:0] irl_code,
     output logic [1:0]  lmmode,
     output logic [21:0] dbg_istnrm,             // the normal interrupt status (a debug overlay's)
-    output logic [73:0] dbg_ic                  // {the three normal masks (level 2, 4, 6), the external status, the level the CPU sees}
+    output logic [73:0] dbg_ic,                 // {the three normal masks (level 2, 4, 6), the external status, the level the CPU sees}
+    output logic [63:0] dbg_cn                  // macro DBG_AUDPC: 16-bit counts: V-blank-in events, writes clearing its bit, H-blank events, writes to ISTNRM
 );
     assign dbg_istnrm = istnrm;
+`ifdef DBG_AUDPC
+    logic [15:0] cn_vb = '0, cn_vbc = '0, cn_hb = '0, cn_w = '0;
+    always_ff @(posedge clk) begin
+        if (ev_nrm[3]) cn_vb <= cn_vb + 16'd1;
+        if (ev_nrm[5]) cn_hb <= cn_hb + 16'd1;
+        if (we && w_pg && w_o == 6'h00) begin cn_w <= cn_w + 16'd1; if (w_data[3]) cn_vbc <= cn_vbc + 16'd1; end
+    end
+    assign dbg_cn = {cn_vb, cn_vbc, cn_hb, cn_w};
+`else
+    assign dbg_cn = '0;
+`endif
     assign dbg_ic = {m_nrm[0], m_nrm[1], m_nrm[2], istext, irl_lvl};
     logic [21:0] istnrm;
     logic [31:0] isterr;

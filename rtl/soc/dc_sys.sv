@@ -104,6 +104,7 @@ module dc_sys #(
     logic [7:0]  mp_wr_be;
     logic        g1_irq_cmd, g1_irq_dma, pvr_end, g2_end, dmte2;
     wire  [73:0] dbg_ic;
+    wire  [63:0] dbg_cn;
     wire  [95:0] dbg_rt;
     wire  [191:0] pv_x;
     wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds;
@@ -176,7 +177,7 @@ module dc_sys #(
         .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r, .dbg_au,
-        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_s, .dbg_istnrm, .dbg_ic, .dbg_rt, .dbg_pv(pv_x), .sleeping);
+        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_s, .dbg_istnrm, .dbg_ic, .dbg_cn, .dbg_rt, .dbg_pv(pv_x), .sleeping);
     logic [15:0] dbg_q, dbg_sd;
     assign dbg_y = {dbg_q, dbg_sd};
 
@@ -478,7 +479,7 @@ module dc_sys #(
 `ifdef DBG_AUDPC
     // The Pocket's probe (macro DBG_AUDPC): Holly's interrupts as they are now: dbg_h[29:8] ISTNRM (22 bits), [7:4] ISTEXT (bit 1 is the AICA's line, bit 0 the drive's),
     // [3:0] the IRL level the CPU sees.
-    assign dbg_h = {162'd0, dbg_istnrm[21:0], dbg_ic[7:0]};
+    assign dbg_h = {98'd0, dbg_cn, dbg_istnrm[21:0], dbg_ic[7:0]};
 `elsif EV_PAGES
     // macro EV_PAGES: the first 16 pages of 4 KB of RAM code (0x8cXXX000) the CPU retires an instruction in after the first end of a GD DMA, in order
     // of first visit (12 bits each, the first in the top bits); a RAM of one bit a page tells the visited ones
