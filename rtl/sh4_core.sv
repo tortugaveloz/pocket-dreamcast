@@ -721,7 +721,11 @@ module sh4_core
   assign trc_pc = m.pc;
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
   logic [10:0] fpu_dbg;
+`ifdef DBG_AUDPC
+  assign dbg_st = {1'b0, reg_expevt[11:5], spc[24:1]};   // the Pocket's probe: the last exception's code (EXPEVT >> 5) and where it came from (SPC)
+`else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
+`endif
 
   // =====================================================================================
   //  exceptions, interrupts, reset sequence
