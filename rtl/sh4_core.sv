@@ -722,7 +722,8 @@ module sh4_core
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
   logic [10:0] fpu_dbg;
 `ifdef DBG_AUDPC
-  assign dbg_st = {1'b0, reg_expevt[11:5], spc[24:1]};   // the Pocket's probe: the last exception's code (EXPEVT >> 5) and where it came from (SPC)
+  logic [6:0] px_code = 7'd0; logic [23:0] px_spc = 24'd0;
+  assign dbg_st = {1'b0, px_code, px_spc};   // the Pocket's probe: the last general exception's code (EXPEVT >> 5) and where it came from (SPC)
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
 `endif
@@ -992,6 +993,9 @@ module sh4_core
           2'd0, 2'd1: begin
             spc <= x_spcv; ssr <= sr_val; sgr <= bvr;
             if (x_kind == 2'd0) reg_expevt <= x_code; else reg_intevt <= x_code;
+`ifdef DBG_AUDPC
+            if (x_kind == 2'd0) begin px_code <= x_code[11:5]; px_spc <= x_spcv[24:1]; end   // the probe: the last general exception
+`endif
             if (x_has_tea) reg_tea <= x_teav;
             if (x_is_trapa) reg_tra <= x_tra;
             sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1;
