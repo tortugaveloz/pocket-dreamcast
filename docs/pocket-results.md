@@ -51,6 +51,14 @@ reset path hung at 0xA000011c with Holly's interrupts frozen. The operands: A = 
 0x44002000 (512.5, a float bias), from the 8 bytes `[0x44002000, 0x100]` at 0x8cee8090 (RAM snoop: the RAM held exactly those). The cause: `FMOV @Rm,DRn` with SZ = 1
 put the word at the higher address in the even register (`sh4_decode.sv`); little-endian it must be the lower one. Fixed in the decoder (loads and stores), test `tests/asm/fmovd1.S`.
 
+## Result with the fix (2026-11-27): sound and the main menu
+
+Kit `dreamcast-fmovfix-s602` (real AICA, +0.005 ns): with `dc-start --alert --audio 230` the capture card hears the game (silence for about 89 s, then the opening's music,
+RMS 100 .. 10,000, never heard before), the SEGA logo and the "Memory card not ready" alert pass, the opening movie shows black (the YUV converter is a stub,
+`audio-cuts.md`), then the title screen "Sonic Adventure / PressStartButton" and, after Start, **the main menu (Adventure, Trial, Options, Internet)**
+(probe kit `dreamcast-an9-s703`, `AICA_NULL`, same CPU). Without `--alert` the game waits at the alert for a button (the poll loop at 0x8c642058 is that wait, not a hang).
+Tearing lines show on some frames (the 589-line frames against the Pocket's scaler, still open). Next: Adventure / a software VMU.
+
 ## Open items
 
 - After the SEGA logo the picture stays black. Candidates: the movie plays with no picture because the YUV conversion is a stub
