@@ -51,7 +51,7 @@ module sh4_fpu #(
   output logic [31:0] exc_pc,
   input  logic        exc_ack,
   output logic [10:0] dbg_f,             // observation: {state, op, second pass of FSRRA, a load pending}
-  output logic [21:0] dbg_xf             // observation (macro DBG_AUDPC): at the last FPU exception {DN, cause, enable, flags, op}
+  output logic [87:0] dbg_xf             // observation (macro DBG_AUDPC): at the first FPU exception {DN, cause, enable, flags, op}, the FMA unit's operands A, B and its op
 );
   import sh4_pkg::*;
   import sh4_fp_pkg::*;
@@ -113,11 +113,15 @@ module sh4_fpu #(
   assign busy    = busy_q;
   assign dbg_f   = {st, c_fop, rs2, ldpend};
 `ifdef DBG_AUDPC
-  logic exc_vq = 1'b0; logic [21:0] xf = 22'd0;
-  always_ff @(posedge clk) begin exc_vq <= exc_v; if (exc_v & ~exc_vq) xf <= {dn, cause, enable, flagr, c_fop}; end
-  assign dbg_xf = xf;
+  logic exc_vq = 1'b0, frz = 1'b0; logic [21:0] xf = 22'd0; logic [31:0] la = 32'd0, lb = 32'd0; logic [1:0] lop = 2'd0;
+  always_ff @(posedge clk) begin
+    exc_vq <= exc_v;
+    if (exc_v & ~exc_vq & ~frz) begin xf <= {dn, cause, enable, flagr, c_fop}; frz <= 1'b1; end   // the first exception: it and the operands before it are kept
+    if (fma_v & ~tr_on & ~frz) begin la <= c_mac ? qr[2] : qr[0]; lb <= qr[1]; lop <= fma_op; end
+  end
+  assign dbg_xf = {xf, la, lb, lop};
 `else
-  assign dbg_xf = 22'd0;
+  assign dbg_xf = 88'd0;
 `endif
   assign tpend   = tpend_q;
   assign st_data = qr[0];

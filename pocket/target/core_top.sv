@@ -590,7 +590,7 @@ module core_top (
 `elsif DBG_AUDPC
   // Both looks at once (the smallest one that tells the two stories): rows of sixteen squares at the top left, white = 1, most significant bit
   // first. Row 0: the sound block's eight flags (see DBG_AUD). Then the CPU's program counter (bits 28..1) sampled every 2^23 clocks
-  // (one sample; successive frames show where it wanders), then the last FPU exception's {DN, cause (6), enable (5), flags (5), op (5)} (22 squares) and the last general exception's SPC bits 10..1 (10 squares), then eight 8-bit counts of the Holly normal interrupts' rising edges (ISTNRM bits 0, 2, 7, 9, 12, 14, 19, 21); the sound flags are not drawn.
+  // (one sample; successive frames show where it wanders), then (CPU, in turn every ~0.7 s, the top two squares of the 32 say which: 0 = the first FPU exception's, 1 = the FMA operand A, 2 = B, 3 = A and B low bits and the op) the first FPU exception's {DN, cause (6), enable (5), flags (5), op (5)} (22 squares) and the last general exception's SPC bits 10..1 (10 squares), then eight 8-bit counts of the Holly normal interrupts' rising edges (ISTNRM bits 0, 2, 7, 9, 12, 14, 19, 21); the sound flags are not drawn.
   reg [22:0] pc_tmr = 0; reg [27:0] pcs0 = 0; reg pc_arm = 0; reg [21:0] ist_q = 0; reg [7:0] ic0 = 0, ic2 = 0, ic7 = 0, ic9 = 0, ic12 = 0, ic14 = 0, ic19 = 0, ic21 = 0;     // (dbg_pc is the retiring instruction's only while dbg_ret is not 0)
   always @(posedge clk) begin
     pc_tmr <= pc_tmr + 23'd1;
