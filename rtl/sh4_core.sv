@@ -723,13 +723,12 @@ module sh4_core
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
   logic [10:0] fpu_dbg;
 `ifdef DBG_AUDPC
-  logic [6:0] px_code = 7'd0; logic [23:0] px_spc = 24'd0;
-  logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;     // the probe shows four things in turn, a second or so each (the top two bits say which)
+  logic [6:0] px_code = 7'd0; logic [23:0] px_spc = 24'd0; logic [29:0] px_tea = 30'd0;
+  logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;     // the probe shows three things in turn, a second or so each (the top two bits say which)
   always_comb case (ph_c[26:25])
-    2'd0:    dbg_st = {2'd0, fpu_xf[87:66], px_spc[7:0]};
-    2'd1:    dbg_st = {2'd1, fpu_xf[65:36]};                                          // operand A (bits 31..2)
-    2'd2:    dbg_st = {2'd2, fpu_xf[33:4]};                                           // operand B (bits 31..2)
-    default: dbg_st = {2'd3, fpu_xf[35:34], fpu_xf[3:2], fpu_xf[1:0], 24'd0};         // A[1:0], B[1:0], the FMA op
+    2'd0:    dbg_st = {2'd0, px_code, px_spc[23:0] };                                 // the last general exception: EXPEVT >> 5 (7 bits) and SPC bits 24..1 (24 bits, in the low end; bit 24 dropped)
+    2'd1:    dbg_st = {2'd1, px_tea};                                                 // the last TEA (address errors only), bits 29..0
+    default: dbg_st = {2'd2, 18'd0, reg_expevt};                                      // EXPEVT as it is now
   endcase
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
@@ -1001,7 +1000,7 @@ module sh4_core
             spc <= x_spcv; ssr <= sr_val; sgr <= bvr;
             if (x_kind == 2'd0) reg_expevt <= x_code; else reg_intevt <= x_code;
 `ifdef DBG_AUDPC
-            if (x_kind == 2'd0) begin px_code <= x_code[11:5]; px_spc <= x_spcv[24:1]; end   // the probe: the last general exception
+            if (x_kind == 2'd0) begin px_code <= x_code[11:5]; px_spc <= x_spcv[24:1]; if (x_has_tea) px_tea <= x_teav[29:0]; end   // the probe: the last general exception
 `endif
             if (x_has_tea) reg_tea <= x_teav;
             if (x_is_trapa) reg_tra <= x_tra;
