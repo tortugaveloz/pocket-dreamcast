@@ -577,15 +577,16 @@ module sh4_core
   logic [31:0] fpu_exc_pc, fpu_cw_data;
   logic [31:0] ld_val;
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
+  logic [21:0] fpu_xf;
   generate if (FPU) begin : g_fpu
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
                .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
-               .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack), .dbg_f(fpu_dbg));
+               .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
   end else begin : g_nofpu
-    assign fpu_dbg = 11'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0;
+    assign fpu_dbg = 11'd0; assign fpu_xf = 22'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0;
     assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
   end endgenerate
   assign fp_sz = fpscr_o[20];
@@ -723,7 +724,7 @@ module sh4_core
   logic [10:0] fpu_dbg;
 `ifdef DBG_AUDPC
   logic [6:0] px_code = 7'd0; logic [23:0] px_spc = 24'd0;
-  assign dbg_st = {1'b0, px_code, px_spc};   // the Pocket's probe: the last general exception's code (EXPEVT >> 5) and where it came from (SPC)
+  assign dbg_st = {fpu_xf, px_spc[9:0]};   // the Pocket's probe: the last FPU exception's {DN, cause, enable, flags, op} and the last general exception's SPC (low bits)
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
 `endif

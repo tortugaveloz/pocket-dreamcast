@@ -590,7 +590,7 @@ module core_top (
 `elsif DBG_AUDPC
   // Both looks at once (the smallest one that tells the two stories): rows of sixteen squares at the top left, white = 1, most significant bit
   // first. Row 0: the sound block's eight flags (see DBG_AUD). Then the CPU's program counter (bits 28..1) sampled every 2^23 clocks
-  // (one sample; successive frames show where it wanders), then the last general exception: EXPEVT[11:5] (7 bits) and SPC[24:1] (24 bits); 13 unused squares.
+  // (one sample; successive frames show where it wanders), then the last FPU exception's {DN, cause (6), enable (5), flags (5), op (5)} (22 squares) and the last general exception's SPC bits 10..1 (10 squares); 12 unused.
   reg [22:0] pc_tmr = 0; reg [27:0] pcs0 = 0; reg pc_arm = 0;     // (dbg_pc is the retiring instruction's only while dbg_ret is not 0)
   always @(posedge clk) begin
     pc_tmr <= pc_tmr + 23'd1;
@@ -599,7 +599,7 @@ module core_top (
   end
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
   dc_overlay #(.N(80), .H(40), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
-                    .data({dbg_au, pcs0, dbg_st[30:0], 13'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+                    .data({dbg_au, pcs0, dbg_st, 12'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
 `elsif DBG_PC
