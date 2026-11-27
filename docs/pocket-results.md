@@ -43,6 +43,14 @@ ever plays. The capture card's audio (hw:2,0, N64 reads RMS 2500-4000 there) is 
 The BIOS bench (`sim/soc` `make bios`, `AUDLOG=1`) agrees up to 120 M cycles: the BIOS clears the registers (~500 k accesses), releases the
 sound CPU at 30.78 M cycles, 1.1 M fetches by 120 M, no channel reads yet.
 
+## Why Sonic stopped after the SEGA logo (found 2026-11-27)
+
+The probe builds (macro `DBG_AUDPC`, `AICA_NULL`) showed, from about 80 s after Run: an FPU error (FPSCR cause E, DN = 0) in a `FADD` of Sonic's vertex code
+(`0x8ceb1762`, right after an `FTRV`), the exception handler then hit a second exception with SR.BL = 1 (the core resets: EXPEVT 0x020, vector 0xA0000000) and the BIOS's
+reset path hung at 0xA000011c with Holly's interrupts frozen. The operands: A = 0x42e81648 (the same as in Flycast), B = 0x00000100, a denormal; in Flycast B is
+0x44002000 (512.5, a float bias), from the 8 bytes `[0x44002000, 0x100]` at 0x8cee8090 (RAM snoop: the RAM held exactly those). The cause: `FMOV @Rm,DRn` with SZ = 1
+put the word at the higher address in the even register (`sh4_decode.sv`); little-endian it must be the lower one. Fixed in the decoder (loads and stores), test `tests/asm/fmovd1.S`.
+
 ## Open items
 
 - After the SEGA logo the picture stays black. Candidates: the movie plays with no picture because the YUV conversion is a stub

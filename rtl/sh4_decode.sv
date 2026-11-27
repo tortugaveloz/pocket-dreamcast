@@ -518,7 +518,7 @@ module sh4_decode
         s.grp = G_CO; s.fp = 1'b1; seq_last = (seq_step == 3'd1);
         case (ir[3:0])
           4'h6, 4'h8, 4'h9: begin   // loads: low address first; @Rm+ gets a final ADD (a replayed load must find the pointer unchanged)
-            w_lo = big_endian ? bn : (bn | 5'd1);  w_hi = big_endian ? (bn | 5'd1) : bn;
+            w_lo = big_endian ? (bn | 5'd1) : bn;  w_hi = big_endian ? bn : (bn | 5'd1);   // little-endian: the lower address goes to the even register (as on the console: Sonic Adventure's FMOV @Rm,DRn then FADD FRn needs it)
             seq_last = (ir[3:0] == 4'h9 || ir[3:0] == 4'h6) ? (seq_step == 3'd2) : (seq_step == 3'd1);
             if (ir[3:0] == 4'h9 && seq_step == 3'd2) begin
               s.fp = 1'b0; s.grp = G_EX; s.is_alu = 1'b1; s.aop = A_ADD; s.use_a = 1'b1; s.ra = R(m); s.b_imm = 1'b1; s.imm = 32'd8; s.wr0 = 1'b1; s.wd0 = R(m);
@@ -535,7 +535,7 @@ module sh4_decode
             end
           end
           4'h7, 4'hA, 4'hB: begin   // stores
-            w_lo = big_endian ? bm : (bm | 5'd1);  w_hi = big_endian ? (bm | 5'd1) : bm;
+            w_lo = big_endian ? (bm | 5'd1) : bm;  w_hi = big_endian ? bm : (bm | 5'd1);
             seq_last = (ir[3:0] == 4'h7) ? (seq_step == 3'd2) : (seq_step == 3'd1);
             if (ir[3:0] == 4'h7 && seq_step == 3'd0) begin
               s.fp = 1'b0; s.grp = G_EX; s.is_alu = 1'b1; s.aop = A_ADD; s.use_a = 1'b1; s.ra = R(n); s.use_b = 1'b1; s.rb = R(0); s.wr0 = 1'b1; s.wd0 = T1;

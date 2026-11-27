@@ -46,7 +46,7 @@ back (exactly) into the register pair.
 | FTRC DRm,FPUL | converts through single: integers above 2^24 lose their low bits before the truncation |
 | FCNVDS DRm,FPUL, FCNVSD FPUL,DRn | the single conversion (rounded per RM) / exact widening |
 | FNEG FABS DRn | bit-exact (sign of the high word) |
-| FMOV (SZ=1) | bit-exact 64-bit moves, including to and from XD registers |
+| FMOV (SZ=1) | bit-exact 64-bit moves, including to and from XD registers; little-endian: the word at the lower address is the even register's (FR2k), the one at the higher address the odd one's (`tests/asm/fmovd1.S`; the order Sonic Adventure's vertex code needs: `fmov @r7,dr12` then `fadd fr12,fr0` with a float at `[r7]`) |
 | FMAC, FIPR, FTRV | defined for PR=0 only on the real chip; here they execute as PR=0 |
 
 NaNs keep their sNaN/qNaN bit and truncate the payload; infinities map to infinities.
