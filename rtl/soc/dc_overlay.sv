@@ -45,7 +45,7 @@ module dc_overlay #(parameter int N = 224, parameter int H = 56, parameter int W
         x <= de ? x + 10'd1 : 10'd0;
         o_hs <= hs; o_vs <= vs; o_de <= de;
         o_rgb <= (de && y < 10'(H) && x < 10'(W * 8)) ?
-                 ((x[2:0] == 3'd0 || y[2:0] == 3'd0) ? 24'h000000 : data[N - 1 - (y[5:3] * W + x[7:3])] ? 24'hF0F0F0 : 24'h303030) : rgb;
+                 ((x[2:0] == 3'd0 || y[2:0] == 3'd0) ? 24'h000000 : data[N - 1 - (y[6:3] * W + x[7:3])] ? 24'hF0F0F0 : 24'h303030) : rgb;
     end
 endmodule
 `default_nettype wire
