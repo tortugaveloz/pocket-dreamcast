@@ -609,7 +609,7 @@ module core_top (
   end
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
   dc_overlay #(.N(72), .H(40), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
-                    .data({pcs0, dbg_au, dbg_st, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+                    .data({pcs0, dbg_au, dbg_h[29:0], 6'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
 `elsif DBG_PC
