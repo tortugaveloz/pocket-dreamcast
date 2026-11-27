@@ -59,6 +59,15 @@ RMS 100 .. 10,000, never heard before), the SEGA logo and the "Memory card not r
 (probe kit `dreamcast-an9-s703`, `AICA_NULL`, same CPU). Without `--alert` the game waits at the alert for a button (the poll loop at 0x8c642058 is that wait, not a hang).
 Tearing lines show on some frames (the 589-line frames against the Pocket's scaler, still open). Next: Adventure / a software VMU.
 
+## Black and silent after Adventure (2026-11-27, real AICA)
+
+Probe kits `dreamcast-rp1-s810` .. `rp3-s1005` (macro `DBG_AUDPC`, real AICA): after Start and A on "Adventure" the V-blank / H-blank events keep coming at the frame rate
+(counts +320 every 6 s) but the writes to SB_ISTNRM stop (2330, frozen), ISTNRM shows V-blank in/out and H-blank pending, IRL level 6, no AICA or drive line, and the PC samples
+sit in the game's context-save / restore code (0x8c65e980-0x8c65eb84) and at 0x8c00f504 = VBR + 0x104, the general exception vector (the game's VBR is 0x8c00f400). So the CPU
+takes a general exception again and again (the handler returns with RTE to the instruction that faults), not an interrupt storm. Flycast (reios BIOS, keys through xdotool): Sonic
+programs the level-6 mask 0x2807EC and level 4 0x07F000, the video mode does not change. The exception's code, SPC and TEA are the next thing to read (probe `rp4`: last general
+exception, TEA, EXPEVT in turn; seeds 1101-1209 and 1201-1206 did not close timing with that overlay).
+
 ## Open items
 
 - After the SEGA logo the picture stays black. Candidates: the movie plays with no picture because the YUV conversion is a stub
