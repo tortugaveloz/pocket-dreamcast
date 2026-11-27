@@ -590,16 +590,16 @@ module core_top (
 `elsif DBG_AUDPC
   // Both looks at once (the smallest one that tells the two stories): rows of eight squares at the top left, white = 1, most significant bit
   // first. Row 0: the sound block's eight flags (see DBG_AUD). Rows 1-3: the CPU's program counter (bits 24..1) sampled every 2^23 clocks
-  // (the newest), rows 4-6 the sample before it.
-  reg [22:0] pc_tmr = 0; reg [23:0] pcs0 = 0, pcs1 = 0; reg pc_arm = 0;     // (dbg_pc is the retiring instruction's only while dbg_ret is not 0)
+  // (one sample; successive frames show where it wanders).
+  reg [22:0] pc_tmr = 0; reg [23:0] pcs0 = 0; reg pc_arm = 0;     // (dbg_pc is the retiring instruction's only while dbg_ret is not 0)
   always @(posedge clk) begin
     pc_tmr <= pc_tmr + 23'd1;
     if (pc_tmr == 23'd0) pc_arm <= 1'b1;
-    if (pc_arm && dbg_ret != 2'd0) begin pcs1 <= pcs0; pcs0 <= dbg_pc[24:1]; pc_arm <= 1'b0; end
+    if (pc_arm && dbg_ret != 2'd0) begin pcs0 <= dbg_pc[24:1]; pc_arm <= 1'b0; end
   end
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  dc_overlay #(.N(56), .H(56), .W(8)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
-                    .data({dbg_au, pcs0, pcs1}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+  dc_overlay #(.N(32), .H(32), .W(8)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
+                    .data({dbg_au, pcs0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
 `elsif DBG_PC
