@@ -45,7 +45,7 @@ module dc_g1 (
     // the disc service
     input  logic        disc_present,
     output logic [23:0]  dbg_da,                // observation (macro DBG_AUDPC): {bits 23:12 of the RAM address the DMA was started at, the beats written (12 bits)} of the last transfer
-    output logic [127:0] dbg_bs,                // observation (macro DBG_AUDPC): the sums of the words of the last transfer in four blocks of 64 beats (the last block takes the rest), block 0 in the low word
+    output logic [63:0]  dbg_bs,                // observation (macro DBG_AUDPC): the sums of the words of the last transfer in two blocks of 128 beats (the second takes the rest), block 0 in the low word
     output logic [191:0] dbg_ds,                // observation (macro EV_GS): the sum of the 32-bit words the last six GD-DMA transfers wrote to main RAM, the newest in the low word
     output logic [191:0] dbg_q6,                // observation (macro EV_GQ): the last six disc requests {FAD (24), 0, count (7)}, the newest in the low word
     output logic [191:0] dbg_r,                 // observation (macro EV_GR): the last six different register reads {address (10), 0, hit, the word's low 16 bits}
@@ -423,25 +423,23 @@ module dc_g1 (
     end
     assign dbg_q6 = q6_h;
     // the sum of the words of one DMA transfer (reset when the host starts it, kept when it ends): to compare with the image's
-    logic [31:0] ds_sum; logic [191:0] ds_h; logic [11:0] bn; logic [31:0] bs0, bs1, bs2, bs3; logic ds_irq_q; logic ds_go_q;
+    logic [31:0] ds_sum; logic [191:0] ds_h; logic [11:0] bn; logic [31:0] bs0, bs1; logic ds_irq_q; logic ds_go_q;
     always_ff @(posedge clk) begin
         ds_go_q <= dma_busy; ds_irq_q <= irq_dma;
         if (dma_busy && !ds_go_q) ds_sum <= '0;
         else if (m_wr_req && m_wr_ready) ds_sum <= ds_sum + m_wr_data[31:0] + m_wr_data[63:32];
         if (ds_irq_q) ds_h <= {ds_h[159:0], ds_sum};
-        if (dma_busy && !ds_go_q) begin bn <= '0; bs0 <= '0; bs1 <= '0; bs2 <= '0; bs3 <= '0; end
+        if (dma_busy && !ds_go_q) begin bn <= '0; bs0 <= '0; bs1 <= '0; end
         else if (m_wr_req && m_wr_ready) begin
             bn <= bn + 12'd1;
-            if (bn[11:8] != 4'd0 || bn[7:6] == 2'd3) bs3 <= bs3 + m_wr_data[31:0] + m_wr_data[63:32];
-            else if (bn[7:6] == 2'd2) bs2 <= bs2 + m_wr_data[31:0] + m_wr_data[63:32];
-            else if (bn[7:6] == 2'd1) bs1 <= bs1 + m_wr_data[31:0] + m_wr_data[63:32];
+            if (bn[11:7] != 5'd0) bs1 <= bs1 + m_wr_data[31:0] + m_wr_data[63:32];
             else bs0 <= bs0 + m_wr_data[31:0] + m_wr_data[63:32];
         end
-        if (rst) begin ds_sum <= '0; ds_h <= '0; bn <= '0; bs0 <= '0; bs1 <= '0; bs2 <= '0; bs3 <= '0; end
+        if (rst) begin ds_sum <= '0; ds_h <= '0; bn <= '0; bs0 <= '0; bs1 <= '0; end
     end
     assign dbg_ds = ds_h;
     assign dbg_da = {dma_a[23:12], bn};
-    assign dbg_bs = {bs3, bs2, bs1, bs0};
+    assign dbg_bs = {bs1, bs0};
     // observation (macro EV_GD): {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,
     // interrupt reason} {the DMA flags, GDLEND} {the last packet's bytes 0..3} {0, the DMA length}
     logic [23:0] x_fad; logic [6:0] x_cnt; logic [15:0] x_nr, x_np; logic x_dec;
