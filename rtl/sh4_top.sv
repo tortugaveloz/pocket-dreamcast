@@ -39,7 +39,7 @@ module sh4_top #(
   // observation
   output logic [1:0]  ret_n,
   output logic [31:0] dbg_pc,
-  output logic [31:0] dbg_st,
+  output logic [35:0] dbg_st,
   output logic        trc_v,
   output logic [31:0] trc_pc
 );
@@ -53,7 +53,7 @@ module sh4_top #(
   logic        creg_we, creg_re; logic [31:0] creg_addr, creg_wdata, creg_rdata;
   logic        ccr_ice, ici_pulse;
 
-  logic [1:0] c_ret_n; logic [31:0] c_dbg_pc, c_trc_pc, c_dbg_st; logic c_trc_v;
+  logic [1:0] c_ret_n; logic [31:0] c_dbg_pc, c_trc_pc; logic [35:0] c_dbg_st; logic c_trc_v;
   sh4_core #(.FPU(FPU), .FIPR_SER(FIPR_SER)) core (.clk, .rst_n, .man_rst_n, .big_endian,
     .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .dr_req, .dr_st, .dr_addr, .dr_size, .dr_regpg, .dr_mv, .dr_done, .dr_xflush, .dr_data, .dr_miss, .replay_hold,
@@ -65,7 +65,7 @@ module sh4_top #(
   generate if (OBS) begin : g_obs
     always_ff @(posedge clk) begin ret_n <= c_ret_n; dbg_pc <= c_dbg_pc; dbg_st <= c_dbg_st; trc_v <= c_trc_v; trc_pc <= c_trc_pc; end
   end else begin : g_noobs
-    assign ret_n = 2'd0; assign dbg_pc = 32'd0; assign dbg_st = 32'd0; assign trc_v = 1'b0; assign trc_pc = 32'd0;
+    assign ret_n = 2'd0; assign dbg_pc = 32'd0; assign dbg_st = 36'd0; assign trc_v = 1'b0; assign trc_pc = 32'd0;
   end endgenerate
 
   // ---- caches

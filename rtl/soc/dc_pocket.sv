@@ -62,7 +62,7 @@ module dc_pocket #(
     output wire         dbg_run,                // the CPU is released from reset (a drop of it is a reset)
     output wire  [21:0] dbg_istnrm,
     output wire  [31:0] dbg_x,
-    output wire  [31:0] dbg_st,
+    output wire  [35:0] dbg_st,
     output wire  [31:0] dbg_y,
     output wire  [63:0] dbg_s,
     output wire  [191:0] dbg_h,

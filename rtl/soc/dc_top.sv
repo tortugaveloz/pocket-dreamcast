@@ -145,7 +145,7 @@ module dc_top #(
     // ---- observation (OBS = 1, testbench)
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
-    output logic [31:0] dbg_st,
+    output logic [35:0] dbg_st,
     output logic [63:0] dbg_s,                  // observation: the picture's reads: {window stats, state when a read waited longest}
     output logic [15:0] dbg_q,                  // the glue's state: {read state, its target, write queue, head type, the RAM read channel, the CPU's read channel}
     output logic [21:0] dbg_istnrm,
