@@ -497,7 +497,7 @@ module dc_sys #(
         end
         if (!core_rst_n) begin sn_fill <= '0; sn_shadow <= '0; sn_nf <= '0; sn_nw <= '0; sn_trk <= 1'b0; sn_beat <= '0; end
     end
-    assign dbg_h = {48'd0, sn_nw, sn_nf, sn_shadow, sn_fill};
+    assign dbg_h = {48'd0, sn_nw, sn_nf, 32'd0, sn_shadow[31:0], 32'd0, sn_fill[31:0]};   // (only the low word, the object's count: the high halves are not kept, to save area)
 `elsif EV_PAGES
     // macro EV_PAGES: the first 16 pages of 4 KB of RAM code (0x8cXXX000) the CPU retires an instruction in after the first end of a GD DMA, in order
     // of first visit (12 bits each, the first in the top bits); a RAM of one bit a page tells the visited ones
