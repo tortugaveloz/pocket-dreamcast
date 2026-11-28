@@ -731,11 +731,22 @@ module sh4_core
   logic [24:0] cp_end = 25'd0; logic [31:0] cp_as = 32'd0, cp_bs = 32'd0; logic [23:0] cp_an = 24'd0, cp_bn = 24'd0;
   wire  cp_ok = ok & ~miss & m.v;
   wire  cp_in = m.pc[31:12] == 20'h8c04c;
-  always_ff @(posedge clk) if (cp_ok) begin
-    if (m.ld && m.pc == 32'h8c04c5e8) begin cp_as <= {24'd0, ld_val[7:0]}; cp_an <= 24'd1; cp_bs <= 32'd0; cp_bn <= 24'd0; end
-    else if (m.ld && cp_in && m.pc[11:0] == 12'h63c) begin cp_bs <= cp_bs + {24'd0, ld_val[7:0]}; cp_bn <= cp_bn + 24'd1; end
-    else if (m.ld && cp_in && m.pc[11:0] >= 12'h5f4 && m.pc[11:0] <= 12'h66c) begin cp_as <= cp_as + {24'd0, ld_val[7:0]}; cp_an <= cp_an + 24'd1; end
-    if (m.st && cp_in && (m.pc[11:0] == 12'h5f6 || m.pc[11:0] == 12'h640)) cp_end <= m.ea[24:0];
+  // (the loaded byte and what it is are registered first, the sums use them a clock later: the load data comes out of a long mux)
+  logic [7:0] cq_b = 8'd0; logic [1:0] cq_k = 2'd0;       // 0 nothing, 1 the first stream byte, 2 a stream byte, 3 a copy-source byte
+  always_ff @(posedge clk) begin
+    cq_b <= ld_val[7:0]; cq_k <= 2'd0;
+    if (cp_ok && m.ld) begin
+      if (m.pc == 32'h8c04c5e8) cq_k <= 2'd1;
+      else if (cp_in && m.pc[11:0] == 12'h63c) cq_k <= 2'd3;
+      else if (cp_in && m.pc[11:0] >= 12'h5f4 && m.pc[11:0] <= 12'h66c) cq_k <= 2'd2;
+    end
+    case (cq_k)
+      2'd1: begin cp_as <= {24'd0, cq_b}; cp_an <= 24'd1; cp_bs <= 32'd0; cp_bn <= 24'd0; end
+      2'd2: begin cp_as <= cp_as + {24'd0, cq_b}; cp_an <= cp_an + 24'd1; end
+      2'd3: begin cp_bs <= cp_bs + {24'd0, cq_b}; cp_bn <= cp_bn + 24'd1; end
+      default: ;
+    endcase
+    if (cp_ok && m.st && cp_in && (m.pc[11:0] == 12'h5f6 || m.pc[11:0] == 12'h640)) cp_end <= m.ea[24:0];
   end
   always_comb case (ph_c[26:24])
     3'd0:       dbg_st = {4'd0, 7'd0, cp_end};
