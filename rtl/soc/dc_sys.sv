@@ -107,7 +107,7 @@ module dc_sys #(
     wire  [63:0] dbg_cn;
     wire  [95:0] dbg_rt;
     wire  [191:0] pv_x;
-    wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds; wire [35:0] g1_da;
+    wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds; wire [23:0] g1_da; wire [127:0] g1_bs;
     logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
     logic [28:3] dm_w_addr;
     logic [63:0] dm_w_data;
@@ -403,7 +403,7 @@ module dc_sys #(
         .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
         .m_rd_req(g1_rd_req), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
-        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h), .dbg_x(g1_x), .dbg_r(g1_r), .dbg_q6(g1_q6), .dbg_ds(g1_ds), .dbg_da(g1_da));
+        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h), .dbg_x(g1_x), .dbg_r(g1_r), .dbg_q6(g1_q6), .dbg_ds(g1_ds), .dbg_da(g1_da), .dbg_bs(g1_bs));
     logic [31:0] dm_h_rdata, dm_c_rdata;
     logic        dm_h_hit, dm_c_hit;
     wire         pb_dmac = pbr_o && pbr_a[22:19] == 4'd4;                   // (a read's)
@@ -477,9 +477,9 @@ module dc_sys #(
     // ---- observation, macro EV_IML4: the history of Holly's level 4 normal mask (IML4NRM): the last six values it took, each with bits 11:2 of the PC
     //  retired when it changed ({value (22), pc[11:2] (10)}, the newest in the low word); else the drive's (dc_g1)
 `ifdef DBG_AUDPC
-    // The Pocket's probe (macro DBG_AUDPC): what the GD-ROM unit's last three DMA transfers did: dbg_h[95:0] the sums of the 32-bit words each wrote to main RAM (the
-    // newest in the low word), [131:96] bits 23:12 of the RAM address each started at (12 bits each, the newest lowest); to compare with the disc image's sectors
-    assign dbg_h = {60'd0, g1_da, g1_ds[95:0]};
+    // The Pocket's probe (macro DBG_AUDPC): what the GD-ROM unit's last DMA transfer did: dbg_h[127:0] the sums of the 32-bit words it wrote to main RAM in four blocks
+    // of 64 beats (block 0 lowest; the last block takes the rest), [139:128] the beats written, [151:140] bits 23:12 of the RAM address it started at
+    assign dbg_h = {40'd0, g1_da[23:12], g1_da[11:0], g1_bs};
 `elsif EV_PAGES
     // macro EV_PAGES: the first 16 pages of 4 KB of RAM code (0x8cXXX000) the CPU retires an instruction in after the first end of a GD DMA, in order
     // of first visit (12 bits each, the first in the top bits); a RAM of one bit a page tells the visited ones
