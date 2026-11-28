@@ -62,9 +62,11 @@ static void step() {
     m.clock();
     if (ce) { m.tick(); ticks++; pics += m.o_pic; }
     if (d->vid_ce != ce) fail("vid_ce", d->vid_ce, ce);
+#ifndef DECOUPLED   // (-DDECOUPLED, with -GXSH=3: the status and interrupts follow the lengthened frame of the CPU's generator, the picture and syncs the standard one)
     if (d->irq_vin != (ce && m.o_vin)) fail("irq_vin", d->irq_vin, ce && m.o_vin);
     if (d->irq_vout != (ce && m.o_vout)) fail("irq_vout", d->irq_vout, ce && m.o_vout);
     if (d->irq_hbl != (ce && m.o_hbi)) fail("irq_hbl", d->irq_hbl, ce && m.o_hbi);
+#endif
     if (ce) {
         if (d->vid_hs != m.o_hs) fail("hs", d->vid_hs, m.o_hs);
         if (d->vid_vs != m.o_vs) fail("vs", d->vid_vs, m.o_vs);
@@ -72,7 +74,9 @@ static void step() {
         if (d->vid_field != m.o_field) fail("field", d->vid_field, m.o_field);
         if (d->vid_il != m.o_il) fail("il", d->vid_il, m.o_il);
         if (d->vid_rgb != m.o_rgb) fail(m.o_pic ? "rgb (picture)" : "rgb", d->vid_rgb, m.o_rgb);
+#ifndef DECOUPLED
         if (d->status != m.o_status) fail("status", d->status, m.o_status);
+#endif
     }
     if (chk_uf && d->underflow) { fail("underflow", 1, 0); chk_uf = false; }
 }

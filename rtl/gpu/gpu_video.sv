@@ -38,9 +38,23 @@ module gpu_video #(
 );
     logic       ce, field, field_nx, ev_line, ev_field, blank_n, o_hbl, o_vbl;
     logic [9:0] hc, lc;
-    gpu_spg #(.POL(POL), .XSH(XSH)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
-        .ev_field, .blank_n, .o_hs(vid_hs), .o_vs(vid_vs), .o_hbl, .o_vbl, .o_field(vid_field), .o_il(vid_il), .status,
-        .irq_vin, .irq_vout, .irq_hbl);
+    // With XSH != 0 the console's CPU sees the lengthened frame (u_spg: status and interrupts), but the picture and its syncs come from a second generator of the
+    // standard length (u_spg_d, the same registers, no extra lines): the Pocket's scaler wants a steady 525-line, 59.94 Hz signal, and the extra lines
+    // are only for the CPU (the 589-line frames made it show torn bands). The two run unrelated to each other; the read-out takes its frame-buffer pointers at its own frame's start.
+    generate
+    if (XSH != 0) begin : g_dec
+        gpu_spg #(.POL(POL), .XSH(XSH)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce(), .hc(), .lc(), .field(), .field_nx(), .ev_line(),
+            .ev_field(), .blank_n(), .o_hs(), .o_vs(), .o_hbl(), .o_vbl(), .o_field(), .o_il(), .status,
+            .irq_vin, .irq_vout, .irq_hbl);
+        gpu_spg #(.POL(POL), .XSH(0)) u_spg_d (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
+            .ev_field, .blank_n, .o_hs(vid_hs), .o_vs(vid_vs), .o_hbl, .o_vbl, .o_field(vid_field), .o_il(vid_il), .status(),
+            .irq_vin(), .irq_vout(), .irq_hbl());
+    end else begin : g_one
+        gpu_spg #(.POL(POL), .XSH(0)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
+            .ev_field, .blank_n, .o_hs(vid_hs), .o_vs(vid_vs), .o_hbl, .o_vbl, .o_field(vid_field), .o_il(vid_il), .status,
+            .irq_vin, .irq_vout, .irq_hbl);
+    end
+    endgenerate
     gpu_fbread #(.URG(URG), .LONG(LONG)) u_fb (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
         .ev_field, .blank_n, .vm_req, .vm_addr, .vm_urgent, .vm_long, .vm_ready, .vm_valid, .vm_data, .vm_last, .rgb(vid_rgb),
         .underflow, .uf_pulse);
