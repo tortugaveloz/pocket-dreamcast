@@ -26,7 +26,9 @@ endmodule
 //   the core flush and re-execute the load once 'hold' drops (the line, or the uncached word, has arrived).
 //   Stores are written into the line when it is present and always queued for the bus (8-entry write buffer).
 //   Uncached (P2, or CCR.OCE = 0) loads are one bus read of the word, kept in a one-word buffer for the re-executed load.
-//   P4: store queues SQ0/SQ1 (E0000000..E3FFFFFF) with the PREF burst, CCR and QACR0/1. Cache array access is not implemented.
+//   P4: store queues SQ0/SQ1 (E0000000..E3FFFFFF) with the PREF burst, CCR and QACR0/1. The operand cache's address array (F4000000..F4FFFFFF) takes stores (the
+//   entry's V bit and tag; Sonic Adventure flushes the cache with it after a GD-ROM DMA); its loads read 0, the data array and the instruction cache's arrays are not
+//   implemented.
 //   CCR.ORA = 1: the on-chip RAM, 0x7C000000-0x7FFFFFFF: 8 KB of its own (the real chip takes half of its cache for it), no bus traffic; the
 //   word is {addr[13] (CCR.OIX = 0) or addr[25] (OIX = 1), addr[11:2]} (the way Flycast maps it): a disc's license code has its stack there.
 module sh4_dcache (
@@ -169,12 +171,13 @@ module sh4_dcache (
 
   // ---------------------------------------------------------------- store / maintenance side (MEM)
   logic        st_commit, ocbi_commit, pref_commit, w_p4, w_sq;
-  logic        w_cacheable, st_hit;
+  logic        w_cacheable, st_hit, w_oaa, oaa_q;
   assign st_commit   = w_req && (w_op == 3'd0);
   assign ocbi_commit = w_req && (w_op == 3'd1);
   assign pref_commit = w_req && (w_op == 3'd2);
   assign w_p4        = (w_addr[31:29] == 3'b111) && (w_addr[31:23] != 9'h1FF);
   assign w_sq        = (w_addr[31:26] == 6'b111000);
+  assign w_oaa       = (w_addr[31:24] == 8'hF4);          // the operand cache's address array (P4, 0xF4000000 + entry * 32): a store sets the entry's V bit (data bit 0)
   assign w_ocr       = ccr_ora && (w_addr[31:26] == 6'b011111);
   assign w_cacheable = ccr_oce && (w_addr[31:29] != 3'b101) && (w_addr[31:29] != 3'b111) && !w_ocr;
   assign st_hit      = w_cacheable && tag_hit;          // (the access in MEM is the one whose tag was read in EX)
@@ -194,7 +197,8 @@ module sh4_dcache (
     lst_line <= ocbi_commit; lst_a <= w_addr[28:0];
   end
   logic        conflict;
-  assign conflict = lst_v && (lst_line ? (lst_a[28:5] == ea_q[28:5]) : (lst_a[28:2] == ea_q[28:2]));
+  always_ff @(posedge clk) oaa_q <= st_commit && w_oaa;
+  assign conflict = oaa_q || (lst_v && (lst_line ? (lst_a[28:5] == ea_q[28:5]) : (lst_a[28:2] == ea_q[28:2])));
 
   // ---------------------------------------------------------------- loads
   // uncached words fetched for a load that is being replayed: two entries (an instruction can load twice), forgotten when
@@ -242,6 +246,7 @@ module sh4_dcache (
     end else begin
       if (st_commit && st_hit) begin dw_en_ev = ~w_addr[2]; dw_en_od = w_addr[2]; end
       if (ocbi_commit && st_hit) tag_we = 1'b1;
+      if (st_commit && w_oaa) begin tag_we = 1'b1; tag_wd = {w_data[0], w_data[28:14]}; end   // (the entry's tag is written too, as the real array does)
     end
   end
 
