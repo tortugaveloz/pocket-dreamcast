@@ -608,7 +608,9 @@ module core_top (
     if (pc_arm && dbg_ret != 2'd0) begin pcs0 <= dbg_pc[28:1]; pc_arm <= 1'b0; end
   end
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  wire [35:0] sn_o = 36'd0;   // (the RAM probes of dc_sys are off: the probe is dbg_st)
+  // the controller as the core sees it (cont1_*, 3 s in turn: sticks {ry, rx, ly, lx}, triggers {rt, lt} with the key word's low 16 bits)
+  reg [27:0] jc_c = 28'd0; always @(posedge clk) jc_c <= jc_c + 28'd1;
+  wire [35:0] sn_o = jc_c[27] ? {4'd1, t1_b, k1_b[15:0]} : {4'd0, j1_b};
   dc_overlay #(.N(112), .H(56), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
                     .data({pcs0, dbg_au, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
