@@ -723,12 +723,13 @@ module sh4_core
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
   logic [10:0] fpu_dbg;
 `ifdef DBG_AUDPC
-  logic [6:0] px_code = 7'd0; logic [23:0] px_spc = 24'd0; logic [29:0] px_tea = 30'd0;
+  logic [6:0] px_code = 7'd0; logic [23:0] px_spc = 24'd0; logic [31:0] px_tea = 32'd0; logic [11:0] px_ssr = 12'd0;
   logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;     // the probe shows three things in turn, a second or so each (the top two bits say which)
   always_comb case (ph_c[26:25])
     2'd0:    dbg_st = {2'd0, px_code, px_spc[23:0] };                                 // the last general exception: EXPEVT >> 5 (7 bits) and SPC bits 24..1 (24 bits, in the low end; bit 24 dropped)
-    2'd1:    dbg_st = {2'd1, px_tea};                                                 // the last TEA (address errors only), bits 29..0
-    default: dbg_st = {2'd2, 18'd0, reg_expevt};                                      // EXPEVT as it is now
+    2'd1:    dbg_st = {2'd1, px_tea[29:0]};                                           // the last TEA (address errors only), bits 29..0
+    2'd2:    dbg_st = {2'd2, 18'd0, reg_expevt};                                      // EXPEVT as it is now
+    default: dbg_st = {2'd3, px_tea[31:30], px_ssr, 16'd0};                           // TEA bits 31..30 and the SSR of the last general exception: MD RB BL FD M Q IMASK(4) S T
   endcase
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
@@ -1000,7 +1001,7 @@ module sh4_core
             spc <= x_spcv; ssr <= sr_val; sgr <= bvr;
             if (x_kind == 2'd0) reg_expevt <= x_code; else reg_intevt <= x_code;
 `ifdef DBG_AUDPC
-            if (x_kind == 2'd0) begin px_code <= x_code[11:5]; px_spc <= x_spcv[24:1]; if (x_has_tea) px_tea <= x_teav[29:0]; end   // the probe: the last general exception
+            if (x_kind == 2'd0) begin px_code <= x_code[11:5]; px_spc <= x_spcv[24:1]; px_ssr <= {sr_md, sr_rb, sr_bl, sr_fd, sr_m, sr_q, sr_imask, sr_s, sr_t}; if (x_has_tea) px_tea <= x_teav; end   // the probe: the last general exception
 `endif
             if (x_has_tea) reg_tea <= x_teav;
             if (x_is_trapa) reg_tra <= x_tra;
