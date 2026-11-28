@@ -122,6 +122,7 @@ module sh4_dcache (
   typedef enum logic [2:0] {S_IDLE, S_WAIT, S_RD, S_DATA, S_INV} st_t;
   st_t st;
   logic        kind_fill;                   // the running miss is a line fill (else an uncached word)
+  logic        oci_pend;                    // a CCR write with OCI waits for the cache to be idle (the sweep starts then; a miss that starts in the same clock or is running must not drop it)
   logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
                                             // CCR.OCI sweep (no miss then) bits 13:5 count the lines
   logic [8:0]  fill_idx; logic [14:0] fill_tag; logic [1:0] beat;
@@ -210,7 +211,7 @@ module sh4_dcache (
   logic [31:0] ub_rd;
   assign ub_hit  = ub_rp ? (ub_v[1] && ub_a1 == ea_q[28:2]) : (ub_v[0] && ub_a0 == ea_q[28:2]);
   assign ub_rd   = ub_rp ? ub_d1 : ub_d0;
-  assign busy    = (st != S_IDLE);
+  assign busy    = (st != S_IDLE) || oci_pend;
   assign is_p4_ld = p4;
   always_comb begin
     if (is_p4_ld)      serve = 1'b1;
@@ -292,7 +293,7 @@ module sh4_dcache (
   always_ff @(posedge clk) begin
     ici_pulse <= 1'b0;
     if (rst) begin
-      st <= S_IDLE; ccr <= 32'd0; qacr0 <= 32'd0; qacr1 <= 32'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
+      st <= S_IDLE; oci_pend <= 1'b0; ccr <= 32'd0; qacr0 <= 32'd0; qacr1 <= 32'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
       ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0;
       wf_hi <= 1'b0; sq_nz <= 1'b0;
     end else begin
@@ -307,7 +308,7 @@ module sh4_dcache (
       if (creg_we) begin
         if (creg_addr == 32'hFF00001C) begin
           ccr <= creg_wdata & 32'h0000B3A7;               // OCI and ICI are commands, not stored
-          if (creg_wdata[3] && st == S_IDLE) begin st <= S_INV; ms_a[13:5] <= 9'd0; end
+          if (creg_wdata[3]) oci_pend <= 1'b1;
           if (creg_wdata[11]) ici_pulse <= 1'b1;
         end
         if (creg_addr == 32'hFF000038) qacr0 <= creg_wdata;
@@ -344,7 +345,8 @@ module sh4_dcache (
       // miss machine
       case (st)
         S_IDLE: begin
-          if (start_fill) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= ea_q[28:0]; end
+          if (oci_pend && !(creg_we && creg_addr == 32'hFF00001C)) begin st <= S_INV; ms_a[13:5] <= 9'd0; oci_pend <= 1'b0; end
+          else if (start_fill) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= ea_q[28:0]; end
           else if (start_unc) begin st <= S_WAIT; kind_fill <= 1'b0; ms_a <= ea_q[28:0]; ub_slot <= ub_rp; end
         end
         S_WAIT: if (wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v) st <= S_RD;
