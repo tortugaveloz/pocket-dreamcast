@@ -608,8 +608,18 @@ module core_top (
     if (pc_arm && dbg_ret != 2'd0) begin pcs0 <= dbg_pc[28:1]; pc_arm <= 1'b0; end
   end
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  dc_overlay #(.N(72), .H(40), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
-                    .data({pcs0, dbg_au, dbg_st}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+  // the RAM probe of dc_sys (dbg_h: [63:0] the last cache fill's 8 bytes, [127:64] the bytes the writes left, [135:128] fills, [143:136] writes) in turn, 0.17 s each
+  reg [26:0] sn_c = 27'd0; always @(posedge clk) sn_c <= sn_c + 27'd1;
+  reg [35:0] sn_o;
+  always @* case (sn_c[26:24])
+    3'd0:    sn_o = {4'd0, dbg_h[127:96]};      // the written bytes, high word (the object's first word, at 0x0C96C0B4)
+    3'd1:    sn_o = {4'd1, dbg_h[95:64]};       // the written bytes, low word
+    3'd2:    sn_o = {4'd2, dbg_h[63:32]};       // the last fill, high word
+    3'd3:    sn_o = {4'd3, dbg_h[31:0]};        // the last fill, low word
+    default: sn_o = {4'd4, 16'd0, dbg_h[143:128]};   // writes (high byte) and fills (low byte)
+  endcase
+  dc_overlay #(.N(112), .H(56), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
+                    .data({pcs0, dbg_au, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
 `elsif DBG_PC

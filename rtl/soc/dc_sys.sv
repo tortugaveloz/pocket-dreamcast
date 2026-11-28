@@ -477,9 +477,27 @@ module dc_sys #(
     // ---- observation, macro EV_IML4: the history of Holly's level 4 normal mask (IML4NRM): the last six values it took, each with bits 11:2 of the PC
     //  retired when it changed ({value (22), pc[11:2] (10)}, the newest in the low word); else the drive's (dc_g1)
 `ifdef DBG_AUDPC
-    // The Pocket's probe (macro DBG_AUDPC): Holly's interrupts as they are now: dbg_h[29:8] ISTNRM (22 bits), [7:4] ISTEXT (bit 1 is the AICA's line, bit 0 the drive's),
-    // [3:0] the IRL level the CPU sees.
-    assign dbg_h = {98'd0, dbg_cn, dbg_istnrm[21:0], dbg_ic[7:0]};
+    // The Pocket's probe (macro DBG_AUDPC): what is in the 8 bytes at RAM offset 0x96C0B0 (the high word is the first word of the object Sonic Adventure's table walk
+    // at 0x8c052be0 reads from 0x0C96C0B4): dbg_h[63:0] the last 8 bytes a data-cache fill (a burst on the RAM port) brought from there, [127:64] the bytes as the
+    // writes to that word left them (byte enables applied, from reset), [135:128] the number of fills of that line, [143:136] the number of writes to that word
+    // (both saturating)
+    localparam logic [20:0] SN_W  = 21'h12D816;            // the 8-byte word (address bits 23..3)
+    logic [63:0] sn_fill, sn_shadow; logic [7:0] sn_nf, sn_nw; logic sn_trk; logic [1:0] sn_beat;
+    wire  sn_rq = ram_rd_req && ram_rd_ready;
+    always_ff @(posedge clk) begin
+        if (sn_rq && ram_rd_burst) begin sn_trk <= (ram_rd_addr[23:5] == SN_W[20:2]); sn_beat <= ram_rd_addr[4:3]; if (ram_rd_addr[23:5] == SN_W[20:2] && sn_nf != 8'hFF) sn_nf <= sn_nf + 8'd1; end
+        if (ram_rd_valid) begin
+            if (sn_trk && sn_beat == SN_W[1:0]) sn_fill <= ram_rd_data;
+            sn_beat <= sn_beat + 2'd1;
+            if (ram_rd_last) sn_trk <= 1'b0;
+        end
+        if (ram_wr_req && ram_wr_ready && ram_wr_addr == SN_W) begin
+            for (int i = 0; i < 8; i++) if (ram_wr_be[i]) sn_shadow[8*i +: 8] <= ram_wr_data[8*i +: 8];
+            if (sn_nw != 8'hFF) sn_nw <= sn_nw + 8'd1;
+        end
+        if (!core_rst_n) begin sn_fill <= '0; sn_shadow <= '0; sn_nf <= '0; sn_nw <= '0; sn_trk <= 1'b0; sn_beat <= '0; end
+    end
+    assign dbg_h = {48'd0, sn_nw, sn_nf, sn_shadow, sn_fill};
 `elsif EV_PAGES
     // macro EV_PAGES: the first 16 pages of 4 KB of RAM code (0x8cXXX000) the CPU retires an instruction in after the first end of a GD DMA, in order
     // of first visit (12 bits each, the first in the top bits); a RAM of one bit a page tells the visited ones
