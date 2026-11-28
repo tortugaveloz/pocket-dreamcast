@@ -723,8 +723,23 @@ module sh4_core
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
   logic [10:0] fpu_dbg;
 `ifdef DBG_AUDPC
-  logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;     // the probe shows four things in turn, 0.34 s each (a 4-bit tag on top says which)
-  assign dbg_st = {4'd3, 20'd0, reg_expevt};                                        // EXPEVT as it is now (the rest of the probe is in dc_sys)
+  logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;     // the probe shows five things in turn, 0.17 s each (a 4-bit tag on top says which)
+  // what the loads of Sonic's table walk (0x8c052b..) bring: the table slot's address, the object, its count, the entries' array
+  logic [19:0] cp_tbl = 20'd0;  logic [27:0] cp_obj = 28'd0, cp_arr = 28'd0;  logic [15:0] cp_cnt = 16'd0;
+  always_ff @(posedge clk) if (ok & ~miss & m.v & m.ld) case (m.pc)
+    32'h8c052bda: cp_tbl <= ld_val[19:0];
+    32'h8c052be2: cp_obj <= ld_val[27:0];
+    32'h8c052bf0: cp_cnt <= ld_val[15:0];
+    32'h8c052c04: cp_arr <= ld_val[27:0];
+    default: ;
+  endcase
+  always_comb case (ph_c[26:24])
+    3'd0:    dbg_st = {4'd0, 12'd0, cp_tbl};
+    3'd1:    dbg_st = {4'd1, 4'd0, cp_obj};
+    3'd2:    dbg_st = {4'd2, 16'd0, cp_cnt};
+    3'd3:    dbg_st = {4'd3, 4'd0, cp_arr};
+    default: dbg_st = {4'd4, 20'd0, reg_expevt};                                      // EXPEVT as it is now
+  endcase
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
 `endif
