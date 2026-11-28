@@ -107,7 +107,7 @@ module dc_sys #(
     wire  [63:0] dbg_cn;
     wire  [95:0] dbg_rt;
     wire  [191:0] pv_x;
-    wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds;
+    wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds; wire [63:0] g1_da;
     logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
     logic [28:3] dm_w_addr;
     logic [63:0] dm_w_data;
@@ -403,7 +403,7 @@ module dc_sys #(
         .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
         .m_rd_req(g1_rd_req), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
-        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h), .dbg_x(g1_x), .dbg_r(g1_r), .dbg_q6(g1_q6), .dbg_ds(g1_ds));
+        .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h), .dbg_x(g1_x), .dbg_r(g1_r), .dbg_q6(g1_q6), .dbg_ds(g1_ds), .dbg_da(g1_da));
     logic [31:0] dm_h_rdata, dm_c_rdata;
     logic        dm_h_hit, dm_c_hit;
     wire         pb_dmac = pbr_o && pbr_a[22:19] == 4'd4;                   // (a read's)
@@ -477,27 +477,9 @@ module dc_sys #(
     // ---- observation, macro EV_IML4: the history of Holly's level 4 normal mask (IML4NRM): the last six values it took, each with bits 11:2 of the PC
     //  retired when it changed ({value (22), pc[11:2] (10)}, the newest in the low word); else the drive's (dc_g1)
 `ifdef DBG_AUDPC
-    // The Pocket's probe (macro DBG_AUDPC): what is in the 8 bytes at RAM offset 0xA82260 (the low word is the first word of the object Sonic Adventure's table walk
-    // at 0x8c052be0 reads from 0x0CA82260): dbg_h[63:0] the last 8 bytes a data-cache fill (a burst on the RAM port) brought from there, [127:64] the bytes as the
-    // writes to that word left them (byte enables applied, from reset), [135:128] the number of fills of that line, [143:136] the number of writes to that word
-    // (both saturating)
-    localparam logic [20:0] SN_W  = 21'h15044C;            // the 8-byte word (address bits 23..3)
-    logic [63:0] sn_fill, sn_shadow; logic [7:0] sn_nf, sn_nw; logic sn_trk; logic [1:0] sn_beat;
-    wire  sn_rq = ram_rd_req && ram_rd_ready;
-    always_ff @(posedge clk) begin
-        if (sn_rq && ram_rd_burst) begin sn_trk <= (ram_rd_addr[23:5] == SN_W[20:2]); sn_beat <= ram_rd_addr[4:3]; if (ram_rd_addr[23:5] == SN_W[20:2] && sn_nf != 8'hFF) sn_nf <= sn_nf + 8'd1; end
-        if (ram_rd_valid) begin
-            if (sn_trk && sn_beat == SN_W[1:0]) sn_fill <= ram_rd_data;
-            sn_beat <= sn_beat + 2'd1;
-            if (ram_rd_last) sn_trk <= 1'b0;
-        end
-        if (ram_wr_req && ram_wr_ready && ram_wr_addr == SN_W) begin
-            for (int i = 0; i < 8; i++) if (ram_wr_be[i]) sn_shadow[8*i +: 8] <= ram_wr_data[8*i +: 8];
-            if (sn_nw != 8'hFF) sn_nw <= sn_nw + 8'd1;
-        end
-        if (!core_rst_n) begin sn_fill <= '0; sn_shadow <= '0; sn_nf <= '0; sn_nw <= '0; sn_trk <= 1'b0; sn_beat <= '0; end
-    end
-    assign dbg_h = {48'd0, sn_nw, sn_nf, 32'd0, sn_shadow[31:0], 32'd0, sn_fill[31:0]};   // (only the low word, the object's count: the high halves are not kept, to save area)
+    // The Pocket's probe (macro DBG_AUDPC): what the GD-ROM unit's last four DMA transfers did: dbg_h[127:0] the sums of the 32-bit words each wrote to main RAM (the
+    // newest in the low word), [191:128] bits 23:8 of the RAM address each started at (16 bits each, the newest lowest); to compare with the disc image's sectors
+    assign dbg_h = {g1_da, g1_ds[127:0]};
 `elsif EV_PAGES
     // macro EV_PAGES: the first 16 pages of 4 KB of RAM code (0x8cXXX000) the CPU retires an instruction in after the first end of a GD DMA, in order
     // of first visit (12 bits each, the first in the top bits); a RAM of one bit a page tells the visited ones
