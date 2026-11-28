@@ -559,7 +559,7 @@ module core_top (
       .info_tgl(info_tgl), .t_read(target_dataslot_request), .t_id(target_dataslot_id), .t_off(target_dataslot_slotoffset),
       .t_addr(target_dataslot_bridgeaddr), .t_len(target_dataslot_length), .t_done(target_dataslot_done), .t_err(target_dataslot_err),
       .pad_btn(pad_btn_dc), .pad_lt(pad_lt), .pad_rt(pad_rt),
-      .pad_jx(j1_b[7:0]), .pad_jy(j1_b[15:8]), .pad_j2x(j1_b[23:16]), .pad_j2y(j1_b[31:24]),
+      .pad_jx(8'h80), .pad_jy(8'h80), .pad_j2x(8'h80), .pad_j2y(8'h80),   // (the sticks are held at rest: the Pocket's cont1_joy bytes do not decode as 8-bit offset-binary values -- measured on 2026-11-28, x = 264 * deflection wrapped at 8 bits, neutral lx 0x00 / ly 0x80 -- and the character wheel of Sonic Adventure spun by itself; the D-pad works. To do: decode the format, then pass them again)
       // The Pocket's calendar is NOT loaded into the console's clock (rtc_set is held low): the flash image (dc_flash.bin) stores the date
       // 2001-01-01, the BIOS takes a clock earlier than that stored date, or later than it by about a year or more, as unset and asks for the date
       // at every start (measured with the reference emulator: -60 s fails, +30 days passes, +1 year fails), and the clock starts at that date.
