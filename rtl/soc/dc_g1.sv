@@ -44,7 +44,7 @@ module dc_g1 (
     input  logic        m_wr_ready,
     // the disc service
     input  logic        disc_present,
-    output logic [63:0]  dbg_da,                // observation (macro DBG_AUDPC): bits 23:8 of the RAM address the last four GD-DMA transfers started at, the newest in the low 16 bits
+    output logic [35:0]  dbg_da,                // observation (macro DBG_AUDPC): bits 23:12 of the RAM address the last three GD-DMA transfers started at, the newest in the low 12 bits
     output logic [191:0] dbg_ds,                // observation (macro EV_GS): the sum of the 32-bit words the last six GD-DMA transfers wrote to main RAM, the newest in the low word
     output logic [191:0] dbg_q6,                // observation (macro EV_GQ): the last six disc requests {FAD (24), 0, count (7)}, the newest in the low word
     output logic [191:0] dbg_r,                 // observation (macro EV_GR): the last six different register reads {address (10), 0, hit, the word's low 16 bits}
@@ -422,12 +422,12 @@ module dc_g1 (
     end
     assign dbg_q6 = q6_h;
     // the sum of the words of one DMA transfer (reset when the host starts it, kept when it ends): to compare with the image's
-    logic [31:0] ds_sum; logic [191:0] ds_h; logic [63:0] da_h; logic ds_irq_q; logic ds_go_q;
+    logic [31:0] ds_sum; logic [191:0] ds_h; logic [35:0] da_h; logic ds_irq_q; logic ds_go_q;
     always_ff @(posedge clk) begin
         ds_go_q <= dma_busy; ds_irq_q <= irq_dma;
         if (dma_busy && !ds_go_q) ds_sum <= '0;
         else if (m_wr_req && m_wr_ready) ds_sum <= ds_sum + m_wr_data[31:0] + m_wr_data[63:32];
-        if (ds_irq_q) begin ds_h <= {ds_h[159:0], ds_sum}; da_h <= {da_h[47:0], dma_a[23:8]}; end
+        if (ds_irq_q) begin ds_h <= {ds_h[159:0], ds_sum}; da_h <= {da_h[23:0], dma_a[23:12]}; end
         if (rst) begin ds_sum <= '0; ds_h <= '0; da_h <= '0; end
     end
     assign dbg_ds = ds_h;

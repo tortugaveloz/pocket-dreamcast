@@ -107,7 +107,7 @@ module dc_sys #(
     wire  [63:0] dbg_cn;
     wire  [95:0] dbg_rt;
     wire  [191:0] pv_x;
-    wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds; wire [63:0] g1_da;
+    wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds; wire [35:0] g1_da;
     logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
     logic [28:3] dm_w_addr;
     logic [63:0] dm_w_data;
@@ -477,9 +477,9 @@ module dc_sys #(
     // ---- observation, macro EV_IML4: the history of Holly's level 4 normal mask (IML4NRM): the last six values it took, each with bits 11:2 of the PC
     //  retired when it changed ({value (22), pc[11:2] (10)}, the newest in the low word); else the drive's (dc_g1)
 `ifdef DBG_AUDPC
-    // The Pocket's probe (macro DBG_AUDPC): what the GD-ROM unit's last four DMA transfers did: dbg_h[127:0] the sums of the 32-bit words each wrote to main RAM (the
-    // newest in the low word), [191:128] bits 23:8 of the RAM address each started at (16 bits each, the newest lowest); to compare with the disc image's sectors
-    assign dbg_h = {g1_da, g1_ds[127:0]};
+    // The Pocket's probe (macro DBG_AUDPC): what the GD-ROM unit's last three DMA transfers did: dbg_h[95:0] the sums of the 32-bit words each wrote to main RAM (the
+    // newest in the low word), [131:96] bits 23:12 of the RAM address each started at (12 bits each, the newest lowest); to compare with the disc image's sectors
+    assign dbg_h = {60'd0, g1_da, g1_ds[95:0]};
 `elsif EV_PAGES
     // macro EV_PAGES: the first 16 pages of 4 KB of RAM code (0x8cXXX000) the CPU retires an instruction in after the first end of a GD DMA, in order
     // of first visit (12 bits each, the first in the top bits); a RAM of one bit a page tells the visited ones

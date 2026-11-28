@@ -608,18 +608,16 @@ module core_top (
     if (pc_arm && dbg_ret != 2'd0) begin pcs0 <= dbg_pc[28:1]; pc_arm <= 1'b0; end
   end
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  // the GD-DMA history of dc_sys (dbg_h: [127:0] the sums of the last four transfers, [191:128] their start addresses, 16 bits each) in turn, 0.17 s each
+  // the GD-DMA history of dc_sys (dbg_h: [95:0] the sums of the last three transfers, [131:96] their start addresses, 12 bits each) in turn, 0.17 s each
   reg [26:0] sn_c = 27'd0; always @(posedge clk) sn_c <= sn_c + 27'd1;
   reg [35:0] sn_o;
   always @* case (sn_c[26:24])
     3'd0:    sn_o = {4'd0, dbg_h[31:0]};         // the newest transfer's sum
     3'd1:    sn_o = {4'd1, dbg_h[63:32]};
-    3'd2:    sn_o = {4'd2, dbg_h[95:64]};
-    3'd3:    sn_o = {4'd3, dbg_h[127:96]};       // the oldest of the four
-    3'd4:    sn_o = {4'd4, 16'd0, dbg_h[143:128]};   // the newest transfer's start address (bits 23:8)
-    3'd5:    sn_o = {4'd5, 16'd0, dbg_h[159:144]};
-    3'd6:    sn_o = {4'd6, 16'd0, dbg_h[175:160]};
-    default: sn_o = {4'd7, 16'd0, dbg_h[191:176]};
+    3'd2:    sn_o = {4'd2, dbg_h[95:64]};        // the oldest of the three
+    3'd3:    sn_o = {4'd4, 20'd0, dbg_h[107:96]};   // the newest transfer's start address (bits 23:12)
+    3'd4:    sn_o = {4'd5, 20'd0, dbg_h[119:108]};
+    default: sn_o = {4'd6, 20'd0, dbg_h[131:120]};
   endcase
   dc_overlay #(.N(112), .H(56), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
                     .data({pcs0, dbg_au, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
