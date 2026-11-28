@@ -724,27 +724,26 @@ module sh4_core
   logic [10:0] fpu_dbg;
 `ifdef DBG_AUDPC
   // The probe of Sonic Adventure's PRS decompressor (1ST_READ.BIN 0x8c04c5e0..0x8c04c676: r4 = the stream, r5 = where it goes): what the LAST call did.
-  //   src = the address of the first stream byte (the load at 0x8c04c5e8), s4 = the first four stream bytes, dst = the address of the first store (0x8c04c5f6),
-  //   end = the address of the last store (0x8c04c5f6 literals, 0x8c04c640 copies); each in turn with EXPEVT, 0.17 s apiece (a 4-bit tag on top says which)
+  //   A = the bytes it loaded from the stream (every load but the copy loop's at 0x8c04c63c): their sum (32 bits) and their count; B = the bytes the copy loop (0x8c04c63c)
+  //   loaded from the output: sum and count; end = the address of the last store (0x8c04c5f6 literals, 0x8c04c640 copies). Each in turn with EXPEVT, 0.17 s apiece
+  //   (a 4-bit tag on top says which)
   logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;
-  logic [24:0] cp_src = 25'd0, cp_dst = 25'd0, cp_end = 25'd0; logic [31:0] cp_s4 = 32'd0; logic [2:0] cp_n = 3'd0; logic cp_arm = 1'b0;
+  logic [24:0] cp_end = 25'd0; logic [31:0] cp_as = 32'd0, cp_bs = 32'd0; logic [23:0] cp_an = 24'd0, cp_bn = 24'd0;
   wire  cp_ok = ok & ~miss & m.v;
+  wire  cp_in = m.pc[31:12] == 20'h8c04c;
   always_ff @(posedge clk) if (cp_ok) begin
-    if (m.ld && m.pc == 32'h8c04c5e8) begin cp_src <= m.ea[24:0]; cp_s4 <= {24'd0, ld_val[7:0]}; cp_n <= 3'd1; cp_arm <= 1'b1; end
-    else if (m.ld && cp_n != 3'd0 && cp_n != 3'd4 && m.pc[31:12] == 20'h8c04c && m.pc[11:0] >= 12'h5f4 && m.pc[11:0] <= 12'h66c && m.pc[11:0] != 12'h63c) begin
-      cp_s4 <= {cp_s4[23:0], ld_val[7:0]}; cp_n <= cp_n + 3'd1;
-    end
-    if (m.st && m.pc[31:12] == 20'h8c04c && (m.pc[11:0] == 12'h5f6 || m.pc[11:0] == 12'h640)) begin
-      cp_end <= m.ea[24:0];
-      if (cp_arm) begin cp_dst <= m.ea[24:0]; cp_arm <= 1'b0; end
-    end
+    if (m.ld && m.pc == 32'h8c04c5e8) begin cp_as <= {24'd0, ld_val[7:0]}; cp_an <= 24'd1; cp_bs <= 32'd0; cp_bn <= 24'd0; end
+    else if (m.ld && cp_in && m.pc[11:0] == 12'h63c) begin cp_bs <= cp_bs + {24'd0, ld_val[7:0]}; cp_bn <= cp_bn + 24'd1; end
+    else if (m.ld && cp_in && m.pc[11:0] >= 12'h5f4 && m.pc[11:0] <= 12'h66c) begin cp_as <= cp_as + {24'd0, ld_val[7:0]}; cp_an <= cp_an + 24'd1; end
+    if (m.st && cp_in && (m.pc[11:0] == 12'h5f6 || m.pc[11:0] == 12'h640)) cp_end <= m.ea[24:0];
   end
   always_comb case (ph_c[26:24])
-    3'd0, 3'd1: dbg_st = {4'd0, 7'd0, cp_src};
-    3'd2, 3'd3: dbg_st = {4'd1, 7'd0, cp_dst};
-    3'd4:       dbg_st = {4'd2, 7'd0, cp_end};
-    3'd5:       dbg_st = {4'd3, cp_s4};
-    default:    dbg_st = {4'd4, 20'd0, reg_expevt};                                  // EXPEVT as it is now
+    3'd0:       dbg_st = {4'd0, 7'd0, cp_end};
+    3'd1:       dbg_st = {4'd1, cp_as};
+    3'd2:       dbg_st = {4'd2, 8'd0, cp_an};
+    3'd3:       dbg_st = {4'd3, cp_bs};
+    3'd4:       dbg_st = {4'd4, 8'd0, cp_bn};
+    default:    dbg_st = {4'd5, 20'd0, reg_expevt};                                  // EXPEVT as it is now
   endcase
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
