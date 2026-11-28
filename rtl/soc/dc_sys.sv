@@ -477,23 +477,8 @@ module dc_sys #(
     // ---- observation, macro EV_IML4: the history of Holly's level 4 normal mask (IML4NRM): the last six values it took, each with bits 11:2 of the PC
     //  retired when it changed ({value (22), pc[11:2] (10)}, the newest in the low word); else the drive's (dc_g1)
 `ifdef DBG_AUDPC
-    // The Pocket's probe (macro DBG_AUDPC): who writes the 8 bytes at RAM offset 0xA82260 (the low word is the first word of the object Sonic Adventure's table walk at
-    // 0x8c052be0 reads from 0x0CA82260; in Flycast the game's PRS decompressor (0x8c04c5f8 / 0x8c04c642) leaves 0x00010131 there): dbg_h[31:0] the low word as the writes
-    // left it (byte enables applied, from reset), [39:32] the number of writes (saturating), [63:40] bits 24:1 of the last retired PC when the last write reached the RAM
-    // port, [87:64] the same for the first write
-    localparam logic [20:0] SN_W  = 21'h15044C;            // the 8-byte word (address bits 23..3)
-    logic [31:0] sn_shadow; logic [7:0] sn_nw; logic [23:0] sn_pl, sn_pf, pc_lat;
-    always_ff @(posedge clk) begin
-        if (ret_n != 2'd0) pc_lat <= dbg_pc[24:1];
-        if (ram_wr_req && ram_wr_ready && ram_wr_addr == SN_W) begin
-            for (int i = 0; i < 4; i++) if (ram_wr_be[i]) sn_shadow[8*i +: 8] <= ram_wr_data[8*i +: 8];
-            if (sn_nw != 8'hFF) sn_nw <= sn_nw + 8'd1;
-            sn_pl <= pc_lat;
-            if (sn_nw == 8'd0) sn_pf <= pc_lat;
-        end
-        if (!core_rst_n) begin sn_shadow <= '0; sn_nw <= '0; sn_pl <= '0; sn_pf <= '0; end
-    end
-    assign dbg_h = {104'd0, sn_pf, sn_pl, sn_nw, sn_shadow};
+    // (the Pocket's probe is in the SH4 core: dbg_st; nothing here)
+    assign dbg_h = 192'd0;
 `elsif EV_PAGES
     // macro EV_PAGES: the first 16 pages of 4 KB of RAM code (0x8cXXX000) the CPU retires an instruction in after the first end of a GD DMA, in order
     // of first visit (12 bits each, the first in the top bits); a RAM of one bit a page tells the visited ones
