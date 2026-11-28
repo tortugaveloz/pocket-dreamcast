@@ -723,26 +723,21 @@ module sh4_core
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
   logic [10:0] fpu_dbg;
 `ifdef DBG_AUDPC
-  logic [6:0] px_code = 7'd0; logic [23:0] px_spc = 24'd0; logic [31:0] px_tea = 32'd0; logic [11:0] px_ssr = 12'd0;
-  logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;     // the probe shows eight things in turn, 0.17 s each (a 4-bit tag on top says which)
-  // the data the loads of Sonic's table walk (0x8c052b..) bring: the object, its count, the entries' array, the entry's pointer; and how many entries were walked
-  logic [31:0] cp_obj = 32'd0, cp_arr = 32'd0, cp_r12 = 32'd0, cp_cnt = 32'd0;  logic [15:0] cp_hits = 16'd0;
+  logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;     // the probe shows four things in turn, 0.34 s each (a 4-bit tag on top says which)
+  // the data the loads of Sonic's table walk (0x8c052b..) bring: the entries' array, the entry's pointer, the object's count; and how many entries were walked
+  logic [27:0] cp_arr = 28'd0;  logic [31:0] cp_r12 = 32'd0;  logic [15:0] cp_cnt = 16'd0, cp_hits = 16'd0;
   always_ff @(posedge clk) if (ok & ~miss & m.v & m.ld) case (m.pc)
-    32'h8c052be2: begin cp_obj <= ld_val; cp_hits <= 16'd0; end
-    32'h8c052bf0: cp_cnt <= ld_val;
-    32'h8c052c04: cp_arr <= ld_val;
+    32'h8c052be2: cp_hits <= 16'd0;
+    32'h8c052bf0: cp_cnt <= ld_val[15:0];
+    32'h8c052c04: cp_arr <= ld_val[27:0];
     32'h8c052c08: begin cp_r12 <= ld_val; cp_hits <= cp_hits + 16'd1; end
     default: ;
   endcase
-  always_comb case (ph_c[26:24])
-    3'd0:    dbg_st = {4'd0, 1'b0, px_code, px_spc};                                  // the last general exception: EXPEVT >> 5 (7 bits) and SPC bits 24..1
-    3'd1:    dbg_st = {4'd1, px_tea};                                                 // the last TEA (address errors only)
-    3'd2:    dbg_st = {4'd2, 20'd0, reg_expevt};                                      // EXPEVT as it is now
-    3'd3:    dbg_st = {4'd3, px_ssr, 20'd0};                                          // the SSR of the last general exception: MD RB BL FD M Q IMASK(4) S T
-    3'd4:    dbg_st = {4'd4, cp_obj};
-    3'd5:    dbg_st = {4'd5, cp_arr};
-    3'd6:    dbg_st = {4'd6, cp_r12};
-    default: dbg_st = {4'd7, cp_hits, cp_cnt[15:0]};
+  always_comb case (ph_c[25:24])
+    2'd0:    dbg_st = {4'd0, 4'd0, cp_arr};
+    2'd1:    dbg_st = {4'd1, cp_r12};
+    2'd2:    dbg_st = {4'd2, cp_hits, cp_cnt};
+    default: dbg_st = {4'd3, 20'd0, reg_expevt};                                      // EXPEVT as it is now
   endcase
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
@@ -1014,7 +1009,7 @@ module sh4_core
             spc <= x_spcv; ssr <= sr_val; sgr <= bvr;
             if (x_kind == 2'd0) reg_expevt <= x_code; else reg_intevt <= x_code;
 `ifdef DBG_AUDPC
-            if (x_kind == 2'd0) begin px_code <= x_code[11:5]; px_spc <= x_spcv[24:1]; px_ssr <= {sr_md, sr_rb, sr_bl, sr_fd, sr_m, sr_q, sr_imask, sr_s, sr_t}; if (x_has_tea) px_tea <= x_teav; end   // the probe: the last general exception
+            if (x_kind == 2'd0) begin end   // (the probe's last-exception registers are gone: the cause is known)
 `endif
             if (x_has_tea) reg_tea <= x_teav;
             if (x_is_trapa) reg_tra <= x_tra;
