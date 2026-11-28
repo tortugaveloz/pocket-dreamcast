@@ -608,14 +608,14 @@ module core_top (
     if (pc_arm && dbg_ret != 2'd0) begin pcs0 <= dbg_pc[28:1]; pc_arm <= 1'b0; end
   end
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  // the last GD-DMA transfer (dbg_h: [63:0] the sums of its two blocks of 128 beats, [75:64] the beats written, [87:76] the RAM address bits 23:12 it started at) in turn, 0.17 s each
+  // the writers of the word at RAM 0xA82260 (dbg_h: [31:0] its low word, [39:32] writes, [63:40] the last writer's PC bits 24:1, [87:64] the first writer's) in turn, 0.17 s each
   reg [26:0] sn_c = 27'd0; always @(posedge clk) sn_c <= sn_c + 27'd1;
   reg [35:0] sn_o;
   always @* case (sn_c[26:24])
-    3'd0, 3'd1: sn_o = {4'd0, dbg_h[31:0]};         // block 0's sum
-    3'd2, 3'd3: sn_o = {4'd1, dbg_h[63:32]};        // block 1's sum
-    3'd4, 3'd5: sn_o = {4'd4, 20'd0, dbg_h[75:64]};   // beats written
-    default:    sn_o = {4'd5, 20'd0, dbg_h[87:76]};   // start address (bits 23:12)
+    3'd0, 3'd1: sn_o = {4'd0, dbg_h[31:0]};              // the low word
+    3'd2, 3'd3: sn_o = {4'd1, 8'd0, dbg_h[63:40]};       // the last writer's PC (bits 24:1)
+    3'd4, 3'd5: sn_o = {4'd2, 8'd0, dbg_h[87:64]};       // the first writer's PC
+    default:    sn_o = {4'd3, 24'd0, dbg_h[39:32]};      // writes
   endcase
   dc_overlay #(.N(112), .H(56), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
                     .data({pcs0, dbg_au, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
