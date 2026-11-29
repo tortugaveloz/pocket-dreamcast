@@ -17,9 +17,11 @@ module dc_sys #(
     parameter bit FIPR_SER   = 1'b1,
     parameter bit OBS        = 1'b0,
     parameter int T_INIT     = 20000,
-    parameter bit VID_LONG   = 1'b0
+    parameter bit VID_LONG   = 1'b0,
+    parameter bit CPU_X      = 1'b0                 // the SH-4 on its own clock clk_cpu (dc_top)
 ) (
     input  logic        clk,
+    input  logic        clk_cpu,
     input  logic        rst_n,
     input  logic        man_rst_n,
     input  logic        run,                    // the loader is done: the CPU may start
@@ -140,7 +142,7 @@ module dc_sys #(
     logic [19:0] snd_addr;
     logic [15:0] snd_wdata, snd_rdata;
     // (options of the Pocket build: the ISP takes two pixels a clock by default (ISP_L1: one, ISP_L4: four) and keeps the translucent and punch-through layers; ISP_NOSORT, an area experiment that is NOT for a build meant to show a game, drops them: the games' windows, logos and sprites are drawn with those layers)
-    dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS), .VID_LONG(VID_LONG)
+    dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS), .VID_LONG(VID_LONG), .CPU_X(CPU_X)
 `ifdef ISP_L1
              , .ISP_L(1)
 `elsif ISP_L4
@@ -166,7 +168,7 @@ module dc_sys #(
              , .VID_FD(1024), .VID_URG(768)                 // the read-out's FIFO: six lines of a 640 pixel picture, urgent (first in line for the memory) below 4.8 of them: it ran dry under a heavy render (black lines)
 `endif
              ) u_top (
-        .clk, .rst_n(core_rst_n), .man_rst_n,
+        .clk, .clk_cpu, .rst_n(core_rst_n), .man_rst_n,
         .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,
         .ram_wr_req, .ram_wr_addr, .ram_wr_data, .ram_wr_be, .ram_wr_burst, .ram_wr_last, .ram_wr_ready,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,

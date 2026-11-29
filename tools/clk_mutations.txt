@@ -1,0 +1,7 @@
+dqldd_no_free @@ sh4_core.sv @@ assign dq_ldd    = ((qc != '0) | (~pzw & (f_stale == 3'd0))) & (~dq_v | (dec_take & d_last)); @@ assign dq_ldd    = ((qc != '0) | (~pzw & (f_stale == 3'd0))); @@ rand
+dqldd_no_queue @@ sh4_core.sv @@ assign dq_ldd    = ((qc != '0) | (~pzw & (f_stale == 3'd0))) & @@ assign dq_ldd    = ((~pzw & (f_stale == 3'd0))) & @@ sys
+ldir_sel_swapped @@ sh4_core.sv @@ assign ld_ir = (qc == '0) ? hw[off_r[1:0]] : q_h[qh]; @@ assign ld_ir = (qc != '0) ? hw[off_r[1:0]] : q_h[qh]; @@ rand
+ldpz_sel_swapped @@ sh4_core.sv @@ assign ld_pz = (qc == '0) ? 1'b0 : q_pz[qh]; @@ assign ld_pz = (qc == '0) ? q_pz[qh] : 1'b0; @@ sys
+dqpc_not_loaded @@ sh4_core.sv @@ if (dq_ldd) begin dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc; end @@ if (dq_ldd) begin dq_ir <= ld_ir; dq_pz <= ld_pz; end @@ rand
+xbusy_late @@ sh4_core.sv @@ x_busy_q <= x_start | (x_cnt == 2'd2); @@ x_busy_q <= x_start; @@ sys
+xfire_early @@ sh4_core.sv @@ x_fire_q <= (x_cnt == 2'd2); @@ x_fire_q <= (x_cnt == 2'd1); @@ sys

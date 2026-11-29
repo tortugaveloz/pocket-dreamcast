@@ -272,9 +272,9 @@ module core_top (
   ////////////////////////////////////////////////////////////////////////////////////////
   // Clocks
 
-  wire clk, clkp, clk_dram, pll_sys_locked;
+  wire clk, clkp, clk_dram, clk_cpu, pll_sys_locked;
   wire clk_vid, clk_vid_90, pll_vid_locked;
-  dc_pll u_pll (.refclk(clk_74a), .clk(clk), .clkp(clkp), .clk_dram(clk_dram), .locked(pll_sys_locked),
+  dc_pll u_pll (.refclk(clk_74a), .clk(clk), .clkp(clkp), .clk_dram(clk_dram), .clk_cpu(clk_cpu), .locked(pll_sys_locked),
                 .clk_vid(clk_vid), .clk_vid_90(clk_vid_90), .locked_vid(pll_vid_locked));
 
   wire pll_locked_s74;
@@ -546,7 +546,7 @@ module core_top (
 `else
   dc_pocket u_dc (
 `endif
-      .clk(clk), .clkp(clkp), .clk_dram(clk_dram), .rst_n(rst_n), .man_rst_n(1'b1),      // (never a manual reset: EXPEVT would read 0x20 and the BIOS take its manual-reset path, which waits)
+      .clk(clk), .clkp(clkp), .clk_dram(clk_dram), .clk_cpu(clk_cpu), .rst_n(rst_n), .man_rst_n(1'b1),      // (never a manual reset: EXPEVT would read 0x20 and the BIOS take its manual-reset path, which waits)
       .clk_74a(clk_74a), .slots_done(slots_done && reset_n),     // (the CPU waits for the Pocket's Reset Exit as well)
       .dram_a(dram_a), .dram_ba(dram_ba), .dram_dq(dram_dq), .dram_dqm(dram_dqm), .dram_clk(dram_clk),
       .dram_cke(dram_cke), .dram_ras_n(dram_ras_n), .dram_cas_n(dram_cas_n), .dram_we_n(dram_we_n),

@@ -258,6 +258,7 @@ module dc_bringup #(
     input  wire         clk,
     input  wire         clkp,
     input  wire         clk_dram,
+    input  wire         clk_cpu,
     input  wire         rst_n,
     input  wire         man_rst_n,
     input  wire         clk_74a,

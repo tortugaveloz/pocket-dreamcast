@@ -10,6 +10,7 @@ module dc_pocket #(
 ) (
     input  wire         clk,
     input  wire         clkp,
+    input  wire         clk_cpu,                // the SH-4's clock (CPU_X: the build with the CPU on its own clock; otherwise unused)
     input  wire         clk_dram,
     input  wire         rst_n,
     input  wire         man_rst_n,
@@ -70,6 +71,11 @@ module dc_pocket #(
     output wire  [15:0] dbg_vm,
     output wire         ready
 );
+`ifdef CPU_X
+    localparam bit CPU_X_P = 1'b1;
+`else
+    localparam bit CPU_X_P = 1'b0;
+`endif
 `ifdef DBG_OVERLAY
     localparam bit OBS_P = 1'b1;                    // the CPU's program counter is observed (the overlay of the picture)
 `elsif DBG_PC
@@ -140,7 +146,7 @@ module dc_pocket #(
     wire run = run_l;
     // ---- the console
     wire sd_ready;
-    dc_sys #(.FIPR_SER(FIPR_SER), .OBS(OBS_P), .T_INIT(T_INIT), .VID_LONG(1'b1)) u_sys (.clk, .rst_n, .man_rst_n, .run(run && vm_ready),
+    dc_sys #(.FIPR_SER(FIPR_SER), .OBS(OBS_P), .T_INIT(T_INIT), .VID_LONG(1'b1), .CPU_X(CPU_X_P)) u_sys (.clk, .clk_cpu, .rst_n, .man_rst_n, .run(run && vm_ready),
         .sdram_ready(sd_ready),
         .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,

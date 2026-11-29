@@ -20,6 +20,19 @@ if [ -n "$BRINGUP" ]; then
   echo 'set_global_assignment -name VERILOG_MACRO "BRINGUP=1"' >> $D/project/dreamcast.qsf
   echo "set_global_assignment -name VERILOG_MACRO \"BIOS_HASH=$(python3 -I $T/tools/bringup_hash.py "$BRINGUP")\"" >> $D/project/dreamcast.qsf
 fi
+# CPU_X=1: the SH-4 on its own PLL clock (rtl/sh4_cdc.sv crosses the bus; CPU_MHZ = 1000/N for the 1000 MHz VCO, default 111.111111; for another VCO give VCO_MHZ too)
+if [ -n "$CPU_X" ]; then
+  echo 'set_global_assignment -name VERILOG_MACRO "CPU_X=1"' >> $D/project/dreamcast.qsf
+  [ -n "$CPU_MHZ" ] && sed -i "s/\"111.111111 MHz\"/\"$CPU_MHZ MHz\"/" $D/target/dc_pll.v
+  # the CPU's clock is asynchronous to the others (its crossings are Gray-coded queues and two-flop synchronisers)
+  python3 - $D/target/core_constraints.sdc <<'PY'
+import sys
+p = sys.argv[1]; t = open(p).read()
+k = " -group { ic|u_pll|pll_sys|general[2].gpll~PLL_OUTPUT_COUNTER|divclk } \\\n"
+assert k in t
+open(p, 'w').write(t.replace(k, k + " -group { ic|u_pll|pll_sys|general[3].gpll~PLL_OUTPUT_COUNTER|divclk } \\\n"))
+PY
+fi
 [ -n "$AICA_NULL" ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_NULL=1"' >> $D/project/dreamcast.qsf       # the console without the sound block (docs/apf.md)
 # the cuts that make room for the real sound block (docs/audio-cuts.md): each one on unless its CUT_* is 0; the build with AICA_NULL has no sound block and none of them
 if [ -z "$AICA_NULL" ]; then

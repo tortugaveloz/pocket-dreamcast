@@ -806,7 +806,8 @@ module sh4_core
   logic        x_is_nmi;
   logic        lvl_ok, irq_ok, irq_go, fpx_go;
   logic        boundary;
-  assign x_busy = (x_cnt != 2'd0);
+  logic x_busy_q, x_fire_q;                               // x_cnt != 0 and x_cnt == 1 as registers of their own (wide fan-out: the enables of the exception sequence's registers, the issue)
+  assign x_busy = x_busy_q;
   // 'the pipeline is empty', conservatively and registered: true one cycle after it was empty and nothing was issued
   logic pe_r;
   always_ff @(posedge clk) pe_r <= ~rst_any & ~e.v & ~m.v & ~w_p0.en & ~w_p1.en & ~m_p0.en & ~m_p1.en & ~iss;
@@ -830,7 +831,7 @@ module sh4_core
   assign fpx_go   = fpu_exc_v & ~x_busy & pipe_empty & ~take;
   assign fpu_exc_ack = x_start & fpx_go;
   assign x_start  = ~x_busy & (take | fpx_go | irq_go);
-  assign x_fire   = (x_cnt == 2'd1);
+  assign x_fire   = x_fire_q;
   assign sleeping = sleep_q;
   logic [31:0] x_vec;
   assign x_vec = (x_kind == 2'd2) ? 32'hA000_0000 : (vbr + x_offv);
@@ -894,6 +895,11 @@ module sh4_core
   logic byp;
   assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
   assign dq_load   = ((qc != '0) | byp) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start;
+  // The DQ register's data (dq_ir, dq_pz, dq_pc) loads whenever the register is free (or its halfword leaves) and a halfword could come from
+  // the queue or from a response (qc == 0 and the response's own halfword is selected: ld_ir); whether one really does (the response's
+  // hit, late: the tag array's read-out, its compare) only sets dq_v. Without a halfword the data is not looked at (dq_v = 0).
+  logic dq_ldd;
+  assign dq_ldd    = ((qc != '0) | (~pzw & (f_stale == 3'd0))) & (~dq_v | (dec_take & d_last));
   // the queue count for both values of the (late) response flag, selected last
   // ... and for both values of 'iss' (where no redirect or exception start is acting: the branch that updates qc)
   logic dt_base, dc_i0, dc_i1;  logic [QB:0] qc_00, qc_01, qc_10, qc_11;      // qc_<response><iss>
@@ -921,8 +927,8 @@ module sh4_core
              (x[15:12] == 4'h0 && x[7:0] == 8'h23) | (x[15:12] == 4'h0 && x[7:0] == 8'h03) |                // BRAF BSRF
              (x[15:12] == 4'h4 && (x[7:0] == 8'h2B || x[7:0] == 8'h0B)) | (x == 16'h000B) | (x == 16'h002B);  // JMP JSR RTS RTE
   endfunction
-  assign ld_ir = byp ? hw[off_r[1:0]] : q_h[qh];
-  assign ld_pz = byp ? 1'b0 : q_pz[qh];
+  assign ld_ir = (qc == '0) ? hw[off_r[1:0]] : q_h[qh];
+  assign ld_pz = (qc == '0) ? 1'b0 : q_pz[qh];
   assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
   // (from the queue only: a halfword that comes straight from a response is predicted in DEC)
   assign pq = BP & (qc != '0) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start & ~q_pz[qh] & ~ld_ds &
@@ -952,7 +958,7 @@ module sh4_core
       vbr <= 32'd0; reg_expevt <= rst_n ? 12'h20 : 12'h0;
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
       qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
-      sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
+      sleep_q <= 1'b0; x_cnt <= 2'd0; x_busy_q <= 1'b0; x_fire_q <= 1'b0; fp_ser_act <= 1'b0;
       rr_e_v <= 1'b0; rr_i_v <= 1'b0; rr_keep <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
@@ -1039,6 +1045,8 @@ module sh4_core
       // ---------------------------------------------------------------- exception sequence
       if (x_start) begin x_cnt <= 2'd2; sleep_q <= 1'b0; end
       else if (x_busy) x_cnt <= x_cnt - 2'd1;
+      x_busy_q <= x_start | (x_cnt == 2'd2);
+      x_fire_q <= (x_cnt == 2'd2);
       // (the sequence's registers load in every clock the sequence is idle, not only in the one that starts it: nothing reads them before
       //  x_fire, and the clock enable is then one term, not take / fpx_go / irq_go behind it)
       if (!x_busy) begin
@@ -1087,10 +1095,11 @@ module sh4_core
       // DEC state
       if (x_start || (fe_redir && !dq_keep)) dec_ds <= 1'b0;
       else if (dec_take && d_last) dec_ds <= dp.dly;
+      if (dq_ldd) begin dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc; end
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
       else if (dq_load) begin
         dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
-        dq_v <= 1'b1; dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc;
+        dq_v <= 1'b1;
       end else if (dec_take) begin
         if (d_last) dq_v <= 1'b0; else dstep <= dstep + 3'd1;
         dq_res <= 1'b0;

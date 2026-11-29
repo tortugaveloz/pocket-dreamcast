@@ -74,13 +74,14 @@ struct View64 {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    std::string img; int seed = 1, ntiles = 6, lat = 6, walker = -1, tamode = -1; uint64_t maxcyc = 3000000; bool verbose = false;
+    std::string img; int seed = 1, ntiles = 6, lat = 6, walker = -1, tamode = -1; uint64_t maxcyc = 3000000; bool verbose = false; int cpuper = 9000;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a.rfind("+seed=", 0) == 0) seed = atoi(a.c_str() + 6);
         else if (a.rfind("+tiles=", 0) == 0) ntiles = atoi(a.c_str() + 7);
         else if (a.rfind("+maxcyc=", 0) == 0) maxcyc = strtoull(a.c_str() + 8, 0, 10);
         else if (a.rfind("+lat=", 0) == 0) lat = atoi(a.c_str() + 5);
+        else if (a.rfind("+cpuper=", 0) == 0) cpuper = atoi(a.c_str() + 8);       // the CPU clock's period in ps (a build with CPU_X=1; the console's is 10000)
         else if (a.rfind("+walker=", 0) == 0) walker = atoi(a.c_str() + 8);
         else if (a.rfind("+ta=", 0) == 0) tamode = atoi(a.c_str() + 4);
         else if (a == "+v") verbose = true;
@@ -573,7 +574,16 @@ int main(int argc, char **argv) {
 
     // ---- run
     Vdc_top *m = new Vdc_top;
-    auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
+    // two clocks (CPU_X): the console's clock in 10000 ps steps, the CPU's `cpuper` ps, rising edges together at time 0; `clk_lo` / `clk_hi`
+    // bring the CPU clock up to the console's edge (events strictly before it first, a simultaneous one together with it)
+    uint64_t t_bus = 0, t_cpu = 0; bool cpu_lvl = false;                      // (t_cpu: the time of the next CPU edge, to a level that is the opposite of cpu_lvl)
+    auto cpu_to = [&](uint64_t until) {
+        while (t_cpu < until) { cpu_lvl = !cpu_lvl; m->clk_cpu = cpu_lvl; m->eval(); t_cpu += cpu_lvl ? cpuper - cpuper / 2 : cpuper / 2; }
+    };
+    auto clk_lo = [&]() { t_bus += 5000; cpu_to(t_bus); m->clk = 0; if (t_cpu == t_bus) { cpu_lvl = !cpu_lvl; m->clk_cpu = cpu_lvl; t_cpu += cpu_lvl ? cpuper - cpuper / 2 : cpuper / 2; } m->eval(); };
+    auto clk_hi = [&]() { t_bus += 5000; cpu_to(t_bus); m->clk = 1; if (t_cpu == t_bus) { cpu_lvl = !cpu_lvl; m->clk_cpu = cpu_lvl; t_cpu += cpu_lvl ? cpuper - cpuper / 2 : cpuper / 2; } m->eval(); };
+    m->clk_cpu = 0; m->clk = 0; t_cpu = 0;
+    auto tick = [&]() { clk_lo(); main_time++; clk_hi(); main_time++; };
 #ifdef SYS
     m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 1; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0;
     m->vram_rd_ready = 0; m->vram_rd_valid = 0; m->vram_wr_ready = 0; m->pad_dq_i = 0;
@@ -658,11 +668,11 @@ int main(int argc, char **argv) {
           chip.step((long)cyc, m->pad_cke, m->pad_ras_n, m->pad_cas_n, m->pad_we_n, m->pad_ba, m->pad_a, m->pad_dqm, m->pad_dq_oe, m->pad_dq_o, dq,
                     [&](const char *e) { if (chip_err++ < 10) printf("cyc %llu: SDRAM chip: %s\n", (unsigned long long)cyc, e); });
           m->pad_dq_i = dq; }
-        m->clk = 0; m->eval();
+        clk_lo();
         if (m->ld_req && m->ld_ready) ld_acc = true;
 #else
         m->snd_ack = 0;
-        m->clk = 0; m->eval();
+        clk_lo();
         if (m->snd_req) {
             uint32_t acc = m->snd_addr | m->snd_we << 20 | m->snd_be << 21 | (m->snd_we ? m->snd_wdata : 0) << 23;
             if (snd_wait < 0) { snd_rng = snd_rng * 1664525u + 1013904223u; snd_wait = (snd_rng >> 24) & 3; snd_acc = acc; }
@@ -724,7 +734,7 @@ int main(int argc, char **argv) {
             if (a == 0x1FFF0000) { done = true; exit_code = (m->ext_wr_be & 0x0F) ? (uint32_t)m->ext_wr_data : (uint32_t)(m->ext_wr_data >> 32); }
         }
 #endif
-        m->clk = 1; m->eval(); main_time += 2; cyc++;
+        clk_hi(); main_time += 2; cyc++;
     }
     for (int k = 0; k < 100; k++) tick();
 #ifdef SYS

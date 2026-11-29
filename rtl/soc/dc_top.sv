@@ -36,9 +36,11 @@ module dc_top #(
     parameter bit VID_LONG   = 1'b0,             // the read-out asks for 32-beat reads of the video memory (dc_vmem's long read)
     parameter int VID_FD     = 256,              // the video read-out FIFO's depth in beats (gpu_fbread)
     parameter int VID_URG    = 64,               // ... and the fill below which its reads are urgent
-    parameter int VID_XSH    = 0                 // extra lines of vertical blanking: SPG_LOAD.vcount >> VID_XSH (0: none; gpu_spg)
+    parameter int VID_XSH    = 0,                // extra lines of vertical blanking: SPG_LOAD.vcount >> VID_XSH (0: none; gpu_spg)
+    parameter bit CPU_X      = 1'b0              // 1: the SH-4 runs on its own clock `clk_cpu` (sh4_cdc.sv crosses the bus); 0: on `clk`
 ) (
     input  logic        clk,
+    input  logic        clk_cpu,                 // the CPU's clock (CPU_X = 1; otherwise unused)
     input  logic        rst_n,
     input  logic        man_rst_n,
     // ---- main RAM (area 3), 16 MiB
@@ -177,12 +179,46 @@ module dc_top #(
     logic        trc_v;
     logic [31:0] trc_pc;
     always_ff @(posedge clk) nmi_q <= nmi_in;
-    sh4_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_cpu (
-        .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0), .oc_inv(sb_nrm_in[14]),
-        .irq_req, .irq_lvl, .irq_code, .nmi_req(nmi_q), .nmi_bl_en(1'b0), .irq_ack, .irq_ack_nmi, .sleeping,
-        .rd_req, .rd_addr, .rd_addr_d, .rd_addr_i, .rd_burst_d, .rd_burst_i, .rd_pick_d, .rd_burst, .rd_ready, .rd_valid, .rd_data, .rd_last,
-        .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready,
-        .ret_n, .dbg_pc, .dbg_st, .trc_v, .trc_pc);
+    generate if (!CPU_X) begin : g_cpu1
+        sh4_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_cpu (
+            .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0), .oc_inv(sb_nrm_in[14]),
+            .irq_req, .irq_lvl, .irq_code, .nmi_req(nmi_q), .nmi_bl_en(1'b0), .irq_ack, .irq_ack_nmi, .sleeping,
+            .rd_req, .rd_addr, .rd_addr_d, .rd_addr_i, .rd_burst_d, .rd_burst_i, .rd_pick_d, .rd_burst, .rd_ready, .rd_valid, .rd_data, .rd_last,
+            .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready,
+            .ret_n, .dbg_pc, .dbg_st, .trc_v, .trc_pc);
+    end else begin : g_cpu2
+        // the CPU on its own clock: reset synchronised there, the bus through sh4_cdc, the status signals through small crossings
+        logic [1:0] crs, cmr;
+        always_ff @(posedge clk_cpu) begin crs <= {crs[0], rsync[1]}; cmr <= {cmr[0], mrst_q}; end
+        wire c_rst = ~crs[1];
+        logic        x_rd_req, x_rd_burst, x_rd_ready, x_rd_valid, x_rd_last;
+        logic [28:0] x_rd_addr;
+        logic [63:0] x_rd_data;
+        logic        x_wr_req, x_wr_burst, x_wr_last, x_wr_ready;
+        logic [28:0] x_wr_addr;
+        logic [63:0] x_wr_data;
+        logic [7:0]  x_wr_be;
+        logic        x_irq_req, x_nmi, x_inv, x_sleeping, x_irq_ack, x_irq_ack_nmi;
+        logic [15:0] x_pay;
+        logic [28:0] x_rd_addr_d, x_rd_addr_i; logic x_rd_burst_d, x_rd_burst_i, x_rd_pick_d;
+        sh4_cdc_irq u_irq (.sc(clk), .s_rst(rst), .s_req(irq_req), .s_pay({irq_lvl, irq_code}), .s_nmi(nmi_q), .s_inv(sb_nrm_in[14]),
+            .cc(clk_cpu), .c_rst, .c_req(x_irq_req), .c_pay(x_pay), .c_nmi(x_nmi), .c_inv(x_inv));
+        sh4_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_cpu (
+            .clk(clk_cpu), .rst_n(crs[1]), .man_rst_n(cmr[1]), .big_endian(1'b0), .oc_inv(x_inv),
+            .irq_req(x_irq_req), .irq_lvl(x_pay[15:12]), .irq_code(x_pay[11:0]), .nmi_req(x_nmi), .nmi_bl_en(1'b0), .irq_ack(x_irq_ack), .irq_ack_nmi(x_irq_ack_nmi), .sleeping(x_sleeping),
+            .rd_req(x_rd_req), .rd_addr(x_rd_addr), .rd_addr_d(x_rd_addr_d), .rd_addr_i(x_rd_addr_i), .rd_burst_d(x_rd_burst_d), .rd_burst_i(x_rd_burst_i), .rd_pick_d(x_rd_pick_d),
+            .rd_burst(x_rd_burst), .rd_ready(x_rd_ready), .rd_valid(x_rd_valid), .rd_data(x_rd_data), .rd_last(x_rd_last),
+            .wr_req(x_wr_req), .wr_addr(x_wr_addr), .wr_data(x_wr_data), .wr_be(x_wr_be), .wr_burst(x_wr_burst), .wr_last(x_wr_last), .wr_ready(x_wr_ready),
+            .ret_n, .dbg_pc, .dbg_st, .trc_v, .trc_pc);
+        sh4_cdc u_cdc (.cc(clk_cpu), .c_rst, .sc(clk), .s_rst(rst),
+            .c_rd_req(x_rd_req), .c_rd_addr(x_rd_addr), .c_rd_burst(x_rd_burst), .c_rd_ready(x_rd_ready), .c_rd_valid(x_rd_valid), .c_rd_data(x_rd_data), .c_rd_last(x_rd_last),
+            .c_wr_req(x_wr_req), .c_wr_addr(x_wr_addr), .c_wr_data(x_wr_data), .c_wr_be(x_wr_be), .c_wr_burst(x_wr_burst), .c_wr_last(x_wr_last), .c_wr_ready(x_wr_ready),
+            .s_rd_req(rd_req), .s_rd_addr(rd_addr), .s_rd_burst(rd_burst), .s_rd_ready(rd_ready), .s_rd_valid(rd_valid), .s_rd_data(rd_data), .s_rd_last(rd_last),
+            .s_wr_req(wr_req), .s_wr_addr(wr_addr), .s_wr_data(wr_data), .s_wr_be(wr_be), .s_wr_burst(wr_burst), .s_wr_last(wr_last), .s_wr_ready(wr_ready));
+        assign rd_addr_d = rd_addr; assign rd_addr_i = rd_addr; assign rd_burst_d = rd_burst; assign rd_burst_i = rd_burst; assign rd_pick_d = 1'b1;
+        sh4_cdc_st u_sl (.sc(clk), .d(x_sleeping), .q(sleeping));
+        assign irq_ack = x_irq_ack; assign irq_ack_nmi = x_irq_ack_nmi;
+    end endgenerate
 
     // ============================================================================================ GPU
     logic        reg_we, reg_re;
