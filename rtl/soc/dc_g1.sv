@@ -67,6 +67,10 @@ module dc_g1 (
     logic [31:0] dma_len;                       // as written (the unit never changes it)
     logic [31:0] gd_lend;                       // GDLEND (0x5F74F8): bytes done; the bytes left are dma_len - gd_lend, GDSTARD (0x5F74F4) is the start address + gd_lend
     logic        dma_dir, dma_en, dma_go, dma_busy;
+    // what the progress registers show: whole 32-byte units, and while the transfer runs one sector behind the writes (a reader that follows them never meets a
+    // half-written cache line or a word still on its way to the RAM); the exact count once it is over
+    wire  [31:0] gd_beh   = (gd_lend > 32'd2048) ? gd_lend - 32'd2048 : 32'd0;
+    wire  [31:0] gd_shown = (dma_busy ? gd_beh : gd_lend) & 32'h01FFFFE0;
     logic        dfin, dwt;                     // gd_lend >= dma_len, registered; the first clock of G_DB has passed
     logic [7:0]  dtype, ntoc, nsess;
     logic        pres_q;
@@ -112,8 +116,8 @@ module dc_g1 (
         else if (a_den)  p_rdata = {31'd0, dma_en};
         else if (a_dgo)  p_rdata = {31'd0, dma_busy};
         else if (a_bpst) p_rdata = 32'd3;                                  // the bus protection's check: passed
-        else if (a_ard)  p_rdata = {3'd0, dma_a, 5'd0} + (gd_lend & 32'h01FFFFE0);   // (whole 32-byte units, like GDLEND: a reader that follows it never meets a half-written cache line)
-        else if (a_lend) p_rdata = gd_lend & 32'h01FFFFE0;
+        else if (a_ard)  p_rdata = {3'd0, dma_a, 5'd0} + gd_shown;   // (whole 32-byte units, like GDLEND: a reader that follows it never meets a half-written cache line)
+        else if (a_lend) p_rdata = gd_shown;
     end
 
     // ---------------------------------------------------------------------------------------- one beat of the aux space
