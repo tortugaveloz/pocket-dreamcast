@@ -431,7 +431,36 @@ module dc_top #(
         end
         if (rst) begin ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0; ob_dwait <= 1'b0; end
     end
-`ifdef DBG_VID
+`ifdef DBG_BW
+    // the video memory's traffic over windows of 2^27 clocks (1.3 s), as the last window's figures, each count in units of 512 events (saturating at 255):
+    //   {long reads (the read-out), v32 bursts, v64 bursts, single reads, v32 write bursts, v64 write bursts, single write beats, clocks with a read outstanding in units of 2^19}
+    logic [26:0] bw_t;
+    logic [8:0]  bw_s [7];
+    logic [7:0]  bw_c [8];
+    logic [7:0]  bw_o [8];
+    logic        bw_busy;
+    wire         bw_ra = vram_rd_req && vram_rd_ready;
+    wire         bw_wa = vram_wr_req && vram_wr_ready;
+    wire [6:0]   bw_ev = {bw_wa && !vram_wr_burst,
+                          bw_wa && vram_wr_burst && vram_wr_last && !vram_wr_v32,
+                          bw_wa && vram_wr_burst && vram_wr_last && vram_wr_v32,
+                          bw_ra && !vram_rd_burst,
+                          bw_ra && vram_rd_burst && !vram_rd_v32,
+                          bw_ra && !vram_rd_long && vram_rd_burst && vram_rd_v32,
+                          bw_ra && vram_rd_long};
+    always_ff @(posedge clk) begin
+        bw_t <= bw_t + 27'd1;
+        if (bw_ra) bw_busy <= 1'b1; else if (vram_rd_valid && vram_rd_last) bw_busy <= 1'b0;
+        for (int i = 0; i < 7; i++) if (bw_ev[i]) begin
+            bw_s[i] <= bw_s[i] + 9'd1;
+            if (bw_s[i] == 9'd511 && bw_c[i] != 8'hFF) bw_c[i] <= bw_c[i] + 8'd1;
+        end
+        if (bw_busy && bw_t[18:0] == 19'd0 && bw_c[7] != 8'hFF) bw_c[7] <= bw_c[7] + 8'd1;
+        if (&bw_t) for (int i = 0; i < 8; i++) begin bw_o[i] <= bw_c[i]; bw_c[i] <= '0; if (i < 7) bw_s[i] <= '0; end
+        if (rst) begin for (int i = 0; i < 8; i++) begin bw_c[i] <= '0; bw_o[i] <= '0; if (i < 7) bw_s[i] <= '0; end bw_busy <= 1'b0; end
+    end
+    assign dbg_s = {bw_o[0], bw_o[1], bw_o[2], bw_o[3], bw_o[4], bw_o[5], bw_o[6], bw_o[7]};
+`elsif DBG_VID
     // the arbiters' state at the first late pixel of a run: {gpu_top's read channel (rd_own, requests, urgent, ...), dc_vram_arb's (write queue, read pending, busy, lock)}
     logic [23:0] late_snap;
     always_ff @(posedge clk) if (vid_uf && ob_ug > 16'd1500) late_snap <= {gpu_dbg, arb_dbg};
