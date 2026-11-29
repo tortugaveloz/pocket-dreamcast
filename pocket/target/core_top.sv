@@ -679,6 +679,13 @@ module core_top (
                     .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = m_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
+`elsif VID_TEST
+  // (experiment) colour bars in place of the picture, through the same output path (the game keeps running behind): bars that shift or drop out
+  // show a fault of the output (the pixel FIFO to the Pocket's clock), clean bars one of the picture's read-out
+  wire        v_ce = vid_ce, v_hs = vid_hs, v_vs = vid_vs, v_de = vid_de;
+  reg [9:0]   t_x = 10'd0;
+  always @(posedge clk) if (v_ce) t_x <= v_de ? t_x + 10'd1 : 10'd0;
+  wire [23:0] v_rgb = {t_x[7] ? 8'hD0 : 8'h40, t_x[6] ? 8'hD0 : 8'h40, t_x[5] ? 8'hD0 : 8'h40};
 `else
   wire        v_ce = vid_ce, v_hs = vid_hs, v_vs = vid_vs, v_de = vid_de;
   wire [23:0] v_rgb = vid_rgb;
