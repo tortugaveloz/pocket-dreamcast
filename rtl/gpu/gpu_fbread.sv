@@ -187,7 +187,11 @@ module gpu_fbread #(
     wire         ls     = ce && win && !lact;   // the first pixel enable of a line's window
     wire         fits   = {1'b0, r_xs[9:1]} + 11'd10 <= 11'(FD - 40);      // a line (in beats, with the half beats at its ends) fits the FIFO with room to spare
     wire         worth  = r_xs[9:5] != 5'd0;                                  // (a line of 32 words or more: a shorter one is over before a repeat could matter)
+`ifdef NOCONCEAL
+    wire         clx    = 1'b0;                                              // (experiment) no concealment: a late line shows black or shifted
+`else
     wire         clx    = ls ? (fits && worth && !nl0 && (nlast == '0 || drain)) : cl;
+`endif
     wire         pdx_c  = ls ? 1'b0 : pdx;
     wire         xi_step = ce && win && (!r_pd || pdx_c);
     wire         cl_end = clx && (lw == 10'd0 || (xi_step && xi + 10'd1 >= lw));
