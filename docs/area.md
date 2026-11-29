@@ -122,6 +122,37 @@ FIPR_SER=1 saves 1005 ALMs, 4 DSP blocks and 2 M10K for 11 more cycles per FIPR 
 error bound of the manual; docs/fpu.md). Before this work the only setting was the dot unit, at 18 / 22 cycles. Which one to
 build is the user's decision.
 
+## Area round 2026-11-29 (branch area-cpu): sh4_top, FIPR_SER=1, OBS=0, `quartus/top.sdc`, balanced, seeds 1-4
+
+The CPU as the Pocket build uses it, at c50a805 (the start of the round) and after it: **5928.5 ALMs (5906-5946) -> 5757.8 (5742-5766),
+-170.7 ALMs (-2.9 %)**, registers 4548-4580 -> 4367-4440, worst setup over all corners +0.08 to +0.61 ns (before: +0.11 to +0.50),
+clock-to-clock hold +0.09 to +0.15 on every seed, 4 of 4 seeds close setup. (Hold on the virtual output pins of the standalone compile,
+the artefact described above, was -0.095 and -0.015 on two of the four seeds; it was +0.01 to +0.09 before; the whole-system build has no such pins.)
+The seed-to-seed spread of one design is about 20 ALMs and 0.4 ns, so the steps are listed with their effect in synthesis (ALUTs and
+registers of `quartus_map`, the whole of sh4_top: 7765 / 4387 at the start, 7502 / 4228 at the end).
+
+| change | map-level effect (ALUTs / registers of sh4_top) |
+|---|---|
+| QACR0 / QACR1 keep bits 4:2 (the reserved bits read 0); SSR keeps the 12 bits SR defines; TEA and TRA are written as the exception starts (no x_teav, x_has_tea, x_is_trapa, x_tra); the exception code travels as the 5 bits that differ (ecode_c / ecode_x); the trap number travels as the immediate down the store-data path (no tra field in uop_t / e / m) | -35 / -125, then -23 / -33 |
+| sh4_decode: one adder for every PC-relative address (BT BF BT/S BF/S BRA BSR, MOV.W / MOV.L @(disp,PC), MOVA) instead of four; the DEC redirect target (rr_id_tgt) takes it from the decoder | -161 / 0 (measured in the order applied, with SPC still written at the start) |
+| M stage: one PC adder (pc + 4 link register, pc + 2 for TRAPA, pc - 2 for a delay slot's SPC and the replay address) instead of three | -61 / 0 (the final tree with the three adders put back: 7563 against 7502 ALUTs) |
+| EX: one PC adder for the branch fall-through (pc + 4 / 2) and, for an FP instruction in a delay slot, the branch's address (pc - 2), which the FPU now holds as its exception PC (no fpu_exc_pc - 2 adder, no fp_isds) | -67 / 0 |
+
+Tried and not kept: SPC written as the exception starts (x_spcv gone: +37 ALUTs, -32 registers, no gain in ALMs); BRAF / BSRF's pc + 4
+from the decoder's adder (0 ALUTs). Equivalence of the decoder change: the old and the new decoder compared on all 65,536 opcodes at six PCs
+(`up`, `us`, `seq_last`: 0 mismatches).
+
+Behaviour that changed: only the read-back of reserved bits: QACR0 / QACR1 bits other than 4:2 and SSR bits other than
+MD RB BL FD M Q IMASK S T read 0 (they used to return what was written). The tests pin it (`cache1.S` 17-20, `fpe1.S` 50-52).
+
+Area-for-speed trades found and **not** applied (map-level figures on the final tree): `opa2 = opa` (one 4:1 forwarding mux fewer, but the
+address adder, the branch and the multiplier then share the select's fan-out with the ALU): -27 ALUTs; no `(* preserve *)` on the EX bundle
+(the per-byte select copies merge): -44 ALUTs, -17 registers; the FMA's C > P as one comparator after the product's normalisation mux
+instead of four in parallel (an estimate, about -35 ALMs; one LUT level on pm2 -> sw3, the path that fails in some seeds); FLOAT through the FMA instead of
+its own normaliser and rounder in sh4_fpu_misc (an estimate, about -100 ALMs; FLOAT takes 3 cycles more); DBR (32 flip-flops and a read-mux input; no game
+touches it, but it is architectural). The paths that fail in the seeds that do not close are in the FPU and the fetch redirect (pm2 -> sw3,
+tr_on -> fma in1, rr_e_v -> fe_redir -> fpc), not in anything changed here.
+
 ## History: stage A (the first version, not 100 MHz)
 
 The first version (5 stages, optional dual issue, decode and pair check in one stage) was 3810 ALMs single issue and 5018 dual
