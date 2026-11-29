@@ -651,6 +651,11 @@ module sh4_core
   //  MEM
   // =====================================================================================
   logic ex_any, ok, take;
+  // The M stage's one PC adder: pc + 4 (the link register of BSR / BSRF / JSR), pc + 2 (the trap's return address) or pc - 2 (the branch of a delay slot,
+  // for SPC and for the re-fetch of a replayed slot). An exception takes the trap's or the slot's choice whatever else the instruction is
+  // (a BSR in a delay slot is a slot-illegal exception), a replay is a load or store: no link.
+  logic [31:0] m_pcd;
+  always_comb m_pcd = m.pc + (m.exany ? (m.trapa ? 32'd2 : 32'hFFFF_FFFE) : m.wpr ? 32'd4 : 32'hFFFF_FFFE);
   assign ex_any = m.exany;
   assign take   = m.v & ex_any;
   assign ok     = m.v & ~ex_any & ~rp_v;
@@ -988,7 +993,7 @@ module sh4_core
       rp_v <= miss;
       if (dec_take && dq_res) rp_arm <= 1'b0;                    // the resumed micro-op has been decoded
       if (x_start) rp_arm <= 1'b0;
-      if (dr_mv | (m.v & m.st & ~ex_any & ~rp_v)) begin rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; end   // (the miss flag is late)
+      if (dr_mv | (m.v & m.st & ~ex_any & ~rp_v)) begin rp_pc <= m.isds ? m_pcd : m.pc; rp_ipc <= m.pc; rp_step <= m.sqs; end   // (the miss flag is late)
       if (miss) rp_arm <= 1'b1;
       if (rp_v) rp_wait <= 1'b1;
       if (rp_wait & ~rh_r & ~rp_v) rp_wait <= 1'b0;
@@ -1000,7 +1005,7 @@ module sh4_core
         if (m.mq_we) begin sr_m <= m.m_val; sr_q <= m.q_val; end
         if (m.clrs) sr_s <= 1'b0;
         if (m.sets) sr_s <= 1'b1;
-        if (m.wpr)  pr_r <= m.pc + 32'd4;
+        if (m.wpr)  pr_r <= m_pcd;
         if (m.rte) begin
           sr_md <= ssr[30]; sr_rb <= ssr[29]; sr_bl <= ssr[28]; sr_fd <= ssr[15];
           sr_m <= ssr[9]; sr_q <= ssr[8]; sr_imask <= ssr[7:4]; sr_s <= ssr[1]; sr_t <= ssr[0];
@@ -1038,7 +1043,7 @@ module sh4_core
         if (take) begin
           x_kind <= sr_bl ? 2'd2 : 2'd0;
           x_code <= m.trapa ? EX_TRAPA : ecode_x(m.ecode);
-          if (~sr_bl) spc <= m.trapa ? (m.pc + 32'd2) : m.isds ? (m.pc - 32'd2) : m.pc;    // SPC is written as the exception starts (kind 2, a manual reset, leaves it)
+          if (~sr_bl) spc <= (m.trapa | m.isds) ? m_pcd : m.pc;    // SPC is written as the exception starts (kind 2, a manual reset, leaves it)
           x_offv <= 32'h100; x_is_nmi <= 1'b0;
           // TEA of an address error: written as the exception starts (nothing reads it before x_fire; no exception handler runs before)
           if (~sr_bl & ~m.trapa & (m.ecode == ecode_c(EX_ADERR_R) || m.ecode == ecode_c(EX_ADERR_W))) reg_tea <= m.ea;
