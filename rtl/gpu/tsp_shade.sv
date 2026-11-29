@@ -283,14 +283,16 @@ module tsp_shade #(
             for (int i = 0; i < 4; i++) begin
                 logic [7:0] s, d, fs, fd;
                 s = s10_src[i]; d = ch(s10_dst, i);
-                case (sf10)
-                    3'd0: fs = 8'd0;   3'd1: fs = 8'hFF;  3'd2: fs = d;   3'd3: fs = ~d;
-                    3'd4: fs = sa;     3'd5: fs = ~sa;    3'd6: fs = da;  default: fs = ~da;
+                // factors 0..7: 0, 1, d (the destination / source colour), 1 - that, alpha of the source, 1 - that, alpha of the destination, 1 - that
+                // = a pick of {0, other colour, sa, da} inverted when the code's bit 0 is set
+                case (sf10[2:1])
+                    2'd0: fs = 8'd0;   2'd1: fs = d;   2'd2: fs = sa;   default: fs = da;
                 endcase
-                case (df10)
-                    3'd0: fd = 8'd0;   3'd1: fd = 8'hFF;  3'd2: fd = s;   3'd3: fd = ~s;
-                    3'd4: fd = sa;     3'd5: fd = ~sa;    3'd6: fd = da;  default: fd = ~da;
+                fs = fs ^ {8{sf10[0]}};
+                case (df10[2:1])
+                    2'd0: fd = 8'd0;   2'd1: fd = s;   2'd2: fd = sa;   default: fd = da;
                 endcase
+                fd = fd ^ {8{df10[0]}};
                 s11_s[i] <= s10({1'b0, s}); s11_fs[i] <= s10({1'b0, fs} + fs[7]);
                 s11_d[i] <= s10({1'b0, d}); s11_fd[i] <= s10({1'b0, fd} + fd[7]);
             end

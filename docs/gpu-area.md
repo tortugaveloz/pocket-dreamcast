@@ -254,3 +254,37 @@ parallel; no logic table and no multiplier outside a DSP block was found in eith
 Faster (docs/gpu.md 5f): radix-4 divider -13 clocks (+40 ALMs), earlier record start -3 (+10), record as the program's
 tail -9 (+20), next vertex taken in during the record -10 to -20 (+60), forwarding -8 (+80), second multiplier lane
 -25 (+350, +2 DSP).
+
+## 2026-11-29: ALM-reduction round (branch `area-gpu`)
+
+Measured with `gpu_top` at the Pocket build's parameters (`L=2 AUTOSORT=1 MODVOL=1 YUV=3 INTERIM=0 VLONG=1 VFD=1024 VURG=768 VXSH=3`),
+`tools/gpu_fits.sh`, balanced, seeds 1-3. Baseline (c50a805): 8,371 / 8,370 / 8,360 ALMs (mean 8,367), 11,100 registers, 158 M10K,
+52 DSP, worst setup +0.49 to +0.70 ns. Where the ALMs are (seed 1): `gpu_ta` 1,777, `tsp_front` 2,600 (of which `tsp_tcache` 1,187
+and `tsp_texel` 509), `isp_tile` 1,548, `gpu_top` own 966, `tsp_shade` 511, `gpu_video` 502, `gpu_olw` 306, `gpu_yuv` 162.
+
+What the fit reports say about how to save: the design is **combinational-ALUT bound**, not register bound. 13,221 ALUTs in 8,371
+ALMs, 2,553 of them 6-input functions (an ALM holds one) and 1,668 route-through ALUTs; registers pack into the ALMs the logic leaves
+free. Removing flip-flops therefore saves nothing, removing LUT logic does. Numbers (synthesis ALUT count, `quartus_map`, is a
+good guide for a change in logic only; its "ALMs needed" estimate is not, it moves with the register count):
+
+| Change | Result |
+|---|---|
+| ISP buffers, delay lines and the colour buffers read through the M10K's own output register (`altsyncram` with `outdata_reg_b`) instead of flip-flops behind the RAM (876 registers less in synthesis, estimate -329 ALMs) | **no gain in the fit**: 8,374 ALMs on seed 1 (baseline 8,371), setup 0.45 ns against 0.74: the fitter already packs those registers into the RAM's output register. Dropped. |
+| `tsp_front`: the victim's slot test `inuse[rr]` from the vector of 8 uses made by a loop over 14 stages, to the test of the one slot (same function) | -108 ALUT |
+| `tsp_tcache`: the fill's way from the same-set compares the engine makes anyway, not 16 compares of the quad | -28 ALUT |
+| `tsp_texel`: the twiddle's shift of the longer side's coordinate made once for the pair of sides (they are never both the longer one) instead of four times | -103 ALUT (`tsp_texel` 803 -> 700) |
+| `tsp_shade`: blend factor = pick of {0, colour, source alpha, destination alpha} then inversion | -21 ALUT, no change in the fit (8,368 mean against 8,367) |
+| whole `gpu_top` with `OPTIMIZATION_TECHNIQUE AREA` (not an RTL change: the global assignment) | -282 / -299 ALMs (8,085 / 8,068, -3.4 %) but setup -0.22 / -0.20 ns at 100 MHz: does not close. A per-entity `set_instance_assignment` and an `altera_attribute` on the module did not change the synthesis. |
+
+Fits of the kept changes (`gpu_top`, balanced, seeds 1 / 2 / 3; ALMs; worst setup over the four corners): baseline 8,371 / 8,370 / 8,360
+(mean 8,367; +0.67 / +0.70 / +0.49 ns); with `tsp_shade` 8,361 / 8,366 / 8,376 (8,368); with `tsp_front` and `tsp_tcache` 8,299 /
+8,322 / 8,289 (8,303); with `tsp_texel` as well (the branch tip) 8,275 / 8,258 / 8,254 (**8,262, -105 ALMs, -1.3 %**; +0.47 / +0.67 /
++0.14 ns, the worst path of every seed being the tile accelerator's scratch-RAM read into `pa`, which none of the changes touches). Registers,
+M10K (158) and DSP (52) are unchanged. Simulation: no cycle count of `tb_tcache` / `tb_front` changed.
+
+Tried and dropped (synthesis ALUTs): the two expansions of 16-bit texels in `tsp_texdec` as one (+10 each), one adder for the TA
+accumulator's four operations (+53), the ISP's second pair of setup subtractors as one (the tool had shared them), `+ 256` on the
+colour differences as a bit flip (the tool had done it), the mip offset as a table (-12). Ablation of the biggest logic (ALUTs, the whole
+function removed, so an upper bound of what a cheaper form could save): the TA's record beats (`eb` mux with its differences and masks) 516,
+the TA's shifter 266, ISP rasteriser's stepping 270, ISP bounding box 250, ISP candidate/previous-key compares 354, ISP depth normalisation
+160, table fog 112, tile-write address 176, texture-cache fill compares (`mset`/`mnx`/`cnx`) 216, colour products' sums 127, `bfin` 179.

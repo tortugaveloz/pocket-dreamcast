@@ -496,10 +496,11 @@ module tsp_front #(
     pst_t        ps;
     logic [1:0]  pb;                            // burst of the record
     logic [1:0]  pcnt;
-    logic [NS-1:0] inuse;
+    // the slot rr (the one the round-robin pointer is at) is used by a pixel in stages 2-15
+    logic        inuse_rr;
     always_comb begin
-        inuse = '0;
-        for (int s = 2; s <= 15; s++) if (vs[s] && !bgs[s]) inuse[sl[s]] = 1'b1;
+        inuse_rr = 1'b0;
+        for (int s = 2; s <= 15; s++) if (vs[s] && !bgs[s] && sl[s] == rr) inuse_rr = 1'b1;
     end
     // channel owner: 0 none, 1 parameters, 2 texel cache
     logic [1:0]  own;
@@ -523,7 +524,7 @@ module tsp_front #(
             case (ps)
                 P_IDLE: if (v1 && !bg1 && !hit1) begin
                     rr <= rr + 1'b1;
-                    if (!inuse[rr]) begin victim <= rr; sv[rr] <= 1'b0; pb <= '0; ps <= P_REQ; end
+                    if (!inuse_rr) begin victim <= rr; sv[rr] <= 1'b0; pb <= '0; ps <= P_REQ; end
                 end
                 P_REQ: if (vm_ready && own == 2'd0) begin pcnt <= '0; ps <= P_DATA; end
                 P_DATA: if (vm_valid && own == 2'd1) begin
@@ -538,6 +539,15 @@ module tsp_front #(
             endcase
         end
     end
+`ifndef SYNTHESIS
+    // the use of every slot, as the version before made it: the simulation checks the round-robin slot's against it
+    logic [NS-1:0] inuse_o;
+    always_comb begin
+        inuse_o = '0;
+        for (int s = 2; s <= 15; s++) if (vs[s] && !bgs[s]) inuse_o[sl[s]] = 1'b1;
+    end
+    always_ff @(posedge clk) if (!rst && inuse_o[rr] != inuse_rr) $error("tsp_front: slot use differs from the vector form");
+`endif
     assign idle = !v1 && vs == '0 && tc_idle && ps == P_IDLE;
 `ifdef TRACE
     always_ff @(posedge clk) begin
