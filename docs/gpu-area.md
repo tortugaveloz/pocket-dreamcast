@@ -276,6 +276,12 @@ good guide for a change in logic only; its "ALMs needed" estimate is not, it mov
 | `tsp_shade`: blend factor = pick of {0, colour, source alpha, destination alpha} then inversion | -21 ALUT, no change in the fit (8,368 mean against 8,367) |
 | whole `gpu_top` with `OPTIMIZATION_TECHNIQUE AREA` (not an RTL change: the global assignment) | -282 / -299 ALMs (8,085 / 8,068, -3.4 %) but setup -0.22 / -0.20 ns at 100 MHz: does not close. A per-entity `set_instance_assignment` and an `altera_attribute` on the module did not change the synthesis. |
 
+Fits of the kept changes (`gpu_top`, balanced, seeds 1 / 2 / 3; ALMs; worst setup over the four corners): baseline 8,371 / 8,370 / 8,360
+(mean 8,367; +0.67 / +0.70 / +0.49 ns); with `tsp_shade` 8,361 / 8,366 / 8,376 (8,368); with `tsp_front` and `tsp_tcache` 8,299 /
+8,322 / 8,289 (8,303); with `tsp_texel` as well (the branch tip) 8,275 / 8,258 / 8,254 (**8,262, -105 ALMs, -1.3 %**; +0.47 / +0.67 /
++0.14 ns, the worst path of every seed being the tile accelerator's scratch-RAM read into `pa`, which none of the changes touches). Registers,
+M10K (158) and DSP (52) are unchanged. Simulation: no cycle count of `tb_tcache` / `tb_front` changed.
+
 Tried and dropped (synthesis ALUTs): the two expansions of 16-bit texels in `tsp_texdec` as one (+10 each), one adder for the TA
 accumulator's four operations (+53), the ISP's second pair of setup subtractors as one (the tool had shared them), `+ 256` on the
 colour differences as a bit flip (the tool had done it), the mip offset as a table (-12). Ablation of the biggest logic (ALUTs, the whole
