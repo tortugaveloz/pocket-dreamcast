@@ -453,3 +453,7 @@ fr_inuse_late @@ tsp_front.sv @@ for (int s = 2; s <= 15; s++) if (vs[s] && !bgs
 tc_av_hit @@ tsp_tcache.sv @@ if (hv[j] && same[j]) begin av_f = 1'b1; avw_f = hw[j]; end @@ if (same[j]) begin av_f = 1'b1; avw_f = hw[j]; end @@ tcache @@ for s in 1 2 3 4 5 6; do ./build_tcache/Vtsp_tcache +seed=$s +n=20000 || exit 1; done
 tc_av_way @@ tsp_tcache.sv @@ avw_f = hw[j]; end @@ avw_f = !hw[j]; end @@ tcache @@ for s in 1 2 3 4 5 6; do ./build_tcache/Vtsp_tcache +seed=$s +n=20000 || exit 1; done
 tc_av_last @@ tsp_tcache.sv @@ if (hv[j] && same[j]) begin av_f = 1'b1; avw_f = hw[j]; end @@ if (hv[j] && same[j] && !av_f) begin av_f = 1'b1; avw_f = hw[j]; end @@ tcache @@ for s in 1 2 3 4 5 6; do ./build_tcache/Vtsp_tcache +seed=$s +n=20000 || exit 1; done
+tx_along_pick @@ tsp_texel.sv @@ sh = 20'(20'((ualong1 ? u : v) & ~msk1) << m1); @@ sh = 20'(20'(u & ~msk1) << m1); @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tx_along_g @@ tsp_texel.sv @@ g2[i] <= dil(10'(v & msk1), 1'b0) | (valong1 ? sh : 20'd0); @@ g2[i] <= dil(10'(v & msk1), 1'b0) | sh; @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tx_along_f @@ tsp_texel.sv @@ f2[i] <= dil(10'(u & msk1), 1'b1) | (ualong1 ? sh : 20'd0); @@ f2[i] <= dil(10'(u & msk1), 1'b1) | sh; @@ tex @@ ./build_texel/Vtsp_texel +seed=1
+tx_along_shift @@ tsp_texel.sv @@ & ~msk1) << m1); @@ & ~msk1) << (m1 + 4'd1)); @@ tex @@ ./build_texel/Vtsp_texel +seed=1

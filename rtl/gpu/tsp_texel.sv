@@ -97,10 +97,6 @@ module tsp_texel (
     function automatic logic [19:0] dil(input logic [9:0] x, input logic odd);
         logic [19:0] r; r = '0; for (int b = 0; b < 10; b++) r[2*b + (odd ? 1 : 0)] = x[b]; return r;
     endfunction
-    function automatic logic [19:0] twpart(input logic [10:0] c, input logic [3:0] m, input logic [10:0] msk,
-                                           input logic along, input logic odd);
-        return dil(10'(c & msk), odd) | (along ? 20'(20'(c & ~msk) << m) : 20'd0);
-    endfunction
     logic        v2;
     logic [19:0] f2 [2], g2 [2];
     logic [1:0]  sub2 [4];
@@ -114,8 +110,11 @@ module tsp_texel (
             u = vq1 ? u1[i] >> 1 : u1[i];
             v = vq1 ? w1[i] >> 1 : w1[i];
             if (tw1) begin
-                f2[i] <= twpart(u, m1, msk1, ualong1, 1'b1);
-                g2[i] <= twpart(v, m1, msk1, valong1, 1'b0);
+                // twpart's two halves with the one shifter: only the longer side's coordinate has its upper bits moved up (ualong1 and valong1 are never both set)
+                logic [19:0] sh;
+                sh = 20'(20'((ualong1 ? u : v) & ~msk1) << m1);
+                f2[i] <= dil(10'(u & msk1), 1'b1) | (ualong1 ? sh : 20'd0);
+                g2[i] <= dil(10'(v & msk1), 1'b0) | (valong1 ? sh : 20'd0);
             end else begin
                 f2[i] <= 20'(u1[i]);                // row-major is never VQ (tw1 covers it): the registers themselves
                 g2[i] <= 20'(w1[i] * rw1);          // into the multiplier
