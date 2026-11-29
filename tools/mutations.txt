@@ -11,9 +11,9 @@ delay_slot_killed @@ sh4_core.sv @@ e_kill <= br_redir & ~e.u.dly & @@ e_kill <=
 load_sign_ext_wrong @@ sh4_core.sv @@ sgn = |(m.lsb & {raw_ld[31], raw_ld[23], raw_ld[15], raw_ld[7]}); @@ sgn = 1'b0; @@ rand
 muls_w_unsigned @@ sh4_mul.sv @@ MU_MULSW, MU_MACW: begin a1 @@ MU_MACW: begin a1 @@ rand
 postinc_size_wrong @@ sh4_decode.sv @@ d.imm = (ir[1:0] == 2'd0) ? 32'd1 : (ir[1:0] == 2'd1) ? 32'd2 : 32'd4; @@ d.imm = (ir[1:0] == 2'd0) ? 32'd1 : (ir[1:0] == 2'd1) ? 32'd4 : 32'd4; @@ rand
-replay_slot_pc_wrong @@ sh4_core.sv @@ rp_pc <= m.isds ? m.pc - 32'd2 : m.pc; @@ rp_pc <= m.pc; @@ rand
-slot_illegal_spc @@ sh4_core.sv @@ m.isds ? (m.pc - 32'd2) : m.pc @@ m.isds ? m.pc : m.pc @@ sys
-trapa_spc_wrong @@ sh4_core.sv @@ spc <= m.trapa ? (m.pc + 32'd2) @@ spc <= m.trapa ? (m.pc + 32'd4) @@ sys
+replay_slot_pc_wrong @@ sh4_core.sv @@ rp_pc <= m.isds ? m_pcd : m.pc; @@ rp_pc <= m.pc; @@ rand
+slot_illegal_spc @@ sh4_core.sv @@ x_spcv <= (m.trapa | m.isds) ? m_pcd : m.pc; @@ x_spcv <= m.trapa ? m_pcd : m.pc; @@ sys
+trapa_spc_wrong @@ sh4_core.sv @@ m.exany ? (m.trapa ? 32'd2 @@ m.exany ? (m.trapa ? 32'd4 @@ sys
 bank_select_wrong @@ sh4_core.sv @@ assign bk = sr_md & sr_rb; @@ assign bk = sr_rb; @@ sys
 imask_compare @@ sh4_core.sv @@ assign lvl_ok = irq_in & (irq_lvl_r > sr_imask); @@ assign lvl_ok = irq_in & (irq_lvl_r >= sr_imask); @@ sys
 round_tie_to_even_dropped @@ sh4_fp_pkg.sv @@ up  = ~rm & guard & (sticky | m24[0]); @@ up  = ~rm & guard; @@ fp
@@ -64,6 +64,8 @@ tea_in_manual_reset @@ sh4_core.sv @@ if (~sr_bl & ~m.trapa & (m.ecode @@ if (~m
 tra_wrong_bits @@ sh4_core.sv @@ reg_tra <= m.wdat[7:0]; @@ reg_tra <= m.wdat[8:1]; @@ sys
 ssr_fd_wrong @@ sh4_core.sv @@ ssr_r <= {m.wdat[30:28], m.wdat[15], @@ ssr_r <= {m.wdat[30:28], m.wdat[14], @@ sys
 ecode_map_wrong @@ sh4_pkg.sv @@ ecode_x = {c[4], 2'b00, c[3], c[2], c[1], c[0], 5'd0}; @@ ecode_x = {c[4], 2'b00, c[3], c[2], c[0], c[1], 5'd0}; @@ sys
-spc_irq_not_saved @@ sh4_core.sv @@ if (irq_go) spc <= spc_next; @@ if (irq_go) spc <= spc; @@ sys
-spc_fpu_slot_wrong @@ sh4_core.sv @@ if (~sr_bl) spc <= fp_isds ? (fpu_exc_pc - 32'd2) : fpu_exc_pc; @@ if (~sr_bl) spc <= fpu_exc_pc; @@ sys
+spc_irq_not_saved @@ sh4_core.sv @@ x_spcv <= spc_next; x_offv @@ x_spcv <= spc; x_offv @@ sys
+spc_fpu_slot_wrong @@ sh4_core.sv @@ x_spcv <= fp_isds ? (fpu_exc_pc - 32'd2) : fpu_exc_pc; @@ x_spcv <= fpu_exc_pc; @@ sys
 qacr_area_wrong @@ sh4_mem.sv @@ qacr0 <= creg_wdata[4:2]; @@ qacr0 <= creg_wdata[5:3]; @@ cache
+
+link_register_wrong @@ sh4_core.sv @@ : m.wpr ? 32'd4 : @@ : m.wpr ? 32'd2 : @@ rand
