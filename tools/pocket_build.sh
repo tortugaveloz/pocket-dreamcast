@@ -42,6 +42,7 @@ fi
 [ -n "$DBG_OVERLAY" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_OVERLAY=1"' >> $D/project/dreamcast.qsf   # the CPU's PC and the interrupt status as squares over the picture
 [ -n "$DBG_RBK" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_RBK=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC) the RAM read-back probe of dc_g1
 [ -n "$DBG_VID" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_VID=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC) the video read-out observation (late pixels, waits) in place of the read-back figures
+[ -n "$DBG_PERF" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_PERF=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC DBG_VID) where the time goes: renders, render busy, instructions, TA stalls, video memory use
 [ -n "$NOCONCEAL" ] && echo 'set_global_assignment -name VERILOG_MACRO "NOCONCEAL=1"' >> $D/project/dreamcast.qsf   # (experiment) the read-out does not repeat the previous line when a line is late
 [ -n "$DBG_BW" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_BW=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC DBG_VID) the video memory traffic by kind in place of the read-out observation
 [ -n "$VID_TEST" ] && echo 'set_global_assignment -name VERILOG_MACRO "VID_TEST=1"' >> $D/project/dreamcast.qsf   # (experiment) colour bars in place of the picture, through the output path

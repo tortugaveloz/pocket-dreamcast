@@ -77,6 +77,7 @@ module gpu_top #(
     input  logic        vm_wr_ready,
     // ---- interrupts
     output logic        irq_render_done,
+    output logic        rend_busy,              // observation: a render is under way (from STARTRENDER to its end interrupt)
     output logic [4:0]  irq_list_end,
     output logic        irq_yuv,                // the YUV converter has done its last macroblock
     output logic        irq_vblank_in,
@@ -227,6 +228,7 @@ module gpu_top #(
     logic [6:0]  w_bg_bl;
     logic        w_seen;
     always_ff @(posedge clk) if (rst) w_seen <= 1'b0; else if (start_render) w_seen <= 1'b1;
+    always_ff @(posedge clk) if (rst || irq_render_done) rend_busy <= 1'b0; else if (start_render) rend_busy <= 1'b1;
     wire  [31:0] bg_col = (INTERIM && !w_seen) ? {8'hFF, r_bg_cfg[23:0]} : w_bg_col;
     wire  [6:0]  bg_bl  = (INTERIM && !w_seen) ? 7'b1_001_000 : w_bg_bl;
     gpu_olw u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .type2(r_rtype2), .presort(r_presort), .busy(w_busy),

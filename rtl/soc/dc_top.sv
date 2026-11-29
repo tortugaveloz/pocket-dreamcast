@@ -201,6 +201,7 @@ module dc_top #(
     logic [63:0] g_wr_data, rsp_data;
     logic [7:0]  g_wr_be;
     logic        rsp_last;
+    logic        rend_busy;
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
     gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT), .MODVOL(ISP_MODVOL), .YUV(GPU_YUV), .VLONG(VID_LONG), .VXSH(VID_XSH), .VFD(VID_FD), .VURG(VID_URG)) u_gpu (
@@ -211,7 +212,7 @@ module dc_top #(
         .vm_rd_valid(g_rd_valid), .vm_rd_data(rsp_data), .vm_rd_last(rsp_last),
         .vm_wr_req(g_wr_req), .vm_wr_addr(g_wr_addr), .vm_wr_data(g_wr_data), .vm_wr_be(g_wr_be),
         .vm_wr_burst(g_wr_burst), .vm_wr_last(g_wr_last), .vm_wr_v32(g_wr_v32), .vm_wr_ready(g_wr_ready),
-        .irq_render_done, .irq_list_end, .irq_yuv, .irq_vblank_in, .irq_vblank_out, .irq_hblank,
+        .irq_render_done, .rend_busy, .irq_list_end, .irq_yuv, .irq_vblank_in, .irq_vblank_out, .irq_hblank,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il);
 
     // ============================================================================================ address decode
@@ -431,7 +432,35 @@ module dc_top #(
         end
         if (rst) begin ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0; ob_dwait <= 1'b0; end
     end
-`ifdef DBG_BW
+`ifdef DBG_PERF
+    // where the time goes, over windows of 2^27 clocks (1.3 s), the last window's figures: {renders ended (count), the render busy (x/256 of the time),
+    // the SH-4 instructions retired (millions), the TA unable to take a word (x/256), the video memory's read outstanding (x/256), the arbiter's
+    // write queue full (x/256)}. The conditions are sampled every 256 clocks (every 16 for the instructions): small counters (area)
+    logic [26:0] pf_t;
+    logic [18:0] pf_ren, pf_ta, pf_rd, pf_wq;
+    logic [23:0] pf_ins;
+    logic [7:0]  pf_n, pf_no;
+    logic [7:0]  pf_o [5];
+    logic        pf_busy;
+    always_ff @(posedge clk) begin
+        pf_t <= pf_t + 27'd1;
+        if (vram_rd_req && vram_rd_ready) pf_busy <= 1'b1; else if (vram_rd_valid && vram_rd_last) pf_busy <= 1'b0;
+        if (irq_render_done && pf_n != 8'hFF) pf_n <= pf_n + 8'd1;
+        if (pf_t[7:0] == 8'd0) begin
+            if (rend_busy) pf_ren <= pf_ren + 19'd1;
+            if (!ta_ready) pf_ta <= pf_ta + 19'd1;
+            if (pf_busy) pf_rd <= pf_rd + 19'd1;
+            if (arb_dbg[7:6] == 2'd2) pf_wq <= pf_wq + 19'd1;
+        end
+        if (pf_t[3:0] == 4'd0) pf_ins <= pf_ins + 24'(ret_n);
+        if (&pf_t) begin
+            pf_no <= pf_n; pf_o[0] <= pf_ren[18:11]; pf_o[1] <= pf_ins[23:16]; pf_o[2] <= pf_ta[18:11]; pf_o[3] <= pf_rd[18:11]; pf_o[4] <= pf_wq[18:11];
+            pf_n <= '0; pf_ren <= '0; pf_ta <= '0; pf_rd <= '0; pf_wq <= '0; pf_ins <= '0;
+        end
+        if (rst) begin pf_n <= '0; pf_ren <= '0; pf_ta <= '0; pf_rd <= '0; pf_wq <= '0; pf_ins <= '0; pf_busy <= 1'b0; end
+    end
+    assign dbg_s = {pf_no, pf_o[0], pf_o[1], pf_o[2], pf_o[3], pf_o[4], 16'd0};
+`elsif DBG_BW
     // the video memory's traffic over windows of 2^27 clocks (1.3 s), as the last window's figures, each count in units of 512 events (saturating at 255):
     //   {long reads (the read-out), v32 bursts, v64 bursts, single reads, v32 write bursts, v64 write bursts, single write beats, clocks with a read outstanding in units of 2^19}
     logic [26:0] bw_t;
