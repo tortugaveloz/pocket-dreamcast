@@ -396,12 +396,12 @@ module dc_sys #(
     logic        scif_tx_v;
     logic [7:0]  scif_tx;
     // Holly's G1 drive and the registers that keep their value
-    logic        g1_rd_req, g1_wr_req;
+    logic        g1_rd_req, g1_wr_req, g1_rd_main;
     logic [23:3] g1_rd_addr, g1_wr_addr;
     logic [63:0] g1_wr_data;
     dc_g1 u_g1 (.clk, .rst, .p_sel(pbw_v && pbw_h && pbw_a[15:12] == 4'h7), .p_we(1'b1), .p_rdone(pb_rdone && pbr_h && pbr_a[15:12] == 4'h7), .p_addr(pbw_a[11:2]), .p_raddr(pbr_h && pbr_a[15:12] == 4'h7 ? pbr_a[11:2] : 10'h3FF), .p_be(pb_be), .p_wdata(pb_wdata),
         .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
-        .m_rd_req(g1_rd_req), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
+        .m_rd_req(g1_rd_req), .m_rd_main(g1_rd_main), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
         .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h), .dbg_x(g1_x), .dbg_r(g1_r), .dbg_q6(g1_q6), .dbg_ds(g1_ds), .dbg_da(g1_da), .dbg_bs(g1_bs), .dbg_rs(g1_rs));
     logic [31:0] dm_h_rdata, dm_c_rdata;
@@ -429,7 +429,7 @@ module dc_sys #(
         mrd_req[1] = mp_rd_req; mrd_main[1] = 1'b1; mrd_addr[21 +: 21] = mp_rd_addr; mrd_burst[1] = 1'b0;
         mwr_req[1] = mp_wr_req; mwr_main[1] = 1'b1; mwr_addr[21 +: 21] = mp_wr_addr; mwr_data[64 +: 64] = mp_wr_data; mwr_be[8 +: 8] = mp_wr_be;
         // 2: the GD-ROM unit: reads of the disc ring (aux), DMA writes to the main RAM
-        mrd_req[2] = g1_rd_req; mrd_main[2] = 1'b0; mrd_addr[42 +: 21] = g1_rd_addr; mrd_burst[2] = 1'b0;
+        mrd_req[2] = g1_rd_req; mrd_main[2] = g1_rd_main; mrd_addr[42 +: 21] = g1_rd_addr; mrd_burst[2] = 1'b0;
         mwr_req[2] = g1_wr_req; mwr_main[2] = 1'b1; mwr_addr[42 +: 21] = g1_wr_addr; mwr_data[128 +: 64] = g1_wr_data; mwr_be[16 +: 8] = 8'hFF;
         // 4: the DMA engines (PVR DMA, G2 DMA): bursts of main RAM
         mrd_req[4] = dm_rd_req; mrd_main[4] = 1'b1; mrd_addr[84 +: 21] = dm_rd_addr; mrd_burst[4] = 1'b0;

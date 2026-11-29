@@ -34,6 +34,7 @@ module dc_g1 (
     output logic        irq_dma,                // ISTNRM bit 14 (a pulse)
     // the aux space (reads) and the main RAM (DMA writes), through dc_bmux masters
     output logic        m_rd_req,
+    output logic        m_rd_main,                   // the read goes to the main RAM (macro DBG_AUDPC: the read-back probe); else the disc ring (aux)
     output logic [23:3] m_rd_addr,
     input  logic        m_rd_ready,
     input  logic        m_rd_valid,
@@ -71,6 +72,11 @@ module dc_g1 (
     logic [1:0] rb_s = 2'd0; logic rb_ab = 1'b0; logic [20:0] rb_a; logic [17:0] rb_n_l; logic [31:0] rb_sum, rb_ds;
 `endif
     logic [31:0] ds_sum; logic ds_irq_q;
+`ifdef DBG_AUDPC
+    assign m_rd_main = rb_s == 2'd1 || rb_s == 2'd2;
+`else
+    assign m_rd_main = 1'b0;
+`endif
     // what the progress registers show: whole 32-byte units, and while the transfer runs one sector behind the writes (a reader that follows them never meets a
     // half-written cache line or a word still on its way to the RAM); the exact count once it is over
     wire  [31:0] gd_beh   = (gd_lend > 32'd2048) ? gd_lend - 32'd2048 : 32'd0;
