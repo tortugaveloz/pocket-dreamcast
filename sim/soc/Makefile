@@ -46,3 +46,10 @@ $(BB)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_bios.cpp ../mem/sdram_chip
 varb: build_varb/Vdc_vram_arb
 build_varb/Vdc_vram_arb: ../../rtl/soc/dc_vram_arb.sv tb_varb.cpp
 	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module dc_vram_arb --Mdir build_varb ../../rtl/soc/dc_vram_arb.sv tb_varb.cpp
+
+# a program in main RAM on dc_sys with the CPU's memory-side signals logged every clock (tb_cm.cpp, docs/cpu-perf.md)
+#   make cm [FIPR_SER=1];  build_cm_s1/Vdc_sys <prog.bin> [+cycles=N] [+log=file]
+BCM = build_cm$(if $(filter 1,$(FIPR_SER)),_s1,)
+cm: $(BCM)/Vdc_sys
+$(BCM)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cm.cpp ../mem/sdram_chip.h
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --public-flat-rw -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BCM) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cm.cpp
