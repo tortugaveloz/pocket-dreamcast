@@ -613,6 +613,13 @@ module core_top (
   // the entry shown changes every 0.34 s (dc_g1's lg_t); its two parts take 0.17 s each
   reg [24:0] jt = 25'd0; always @(posedge clk) jt <= jt + 25'd1;
   reg [35:0] sn_o;
+`ifdef DBG_VID
+  // the video read-out's observation (dc_top dbg_s, a window of 2^27 clocks = 1.3 s): tag 0 {longest wait of an urgent read for its grant (12), longest wait for the first beat (12)}, tag 1 {runs of late pixels (8), 256s of late pixels (8)}
+  always @* begin
+    if (!jt[24]) sn_o = {4'd0, 8'd0, dbg_s[63:40]};
+    else         sn_o = {4'd1, 16'd0, dbg_s[39:24]};
+  end
+`else
   always @* begin                                                           // the read-back of the last 500+ sector transfer, one value after the other
     case (jt[24:23])
       2'd0:    sn_o = {4'd3, dbg_h[159:128]};                            // the sum of the RAM read back
@@ -620,6 +627,7 @@ module core_top (
       default: sn_o = {4'd5, dbg_h[95:64]};                              // {aborted, state, beats left}
     endcase
   end
+`endif
   dc_overlay #(.N(112), .H(56), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
                     .data({36'd0, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;

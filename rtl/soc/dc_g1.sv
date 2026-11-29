@@ -68,11 +68,11 @@ module dc_g1 (
     logic [31:0] dma_len;                       // as written (the unit never changes it)
     logic [31:0] gd_lend;                       // GDLEND (0x5F74F8): bytes done; the bytes left are dma_len - gd_lend, GDSTARD (0x5F74F4) is the start address + gd_lend
     logic        dma_dir, dma_en, dma_go, dma_busy;
-`ifdef DBG_AUDPC
+`ifdef DBG_RBK
     logic [1:0] rb_s = 2'd0; logic rb_ab = 1'b0; logic [20:0] rb_a; logic [17:0] rb_n_l; logic [31:0] rb_sum, rb_ds;
 `endif
     logic [31:0] ds_sum; logic ds_irq_q;
-`ifdef DBG_AUDPC
+`ifdef DBG_RBK
     assign m_rd_main = rb_s == 2'd1 || rb_s == 2'd2;
 `else
     assign m_rd_main = 1'b0;
@@ -224,7 +224,7 @@ module dc_g1 (
         if (br_go) begin m_rd_req <= 1'b1; m_rd_addr <= br_a; br_busy <= 1'b1; end
         if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
         if (br_busy && m_rd_valid) begin br_q <= m_rd_data; br_v <= 1'b1; br_busy <= 1'b0; end
-`ifdef DBG_AUDPC
+`ifdef DBG_RBK
         // ---- probe: after a transfer of 500+ sectors, the RAM it wrote is read back (while the unit is idle) and summed: to compare with what was written
         if (ds_irq_q && dma_len[21:11] >= 11'd500 && (rb_s == 2'd0 || rb_s == 2'd3)) begin
             rb_a <= {dma_a[23:5], 2'b00}; rb_n_l <= dma_len[20:3]; rb_sum <= '0; rb_ds <= ds_sum; rb_ab <= 1'b0; rb_s <= 2'd1;
@@ -396,7 +396,7 @@ module dc_g1 (
         endcase
         if (rst) begin
             m_rd_req <= 1'b0; br_busy <= 1'b0;
-`ifdef DBG_AUDPC
+`ifdef DBG_RBK
             rb_s <= 2'd0; rb_ab <= 1'b0;
 `endif
             dwt <= 1'b0; g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
@@ -470,7 +470,7 @@ module dc_g1 (
         if (rst) begin ds_sum <= '0; ds_h <= '0; bn <= '0; bs0 <= '0; bs1 <= '0; end
     end
     assign dbg_ds = ds_h;
-`ifdef DBG_AUDPC
+`ifdef DBG_RBK
     assign dbg_rs = {rb_sum, rb_ds, rb_ab, rb_s, 11'd0, rb_n_l, 64'd0};   // the read-back probe: {sum read back, sum written, {aborted, state, beats left}}
 `else
     assign dbg_rs = 160'd0;
