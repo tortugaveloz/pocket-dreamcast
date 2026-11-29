@@ -3,11 +3,12 @@
 // clk with their rising edges together, a word a clkp). In front of it, the video-memory port of dc_top / dc_vram_arb
 // (sh4_top's channel protocol, a request's address and its view v32; docs/soc.md 2.2).
 //
-// The 64-bit view of the console is the memory's own order: byte offset B is word B[22:2]. The 32-bit view's byte A is the
-// 64-bit view's {A[21:2], A[22], A[1:0]}, so its word w (A[22:2]) is the memory's word {w[19:0], w[20]}: the words of
-// a beat are two apart, and a line of eight words is a span of 16 with every other word. A job is one burst of the
-// chips: 8 words (a line of the 64-bit view), 16 (a line of the 32-bit view: the words of the other bank are read and
-// dropped, or written with no byte enabled), 2 (a beat of the 64-bit view) or 1 (half a beat of the 32-bit view: two jobs).
+// The 32-bit view of the console is the memory's own order: the view's byte A is word A[22:2]. (It was the 64-bit view's:
+// the read-out of the picture and the write-back of the render are in the 32-bit view and read a span of 16 words for 8 useful; now
+// they are runs of contiguous words, and the long read is 64 words, not 128.) The 64-bit view's byte offset B is the 32-bit view's
+// {B[2], B[22:3], B[1:0]}: its word j (B[22:2]) is the memory's word {j[0], j[20:1]}, so the two words of a beat are 2^20 words apart (the
+// two banks) and a line of eight words is two runs of four, 2^20 apart. A job is one burst of the chips: 8 words (a line of the 32-bit
+// view), 2 (a beat of it), 4 (half a line of the 64-bit view: two jobs) or 1 (half a beat of it: two jobs).
 //
 // The jobs cross from clk to clkp as a level held until its answer (the clocks are one PLL's, edges together: the
 // paths are of 10 ns); the words wait in two small RAMs, 16 words each: wram (the sys side writes the words of a write
@@ -72,14 +73,14 @@ module dc_vmem (
     logic [20:0] j_idx;
     logic [7:0]  j_len;
     logic [3:0]  j_dst;                         // a read job's first place in rram (1 for the second job of a single 32-bit beat)
-    logic        j_par;                         // a 32-bit line's bank
     logic [3:0]  j_sv;                          // the slots of wram written (a slot is a beat of the line)
 
-    // places of a beat's two words in a job's span (the same for wram and rram)
-    function automatic logic [3:0] pos(input logic [1:0] typ, input logic [1:0] s, input logic par, input logic hi);
+    // places of a beat's two words in the jobs' words (the same for wram and rram): a 32-bit line's beat s is words 2s, 2s+1 of its one job; a
+    // 64-bit line's beat s is word s of the first job (its low word) and word s of the second (its high word), the second job's at 4
+    function automatic logic [3:0] pos(input logic [1:0] typ, input logic [1:0] s, input logic hi);
         case (typ)
-            T_64B:   return {1'b0, s, hi};
-            T_32B:   return {s, hi, par};
+            T_32B:   return {1'b0, s, hi};
+            T_64B:   return {1'b0, hi, s};
             default: return {3'b000, hi};
         endcase
     endfunction
@@ -119,28 +120,23 @@ module dc_vmem (
 
     logic [7:0]  kq;                            // the words brought so far (clkp's count), and whether it is of this job
     logic        kvq;
-    wire  [7:0]  need = {1'b0, bi, 2'b00} + 8'd4;                   // the long read's beat bi is in the words up to 4 bi + 3
-    function automatic logic [6:0] posl(input logic [4:0] b, input logic hi, input logic par);
-        return {b, hi, par};
-    endfunction
-    // the memory's word of a view's beat: idx of the beat's first word, and of a line's first word
-    function automatic logic [20:0] idx32(input logic [22:3] a, input logic second);
-        return {a[21:3], second, a[22]};                  // word {a[22:3], second}: {w[19:0], w[20]}
+    wire  [7:0]  need = {2'b00, bi, 1'b0} + 8'd2;                   // the long read's beat bi is in the words up to 2 bi + 1
+    function automatic logic [6:0] posl(input logic [4:0] b, input logic hi);
+        return {1'b0, b, hi};
     endfunction
 
     // the first job of the request in hand (a read taken now, or the burst's first beat)
     task automatic set_job(input logic we, input logic burst, input logic v32, input logic [22:3] a);
         j_we <= we;
         j_dst <= 4'd0;
-        j_par <= a[22];
-        if (!v32) begin
-            j_typ <= burst ? T_64B : T_64S;
+        if (v32) begin                                                   // the memory's own order: one job
+            j_typ <= burst ? T_32B : T_32S;
             j_idx <= burst ? {a[22:5], 3'b000} : {a[22:3], 1'b0};
             j_len <= burst ? 8'd8 : 8'd2;
-        end else if (burst) begin
-            j_typ <= T_32B; j_idx <= {a[21:5], 4'b0000}; j_len <= 8'd16;
-        end else begin
-            j_typ <= T_32S; j_idx <= idx32(a, 1'b0); j_len <= 8'd1;
+        end else begin                                                   // two jobs, the low words of the beats and then the high words (2^20 on)
+            j_typ <= burst ? T_64B : T_64S;
+            j_idx <= burst ? {1'b0, a[22:5], 2'b00} : {1'b0, a[22:3]};
+            j_len <= burst ? 8'd4 : 8'd1;
         end
     endtask
 
@@ -156,8 +152,8 @@ module dc_vmem (
                     logic [1:0] s;
                     logic [3:0] plo, phi;
                     s = vram_wr_burst ? vram_wr_addr[4:3] : 2'd0;
-                    plo = pos(vram_wr_burst ? (vram_wr_v32 ? T_32B : T_64B) : (vram_wr_v32 ? T_32S : T_64S), s, vram_wr_addr[22], 1'b0);
-                    phi = pos(vram_wr_burst ? (vram_wr_v32 ? T_32B : T_64B) : (vram_wr_v32 ? T_32S : T_64S), s, vram_wr_addr[22], 1'b1);
+                    plo = pos(vram_wr_burst ? (vram_wr_v32 ? T_32B : T_64B) : (vram_wr_v32 ? T_32S : T_64S), s, 1'b0);
+                    phi = pos(vram_wr_burst ? (vram_wr_v32 ? T_32B : T_64B) : (vram_wr_v32 ? T_32S : T_64S), s, 1'b1);
                     w_we <= 1'b1; w_wa <= plo; w_wd <= {vram_wr_be[3:0], vram_wr_data[31:0]};
                     c_hi <= {vram_wr_be[7:4], vram_wr_data[63:32]}; c_hia <= phi; c_s <= s;
                 end
@@ -173,10 +169,10 @@ module dc_vmem (
                 c_long <= vram_rd_long && vram_rd_burst && vram_rd_v32;
                 set_job(1'b0, vram_rd_burst, vram_rd_v32, vram_rd_addr);
                 j_req <= 1'b1;
-                jobs2 <= vram_rd_v32 && !vram_rd_burst;
+                jobs2 <= !vram_rd_v32;
                 bi <= 5'd0; nb <= vram_rd_burst ? (vram_rd_long && vram_rd_v32 ? 5'd31 : 5'd3) : 5'd0;
                 if (vram_rd_long && vram_rd_burst && vram_rd_v32) begin
-                    j_idx <= {vram_rd_addr[21:8], 7'b0000000}; j_len <= 8'd128;              // 32 beats: a span of 128 words
+                    j_idx <= {vram_rd_addr[22:8], 6'b000000}; j_len <= 8'd64;                // 32 beats: 64 words in a row
                     vst <= V_LW;
                 end else vst <= V_RUN;
             end
@@ -185,7 +181,7 @@ module dc_vmem (
             w_we <= 1'b1; w_wa <= c_hia; w_wd <= c_hi;
             if (wr_launch) begin
                 j_req <= 1'b1;
-                jobs2 <= c_v32 && !c_burst;
+                jobs2 <= !c_v32;
                 vst <= V_RUN;
             end else vst <= V_COL;
         end
@@ -196,15 +192,15 @@ module dc_vmem (
         end
         V_NEXT: if (!j_done) begin
             if (jobs2) begin
-                // the second word of a single beat of the 32-bit view: two words on
-                j_idx <= j_idx | 21'd2; j_dst <= 4'd1; jobs2 <= 1'b0; j_req <= 1'b1; vst <= V_RUN;
+                // the 64-bit view's second job: the high words, 2^20 words on, their places after the low words'
+                j_idx <= j_idx | 21'h100000; j_dst <= c_burst ? 4'd4 : 4'd1; jobs2 <= 1'b0; j_req <= 1'b1; vst <= V_RUN;
             end else if (c_we || c_long) vst <= V_IDLE;
-            else begin vst <= V_RB0; r_ra <= {3'b000, pos(c_burst ? (c_v32 ? T_32B : T_64B) : T_64S, 2'd0, c_addr[22], 1'b0)}; end
+            else begin vst <= V_RB0; r_ra <= {3'b000, pos(c_burst ? (c_v32 ? T_32B : T_64B) : (c_v32 ? T_32S : T_64S), 2'd0, 1'b0)}; end
         end
         // a long read: beat bi goes out when its words are in
-        V_LW: if (kvq && kq >= need) begin r_ra <= posl(bi, 1'b0, c_addr[22]); vst <= V_RB0; end
+        V_LW: if (kvq && kq >= need) begin r_ra <= posl(bi, 1'b0); vst <= V_RB0; end
         // a beat out: the two words of rram, one a clock, then the beat
-        V_RB0: begin r_ra <= c_long ? posl(bi, 1'b1, c_addr[22]) : {3'b000, pos(c_burst ? (c_v32 ? T_32B : T_64B) : T_64S, bi[1:0], c_addr[22], 1'b1)}; vst <= V_RB1; end
+        V_RB0: begin r_ra <= c_long ? posl(bi, 1'b1) : {3'b000, pos(c_burst ? (c_v32 ? T_32B : T_64B) : (c_v32 ? T_32S : T_64S), bi[1:0], 1'b1)}; vst <= V_RB1; end
         V_RB1: begin lo_q <= r_q; vst <= V_RB2; end
         V_RB2: begin
             vram_rd_valid <= 1'b1; vram_rd_data <= {r_q, lo_q}; vram_rd_last <= nb == 5'd0;
@@ -212,7 +208,7 @@ module dc_vmem (
             else begin
                 nb <= nb - 5'd1; bi <= bi + 5'd1;
                 if (c_long) vst <= V_LW;
-                else begin r_ra <= {3'b000, pos(c_v32 ? T_32B : T_64B, bi[1:0] + 2'd1, c_addr[22], 1'b0)}; vst <= V_RB0; end
+                else begin r_ra <= {3'b000, pos(c_v32 ? T_32B : T_64B, bi[1:0] + 2'd1, 1'b0)}; vst <= V_RB0; end
             end
         end
         default: vst <= V_IDLE;
@@ -258,12 +254,12 @@ module dc_vmem (
     wire         wlast = b_wnext && k == p_len - 8'd1;
     // the word the next pull needs: its place in wram (the RAM answers a clock later)
     wire  [7:0]  kn = k + {7'd0, b_wnext};
-    wire  [3:0]  w_ra = j_typ == T_32S ? j_dst : kn[3:0];
+    wire  [3:0]  w_ra = kn[3:0] + j_dst;                        // (the second job of the 64-bit view starts at its places 4 or 1)
     logic [35:0] w_q;
     always_ff @(posedge clkp) w_q <= wram[w_ra];
-    // is the word one that is to be written? (the other bank's words of a 32-bit line, a slot not written)
-    wire  [1:0]  slot = j_typ == T_32B ? k[3:2] : k[2:1];
-    wire         want = (j_typ == T_32B ? k[0] == j_par : 1'b1) && (j_typ == T_64B || j_typ == T_32B ? j_sv[slot] : 1'b1);
+    // is the word one that is to be written? (a slot of the line that was not written is not)
+    wire  [1:0]  slot = j_typ == T_64B ? k[1:0] : k[2:1];
+    wire         want = (j_typ == T_64B || j_typ == T_32B) ? j_sv[slot] : 1'b1;
     assign b_wdata = w_q[31:0];
     assign b_wbe   = want ? w_q[35:32] : 4'd0;
     wire  [6:0]  rwa = {3'b000, j_dst} + k[6:0];

@@ -85,14 +85,21 @@ assign c1_dq = p1_oe ? p1_d : 16'bz;
 integer contention = 0;
 always @(m_dq_oe or ch0_oe or ch1_oe) if (m_dq_oe && (ch0_oe || ch1_oe)) begin contention++; $display("ERROR %0t: bus contention", $time); end
 
-// ---- the reference: the 64-bit view's words, as the chips were filled until written
+// ---- the reference: the 64-bit view's words (as the chips were filled until written)
 function automatic logic [15:0] init_h(input int idx, input int seed);
     return 16'(((idx + seed) * 32'h9E3779B1) >> 13);
 endfunction
 logic [31:0] refm [int];
+// (the chips are filled by their physical word index; the 64-bit view's word j is the physical word {j[0], j[20:1]}: the 32-bit view is the memory's own order)
+function automatic int phys_of(input int j);
+    logic [20:0] x; x = 21'(j); return int'({x[0], x[20:1]});
+endfunction
+function automatic int j_of_phys(input int p);
+    logic [20:0] x; x = 21'(p); return int'({x[19:0], x[20]});
+endfunction
 function automatic logic [31:0] rd_ref(input int w);
     if (refm.exists(w)) return refm[w];
-    return {init_h(w, 0), init_h(w, 77)};
+    return {init_h(phys_of(w), 0), init_h(phys_of(w), 77)};
 endfunction
 // the 64-bit view's byte of a view's byte offset
 function automatic int bview(input logic v32, input logic [22:0] a);
@@ -166,9 +173,9 @@ initial begin : main
     $display("ready at %0t", $time);
     if (!dut.p_cal) begin errors++; $display("ERROR: the chips are not synchronous"); end
     // (the calibration wrote the words 0x0E to 0x15 of die 0: video memory has no power-up contents to keep)
-    for (int i = 0; i < 8; i++) refm[32'h0E + i] = {chip0.mem[32'h0E + i], chip1.mem[32'h0E + i]};
+    for (int i = 0; i < 8; i++) refm[j_of_phys(32'h0E + i)] = {chip0.mem[32'h0E + i], chip1.mem[32'h0E + i]};
     // ---- directed
-    begin integer t; t = cyc; lg_req = 1; do_read(1, 1, 20'h00100); lg_req = 0; $display("LAT long read: %0d clk (32 beats)", cyc - t); t = cyc; do_read(1, 1, 20'h00104); $display("LAT 4-beat 32-bit read: %0d clk", cyc - t); end
+    begin integer t; t = cyc; lg_req = 1; do_read(1, 1, 20'h00100); lg_req = 0; $display("LAT long read: %0d clk (32 beats)", cyc - t); t = cyc; do_read(1, 1, 20'h00104); $display("LAT 4-beat 32-bit read: %0d clk", cyc - t); t = cyc; do_read(0, 1, 20'h00104); $display("LAT 4-beat 64-bit read: %0d clk", cyc - t); t = cyc; do_read(0, 0, 20'h00105); $display("LAT 1-beat 64-bit read: %0d clk", cyc - t); t = cyc; do_read(1, 0, 20'h00105); $display("LAT 1-beat 32-bit read: %0d clk", cyc - t); end
     do_read(0, 1, 20'h00000); do_read(1, 1, 20'h00000); do_read(0, 0, 20'h00001); do_read(1, 0, 20'h00001);
     do_write(0, 0, 20'h00010, 0); do_read(0, 0, 20'h00010); do_read(1, 0, 20'h00010);
     do_write(1, 0, 20'h00010, 0); do_read(1, 0, 20'h00010); do_read(0, 0, 20'h00010);

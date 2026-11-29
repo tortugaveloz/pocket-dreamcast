@@ -53,11 +53,15 @@ opens a row): average 9.4 clocks, worst 41 (a refresh behind a burst of the othe
 chips' clock, a word per clock; docs of that file are its header). The chips' clock is 50 MHz here: a PLL output of half the
 system clock with the edges together. In front of it:
 
-* **The two views.** The 64-bit view is the memory's own order: byte offset B is word B[22:2]. The 32-bit view's byte A is the
-  64-bit view's {A[21:2], A[22], A[1:0]}, so its word w is the memory's word {w[19:0], w[20]}: **the two words of a beat are two
-  apart**, and a line of the 32-bit view is a span of 16 words with every other word. A job is one burst of the chips: 8 words
-  (a line of the 64-bit view), 16 (a line of the 32-bit view: the other bank's words are read and dropped, or written with no byte
-  enabled), 2 (a beat of the 64-bit view) or 1 (half a beat of the 32-bit view: two jobs).
+* **The two views.** The 32-bit view is the memory's own order: byte A of it is word A[22:2] (the read-out of the picture and the
+  write-back of the render are in this view, so they are runs of contiguous words: a line of 8 words is one job of 8, the read-out's long
+  read 64 words). The 64-bit view's byte offset B is the 32-bit view's byte {B[2], B[22:3], B[1:0]}: its word j (B[22:2]) is the memory's
+  word {j[0], j[20:1]}, so **the two words of a beat are 2^20 words apart** (the two banks of the console), and a line of eight words is two
+  runs of four, 2^20 apart. A job is one burst of the chips: 8 words (a line of the 32-bit view), 2 (a beat of it), 4 (half a line of the
+  64-bit view: two jobs, the low words of its four beats and then the high words) or 1 (half a beat of it: two jobs). (Until 2026-11-29
+  the 64-bit view was the memory's own order and the 32-bit view the permuted one: a line of it was a span of 16 words with every other
+  word dropped, the long read 128 words; the read-out and the write-back are the traffic that matters, textures and the TA's records
+  are in the 64-bit view.)
 * **Crossing clocks.** The job is a level held until its answer (clk -> clkp -> clk, one PLL's clocks with the edges together:
   paths of 10 ns); the words wait in two 16-word RAMs (`wram` written by the system side, read by the chips' side as the controller
   pulls them; `rram` the other way).
@@ -75,10 +79,10 @@ The controller and the pads against two behavioural chips with the datasheet's t
 latencies, bursts over a row), real time, clk 100 MHz and clkp 50 MHz. Reads and writes of both views, single beats and bursts,
 byte enables, random over a few lines so that one view reads what the other wrote; the reference is written from the
 console's two views, not from the RTL. 0 errors; 10 mutations (`vmem_*` in `tools/mem_mutations.txt`), 10 caught.
-Cost: a burst read takes about 75 clocks of 100 MHz (a line of the 64-bit view: the job is about 40 clocks, then the beats out), a
-write about 18 to be accepted and the job behind it. **This is slower than the console's video memory by far** (the console
-answers in a few clocks); the GPU's texel cache hides some of it, how much is a measurement to make with the whole GPU on this
-port (not done).
+Cost (clocks of 100 MHz, `make vmem`): the read-out's long read (32 beats of the 32-bit view) 152 (it was 280 with the other word order); a burst
+of four beats of the 32-bit view 54 (70), of the 64-bit view 70 (50); a single beat of the 32-bit view 30 (50), of the 64-bit view 49 (29); a write
+is accepted in about 18 and the job goes behind it. **This is slower than the console's video memory by far** (the console answers in a few
+clocks); the GPU's texel cache hides some of it.
 
 ## 3. `dc_bmux` and `dc_sys`
 
