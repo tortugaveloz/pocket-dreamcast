@@ -45,3 +45,8 @@ build_overlay/Vovl_top: ../../rtl/soc/dc_overlay.sv ovl_top.sv tb_overlay.cpp
 discfeed: build_discfeed/Vdiscfeed_top
 build_discfeed/Vdiscfeed_top: ../../rtl/soc/dc_discfeed.sv discfeed_top.sv tb_discfeed.cpp
 	$(VERILATOR) $(VFLAGS) --top-module discfeed_top --Mdir build_discfeed discfeed_top.sv ../../rtl/soc/dc_discfeed.sv tb_discfeed.cpp
+
+# the SH-4's bus across two clocks (rtl/sh4_cdc.sv): random traffic, any clock ratio (tools/cdc_test.sh)
+cdc: build_cdc/Vcdc_top
+build_cdc/Vcdc_top: ../../rtl/sh4_cdc.sv cdc_top.sv tb_cdc.cpp
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module cdc_top --Mdir build_cdc ../../rtl/sh4_cdc.sv cdc_top.sv tb_cdc.cpp

@@ -1,0 +1,10 @@
+cfull_off_by_one @@ cfull <= (cwp_n - crp_b) >= (AW + 1)'((1 << AW) - 1); @@ cfull <= (cwp_n - crp_b) >= (AW + 1)'((1 << AW) + 1); 
+push_ignores_full @@ wire         cpush = c_wr_req ? !cfull : (c_rd_req && !cfull); @@ wire         cpush = c_wr_req ? 1'b1 : (c_rd_req && !cfull); 
+read_not_gated @@ assign c_rd_ready = !cfull && !c_wr_req; @@ assign c_rd_ready = !cfull; 
+take_ignores_ready @@ wire         o_take  = o_v && (o_wr ? s_wr_ready : s_rd_ready); @@ wire         o_take  = o_v; 
+wr_gray_ahead @@ cwp <= cwp_n; cwp_g <= gray(cwp_n); @@ cwp <= cwp_n; cwp_g <= gray(cwp_n + 1'b1); 
+resp_last_lost @@ if (!r_empty) {c_rd_last, c_rd_data} <= rmem[rrp[AW-1:0]]; @@ if (!r_empty) {c_rd_last, c_rd_data} <= {1'b0, rmem[rrp[AW-1:0]][63:0]}; 
+resp_ptr_stuck @@ if (!r_empty) begin rrp <= rrp_n; rrp_g <= gray(rrp_n); end @@ if (!r_empty && c_rd_valid) begin rrp <= rrp_n; rrp_g <= gray(rrp_n); end 
+irq_never_raised @@ else if (s_req) x_req <= 1'b1; @@ else if (s_req && 1'b0) x_req <= 1'b1; 
+inv_lost @@ assign c_inv = iq[1]; @@ assign c_inv = 1'b0; 
+cmd_fields_wrong @@ assign s_rd_burst = o_d[CW-2]; @@ assign s_rd_burst = o_d[CW-3]; 
