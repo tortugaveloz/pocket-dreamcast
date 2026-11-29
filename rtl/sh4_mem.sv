@@ -227,7 +227,11 @@ module sh4_dcache (
     m_rdata = ({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q) | ({32{sel_ub}} & ub_rd) | ({32{sel_ocr}} & ocr_q) | creg_rdata;
     m_miss  = m_mv && !serve;
   end
-  assign hold = busy | (sq_st != SQ_IDLE);   // (a store-queue access replayed by the core waits for the burst too)
+  // Early release of a line fill: when three of the four beats are in, the replayed load is fetched again while the last one arrives (the load needs 8 clocks from
+  // here to MEM and the beat 4 clocks; if the line were still busy the load misses again and is replayed once more).
+  logic er;
+  assign er   = (st == S_DATA) && kind_fill && (beat == 2'd3);
+  assign hold = (busy & ~er) | (sq_st != SQ_IDLE);   // (a store-queue access replayed by the core waits for the burst too)
   assign sq_busy = (sq_st != SQ_IDLE);
   assign sq_bsel = sq_sel;
 
@@ -430,9 +434,10 @@ module sh4_icache #(
   logic        tag_we [IWAYS]; logic [ISETB-1:0] tag_wa; logic [TW:0] tag_wd;
   logic        d_we [IWAYS]; logic [ISETB+1:0] d_wa;
   logic        fill_w, inv_w;
-  generate for (genvar w = 0; w < IWAYS; w++) begin : g_way
-    sh4_sdp #(.AW(ISETB), .DW(TW + 1)) tags (.clk, .ra(ra_addr[ISETB+4:5]), .rq(tag_q[w]), .we(tag_we[w]), .be(3'b111), .wa(tag_wa), .wd(tag_wd));
-    sh4_sdp #(.AW(ISETB + 2), .DW(64)) data (.clk, .ra(ra_addr[ISETB+4:3]), .rq(data_q[w]), .we(d_we[w]), .be(8'hFF), .wa(d_wa), .wd(rd_data));
+  genvar gw;
+  generate for (gw = 0; gw < IWAYS; gw++) begin : g_way
+    sh4_sdp #(.AW(ISETB), .DW(TW + 1)) tags (.clk, .ra(ra_addr[ISETB+4:5]), .rq(tag_q[gw]), .we(tag_we[gw]), .be(3'b111), .wa(tag_wa), .wd(tag_wd));
+    sh4_sdp #(.AW(ISETB + 2), .DW(64)) data (.clk, .ra(ra_addr[ISETB+4:3]), .rq(data_q[gw]), .we(d_we[gw]), .be(8'hFF), .wa(d_wa), .wd(rd_data));
   end endgenerate
 
   assign a_cacheable = ice && (a_addr[31:29] != 3'b101) && (a_addr[31:29] != 3'b111);
