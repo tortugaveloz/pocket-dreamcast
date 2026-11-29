@@ -25,7 +25,7 @@ compare_writes_register @@ arm7_core.sv @@ X_DP:    rw_we = !dp_test && rd != 4'
 compare_to_pc_jumps @@ arm7_core.sv @@ if (!dp_test && rd == 4'd15) pcf <= alu_y[31:2]; @@ if (rd == 4'd15) pcf <= alu_y[31:2]; @@ rand
 pc_operand_register_shift @@ arm7_core.sv @@ wire         pc8   = st != S_FETCH && !(st == S_DEC && !d_dprs); @@ wire         pc8   = st != S_FETCH && st != S_DEC; @@ rand
 store_pc_plus_12 @@ arm7_core.sv @@ wire [31:0] wsrc = (st != S_SW2 && st_r15) ? {pcinc, 2'b00} : pbq; @@ wire [31:0] wsrc = (st != S_SW2 && st_r15) ? {pcf, 2'b00} : pbq; @@ rand
-stm_pc_from_register_file @@ arm7_core.sv @@ wire        st_r15 = st == S_MEM ? rd == 4'd15 : lreg == 4'd15; @@ wire        st_r15 = st == S_MEM ? rd == 4'd15 : 1'b0; @@ rand
+stm_pc_from_register_file @@ arm7_core.sv @@ wire        st_r15 = st == S_MEM ? rd == 4'd15 : li == 4'd15; @@ wire        st_r15 = st == S_MEM ? rd == 4'd15 : 1'b0; @@ rand
 post_index_no_write_back @@ arm7_core.sv @@ X_LS:    begin rw_we = (!ir[24] || ir[21]) && rn != 4'd15; @@ X_LS:    begin rw_we = ir[21] && rn != 4'd15; @@ rand
 pre_index_address @@ arm7_core.sv @@ if (ir[24]) ra <= alu_y;\n                        st <= S_MEM; @@ st <= S_MEM; @@ rand
 load_byte_not_extended @@ arm7_core.sv @@ if (lbyte) rb[31:8] <= 24'd0; @@ if (1'b0) rb[31:8] <= 24'd0; @@ rand
@@ -36,14 +36,14 @@ store_byte_lanes @@ arm7_core.sv @@ assign m_wdata = m_byte ? {4{wsrc[7:0]}} : w
 swap_byte_is_word @@ arm7_core.sv @@ assign m_byte  = (st == S_MEM || st == S_SW1 || st == S_SW2) && ir[22]; @@ assign m_byte  = st == S_MEM && ir[22]; @@ rand
 swap_byte_lane @@ arm7_core.sv @@ sa    <= {1'b0, ra[1:0], 3'b000}; @@ sa    <= 6'd0; @@ rand
 ldm_decrement_start @@ arm7_core.sv @@ bsel <= ir[24] == ir[23] ? 2'd1 : 2'd2; @@ bsel <= ir[24] ? 2'd1 : 2'd2; @@ rand
-ldm_count @@ arm7_core.sv @@ rb  <= {25'd0, lcnt, 2'b00}; @@ rb  <= {25'd0, lcnt + 5'd1, 2'b00}; @@ rand
+ldm_count @@ arm7_core.sv @@ rb <= {25'd0, lcn, 2'b00}; @@ rb <= {25'd0, lcn + 5'd1, 2'b00}; @@ rand
 ldm_no_write_back @@ arm7_core.sv @@ X_LM:    begin rw_we = ir[21] && rn != 4'd15; @@ X_LM:    begin rw_we = 1'b0; @@ rand
-ldm_user_bank @@ arm7_core.sv @@ wire        lm_usr = ir[22] && !(ir[20] && ir[15]); @@ wire        lm_usr = 1'b0; @@ rand
-ldm_user_bank_with_pc @@ arm7_core.sv @@ wire        lm_usr = ir[22] && !(ir[20] && ir[15]); @@ wire        lm_usr = ir[22]; @@ sys
-ldm_user_bank_with_pc_random @@ arm7_core.sv @@ wire        lm_usr = ir[22] && !(ir[20] && ir[15]); @@ wire        lm_usr = ir[22]; @@ rand
-ldm_pc_s_no_cpsr @@ arm7_core.sv @@ (ir[20] && lreg == 4'd15 && ir[22] && bk14 != 3'd0) ? S_RT : S_FETCH; @@ S_FETCH; @@ rand
-stm_first_register @@ arm7_core.sv @@ pb_re = d_ls || d_lm || d_mrs; @@ pb_re = d_ls || d_mrs; @@ rand
-stm_base_first_new_value @@ arm7_core.sv @@ S_LMN: begin pb_re = 1'b1; pb_r = lreg; pb_u = lm_usr; end @@ S_LM0, S_LMN: begin pb_re = 1'b1; pb_r = lreg; pb_u = lm_usr; end @@ sys
+ldm_user_bank @@ arm7_core.sv @@ lmu <= ir[22] && !(ir[20] && ir[15]); @@ lmu <= 1'b0; @@ rand
+ldm_user_bank_with_pc @@ arm7_core.sv @@ lmu <= ir[22] && !(ir[20] && ir[15]); @@ lmu <= ir[22]; @@ sys
+ldm_user_bank_with_pc_random @@ arm7_core.sv @@ lmu <= ir[22] && !(ir[20] && ir[15]); @@ lmu <= ir[22]; @@ rand
+ldm_pc_s_no_cpsr @@ arm7_core.sv @@ (ir[20] && li == 4'd15 && ir[22] && bk14 != 3'd0) ? S_RT : S_FETCH; @@ S_FETCH; @@ rand
+stm_first_register @@ arm7_core.sv @@ st <= !ir[20] ? S_LMN : xc == X_LM ? S_EX : S_LM1; @@ st <= (!ir[20] && xc != X_LM) ? S_LMN : xc == X_LM ? S_EX : S_LM1; @@ rand
+stm_base_first_new_value @@ arm7_core.sv @@ S_LMN: begin pb_re = 1'b1; pb_r = li; pb_u = lmu; end @@ S_LM0, S_LMN: begin pb_re = 1'b1; pb_r = li; pb_u = lmu; end @@ sys
 bl_no_link @@ arm7_core.sv @@ S_BL:  begin rw_we = 1'b1; @@ S_BL:  begin rw_we = 1'b0; @@ rand
 bl_link_value @@ arm7_core.sv @@ aop <= A_SUB; bsel <= 2'd1;\n                        st  <= S_BL; @@ aop <= A_SUB; bsel <= 2'd2;\n                        st  <= S_BL; @@ rand
 branch_offset_unsigned @@ arm7_core.sv @@ wire [31:0] broff = {{6{ir[23]}}, ir[23:0], 2'b00}; @@ wire [31:0] broff = {6'd0, ir[23:0], 2'b00}; @@ rand
@@ -104,8 +104,8 @@ pace_compare_with_rd_15 @@ arm7_core.sv @@ (rd == 4'd15 && ir[24:23] != 2'b10 ? 
 pace_write_to_r15 @@ arm7_core.sv @@ (rd == 4'd15 && ir[24:23] != 2'b10 ? 5'd2 : 5'd0); @@ 5'd0; @@ rand
 pace_store @@ arm7_core.sv @@ dcost = !ir[20] ? 5'd1 : rd == 4'd15 ? 5'd4 : 5'd2; @@ dcost = rd == 4'd15 ? 5'd4 : 5'd2; @@ rand
 pace_load_r15 @@ arm7_core.sv @@ dcost = !ir[20] ? 5'd1 : rd == 4'd15 ? 5'd4 : 5'd2; @@ dcost = !ir[20] ? 5'd1 : 5'd2; @@ rand
-pace_block_load @@ arm7_core.sv @@ dcost = lcnt + 5'(ir[20]) + (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ dcost = lcnt + (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ rand
-pace_block_load_r15 @@ arm7_core.sv @@ dcost = lcnt + 5'(ir[20]) + (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ dcost = lcnt + 5'(ir[20]); @@ rand
+pace_block_load @@ arm7_core.sv @@ dcost = 5'(ir[20]) + (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ dcost = (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ rand
+pace_block_load_r15 @@ arm7_core.sv @@ dcost = 5'(ir[20]) + (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ dcost = 5'(ir[20]); @@ rand
 pace_block_store_r15 @@ arm7_core.sv @@ (ir[20] && ir[15] ? 5'd2 : 5'd0); @@ (ir[15] ? 5'd2 : 5'd0); @@ rand
 pace_branch @@ arm7_core.sv @@ else                     dcost = 5'd2; @@ else                     dcost = 5'd1; @@ rand
 pace_multiply_every_bit @@ arm7_core.sv @@ if (st == S_M1 && res != 32'd0 && mt) chg = 5'd1; @@ if (st == S_M1 && res != 32'd0) chg = 5'd1; @@ rand
@@ -117,3 +117,10 @@ class_dp_dprs_swapped @@ arm7_core.sv @@ e_msr, e_dp, e_dprs, e_ls, e_lm, e_b, e
 class_ls_lm_swapped @@ arm7_core.sv @@ e_ls, e_lm, e_b, e_swi, e_und}; @@ e_lm, e_ls, e_b, e_swi, e_und}; @@ rand
 
 cond_taken_late @@ arm7_core.sv @@ S_PD: begin st <= S_DEC; cond_q <= cond; end @@ S_PD: begin st <= S_DEC; cond_q <= 1'b1; end @@ rand
+ldm_count_not_charged @@ arm7_core.sv @@ if (st == S_LC && sa != 6'd0 && ir[0]) chg = 5'd1; @@ if (st == S_LC && sa != 6'd0 && ir[0]) chg = 5'd0; @@ rand
+ldm_list_not_restored @@ arm7_core.sv @@ ir[15:0] <= {ir[0], ir[15:1]}; @@ ir[15:0] <= {1'b0, ir[15:1]}; @@ rand
+ldm_count_misses_r15 @@ arm7_core.sv @@ sa <= 6'd16; @@ sa <= 6'd15; @@ rand
+ldm_skip_step @@ arm7_core.sv @@                     ir[15:0] <= {1'b0, ir[15:1]};\n                    li       <= li + 4'd1;\n                end else\n                    st <= !ir[20] @@                     ir[15:0] <= {1'b0, ir[15:1]};\n                    li       <= li + 4'd2;\n                end else\n                    st <= !ir[20] @@ rand
+ldm_next_register_step @@ arm7_core.sv @@ li       <= li + 4'd1;\n                    st       <= S_LSK; @@ li       <= li + 4'd2;\n                    st       <= S_LSK; @@ rand
+ldm_last_ignores_r15 @@ arm7_core.sv @@ wire        l_end = ir[15:1] == 15'd0; @@ wire        l_end = ir[14:1] == 14'd0; @@ rand
+ldm_first_pass_no_writeback @@ arm7_core.sv @@ S_LMN: st <= xc == X_LM ? S_EX : S_LM1; @@ S_LMN: st <= S_LM1; @@ rand

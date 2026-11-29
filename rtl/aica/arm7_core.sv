@@ -33,9 +33,9 @@ module arm7_core (
 );
     typedef enum logic [4:0] {
         S_RST, S_FETCH, S_DEC, S_RS, S_SH, S_EX, S_RT, S_MEM, S_LSH, S_LW, S_LM0, S_LM1, S_LMN,
-        S_BL, S_X1, S_X2, S_M0, S_M0B, S_M1, S_M2, S_SW1, S_SW2, S_PS, S_MS0, S_MS1, S_PD
+        S_BL, S_X1, S_X2, S_M0, S_M0B, S_M1, S_M2, S_SW1, S_SW2, S_PS, S_MS0, S_MS1, S_PD, S_LC, S_LSK
     } st_t;
-    typedef enum logic [2:0] { X_DP, X_MRS, X_LS, X_LM, X_BR, X_MSR } xc_t;
+    typedef enum logic [2:0] { X_DP, X_MRS, X_LS, X_LM, X_BR, X_MSR, X_LMX } xc_t;     // X_LMX: a block transfer past its first pass
     localparam logic [1:0] K_UND = 2'd0, K_SWI = 2'd1, K_IRQ = 2'd2, K_FIQ = 2'd3;
     localparam logic [1:0] LSL = 2'd0, LSR = 2'd1, ASR = 2'd2, ROR = 2'd3;
     localparam logic [3:0] A_AND = 4'h0, A_SUB = 4'h2, A_ADD = 4'h4, A_MOV = 4'hD;
@@ -114,19 +114,13 @@ module arm7_core (
         if (ir[28]) cond = !cond;                               // 1111 (NV) never runs
     end
 
-    // lowest register of the LDM/STM list still to move, and the number of registers in the list
-    logic [3:0] lreg;
-    always_comb begin
-        lreg = 4'd15;
-        for (int i = 14; i >= 0; i--) if (ir[i]) lreg = 4'(i);
-    end
-    wire [15:0] lnext = ir[15:0] & (ir[15:0] - 16'd1);
-    logic [4:0] lcnt;
-    always_comb begin
-        lcnt = '0;
-        for (int i = 0; i < 16; i++) lcnt = lcnt + 5'(ir[i]);
-    end
-    wire        lm_usr = ir[22] && !(ir[20] && ir[15]);         // S without r15 in a load: the user registers
+    // The LDM/STM list: `ir[15:0]` is shifted down as the transfer goes on, `li` is the register number of its bit 0.
+    // S_LC counts the registers (one clock a list bit, the list rotated through all 16 places: it is as it was after them),
+    // S_LSK steps over the bits that are clear. Both cost only clocks the original's pace (35 for each of its own) has to spare.
+    logic [3:0] li;
+    logic [4:0] lcn;
+    logic       lmu;                                                // S without r15 in a load: the user registers (from the decode)
+    wire        l_end = ir[15:1] == 15'd0;                          // the register being moved is the last of the list
 
     // ------------------------------------------------------------------------------------------ data path
     // pcf + 4 or + 8: in the fetch, the address after this instruction; from the decode on (pcf has moved), the value
@@ -198,12 +192,13 @@ module arm7_core (
         else if (d_mrs || d_msr) dcost = 5'd0;
         else if (d_dp)           dcost = 5'(d_dprs) + (rd == 4'd15 && ir[24:23] != 2'b10 ? 5'd2 : 5'd0);
         else if (d_ls)           dcost = !ir[20] ? 5'd1 : rd == 4'd15 ? 5'd4 : 5'd2;
-        else if (d_lm)           dcost = lcnt + 5'(ir[20]) + (ir[20] && ir[15] ? 5'd2 : 5'd0);
+        else if (d_lm)           dcost = 5'(ir[20]) + (ir[20] && ir[15] ? 5'd2 : 5'd0);     // and 1 for each register of the list (S_LC)
         else                     dcost = 5'd2;
         chg = 5'd0;
         if (st == S_FETCH && m_ack) chg = take_fiq || take_irq ? 5'd3 : 5'd1;
         if (st == S_DEC && cond_q)  chg = dcost;
         if (st == S_M1 && res != 32'd0 && mt) chg = 5'd1;
+        if (st == S_LC && sa != 6'd0 && ir[0]) chg = 5'd1;          // a block transfer: 1 for each register of the list
     end
     always_ff @(posedge clk) begin
         chgr <= chg;
@@ -214,7 +209,7 @@ module arm7_core (
 
     // ------------------------------------------------------------------------------------------ memory port
     wire [31:0] dadr = ra;                                      // the data address (a pre-indexed one is moved to ra)
-    wire        st_r15 = st == S_MEM ? rd == 4'd15 : lreg == 4'd15;
+    wire        st_r15 = st == S_MEM ? rd == 4'd15 : li == 4'd15;
     assign m_req   = (st == S_FETCH && go) || st == S_MEM || st == S_LM1 || st == S_SW1 || st == S_SW2;
     assign m_fetch = st == S_FETCH;
     assign m_we    = (st == S_MEM || st == S_LM1) ? !ir[20] : st == S_SW2;
@@ -246,9 +241,8 @@ module arm7_core (
             S_DEC: begin
                 pa_re = 1'b1;
                 pa_r  = d_msr ? 4'd15 : d_mul ? rd : rs;
-                pb_re = d_ls || d_lm || d_mrs;
-                pb_r  = d_mrs ? 4'd15 : d_lm ? lreg : rd;
-                pb_u  = d_lm && lm_usr;
+                pb_re = d_ls || d_mrs;
+                pb_r  = d_mrs ? 4'd15 : rd;
             end
             S_EX: begin
                 unique case (xc)
@@ -267,11 +261,11 @@ module arm7_core (
             S_LW: rw_we = rd != 4'd15;
             S_LM1: begin
                 rw_d  = m_rdata;
-                rw_r  = lreg; rw_u = lm_usr;
-                rw_we = m_ack && ir[20] && lreg != 4'd15;
+                rw_r  = li; rw_u = lmu;
+                rw_we = m_ack && ir[20] && li != 4'd15;
                 pa_re = 1'b1; pa_r = 4'd15;                     // for S_RT
             end
-            S_LMN: begin pb_re = 1'b1; pb_r = lreg; pb_u = lm_usr; end
+            S_LMN: begin pb_re = 1'b1; pb_r = li; pb_u = lmu; end
             S_BL:  begin rw_we = 1'b1; rw_r = 4'd14; end
             S_X1:  begin rw_we = 1'b1; rw_r = 4'd14; rw_x = 1'b1; end
             S_X2:  begin rw_we = 1'b1; rw_r = 4'd15; rw_x = 1'b1; end
@@ -356,8 +350,8 @@ module arm7_core (
                 end else if (d_lm) begin
                     xc  <= X_LM;
                     aop <= ir[23] ? A_ADD : A_SUB;
-                    rb  <= {25'd0, lcnt, 2'b00};
-                    st  <= S_EX;
+                    lcn <= 5'd0; li <= 4'd0; sa <= 6'd16; lmu <= ir[22] && !(ir[20] && ir[15]);
+                    st  <= S_LC;
                 end else begin                                  // B, BL
                     xc  <= X_BR;
                     rb  <= broff;
@@ -400,6 +394,7 @@ module arm7_core (
                         st <= S_MEM;
                     end
                     X_LM: begin
+                        xc <= X_LMX;
                         if (!ir[23]) ra <= alu_y;
                         aop  <= A_ADD;
                         bsel <= ir[24] == ir[23] ? 2'd1 : 2'd2;
@@ -449,14 +444,33 @@ module arm7_core (
             end
             S_LM1: if (m_ack) begin
                 ra       <= alu_y;
-                ir[15:0] <= lnext;
-                if (ir[20] && lreg == 4'd15) pcf <= m_rdata[31:2];
-                if (lnext == 16'd0)
-                    st <= (ir[20] && lreg == 4'd15 && ir[22] && bk14 != 3'd0) ? S_RT : S_FETCH;
-                else if (!ir[20])
-                    st <= S_LMN;
+                if (ir[20] && li == 4'd15) pcf <= m_rdata[31:2];
+                if (l_end)
+                    st <= (ir[20] && li == 4'd15 && ir[22] && bk14 != 3'd0) ? S_RT : S_FETCH;
+                else begin
+                    ir[15:0] <= {1'b0, ir[15:1]};
+                    li       <= li + 4'd1;
+                    st       <= S_LSK;
+                end
             end
-            S_LMN: st <= S_LM1;
+            S_LMN: st <= xc == X_LM ? S_EX : S_LM1;
+            S_LC: begin
+                if (sa != 6'd0) begin
+                    lcn      <= lcn + 5'(ir[0]);
+                    ir[15:0] <= {ir[0], ir[15:1]};
+                    sa       <= sa - 6'd1;
+                end else begin
+                    rb <= {25'd0, lcn, 2'b00};
+                    st <= S_LSK;
+                end
+            end
+            S_LSK: begin
+                if (!ir[0] && li != 4'd15) begin
+                    ir[15:0] <= {1'b0, ir[15:1]};
+                    li       <= li + 4'd1;
+                end else
+                    st <= !ir[20] ? S_LMN : xc == X_LM ? S_EX : S_LM1;
+            end
             S_BL: begin
                 aop  <= A_ADD; bsel <= 2'd0;
                 st   <= S_EX;
