@@ -20,6 +20,7 @@
 //               (until reset); the rest of a line that the scan line cut is dropped from the FIFO before the next
 //               line's window opens (two clocks a word), and `underflow` is also set when that is not done in time.
 module gpu_fbread #(
+    parameter int FD  = 256,                    // the FIFO's depth in beats (a power of two)
     parameter int URG = 64,                     // the channel is asked with priority below this many beats in the FIFO
     parameter bit LONG = 1'b0                   // ask for 32-beat reads (vm_long) where a line allows: the Pocket's memory is slow per request (dc_vmem)
 ) (
@@ -94,12 +95,13 @@ module gpu_fbread #(
     end
 
     // ---- the FIFO: {eof, last, hi valid, lo valid, beat}
-    logic [7:0]  wp, rp;
-    logic [8:0]  cnt, avail;
+    localparam int AW = $clog2(FD);
+    logic [AW-1:0] wp, rp;
+    logic [AW:0]   cnt, avail;
     logic        fw_we, fw_we1, room;
     logic [67:0] fw_d, fq;
     logic        pop;
-    gpu_sdpram #(.W(68), .D(256)) u_fifo (.clk, .we(fw_we), .wa(wp), .wd(fw_d), .ra(pop ? rp + 1'b1 : rp), .q(fq));
+    gpu_sdpram #(.W(68), .D(FD)) u_fifo (.clk, .we(fw_we), .wa(wp), .wd(fw_d), .ra(pop ? rp + 1'b1 : rp), .q(fq));
     wire       hv = avail != 0;
 
     // ---- the fetcher
@@ -115,16 +117,16 @@ module gpu_fbread #(
     wire         push   = st == F_DATA && vm_valid && !ldone_f && !f_start && !flush;
     // beats in the FIFO, counted when they are taken from the channel (a clock before they are written), so that `room`
     // is right in the clock after a burst's last beat
-    wire [8:0] cnt_n = cnt + (push ? 9'd1 : 9'd0) - (pop ? 9'd1 : 9'd0);
+    wire [AW:0] cnt_n = cnt + (push ? (AW+1)'(1) : (AW+1)'(0)) - (pop ? (AW+1)'(1) : (AW+1)'(0));
     assign vm_req  = st == F_REQ && (lg ? room_l : room) && !f_start;
     assign vm_long = lg;
     assign vm_addr = ba;
     always_ff @(posedge clk) begin
         fw_we <= push;
         fw_d  <= {b_last && lines == 0 && (rep || !r_ld), b_last, !(b_last && !le[0]), !(first && la[0]), vm_data};
-        room  <= cnt_n <= 9'd252;
-        room_l <= cnt_n <= 9'd220;
-        vm_urgent <= st != F_IDLE && cnt_n < 9'(URG);
+        room  <= cnt_n <= (AW+1)'(FD - 4);
+        room_l <= cnt_n <= (AW+1)'(FD - 36);
+        vm_urgent <= st != F_IDLE && cnt_n < (AW+1)'(URG);
         if (flush) f_start <= 1'b1;
         case (st)
             F_LINE: begin le <= la + 21'(r_xs); ba <= la[20:1]; first <= 1'b1; ldone_f <= 1'b0; st <= F_ASK; end
@@ -182,7 +184,7 @@ module gpu_fbread #(
         if (fw_we) wp <= wp + 1'b1;
         if (pop) rp <= rp + 1'b1;
         cnt   <= cnt_n;
-        avail <= avail + (fw_we1 ? 9'd1 : 9'd0) - (pop ? 9'd1 : 9'd0);
+        avail <= avail + (fw_we1 ? (AW+1)'(1) : (AW+1)'(0)) - (pop ? (AW+1)'(1) : (AW+1)'(0));
         // word stage
         if (wfill) begin
             wv <= 1'b1; wd <= use_hi ? fq[63:32] : fq[31:0];

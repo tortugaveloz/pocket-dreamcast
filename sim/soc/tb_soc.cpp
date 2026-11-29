@@ -22,7 +22,9 @@
 #include "verilated.h"
 #include "Vdc_sys___024root.h"
 #include "Vdc_sys_dc_sys.h"
-#ifdef VLONG
+#if __has_include("Vdc_sys_dc_top__pi1.h")
+#include "Vdc_sys_dc_top__pi1.h"         // (the class name Verilator gives dc_top when its video FIFO parameters are not the defaults)
+#elif defined(VLONG)
 #include "Vdc_sys_dc_top__Fz1_FBz1_Oz1_Vz1_VB3.h"
 #else
 #include "Vdc_sys_dc_top__Fz1_FBz1_Oz1_Vz2_VB3.h"

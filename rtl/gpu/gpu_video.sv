@@ -2,6 +2,7 @@
 // the unit of the block test (sim/gpu/tb_video.cpp) and of the stand-alone fit.
 module gpu_video #(
     parameter bit POL = 1'b0,                   // 1: the syncs take VO_CONTROL's polarity bits; 0: always active high
+    parameter int FD  = 256,                    // the read-out FIFO's depth in beats (gpu_fbread)
     parameter int URG = 64,
     parameter bit LONG = 1'b0,
     parameter int XSH = 0
@@ -55,7 +56,7 @@ module gpu_video #(
             .irq_vin, .irq_vout, .irq_hbl);
     end
     endgenerate
-    gpu_fbread #(.URG(URG), .LONG(LONG)) u_fb (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
+    gpu_fbread #(.FD(FD), .URG(URG), .LONG(LONG)) u_fb (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
         .ev_field, .blank_n, .vm_req, .vm_addr, .vm_urgent, .vm_long, .vm_ready, .vm_valid, .vm_data, .vm_last, .rgb(vid_rgb),
         .underflow, .uf_pulse);
     assign vid_de = !(o_hbl || o_vbl);

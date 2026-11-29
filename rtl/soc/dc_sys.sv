@@ -162,6 +162,9 @@ module dc_sys #(
 `else
              , .VID_XSH(3)                                  // the default: 1/8 of SPG_LOAD.vcount extra lines of vertical blanking (the CPU is slower than the original's; see gpu_spg)
 `endif
+`ifndef VID_FIFO_SMALL
+             , .VID_FD(1024), .VID_URG(256)                 // the read-out's FIFO: six lines of a 640 pixel picture, urgent below 1.6 (it ran dry under a heavy render: black and shifted lines)
+`endif
              ) u_top (
         .clk, .rst_n(core_rst_n), .man_rst_n,
         .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,

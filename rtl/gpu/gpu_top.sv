@@ -37,6 +37,8 @@ module gpu_top #(
     parameter int YUV      = 3,                 // the texel decoders' YUV conversion: 3 tables (8 M10K), 1 logic, 0 DSP blocks
     parameter bit INTERIM  = 1'b0,              // simulation only: the interim ISP commands on ta_area 3
     parameter bit VLONG    = 1'b0,              // the read-out asks for 32-beat reads (dc_vmem)
+    parameter int VFD      = 256,               // the read-out FIFO's depth in beats
+    parameter int VURG     = 64,                // the read-out asks with priority below this many beats in the FIFO
     parameter int VXSH     = 0                  // extra lines of vertical blanking (gpu_spg XSH)
 ) (
     input  logic        clk,
@@ -659,7 +661,7 @@ module gpu_top #(
     // Sync generator and frame-buffer read-out (docs/gpu.md 5g)
     // =====================================================================================================
     logic vid_underflow /* verilator public_flat_rd */;     // a pixel of the picture was not there in time (sticky; simulation checks it)
-    gpu_video #(.LONG(VLONG), .XSH(VXSH)) u_video (.clk, .rst, .reg_we(reg_we && !pal_sel), .reg_addr(reg_addr[8:0]), .reg_wdata, .status(sync_status),
+    gpu_video #(.LONG(VLONG), .XSH(VXSH), .FD(VFD), .URG(VURG)) u_video (.clk, .rst, .reg_we(reg_we && !pal_sel), .reg_addr(reg_addr[8:0]), .reg_wdata, .status(sync_status),
         .vm_req(v_vm_req), .vm_addr(v_vm_addr), .vm_urgent(v_vm_urgent), .vm_long(v_vm_long), .vm_ready(g_v && vm_rd_ready),
         .vm_valid(rd_own == 2'd3 && vm_rd_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .irq_vin(irq_vblank_in), .irq_vout(irq_vblank_out), .irq_hbl(irq_hblank),
