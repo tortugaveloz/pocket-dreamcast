@@ -84,7 +84,8 @@ struct Resp { uint64_t due; uint32_t addr; int beats, sent; bool isi; };
 
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
-  std::string snap, stubf, trcf, biosf, pcsf; uint64_t maxcyc = 20000000, maxret = ~0ull, skip = 0; int rlat = 20; bool verbose = false, stopdiv = false; uint64_t showret = 0;
+  std::string snap, stubf, trcf, biosf, pcsf; uint64_t maxcyc = 20000000, maxret = ~0ull, skip = 0; int rlat = 20; bool verbose = false, stopdiv = false; std::vector<std::pair<uint32_t, uint32_t>> idle;
+  auto is_idle = [&](uint32_t pc) { for (auto& r : idle) if (pc >= r.first && pc <= r.second) return true; return false; }; uint64_t showret = 0;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a.rfind("+trc=", 0) == 0) trcf = a.substr(5);
@@ -96,6 +97,7 @@ int main(int argc, char** argv) {
     else if (a.rfind("+pcs=", 0) == 0) pcsf = a.substr(5);
     else if (a == "+v") verbose = true;
     else if (a == "+stopdiv") stopdiv = true;
+    else if (a.rfind("+idle=", 0) == 0) { unsigned lo, hi; if (sscanf(a.c_str() + 6, "%x:%x", &lo, &hi) == 2) idle.push_back({lo, hi}); }
     else if (a.rfind("+showret=", 0) == 0) showret = strtoull(a.c_str() + 9, 0, 10);
     else if (a[0] != '+') { if (snap.empty()) snap = a; else stubf = a; }
   }
@@ -140,7 +142,7 @@ int main(int argc, char** argv) {
     // ---- classification of this clock (state before the edge, after the combinational evaluation)
     bool iss = C(o_iss), ibv = C(o_ibv);
     uint16_t ir = C(o_ibir); uint32_t ipc = C(o_ibpc);
-    if (stats_on) {
+    if (stats_on && !is_idle(ipc)) {
       int c = C_OTHER;
       bool ic_out = !rq.empty() && rq.front().isi;
       if (C(o_rpv) || C(o_rpwait)) redir = C_DMISS;
@@ -186,7 +188,7 @@ int main(int argc, char** argv) {
         else if (ti > 0 && trc[ti - 1].pc == pc) dup++;       // a replayed delayed branch (its slot missed): retires twice
         else { matching = false; div_at = (int)ti; if (verbose) printf("DIVERGE at retired %llu: rtl pc=%08x trace pc=%08x\n", (unsigned long long)retired, pc, ti < trc.size() ? trc[ti].pc : 0); }
       }
-      if (stats_on && started) { uint16_t o = 0; uint64_t w = rd64(pc & ~7u); o = (w >> (8 * (pc & 6))) & 0xFFFF; pcs[pc].ret++; cls_ret[iclass(o)]++; pcs[pc].ir = o; }
+      if (stats_on && started && !is_idle(pc)) { uint16_t o = 0; uint64_t w = rd64(pc & ~7u); o = (w >> (8 * (pc & 6))) & 0xFFFF; pcs[pc].ret++; cls_ret[iclass(o)]++; pcs[pc].ir = o; }
       if (!stats_on && started && gret >= skip) { stats_on = true; cstart = cyc; rstart = retired; }
     }
     if (beat) { Resp& r = rq.front(); r.sent++; if (r.sent == r.beats) rq.pop_front(); }
@@ -199,7 +201,7 @@ int main(int argc, char** argv) {
     top->clk = 1; top->eval();
     cyc++;
   }
-  uint64_t cs = cyc - cstart, rs = retired - rstart;
+  uint64_t cs = 0; for (int c = 0; c < C_N; c++) cs += cause[c]; uint64_t rs = 0; for (int k = 0; k < K_N; k++) rs += cls_ret[k];
   printf("replay: cycles=%llu retired=%llu cpi=%.3f (statistics from retired %llu: cycles=%llu retired=%llu cpi=%.3f) trace-match=%zu/%zu dup=%llu%s bus reads d=%llu i=%llu writes=%llu\n",
          (unsigned long long)cyc, (unsigned long long)retired, retired ? (double)cyc / retired : 0.0, (unsigned long long)rstart, (unsigned long long)cs, (unsigned long long)rs, rs ? (double)cs / rs : 0.0,
          ti, trc.size(), (unsigned long long)dup, (div_at >= 0 ? " (diverged)" : ""), (unsigned long long)nrd_d, (unsigned long long)nrd_i, (unsigned long long)nwr);

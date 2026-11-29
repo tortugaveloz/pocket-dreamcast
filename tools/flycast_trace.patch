@@ -1,0 +1,220 @@
+diff -u -r a/core/hw/sh4/interpr/sh4_interpreter.cpp b/core/hw/sh4/interpr/sh4_interpreter.cpp
+--- a/core/hw/sh4/interpr/sh4_interpreter.cpp	2026-11-30 00:29:24.412780411 +0100
++++ b/core/hw/sh4/interpr/sh4_interpreter.cpp	2026-11-30 00:29:24.414780414 +0100
+@@ -2,6 +2,10 @@
+ 	Highly inefficient and boring interpreter. Nothing special here
+ */
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
+ #include "types.h"
+ 
+ #include "../sh4_interpreter.h"
+@@ -14,12 +18,72 @@
+ #include "debug/gdb_server.h"
+ #include "../sh4_cycles.h"
+ 
++void fct_boundary();
++extern bool fct_enabled;
+ Sh4ICache icache;
+ Sh4OCache ocache;
+ Sh4Interpreter *Sh4Interpreter::Instance;
+ 
++// ---- instruction trace + snapshot tool (cpu-pipe)
++// env FCT_EVERY=<M instr> FCT_LEN=<k instr> FCT_DIR=<dir> FCT_FIRST=<M instr>: from FCT_FIRST million instructions on, every FCT_EVERY
++// million a snapshot (registers + 16 MB RAM) and the following FCT_LEN thousand instructions are written
++struct FctRec { u32 pc; u32 ea; u16 op; u16 nea; };    // 12 bytes
++bool fct_enabled = getenv("FCT_EVERY") != nullptr;
++bool fct_on = false;
++u32 fct_ea0, fct_eaN, fct_nea;
++static u64 fct_total, fct_next, fct_left;
++static FctRec *fct_buf; static size_t fct_idx, fct_cur;
++static FILE *fct_file; static int fct_win;
++extern Sh4OCache ocache;
++void fct_ea(u32 addr) { FctRec& r = fct_buf[fct_cur]; if (!r.nea++) r.ea = addr; }
++static void fct_close()
++{
++	if (fct_file) { fwrite(fct_buf, sizeof(FctRec), fct_idx, fct_file); fclose(fct_file); fct_file = nullptr; }
++	fct_idx = 0; fct_on = false;
++}
++void fct_boundary()
++{
++	Sh4Context *ctx = &p_sh4rcb->cntx;
++	static const u64 every = strtoull(getenv("FCT_EVERY"), nullptr, 10) * 1000000ull;
++	static const u64 len = (getenv("FCT_LEN") ? strtoull(getenv("FCT_LEN"), nullptr, 10) : 2000) * 1000ull;
++	static const char *dir = getenv("FCT_DIR") ? getenv("FCT_DIR") : ".";
++	if (!fct_buf) { fct_buf = (FctRec *)malloc(sizeof(FctRec) * 4000016); fct_next = (getenv("FCT_FIRST") ? strtoull(getenv("FCT_FIRST"), nullptr, 10) : 0) * 1000000ull; }
++	if (fct_on) {
++		fct_total++;
++		if (fct_left-- == 0) { fct_close(); fprintf(stderr, "FCT window %d closed\n", fct_win - 1); }
++		return;
++	}
++	fct_total++;
++	if (fct_total < fct_next) return;
++	{ static const bool skip_idle = getenv("FCT_SKIPIDLE") != nullptr;      // the game's frame-wait loops (Sonic Adventure): not worth a window
++	  u32 pc = ctx->pc; if (skip_idle && ((pc >> 8) == 0x8c6420 || (pc >> 8) == 0x8c6416)) return; }
++	fct_next = fct_total + every;
++	char fn[512]; snprintf(fn, sizeof fn, "%s/w%03d.snap", dir, fct_win);
++	FILE *f = fopen(fn, "wb");
++	u32 hdr[256] = {0};
++	hdr[0] = 0x53544e50; hdr[1] = ctx->pc; hdr[2] = ctx->sr.getFull(); hdr[3] = ctx->fpscr.full; hdr[4] = ctx->fpul; hdr[5] = ctx->pr;
++	hdr[6] = ctx->gbr; hdr[7] = ctx->vbr; hdr[8] = ctx->ssr; hdr[9] = ctx->spc; hdr[10] = ctx->sgr; hdr[11] = ctx->dbr;
++	hdr[12] = ctx->mac.l; hdr[13] = ctx->mac.h;
++	for (int i = 0; i < 16; i++) { hdr[16 + i] = ctx->r[i]; memcpy(&hdr[32 + i], &ctx->fr[i], 4); memcpy(&hdr[48 + i], &ctx->xf[i], 4); }
++	for (int i = 0; i < 8; i++) hdr[64 + i] = ctx->r_bank[i];
++	hdr[80] = ReadMem32(0xFF00001C); hdr[81] = (u32)(fct_total >> 20);
++	fwrite(hdr, 4, 256, f);
++	u8 *ram = (u8 *)malloc(16 << 20);
++	memcpy(ram, &mem_b[0], 16 << 20);
++	ocache.SnapshotOverlay(ram);
++	fwrite(ram, 1, 16 << 20, f); free(ram); fclose(f);
++	snprintf(fn, sizeof fn, "%s/w%03d.trc", dir, fct_win);
++	fct_file = fopen(fn, "wb");
++	fct_idx = 0; fct_left = len; fct_on = true;
++	fprintf(stderr, "FCT window %d opened at %llu instr pc=%08x wall=%ld\n", fct_win, (unsigned long long)fct_total, ctx->pc, (long)time(0));
++	fct_win++;
++}
+ void Sh4Interpreter::ExecuteOpcode(u16 op)
+ {
++	if (__builtin_expect(fct_on, 0)) {
++		if (fct_idx >= 4000000) { fwrite(fct_buf, sizeof(FctRec), fct_idx, fct_file); fct_idx = 0; }
++		fct_cur = fct_idx++; fct_buf[fct_cur] = FctRec{ctx->pc - 2, 0, op, 0}; fct_nea = 0;
++	}
+ 	if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
+ 		throw SH4ThrownException(ctx->pc - 2, Sh4Ex_FpuDisabled);
+ 	OpPtr[op](ctx, op);
+@@ -49,6 +113,7 @@
+ 			try {
+ 				do
+ 				{
++					if (__builtin_expect(fct_enabled, 0)) fct_boundary();
+ 					u32 op = ReadNexOp();
+ 
+ 					ExecuteOpcode(op);
+diff -u -r a/core/hw/sh4/sh4_cache.h b/core/hw/sh4/sh4_cache.h
+--- a/core/hw/sh4/sh4_cache.h	2026-11-30 00:29:24.431780446 +0100
++++ b/core/hw/sh4/sh4_cache.h	2026-11-30 00:29:24.432780447 +0100
+@@ -1,3 +1,5 @@
++#include <cstdio>
++#include <cstdlib>
+ /*
+ 	Copyright 2020 flyinghead
+ 
+@@ -55,6 +57,7 @@
+ class Sh4ICache
+ {
+ public:
++	u32 pcForLog() { return ctx ? ctx->pc : 0; }
+ 	void init(Sh4Context *ctx) {
+ 		this->ctx = ctx;
+ 		sh4cycles.init(ctx);
+@@ -238,6 +241,7 @@
+ class Sh4OCache
+ {
+ public:
++	u32 pcForLog() { return ctx ? ctx->pc : 0; }
+ 	void init(Sh4Context *ctx) {
+ 		this->ctx = ctx;
+ 		sh4cycles.init(ctx);
+@@ -455,6 +459,18 @@
+ 		*(u32 *)&line.data[addr & 0x1C] = data;
+ 	}
+ 
++	// trace tool: copy the dirty lines into a 16 MB RAM image (physical 0x0C000000), without touching the cache
++	void SnapshotOverlay(u8 *ram)
++	{
++		for (u32 i = 0; i < lines.size(); i++)
++		{
++			cache_line& line = lines[i];
++			if (!(line.valid && line.dirty)) continue;
++			u32 a = ((line.address << 10) | ((i & 0x1F) << 5)) & 0x1FFFFFFF;
++			if (a >= 0x0C000000 && a < 0x0D000000) memcpy(ram + (a - 0x0C000000), line.data, 32);
++		}
++	}
++
+ 	void WriteBackAll()
+ 	{
+ 		for (cache_line& line : lines)
+@@ -476,6 +492,8 @@
+ 
+ 	u32 lineIndex(u32 address)
+ 	{
++		static const bool noora = getenv("FC_NOORA") != nullptr;
++		if (noora) return (address >> 5) & 0x1ff;
+ 		u32 index = CCN_CCR.OIX ?
+ 				((address >> (25 - 8)) & 0x100) | ((address >> 5) & (CCN_CCR.ORA ? 0x7f : 0xff))
+ 				: (address >> 5) & (CCN_CCR.ORA ? 0x17f : 0x1ff);
+@@ -544,6 +562,7 @@
+ 		if (ACCESS == MMU_TT_DWRITE)
+ 			// Use CCR.CB if P1 otherwise use !CCR.WT
+ 			copyBack = area == 4 ? CCN_CCR.CB : !CCN_CCR.WT;
++		{ static const bool wt = getenv("FC_WT") != nullptr; if (wt && ACCESS == MMU_TT_DWRITE) copyBack = false; }
+ 
+ 		if (CCN_MMUCR.AT == 0 || !translatedArea(area)
+ 				// 7C000000 to 7FFFFFFF in P0/U0 not translated
+@@ -614,15 +633,28 @@
+ 
+ extern Sh4OCache ocache;
+ 
++static inline void streamLog(char kind, u32 address, int size)
++{
++	static int n = 0; static u32 lastline = 0; static char lastkind = 0; static const bool on = getenv("FC_STREAMLOG") != nullptr;
++	if (!on) return;
++	u32 a = address & 0x1fffffff;
++	if (a < 0x0cd00000 || a >= 0x0ce20000 || n > 30000) return;
++	if ((a >> 5) == lastline && kind == lastkind) return;
++	lastline = a >> 5; lastkind = kind; n++;
++	fprintf(stderr, "CPU%c addr=%08x size=%d pc=%08x\n", kind, address, size, ocache.pcForLog());
++}
++
+ template<class T>
+ T ReadCachedMem(u32 address)
+ {
++	streamLog('R', address, sizeof(T));
+ 	return ocache.ReadMem<T>(address);
+ }
+ 
+ template<class T>
+ void WriteCachedMem(u32 address, T data)
+ {
++	streamLog('W', address, sizeof(T));
+ 	ocache.WriteMem<T>(address, data);
+ }
+ 
+diff -u -r a/core/hw/sh4/sh4_mem.cpp b/core/hw/sh4/sh4_mem.cpp
+--- a/core/hw/sh4/sh4_mem.cpp	2026-11-30 00:29:24.419780424 +0100
++++ b/core/hw/sh4/sh4_mem.cpp	2026-11-30 00:29:24.426780436 +0100
+@@ -290,6 +290,18 @@
+ 	return nullptr;
+ }
+ 
++extern bool fct_on; void fct_ea(u32 addr);
++static ReadMem8Func o_r8; static ReadMem16Func o_r16; static ReadMem32Func o_r32; static ReadMem64Func o_r64;
++static WriteMem8Func o_w8; static WriteMem16Func o_w16; static WriteMem32Func o_w32; static WriteMem64Func o_w64;
++static u8 DYNACALL t_r8(u32 a) { if (fct_on) fct_ea(a); return o_r8(a); }
++static u16 DYNACALL t_r16(u32 a) { if (fct_on) fct_ea(a); return o_r16(a); }
++static u32 DYNACALL t_r32(u32 a) { if (fct_on) fct_ea(a); return o_r32(a); }
++static u64 DYNACALL t_r64(u32 a) { if (fct_on) fct_ea(a); return o_r64(a); }
++static void DYNACALL t_w8(u32 a, u8 d) { if (fct_on) fct_ea(a); o_w8(a, d); }
++static void DYNACALL t_w16(u32 a, u16 d) { if (fct_on) fct_ea(a); o_w16(a, d); }
++static void DYNACALL t_w32(u32 a, u32 d) { if (fct_on) fct_ea(a); o_w32(a, d); }
++static void DYNACALL t_w64(u32 a, u64 d) { if (fct_on) fct_ea(a); o_w64(a, d); }
++
+ void SetMemoryHandlers()
+ {
+ #ifdef STRICT_MODE
+@@ -316,6 +328,12 @@
+ 		WriteMem32 = &WriteCachedMem<u32>;
+ 		WriteMem64 = &WriteCachedMem<u64>;
+ 
++		if (getenv("FCT_EVERY")) {
++			o_r8 = ReadMem8; o_r16 = ReadMem16; o_r32 = ReadMem32; o_r64 = ReadMem64;
++			o_w8 = WriteMem8; o_w16 = WriteMem16; o_w32 = WriteMem32; o_w64 = WriteMem64;
++			ReadMem8 = t_r8; ReadMem16 = t_r16; ReadMem32 = t_r32; ReadMem64 = t_r64;
++			WriteMem8 = t_w8; WriteMem16 = t_w16; WriteMem32 = t_w32; WriteMem64 = t_w64;
++		}
+ 		return;
+ 	}
+ 	interpreterRunning = false;
