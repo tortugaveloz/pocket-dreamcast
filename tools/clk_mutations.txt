@@ -5,3 +5,6 @@ ldpz_sel_swapped @@ sh4_core.sv @@ assign ld_pz = (qc == '0) ? 1'b0 : q_pz[qh]; 
 dqpc_not_loaded @@ sh4_core.sv @@ if (dq_ldd) begin dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc; end @@ if (dq_ldd) begin dq_ir <= ld_ir; dq_pz <= ld_pz; end @@ rand
 xbusy_late @@ sh4_core.sv @@ x_busy_q <= x_start | (x_cnt == 2'd2); @@ x_busy_q <= x_start; @@ sys
 xfire_early @@ sh4_core.sv @@ x_fire_q <= (x_cnt == 2'd2); @@ x_fire_q <= (x_cnt == 2'd1); @@ sys
+fa_carry_dropped @@ sh4_core.sv @@ if (&tgt_f[7:3]) begin fa <= tgt_f[31:3]; f_sent <= 1'b1; end @@ if (&tgt_f[7:3]) begin fa <= tgt_f[31:3]; f_sent <= 1'b0; end @@ cache
+fa_low_inc_lost @@ sh4_core.sv @@ else fa <= {tgt_f[31:8], tgt_f[7:3] + 5'd1}; @@ else fa <= {tgt_f[31:8], tgt_f[7:3]}; @@ cache
+f_sent_no_hold @@ sh4_core.sv @@ & ~rp_wait & ~f_sent); @@ & ~rp_wait); @@ cache

@@ -150,6 +150,7 @@ module sh4_core
   logic [28:0] fa;
   logic [1:0]  f_off;
   logic        f_halt, pz_pend;
+  logic        f_sent;                    // fa is the line a redirect has just requested (the increment of its address overflowed the short adder): the next request waits one clock for fa + 1
   logic [2:0]  f_infl, f_stale, f_infl_n;
   logic [15:0] q_h  [FQ];
   logic        q_pz [FQ];
@@ -869,11 +870,11 @@ module sh4_core
   assign tgt_fault = ~x_fire & (tgt_f[0] | (~sr_md & tgt_f[31]));
   assign credit    = (6'(qc) + {1'b0, f_infl, 2'b00} + 6'd4) <= 6'(FQ);
   assign iaerr_seq = ~sr_md & fa[28];
-  assign pz_seq    = ~f_halt & credit & iaerr_seq & (f_infl == 3'd0);
+  assign pz_seq    = ~f_halt & credit & iaerr_seq & (f_infl == 3'd0) & ~f_sent;
   // a branch redirect issues the fetch of its target in the same cycle (the fetch queue has just been flushed)
   logic fe_fast;
   assign fe_fast   = (rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
-  assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_wait);
+  assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_wait & ~f_sent);
   assign if_addr   = fe_fast ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
   assign if_tag    = fe_fast ? {1'b0, tgt_f[2:1]} : {1'b0, f_off};
   assign resp_ok   = if_rvalid & (f_stale == 3'd0) & ~x_start;
@@ -956,7 +957,7 @@ module sh4_core
       sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF;
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 12'h20 : 12'h0;
-      fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
+      fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_sent <= 1'b0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
       qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; x_busy_q <= 1'b0; x_fire_q <= 1'b0; fp_ser_act <= 1'b0;
       rr_e_v <= 1'b0; rr_i_v <= 1'b0; rr_keep <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
@@ -1105,16 +1106,23 @@ module sh4_core
         dq_res <= 1'b0;
       end
       if (x_start) begin
-        f_halt <= 1'b1; pz_pend <= 1'b0; qc <= '0; qt <= qh;
+        f_halt <= 1'b1; pz_pend <= 1'b0; qc <= '0; qt <= qh; f_sent <= 1'b0;
       end else begin
         if (fe_redir) begin
           f_halt <= tgt_fault; pz_pend <= tgt_fault;
-          if (fe_fast & if_ready) begin fa <= tgt_f[31:3] + 29'd1; f_off <= 2'd0; end
-          else begin fa <= tgt_f[31:3]; f_off <= tgt_f[2:1]; end
+          // (the line after the target: only the low five bits of the line number are incremented here - one level after the select of the
+          //  target; when they are all ones fa keeps the target's line, f_sent holds the next request off for a clock and fa + 1 follows)
+          f_sent <= 1'b0;
+          if (fe_fast & if_ready) begin
+            f_off <= 2'd0;
+            if (&tgt_f[7:3]) begin fa <= tgt_f[31:3]; f_sent <= 1'b1; end
+            else fa <= {tgt_f[31:8], tgt_f[7:3] + 5'd1};
+          end else begin fa <= tgt_f[31:3]; f_off <= tgt_f[2:1]; end
           fpc <= tgt_f;
           qh <= qh; qc <= '0; qt <= qh;
         end else begin
-          if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
+          if (f_sent) begin fa <= fa + 29'd1; f_off <= 2'd0; f_sent <= 1'b0; end
+          else if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
           qh <= qh + QB'(dq_load); if (dq_load) fpc <= fpc + 32'd2;
           // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
           qc <= (if_rvalid & (f_stale == 3'd0)) ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00);
