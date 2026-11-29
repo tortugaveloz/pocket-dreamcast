@@ -608,8 +608,16 @@ module core_top (
     if (pc_arm && dbg_ret != 2'd0) begin pcs0 <= dbg_pc[28:1]; pc_arm <= 1'b0; end
   end
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
+  // the GD DMA transfer log of dc_g1 (dbg_h[63:0] = {write pointer, shown index, FAD (24), RAM address bits 23:11 (13), sectors (11)}): in turn 0 {index, FAD}, 1 {index, address, sectors}, 2 {pointer}
   reg [27:0] jc_c = 28'd0; always @(posedge clk) jc_c <= jc_c + 28'd1;
-  wire [35:0] sn_o = jc_c[26] ? {4'd1, 16'd0, dbg_h[47:32]} : {4'd0, dbg_h[31:0]};   // the GD DMA's writes to RAM 0x0CD00000..: sum of the words, then the beats
+  // the entry shown changes every 0.34 s (dc_g1's lg_t); its two parts take 0.17 s each
+  reg [24:0] jt = 25'd0; always @(posedge clk) jt <= jt + 25'd1;
+  reg [35:0] sn_o;
+  always @* begin
+    if (dbg_h[55:48] == 8'hFF)  sn_o = {4'd2, 24'd0, dbg_h[63:56]};      // index 255: the write pointer
+    else if (!jt[24])           sn_o = {4'd0, dbg_h[55:48], dbg_h[47:24]};
+    else                        sn_o = {4'd1, dbg_h[55:48], dbg_h[23:0]};
+  end
   dc_overlay #(.N(112), .H(56), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
                     .data({pcs0, dbg_au, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;

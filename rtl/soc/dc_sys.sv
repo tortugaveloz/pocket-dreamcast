@@ -107,7 +107,7 @@ module dc_sys #(
     wire  [63:0] dbg_cn;
     wire  [95:0] dbg_rt;
     wire  [191:0] pv_x;
-    wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds; wire [23:0] g1_da; wire [63:0] g1_bs; wire [47:0] g1_rs;
+    wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds; wire [23:0] g1_da; wire [63:0] g1_bs; wire [63:0] g1_rs;
     logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
     logic [28:3] dm_w_addr;
     logic [63:0] dm_w_data;
@@ -478,7 +478,7 @@ module dc_sys #(
     //  retired when it changed ({value (22), pc[11:2] (10)}, the newest in the low word); else the drive's (dc_g1)
 `ifdef DBG_AUDPC
     // (the SH4 core's probe is dbg_st; here the GD DMA's writes to RAM 0x0CD00000..0x0CE1FFFF: {beats (16), sum of the words (32)}, see dc_g1)
-    assign dbg_h = {144'd0, g1_rs};
+    assign dbg_h = {128'd0, g1_rs};
 `elsif EV_PAGES
     // macro EV_PAGES: the first 16 pages of 4 KB of RAM code (0x8cXXX000) the CPU retires an instruction in after the first end of a GD DMA, in order
     // of first visit (12 bits each, the first in the top bits); a RAM of one bit a page tells the visited ones
