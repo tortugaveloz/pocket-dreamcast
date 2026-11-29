@@ -20,5 +20,10 @@ build_s1/Vsh4_core: $(RTL) tb_core.cpp
 build_t1/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 	$(VERILATOR) $(VFLAGS) -GFIPR_SER=1 --top-module sh4_top --Mdir build_t1 $(RTL) $(RTLT) tb_top.cpp
 
+# replay of a real program's snapshot (tools/replay.md): the core + caches with the issue-stage observation signals
+replay: build_r/Vsh4_top
+build_r/Vsh4_top: $(RTL) $(RTLT) tb_replay.cpp
+	$(VERILATOR) $(VFLAGS) +define+REPLAY_OBS --public-flat-rw --top-module sh4_top --Mdir build_r $(RTL) $(RTLT) tb_replay.cpp
+
 build_t/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 	$(VERILATOR) $(VFLAGS) --top-module sh4_top --Mdir build_t $(RTL) $(RTLT) tb_top.cpp

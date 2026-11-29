@@ -517,11 +517,17 @@ module sh4_core
     d = x ^ y ^ k; g = (x & y) | ((x ^ y) & ~k);
     sum_eq24 = (d == {g[22:0], c});
   endfunction
+  // (16-bit slice: the carry out of the slice is dropped, as in the adder: x + y + c = K mod 2^16, for a negative index such as the @-Rn pre-decrement)
+  function automatic logic sum_eq16(input logic [15:0] x, input logic [15:0] y, input logic c, input logic [15:0] k);
+    logic [15:0] d, g;
+    d = x ^ y ^ k; g = (x & y) | ((x ^ y) & ~k);
+    sum_eq16 = (d == {g[14:0], c});
+  endfunction
   logic ls_core_sel, ls_creg_sel, ls_pg24, ls_pg16;  logic [8:0] ls_lo8;  logic [16:0] ls_lo16;
   assign ls_lo8  = {1'b0, opa2[7:0]} + {1'b0, opr[7:0]};
   assign ls_lo16 = {1'b0, opa2[15:0]} + {1'b0, opr[15:0]};
   assign ls_pg24 = sum_eq24(opa2[31:8], opr[31:8], ls_lo8[8], 24'hFF0000);               // ls_ea[31:8]  == FF0000
-  assign ls_pg16 = sum_eq24({8'd0, opa2[31:16]}, {8'd0, opr[31:16]}, ls_lo16[16], 24'h00FF00);  // ls_ea[31:16] == FF00
+  assign ls_pg16 = sum_eq16(opa2[31:16], opr[31:16], ls_lo16[16], 16'hFF00);  // ls_ea[31:16] == FF00
   assign ls_core_sel = ls_pg24 && (ls_ea[7:2] == 6'h03 || ls_ea[7:2] == 6'h08 || ls_ea[7:2] == 6'h09 || ls_ea[7:2] == 6'h0A);
   // (the cache-array window F0000000-F7FFFFFF is not built: its loads read 0 and its stores are dropped, like the rest of P4)
   assign ls_creg_sel = ls_pg16 && !ls_core_sel;
@@ -733,6 +739,22 @@ module sh4_core
   assign trc_pc = m.pc;
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
   logic [10:0] fpu_dbg;
+`ifdef REPLAY_OBS
+  // simulation-only observation of the issue stage for tb_replay (stall-cause accounting); not part of any build
+  logic o_ibv, o_ibds, o_ibsq, o_dqv, o_iss, o_stall, o_blk, o_hzld, o_hzcr, o_hzmac, o_hzfp, o_hzmf, o_hzstm, o_hzsrr, o_hzshd, o_needds, o_rrany, o_rpwait, o_xbusy, o_slp, o_fpser, o_irqh;
+  logic [2:0] o_sqstep; logic [15:0] o_ibir; logic [31:0] o_ibpc;
+  logic o_rre, o_rri, o_rrd, o_rrq, o_rpv, o_qne, o_srwp, o_fpbusy, o_efl, o_mfl, o_efp;
+  always_comb begin
+    o_ibv = ib0.v; o_ibds = ib0.ds; o_ibsq = ib0.sq; o_sqstep = ib0.sqstep; o_ibir = ib0.ir; o_ibpc = ib0.pc; o_dqv = dq_v;
+    o_iss = iss; o_stall = stall; o_blk = blk; o_hzld = hz_ld; o_hzcr = hz_cr; o_hzmac = hz_mac; o_hzfp = hz_fp;
+    o_hzmf = ib0.h_mf & e_ld; o_hzstm = ib0.h_stm & dw_full;
+    o_hzsrr = ib0.h_srr & ((e.v & (e.u.wr_t | e.u.wr_mq)) | (m.v & (m.t_we | m.mq_we)));
+    o_hzshd = ib0.h_shd & ((m_p1.en & shd_a_q) | shd_b_q);
+    o_needds = need_ds & ~(dq_v & dec_ds); o_rrany = rr_any; o_rpwait = rp_wait; o_xbusy = x_busy; o_slp = sleep_q; o_fpser = fp_ser_act; o_irqh = irq_hold;
+    o_rre = rr_e_v; o_rri = rr_i_v; o_rrd = rr_d_v; o_rrq = rr_q_v; o_rpv = rp_v; o_qne = (qc != '0); o_srwp = srw_pend; o_fpbusy = fpu_busy;
+    o_efl = e_fplong; o_mfl = m_fplong; o_efp = e_fp;
+  end
+`endif
 `ifdef DBG_AUDPC
   // The probe of the last general exception, in turn (a 4-bit tag on top says which, 0.17 s each): EXPEVT, SPC, TEA, SSR (the registers keep the last exception's values)
   logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;
