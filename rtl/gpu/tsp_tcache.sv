@@ -387,6 +387,21 @@ module tsp_tcache #(
             default: fs <= F_IDLE;
         endcase
     end
+`ifndef SYNTHESIS
+    // the fill's way, as the version before made it (per texel of the quad, registered while the engine is idle: a texel's `av` /
+    // `avw` is that another texel of the quad hits in its set, on the way of the last such texel): the simulation checks
+    // that the selected texel's answer is the one made from the registered hits now
+    logic av_o [4], avw_o [4];
+    always_ff @(posedge clk) if (fs == F_IDLE) begin
+        for (int k = 0; k < 4; k++) begin
+            av_o[k] = 1'b0; avw_o[k] = 1'b0;
+            for (int j = 0; j < 4; j++)
+                if (hit2[j] && a2[j][10:5] == a2[k][10:5]) begin av_o[k] = 1'b1; avw_o[k] = way2[j]; end
+        end
+    end
+    always_ff @(posedge clk) if (!rst && fs == F_MREQ && (av_o[fk] != av_f || (av_f && avw_o[fk] != avw_f)))
+        $error("tsp_tcache: the fill's way differs from the registered form");
+`endif
 `ifdef TRACE
     always_ff @(posedge clk) if (!rst && (v2 || v5 || fs != F_IDLE)) $display("%0t v1%b v2%b v5%b sq%b%b%b rd%0d wr%0d e2 %0d fs%0d mm%b cm%b a2 %06x tq %07x tq1 %07x hit %b%b%b%b", $time, v1, v2, v5, sq2, sq4, sq5, rd, wr, e2, fs, mm, cm, a2[0], tg_q[0], tg_q[1], hit2[0], hit2[1], hit2[2], hit2[3]);
 `endif

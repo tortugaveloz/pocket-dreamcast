@@ -539,6 +539,15 @@ module tsp_front #(
             endcase
         end
     end
+`ifndef SYNTHESIS
+    // the use of every slot, as the version before made it: the simulation checks the round-robin slot's against it
+    logic [NS-1:0] inuse_o;
+    always_comb begin
+        inuse_o = '0;
+        for (int s = 2; s <= 15; s++) if (vs[s] && !bgs[s]) inuse_o[sl[s]] = 1'b1;
+    end
+    always_ff @(posedge clk) if (!rst && inuse_o[rr] != inuse_rr) $error("tsp_front: slot use differs from the vector form");
+`endif
     assign idle = !v1 && vs == '0 && tc_idle && ps == P_IDLE;
 `ifdef TRACE
     always_ff @(posedge clk) begin
