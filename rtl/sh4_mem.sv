@@ -84,7 +84,11 @@ module sh4_dcache (
   // ---------------------------------------------------------------- control registers
   logic [31:0] ccr, qacr0, qacr1;
   logic        ccr_oce;
+`ifdef NOOC
+  assign ccr_oce = 1'b0;                       // (experiment) the operand cache never caches
+`else
   assign ccr_oce = ccr[0];
+`endif
   logic        ccr_ora, ccr_oix;
   assign ccr_ora = ccr[5];
   assign ccr_oix = ccr[7];
