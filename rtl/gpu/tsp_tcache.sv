@@ -296,7 +296,7 @@ module tsp_tcache #(
     logic [3:0]  mm;                            // main: texels whose line is still to be filled
     logic [17:0] ml [4];                        // their lines (address bits 22:5, bit 5 folded)
     logic [26:0] mw [4];                        // their sets' tag words
-    logic        av [4], avw [4];               // another texel of the quad hits in the same set, on way avw
+    logic        hv [4], hw [4];                // the texels that hit at the miss (K2), and on which way
     logic [1:0]  fk, fkc;                       // the texel being served (main, code book)
     logic [3:0]  mm2, cbm5;                     // the misses at K2 and K5
     always_comb for (int k = 0; k < 4; k++) begin
@@ -311,6 +311,15 @@ module tsp_tcache #(
     function automatic logic [1:0] first(input logic [3:0] m);
         return m[0] ? 2'd0 : m[1] ? 2'd1 : m[2] ? 2'd2 : 2'd3;
     endfunction
+    logic [3:0]  same;                          // the texels whose line is in the set of the line being filled
+    logic        av_f, avw_f;
+    always_comb begin
+        av_f = 1'b0; avw_f = 1'b0;
+        for (int j = 0; j < 4; j++) begin
+            same[j] = ml[j][5:0] == ml[fk][5:0];
+            if (hv[j] && same[j]) begin av_f = 1'b1; avw_f = hw[j]; end
+        end
+    end
     always_comb begin
         vm_req   = fs == F_MREQ || fs == F_CREQ;
         vm_burst = fs == F_MREQ;
@@ -325,9 +334,7 @@ module tsp_tcache #(
                 for (int k = 0; k < 4; k++) begin
                     ce[k] <= w5[k][19:0]; cm[k] <= !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8]);
                     ml[k] <= a2[k][22:5]; mw[k] <= tg_q[k]; mm[k] <= !hit2[k];
-                    av[k] <= 1'b0; avw[k] <= 1'b0;
-                    for (int j = 0; j < 4; j++)
-                        if (hit2[j] && a2[j][10:5] == a2[k][10:5]) begin av[k] <= 1'b1; avw[k] <= way2[j]; end
+                    hv[k] <= hit2[k]; hw[k] <= way2[k];
                 end
                 fkc <= first(cbm5); fk <= first(mm2);
                 if (inval) begin fs <= F_SWEEP; busy <= 1'b1; swc <= '0; end
@@ -338,11 +345,12 @@ module tsp_tcache #(
             end
             F_MREQ: begin
                 // the way: not the one another texel of the quad hits on; else an invalid one, else the round-robin bit's
-                fway <= av[fk] ? !avw[fk] : !mw[fk][12] ? 1'b0 : !mw[fk][25] ? 1'b1 : mw[fk][26];
+                // (av: another texel of the quad hits in this line's set, on way avw -- the last such texel's)
+                fway <= av_f ? !avw_f : !mw[fk][12] ? 1'b0 : !mw[fk][25] ? 1'b1 : mw[fk][26];
                 beat <= '0;
                 // what is left after this line, and the texels of its set: ready before the last beat
                 for (int j = 0; j < 4; j++) begin
-                    mset[j] <= ml[j][5:0] == ml[fk][5:0];
+                    mset[j] <= same[j];
                     mnx[j]  <= mm[j] && ml[j] != ml[fk];
                 end
                 if (vm_ready) fs <= F_MDAT;

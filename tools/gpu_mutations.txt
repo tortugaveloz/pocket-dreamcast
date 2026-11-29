@@ -31,7 +31,7 @@ fr_wrap_mask @@ tsp_front.sv @@ um9[j] <= lvl8 > 4'(j); @@ um9[j] <= lvl8 >= 4'(
 fr_wrap_top @@ tsp_front.sv @@ return !x[25] && (&x[24:17]) && (&(x[16:7] | m)); @@ return !x[25] && (&x[24:18]) && (&(x[16:7] | m)); @@ front @@ for s in 1 2 3 4 5 6; do ./build_front/Vtsp_front +seed=$s +n=20000 +edge=1 || exit 1; done
 fr_wrap_value @@ tsp_front.sv @@ uc9 <= (lvl8 <= 4'd2) ? 16'h8000 : @@ uc9 <= (lvl8 <= 4'd3) ? 16'h8000 : @@ front @@ for s in 1 2 3 4 5 6; do ./build_front/Vtsp_front +seed=$s +n=20000 +edge=1 || exit 1; done
 fr_level_fields @@ tsp_front.sv @@ .ra(sl[5]), .q(lq)); @@ .ra(sl[6]), .q(lq)); @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
-fr_victim_inuse @@ tsp_front.sv @@ if (!inuse[rr]) begin victim <= rr; @@ if (1'b1) begin victim <= rr; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=20000
+fr_victim_inuse @@ tsp_front.sv @@ if (!inuse_rr) begin victim <= rr; @@ if (1'b1) begin victim <= rr; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=20000
 fr_uv_term @@ tsp_front.sv @@ pu2 <= $signed({1'b0, b2_7}) * dU2_7; @@ pu2 <= $signed({1'b0, b2_7}) * dU1_7; @@ front @@ ./build_front/Vtsp_front +seed=1 +n=5000
 isp_tag_z @@ isp_tile.sv @@ wd_t[i] = {ps[s], s4_z[i], s4_tag}; @@ wd_t[i] = {ps[s], s4_z[i] ^ 31'd1, s4_tag}; @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
 isp_bet_valid @@ isp_tile.sv @@ s4_bet[i] <= !ccv || @@ s4_bet[i] <= @@ isp @@ ./build_isp_L4_A1/Visp_tile +seed=1 +tiles=60
@@ -61,7 +61,7 @@ tx_fold_clamp @@ tsp_texel.sv @@ (|(c[15:0] & ~{5'd0, mk})) ? mk : c[10:0]; @@ (
 tx_fold_flip @@ tsp_texel.sv @@ hi = |(c[11:0] & m2 & ~{1'b0, mk}); @@ hi = |(c[11:0] & m2 & {1'b0, mk}); @@ tex @@ ./build_texel/Vtsp_texel +seed=1
 tx_fold_mask @@ tsp_texel.sv @@ r[j] = 4'(j) <= sz; return r; @@ r[j] = 4'(j) < sz; return r; @@ tex @@ ./build_texel/Vtsp_texel +seed=1
 tc_fill_left @@ tsp_tcache.sv @@ mnx[j]  <= mm[j] && ml[j] != ml[fk]; @@ mnx[j]  <= mm[j] && ml[j] == ml[fk]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
-tc_fill_set @@ tsp_tcache.sv @@ mset[j] <= ml[j][5:0] == ml[fk][5:0]; @@ mset[j] <= ml[j][4:0] == ml[fk][4:0]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
+tc_fill_set @@ tsp_tcache.sv @@ same[j] = ml[j][5:0] == ml[fk][5:0]; @@ same[j] = ml[j][4:0] == ml[fk][4:0]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
 tc_cb_left @@ tsp_tcache.sv @@ cnx[j] <= cm[j] && ce[j] != ce[fkc]; @@ cnx[j] <= cm[j] && ce[j] == ce[fkc]; @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=20000
 # round 5: tile accelerator (tb_ta against ta_model.h) and its place in gpu_top (tb_gpu +ta=1)
 ta_ready_vdone @@ gpu_ta.sv @@ && drained && !seq_vdone && !seq_reset @@ && drained && !seq_reset @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
@@ -443,3 +443,13 @@ tc_rewind_k5 @@ tsp_tcache.sv @@ if (sq5)               rd <= e5; @@ if (sq5)   
 
 tc_cb_carry @@ tsp_tcache.sv @@ lowsum[8] ? cbp3 : cb3[19:8] @@ cb3[19:8] @@ tcache @@ ./build_tcache/Vtsp_tcache +seed=1 +n=3000
 ow_tri_buffer_wait @@ gpu_olw.sv @@ begin if (!cmd_v) begin blk <= e[15:0]; @@ begin if (1'b1) begin blk <= e[15:0]; @@ gput @@ for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ./build_gput/Vgpu_top +seed=$s +walker=1 | tail -1 | grep -q 'PASS' || echo FAIL; done
+sh_blend_inv_s @@ tsp_shade.sv @@ fs = fs ^ {8{sf10[0]}}; @@ fs = fs; @@ tsp @@ ./build_tsp/Vtsp_shade +seed=1
+sh_blend_inv_d @@ tsp_shade.sv @@ fd = fd ^ {8{df10[0]}}; @@ fd = fd; @@ tsp @@ ./build_tsp/Vtsp_shade +seed=1
+sh_blend_sel_s @@ tsp_shade.sv @@ 2'd0: fs = 8'd0;   2'd1: fs = d;   2'd2: fs = sa;   default: fs = da; @@ 2'd0: fs = 8'd0;   2'd1: fs = d;   2'd2: fs = da;   default: fs = sa; @@ tsp @@ ./build_tsp/Vtsp_shade +seed=1
+sh_blend_sel_d @@ tsp_shade.sv @@ 2'd0: fd = 8'd0;   2'd1: fd = s;   2'd2: fd = sa;   default: fd = da; @@ 2'd0: fd = 8'd0;   2'd1: fd = sa;   2'd2: fd = s;   default: fd = da; @@ tsp @@ ./build_tsp/Vtsp_shade +seed=1
+fr_inuse_bg @@ tsp_front.sv @@ if (vs[s] && !bgs[s] && sl[s] == rr) inuse_rr = 1'b1; @@ if (vs[s] && sl[s] == rr) inuse_rr = 1'b1; @@ front @@ for s in 1 2 3; do ./build_front/Vtsp_front +seed=$s +n=20000 || exit 1; done
+fr_inuse_valid @@ tsp_front.sv @@ if (vs[s] && !bgs[s] && sl[s] == rr) inuse_rr = 1'b1; @@ if (!bgs[s] && sl[s] == rr) inuse_rr = 1'b1; @@ front @@ for s in 1 2 3; do ./build_front/Vtsp_front +seed=$s +n=20000 || exit 1; done
+fr_inuse_late @@ tsp_front.sv @@ for (int s = 2; s <= 15; s++) if (vs[s] && !bgs[s] && sl[s] == rr) @@ for (int s = 2; s <= 14; s++) if (vs[s] && !bgs[s] && sl[s] == rr) @@ front @@ for s in 1 2 3 4 5 6; do ./build_front/Vtsp_front +seed=$s +n=20000 || exit 1; done
+tc_av_hit @@ tsp_tcache.sv @@ if (hv[j] && same[j]) begin av_f = 1'b1; avw_f = hw[j]; end @@ if (same[j]) begin av_f = 1'b1; avw_f = hw[j]; end @@ tcache @@ for s in 1 2 3 4 5 6; do ./build_tcache/Vtsp_tcache +seed=$s +n=20000 || exit 1; done
+tc_av_way @@ tsp_tcache.sv @@ avw_f = hw[j]; end @@ avw_f = !hw[j]; end @@ tcache @@ for s in 1 2 3 4 5 6; do ./build_tcache/Vtsp_tcache +seed=$s +n=20000 || exit 1; done
+tc_av_last @@ tsp_tcache.sv @@ if (hv[j] && same[j]) begin av_f = 1'b1; avw_f = hw[j]; end @@ if (hv[j] && same[j] && !av_f) begin av_f = 1'b1; avw_f = hw[j]; end @@ tcache @@ for s in 1 2 3 4 5 6; do ./build_tcache/Vtsp_tcache +seed=$s +n=20000 || exit 1; done
