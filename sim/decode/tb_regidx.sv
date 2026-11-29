@@ -4,7 +4,7 @@
 module tb_regidx;
   import sh4_pkg::*;
   logic [15:0] ir; logic [2:0] st; logic sz; uop_t u, us, uu; logic last;
-  sh4_decode dut(.ir(ir), .pc(32'h1000), .big_endian(1'b0), .up(u), .seq_step(st), .us(us), .seq_last(last));
+  sh4_decode dut(.ir(ir), .pc(32'h1000), .big_endian(1'b0), .up(u), .seq_step(st), .us(us), .seq_last(last), .rel());
   integer i, k, z, bad, n;
   initial begin
     bad = 0; n = 0;

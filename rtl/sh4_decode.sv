@@ -11,7 +11,8 @@ module sh4_decode
   // sequence expansion: ir is the parent instruction, us the uop for step seq_step
   input  logic [2:0]  seq_step,
   output uop_t        us,
-  output logic        seq_last
+  output logic        seq_last,
+  output logic [31:0] rel          // the PC-relative address of the branch / MOV.W,L @(disp,PC) / MOVA at ir (also what d.imm holds for them)
 );
 
   function automatic logic [5:0] R(input logic [3:0] x);  R = {2'b00, x};  endfunction
@@ -22,6 +23,20 @@ module sh4_decode
   function automatic logic [31:0] sx8(input logic [7:0] x);  sx8  = {{24{x[7]}}, x};  endfunction
   function automatic logic [31:0] zx8(input logic [7:0] x);  zx8  = {24'd0, x};       endfunction
   function automatic logic [31:0] sx12(input logic [11:0] x);sx12 = {{20{x[11]}}, x}; endfunction
+
+  // PC-relative addresses of every form, from one adder: branches (BT BF BT/S BF/S: 8-bit displacement, BRA BSR: 12 bit) and MOV.W @(disp,PC) are
+  // relative to pc + 4; MOV.L @(disp,PC) and MOVA to (pc & ~3) + 4
+  logic [31:0] rel_b, rel_a;
+  always_comb begin
+    case (ir[15:12])
+      4'hA, 4'hB: rel_b = {{19{ir[11]}}, ir[11:0], 1'b0};
+      4'h9:       rel_b = {23'd0, ir[7:0], 1'b0};
+      4'hC, 4'hD: rel_b = {22'd0, ir[7:0], 2'b00};
+      default:    rel_b = {{23{ir[7]}}, ir[7:0], 1'b0};
+    endcase
+    rel_a = (ir[15:13] == 3'b110) ? {pc[31:2], 2'b00} : pc;
+    rel   = rel_a + 32'd4 + rel_b;
+  end
 
   uop_t d;
   logic [3:0] n, m;
@@ -329,21 +344,21 @@ module sh4_decode
       4'h4,4'h5: begin d.ill = 1'b0; d.grp = G_LS; d.is_ld = 1'b1; d.sx = 1'b1; d.sz = ir[8] ? 2'd1 : 2'd0; d.am = AM_DISP; d.use_a = 1'b1; d.ra = R(m);
                       d.imm = ir[8] ? {27'd0, ir[3:0], 1'b0} : {28'd0, ir[3:0]}; d.wr1 = 1'b1; d.wd1 = R(4'd0); end
       4'h8: begin d.ill = 1'b0; d.grp = G_MT; d.is_mt = 1'b1; d.aop = M_EQ; d.use_a = 1'b1; d.ra = R(4'd0); d.b_imm = 1'b1; d.imm = sx8(i8); d.wr_t = 1'b1; end
-      4'h9: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.bk = B_BT; d.rd_t = 1'b1; d.noslot = 1'b1; d.imm = pc + 32'd4 + (sx8(i8) << 1); end
-      4'hB: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.bk = B_BF; d.rd_t = 1'b1; d.noslot = 1'b1; d.imm = pc + 32'd4 + (sx8(i8) << 1); end
-      4'hD: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BT; d.rd_t = 1'b1; d.noslot = 1'b1; d.imm = pc + 32'd4 + (sx8(i8) << 1); end
-      4'hF: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BF; d.rd_t = 1'b1; d.noslot = 1'b1; d.imm = pc + 32'd4 + (sx8(i8) << 1); end
+      4'h9: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.bk = B_BT; d.rd_t = 1'b1; d.noslot = 1'b1; d.imm = rel; end
+      4'hB: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.bk = B_BF; d.rd_t = 1'b1; d.noslot = 1'b1; d.imm = rel; end
+      4'hD: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BT; d.rd_t = 1'b1; d.noslot = 1'b1; d.imm = rel; end
+      4'hF: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BF; d.rd_t = 1'b1; d.noslot = 1'b1; d.imm = rel; end
       default: ;
       endcase
     end
     // ======================================================== 9xxx  MOV.W @(disp,PC),Rn
     4'h9: begin
       d.ill = 1'b0; d.grp = G_LS; d.is_ld = 1'b1; d.sx = 1'b1; d.sz = 2'd1; d.am = AM_ABS; d.noslot = 1'b1;
-      d.imm = pc + 32'd4 + {23'd0, i8, 1'b0}; d.wr1 = 1'b1; d.wd1 = R(n);
+      d.imm = rel; d.wr1 = 1'b1; d.wd1 = R(n);
     end
     // ======================================================== Axxx BRA, Bxxx BSR
-    4'hA: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BRA; d.noslot = 1'b1; d.imm = pc + 32'd4 + (sx12(ir[11:0]) << 1); end
-    4'hB: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BSR; d.noslot = 1'b1; d.wpr = 1'b1; d.imm = pc + 32'd4 + (sx12(ir[11:0]) << 1); end
+    4'hA: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BRA; d.noslot = 1'b1; d.imm = rel; end
+    4'hB: begin d.ill = 1'b0; d.grp = G_BR; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BSR; d.noslot = 1'b1; d.wpr = 1'b1; d.imm = rel; end
     // ======================================================== Cxxx
     4'hC: begin
       case (ir[11:8])
@@ -352,7 +367,7 @@ module sh4_decode
       4'h3: begin d.ill = 1'b0; d.grp = G_CO; d.br = 1'b1; d.bk = B_TRAPA; d.trapa = 1'b1; d.b_imm = 1'b1; d.imm = zx8(i8); d.noslot = 1'b1; end   // (the trap number travels as the immediate: the store-data path carries it to MEM, m.wdat[7:0])
       4'h4,4'h5,4'h6: begin d.ill = 1'b0; d.grp = G_LS; d.is_ld = 1'b1; d.sx = 1'b1; d.sz = ir[9:8]; d.am = AM_GBRD; d.wr1 = 1'b1; d.wd1 = R(4'd0);
                               d.imm = (ir[9:8]==2'd0) ? {24'd0, i8} : (ir[9:8]==2'd1) ? {23'd0, i8, 1'b0} : {22'd0, i8, 2'b00}; end
-      4'h7: begin d.ill = 1'b0; d.grp = G_EX; d.is_alu = 1'b1; d.aop = A_MOV; d.b_imm = 1'b1; d.imm = (pc & 32'hFFFF_FFFC) + 32'd4 + {22'd0, i8, 2'b00};
+      4'h7: begin d.ill = 1'b0; d.grp = G_EX; d.is_alu = 1'b1; d.aop = A_MOV; d.b_imm = 1'b1; d.imm = rel;
                   d.wr0 = 1'b1; d.wd0 = R(4'd0); d.noslot = 1'b1; end
       4'h8: begin d.ill = 1'b0; d.grp = G_MT; d.is_mt = 1'b1; d.aop = M_TST; d.use_a = 1'b1; d.ra = R(4'd0); d.b_imm = 1'b1; d.imm = zx8(i8); d.wr_t = 1'b1; end
       4'h9: begin d.ill = 1'b0; d.grp = G_EX; d.is_alu = 1'b1; d.aop = A_AND; d.use_a = 1'b1; d.ra = R(4'd0); d.b_imm = 1'b1; d.imm = zx8(i8); d.wr0 = 1'b1; d.wd0 = R(4'd0); end
@@ -368,7 +383,7 @@ module sh4_decode
     // ======================================================== Dxxx  MOV.L @(disp,PC),Rn
     4'hD: begin
       d.ill = 1'b0; d.grp = G_LS; d.is_ld = 1'b1; d.sz = 2'd2; d.am = AM_ABS; d.noslot = 1'b1;
-      d.imm = (pc & 32'hFFFF_FFFC) + 32'd4 + {22'd0, i8, 2'b00}; d.wr1 = 1'b1; d.wd1 = R(n);
+      d.imm = rel; d.wr1 = 1'b1; d.wd1 = R(n);
     end
     // ======================================================== Exxx  MOV #imm,Rn
     4'hE: begin

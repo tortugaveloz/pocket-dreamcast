@@ -193,7 +193,8 @@ module sh4_core
   // A multi-micro-op instruction stays in the DQ register while its micro-ops are decoded one per cycle (dstep counts them).
   logic        dq_res; logic [2:0] dstep;
   logic [2:0]  dec_step;  assign dec_step = dstep;
-  sh4_decode dec (.ir(d_ir), .pc(d_pc), .big_endian(be_m), .up(dp), .seq_step(dec_step), .us(dsu), .seq_last(dsl));
+  logic [31:0] d_rel;
+  sh4_decode dec (.ir(d_ir), .pc(d_pc), .big_endian(be_m), .up(dp), .seq_step(dec_step), .us(dsu), .seq_last(dsl), .rel(d_rel));
 
   // multi-micro-op instruction?  (written flat from the opcode: it selects between the two decodes below, late in DEC)
   function automatic logic seq_of(input logic [15:0] x, input logic sz);
@@ -975,7 +976,7 @@ module sh4_core
       rr_i_v <= br_iss & ~x_start;
       // (while a DEC prediction waits for its slot, its branch is in ib0: no register-indirect branch is there)
       if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
-        rr_id_tgt <= d_pc + 32'd4 + ((d_ir[15:13] == 3'b101) ? {{19{d_ir[11]}}, d_ir[11:0], 1'b0} : {{23{d_ir[7]}}, d_ir[7:0], 1'b0});
+        rr_id_tgt <= d_rel;                      // (the decoder's PC-relative address: pc + 4 + the displacement)
       // (a BT / BF without slot is predicted from DQ unless it came straight from a response: then here)
       if (dec_take & d_ent.pred & ~dec_ds & (dp.dly | ~dq_qp)) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
       else if (fe_redir | x_start) rr_d_v <= 1'b0;         // acted on, or the branch was flushed by an older redirect
