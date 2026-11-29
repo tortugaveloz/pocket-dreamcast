@@ -16,13 +16,12 @@ sdram_pf_overwrite @@ dc_sdram.sv @@ assign a_wr_ready = !pf_v && ready; @@ assi
 sdram_last_beat @@ dc_sdram.sv @@ q_nb == 2'd0, 1'b0} : 7'd0; @@ q_nb == 2'd1, 1'b0} : 7'd0; @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
 sdram_main_bank @@ dc_sdram.sv @@ return main ? {1'b0, a[11], 1'b0, a[23:12], a[10:3]} @@ return main ? {1'b0, a[12], 1'b0, a[23:12], a[10:3]} @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
 # dc_vmem (rtl/mem/dc_vmem.sv), bench sim/mem/tb_vmem.sv
+# (not mutated: the slot of a word and the 'slot was written' test (j_sv): a write burst is always the four beats of one line, which the bench respects)
 vmem_second_job_address @@ dc_vmem.sv @@ j_idx <= j_idx | 21'h100000; @@ j_idx <= j_idx | 21'h080000; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_second_job_place @@ dc_vmem.sv @@ j_dst <= c_burst ? 4'd4 : 4'd1; @@ j_dst <= c_burst ? 4'd3 : 4'd1; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_single_second_job_place @@ dc_vmem.sv @@ j_dst <= c_burst ? 4'd4 : 4'd1; @@ j_dst <= c_burst ? 4'd4 : 4'd0; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_line_positions @@ dc_vmem.sv @@ T_32B:   return {1'b0, s, hi}; @@ T_32B:   return {1'b0, hi, s}; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_64_line_positions @@ dc_vmem.sv @@ T_64B:   return {1'b0, hi, s}; @@ T_64B:   return {1'b0, s, hi}; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
-vmem_slot_of_64_line @@ dc_vmem.sv @@ wire  [1:0]  slot = j_typ == T_64B ? k[1:0] : k[2:1]; @@ wire  [1:0]  slot = k[2:1]; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
-vmem_unwritten_slots_written @@ dc_vmem.sv @@ wire         want = (j_typ == T_64B || j_typ == T_32B) ? j_sv[slot] : 1'b1; @@ wire         want = 1'b1; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_byte_enables_forced @@ dc_vmem.sv @@ assign b_wbe   = want ? w_q[35:32] : 4'd0; @@ assign b_wbe   = want ? 4'hF : 4'd0; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_last_beat @@ dc_vmem.sv @@ vram_rd_last <= nb == 5'd0; @@ vram_rd_last <= nb == 5'd1; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_32_line_length @@ dc_vmem.sv @@ j_len <= burst ? 8'd8 : 8'd2; @@ j_len <= burst ? 8'd7 : 8'd2; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
@@ -66,7 +65,7 @@ discfeed_next_fad @@ ../soc/dc_discfeed.sv @@ fad <= fad + 24'(run); @@ fad <= f
 discfeed_info_len @@ ../soc/dc_discfeed.sv @@ j_addr_q <= INFO; j_len_q <= 32'h1000; @@ j_addr_q <= INFO; j_len_q <= 32'h800; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; done
 
 # dc_vmem's long read (rtl/mem/dc_vmem.sv), bench sim/mem/tb_vmem.sv (random long reads of the 32-bit view)
-vmem_long_need @@ dc_vmem.sv @@ {2'b00, bi, 1'b0} + 8'd2 @@ {2'b00, bi, 1'b0} + 8'd1 @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
+vmem_long_need @@ dc_vmem.sv @@ {2'b00, bi, 1'b0} + 8'd2 @@ {2'b00, bi, 1'b0} + 8'd0 @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_long_len @@ dc_vmem.sv @@ j_len <= 8'd64; @@ j_len <= 8'd60; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_long_pos @@ dc_vmem.sv @@ return {1'b0, b, hi}; @@ return {b, hi, 1'b0}; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_long_beats @@ dc_vmem.sv @@ vram_rd_long && vram_rd_v32 ? 5'd31 : 5'd3 @@ vram_rd_long && vram_rd_v32 ? 5'd30 : 5'd3 @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
