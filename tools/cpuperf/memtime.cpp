@@ -94,7 +94,7 @@ struct Var {
     std::string name;
     int dkb = 16, dways = 1, ikb = 8, iways = 2 - 1;
     bool nlp_i = false;          // next-line prefetch on an instruction miss
-    int Pd = 35, PdRow = 4;      // data miss penalty (a new row adds PdRow); cycles from the miss in MEM to the load's retirement after the replay
+    int Pd = 31, PdRow = 4;      // data miss penalty (a new row adds PdRow); cycles from the miss in MEM to the load's retirement after the replay
     int Pi = 26;                 // instruction line fill
     int Pu = 23;                 // an uncached load of main RAM
     int Pu_reg = 14, Pu_vram = 49, Pu_other = 20;
@@ -199,7 +199,7 @@ static Stats run(const Var &V, const std::vector<std::string> &files)
                     if (hi < 0) {
                         S.ndmiss++;
                         double s0 = t;
-                        if ((V.dpf || V.dsb) && bus_free > t) { t = bus_free; }
+                        if ((V.dpf || V.dsb) && bus_free > t) { t = bus_free + 8; }
                         if (!V.nodrain && !wb.empty()) { t = std::max(t, wb.back() + V.ldrain); S.c_drain += (u64)(t - s0); }
                         double s1 = t;
                         int pen = V.Pd - V.cwf;
@@ -243,8 +243,10 @@ int main(int argc, char **argv)
     std::vector<std::string> files; std::string vs = "now";
     for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "-v") && i + 1 < argc) vs = argv[++i]; else files.push_back(argv[i]); }
     std::vector<Var> V;
-    auto mk = [&](const char *name) { Var v; v.name = name; return v; };
-    V.push_back(mk("current design"));
+    Var nowv; nowv.iways = 2; nowv.Pd = 31;                       // the design now (I 8K 2-way, early hold release); the variants below are changes to it
+    auto mk = [&](const char *name) { Var v = nowv; v.name = name; return v; };
+    { Var v; v.name = "before (commit 5b1676e: I 8K DM, D miss 35)"; v.Pd = 35; V.push_back(v); }
+    { Var v = mk("now: I 8K 2-way, early hold release (D miss 31)"); V.push_back(v); }
     { Var v = mk("ideal memory (no miss, no store stall)"); v.Pd = 0; v.PdRow = 0; v.Pi = 0; v.Pu = 0; v.Pu_reg = 0; v.Pu_vram = 0; v.Pu_other = 0; v.W = 0; v.sqb = 0; v.ldrain = 0; v.dkb = 1024; v.ikb = 1024; V.push_back(v); }
     { Var v = mk("D 32K 2-way"); v.dkb = 32; v.dways = 2; V.push_back(v); }
     { Var v = mk("D 16K DM + tagged next-line prefetch"); v.dpf = true; V.push_back(v); }
@@ -253,7 +255,7 @@ int main(int argc, char **argv)
     { Var v = mk("D stream buffer 2 lines"); v.dsb = 2; V.push_back(v); }
     { Var v = mk("D stream buffer 4 lines"); v.dsb = 4; V.push_back(v); }
     { Var v = mk("I 8K 2-way + D stream buffer 2"); v.iways = 2; v.dsb = 2; V.push_back(v); }
-    { Var v = mk("I 8K 2-way"); v.iways = 2; V.push_back(v); }
+    
     { Var v = mk("I 8K 2-way + D 16K 2-way"); v.iways = 2; v.dways = 2; V.push_back(v); }
     { Var v = mk("I 16K 2-way + D 16K 2-way"); v.ikb = 16; v.iways = 2; v.dways = 2; V.push_back(v); }
     { Var v = mk("I 8K 2-way + D 16K DM prefetch + CWF 6"); v.iways = 2; v.dpf = true; v.cwf = 6; V.push_back(v); }
@@ -268,15 +270,15 @@ int main(int argc, char **argv)
     { Var v = mk("stores to one beat merged"); v.coalesce = true; V.push_back(v); }
     { Var v = mk("merged + 2-cycle entries"); v.coalesce = true; v.W = 2; V.push_back(v); }
     { Var v = mk("write buffer 16 entries"); v.wbn = 16; V.push_back(v); }
-    { Var v = mk("D miss -8 (replay path shortened)"); v.Pd = 27; V.push_back(v); }
-    Stats base;
+    { Var v = mk("D miss -8 (replay path shortened)"); v.Pd = 23; V.push_back(v); }
+    Stats base; u64 ref_cyc = 0;
     printf("%-52s %12s %8s | %7s %7s %7s %7s %7s %7s %7s %7s  (cycles per 1000 instructions)\n", "variant", "cycles", "CPI", "base", "lduse", "branch", "I miss", "D miss", "drain", "uncach", "wbfull");
     for (size_t i = 0; i < V.size(); i++) {
-        Stats S = run(V[i], files); if (i == 0) base = S;
+        Stats S = run(V[i], files); if (i == 0) base = S; if (i == 1) ref_cyc = S.cyc;
         auto p = [&](u64 x) { return 1000.0 * x / S.instr; };
         printf("%-52s %12llu %8.3f | %7.0f %7.0f %7.0f %7.0f %7.0f %7.0f %7.0f %7.0f  %+.1f%%\n", V[i].name.c_str(), (unsigned long long)S.cyc, (double)S.cyc / S.instr, p(S.c_base), p(S.c_lduse), p(S.c_br), p(S.c_imiss), p(S.c_dmiss), p(S.c_drain), p(S.c_unc), p(S.c_wbfull),
-               100.0 * ((double)S.cyc / base.cyc - 1));
-        if (i == 0) printf("   [per 1000 instr: I misses %.2f, D load misses %.2f, uncached reads %.2f, write-buffer pushes %.1f (merged %.1f), SQ bursts %.2f, D prefetches %.2f (waited for %.2f, stream hits %.2f), FPU instr %.0f, branches %.0f (taken-discontinuities %.0f), mul %.1f; store-queue cycles %.1f]\n",
+               100.0 * ((double)S.cyc / (i >= 2 ? ref_cyc : base.cyc) - 1));
+        if (i == 0 || V[i].dsb || V[i].dpf) printf("   [per 1000 instr: I misses %.2f, D load misses %.2f, uncached reads %.2f, write-buffer pushes %.1f (merged %.1f), SQ bursts %.2f, D prefetches %.2f (waited for %.2f, stream hits %.2f), FPU instr %.0f, branches %.0f (taken-discontinuities %.0f), mul %.1f; store-queue cycles %.1f]\n",
                1000.0 * S.nimiss / S.instr, 1000.0 * S.ndmiss / S.instr, 1000.0 * S.nunc / S.instr, 1000.0 * S.nwb_push / S.instr, 1000.0 * S.nwb_merged / S.instr, 1000.0 * S.nsq / S.instr, 1000.0 * S.npf / S.instr, 1000.0 * S.npfwait / S.instr, 1000.0 * S.nsbhit / S.instr, 1000.0 * S.nfpu / S.instr, 1000.0 * S.nbr / S.instr, 1000.0 * S.nbr_taken / S.instr, 1000.0 * S.nmul / S.instr, 1000.0 * S.c_sq / S.instr);
     }
     return 0;

@@ -49,10 +49,10 @@ int main(int argc, char **argv)
     std::vector<DCfg> D; std::vector<ICfg> I;
     D.emplace_back("D 16K DM  (now)", 16, 1); D.emplace_back("D 16K 2-way", 16, 2); D.emplace_back("D 16K 4-way", 16, 4);
     D.emplace_back("D 32K DM", 32, 1); D.emplace_back("D 32K 2-way", 32, 2); D.emplace_back("D 64K DM", 64, 1); D.emplace_back("D 8K DM", 8, 1);
-    D.emplace_back("D 16K DM +write-alloc", 16, 1, true); D.emplace_back("D 16K DM +tagged next-line pf", 16, 1, false, 1); D.emplace_back("D 16K 2-way +tagged next-line pf", 16, 2, false, 1); D.emplace_back("D 32K 2-way +tagged next-line pf", 32, 2, false, 1); D.emplace_back("D infinite (compulsory only)", 16384, 16);
+    D.emplace_back("D 16K DM +write-alloc", 16, 1, true); D.emplace_back("D 16K DM +tagged next-line pf", 16, 1, false, 1); D.emplace_back("D 16K 2-way +tagged next-line pf", 16, 2, false, 1); D.emplace_back("D 32K 2-way +tagged next-line pf", 32, 2, false, 1); D.emplace_back("D 16K DM +tagged pf, no presence check", 16, 1, false, 2); D.emplace_back("D 16K DM +next-line pf on a miss only (64 B fill)", 16, 1, false, 3); D.emplace_back("D 16K 2-way +next-line pf on a miss only", 16, 2, false, 3); D.emplace_back("D infinite (compulsory only)", 16384, 16);
     I.emplace_back("I 8K DM  (now)", 8, 1); I.emplace_back("I 16K DM", 16, 1); I.emplace_back("I 8K 2-way", 8, 2); I.emplace_back("I 16K 2-way", 16, 2);
     I.emplace_back("I 32K DM", 32, 1); I.emplace_back("I 32K 2-way", 32, 2); I.emplace_back("I 8K DM +next-line pf", 8, 1, 1); I.emplace_back("I 8K DM +stream buf 2", 8, 1, 0, 2);
-    I.emplace_back("I 16K DM +next-line pf", 16, 1, 1);
+    I.emplace_back("I 16K DM +next-line pf", 16, 1, 1); I.emplace_back("I 8K 2-way +next-line pf", 8, 2, 1); I.emplace_back("I 16K 2-way +next-line pf", 16, 2, 1); I.emplace_back("I 8K 2-way +stream buf 1", 8, 2, 0, 1); I.emplace_back("I 4K 2-way", 4, 2); I.emplace_back("I 12K 3-way", 12, 3);
     u64 ninstr = 0, nld = 0, nst = 0, nsq = 0, npref = 0, nev = 0, nocb = 0, nuld = 0, nust = 0, nora = 0, nregld = 0, nregst = 0, nvramld = 0, nvramst = 0, nramp2ld = 0;
     u64 nld_by_size[9] = {0}; u64 nbranch_taken = 0; u64 nsq_st = 0;
     u64 nstore_same_beat = 0, nstore_consec = 0;
@@ -103,9 +103,9 @@ int main(int argc, char **argv)
                         uld_region[reg]++; break; }
                     for (auto &d : D) {
                         d.loads++; u32 pa = phys(a); int hi = d.c.find(pa);
-                        auto pfetch = [&](u32 nx) { if (!d.c.has(nx)) { d.c.fill(nx); d.fills++; d.pff++; int j = d.c.find(nx); d.pf[j] = 1; } };
+                        auto pfetch = [&](u32 nx) { if (d.nlp == 2 ) { d.pff++; d.fills++; if (d.c.has(nx)) d.c.inval(nx); d.c.fill(nx); int j = d.c.find(nx); d.pf[j] = 1; } else if (!d.c.has(nx)) { d.c.fill(nx); d.fills++; d.pff++; int j = d.c.find(nx); d.pf[j] = 1; } };
                         if (hi < 0) { d.lmiss++; if (&d == &D[0]) { miss_region[pa >> 16]++; miss_pc[curpc >> 4]++; } d.c.fill(pa); d.fills++; if (d.nlp) pfetch(pa + 32); }
-                        else { d.c.probe(pa); if (d.nlp && d.pf[hi]) { d.pf[hi] = 0; d.pfuse++; pfetch(pa + 32); } }
+                        else { d.c.probe(pa); if (d.nlp == 1 && d.pf[hi]) { d.pf[hi] = 0; d.pfuse++; pfetch(pa + 32); } }
                     }
                     break; }
                 case K_ST: {
