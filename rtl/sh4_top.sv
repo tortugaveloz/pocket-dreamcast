@@ -8,6 +8,7 @@ module sh4_top #(
   input  logic        clk,
   input  logic        rst_n,
   input  logic        man_rst_n,
+  input  logic        oc_inv,                // a pulse: invalidate the whole operand cache (a DMA has written the RAM)
   input  logic        big_endian,
   // interrupts
   input  logic        irq_req,
@@ -71,7 +72,7 @@ module sh4_top #(
   // ---- caches
   logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid, d_rd_last; logic [28:0] d_rd_addr;
   logic i_rd_req, i_rd_burst, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
-  sh4_dcache dc (.clk, .rst,
+  sh4_dcache dc (.clk, .rst, .oc_inv,
     .e_req(dr_req), .e_st(dr_st), .e_addr(dr_addr), .e_regpg(dr_regpg),
     .m_mv(dr_mv), .m_done(dr_done), .m_last(c_ret_n[0]), .x_flush(dr_xflush), .m_rdata(dr_data), .m_miss(dr_miss), .hold(replay_hold),
     .w_req(dw_req), .w_addr(dw_addr), .w_data(dw_data), .w_be(dw_be), .w_op(dw_op), .w_full(dw_full), .sq_busy(dw_sqbusy), .sq_bsel(dw_sqsel),

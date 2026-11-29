@@ -178,7 +178,7 @@ module dc_top #(
     logic [31:0] trc_pc;
     always_ff @(posedge clk) nmi_q <= nmi_in;
     sh4_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_cpu (
-        .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0),
+        .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0), .oc_inv(sb_nrm_in[14]),
         .irq_req, .irq_lvl, .irq_code, .nmi_req(nmi_q), .nmi_bl_en(1'b0), .irq_ack, .irq_ack_nmi, .sleeping,
         .rd_req, .rd_addr, .rd_addr_d, .rd_addr_i, .rd_burst_d, .rd_burst_i, .rd_pick_d, .rd_burst, .rd_ready, .rd_valid, .rd_data, .rd_last,
         .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready,

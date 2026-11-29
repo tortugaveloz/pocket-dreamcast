@@ -34,6 +34,7 @@ endmodule
 module sh4_dcache (
   input  logic        clk,
   input  logic        rst,
+  input  logic        oc_inv,         // a pulse from outside: the whole operand cache is invalidated (as a CCR write with OCI), e.g. when a DMA has written the RAM
   // core, EX stage
   input  logic        e_req,
   input  logic        e_st,
@@ -308,6 +309,7 @@ module sh4_dcache (
       wf_hi <= (push & ~pop) ? (wf_n >= 4'd4) : (pop & ~push) ? (wf_n >= 4'd6) : (wf_n >= 4'd5);
       // stores clear the uncached word buffer (it may hold the word being written)
       if (st_commit) ub_v <= 2'b00;
+      if (oc_inv) oci_pend <= 1'b1;
       // control registers
       if (creg_we) begin
         if (creg_addr == 32'hFF00001C) begin
