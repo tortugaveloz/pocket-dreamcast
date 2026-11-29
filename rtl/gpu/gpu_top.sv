@@ -84,6 +84,7 @@ module gpu_top #(
     output logic        irq_hblank,
     output logic [15:0] dbg_g,              // observation: the video-memory read and write channels
     output logic        vid_uf,             // observation: a pixel of the picture was late
+    output logic [31:0] vid_ufs,            // observation: the read-out's state at the first late pixel of the last run (gpu_fbread)
     // ---- video
     output logic        vid_ce,
     output logic        vid_hs,
@@ -665,5 +666,5 @@ module gpu_top #(
         .vm_req(v_vm_req), .vm_addr(v_vm_addr), .vm_urgent(v_vm_urgent), .vm_long(v_vm_long), .vm_ready(g_v && vm_rd_ready),
         .vm_valid(rd_own == 2'd3 && vm_rd_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .irq_vin(irq_vblank_in), .irq_vout(irq_vblank_out), .irq_hbl(irq_hblank),
-        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_field, .vid_il, .vid_rgb, .underflow(vid_underflow), .uf_pulse(vid_uf));
+        .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_field, .vid_il, .vid_rgb, .underflow(vid_underflow), .uf_pulse(vid_uf), .dbg_uf(vid_ufs));
 endmodule

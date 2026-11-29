@@ -616,7 +616,7 @@ module core_top (
 `ifdef DBG_VID
   // the video read-out's observation (dc_top dbg_s, a window of 2^27 clocks = 1.3 s): tag 0 {longest wait of an urgent read for its grant (12), longest wait for the first beat (12)}, tag 1 {runs of late pixels (8), 256s of late pixels (8)}
   always @* begin
-    if (!jt[24]) sn_o = {4'd0, 8'd0, dbg_s[63:40]};
+    if (!jt[24]) sn_o = {4'd0, dbg_s[63:32]};                                // the read-out's state at the first late pixel of the last run: {line (10), pixel clock count (10), fetcher state (3), vact lact drain wv pv hv, FIFO fill/256 (3)}
     else         sn_o = {4'd1, 16'd0, dbg_s[39:24]};
   end
 `else

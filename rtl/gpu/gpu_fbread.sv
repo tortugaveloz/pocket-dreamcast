@@ -50,7 +50,8 @@ module gpu_fbread #(
     // ---- the pixel, valid the clock after ce
     output logic [23:0] rgb,
     output logic        underflow,
-    output logic        uf_pulse            // a pixel of the window is not there in time (a clock of the pixel enable): observation
+    output logic        uf_pulse,           // a pixel of the window is not there in time (a clock of the pixel enable): observation
+    output logic [31:0] dbg_uf              // observation: the state at the first late pixel of the last run: {line, pixel clock count, fetcher state, vact lact drain wv pv hv, FIFO fill / 256}
 );
     // ---- registers
     logic        r_en, r_ld, r_blankv, r_pd;
@@ -177,6 +178,12 @@ module gpu_fbread #(
     wire        win  = lact || (vact && f_sx);
     wire        show = win && pv && !drain;
     assign uf_pulse = ce && win && !show;
+    logic [15:0] uf_gap; logic [31:0] uf_snap;
+    always_ff @(posedge clk) begin
+        uf_gap <= uf_pulse ? 16'd0 : (uf_gap == 16'hFFFF ? uf_gap : uf_gap + 16'd1);
+        if (uf_pulse && uf_gap > 16'd1500) uf_snap <= {lc, hc, st, vact, lact, drain, wv, pv, hv, cnt[AW -: 3]};
+    end
+    assign dbg_uf = uf_snap;
     wire        take = ce && show && (!r_pd || pdp);
     always_ff @(posedge clk) begin
         // FIFO pointers

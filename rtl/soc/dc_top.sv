@@ -193,6 +193,7 @@ module dc_top #(
     logic [63:0] ta_data;
     logic [15:0] gpu_dbg;
     logic        vid_uf;
+    logic [31:0] vid_ufs;
     logic        g_rd_req, g_rd_burst, g_rd_v32, g_rd_ready, g_rd_valid, g_rd_urgent, g_rd_long;
     logic [22:3] g_rd_addr;
     logic        g_wr_req, g_wr_burst, g_wr_last, g_wr_v32, g_wr_ready;
@@ -203,7 +204,7 @@ module dc_top #(
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
     gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT), .MODVOL(ISP_MODVOL), .YUV(GPU_YUV), .VLONG(VID_LONG), .VXSH(VID_XSH), .VFD(VID_FD), .VURG(VID_URG)) u_gpu (
-        .clk, .rst, .dbg_g(gpu_dbg), .vid_uf,
+        .clk, .rst, .dbg_g(gpu_dbg), .vid_uf, .vid_ufs,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,
         .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_urgent(g_rd_urgent), .vm_rd_long(g_rd_long), .vm_rd_v32(g_rd_v32), .vm_rd_ready(g_rd_ready),
@@ -430,7 +431,11 @@ module dc_top #(
         end
         if (rst) begin ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0; ob_dwait <= 1'b0; end
     end
+`ifdef DBG_VID
+    assign dbg_s = {vid_ufs, ob_uo, ob_po, 16'd0};                   // (the snapshot of the first late pixel of the last run, the runs and the late pixels in 256s)
+`else
     assign dbg_s = {ob_go, ob_do, ob_uo, ob_po, ob_so};
+`endif
 
     // ============================================================================================ video-memory arbiter
     logic [7:0] arb_dbg;
