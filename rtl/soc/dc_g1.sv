@@ -68,7 +68,7 @@ module dc_g1 (
     logic [31:0] gd_lend;                       // GDLEND (0x5F74F8): bytes done; the bytes left are dma_len - gd_lend, GDSTARD (0x5F74F4) is the start address + gd_lend
     logic        dma_dir, dma_en, dma_go, dma_busy;
 `ifdef DBG_AUDPC
-    logic [1:0] rb_s = 2'd0; logic rb_ab = 1'b0; logic [20:0] rb_a0; logic [17:0] rb_n, rb_i; logic [31:0] rb_sum, rb_ds;
+    logic [1:0] rb_s = 2'd0; logic rb_ab = 1'b0; logic [20:0] rb_a; logic [17:0] rb_n_l; logic [31:0] rb_sum, rb_ds;
 `endif
     logic [31:0] ds_sum; logic ds_irq_q;
     // what the progress registers show: whole 32-byte units, and while the transfer runs one sector behind the writes (a reader that follows them never meets a
@@ -221,14 +221,14 @@ module dc_g1 (
 `ifdef DBG_AUDPC
         // ---- probe: after a transfer of 500+ sectors, the RAM it wrote is read back (while the unit is idle) and summed: to compare with what was written
         if (ds_irq_q && dma_len[21:11] >= 11'd500 && (rb_s == 2'd0 || rb_s == 2'd3)) begin
-            rb_a0 <= {dma_a[23:5], 2'b00}; rb_n <= dma_len[20:3]; rb_i <= '0; rb_sum <= '0; rb_ds <= ds_sum; rb_ab <= 1'b0; rb_s <= 2'd1;
+            rb_a <= {dma_a[23:5], 2'b00}; rb_n_l <= dma_len[20:3]; rb_sum <= '0; rb_ds <= ds_sum; rb_ab <= 1'b0; rb_s <= 2'd1;
         end
-        if (rb_s == 2'd1 && g == G_IDLE && !br_busy && !m_rd_req) begin m_rd_req <= 1'b1; m_rd_addr <= rb_a0 + 21'(rb_i); rb_s <= 2'd2; end
+        if (rb_s == 2'd1 && g == G_IDLE && !br_busy && !m_rd_req) begin m_rd_req <= 1'b1; m_rd_addr <= rb_a; rb_s <= 2'd2; end
         if (rb_s == 2'd2) begin
             if (g != G_IDLE) begin rb_ab <= 1'b1; rb_s <= 2'd3; end
             else if (m_rd_valid) begin
-                rb_sum <= rb_sum + m_rd_data[31:0] + m_rd_data[63:32]; rb_i <= rb_i + 18'd1;
-                rb_s <= (rb_i + 18'd1 == rb_n) ? 2'd3 : 2'd1;
+                rb_sum <= rb_sum + m_rd_data[31:0] + m_rd_data[63:32]; rb_a <= rb_a + 21'd1; rb_n_l <= rb_n_l - 18'd1;
+                rb_s <= (rb_n_l == 18'd1) ? 2'd3 : 2'd1;
             end
         end
 `endif
@@ -464,20 +464,10 @@ module dc_g1 (
         if (rst) begin ds_sum <= '0; ds_h <= '0; bn <= '0; bs0 <= '0; bs1 <= '0; end
     end
     assign dbg_ds = ds_h;
-    // log of the GD DMA transfers (macro DBG_AUDPC probe): at each start {FAD of the first sector (24), RAM address bits 23:11 (13), sectors (11)}, 256 entries, shown one after
-    // the other (0.34 s each; indexes 0..254, the write pointer wraps at 254, index 255 shows the pointer): dbg_rs = {write pointer (8), shown index (8), the entry (48)}
-    (* ramstyle = "M10K, no_rw_check" *) logic [47:0] lg_m [256];
-    logic [7:0]  lg_wp = 8'd0, lg_ri = 8'd0; logic [24:0] lg_t = 25'd0; logic [47:0] lg_q = 48'd0;
-    always_ff @(posedge clk) begin
-        if (dma_busy && !ds_go_q) begin lg_m[lg_wp] <= {fad, dma_a[23:11], dma_len[21:11]}; lg_wp <= (lg_wp == 8'd254) ? 8'd0 : lg_wp + 8'd1; end
-        lg_t <= lg_t + 25'd1; if (&lg_t) lg_ri <= lg_ri + 8'd1;
-        lg_q <= lg_m[lg_ri];
-        if (rst) begin lg_wp <= 8'd0; lg_ri <= 8'd0; lg_t <= '0; end
-    end
 `ifdef DBG_AUDPC
-    assign dbg_rs = {rb_sum, rb_ds, rb_ab, rb_s, 11'd0, rb_i, lg_wp, lg_ri, lg_q};
+    assign dbg_rs = {rb_sum, rb_ds, rb_ab, rb_s, 11'd0, rb_n_l, 64'd0};   // the read-back probe: {sum read back, sum written, {aborted, state, beats left}}
 `else
-    assign dbg_rs = {96'd0, lg_wp, lg_ri, lg_q};
+    assign dbg_rs = 160'd0;
 `endif
     assign dbg_da = {dma_a[23:12], bn};
     assign dbg_bs = {bs1, bs0};

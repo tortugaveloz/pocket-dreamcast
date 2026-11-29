@@ -613,20 +613,15 @@ module core_top (
   // the entry shown changes every 0.34 s (dc_g1's lg_t); its two parts take 0.17 s each
   reg [24:0] jt = 25'd0; always @(posedge clk) jt <= jt + 25'd1;
   reg [35:0] sn_o;
-  always @* begin
-    if (dbg_h[55:48] == 8'hFF)  begin                                       // index 255: the write pointer, then the read-back of the last 500+ sector transfer
-      case (jt[24:23])
-        2'd0:    sn_o = {4'd2, 24'd0, dbg_h[63:56]};
-        2'd1:    sn_o = {4'd3, dbg_h[159:128]};                          // the sum of the RAM read back
-        2'd2:    sn_o = {4'd4, dbg_h[127:96]};                           // the sum of what was written
-        default: sn_o = {4'd5, dbg_h[95:64]};                            // {aborted, state, beats read back}
-      endcase
-    end
-    else if (!jt[24])           sn_o = {4'd0, dbg_h[55:48], dbg_h[47:24]};
-    else                        sn_o = {4'd1, dbg_h[55:48], dbg_h[23:0]};
+  always @* begin                                                           // the read-back of the last 500+ sector transfer, one value after the other
+    case (jt[24:23])
+      2'd0:    sn_o = {4'd3, dbg_h[159:128]};                            // the sum of the RAM read back
+      2'd1:    sn_o = {4'd4, dbg_h[127:96]};                             // the sum of what was written
+      default: sn_o = {4'd5, dbg_h[95:64]};                              // {aborted, state, beats left}
+    endcase
   end
   dc_overlay #(.N(112), .H(56), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
-                    .data({pcs0, dbg_au, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+                    .data({36'd0, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
 `elsif DBG_PC
