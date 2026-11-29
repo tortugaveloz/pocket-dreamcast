@@ -128,6 +128,25 @@ _start:
         add     #1,r3
         dt      r5
         bf      3b
+        /* 9. QACR0 / QACR1 keep the AREA field (bits 4:2) only: the reserved bits read 0 */
+        LIT32   r8,QACR0_A
+        mov     #-1,r1
+        mov.l   r1,@r8
+        mov.l   @r8,r4
+        ckI     r4,0x1C,17
+        mov     #0x14,r1
+        mov.l   r1,@r8
+        mov.l   @r8,r4
+        ckI     r4,0x14,20
+        mov     #-1,r1
+        mov.l   r1,@r8
+        LIT32   r9,QACR0_A+4
+        mov     #0x2D,r1
+        mov.l   r1,@r9
+        mov.l   @r9,r4
+        ckI     r4,0x0C,18
+        mov.l   @r8,r4
+        ckI     r4,0x1C,19                   /* QACR0 unchanged by the QACR1 write */
         pass
 
         .align  3

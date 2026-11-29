@@ -43,6 +43,19 @@ start:
         LIT32   r2,0xEFFFFFFF
         and     r2,r1
         ldc     r1,sr                   /* BL = 0 */
+        /* ---- SSR keeps the bits SR defines (MD RB BL FD M Q IMASK S T); the others read 0 */
+        mov     #-1,r2
+        ldc     r2,ssr
+        stc     ssr,r3
+        ck32    r3,0x700083F3,50
+        LIT32   r2,0x00008000
+        ldc     r2,ssr
+        stc     ssr,r3
+        ck32    r3,0x00008000,51
+        LIT32   r2,0x00004000
+        ldc     r2,ssr
+        stc     ssr,r3
+        ckI     r3,0,52
         /* ---- a: SR.FD = 1: FP instruction -> general FPU disable exception 0x800 */
         stc     sr,r1
         LIT32   r2,0x00008000
@@ -116,6 +129,20 @@ fe1:    fdiv    fr5,fr4                  /* fr4 / 0.0 : divide by zero, not enab
         cmp/eq  r2,r4
         bt      1f
         fail    8
+1:      /* ---- b2: the same exception from a delay slot: SPC = the branch */
+        mov     #4,r1
+        mov.l   r1,@(12,r13)             /* resume after the branch and its slot: at fs2 */
+        mov     #0,r1
+        mov.l   r1,@r13
+fsb:    bra     fs2
+        fdiv    fr6,fr6                  /* 0/0 in the slot */
+fs2:    mov.l   @r13,r1
+        ckI     r1,1,53
+        mov.l   @(8,r13),r1
+        mov.l   fsb_a,r2
+        cmp/eq  r2,r1
+        bt      1f
+        fail    54
 1:      /* ---- c: FPU error: denormal input with DN = 0 (cannot be disabled) */
         LIT32   r1,0x00000000            /* DN=0 RM=nearest no enables */
         lds     r1,fpscr
@@ -144,6 +171,7 @@ sp_a:   .long   stack_top
 st_a:   .long   st
 vbr_a:  .long   0x00400000
 fd1_a:  .long   fd1
+fsb_a:  .long   fsb
 fd2_a:  .long   fd2
 vbase:  .long   0
         .data

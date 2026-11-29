@@ -89,6 +89,13 @@ start:
         mov.l   ex2_a,r2
         mov.l   @r2,r3
         ckI     r3,0x20,40
+        LIT32   r2,0xFF00000C
+        mov.l   @r2,r3
+        LIT32   r4,0x12345678
+        cmp/eq  r4,r3
+        bt      2f
+        fail    43                      /* TEA was written by the manual reset */
+2:
         stc     sr,r3
         LIT32   r5,0xFFFFFFFC
         and     r5,r3
@@ -322,7 +329,11 @@ usr_code:
         LIT32   r2,0x10000000
         or      r2,r1
         ldc     r1,sr
-        .word   0xFFFD
+        LIT32   r2,0xFF00000C           /* TEA, marked: a manual reset (an exception with BL = 1) does not write it */
+        LIT32   r3,0x12345678
+        mov.l   r3,@r2
+        LIT32   r4,0x00500101
+        mov.l   @r4,r5                  /* address error with BL = 1: the manual reset */
         fail    42                      /* not reached */
         .align  2
 exit_a: .long   EXITA

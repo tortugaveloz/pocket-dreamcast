@@ -794,7 +794,7 @@ module sh4_core
   // =====================================================================================
   //  exceptions, interrupts, reset sequence
   // =====================================================================================
-  logic [1:0]  x_kind;  logic [11:0] x_code;  logic [31:0] x_spcv, x_offv;
+  logic [1:0]  x_kind;  logic [11:0] x_code;  logic [31:0] x_offv;
   logic        x_is_nmi;
   logic        lvl_ok, irq_ok, irq_go, fpx_go;
   logic        boundary;
@@ -1037,7 +1037,7 @@ module sh4_core
         if (take) begin
           x_kind <= sr_bl ? 2'd2 : 2'd0;
           x_code <= m.trapa ? EX_TRAPA : ecode_x(m.ecode);
-          x_spcv <= m.trapa ? (m.pc + 32'd2) : m.isds ? (m.pc - 32'd2) : m.pc;
+          if (~sr_bl) spc <= m.trapa ? (m.pc + 32'd2) : m.isds ? (m.pc - 32'd2) : m.pc;    // SPC is written as the exception starts (kind 2, a manual reset, leaves it)
           x_offv <= 32'h100; x_is_nmi <= 1'b0;
           // TEA of an address error: written as the exception starts (nothing reads it before x_fire; no exception handler runs before)
           if (~sr_bl & ~m.trapa & (m.ecode == ecode_c(EX_ADERR_R) || m.ecode == ecode_c(EX_ADERR_W))) reg_tea <= m.ea;
@@ -1045,17 +1045,18 @@ module sh4_core
         end else if (fpx_go) begin
           x_kind <= sr_bl ? 2'd2 : 2'd0;
           x_code <= EX_FPU; x_offv <= 32'h100; x_is_nmi <= 1'b0;
-          x_spcv <= fp_isds ? (fpu_exc_pc - 32'd2) : fpu_exc_pc;
+          if (~sr_bl) spc <= fp_isds ? (fpu_exc_pc - 32'd2) : fpu_exc_pc;
         end else begin
           x_kind <= 2'd1; x_is_nmi <= nmi_in & (~sr_bl | nmi_bl_en_r | sleep_q);
           x_code <= (nmi_in & (~sr_bl | nmi_bl_en_r | sleep_q)) ? EX_NMI : irq_code_r;
-          x_spcv <= spc_next; x_offv <= 32'h600;
+          if (irq_go) spc <= spc_next;
+          x_offv <= 32'h600;
         end
       end
       if (x_fire) begin
         case (x_kind)
           2'd0, 2'd1: begin
-            spc <= x_spcv; ssr_r <= {sr_md, sr_rb, sr_bl, sr_fd, sr_m, sr_q, sr_imask, sr_s, sr_t}; sgr <= bvr;
+            ssr_r <= {sr_md, sr_rb, sr_bl, sr_fd, sr_m, sr_q, sr_imask, sr_s, sr_t}; sgr <= bvr;
             if (x_kind == 2'd0) reg_expevt <= x_code; else reg_intevt <= x_code;
 `ifdef DBG_AUDPC
             if (x_kind == 2'd0) begin end   // (the probe's last-exception registers are gone: the cause is known)
