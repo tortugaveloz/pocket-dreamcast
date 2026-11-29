@@ -63,7 +63,7 @@ Same method, its own tools; the detail and the measured results are in docs/aica
   the original the core charges must be the data sheet's (docs/aica.md 2.3, 2.5).
 * `tools/arm_check_decode.py`: 200,000 random words, the decoder's class against the disassembler's.
 * `tools/run_arm_sys.sh`: six directed tests (`tests/arm`).
-* `tools/arm_mutate.sh`: 113 mutations (`tools/arm_mutations.txt`; 23 of them of the pace counter), all caught.
+* `tools/arm_mutate.sh`: 120 mutations (`tools/arm_mutations.txt`; 23 of them of the pace counter), all caught.
 * Not verified: block transfers with an empty list, the data sheet's unpredictable cases (docs/aica.md 2.4), no abort input, no
   comparison with a real ARM7DI or an AICA program, timing only as a fit of the core alone.
 
@@ -74,7 +74,7 @@ The detail and the measured results are in docs/aica.md 3.5 and 3.6.
 * Reference: `sim/aica/aica_model.h`, a C++ model of the 64 channels written from the notes listed in docs/aica.md 7.
 * `tools/run_chan.sh 1 10 3000`: random registers, keys and memory latency; both outputs and the effects sends equal
   to the model's on every sample of 10 seeds.
-* `tools/arm_mutate.sh tools/chan_mutations.txt`: 107 mutations, all caught (the four about the start of the sums after that
+* `tools/arm_mutate.sh tools/chan_mutations.txt`: 112 mutations, all caught (the four about the start of the sums after that
   change, the other 103 before it).
 * Not verified: the model itself against a real AICA; the engine with the system's bus and sound RAM.
 

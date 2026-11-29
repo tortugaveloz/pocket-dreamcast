@@ -679,3 +679,25 @@ low-pass filter and filter envelope, no LFOs). With all three the block is 2,647
 ALMs in the whole system (a1 fit, FX = 0 only: ARM7 485, channels 859, registers 211, glue 138). The full block stays the
 default of every file and of every bench; `make top_nofx`, `make chan_cut` and `make top_cut` (sim/aica) build the cut
 versions against the same models with the cut features switched off in the model (`NOFX`, `NOFILT`, `NOLFO`).
+
+## 10. Area round of 2026-11-29 (branch `area-audio`): -91 ALMs for the Pocket's block, no change of behaviour
+
+Measured the same way as 8.5 (`tools/aica_fits.sh aica_top "FX=0"`, balanced, 100 MHz, `quartus/gpu.sdc`, the macros `AICA_NOFILT`
+`AICA_NONOISE` `AICA_NOLFO` as the Pocket build sets them, seeds 1-3): 1,754 / 1,765 / 1,770 ALMs before (mean 1,763), 1,674 / 1,665 /
+1,677 after (mean 1,672); worst setup slack over all corners +0.66 / +0.95 / +1.03 ns before, +0.78 / +1.23 / +0.70 ns after. The three changes:
+
+| Change | ALMs (mean of the seeds, standalone) | What it costs |
+|---|---|---|
+| `arm7_core`: the LDM / STM register list is walked a bit at a time (S_LC counts the list by rotating `ir[15:0]` through 16 places, one clock a bit, charging 1 original cycle for each register of the list; S_LSK shifts the list down past the clear bits; `li` is the register number) instead of a 16-bit popcount, a lowest-bit encoder and a clear-lowest-bit adder; the first register of a store is read after the count pass, before the base is written back, as before | arm7_core 644 -> 601 (3 seeds each; -43) | 16 + up to 16 clocks more for a block transfer (35 clocks of 100 MHz are one original cycle, a block transfer costs at least 3: the pace is unchanged, the cycles charged are the data sheet's, the charge is taken at the start of the transfer so that the fetch sees the whole of it) |
+| `aica_chan` with `AICA_NOFILT`: the filter envelope's rate is not selected (`rsel` stays 0), so the rate fields R16 / R17, the filter envelope's state RAM and its register copy go; with `AICA_NOLFO`: the pitch LFO's multiplication (C2's `A_MP` / `B_PW` loads), states C4 / C5 and the shift 17 - pd are left out | aica_top -21 (3 seeds: 1,739 / 1,737 against 1,754 / 1,765; 2 M10K fewer) | none: the outputs are the model's with the same features off; the full build is the same text as before |
+| `aica_chan`: the two sums leave through the multiplier (times 1, new `B_ONE`) and the shifter, which now has one source (the product) instead of three (product, left sum, right sum) | -31 (3 seeds: 1,703 -> 1,672) | the end of a sample takes 4 clocks more (FIN0-FIN7 instead of FIN0-FIN3), once a sample; `smp_valid` and the sample values are the same |
+
+Verification: `tools/run_arm.sh 1 10 300` and `11 60 600` (ISS, qemu for the user subset, cycles charged against the data sheet's table, both
+memory timings), `tools/run_arm_sys.sh`, `tools/arm_mutate.sh` (126 lines: the ten about the block transfers adapted to the new
+registers, seven new: charge, rotation restoring the list, count of r15, the skip step, the next-register step, the last-register test, the first
+pass), `tools/run_chan.sh 1 10 3000` on the full build and on `make chan_cut`, `tools/arm_mutate.sh tools/chan_mutations.txt` (112 lines, five new for the
+end of a sample; two older patterns, `disdl_0_not_muted` and `send_0_not_muted`, were made to name the full build's branch of the `ifdef`: the first
+occurrence of their text is in the cut branch, which the full build does not compile, so they would have tested nothing), `run_top.sh 1 10` on
+`make top`, `top_nofx`, `top_cut`, `top_sdr_cut` seeds 1-4, `tools/arm_mutate.sh tools/top_mutations.txt` (20 of 20), `tools/sys_smoke.sh "1 2 3"`.
+The cut branches are checked by `make chan_cut` / `top_cut` against the model with the features off, and by three hand-made mutations of the new
+NOLFO states (all caught); the mutation scripts build the full block only.
