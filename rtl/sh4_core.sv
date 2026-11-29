@@ -412,7 +412,7 @@ module sh4_core
       default: begin e_n.vr = 32'd0;                            e_n.sr = 2'b00; end
     endcase
     if (u.br) begin     // branch target = va + vr (the address adder), arranged here
-      e_n.vr = (u.bk == B_BRAF || u.bk == B_BSRF) ? u.imm : 32'd0;     // (the decoder's pc + 4) e_n.sr = 2'b00;
+      e_n.vr = (u.bk == B_BRAF || u.bk == B_BSRF) ? ib0.pc + 32'd4 : 32'd0; e_n.sr = 2'b00;
       case (u.bk)
         B_JMP, B_JSR, B_BRAF, B_BSRF, B_TRAPA: ;
         B_RTS:          begin e_n.va = pr_r; e_n.sa = 2'b00; end

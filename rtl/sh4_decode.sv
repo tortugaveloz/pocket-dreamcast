@@ -30,7 +30,6 @@ module sh4_decode
   always_comb begin
     case (ir[15:12])
       4'hA, 4'hB: rel_b = {{19{ir[11]}}, ir[11:0], 1'b0};
-      4'h0:       rel_b = 32'd0;                          // BRAF / BSRF: the address of the next instruction after the delay slot (pc + 4)
       4'h9:       rel_b = {23'd0, ir[7:0], 1'b0};
       4'hC, 4'hD: rel_b = {22'd0, ir[7:0], 2'b00};
       default:    rel_b = {{23{ir[7]}}, ir[7:0], 1'b0};
@@ -73,8 +72,8 @@ module sh4_decode
       end
       4'h3: begin
         case (ir[7:4])
-        4'h0: begin d.ill = 1'b0; d.grp = G_CO; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BSRF; d.wpr = 1'b1; d.use_a = 1'b1; d.ra = R(n); d.noslot = 1'b1; d.imm = rel; end
-        4'h2: begin d.ill = 1'b0; d.grp = G_CO; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BRAF; d.use_a = 1'b1; d.ra = R(n); d.noslot = 1'b1; d.imm = rel; end
+        4'h0: begin d.ill = 1'b0; d.grp = G_CO; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BSRF; d.wpr = 1'b1; d.use_a = 1'b1; d.ra = R(n); d.noslot = 1'b1; end
+        4'h2: begin d.ill = 1'b0; d.grp = G_CO; d.br = 1'b1; d.dly = 1'b1; d.bk = B_BRAF; d.use_a = 1'b1; d.ra = R(n); d.noslot = 1'b1; end
         4'h8: begin d.ill = 1'b0; d.grp = G_LS; d.mop = MO_PREF;  d.use_a = 1'b1; d.ra = R(n); d.am = AM_REG; end
         4'h9: begin d.ill = 1'b0; d.grp = G_LS; d.mop = MO_OCBI;  d.use_a = 1'b1; d.ra = R(n); d.am = AM_REG; end
         4'hA: begin d.ill = 1'b0; d.grp = G_LS; d.mop = MO_OCBP;  d.use_a = 1'b1; d.ra = R(n); d.am = AM_REG; end
