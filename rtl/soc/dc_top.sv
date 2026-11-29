@@ -432,7 +432,10 @@ module dc_top #(
         if (rst) begin ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0; ob_dwait <= 1'b0; end
     end
 `ifdef DBG_VID
-    assign dbg_s = {vid_ufs, ob_uo, ob_po, 16'd0};                   // (the snapshot of the first late pixel of the last run, the runs and the late pixels in 256s)
+    // the arbiters' state at the first late pixel of a run: {gpu_top's read channel (rd_own, requests, urgent, ...), dc_vram_arb's (write queue, read pending, busy, lock)}
+    logic [23:0] late_snap;
+    always_ff @(posedge clk) if (vid_uf && ob_ug > 16'd1500) late_snap <= {gpu_dbg, arb_dbg};
+    assign dbg_s = {late_snap, vid_ufs[11:0], ob_uo, ob_po, 12'd0};   // (and the read-out's own state, the runs and the late pixels in 256s)
 `else
     assign dbg_s = {ob_go, ob_do, ob_uo, ob_po, ob_so};
 `endif
