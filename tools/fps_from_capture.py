@@ -10,6 +10,9 @@ changes of real pictures), or given with --thr.
 
 Reports: the recording's frame rate and length, the capture's own timing gaps (frames the capture dropped), the distinct frames per second
 (average, minimum, maximum, second by second) and how many refreshes each picture stayed (1 = 60 fps, 2 = 30 fps, 3 = 20 fps, ...).
+With an interlaced output (the Pocket's 480i) a new picture can show up as two changes in two consecutive refreshes (its two fields): the report
+also gives the pictures with such pairs merged (--merge 1; 0 turns it off). A game that draws a new picture every refresh (60 fps) reads as one
+long run of changes there: look at the raw count too.
 Needs ffmpeg/ffprobe and numpy. The scene should move all the time (a camera or a character in motion): a still picture repeats whatever
 the game does.
 """
@@ -79,6 +82,7 @@ def main():
     ap.add_argument("--size", default="320x180")
     ap.add_argument("--thr", type=float, default=None, help="mean absolute difference (0-255) above which a frame is a new picture")
     ap.add_argument("--skip", type=int, default=0, help="frames to drop from the start")
+    ap.add_argument("--merge", type=int, default=1, help="changes this many refreshes apart or less are one picture (an interlaced output paints one in two)")
     a = ap.parse_args()
     w, h = (int(x) for x in a.size.split("x"))
     avg, rate = probe(a.capture)
@@ -101,6 +105,13 @@ def main():
     secs = [int(np.sum(dist[i:i + per])) for i in range(0, len(dist) - per + 1, per)]
     print("distinct frames: %d of %d  ->  %.1f fps on average" % (int(dist.sum()), len(dist), dist.sum() * rate / len(dist)))
     print("per second (%d s): min %d, max %d, %s" % (len(secs), min(secs), max(secs), secs))
+    # an interlaced output (the Pocket's 480i) paints a new picture in two refreshes in a row (its two fields): changes at most MERGE refreshes
+    # apart are one picture
+    idx0 = np.where(dist)[0]
+    pic = [int(i) for k, i in enumerate(idx0) if k == 0 or i - idx0[k - 1] > a.merge]
+    psec = [sum(1 for i in pic if j <= i < j + per) for j in range(0, len(dist) - per + 1, per)]
+    print("pictures (changes %d refreshes or less apart merged): %d  ->  %.1f fps on average; per second min %d, max %d, %s" %
+          (a.merge, len(pic), len(pic) * rate / len(dist), min(psec), max(psec), psec))
     # how many refreshes each picture stayed: run lengths between distinct frames
     idx = np.where(dist)[0]
     runs = np.diff(idx) if len(idx) > 1 else np.array([])
