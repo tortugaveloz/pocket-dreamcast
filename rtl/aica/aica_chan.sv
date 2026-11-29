@@ -379,10 +379,15 @@ module aica_chan (
                 end else begin la = 1; am = A_FNS; lb = 1; bs = B_OH; nx = C1; end
             end
             C1: nx = C2;
+`ifdef AICA_NOLFO
+            C2: begin ly = 1; nx = C3; end                                              // y = the step (no LFO: no step x LFO wave)
+            C3: begin xm = XM_0; lt = 1; ly = 1; ys = Y_FRAC; nx = C6; end
+`else
             C2: begin ly = 1; la = 1; am = A_MP; lb = 1; bs = B_PW; nx = C3; end       // y = the step; step x LFO wave
             C3: begin xm = XM_0; lt = 1; if (pd != 3'd0) nx = C4; else begin ly = 1; ys = Y_FRAC; nx = C6; end end
             C4: begin ly = 1; nx = C5; end                                              // y = the LFO's part
             C5: begin lt = 1; ly = 1; ys = Y_FRAC; nx = C6; end
+`endif
             C6: begin xm = XM_SAT; lt = 1; ly = 1; ys = Y_POS; nx = C7; end             // t = fraction + step
             C7: begin                                                                   // t = position + whole part
                 w_frac = 1; lt = 1; ly = 1;
@@ -457,7 +462,11 @@ module aica_chan (
             // level and sends: the product shifted three ways
             V1: begin w_y = !lpoff; nx = V2; end
             V2: begin ly = 1; ymute = disdl == 4'd0 || pl == 4'd15; lx = 1; xs = X_ACCL; nx = V3; end
+`ifdef AICA_NOFILT
+            V3: begin lacl = 1; ly = 1; ymute = disdl == 4'd0 || pr == 4'd15; lx = 1; xs = X_ACCR; nx = V4; end    // no filter envelope: its rate is not looked at (rsel stays 0)
+`else
             V3: begin lacl = 1; ly = 1; ymute = disdl == 4'd0 || pr == 4'd15; lx = 1; xs = X_ACCR; rsel = 1; nx = V4; end
+`endif
 `ifdef AICA_NOFILT
             V4: begin lacr = 1; ly = 1; nx = V5; end
             V5: begin mix_we = il != 4'd0; nx = E1; end
@@ -493,7 +502,9 @@ module aica_chan (
         if (lacr) accr <= res[22:0];
         case (st)                                           // the shift of the state that follows
             C1: shn <= 6'd0;
+`ifndef AICA_NOLFO
             C3: shn <= 6'd17 - 6'(pd);
+`endif
             CI1: shn <= 6'd18;
             D1: shn <= 6'd3;
             D2: shn <= 6'd8;
