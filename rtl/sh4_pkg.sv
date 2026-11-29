@@ -271,6 +271,9 @@ package sh4_pkg;
     logic [11:0] crm;       // control registers the micro-op reads (one-hot mask)
     logic        h_tt, h_shd, h_srr, h_maca, h_macb, h_mf, h_stm;   // parts of the issue hazards that depend on the micro-op alone, formed at decode
     logic        srw;       // the instruction (any of its micro-ops) changes SR / FPSCR: later decode waits for it to commit
+    logic [2:0]  fc;        // FPU issue class (fp_class): 0 none, 1 quick, 2 pipelined, 3 exclusive, 4 drain
+    logic        f_rn, f_rm, f_r0, f_wn, f_ru, f_wu;   // FPR / FPUL operands (fp_flags)
+    logic [1:0]  f_ws;      // write slot of the FPR file: 0 none, 1 quick (issue + 3), 2 FMA (issue + 9), 3 FLOAT / FTRC
     logic [1:0]  agb;       // address generation: base 0 = register, 1 = GBR, 2 = zero
     logic [2:0]  agi;       // ... index 0 = zero, 1 = immediate, 2 = R0, 3 = minus size, 4 = plus size
     logic        ds;        // delay-slot instruction
@@ -415,6 +418,49 @@ package sh4_pkg;
     if (u.br && u.bk == B_RTE) mk = mk | (12'd1 << CR_SPC) | (12'd1 << CR_SSR);
     if (u.fp && (u.fop == F_FLOAT || u.fop == F_CNVSD || u.fop == F_STS)) mk = mk | (12'd1 << CR_FPUL);
     cr_rmask = mk;
+  endfunction
+  // ---------------------------------------------------------------- FPU issue classes (docs/cpu-perf.md, sh4_fpu.sv)
+  //   1 quick: FMOV loads / stores / register moves, FNEG FABS FLDI0 FLDI1 FLDS FSTS, LDS / STS FPUL: no unit, at most one FPR write (issue + 3)
+  //   2 pipelined: FADD FSUB FMUL FMAC FLOAT FTRC (single precision, no FPU exception possible): the FMA / FLOAT unit takes one per clock
+  //   3 exclusive: everything else (FDIV FSQRT FIPR FTRV FSCA FCMP FCNV*, FRCHG FSCHG, FPSCR transfers, anything in PR = 1 or with exceptions enabled): alone in the FPU
+  //   4 drain: the micro-ops of LDS.L / STS.L FPUL / FPSCR (wait for an idle FPU)
+  function automatic logic [2:0] fp_class(input uop_t u);
+    logic [2:0] c;
+    c = 3'd0;
+    if (u.fp) begin
+      case (u.fop)
+        F_ADD, F_SUB, F_MUL, F_MAC, F_FLOAT, F_FTRC: c = 3'd2;
+        F_LD, F_ST, F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS: c = 3'd1;
+        F_NONE:  c = (u.cr == CR_FPSCR) ? 3'd3 : 3'd1;
+        default: c = 3'd3;
+      endcase
+    end else if ((u.crr | u.crw) && (u.cr == CR_FPUL || u.cr == CR_FPSCR)) c = 3'd4;
+    fp_class = c;
+  endfunction
+  // {rn, rm, r0, wn, ru, wu, ws[1:0]}: reads FRn / FRm / FR0, writes FRn, reads / writes FPUL, write slot
+  function automatic logic [7:0] fp_flags(input uop_t u);
+    logic rn, rm, r0, wn, ru, wu; logic [1:0] ws;
+    rn = 1'b0; rm = 1'b0; r0 = 1'b0; wn = 1'b0; ru = 1'b0; wu = 1'b0; ws = 2'd0;
+    if (u.fp) begin
+      case (u.fop)
+        F_ADD, F_SUB, F_MUL: begin rn = 1'b1; rm = 1'b1; wn = 1'b1; ws = 2'd2; end
+        F_MAC:   begin rn = 1'b1; rm = 1'b1; r0 = 1'b1; wn = 1'b1; ws = 2'd2; end
+        F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 2'd3; end
+        F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 2'd3; end
+        F_LD:    begin wn = 1'b1; ws = 2'd1; end
+        F_ST:    begin rm = 1'b1; end
+        F_MOV:   begin rm = 1'b1; wn = 1'b1; ws = 2'd1; end
+        F_NEG, F_ABS: begin rn = 1'b1; wn = 1'b1; ws = 2'd1; end
+        F_LDI0, F_LDI1: begin wn = 1'b1; ws = 2'd1; end
+        F_STS:   begin ru = 1'b1; wn = 1'b1; ws = 2'd1; end
+        F_LDS:   begin rm = 1'b1; wu = 1'b1; end
+        F_NONE:  begin ru = u.crr & (u.cr == CR_FPUL); wu = u.crw & (u.cr == CR_FPUL); end
+        default: ;
+      endcase
+    end else begin
+      ru = u.crr & (u.cr == CR_FPUL); wu = u.crw & (u.cr == CR_FPUL);
+    end
+    fp_flags = {rn, rm, r0, wn, ru, wu, ws};
   endfunction
   // the same mask written flat from the opcode and the micro-op index (checked against cr_rmask by sim/decode/tb_regidx.sv)
   // The logical destination of write port 0, the same way; only the value when the micro-op writes (wr0) is defined

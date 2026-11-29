@@ -179,7 +179,7 @@ module sh4_core
   logic [2:0]  rp_step;  logic rp_arm;
 
   // FPU interface
-  logic        fpu_busy, fpu_tpend, fpu_ser, fp_ser_act, fp_sz;
+  logic        fpu_busy, fpu_tpend, fpu_ser, fp_ser_act, fp_sz, fpu_hz;
   logic [31:0] fpul_o, fpscr_o;
 
   // =====================================================================================
@@ -231,7 +231,9 @@ module sh4_core
     r.h_srr  = uu.crr & (uu.cr == CR_SR);
     r.h_maca = uu.mac_rd & (uu.mulk == MU_NONE || uu.mulk == MU_CLR);
     r.h_macb = uu.mac_rd | (uu.mulk != MU_NONE);
-    r.h_mf   = uu.mulk != MU_NONE || uu.fp;
+    r.h_mf   = uu.mulk != MU_NONE || (uu.fp && !uu.fpl && !uu.fps && !uu.crr && !uu.crw);   // irreversible starts (FP loads / stores / FPUL transfers are plain memory / control-register micro-ops)
+    r.fc     = fp_class(uu);
+    {r.f_rn, r.f_rm, r.f_r0, r.f_wn, r.f_ru, r.f_wu, r.f_ws} = fp_flags(uu);
     r.h_stm  = uu.is_st | (uu.mop != MO_NONE);
     r.u = uu;
     // (@Rm+: the decoder sets ALU ADD with the size as immediate: the pointer update; the address adder computes the address)
@@ -312,7 +314,7 @@ module sh4_core
     hz_cr  = |(cr_r_u & (cr_w_e | cr_w_m));
     hz_mac = (ib0.h_maca & (mul_busy | mulk_in_e))
            | (ib0.h_macb & (cr_w_e[CR_MACH] | cr_w_e[CR_MACL] | cr_w_m[CR_MACH] | cr_w_m[CR_MACL]));
-    hz_fp  = (u.fp & (fpu_busy | e_fp | m_fplong | (u.fe & fpu_ser & ~pipe_empty)))
+    hz_fp  = fpu_hz | (u.fp & u.fe & fpu_ser & ~pipe_empty)
            | (ib0.h_tt & (fpu_tpend | e_fcmp));
     // irreversible starts (multiplier, FPU) and stores/maintenance when the store path is full
     hz_misc = (ib0.h_mf & e_ld) | (ib0.h_stm & dw_full)
@@ -594,13 +596,15 @@ module sh4_core
   logic [87:0] fpu_xf;
   generate if (FPU) begin : g_fpu
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v),
+               .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws),
+               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
                .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
   end else begin : g_nofpu
-    assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0;
+    assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0; assign fpu_hz = 1'b0;
     assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
   end endgenerate
   assign fp_sz = fpscr_o[20];
