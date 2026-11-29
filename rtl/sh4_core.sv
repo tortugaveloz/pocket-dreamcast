@@ -528,7 +528,7 @@ module sh4_core
 `endif
   assign ls_user_viol = ~sr_md & ls_ea[31] & (ls_ea[31:26] != 6'b111000);
   assign ls_aerr = ev & is_memop(e.u) & (((e.u.is_ld | e.u.is_st) & ((e.u.sz == 2'd1 && ls_ea[0]) || (e.u.sz == 2'd2 && ls_ea[1:0] != 2'b00)))
-                      | ((e.u.is_ld | e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_PREF) & ls_user_viol));
+                      | ((e.u.is_ld | e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_OCBP | e.u.mop == MO_PREF) & ls_user_viol));
   logic [31:0] st_data_l;  logic [3:0] st_be_l;
   always_comb begin
     case (e.u.sz)
@@ -616,9 +616,9 @@ module sh4_core
     m_n.ea = e.exc ? e.pc : ls_ea;
     m_n.trapa = e.u.trapa; m_n.tra = e.u.tra;
     m_n.wdat = e.u.crw ? opa2 : st_data_l;
-    m_n.st = is_memop(e.u) & (e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_PREF);
+    m_n.st = is_memop(e.u) & (e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_OCBP | e.u.mop == MO_PREF);   // (OCBP purges: under write-through that is the invalidation of OCBI)
     m_n.st_be = st_be_l;
-    m_n.st_op = e.u.is_st ? 3'd0 : (e.u.mop == MO_OCBI ? 3'd1 : 3'd2);
+    m_n.st_op = e.u.is_st ? 3'd0 : ((e.u.mop == MO_OCBI || e.u.mop == MO_OCBP) ? 3'd1 : 3'd2);
     m_n.cwm = e.cwm; m_n.sqs = e.sqs;
     m_n.memop = is_memop(e.u);
     m_n.mem_int = is_memop(e.u) & ls_core_sel;

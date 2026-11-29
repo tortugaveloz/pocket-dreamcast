@@ -84,7 +84,7 @@ package sh4_pkg;
   localparam logic [2:0] MO_NONE  = 3'd0;
   localparam logic [2:0] MO_OCBI  = 3'd1;  // invalidate operand cache block
   localparam logic [2:0] MO_PREF  = 3'd2;  // prefetch / store-queue burst
-  localparam logic [2:0] MO_OCBP  = 3'd3;  // purge (no-op under write-through)
+  localparam logic [2:0] MO_OCBP  = 3'd3;  // purge: write back and invalidate (under write-through: the invalidation, like OCBI)
   localparam logic [2:0] MO_OCBWB = 3'd4;  // write back (no-op under write-through)
   localparam logic [2:0] MO_MOVCA = 3'd5;  // store without fetch
 
