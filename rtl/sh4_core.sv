@@ -725,6 +725,7 @@ module sh4_core
 `ifdef DBG_AUDPC
   // The probe of the last general exception, in turn (a 4-bit tag on top says which, 0.17 s each): EXPEVT, SPC, TEA, SSR (the registers keep the last exception's values)
   logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;
+`ifdef PRSP
   // The probe of Sonic Adventure's PRS decompressor (1ST_READ.BIN 0x8c04c5e0..0x8c04c676: r4 = the stream, r5 = where it goes): what the LAST call did.
   //   A = the bytes it loaded from the stream (every load but the copy loop's at 0x8c04c63c): their sum (16 bits) and their count; B = the bytes the copy loop (0x8c04c63c)
   //   loaded from the output: sum (16 bits); end = the address of the last store (0x8c04c5f6 literals, 0x8c04c640 copies). Each in turn with EXPEVT, 0.17 s apiece
@@ -779,6 +780,9 @@ module sh4_core
     3'd3, 3'd4: dbg_st = {4'd3, 16'd0, cp_bs};
     default:    dbg_st = {4'd5, 20'd0, reg_expevt};
   endcase
+`endif
+`else
+  always_comb dbg_st = {4'd5, 20'd0, reg_expevt};     // (the PRS probe is built with PRSP=1)
 `endif
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};

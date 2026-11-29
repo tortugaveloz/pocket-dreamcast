@@ -608,7 +608,8 @@ module core_top (
     if (pc_arm && dbg_ret != 2'd0) begin pcs0 <= dbg_pc[28:1]; pc_arm <= 1'b0; end
   end
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  wire [35:0] sn_o = 36'd0;   // (nothing in this slot: the probe is dbg_st; area)
+  reg [27:0] jc_c = 28'd0; always @(posedge clk) jc_c <= jc_c + 28'd1;
+  wire [35:0] sn_o = jc_c[26] ? {4'd1, 16'd0, dbg_h[47:32]} : {4'd0, dbg_h[31:0]};   // the GD DMA's writes to RAM 0x0CD00000..: sum of the words, then the beats
   dc_overlay #(.N(112), .H(56), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
                     .data({pcs0, dbg_au, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;

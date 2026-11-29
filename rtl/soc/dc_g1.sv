@@ -45,6 +45,7 @@ module dc_g1 (
     // the disc service
     input  logic        disc_present,
     output logic [23:0]  dbg_da,                // observation (macro DBG_AUDPC): {bits 23:12 of the RAM address the DMA was started at, the beats written (12 bits)} of the last transfer
+    output logic [47:0]  dbg_rs,                // observation (macro DBG_AUDPC): {the beats, the sum of the 32-bit words} the GD DMA wrote to RAM 0x0CD00000..0x0CE1FFFF since the last transfer that started at 0x0CD00000
     output logic [63:0]  dbg_bs,                // observation (macro DBG_AUDPC): the sums of the words of the last transfer in two blocks of 128 beats (the second takes the rest), block 0 in the low word
     output logic [191:0] dbg_ds,                // observation (macro EV_GS): the sum of the 32-bit words the last six GD-DMA transfers wrote to main RAM, the newest in the low word
     output logic [191:0] dbg_q6,                // observation (macro EV_GQ): the last six disc requests {FAD (24), 0, count (7)}, the newest in the low word
@@ -438,6 +439,14 @@ module dc_g1 (
         if (rst) begin ds_sum <= '0; ds_h <= '0; bn <= '0; bs0 <= '0; bs1 <= '0; end
     end
     assign dbg_ds = ds_h;
+    logic [31:0] rs_sum; logic [15:0] rs_n;
+    wire         rs_in = m_wr_addr >= 21'h1A0000 && m_wr_addr < 21'h1C4000;                     // beat addresses of 0xD00000 .. 0xE1FFFF (address bits 23:3)
+    always_ff @(posedge clk) begin
+        if (dma_busy && !ds_go_q && dma_a[23:5] == 19'h06800) begin rs_sum <= '0; rs_n <= '0; end
+        else if (m_wr_req && m_wr_ready && rs_in) begin rs_sum <= rs_sum + m_wr_data[31:0] + m_wr_data[63:32]; rs_n <= rs_n + 16'd1; end
+        if (rst) begin rs_sum <= '0; rs_n <= '0; end
+    end
+    assign dbg_rs = {rs_n, rs_sum};
     assign dbg_da = {dma_a[23:12], bn};
     assign dbg_bs = {bs1, bs0};
     // observation (macro EV_GD): {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,
