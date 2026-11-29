@@ -177,20 +177,39 @@ module gpu_fbread #(
     assign pop = wfill && popb;
     wire        win  = lact || (vact && f_sx);
     wire        show = win && pv && !drain;
-    assign uf_pulse = ce && win && !show;
+    // ---- concealment: a line is shown only when its last beat is already in the FIFO (the whole line is there: nothing can run dry in it);
+    // otherwise the last line shown is repeated for the whole line and this line's beats are dropped as they come (`drain`). The screen then
+    // shows a doubled line where it would have shown a black or a shifted one.
+    logic [AW:0] nlast;                         // lines in the FIFO whose last beat has been pushed and not yet taken
+    logic        cl, pdx, nl0;                  // the line in the window is the repeated one; the pixel-double phase of its window; no line shown yet in this picture
+    logic [9:0]  xi, lw;                        // the pixel index in the line; the width in pixels of the last whole line shown
+    logic [23:0] lb_q;
+    wire         ls     = ce && win && !lact;   // the first pixel enable of a line's window
+    wire         fits   = {1'b0, r_xs[9:1]} + 11'd10 <= 11'(FD - 40);      // a line (in beats, with the half beats at its ends) fits the FIFO with room to spare
+    wire         worth  = r_xs[9:5] != 5'd0;                                  // (a line of 32 words or more: a shorter one is over before a repeat could matter)
+    wire         clx    = ls ? (fits && worth && !nl0 && (nlast == '0 || drain)) : cl;
+    wire         pdx_c  = ls ? 1'b0 : pdx;
+    wire         xi_step = ce && win && (!r_pd || pdx_c);
+    wire         cl_end = clx && (lw == 10'd0 || (xi_step && xi + 10'd1 >= lw));
+    wire         lb_we  = ce && win && !clx && show;
+    gpu_sdpram #(.W(24), .D(1024)) u_lb (.clk, .we(lb_we), .wa(xi), .wd(px), .ra(xi), .q(lb_q));
+    wire         show_e = clx ? win : show;
+    wire [23:0]  px_e   = clx ? lb_q : px;
+    assign uf_pulse = ce && win && (clx || !show);
     logic [15:0] uf_gap; logic [31:0] uf_snap;
     always_ff @(posedge clk) begin
         uf_gap <= uf_pulse ? 16'd0 : (uf_gap == 16'hFFFF ? uf_gap : uf_gap + 16'd1);
         if (uf_pulse && uf_gap > 16'd1500) uf_snap <= {lc, hc, st, vact, lact, drain, wv, pv, hv, cnt[AW -: 3]};
     end
     assign dbg_uf = uf_snap;
-    wire        take = ce && show && (!r_pd || pdp);
+    wire        take = ce && show && !clx && (!r_pd || pdp);
     always_ff @(posedge clk) begin
         // FIFO pointers
         fw_we1 <= fw_we;
         if (fw_we) wp <= wp + 1'b1;
         if (pop) rp <= rp + 1'b1;
         cnt   <= cnt_n;
+        nlast <= nlast + ((fw_we && fw_d[66]) ? (AW+1)'(1) : (AW+1)'(0)) - ((pop && fq[66]) ? (AW+1)'(1) : (AW+1)'(0));
         avail <= avail + (fw_we1 ? (AW+1)'(1) : (AW+1)'(0)) - (pop ? (AW+1)'(1) : (AW+1)'(0));
         // word stage
         if (wfill) begin
@@ -220,17 +239,27 @@ module gpu_fbread #(
         end
         // the pixel
         if (ce) begin
-            rgb <= (blank_n || r_blankv) ? 24'd0 : show ? px : r_border;
+            rgb <= (blank_n || r_blankv) ? 24'd0 : show_e ? px_e : r_border;
             if (win) begin
                 lact <= 1'b1;
-                if (!show) underflow <= 1'b1;
+                pdx  <= !pdx_c;
+                if (ls) nl0 <= 1'b0;
+                if (ls) cl <= clx;
+                if (clx) begin
+                    underflow <= 1'b1;
+                    if (ls && !drain) begin drain <= 1'b1; pv <= 1'b0; sub <= 1'b0; ph <= '0; end     // (this line's own beats are dropped as they come)
+                    if (cl_end) begin lact <= 1'b0; ldone <= 1'b1; end
+                end
+                else if (!show) underflow <= 1'b1;
                 else if (!take) pdp <= 1'b1;
                 else begin
                     pv <= 1'b0; pdp <= 1'b0;
-                    if (p_last) begin lact <= 1'b0; ldone <= 1'b1; if (p_eof) vact <= 1'b0; end
+                    if (p_last) begin lact <= 1'b0; ldone <= 1'b1; lw <= xi + 10'd1; if (p_eof) vact <= 1'b0; end
                 end
             end
+            if (xi_step) xi <= xi + 10'd1;
             if (lev) begin
+                xi <= '0;
                 lact <= 1'b0; ldone <= 1'b0; pdp <= 1'b0;
                 if (vact && !ldone && !(take && p_last)) begin
                     if (drain) underflow <= 1'b1;
@@ -244,8 +273,8 @@ module gpu_fbread #(
         end
         if (flush || rst) begin
             wp <= '0; rp <= '0; cnt <= '0; avail <= '0; fw_we1 <= 1'b0; wv <= 1'b0; pv <= 1'b0; hsel <= 1'b0; sub <= 1'b0;
-            ph <= '0; drain <= 1'b0; lact <= 1'b0; ldone <= 1'b0; pdp <= 1'b0;
+            ph <= '0; drain <= 1'b0; lact <= 1'b0; ldone <= 1'b0; pdp <= 1'b0; nlast <= '0; cl <= 1'b0; xi <= '0; pdx <= 1'b0; nl0 <= 1'b1;
         end
-        if (rst) begin armed <= 1'b0; vact <= 1'b0; underflow <= 1'b0; rgb <= '0; end
+        if (rst) begin armed <= 1'b0; vact <= 1'b0; underflow <= 1'b0; rgb <= '0; lw <= '0; end
     end
 endmodule
