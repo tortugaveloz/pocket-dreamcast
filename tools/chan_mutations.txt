@@ -32,9 +32,9 @@ mantissa @@ aica_chan.sv @@ wire [6:0]  mant  = {1'b1, ~att[5:0]}; @@ wire [6:0]
 pan_side @@ aica_chan.sv @@ wire [3:0]  pl    = mono || pan[4] ? 4'd0 : pan[3:0]; @@ wire [3:0]  pl    = mono || !pan[4] ? 4'd0 : pan[3:0]; @@ chan
 mono_ignored @@ aica_chan.sv @@ wire [3:0]  pr    = mono || !pan[4] ? 4'd0 : pan[3:0]; @@ wire [3:0]  pr    = !pan[4] ? 4'd0 : pan[3:0]; @@ chan
 pan_15_not_muted @@ aica_chan.sv @@ ymute = disdl == 4'd0 || pl == 4'd15; @@ ymute = disdl == 4'd0; @@ chan
-disdl_0_not_muted @@ aica_chan.sv @@ ymute = disdl == 4'd0 || pr == 4'd15; @@ ymute = pr == 4'd15; @@ chan
+disdl_0_not_muted @@ aica_chan.sv @@ ymute = disdl == 4'd0 || pr == 4'd15; lx = 1; xs = X_ACCR; rsel = 1; @@ ymute = pr == 4'd15; lx = 1; xs = X_ACCR; rsel = 1; @@ chan
 send_level @@ aica_chan.sv @@ shm    <= 6'd18 + 6'(att[9:6]) - 6'(il); @@ shm    <= 6'd19 + 6'(att[9:6]) - 6'(il); @@ chan
-send_0_not_muted @@ aica_chan.sv @@ mix_we = il != 4'd0; @@ mix_we = 1'b1; @@ chan
+send_0_not_muted @@ aica_chan.sv @@ mix_we = il != 4'd0; ly = 1; @@ mix_we = 1'b1; ly = 1; @@ chan
 rate_field_decay2 @@ aica_chan.sv @@ 2'd2: rate = R[4][15:11]; @@ 2'd2: rate = R[4][10:6]; @@ chan
 rate_field_filter_release @@ aica_chan.sv @@ default: rate = R[17][4:0]; @@ default: rate = R[17][12:8]; @@ chan
 rate_krs_off @@ aica_chan.sv @@ rs = krs == 4'hf ? {2'b0, rate_r, 1'b0} : {rsum, fns[9]}; @@ rs = {rsum, fns[9]}; @@ chan
@@ -107,3 +107,8 @@ adpcm_clamp_of_increment_for_pcm @@ aica_chan.sv @@ satr <= fmt == 2'd2 && |res[
 filter_no_clamp_to_level @@ aica_chan.sv @@ A_T16:  ma <= 27'($signed(tc16)); @@ A_T16:  ma <= t; @@ chan
 adpcm_loop_value_not_clamped @@ aica_chan.sv @@ .wa(ch), .d(tc16)); @@ .wa(ch), .d(t[15:0])); @@ chan
 adpcm_format_late @@ aica_chan.sv @@ if (adp) begin xm = XM_0; ys = thi @@ if (fmt == 2'd3) begin xm = XM_0; ys = thi @@ chan
+fin_one_is_two @@ aica_chan.sv @@ B_ONE:  mb <= 19'd1; @@ B_ONE:  mb <= 19'd2; @@ chan
+fin_right_from_left @@ aica_chan.sv @@ FIN2: begin lx = 1; xs = X_ACCR; @@ FIN2: begin lx = 1; xs = X_ACCL; @@ chan
+fin_left_out_early @@ aica_chan.sv @@ FIN5: out_l <= mvol @@ FIN4: out_l <= mvol @@ chan
+fin_right_multiplied_early @@ aica_chan.sv @@ FIN3: begin la = 1; lb = 1; bs = B_ONE; ly = 1; nx = FIN4; end @@ FIN3: begin lb = 1; bs = B_ONE; ly = 1; nx = FIN4; end @@ chan
+fin_y_not_zero @@ aica_chan.sv @@ FIN0: begin lx = 1; xs = X_ACCL; ly = 1; ymute = 1; @@ FIN0: begin lx = 1; xs = X_ACCL; ly = 1; @@ chan

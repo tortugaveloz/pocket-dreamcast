@@ -48,7 +48,7 @@ module aica_chan (
     typedef enum logic [5:0] {
         IDLE, C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, CLS, CAD, CM0, CM1, CM2, CM3, CIL, CI0, CI1, CI2, CI3,
         A0, A1, A2, A3, ANX, D0, D1, D2, D3, D4, D5, F0, F1, F2, F3, F4, F5, V1, V2, V3, V4, V5, E1, E2, E3, E4,
-        CEND, CCL, NX, FIN0, FIN1, FIN2, FIN3, RSTS
+        CEND, CCL, NX, FIN0, FIN1, FIN2, FIN3, FIN4, FIN5, FIN6, FIN7, RSTS
     } st_t;
     st_t st;
     logic [5:0] ch;
@@ -252,9 +252,9 @@ module aica_chan (
     typedef enum logic [3:0] {Y_SH, Y_FRAC, Y_POS, Y_LEA, Y_LSA, Y_C, Y_PREV, Y_Y1, Y_Y2, Y_TGT, Y_STP, Y_TSH, Y_ADS, Y_V} y_t;
     typedef enum logic [1:0] {XM_T, XM_0, XM_SAT, XM_HI} xm_t;
     typedef enum logic [1:0] {A_RES, A_FNS, A_MP, A_T16} a_t;
-    typedef enum logic [2:0] {B_OH, B_PW, B_FRAC, B_M9, B_Q, B_MANT, B_N, B_TAB} b_t;
+    typedef enum logic [3:0] {B_OH, B_PW, B_FRAC, B_M9, B_Q, B_MANT, B_N, B_TAB, B_ONE} b_t;
     x_t xs;  y_t ys;  xm_t xm;  a_t am;  b_t bs;
-    logic sub, shacc, shaccr, lt, lx, ly, la, lb, lacl, lacr, ymute;
+    logic sub, lt, lx, ly, la, lb, lacl, lacr, ymute;
     logic [5:0] shn;
     logic [1:0] yc;
     logic signed [26:0] ma;
@@ -271,8 +271,7 @@ module aica_chan (
     always_comb case (nq[2:0])
         3'd4: adtab = 10'd307; 3'd5: adtab = 10'd409; 3'd6: adtab = 10'd512; 3'd7: adtab = 10'd614; default: adtab = 10'd230;
     endcase
-    wire signed [35:0] shin = shacc ? 36'(shaccr ? accr : accl) : mp;
-    assign sh = 27'(shin >>> shn);
+    assign sh = 27'(mp >>> shn);
     always_comb begin
         case (xs)
             X_SA:   xv = 27'(sa);
@@ -339,6 +338,7 @@ module aica_chan (
             B_M9:   mb <= {11'd1, e_feg[7:0]};
             B_Q:    mb <= 19'(qres);
 `endif
+            B_ONE:  mb <= 19'd1;
             B_MANT: mb <= 19'(mant);
             B_N:    mb <= 19'({nib_c[2:0], 1'b1});
             default: mb <= 19'(adtab);
@@ -356,7 +356,7 @@ module aica_chan (
     // ---- the sequence. In the comments: t, y = the adder's operands as loaded by the states before
     st_t nx;
     always_comb begin
-        xs = X_0; ys = Y_SH; xm = XM_T; am = A_RES; bs = B_OH; sub = 0; shacc = 0; shaccr = 0;
+        xs = X_0; ys = Y_SH; xm = XM_T; am = A_RES; bs = B_OH; sub = 0;
         lt = 0; lx = 0; ly = 0; la = 0; lb = 0; lacl = 0; lacr = 0; ymute = 0; yc = 2'd1; rsel = 0;
         w_l = 0; w_frac = 0; w_pos = 0; w_prev = 0; w_cur = 0; w_ads = 0; w_lcur = 0; w_lstep = 0; w_e = 0; w_g = 0; w_y = 0;
         d_l = wrapped && !ended && lfore ? 18'd0 : {lph + 8'(lhit), lhit ? 10'd0 : lcnt1};
@@ -483,10 +483,16 @@ module aica_chan (
             CEND: begin w_e = 1; d_e = {1'b0, 1'b1, e_st, 10'h3ff}; w_g = 1; d_g = {e_fs, e_feg}; nx = NX; end
             CCL: begin w_e = 1; d_e = {1'b0, 1'b0, eq[11:0]}; nx = NX; end
             NX: begin w_l = 1; nx = ch == 6'd63 ? FIN0 : C0; end
-            FIN0: begin shacc = 1; ly = 1; nx = FIN1; end
-            FIN1: begin xm = XM_0; lt = 1; shacc = 1; shaccr = 1; ly = 1; nx = FIN2; end
-            FIN2: begin xm = XM_0; lt = 1; nx = FIN3; end
-            FIN3: nx = IDLE;
+            // the two sums leave through the multiplier (times 1) and the shifter, so that the shifter has one source: the left
+            // sum into t and the multiplier, the right one while the left is shifted, then each clamped from t into its output
+            FIN0: begin lx = 1; xs = X_ACCL; ly = 1; ymute = 1; nx = FIN1; end          // t = left sum, y = 0
+            FIN1: begin la = 1; lb = 1; bs = B_ONE; nx = FIN2; end                       // multiplier: left sum x 1
+            FIN2: begin lx = 1; xs = X_ACCR; ly = 1; ymute = 1; nx = FIN3; end          // t = right sum, y = 0
+            FIN3: begin la = 1; lb = 1; bs = B_ONE; ly = 1; nx = FIN4; end              // multiplier: right sum x 1; y = the left sum shifted
+            FIN4: begin xm = XM_0; lt = 1; nx = FIN5; end                                // t = the left sum shifted
+            FIN5: begin ly = 1; nx = FIN6; end                                           // y = the right sum shifted
+            FIN6: begin xm = XM_0; lt = 1; nx = FIN7; end                                // t = the right sum shifted
+            FIN7: nx = IDLE;
             RSTS: begin w_e = 1; d_e = 14'h0fff; w_g = 1; d_g = 15'h6000; nx = ch == 6'd63 ? IDLE : RSTS; end
             default: nx = IDLE;
         endcase
@@ -557,8 +563,8 @@ module aica_chan (
             CEND: begin ended <= 1'b1; if (mon_me) clr_pend <= mon_clr; end
             CCL: clr_pend <= mon_clr;
             NX: ch <= ch + 6'd1;
-            FIN2: out_l <= mvol == 4'd0 ? 16'd0 : tc16;
-            FIN3: begin out_r <= mvol == 4'd0 ? 16'd0 : tc16; smp_valid <= 1'b1; cnt <= cnt + 15'd1; end
+            FIN5: out_l <= mvol == 4'd0 ? 16'd0 : tc16;
+            FIN7: begin out_r <= mvol == 4'd0 ? 16'd0 : tc16; smp_valid <= 1'b1; cnt <= cnt + 15'd1; end
             RSTS: ch <= ch + 6'd1;
             default: ;
         endcase
