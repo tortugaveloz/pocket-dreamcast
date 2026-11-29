@@ -9,7 +9,7 @@ cyc=np.arange(len(d))
 def times(pcv):
     m=(pc==pcv)&(ret>0)
     return cyc[m]
-for t in range(1,10):
+for t in range(1,11):
     nm='t%d_loop'%t
     if nm not in syms: continue
     c=times(syms[nm])

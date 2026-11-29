@@ -387,9 +387,14 @@ module sh4_dcache (
 `endif
 endmodule
 
-// Instruction cache: 8 KiB, direct mapped, 32-byte lines (256 lines). One request is handled at a time (accepted every
-// second cycle at best, 8 bytes each). Uncached fetch (P2, or CCR.ICE = 0) is one 64-bit bus read per request.
-module sh4_icache (
+// Instruction cache: IWAYS ways of 2^ISETB sets of 32-byte lines (default 2 ways x 128 sets = 8 KiB; IWAYS = 1, ISETB = 8 is the earlier direct-mapped 8 KiB), LRU for two
+// ways (one bit a set: the way used last), an invalid way is filled first. One request is handled at a time (accepted every second cycle at best, 8 bytes each).
+// Uncached fetch (P2, or CCR.ICE = 0) is one 64-bit bus read per request. Why two ways: Sonic's code has pairs of routines 320 KiB apart that call each
+// other and share sets (docs/cpu-perf.md 1.3): 8 KiB two-way has 46 % of the misses of 8 KiB direct mapped for the same RAM.
+module sh4_icache #(
+  parameter int IWAYS = 2,
+  parameter int ISETB = 7
+) (
   input  logic        clk,
   input  logic        rst,
   input  logic        ice,
@@ -411,36 +416,69 @@ module sh4_icache (
   input  logic [63:0] rd_data,
   input  logic        rd_last
 );
+  localparam int TW = 24 - ISETB;                 // tag bits: address bits 28 .. ISETB + 5
   typedef enum logic [2:0] {S_IDLE, S_RD, S_DATA, S_RE, S_RESP, S_INV} st_t;
   st_t st;
   logic        a_v; logic [31:0] a_addr; logic [2:0] a_tag;
   logic        a_cacheable, a_fill;
-  logic [7:0]  inv_cnt; logic [1:0] beat; logic [63:0] ubuf; logic ici_pend;
+  logic [ISETB-1:0] inv_cnt; logic [1:0] beat; logic [63:0] ubuf; logic ici_pend;
+  logic        fill_way;                          // the way being filled (IWAYS = 2), and the one read back in S_RESP
 
   logic [31:0] ra_addr;
   assign ra_addr = (st == S_RE) ? a_addr : if_addr;
-  logic [16:0] tag_q; logic [63:0] data_q;
-  logic        tag_we; logic [7:0] tag_wa; logic [16:0] tag_wd;
-  logic        d_we; logic [9:0] d_wa;
-  sh4_sdp #(.AW(8), .DW(17)) tags (.clk, .ra(ra_addr[12:5]), .rq(tag_q), .we(tag_we), .be(3'b111), .wa(tag_wa), .wd(tag_wd));
-  sh4_sdp #(.AW(10), .DW(64)) data (.clk, .ra(ra_addr[12:3]), .rq(data_q), .we(d_we), .be(8'hFF), .wa(d_wa), .wd(rd_data));
+  logic [TW:0] tag_q [IWAYS]; logic [63:0] data_q [IWAYS];
+  logic        tag_we [IWAYS]; logic [ISETB-1:0] tag_wa; logic [TW:0] tag_wd;
+  logic        d_we [IWAYS]; logic [ISETB+1:0] d_wa;
+  logic        fill_w, inv_w;
+  generate for (genvar w = 0; w < IWAYS; w++) begin : g_way
+    sh4_sdp #(.AW(ISETB), .DW(TW + 1)) tags (.clk, .ra(ra_addr[ISETB+4:5]), .rq(tag_q[w]), .we(tag_we[w]), .be(3'b111), .wa(tag_wa), .wd(tag_wd));
+    sh4_sdp #(.AW(ISETB + 2), .DW(64)) data (.clk, .ra(ra_addr[ISETB+4:3]), .rq(data_q[w]), .we(d_we[w]), .be(8'hFF), .wa(d_wa), .wd(rd_data));
+  end endgenerate
 
   assign a_cacheable = ice && (a_addr[31:29] != 3'b101) && (a_addr[31:29] != 3'b111);
-  logic hit;
-  assign hit = tag_q[16] && (tag_q[15:0] == a_addr[28:13]);
+  logic [IWAYS-1:0] hit_w; logic hit;
+  always_comb begin
+    for (int w = 0; w < IWAYS; w++) hit_w[w] = tag_q[w][TW] && (tag_q[w][TW-1:0] == a_addr[28:ISETB+5]);
+  end
+  assign hit = |hit_w;
+
+  // the way used last, per set (a RAM of one bit: read with the tags, written when a request hits or a line is filled)
+  logic        mru_q, mru_we, mru_wd; logic [ISETB-1:0] mru_wa;
+  generate if (IWAYS == 2) begin : g_lru
+    sh4_sdp #(.AW(ISETB), .DW(1)) mru (.clk, .ra(ra_addr[ISETB+4:5]), .rq(mru_q), .we(mru_we), .be(1'b1), .wa(mru_wa), .wd(mru_wd));
+  end else begin : g_nolru
+    assign mru_q = 1'b0;
+  end endgenerate
+  logic victim;                                   // the way a miss fills: an invalid one first, else the one not used last
+  always_comb begin
+    victim = 1'b0;
+    if (IWAYS == 2) victim = !tag_q[0][TW] ? 1'b0 : !tag_q[1][TW] ? 1'b1 : !mru_q;
+  end
 
   assign if_ready = !a_v && (st == S_IDLE);
+  logic        rsel;                              // the way whose data answers: the one that hit, or the one just filled
   always_comb begin
-    if_rvalid = 1'b0; if_rdata = data_q; if_rtag = a_tag;
+    rsel = 1'b0;
+    if (IWAYS == 2) rsel = (st == S_RESP) ? fill_way : hit_w[1];
+  end
+  always_comb begin
+    if_rvalid = 1'b0; if_rdata = data_q[IWAYS == 1 ? 0 : rsel]; if_rtag = a_tag;
     if (st == S_IDLE && a_v && a_cacheable && hit) if_rvalid = 1'b1;
-    if (st == S_RESP) begin if_rvalid = 1'b1; if_rdata = a_cacheable ? data_q : ubuf; end
-    tag_we = 1'b0; tag_wa = a_addr[12:5]; tag_wd = {1'b1, a_addr[28:13]};
-    d_we = 1'b0; d_wa = {a_addr[12:5], beat};
-    if (st == S_DATA && a_fill && rd_valid) begin
-      d_we = 1'b1;
-      if (rd_last) tag_we = 1'b1;
+    if (st == S_RESP) begin if_rvalid = 1'b1; if_rdata = a_cacheable ? data_q[IWAYS == 1 ? 0 : rsel] : ubuf; end
+    fill_w = (st == S_DATA) && a_fill && rd_valid;
+    inv_w  = (st == S_INV);
+    tag_wa = inv_w ? inv_cnt : a_addr[ISETB+4:5]; tag_wd = {1'b1, a_addr[28:ISETB+5]};
+    d_wa = {a_addr[ISETB+4:5], beat};
+    for (int w = 0; w < IWAYS; w++) begin
+      d_we[w] = fill_w && (IWAYS == 1 || fill_way == (w != 0));
+      tag_we[w] = (fill_w && rd_last && (IWAYS == 1 || fill_way == (w != 0))) || inv_w;
     end
-    if (st == S_INV) begin tag_we = 1'b1; tag_wa = inv_cnt; tag_wd[16] = 1'b0; end    // (the tag of an invalid line is not looked at)
+    if (inv_w) tag_wd[TW] = 1'b0;                 // (the tag of an invalid line is not looked at)
+    mru_we = 1'b0; mru_wa = a_addr[ISETB+4:5]; mru_wd = 1'b0;
+    if (IWAYS == 2) begin
+      if (st == S_IDLE && a_v && a_cacheable && hit) begin mru_we = 1'b1; mru_wd = hit_w[1]; end
+      if (fill_w && rd_last) begin mru_we = 1'b1; mru_wd = fill_way; end
+    end
     rd_req   = (st == S_RD);
     rd_addr  = a_fill ? {a_addr[28:5], 5'd0} : {a_addr[28:3], 3'd0};
     rd_burst = a_fill;
@@ -448,15 +486,15 @@ module sh4_icache (
 
   always_ff @(posedge clk) begin
     if (rst) begin
-      st <= S_IDLE; a_v <= 1'b0; inv_cnt <= 8'd0; beat <= 2'd0; a_fill <= 1'b0; ici_pend <= 1'b0;
+      st <= S_IDLE; a_v <= 1'b0; inv_cnt <= '0; beat <= 2'd0; a_fill <= 1'b0; ici_pend <= 1'b0; fill_way <= 1'b0;
     end else begin
       if (ici) ici_pend <= 1'b1;
-      if (ici_pend && st == S_IDLE && !a_v) begin st <= S_INV; inv_cnt <= 8'd0; ici_pend <= 1'b0; end
+      if (ici_pend && st == S_IDLE && !a_v) begin st <= S_INV; inv_cnt <= '0; ici_pend <= 1'b0; end
       if (if_req && if_ready) begin a_v <= 1'b1; a_addr <= if_addr; a_tag <= if_tag; end
       case (st)
         S_IDLE: if (a_v) begin
           if (a_cacheable && hit) a_v <= 1'b0;                      // answered above
-          else begin a_fill <= a_cacheable; st <= S_RD; end
+          else begin a_fill <= a_cacheable; st <= S_RD; fill_way <= victim; end
         end
         S_RD:   if (rd_ready) begin st <= S_DATA; beat <= 2'd0; end
         S_DATA: if (rd_valid) begin
@@ -465,7 +503,7 @@ module sh4_icache (
         end
         S_RE:   st <= S_RESP;                                       // re-read the filled line
         S_RESP: begin a_v <= 1'b0; st <= S_IDLE; end
-        S_INV:  begin inv_cnt <= inv_cnt + 8'd1; if (inv_cnt == 8'd255) st <= S_IDLE; end
+        S_INV:  begin inv_cnt <= inv_cnt + 1'b1; if (&inv_cnt) st <= S_IDLE; end
         default: st <= S_IDLE;
       endcase
     end

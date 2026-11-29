@@ -16,9 +16,9 @@ struct Rec { u32 addr; u8 kind; u8 size; u16 aux; };
 enum { K_IF = 0, K_LD = 1, K_ST = 2, K_PSQ = 3, K_PREF = 4, K_EV = 5, K_OCBI = 6, K_OCBP = 7, K_OCBWB = 8 };
 
 struct Cache {
-    int sets, ways, lsh; std::vector<u32> tag; std::vector<u8> val; std::vector<u32> age; u32 clk = 0;
+    int sets, ways, lsh; std::vector<u32> tag; std::vector<u8> val; std::vector<u32> age; u32 clk = 0; std::vector<double> rdy; std::vector<u8> pfb;
     Cache() {}
-    Cache(int kb, int w, int line = 32) : ways(w) { lsh = __builtin_ctz(line); sets = kb * 1024 / line / w; tag.assign(sets * w, 0); val.assign(sets * w, 0); age.assign(sets * w, 0); }
+    Cache(int kb, int w, int line = 32) : ways(w) { lsh = __builtin_ctz(line); sets = kb * 1024 / line / w; tag.assign(sets * w, 0); val.assign(sets * w, 0); age.assign(sets * w, 0); rdy.assign(sets * w, 0); pfb.assign(sets * w, 0); }
     int idx(u32 a) const { return (a >> lsh) % sets; }
     u32 tg(u32 a) const { return a >> lsh; }
     int find(u32 a) const { int s = idx(a); for (int w = 0; w < ways; w++) if (val[s * ways + w] && tag[s * ways + w] == tg(a)) return s * ways + w; return -1; }
@@ -26,7 +26,7 @@ struct Cache {
     bool has(u32 a) const { return find(a) >= 0; }
     void fill(u32 a) { if (find(a) >= 0) return; int s = idx(a), v = s * ways;
         for (int w = 0; w < ways; w++) { int i = s * ways + w; if (!val[i]) { v = i; break; } if (age[i] < age[v]) v = i; }
-        val[v] = 1; tag[v] = tg(a); age[v] = ++clk; }
+        val[v] = 1; tag[v] = tg(a); age[v] = ++clk; rdy[v] = 0; pfb[v] = 0; }
     void inval(u32 a) { int i = find(a); if (i >= 0) val[i] = 0; }
     void inval_all() { std::fill(val.begin(), val.end(), 0); }
 };
@@ -104,11 +104,15 @@ struct Var {
     bool nodrain = false;        // a load miss does not wait for the write buffer to drain (no alias check modelled: upper bound)
     int cwf = 0;                 // cycles saved on a data miss by restarting when the first beat is in
     int ldrain = 6;              // extra cycles a miss waits for the dc_top write queue after the buffer is empty
+    int dsb = 0;                 // D stream buffer: lines kept ahead of a missing line (prefetched into a buffer, copied into the cache when used)
+    int Psb = 10;                // a miss served from the stream buffer: copy + replay
+    bool dpf = false;            // tagged next-line prefetch of the operand cache (the bus time is charged)
+    int Pline = 25;              // bus occupancy of a line fill (first beat + 16 words)
     int sqb = 12;                // cycles a store-queue burst blocks the CPU's stores (PREF issue ... end)
 };
 
 struct Stats { u64 instr = 0, cyc = 0, c_base = 0, c_lduse = 0, c_br = 0, c_imiss = 0, c_dmiss = 0, c_drain = 0, c_unc = 0, c_wbfull = 0, c_sq = 0;
-               u64 nimiss = 0, ndmiss = 0, nunc = 0, nst = 0, nld = 0, nwb_push = 0, nwb_merged = 0, nsq = 0, nfpu = 0, nbr = 0, nbr_taken = 0, nmul = 0; };
+               u64 nimiss = 0, ndmiss = 0, nunc = 0, nst = 0, nld = 0, nwb_push = 0, nwb_merged = 0, nsq = 0, nfpu = 0, nbr = 0, nbr_taken = 0, nmul = 0, npf = 0, npfwait = 0, nsbhit = 0; };
 
 static Stats run(const Var &V, const std::vector<std::string> &files)
 {
@@ -117,7 +121,7 @@ static Stats run(const Var &V, const std::vector<std::string> &files)
     for (auto &fn : files) {
         FILE *f = fopen(fn.c_str(), "rb"); if (!f) { perror(fn.c_str()); exit(2); }
         dc.inval_all(); ic.inval_all();
-        double t = 0; std::deque<double> wb; double wb_last = 0; u32 wb_tail_beat = ~0u; double wb_tail_issue = 0; double sq_busy_until = 0;
+        double t = 0; std::deque<double> wb; double wb_last = 0; u32 wb_tail_beat = ~0u; double wb_tail_issue = 0; double sq_busy_until = 0; double bus_free = 0; std::deque<std::pair<u32, double>> sbq;
         std::vector<Rec> buf(1 << 16); size_t n;
         bool have = false; u32 lastpc = 0, lastw = ~0u; Dec pd; bool pdv = false;       // previous instruction decoded
         int pb_kind = 0, pb_slots = 0; bool pb_back = false;
@@ -175,15 +179,35 @@ static Stats run(const Var &V, const std::vector<std::string> &files)
                         if (!V.nodrain && !wb.empty()) { double s0 = t; t = std::max(t, wb.back()); S.c_drain += (u64)(t - s0); }
                         t += pu; S.c_unc += pu; S.nunc++; continue;
                     }
-                    if (!dc.probe(pa)) {
+                    int hi = dc.find(pa);
+                    if (hi >= 0 && V.dpf) {
+                        dc.probe(pa);
+                        if (dc.rdy[hi] > t) { double s0 = t; t = dc.rdy[hi] + 8; S.c_dmiss += (u64)(t - s0); S.npfwait++; }      // the line is on its way: wait, then the replay
+                        if (dc.pfb[hi]) { dc.pfb[hi] = 0; u32 nx = pa + 32; if (!dc.has(nx)) { double st0 = std::max(t, bus_free); dc.fill(nx); int j = dc.find(nx); dc.rdy[j] = st0 + V.Pline; dc.pfb[j] = 1; bus_free = st0 + V.Pline; S.npf++; } }
+                        hi = 1; 
+                    } else if (hi >= 0) dc.probe(pa);
+                    if (hi < 0 && V.dsb) {
+                        u32 line = pa >> 5; bool found = false;
+                        for (auto it = sbq.begin(); it != sbq.end(); ++it) if (it->first == line) {
+                            double s0 = t; t = std::max(t, it->second) + V.Psb; S.c_dmiss += (u64)(t - s0); S.nsbhit++;
+                            dc.fill(pa); sbq.erase(sbq.begin(), it + 1);
+                            u32 nx = sbq.empty() ? line + 1 : sbq.back().first + 1;
+                            while ((int)sbq.size() < V.dsb) { double st0 = std::max(t - V.Psb, bus_free); bus_free = st0 + V.Pline; sbq.push_back({nx, bus_free}); nx++; S.npf++; }
+                            found = true; break; }
+                        if (found) hi = 1;
+                    }
+                    if (hi < 0) {
                         S.ndmiss++;
                         double s0 = t;
+                        if ((V.dpf || V.dsb) && bus_free > t) { t = bus_free; }
                         if (!V.nodrain && !wb.empty()) { t = std::max(t, wb.back() + V.ldrain); S.c_drain += (u64)(t - s0); }
                         double s1 = t;
                         int pen = V.Pd - V.cwf;
                         u32 bank = (pa >> 11) & 1, row = (pa >> 12) & 0xFFF;
                         if (pa >= 0x0C000000 && pa < 0x0D000000) { u32 rr = pa & 0xFFFFFF; bank = (rr >> 11) & 1; row = rr >> 12; if (open_row[bank] != row) { pen += V.PdRow; open_row[bank] = row; } }
                         t += pen; dc.fill(pa); S.c_dmiss += (u64)(t - s1);
+                        if (V.dsb) { bus_free = std::max(bus_free, t - 8); sbq.clear(); u32 nx = (pa >> 5) + 1; for (int q = 0; q < V.dsb; q++) { bus_free += V.Pline; sbq.push_back({nx++, bus_free}); S.npf++; } }
+                        if (V.dpf) { bus_free = t - 8; u32 nx = pa + 32; if (!dc.has(nx)) { dc.fill(nx); int j = dc.find(nx); dc.rdy[j] = bus_free + V.Pline; dc.pfb[j] = 1; bus_free += V.Pline; S.npf++; } }
                     }
                 } else if (r.kind == K_ST) {
                     u32 r3 = a >> 29, pa = a & 0x1FFFFFFF;
@@ -223,6 +247,17 @@ int main(int argc, char **argv)
     V.push_back(mk("current design"));
     { Var v = mk("ideal memory (no miss, no store stall)"); v.Pd = 0; v.PdRow = 0; v.Pi = 0; v.Pu = 0; v.Pu_reg = 0; v.Pu_vram = 0; v.Pu_other = 0; v.W = 0; v.sqb = 0; v.ldrain = 0; v.dkb = 1024; v.ikb = 1024; V.push_back(v); }
     { Var v = mk("D 32K 2-way"); v.dkb = 32; v.dways = 2; V.push_back(v); }
+    { Var v = mk("D 16K DM + tagged next-line prefetch"); v.dpf = true; V.push_back(v); }
+    { Var v = mk("D 16K 2-way + tagged next-line prefetch"); v.dpf = true; v.dways = 2; V.push_back(v); }
+    { Var v = mk("D stream buffer 1 line"); v.dsb = 1; V.push_back(v); }
+    { Var v = mk("D stream buffer 2 lines"); v.dsb = 2; V.push_back(v); }
+    { Var v = mk("D stream buffer 4 lines"); v.dsb = 4; V.push_back(v); }
+    { Var v = mk("I 8K 2-way + D stream buffer 2"); v.iways = 2; v.dsb = 2; V.push_back(v); }
+    { Var v = mk("I 8K 2-way"); v.iways = 2; V.push_back(v); }
+    { Var v = mk("I 8K 2-way + D 16K 2-way"); v.iways = 2; v.dways = 2; V.push_back(v); }
+    { Var v = mk("I 16K 2-way + D 16K 2-way"); v.ikb = 16; v.iways = 2; v.dways = 2; V.push_back(v); }
+    { Var v = mk("I 8K 2-way + D 16K DM prefetch + CWF 6"); v.iways = 2; v.dpf = true; v.cwf = 6; V.push_back(v); }
+    { Var v = mk("I 8K 2-way + D 16K DM pf + CWF 6 + W2 + coalesce"); v.iways = 2; v.dpf = true; v.cwf = 6; v.W = 2; v.coalesce = true; V.push_back(v); }
     { Var v = mk("D 16K 2-way"); v.dways = 2; V.push_back(v); }
     { Var v = mk("I 16K DM"); v.ikb = 16; V.push_back(v); }
     { Var v = mk("I 16K 2-way"); v.ikb = 16; v.iways = 2; V.push_back(v); }
@@ -241,8 +276,8 @@ int main(int argc, char **argv)
         auto p = [&](u64 x) { return 1000.0 * x / S.instr; };
         printf("%-52s %12llu %8.3f | %7.0f %7.0f %7.0f %7.0f %7.0f %7.0f %7.0f %7.0f  %+.1f%%\n", V[i].name.c_str(), (unsigned long long)S.cyc, (double)S.cyc / S.instr, p(S.c_base), p(S.c_lduse), p(S.c_br), p(S.c_imiss), p(S.c_dmiss), p(S.c_drain), p(S.c_unc), p(S.c_wbfull),
                100.0 * ((double)S.cyc / base.cyc - 1));
-        if (i == 0) printf("   [per 1000 instr: I misses %.2f, D load misses %.2f, uncached reads %.2f, write-buffer pushes %.1f (merged %.1f), SQ bursts %.2f, FPU instr %.0f, branches %.0f (taken-discontinuities %.0f), mul %.1f; store-queue cycles %.1f]\n",
-               1000.0 * S.nimiss / S.instr, 1000.0 * S.ndmiss / S.instr, 1000.0 * S.nunc / S.instr, 1000.0 * S.nwb_push / S.instr, 1000.0 * S.nwb_merged / S.instr, 1000.0 * S.nsq / S.instr, 1000.0 * S.nfpu / S.instr, 1000.0 * S.nbr / S.instr, 1000.0 * S.nbr_taken / S.instr, 1000.0 * S.nmul / S.instr, 1000.0 * S.c_sq / S.instr);
+        if (i == 0) printf("   [per 1000 instr: I misses %.2f, D load misses %.2f, uncached reads %.2f, write-buffer pushes %.1f (merged %.1f), SQ bursts %.2f, D prefetches %.2f (waited for %.2f, stream hits %.2f), FPU instr %.0f, branches %.0f (taken-discontinuities %.0f), mul %.1f; store-queue cycles %.1f]\n",
+               1000.0 * S.nimiss / S.instr, 1000.0 * S.ndmiss / S.instr, 1000.0 * S.nunc / S.instr, 1000.0 * S.nwb_push / S.instr, 1000.0 * S.nwb_merged / S.instr, 1000.0 * S.nsq / S.instr, 1000.0 * S.npf / S.instr, 1000.0 * S.npfwait / S.instr, 1000.0 * S.nsbhit / S.instr, 1000.0 * S.nfpu / S.instr, 1000.0 * S.nbr / S.instr, 1000.0 * S.nbr_taken / S.instr, 1000.0 * S.nmul / S.instr, 1000.0 * S.c_sq / S.instr);
     }
     return 0;
 }

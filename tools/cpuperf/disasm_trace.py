@@ -13,7 +13,7 @@ img=bytearray(end-base)
 for x,i in zip(u,idx): struct.pack_into('<H',img,int(x)-base,int(o[i]))
 open('/tmp/dis.bin','wb').write(img)
 env=dict(os.environ); 
-r=subprocess.run(['bash','-c','. /home/dcampora/projects/pocket-dreamcast-cpu-mem/tools/env.sh; sh4-linux-gnu-objdump -D -b binary -m sh4 -EL --adjust-vma=0x%x /tmp/dis.bin'%base],capture_output=True,text=True)
+r=subprocess.run(['bash','-c','. $(dirname $0)/../../tools/env.sh; sh4-linux-gnu-objdump -D -b binary -m sh4 -EL --adjust-vma=0x%x /tmp/dis.bin'%base],capture_output=True,text=True)
 for l in r.stdout.splitlines():
     p=l.split(':')
     try: a=int(p[0].strip(),16); print('%8d'%cnt.get(a,0),l)

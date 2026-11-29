@@ -6,6 +6,7 @@
  *   t5  code: 4 KiB of nops executed twice        t6  uncached loads (P2)
  *   t7  eight stores to one line, repeated        t8  store-queue bursts (8 words + PREF)
  *   t9  loads that miss, stride 32, with 4 ALU instructions between (the miss behind independent work)
+ *   t10 two routines of one line each, 8 KiB apart, called in turn (instruction-cache conflicts)
  */
         .text
         .global _start
@@ -152,6 +153,21 @@ t9_loop:
         .global t9_end
 t9_end:
         nop
+/* t10: two routines 0x2000 apart (the same set in an 8 KiB direct-mapped cache), called in turn */
+        mov.l   a_fa, r2
+        mov.l   a_fb, r3
+        mov.l   c_n256, r5
+        .global t10_loop
+t10_loop:
+        jsr     @r2
+        nop
+        jsr     @r3
+        nop
+        dt      r5
+        bf      t10_loop
+        .global t10_end
+t10_end:
+        nop
 /* exit */
         mov.l   a_exit, r0
         mov     #0, r1
@@ -173,10 +189,26 @@ c_n256: .long 256
 c_n64:  .long 64
 c_4128: .long 4128
 a_code: .long code4k
+a_fa:   .long fa
+a_fb:   .long fb
 /* 4 KiB of code in the same file, aligned to a line */
         .align 5
 code4k:
         .rept 2047
+        nop
+        .endr
+        rts
+        nop
+
+/* the two routines of t10: 8 KiB apart (the same set of an 8 KiB direct-mapped cache; 4 KiB of two-way) */
+        .org 0x4000
+fa:     .rept 14
+        nop
+        .endr
+        rts
+        nop
+        .org 0x6000
+fb:     .rept 14
         nop
         .endr
         rts
