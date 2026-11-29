@@ -79,7 +79,18 @@ module dc_vram_arb (
     logic          rq_v;
     // an urgent read of the GPU (the read-out of the frame buffer) waits for the queue to empty: with a render writing its tiles back the queue
     // never did, and the screen showed black lines. No new burst is accepted while it waits (the one in hand is finished: `wlock`).
-    wire  urg_rd = g_rd_req && g_rd_urgent && !wlock;
+    // The grace after an urgent read: the read-out's next request comes a few clocks after the end of the data of this one, and the writers took the
+    // path in between (a burst of theirs, then the queue to drain again before the read could go): the read-out kept falling behind, the screen showed
+    // black lines (the probe at the first late pixel: the queue full, the read-out urgent and waiting). While the read-out is urgent and for
+    // URG_GRACE clocks after its last request no new write burst is taken; its long reads then go one behind the other.
+    localparam int URG_GRACE = 48;
+    logic [6:0] urg_hold;
+    always_ff @(posedge clk) begin
+        if (rst) urg_hold <= '0;
+        else if (g_rd_req && g_rd_urgent) urg_hold <= 7'(URG_GRACE);
+        else if (urg_hold != 7'd0) urg_hold <= urg_hold - 7'd1;
+    end
+    wire  urg_rd = ((g_rd_req && g_rd_urgent) || urg_hold != 7'd0) && !wlock;
     wire  full  = wq_n == 2'd2;
     wire  wstop = full || urg_rd;
     wire  sel_g = wlock ? wlock_g : (g_wr_req && (!c_wr_req || wpref_g));
