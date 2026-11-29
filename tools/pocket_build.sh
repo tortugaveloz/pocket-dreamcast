@@ -34,6 +34,7 @@ if [ -z "$AICA_NULL" ]; then
 fi
 [ -n "$DBG_AUD" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_AUD=1"' >> $D/project/dreamcast.qsf   # eight flags of the sound block as squares over the picture
 [ -n "$DBG_AUDPC" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_AUDPC=1"' >> $D/project/dreamcast.qsf   # the sound block flags and two samples of the PC as squares over the picture
+[ -n "$PRSK" ] && echo 'set_global_assignment -name VERILOG_MACRO "PRSK=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC) keep the PRS probe's figures of the call that writes 0x0C920000 as well as the last call's
 [ -n "$DBG_PC" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_PC=1"' >> $D/project/dreamcast.qsf   # the smallest look inside: the PC (two samples) and the interrupt status as squares over the picture
 [ -n "$VBL_NOX" ] && echo 'set_global_assignment -name VERILOG_MACRO "VBL_NOX=1"' >> $D/project/dreamcast.qsf   # no extra lines of vertical blanking: the frame has the SPG_LOAD lines (525: 59.94 Hz), the slower CPU gets no extra time
 [ -n "$DBG_OVERLAY" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_OVERLAY=1"' >> $D/project/dreamcast.qsf   # the CPU's PC and the interrupt status as squares over the picture

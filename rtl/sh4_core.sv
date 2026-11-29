@@ -749,6 +749,28 @@ module sh4_core
     endcase
     if (cp_ok && m.st && cp_in && (m.pc[11:0] == 12'h5f6 || m.pc[11:0] == 12'h640)) cp_end <= m.ea[24:0];
   end
+`ifdef PRSK
+  // PRSK: the figures of the call that writes 0x0C920000 (the level stream of Sonic Adventure: 1.16 MB to 2.1 MB) are kept (ck_*) when the next call starts, as well as the last call's
+  logic [24:0] cp_dst = 25'd0, ck_end = 25'd0; logic [15:0] ck_as = 16'd0, ck_bs = 16'd0; logic [20:0] ck_an = 21'd0; logic cp_arm = 1'b0;
+  always_ff @(posedge clk) begin
+    if (cp_ok && m.ld && m.pc == 32'h8c04c5e8) begin
+      cp_arm <= 1'b1;
+      if (cp_dst == 25'h0920000) begin ck_end <= cp_end; ck_as <= cp_as; ck_bs <= cp_bs; ck_an <= cp_an; end
+    end
+    if (cp_ok && m.st && cp_in && (m.pc[11:0] == 12'h5f6 || m.pc[11:0] == 12'h640) && cp_arm) begin cp_dst <= m.ea[24:0]; cp_arm <= 1'b0; end
+  end
+  // in turn, 0.17 s each: 0..3 the kept call (end, stream sum, count, copy sum), 4 EXPEVT, 5..7 the last call (end, stream sum, count)
+  always_comb case (ph_c[26:24])
+    3'd0:    dbg_st = {4'd0, 7'd0, ck_end};
+    3'd1:    dbg_st = {4'd1, 16'd0, ck_as};
+    3'd2:    dbg_st = {4'd2, 11'd0, ck_an};
+    3'd3:    dbg_st = {4'd3, 16'd0, ck_bs};
+    3'd4:    dbg_st = {4'd5, 20'd0, reg_expevt};
+    3'd5:    dbg_st = {4'd8, 7'd0, cp_end};
+    3'd6:    dbg_st = {4'd9, 16'd0, cp_as};
+    default: dbg_st = {4'd10, 11'd0, cp_an};
+  endcase
+`else
   // in turn, 0.17 s each, a 4-bit tag on top: 0 last store address, 1 stream sum, 2 stream count, 3 copy-source sum, 5 EXPEVT
   always_comb case (ph_c[26:24])
     3'd0:       dbg_st = {4'd0, 7'd0, cp_end};
@@ -757,6 +779,7 @@ module sh4_core
     3'd3, 3'd4: dbg_st = {4'd3, 16'd0, cp_bs};
     default:    dbg_st = {4'd5, 20'd0, reg_expevt};
   endcase
+`endif
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
 `endif
