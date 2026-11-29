@@ -159,6 +159,10 @@ package sh4_pkg;
   localparam logic [11:0] EX_FPU       = 12'h120;
   localparam logic [11:0] EX_MULTIHIT  = 12'h140;
   localparam logic [11:0] EX_NMI       = 12'h1C0;
+  // The six codes of the general exceptions raised in the pipeline differ only in bits 11, 8, 7, 6 and 5: they travel down the
+  // pipeline as those five bits.
+  function automatic logic [4:0] ecode_c(input logic [11:0] c);  ecode_c = {c[11], c[8], c[7], c[6], c[5]};  endfunction
+  function automatic logic [11:0] ecode_x(input logic [4:0] c);  ecode_x = {c[4], 2'b00, c[3], c[2], c[1], c[0], 5'd0};  endfunction
 
   // ---------------------------------------------------------------- FPU operations (uop.fop)
   localparam logic [4:0] F_NONE  = 5'd0;
@@ -234,7 +238,6 @@ package sh4_pkg;
     logic        mac_rd;     // reads MACH/MACL (stall while multiplier busy)
     // system
     logic        sleep, ldtlb, clrs, sets, trapa;
-    logic [7:0]  tra;
     // FPU
     logic        fp;         // FPU-class: waits for the FPU, one at a time
     logic        fe;         // starts an FPU computation (busy until it completes)
@@ -287,7 +290,7 @@ package sh4_pkg;
     logic        isds;
     logic        last;
     logic        exc;
-    logic [11:0] ecode;
+    logic [4:0]  ecode;          // ecode_c: the exception code with its constant bits dropped
     logic        pred;
     logic [4:0]  pw0, pw1;
     logic [2:0]  sqs;            // index of the micro-op within its instruction
@@ -314,9 +317,8 @@ package sh4_pkg;
     logic        isds;
     logic        last;
     logic        exc;          // exception raised by this instruction (decode / address error)
-    logic [11:0] ecode;
+    logic [4:0]  ecode;
     logic        trapa;
-    logic [7:0]  tra;
     logic [31:0] ea;           // effective address (memory operations) or the faulting PC (decode exceptions)
     logic [31:0] wdat;         // store data, or the register value written to a control register
     logic        st;           // store or maintenance operation presented at M

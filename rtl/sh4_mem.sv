@@ -83,7 +83,7 @@ module sh4_dcache (
   input  logic        wr_ready
 );
   // ---------------------------------------------------------------- control registers
-  logic [31:0] ccr, qacr0, qacr1;
+  logic [31:0] ccr; logic [4:2] qacr0, qacr1;       // (QACR0/1: only the AREA field, bits 4:2, is kept; the reserved bits read 0)
   logic        ccr_oce;
 `ifdef NOOC
   assign ccr_oce = 1'b0;                       // (experiment) the operand cache never caches
@@ -298,7 +298,7 @@ module sh4_dcache (
   always_ff @(posedge clk) begin
     ici_pulse <= 1'b0;
     if (rst) begin
-      st <= S_IDLE; oci_pend <= 1'b0; ccr <= 32'd0; qacr0 <= 32'd0; qacr1 <= 32'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
+      st <= S_IDLE; oci_pend <= 1'b0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
       ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0;
       wf_hi <= 1'b0; sq_nz <= 1'b0;
     end else begin
@@ -317,8 +317,8 @@ module sh4_dcache (
           if (creg_wdata[3]) oci_pend <= 1'b1;
           if (creg_wdata[11]) ici_pulse <= 1'b1;
         end
-        if (creg_addr == 32'hFF000038) qacr0 <= creg_wdata;
-        if (creg_addr == 32'hFF00003C) qacr1 <= creg_wdata;
+        if (creg_addr == 32'hFF000038) qacr0 <= creg_wdata[4:2];
+        if (creg_addr == 32'hFF00003C) qacr1 <= creg_wdata[4:2];
       end
       // The words are forgotten when the instruction that used them commits (a replay starts at a delay slot's branch, whose own
       // commit must not wipe them), and when an exception or interrupt is taken.
@@ -333,7 +333,7 @@ module sh4_dcache (
       // store-queue burst
       case (sq_st)
         SQ_IDLE: if (pref_commit && w_sq) begin
-          sq_sel <= w_addr[5]; sq_dest <= {(w_addr[5] ? qacr1[4:2] : qacr0[4:2]), w_addr[25:5]}; sq_st <= SQ_WAIT;
+          sq_sel <= w_addr[5]; sq_dest <= {(w_addr[5] ? qacr1 : qacr0), w_addr[25:5]}; sq_st <= SQ_WAIT;
         end
         SQ_WAIT: if (wf_n == 4'd0 && !o_v) sq_st <= SQ_B0;
         SQ_B0: if (take) sq_st <= SQ_B1;
@@ -381,7 +381,7 @@ module sh4_dcache (
     rs_qa0 <= e_regpg && (e_addr[7:2] == 6'h0E);
     rs_qa1 <= e_regpg && (e_addr[7:2] == 6'h0F);
   end
-  assign creg_rdata = ({32{rs_ccr}} & ccr) | ({32{rs_qa0}} & qacr0) | ({32{rs_qa1}} & qacr1);
+  assign creg_rdata = ({32{rs_ccr}} & ccr) | ({32{rs_qa0}} & {27'd0, qacr0, 2'd0}) | ({32{rs_qa1}} & {27'd0, qacr1, 2'd0});
 `ifdef VERILATOR
   always_ff @(posedge clk) if (!rst && w_full != ((wf_n >= 4'd5) | (sq_st != SQ_IDLE))) $error("w_full flags disagree with the state");
 `endif

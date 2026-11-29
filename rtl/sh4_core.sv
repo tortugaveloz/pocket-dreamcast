@@ -124,7 +124,10 @@ module sh4_core
   assign rst_any = ~rst_n | ~man_rst_n;
   logic        sr_md, sr_rb, sr_bl, sr_fd, sr_m, sr_q, sr_s, sr_t;
   logic [3:0]  sr_imask;
-  logic [31:0] gbr, vbr, ssr, spc, sgr, dbr, pr_r;
+  logic [31:0] gbr, vbr, spc, sgr, dbr, pr_r;
+  logic [11:0] ssr_r;                  // SSR: only the bits SR defines {MD RB BL FD M Q IMASK S T} are kept (the others read 0, as SR's do)
+  logic [31:0] ssr;
+  assign ssr = {1'b0, ssr_r[11:9], 12'd0, ssr_r[8], 5'd0, ssr_r[7:6], ssr_r[5:2], 2'd0, ssr_r[1:0]};
   logic [31:0] reg_tea;
   logic [7:0]  reg_tra;                // TRA[9:2]
   logic [11:0] reg_expevt, reg_intevt; // EXPEVT / INTEVT [11:0]
@@ -391,7 +394,7 @@ module sh4_core
   always_comb begin
     e_n = '0;
     e_n.v = iss;
-    e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ib0_ecode; e_n.pred = ib0.pred | jp_iss;
+    e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ecode_c(ib0_ecode); e_n.pred = ib0.pred | jp_iss;
     e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop);
     e_n.ef = {u.fop == F_CMPEQ || u.fop == F_CMPGT, u.fp, u.fe | u.fpl, u.wr1, u.is_ld, u.mulk != MU_NONE, u.br && u.bk == B_RTE, srw_of(u)};
     e_n.ef[7:4] = e_n.ef[7:4] & {4{~ib0_ex}};
@@ -612,9 +615,9 @@ module sh4_core
     m_n.pc = e.pc; m_n.isds = e.isds; m_n.last = e.last;
     m_n.exc = e.exc | aerr_k;
     m_n.exany = e.exc | aerr_k | e.u.trapa;
-    m_n.ecode = e.exc ? e.ecode : (e.u.is_st ? EX_ADERR_W : EX_ADERR_R);
+    m_n.ecode = e.exc ? e.ecode : ecode_c(e.u.is_st ? EX_ADERR_W : EX_ADERR_R);
     m_n.ea = e.exc ? e.pc : ls_ea;
-    m_n.trapa = e.u.trapa; m_n.tra = e.u.tra;
+    m_n.trapa = e.u.trapa;
     m_n.wdat = e.u.crw ? opa2 : st_data_l;
     m_n.st = is_memop(e.u) & (e.u.is_st | e.u.mop == MO_OCBI | e.u.mop == MO_OCBP | e.u.mop == MO_PREF);   // (OCBP purges: under write-through that is the invalidation of OCBI)
     m_n.st_be = st_be_l;
@@ -791,8 +794,8 @@ module sh4_core
   // =====================================================================================
   //  exceptions, interrupts, reset sequence
   // =====================================================================================
-  logic [1:0]  x_kind;  logic [11:0] x_code;  logic [31:0] x_spcv, x_teav, x_offv;
-  logic        x_has_tea, x_is_trapa, x_is_nmi;  logic [7:0] x_tra;
+  logic [1:0]  x_kind;  logic [11:0] x_code;  logic [31:0] x_spcv, x_offv;
+  logic        x_is_nmi;
   logic        lvl_ok, irq_ok, irq_go, fpx_go;
   logic        boundary;
   assign x_busy = (x_cnt != 2'd0);
@@ -1007,7 +1010,7 @@ module sh4_core
               sr_md <= m.wdat[30]; sr_rb <= m.wdat[29]; sr_bl <= m.wdat[28]; sr_fd <= m.wdat[15]; sr_m <= m.wdat[9]; sr_q <= m.wdat[8];
               sr_imask <= m.wdat[7:4]; sr_s <= m.wdat[1]; sr_t <= m.wdat[0];
             end
-            CR_GBR: gbr <= m.wdat;   CR_VBR: vbr <= m.wdat;   CR_SSR: ssr <= m.wdat;
+            CR_GBR: gbr <= m.wdat;   CR_VBR: vbr <= m.wdat;   CR_SSR: ssr_r <= {m.wdat[30:28], m.wdat[15], m.wdat[9:8], m.wdat[7:4], m.wdat[1:0]};
             CR_SPC: spc <= m.wdat;   CR_DBR: dbr <= m.wdat;   CR_PR:  pr_r <= m.wdat;
             default: ;
           endcase
@@ -1033,31 +1036,30 @@ module sh4_core
       if (!x_busy) begin
         if (take) begin
           x_kind <= sr_bl ? 2'd2 : 2'd0;
-          x_code <= m.trapa ? EX_TRAPA : m.ecode;
-          x_is_trapa <= m.trapa; x_tra <= m.tra;
+          x_code <= m.trapa ? EX_TRAPA : ecode_x(m.ecode);
           x_spcv <= m.trapa ? (m.pc + 32'd2) : m.isds ? (m.pc - 32'd2) : m.pc;
-          x_has_tea <= ~m.trapa & (m.ecode == EX_ADERR_R || m.ecode == EX_ADERR_W);
-          x_teav <= m.ea; x_offv <= 32'h100; x_is_nmi <= 1'b0;
+          x_offv <= 32'h100; x_is_nmi <= 1'b0;
+          // TEA of an address error: written as the exception starts (nothing reads it before x_fire; no exception handler runs before)
+          if (~sr_bl & ~m.trapa & (m.ecode == ecode_c(EX_ADERR_R) || m.ecode == ecode_c(EX_ADERR_W))) reg_tea <= m.ea;
+          if (~sr_bl & m.trapa) reg_tra <= m.wdat[7:0];             // (the trap number came down the store-data path as the immediate)
         end else if (fpx_go) begin
           x_kind <= sr_bl ? 2'd2 : 2'd0;
-          x_code <= EX_FPU; x_is_trapa <= 1'b0; x_tra <= 8'd0; x_has_tea <= 1'b0; x_teav <= 32'd0; x_offv <= 32'h100; x_is_nmi <= 1'b0;
+          x_code <= EX_FPU; x_offv <= 32'h100; x_is_nmi <= 1'b0;
           x_spcv <= fp_isds ? (fpu_exc_pc - 32'd2) : fpu_exc_pc;
         end else begin
           x_kind <= 2'd1; x_is_nmi <= nmi_in & (~sr_bl | nmi_bl_en_r | sleep_q);
           x_code <= (nmi_in & (~sr_bl | nmi_bl_en_r | sleep_q)) ? EX_NMI : irq_code_r;
-          x_spcv <= spc_next; x_has_tea <= 1'b0; x_is_trapa <= 1'b0; x_tra <= 8'd0; x_teav <= 32'd0; x_offv <= 32'h600;
+          x_spcv <= spc_next; x_offv <= 32'h600;
         end
       end
       if (x_fire) begin
         case (x_kind)
           2'd0, 2'd1: begin
-            spc <= x_spcv; ssr <= sr_val; sgr <= bvr;
+            spc <= x_spcv; ssr_r <= {sr_md, sr_rb, sr_bl, sr_fd, sr_m, sr_q, sr_imask, sr_s, sr_t}; sgr <= bvr;
             if (x_kind == 2'd0) reg_expevt <= x_code; else reg_intevt <= x_code;
 `ifdef DBG_AUDPC
             if (x_kind == 2'd0) begin end   // (the probe's last-exception registers are gone: the cause is known)
 `endif
-            if (x_has_tea) reg_tea <= x_teav;
-            if (x_is_trapa) reg_tra <= x_tra;
             sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1;
           end
           default: begin

@@ -349,7 +349,7 @@ module sh4_decode
       case (ir[11:8])
       4'h0,4'h1,4'h2: begin d.ill = 1'b0; d.grp = G_LS; d.is_st = 1'b1; d.sz = ir[9:8]; d.am = AM_GBRD; d.use_r0 = 1'b1; d.sd_r0 = 1'b1;
                               d.imm = (ir[9:8]==2'd0) ? {24'd0, i8} : (ir[9:8]==2'd1) ? {23'd0, i8, 1'b0} : {22'd0, i8, 2'b00}; end
-      4'h3: begin d.ill = 1'b0; d.grp = G_CO; d.br = 1'b1; d.bk = B_TRAPA; d.trapa = 1'b1; d.tra = i8; d.noslot = 1'b1; end
+      4'h3: begin d.ill = 1'b0; d.grp = G_CO; d.br = 1'b1; d.bk = B_TRAPA; d.trapa = 1'b1; d.b_imm = 1'b1; d.imm = zx8(i8); d.noslot = 1'b1; end   // (the trap number travels as the immediate: the store-data path carries it to MEM, m.wdat[7:0])
       4'h4,4'h5,4'h6: begin d.ill = 1'b0; d.grp = G_LS; d.is_ld = 1'b1; d.sx = 1'b1; d.sz = ir[9:8]; d.am = AM_GBRD; d.wr1 = 1'b1; d.wd1 = R(4'd0);
                               d.imm = (ir[9:8]==2'd0) ? {24'd0, i8} : (ir[9:8]==2'd1) ? {23'd0, i8, 1'b0} : {22'd0, i8, 2'b00}; end
       4'h7: begin d.ill = 1'b0; d.grp = G_EX; d.is_alu = 1'b1; d.aop = A_MOV; d.b_imm = 1'b1; d.imm = (pc & 32'hFFFF_FFFC) + 32'd4 + {22'd0, i8, 2'b00};
