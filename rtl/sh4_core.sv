@@ -749,16 +749,13 @@ module sh4_core
     endcase
     if (cp_ok && m.st && cp_in && (m.pc[11:0] == 12'h5f6 || m.pc[11:0] == 12'h640)) cp_end <= m.ea[24:0];
   end
-  // in turn, 0.17 s each, a 4-bit tag on top: 0 last store address, 1 stream sum, 2 stream count, 3 copy-source sum, 4 EXPEVT, 5 TEA, 6 SPC, 7 SSR
+  // in turn, 0.17 s each, a 4-bit tag on top: 0 last store address, 1 stream sum, 2 stream count, 3 copy-source sum, 5 EXPEVT
   always_comb case (ph_c[26:24])
-    3'd0:    dbg_st = {4'd0, 7'd0, cp_end};
-    3'd1:    dbg_st = {4'd1, 16'd0, cp_as};
-    3'd2:    dbg_st = {4'd2, 11'd0, cp_an};
-    3'd3:    dbg_st = {4'd3, 16'd0, cp_bs};
-    3'd4:    dbg_st = {4'd4, 20'd0, reg_expevt};
-    3'd5:    dbg_st = {4'd5, reg_tea};
-    3'd6:    dbg_st = {4'd6, spc};
-    default: dbg_st = {4'd7, ssr};
+    3'd0:       dbg_st = {4'd0, 7'd0, cp_end};
+    3'd1:       dbg_st = {4'd1, 16'd0, cp_as};
+    3'd2:       dbg_st = {4'd2, 11'd0, cp_an};
+    3'd3, 3'd4: dbg_st = {4'd3, 16'd0, cp_bs};
+    default:    dbg_st = {4'd5, 20'd0, reg_expevt};
   endcase
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
