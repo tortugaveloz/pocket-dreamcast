@@ -723,37 +723,13 @@ module sh4_core
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
   logic [10:0] fpu_dbg;
 `ifdef DBG_AUDPC
-  // The probe of Sonic Adventure's PRS decompressor (1ST_READ.BIN 0x8c04c5e0..0x8c04c676: r4 = the stream, r5 = where it goes): what the LAST call did.
-  //   A = the bytes it loaded from the stream (every load but the copy loop's at 0x8c04c63c): their sum (16 bits) and their count; B = the bytes the copy loop (0x8c04c63c)
-  //   loaded from the output: sum (16 bits); end = the address of the last store (0x8c04c5f6 literals, 0x8c04c640 copies). Each in turn with EXPEVT, 0.17 s apiece
-  //   (a 4-bit tag on top says which)
+  // The probe of the last general exception, in turn (a 4-bit tag on top says which, 0.17 s each): EXPEVT, SPC, TEA, SSR (the registers keep the last exception's values)
   logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;
-  logic [24:0] cp_end = 25'd0; logic [15:0] cp_as = 16'd0, cp_bs = 16'd0; logic [20:0] cp_an = 21'd0;
-  wire  cp_ok = ok & ~miss & m.v;
-  wire  cp_in = m.pc[31:12] == 20'h8c04c;
-  // (the loaded byte and what it is are registered first, the sums use them a clock later: the load data comes out of a long mux)
-  logic [7:0] cq_b = 8'd0; logic [1:0] cq_k = 2'd0;       // 0 nothing, 1 the first stream byte, 2 a stream byte, 3 a copy-source byte
-  always_ff @(posedge clk) begin
-    cq_b <= ld_val[7:0]; cq_k <= 2'd0;
-    if (cp_ok && m.ld) begin
-      if (m.pc == 32'h8c04c5e8) cq_k <= 2'd1;
-      else if (cp_in && m.pc[11:0] == 12'h63c) cq_k <= 2'd3;
-      else if (cp_in && m.pc[11:0] >= 12'h5f4 && m.pc[11:0] <= 12'h66c) cq_k <= 2'd2;
-    end
-    case (cq_k)
-      2'd1: begin cp_as <= {8'd0, cq_b}; cp_an <= 21'd1; cp_bs <= 16'd0; end
-      2'd2: begin cp_as <= cp_as + {8'd0, cq_b}; cp_an <= cp_an + 21'd1; end
-      2'd3: cp_bs <= cp_bs + {8'd0, cq_b};
-      default: ;
-    endcase
-    if (cp_ok && m.st && cp_in && (m.pc[11:0] == 12'h5f6 || m.pc[11:0] == 12'h640)) cp_end <= m.ea[24:0];
-  end
   always_comb case (ph_c[26:24])
-    3'd0:       dbg_st = {4'd0, 7'd0, cp_end};
-    3'd1:       dbg_st = {4'd1, 16'd0, cp_as};
-    3'd2:       dbg_st = {4'd2, 11'd0, cp_an};
-    3'd3, 3'd4: dbg_st = {4'd3, 16'd0, cp_bs};
-    default:    dbg_st = {4'd5, 20'd0, reg_expevt};                                  // EXPEVT as it is now
+    3'd0, 3'd1: dbg_st = {4'd0, 20'd0, reg_expevt};
+    3'd2, 3'd3: dbg_st = {4'd1, spc};
+    3'd4, 3'd5: dbg_st = {4'd2, reg_tea};
+    default:    dbg_st = {4'd3, ssr};
   endcase
 `else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
