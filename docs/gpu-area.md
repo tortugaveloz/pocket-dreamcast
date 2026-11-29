@@ -272,6 +272,7 @@ good guide for a change in logic only; its "ALMs needed" estimate is not, it mov
 | ISP buffers, delay lines and the colour buffers read through the M10K's own output register (`altsyncram` with `outdata_reg_b`) instead of flip-flops behind the RAM (876 registers less in synthesis, estimate -329 ALMs) | **no gain in the fit**: 8,374 ALMs on seed 1 (baseline 8,371), setup 0.45 ns against 0.74: the fitter already packs those registers into the RAM's output register. Dropped. |
 | `tsp_front`: the victim's slot test `inuse[rr]` from the vector of 8 uses made by a loop over 14 stages, to the test of the one slot (same function) | -108 ALUT |
 | `tsp_tcache`: the fill's way from the same-set compares the engine makes anyway, not 16 compares of the quad | -28 ALUT |
+| `tsp_texel`: the twiddle's shift of the longer side's coordinate made once for the pair of sides (they are never both the longer one) instead of four times | -103 ALUT (`tsp_texel` 803 -> 700) |
 | `tsp_shade`: blend factor = pick of {0, colour, source alpha, destination alpha} then inversion | -21 ALUT, no change in the fit (8,368 mean against 8,367) |
 | whole `gpu_top` with `OPTIMIZATION_TECHNIQUE AREA` (not an RTL change: the global assignment) | -282 / -299 ALMs (8,085 / 8,068, -3.4 %) but setup -0.22 / -0.20 ns at 100 MHz: does not close. A per-entity `set_instance_assignment` and an `altera_attribute` on the module did not change the synthesis. |
 
