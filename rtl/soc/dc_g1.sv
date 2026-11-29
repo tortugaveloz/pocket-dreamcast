@@ -112,7 +112,7 @@ module dc_g1 (
         else if (a_den)  p_rdata = {31'd0, dma_en};
         else if (a_dgo)  p_rdata = {31'd0, dma_busy};
         else if (a_bpst) p_rdata = 32'd3;                                  // the bus protection's check: passed
-        else if (a_ard)  p_rdata = {3'd0, dma_a, 5'd0} + gd_lend;
+        else if (a_ard)  p_rdata = {3'd0, dma_a, 5'd0} + (gd_lend & 32'h01FFFFE0);   // (whole 32-byte units, like GDLEND: a reader that follows it never meets a half-written cache line)
         else if (a_lend) p_rdata = gd_lend & 32'h01FFFFE0;
     end
 
