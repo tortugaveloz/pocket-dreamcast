@@ -551,6 +551,10 @@ module sh4_core
   // branch resolution (EX); the redirect itself is registered
   logic        br_v, br_jump, br_cond, br_taken, br_redir;
   logic [31:0] br_tgt_act, br_fall, re_tgt;
+  // EX's one PC adder: the fall-through of a branch (pc + 4 with a delay slot, else pc + 2) and, for an FP instruction in a delay slot, the branch's
+  // address (pc - 2: what SPC takes when the FPU raises an exception for it)
+  logic [31:0] e_pcd;
+  always_comb e_pcd = e.pc + (e.u.dly ? 32'd4 : e.u.fp ? 32'hFFFF_FFFE : 32'd2);
   assign br_v    = ev & e.u.br & (e.u.bk != B_TRAPA);
   assign br_jump = (e.u.bk == B_JMP) | (e.u.bk == B_JSR) | (e.u.bk == B_RTS) | (e.u.bk == B_BRAF) | (e.u.bk == B_BSRF) | (e.u.bk == B_RTE);
   assign br_cond = (e.u.bk == B_BT) | (e.u.bk == B_BF);
@@ -561,7 +565,7 @@ module sh4_core
       default: br_taken = 1'b1;
     endcase
     br_tgt_act = ls_ea;                        // the operands were arranged at issue
-    br_fall = e.pc + (e.u.dly ? 32'd4 : 32'd2);
+    br_fall = e_pcd;
   end
   assign br_redir = br_v & ((br_jump & ~e.pred) | (br_cond & (br_taken != e.pred)));
   assign re_tgt   = br_taken ? br_tgt_act : br_fall;
@@ -584,7 +588,7 @@ module sh4_core
   logic [87:0] fpu_xf;
   generate if (FPU) begin : g_fpu
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.pc), .kill(x_start | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
@@ -594,8 +598,6 @@ module sh4_core
     assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
   end endgenerate
   assign fp_sz = fpscr_o[20];
-  logic fp_isds;
-  always_ff @(posedge clk) if (fp_go) fp_isds <= e.isds;
 
   // result ports and M bundle
   port_t mp0_n, mp1_n;
@@ -1051,7 +1053,7 @@ module sh4_core
         end else if (fpx_go) begin
           x_kind <= sr_bl ? 2'd2 : 2'd0;
           x_code <= EX_FPU; x_offv <= 32'h100; x_is_nmi <= 1'b0;
-          x_spcv <= fp_isds ? (fpu_exc_pc - 32'd2) : fpu_exc_pc;
+          x_spcv <= fpu_exc_pc;                    // (the FPU holds the branch's address when the instruction was in a delay slot)
         end else begin
           x_kind <= 2'd1; x_is_nmi <= nmi_in & (~sr_bl | nmi_bl_en_r | sleep_q);
           x_code <= (nmi_in & (~sr_bl | nmi_bl_en_r | sleep_q)) ? EX_NMI : irq_code_r;

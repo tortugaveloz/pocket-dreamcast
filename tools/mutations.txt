@@ -65,7 +65,11 @@ tra_wrong_bits @@ sh4_core.sv @@ reg_tra <= m.wdat[7:0]; @@ reg_tra <= m.wdat[8:
 ssr_fd_wrong @@ sh4_core.sv @@ ssr_r <= {m.wdat[30:28], m.wdat[15], @@ ssr_r <= {m.wdat[30:28], m.wdat[14], @@ sys
 ecode_map_wrong @@ sh4_pkg.sv @@ ecode_x = {c[4], 2'b00, c[3], c[2], c[1], c[0], 5'd0}; @@ ecode_x = {c[4], 2'b00, c[3], c[2], c[0], c[1], 5'd0}; @@ sys
 spc_irq_not_saved @@ sh4_core.sv @@ x_spcv <= spc_next; x_offv @@ x_spcv <= spc; x_offv @@ sys
-spc_fpu_slot_wrong @@ sh4_core.sv @@ x_spcv <= fp_isds ? (fpu_exc_pc - 32'd2) : fpu_exc_pc; @@ x_spcv <= fpu_exc_pc; @@ sys
+spc_fpu_slot_wrong @@ sh4_core.sv @@ .g_pc(e.isds ? e_pcd : e.pc), @@ .g_pc(e.pc), @@ sys
 qacr_area_wrong @@ sh4_mem.sv @@ qacr0 <= creg_wdata[4:2]; @@ qacr0 <= creg_wdata[5:3]; @@ cache
 
 link_register_wrong @@ sh4_core.sv @@ : m.wpr ? 32'd4 : @@ : m.wpr ? 32'd2 : @@ rand
+pcrel_align_dropped @@ sh4_decode.sv @@ rel_a = (ir[15:13] == 3'b110) ? {pc[31:2], 2'b00} : pc; @@ rel_a = pc; @@ rand
+braf_pc4_wrong @@ sh4_decode.sv @@ 4'h0:       rel_b = 32'd0; @@ 4'h0:       rel_b = 32'd2; @@ rand
+bra_disp12_wrong @@ sh4_decode.sv @@ 4'hA, 4'hB: rel_b = {{19{ir[11]}}, ir[11:0], 1'b0}; @@ 4'hA, 4'hB: rel_b = {{20{ir[10]}}, ir[10:0], 1'b0}; @@ sys
+movw_pcrel_scale_wrong @@ sh4_decode.sv @@ 4'h9:       rel_b = {23'd0, ir[7:0], 1'b0}; @@ 4'h9:       rel_b = {24'd0, ir[7:0]}; @@ sys
