@@ -28,7 +28,7 @@ e("mov.l fpdat,r2")
 for i in range(16): e(f"fmov.s @r2+,fr{i}")
 e("bra Lcode"); e("nop")
 L.append("\t.align 2")
-L.append("spi: .long stack_top"); L.append("fpbase: .long buf + 2048"); L.append(f"fpscr_v: .long 0x{fpscr:08x}"); L.append("fpdat: .long fpvals")
+L.append("spi: .long stack_top"); L.append("fpscr_p1: .long 0x%08x" % (fpscr | 0x80000)); L.append("fpscr_fr: .long 0x%08x" % (fpscr | 0x200000)); L.append("fpbase: .long buf + 2048"); L.append(f"fpscr_v: .long 0x{fpscr:08x}"); L.append("fpdat: .long fpvals")
 for r in range(0, 15):
     if r in (8, 9, 10, 15): continue
     L.append(f"i{r}: .long 0x{R.getrandbits(32):08x}")
@@ -78,8 +78,20 @@ def ops_q():
     if c < 0.93: return ["fschg", f"fmov @r9,dr{R.randrange(8)*2}", f"fmov dr{R.randrange(8)*2},@r9", "fschg"]
     if c < 0.95: return [f"lds r{R.choice([0,1,2])},fpul", f"sts fpul,r{R.choice([3,4,5])}"]
     return [f"add #1,r{R.choice([0,1,2])}", f"mov.l r{R.choice([0,1,2])},@r8", f"mov.l @r8,r{R.choice([3,4,5])}"]
+def setfp(v):                     # FPSCR = v through an inline literal (the pool at the top of the program is out of reach)
+    return ["mov.l 1f,r1", "bra 2f", "nop", ".align 2", "1: .long 0x%08x" % v, "2: lds r1,fpscr"]
+def ops_p():                      # q plus PR = 1 (double) sections and FR bank switches: only meaningful between two builds of the RTL (diff_fp.sh)
+    c = R.random()
+    if c < 0.06:
+        a, b = R.randrange(8) * 2, R.randrange(8) * 2
+        return setfp(fpscr | 0x80000) + [f"{R.choice(['fadd','fsub','fmul'])} dr{a},dr{b}", f"fcmp/gt dr{b},dr{a}", f"fmov dr{b},dr{a}"] + setfp(fpscr)
+    if c < 0.11:
+        return ["frchg"] + [x for _ in range(R.randrange(1, 4)) for x in ops_q()[:2] if not x.endswith(":") and not x.startswith(("bt", "bf", "fcmp", "fschg"))] + ["frchg"]
+    if c < 0.14:
+        return setfp(fpscr | 0x200000) + [f"fadd {fr()},{fr()}", f"fmov.s @r10+,{fr()}"] + setfp(fpscr)
+    return ops_q()
 for _ in range(nops):
-    for s in (ops_q() if mix == "q" else ops()): (L.append(s) if s.endswith(":") else e(s))
+    for s in (ops_p() if "p" in mix else ops_q() if "q" in mix else ops()): (L.append(s) if s.endswith(":") or s.startswith((".align", "1:")) else e(s))
 # dump FR0-FR15 and FPUL, T, FPSCR flags
 e("mov.l fpbase2,r8")
 e("bra Ldump"); e("nop")
