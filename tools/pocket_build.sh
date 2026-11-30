@@ -32,6 +32,9 @@ if [ -z "$AICA_NULL" ]; then
   [ "${CUT_ISPL1:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "ISP_L1=1"' >> $D/project/dreamcast.qsf           # the ISP at one pixel a clock
   [ "${CUT_MODVOL:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NOMODVOL=1"' >> $D/project/dreamcast.qsf    # no modifier volumes
 fi
+# area / speed options of the merged CPU + GPU build (docs/perf-merge.md): MACROS="A=1 B=1" adds any of them, CUT_RCACHE=1 drops the walker's record cache
+[ "${CUT_RCACHE:-0}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NORCACHE=1"' >> $D/project/dreamcast.qsf
+for m in $MACROS; do echo "set_global_assignment -name VERILOG_MACRO \"$m\"" >> $D/project/dreamcast.qsf; done
 [ -n "$DBG_AUD" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_AUD=1"' >> $D/project/dreamcast.qsf   # eight flags of the sound block as squares over the picture
 [ -n "$DBG_AUDPC" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_AUDPC=1"' >> $D/project/dreamcast.qsf   # the sound block flags and two samples of the PC as squares over the picture
 [ -n "$PRSP" ] && echo 'set_global_assignment -name VERILOG_MACRO "PRSP=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC) the PRS probe of the SH4 core

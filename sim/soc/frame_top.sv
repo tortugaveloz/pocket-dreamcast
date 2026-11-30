@@ -6,7 +6,10 @@ module frame_top #(
     parameter real D_CK    = 4.0,
     parameter real D_IN    = 2.0,
     parameter real D_FLY   = 0.5,
-    parameter real T_ACLK  = 9.0
+    parameter real T_ACLK  = 9.0,
+    parameter int  ISP_L   = 2,            // the Pocket build has 1 (tools/pocket_build.sh: CUT_ISPL1)
+    parameter bit  MODVOL  = 1'b1,
+    parameter int  YUV     = 3
 ) (
     input  logic        clk,
     input  logic        clkp,
@@ -58,7 +61,7 @@ module frame_top #(
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready);
     logic [31:0] vid_ufs; logic [15:0] dbg_g;
-    gpu_top #(.INTERIM(1'b0), .L(2), .AUTOSORT(1'b1), .MODVOL(1'b1), .YUV(3), .VLONG(1'b1), .VXSH(3), .VFD(1024), .VURG(768)) u_gpu (
+    gpu_top #(.INTERIM(1'b0), .L(ISP_L), .AUTOSORT(1'b1), .MODVOL(MODVOL), .YUV(YUV), .VLONG(1'b1), .VXSH(3), .VFD(1024), .VURG(768)) u_gpu (
         .clk, .rst, .dbg_g, .vid_uf, .vid_ufs,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,

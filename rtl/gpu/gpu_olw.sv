@@ -25,7 +25,11 @@
 // Commands go out through the interim decoder's buffer (gpu_top): each record beat k is written to the command's bits
 // 48 + 64 k and up, the other fields come from this block's registers.
 module gpu_olw #(
+`ifdef GPU_NORCACHE
+    parameter bit RCACHE = 1'b0                 // (macro of the Pocket build, CUT_RCACHE=1: no record cache)
+`else
     parameter bit RCACHE = 1'b1                 // a cache of the ISP records (128 of them, two ways: docs/gpu-perf.md): a hit replays the four beats from block RAM
+`endif
 ) (
     input  logic        clk,
     input  logic        rst,
