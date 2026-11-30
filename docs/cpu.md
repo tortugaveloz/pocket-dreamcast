@@ -253,6 +253,8 @@ One read channel with one request outstanding (the arbiter gives the data cache 
 * The delay slot of `RTE` waits until the RTE has committed (it runs with the restored SR: the real chip runs it with the old
   SR). Bank-dependent register numbers of the slot are resolved at decode, i.e. with the old bank.
 * PREF of a cacheable line, OCBP, OCBWB are no-ops (see 3.3); `MOVCA.L` does not allocate.
+* FPSCR *cause* field (bits 17:12): with the overlapped FPU (docs/cpu-perf.md 6) it holds the flags of the FP operation that completed last, which for FMA / FLOAT / FCMP in flight at the same time is not always the last in program order
+  (the accumulated *flag* bits are exact; a read of FPSCR waits for the FPU to be idle).
 
 ## 5. Not implemented
 
