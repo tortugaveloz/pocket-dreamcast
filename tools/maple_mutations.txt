@@ -1,11 +1,11 @@
 # dc_maple's memory card (tools/maple_mutate.sh, bench sim/soc/tb_maple.cpp): name @@ file @@ text @@ replacement
-card_slot_bit @@ dc_maple.sv @@ r_src <= hdr[15:8] | {7'd0, present}; @@ r_src <= hdr[15:8];
+card_slot_bit @@ dc_maple.sv @@ hdr[15:8] | {7'd0, present} @@ hdr[15:8]
 card_address @@ dc_maple.sv @@ hdr[15:8] == 8'h01;  @@ hdr[15:8] == 8'h02;
-card_format_mark @@ dc_maple.sv @@ if (rbeat == {8{8'h55}}) @@ if (1'b1)
-card_fat_chain @@ dc_maple.sv @@ else return {8'h00, e - 8'd1}; @@ else return {8'h00, e + 8'd1};
-card_format_length @@ dc_maple.sv @@ if (fb == 10'd959) @@ if (fb == 10'd895)
-card_read_shift @@ dc_maple.sv @@ w_d <= cp_sh ? {rbeat[31:0], cp_prev} : rbeat; @@ w_d <= cp_sh ? {cp_prev, rbeat[31:0]} : rbeat;
-card_write_lane @@ dc_maple.sv @@ w_be <= bw_a[2] ? 8'hF0 : 8'h0F; @@ w_be <= bw_a[2] ? 8'h0F : 8'hF0;
+card_format_mark @@ dc_maple.sv @@ if (rword == 32'h55555555) @@ if (1'b1)
+card_fat_chain @@ dc_maple.sv @@ else return 16'(e - 1); @@ else return 16'(e + 1);
+card_format_length @@ dc_maple.sv @@ wret <= fb == 11'd1919 ? M_EVAL : M_FMT; @@ wret <= fb == 11'd1791 ? M_EVAL : M_FMT;
+card_read_offset @@ dc_maple.sv @@ {blk, 7'd0} - 15'd3 @@ {blk, 7'd0} - 15'd2
+card_write_lane @@ dc_maple.sv @@ assign m_wr_be = w_a[2] ? 8'hF0 : 8'h0F; @@ assign m_wr_be = w_a[2] ? 8'h0F : 8'hF0;
 card_phase_field @@ dc_maple.sv @@ phase   = par1[9:8]; @@ phase   = par1[17:16];
-card_meminfo_place @@ dc_maple.sv @@ cp_a <= 14'h3FC8; @@ cp_a <= 14'h3FC0;
-card_read_tail @@ dc_maple.sv @@ st <= cp_sh ? M_TAIL : M_NEXT; @@ st <= M_NEXT;
+card_meminfo_place @@ dc_maple.sv @@ : 15'h7F8E; @@ : 15'h7F86;
+card_read_tail @@ dc_maple.sv @@ wret <= wi == r_len || r_kind == 3'd0 ? M_NEXT : M_WR; @@ wret <= wi + 8'd1 == r_len || r_kind == 3'd0 ? M_NEXT : M_WR;

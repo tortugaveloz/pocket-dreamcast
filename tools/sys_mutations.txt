@@ -15,13 +15,13 @@ sys_run_gate @@ dc_sys.sv @@ wire core_rst_n = rs[1] && sdram_ready && run; @@ w
 maple_func_word @@ dc_maple.sv @@ (v ? 8'h0E : 8'h01) @@ (v ? 8'h0E : 8'h02)
 maple_func_data @@ dc_maple.sv @@ k == 5 ? 8'h0F @@ k == 5 ? 8'h0E
 maple_name_offset @@ dc_maple.sv @@ : NAME[8 * (29 - (k - 18)) +: 8] @@ : NAME[8 * (28 - (k - 18)) +: 8]
-maple_buttons_polarity @@ dc_maple.sv @@ cond1 <= {pad_lt, pad_rt, ~pad_btn}; @@ cond1 <= {pad_lt, pad_rt, pad_btn};
-maple_trigger_order @@ dc_maple.sv @@ cond1 <= {pad_lt, pad_rt, ~pad_btn}; @@ cond1 <= {pad_rt, pad_lt, ~pad_btn};
-maple_next_descriptor @@ dc_maple.sv @@ ptr <= ptr + 27'd3 + {19'd0, plen}; @@ ptr <= ptr + 27'd2 + {19'd0, plen};
-maple_absent_port @@ dc_maple.sv @@ if (!present && !card) r_kind <= 3'd0; @@ if (1'b0) r_kind <= 3'd0;
-maple_addresses_swapped @@ dc_maple.sv @@ r_dst <= hdr[23:16]; r_src <= hdr[15:8] | {7'd0, present}; @@ r_dst <= hdr[15:8]; r_src <= hdr[23:16];
+maple_buttons_polarity @@ dc_maple.sv @@ pad_lt, pad_rt, ~pad_btn}; @@ pad_lt, pad_rt, pad_btn};
+maple_trigger_order @@ dc_maple.sv @@ pad_lt, pad_rt, ~pad_btn}; @@ pad_rt, pad_lt, ~pad_btn};
+maple_next_descriptor @@ dc_maple.sv @@ default: p_off = 9'd3 + {1'd0, plen}; @@ default: p_off = 9'd2 + {1'd0, plen};
+maple_absent_port @@ dc_maple.sv @@ if (!present && !card) a_kind = 3'd0; @@ if (1'b0) a_kind = 3'd0;
+maple_addresses_swapped @@ dc_maple.sv @@ {r_len, hdr[15:8] | {7'd0, present}, hdr[23:16], r_code} @@ {r_len, hdr[23:16], hdr[15:8] | {7'd0, present}, r_code}
 maple_no_interrupt @@ dc_maple.sv @@ busy <= 1'b0; irq_done <= 1'b1; end @@ busy <= 1'b0; irq_done <= 1'b0; end
-maple_result_address @@ dc_maple.sv @@ recv <= rword[28:2]; @@ recv <= rword[28:2] ^ 27'd2;
+maple_result_address @@ dc_maple.sv @@ recv <= rword[23:2]; @@ recv <= rword[23:2] ^ 22'd2;
 # dc_g1 (rtl/soc/dc_g1.sv), the drive: smoke part I
 g1_status_ready @@ dc_g1.sv @@ status <= e == 8'd0 ? 8'h50 : 8'h51; @@ status <= e == 8'd0 ? 8'h58 : 8'h51;
 g1_status_phase @@ dc_g1.sv @@ error <= e; ireason <= 8'd3; @@ error <= e; ireason <= 8'd1;

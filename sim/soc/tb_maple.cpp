@@ -117,7 +117,7 @@ int main(int argc, char **argv) {
         int bad = 0; for (uint32_t k = 241 * 512; k < 131072; k++) if (rd8(auxm, VMU + k) != blank[k]) { if (!bad) printf("  first difference at card byte %05x: %02x, want %02x\n", k, rd8(auxm, VMU + k), blank[k]); bad++; }
         CHECK(bad == 0, "pass %d: %d bytes of the system blocks differ from the reference's empty card", pass, bad);
         if (pass == 1) CHECK(aux_writes == aw0, "pass 1: %ld writes to a formatted card before any block write", aux_writes - aw0);
-        else CHECK(aux_writes - aw0 == 960, "pass 0: %ld beats written by the format (960 expected)", aux_writes - aw0);
+        else CHECK(aux_writes - aw0 == 1920, "pass 0: %ld words written by the format (1920 expected)", aux_writes - aw0);
         check_word(fl[4], 0, 0xFFFFFFFF, "empty port"); check_word(fl[4], 1, 0xDEADBEEF, "empty port");
         check_word(fl[5], 0, hdrw(8, 0, 0x01, 130), "block read"); check_word(fl[5], 1, 0x02000000, "block read"); check_word(fl[5], 2, 5u << 24, "block read");
         { int b2 = 0; for (int k = 0; k < 512; k++) if (rd8(mainm, fl[5].res + 12 + k) != user5[k]) b2++; CHECK(b2 == 0, "block 5 read: %d bytes differ", b2); }
