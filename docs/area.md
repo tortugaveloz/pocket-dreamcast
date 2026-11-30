@@ -159,14 +159,13 @@ Synthesis estimate, whole Pocket build (`MAP_ONLY`, FIPR_SER = 1), sh4_top: comb
 registers (scoreboard `pend`, write calendar `cal`, the tags of the pipelined units, the quick result register, the hazard logic), sh4_core +80 ALUTs (decode fields, class bits). The second operand register
 of the first version (128 flip-flops) was dropped when the pipelined units started to read `qr` in E. Fitted whole system (real AICA, 2-3 seeds per round, Quartus 25.1, router effort maximum):
 **18,150 - 18,200 ALMs of 18,480 (98 %)**, against about 17,550 for the tree before this change (the fits of the other branches of this campaign at the same base): about +600 ALMs, not offset by any saving. What would
-pay for it: FIPR_SER is already 1 in the Pocket build; a radix-4 divider is more area, not less; nothing in the CPU was found that costs less than it gives (docs/cpu-perf.md 6, "tried"). The paths that failed in the fits
-Fit rounds so far (whole system, FIPR_SER = 1, seeds 41001 ... 48002, worst slack over the 16 analyses; none clean yet when this was written): v1 (second operand register) 41001 -0.270; start-in-E 43001 -0.537 (GPU; CPU -0.45
-`e.u.fop` -> FMA unpack), 44001 -0.273 (CPU: `ib0.v` -> `qc`), 44002 -0.578 (GPU `r_bg_z`); 45001 -0.514 (CPU `m_p0.data` -> `m.t_val`), 45002 -0.050 (`ib0.pb` -> `e.vba`); 46001 -0.118 (85 C clean, 0 C: `lv` -> FMA first stage, fixed
-since), 46002 -0.114 (`m.ea` -> `w_p1.data`); 48001 -0.175 (SDRAM `rq_ext`, `dq_v` -> `fa`), 48002 -0.501 (`dq_ir` / `pend[15]` -> `qc[3]`). The one endpoint that keeps appearing is `qc[3]` (the fetch queue count, through `iss`):
-the FPU hazard (`pend[...]`) is one of several inputs of `iss` and is on the list in 3 of 8 seeds, 0.1-0.4 ns behind the integer ones.
+pay for it: FIPR_SER is already 1 in the Pocket build; a radix-4 divider is more area, not less; nothing in the CPU was found that costs less than it gives (docs/cpu-perf.md 6, "tried").
 
-are the GPU's (`gpu_olw`, `tsp_front`, `r_bg_z`) and the integer issue / write-back paths (`ib0.v -> qc`, `m_p0.data -> m.t_val`, `ib0.pb -> e.vba`); the one path of the new logic that was among them
-(`e.u.fop -> sh4_fpu_fma in1`, -0.45 ns) was removed by taking the pipelined units' class and operation from registers of the E bundle (`e.fcl`, `e.fkd`, `e.fmo`, `e.ftr`).
+Fit rounds (whole system, FIPR_SER = 1, worst slack over the 16 analyses, none clean when this was written): v1 (second operand register) 41001 -0.270; start-in-E 43001 -0.537 (GPU; CPU -0.45 `e.u.fop` -> FMA unpack),
+44001 -0.273 (CPU: `ib0.v` -> `qc`), 44002 -0.578 (GPU `r_bg_z`); 45001 -0.514 (CPU `m_p0.data` -> `m.t_val`), 45002 -0.050 (`ib0.pb` -> `e.vba`); 46001 -0.118 (85 C clean; 0 C: `lv` -> FMA first stage, fixed since),
+46002 -0.114 (`m.ea` -> `w_p1.data`); 48001 -0.175 (SDRAM `rq_ext`, `dq_v` -> `fa`), 48002 -0.501 (`dq_ir` / `pend[15]` -> `qc[3]`). The paths that fail are the GPU's (`gpu_olw`, `tsp_front`, `r_bg_z`), the SDRAM controller's
+and the integer issue / write-back paths; the paths of the new logic that were on the lists were `e.u.fop` -> FMA unpack (-0.45, removed by taking the pipelined units' class and operation from registers of the E bundle: `e.fcl`, `e.fkd`,
+`e.fmo`, `e.ftr`), `lv` -> FMA first stage (-0.12 at 0 C, removed: `lchq`) and `pend[...]` -> `qc[3]` through `iss` (-0.08 .. -0.42 ns, 3 of 8 seeds, always behind or next to the integer paths into the same endpoint).
 
 ## History: stage A (the first version, not 100 MHz)
 
