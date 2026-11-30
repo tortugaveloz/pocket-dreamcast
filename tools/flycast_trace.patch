@@ -1,6 +1,87 @@
+diff -u -r a/core/hw/holly/holly_intc.cpp b/core/hw/holly/holly_intc.cpp
+--- a/core/hw/holly/holly_intc.cpp	2026-11-30 03:56:32.257327228 +0100
++++ b/core/hw/holly/holly_intc.cpp	2026-11-30 03:56:32.258327237 +0100
+@@ -38,8 +38,77 @@
+ 	InterruptPend(sh4_IRL_13, t1 || t2 || t3 || t4);
+ }
+ 
++#include <cstdio>
++#include "hw/sh4/sh4_sched.h"
++#include "hw/sh4/sh4_if.h"
++#include "hw/sh4/sh4_mem.h"
++static void dbgIrq(HollyInterruptID inter)
++{
++	{
++		static int done = 0; double now = sh4_sched_now64() / 200e6;
++		if (now > 20 && done == 0) {
++			done = 1; u32 vbr = Sh4cntx.vbr;
++			fprintf(stderr, "VBRTAB t=%.3f vbr=%08x sr=%08x\n", now, vbr, Sh4cntx.sr.status);
++			for (u32 code : { 0x2e0u, 0x300u, 0x320u, 0x340u, 0x360u, 0x380u, 0x3a0u, 0x3c0u, 0x600u }) {
++				u32 a = vbr + 0x200 + (code - 0x200) / 4;
++				fprintf(stderr, "VBRTAB code %03x -> [%08x] = %08x\n", code, a, ReadMem32_nommu(a));
++			}
++		}
++	}
++	{
++		static u32 l2 = 0xdeadbeef, l4 = 0xdeadbeef, l6 = 0xdeadbeef, e2 = 0xdeadbeef, e4 = 0xdeadbeef, e6 = 0xdeadbeef;
++		if (SB_IML2NRM != l2 || SB_IML4NRM != l4 || SB_IML6NRM != l6 || SB_IML2EXT != e2 || SB_IML4EXT != e4 || SB_IML6EXT != e6)
++		{
++			l2 = SB_IML2NRM; l4 = SB_IML4NRM; l6 = SB_IML6NRM; e2 = SB_IML2EXT; e4 = SB_IML4EXT; e6 = SB_IML6EXT;
++			fprintf(stderr, "MASK t=%.3f NRM l2=%06x l4=%06x l6=%06x EXT l2=%x l4=%x l6=%x (ISTNRM=%06x ISTEXT=%x)\n", sh4_sched_now64() / 200e6, l2, l4, l6, e2, e4, e6, SB_ISTNRM, SB_ISTEXT);
++		}
++	}
++	{
++		static int secs = -1; static unsigned yuv, rd, ls[3];
++		int sec = (int)(sh4_sched_now64() / 200e6);
++		if (sec != secs) { if (secs >= 0 && (yuv || ls[0])) { extern u64 fct_total, fct_idle_n; static u64 t0, i0; fprintf(stderr, "SEC %d yuv=%u renderdone=%u instr=%llu idle=%llu\n", secs, yuv, rd, (unsigned long long)(fct_total - t0), (unsigned long long)(fct_idle_n - i0)); t0 = fct_total; i0 = fct_idle_n; } secs = sec; yuv = rd = 0; }
++		if (inter == holly_YUV_DMA) yuv++;
++		if (inter == holly_RENDER_DONE) rd++;
++		ls[0] += (inter == holly_YUV_DMA);
++	}
++	{
++		static u32 lastW[2] = { 0xdeadbeef, 0xdeadbeef };
++		u32 w0 = ReadMem32_nommu(0x8cee8090), w1 = ReadMem32_nommu(0x8cee8094);
++		if (w0 != lastW[0] || w1 != lastW[1])
++		{
++			fprintf(stderr, "WORD t=%.3f [0x8cee8090]=%08x %08x (was %08x %08x) irq bit %u pc=%08x\n", sh4_sched_now64() / 200e6, w0, w1, lastW[0], lastW[1], (u8)inter, Sh4cntx.pc);
++			lastW[0] = w0; lastW[1] = w1;
++		}
++	}
++	{
++		static int dumped = 0;
++		static const double when[] = { 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
++		double now = sh4_sched_now64() / 200e6;
++		if (dumped < 10 && now > when[dumped])
++		{
++			char fn[128]; snprintf(fn, sizeof fn, "/tmp/claude-1000/-home-dcampora-projects/5d01fcb5-2af7-4ddc-9eea-089108b0c634/scratchpad/fc_ram_%03d.bin", (int)when[dumped]);
++			FILE *f = fopen(fn, "wb"); if (f) { fwrite(&mem_b[0], 1, RAM_SIZE, f); fclose(f); }
++			fprintf(stderr, "DUMP %s pc=%08x fpscr=%08x\n", fn, Sh4cntx.pc, Sh4cntx.fpscr.full);
++			dumped++;
++		}
++		static u32 lastFp = 0xdeadbeef;
++		if (Sh4cntx.fpscr.full != lastFp) { fprintf(stderr, "FPSCR t=%.3f %08x -> %08x pc=%08x\n", now, lastFp, Sh4cntx.fpscr.full, Sh4cntx.pc); lastFp = Sh4cntx.fpscr.full; }
++	}
++	static unsigned cnt[3 * 32];
++	unsigned k = (inter >> 8) * 32 + (u8)inter;
++	cnt[k]++;
++	bool vb = (inter == holly_SCANINT1 || inter == holly_SCANINT2 || inter == holly_HBLank);
++	static u32 lastFlag = 0xdeadbeef;
++	u32 flag = ReadMem32_nommu(0x8c8a30c0), count = ReadMem32_nommu(0x8c8a30bc);
++	if (flag != lastFlag && !vb)
++		fprintf(stderr, "FLAG t=%.3f %08x -> %08x (count %u) at irq bit %u pc=%08x\n", sh4_sched_now64() / 200e6, lastFlag, flag, count, (u8)inter, Sh4cntx.pc);
++	if (!vb) lastFlag = flag;
++	if (cnt[k] <= 6 || (!vb && cnt[k] <= 400) || (vb && cnt[k] % 500 == 0))
++		fprintf(stderr, "IRQ t=%.3f type %u bit %2u n=%u pc=%08x flag=%x\n", sh4_sched_now64() / 200e6, inter >> 8, (u8)inter, cnt[k], Sh4cntx.pc, flag);
++}
+ void asic_RaiseInterrupt(HollyInterruptID inter)
+ {
++	dbgIrq(inter);
+ 	u8 type = inter >> 8;
+ 	u32 mask = 1 << (u8)inter;
+ 	switch(type)
 diff -u -r a/core/hw/sh4/interpr/sh4_interpreter.cpp b/core/hw/sh4/interpr/sh4_interpreter.cpp
---- a/core/hw/sh4/interpr/sh4_interpreter.cpp	2026-11-30 00:29:24.412780411 +0100
-+++ b/core/hw/sh4/interpr/sh4_interpreter.cpp	2026-11-30 00:29:24.414780414 +0100
+--- a/core/hw/sh4/interpr/sh4_interpreter.cpp	2026-11-30 03:56:32.238327057 +0100
++++ b/core/hw/sh4/interpr/sh4_interpreter.cpp	2026-11-30 03:56:32.240327075 +0100
 @@ -2,6 +2,10 @@
  	Highly inefficient and boring interpreter. Nothing special here
  */
@@ -12,7 +93,7 @@ diff -u -r a/core/hw/sh4/interpr/sh4_interpreter.cpp b/core/hw/sh4/interpr/sh4_i
  #include "types.h"
  
  #include "../sh4_interpreter.h"
-@@ -14,12 +18,72 @@
+@@ -14,12 +18,73 @@
  #include "debug/gdb_server.h"
  #include "../sh4_cycles.h"
  
@@ -29,7 +110,7 @@ diff -u -r a/core/hw/sh4/interpr/sh4_interpreter.cpp b/core/hw/sh4/interpr/sh4_i
 +bool fct_enabled = getenv("FCT_EVERY") != nullptr;
 +bool fct_on = false;
 +u32 fct_ea0, fct_eaN, fct_nea;
-+static u64 fct_total, fct_next, fct_left;
++u64 fct_total, fct_idle_n; static u64 fct_next, fct_left;
 +static FctRec *fct_buf; static size_t fct_idx, fct_cur;
 +static FILE *fct_file; static int fct_win;
 +extern Sh4OCache ocache;
@@ -46,6 +127,7 @@ diff -u -r a/core/hw/sh4/interpr/sh4_interpreter.cpp b/core/hw/sh4/interpr/sh4_i
 +	static const u64 len = (getenv("FCT_LEN") ? strtoull(getenv("FCT_LEN"), nullptr, 10) : 2000) * 1000ull;
 +	static const char *dir = getenv("FCT_DIR") ? getenv("FCT_DIR") : ".";
 +	if (!fct_buf) { fct_buf = (FctRec *)malloc(sizeof(FctRec) * 4000016); fct_next = (getenv("FCT_FIRST") ? strtoull(getenv("FCT_FIRST"), nullptr, 10) : 0) * 1000000ull; }
++	{ u32 pc0 = ctx->pc; if ((pc0 >> 8) == 0x8c6420 || (pc0 >> 8) == 0x8c6416 || (pc0 >> 8) == 0x8c0517) fct_idle_n++; }
 +	if (fct_on) {
 +		fct_total++;
 +		if (fct_left-- == 0) { fct_close(); fprintf(stderr, "FCT window %d closed\n", fct_win - 1); }
@@ -85,7 +167,7 @@ diff -u -r a/core/hw/sh4/interpr/sh4_interpreter.cpp b/core/hw/sh4/interpr/sh4_i
  	if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
  		throw SH4ThrownException(ctx->pc - 2, Sh4Ex_FpuDisabled);
  	OpPtr[op](ctx, op);
-@@ -49,6 +113,7 @@
+@@ -49,6 +114,7 @@
  			try {
  				do
  				{
@@ -94,8 +176,8 @@ diff -u -r a/core/hw/sh4/interpr/sh4_interpreter.cpp b/core/hw/sh4/interpr/sh4_i
  
  					ExecuteOpcode(op);
 diff -u -r a/core/hw/sh4/sh4_cache.h b/core/hw/sh4/sh4_cache.h
---- a/core/hw/sh4/sh4_cache.h	2026-11-30 00:29:24.431780446 +0100
-+++ b/core/hw/sh4/sh4_cache.h	2026-11-30 00:29:24.432780447 +0100
+--- a/core/hw/sh4/sh4_cache.h	2026-11-30 03:56:32.251327174 +0100
++++ b/core/hw/sh4/sh4_cache.h	2026-11-30 03:56:32.252327183 +0100
 @@ -1,3 +1,5 @@
 +#include <cstdio>
 +#include <cstdlib>
@@ -184,8 +266,8 @@ diff -u -r a/core/hw/sh4/sh4_cache.h b/core/hw/sh4/sh4_cache.h
  }
  
 diff -u -r a/core/hw/sh4/sh4_mem.cpp b/core/hw/sh4/sh4_mem.cpp
---- a/core/hw/sh4/sh4_mem.cpp	2026-11-30 00:29:24.419780424 +0100
-+++ b/core/hw/sh4/sh4_mem.cpp	2026-11-30 00:29:24.426780436 +0100
+--- a/core/hw/sh4/sh4_mem.cpp	2026-11-30 03:56:32.245327120 +0100
++++ b/core/hw/sh4/sh4_mem.cpp	2026-11-30 03:56:32.246327129 +0100
 @@ -290,6 +290,18 @@
  	return nullptr;
  }
