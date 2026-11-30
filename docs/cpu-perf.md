@@ -367,3 +367,20 @@ the flat-memory replay of section 1 above, FIPR_SER = 1; the replay sees the cac
 Cycles lost per ALUT saved (replay): the next-line prefetch gives 4.0 % (20 clocks) / 3.1 % (2 clocks) of the cycles for 246 ALUTs (all in `sh4_dcache`: 694 -> 448), i.e. 0.014 % per ALUT; the pipelined FP
 arithmetic gives 13.5 % for roughly 100 ALUTs (0.1 % per ALUT or better); the whole overlap 21 % for 416 (0.05 %); the 2-way instruction cache, the early release and the 2-clock stores cost 5 ALUTs in sh4_top
 and about 30 in `dc_sdram` together. So the prefetch is the one piece worth cutting for area (the memory-side model of `cpu-mem` gives it 5.5-9 % on the SDRAM controller's real timing, the flat replay 3-4 %).
+
+Fits of the merge (whole Pocket build, FIPR_SER = 1, real AICA, router MAXIMUM; worst slack of the 16 analyses; "full" = prefetch on, "nopf" = `NOPF=1`):
+
+| tag / seed | tree | ALMs | worst slack | worst path |
+|---|---|---|---|---|
+| mg1 51001 | full | 18,222 (99 %) | -0.558 | GPU `isp_tile` `w_seg -> w_y` |
+| mg3 52001 | nopf | 18,152 | -0.469 | FPU `st -> pend` (fixed: the scoreboard is cleared by the loads' / quick / pipelined writes only) |
+| mg6 55001 | nopf | 18,152 | -0.022 | GPU `tsp_tcache` (0 C only; 85 C clean) |
+| mg7 55002 | full | 18,242 (99 %) | -0.468 | |
+| mg8 56001 | nopf | 18,156 | -0.702 | `tv_p`, `e.fcl -> FMA in1` (fixed: registered E-stage selects `e.fxq / fsf / fsm`) |
+| mg9 57001 | nopf | 18,209 | -0.345 | |
+| mg11 59001 | nopf (final RTL) | 18,179 | -0.284 | integer `e.vba -> m.t_val` (not changed here) |
+| mg12 59002 | nopf (final RTL) | 18,189 | -0.267 | |
+| mg13 60001 | nopf (final RTL) | 18,153 | -1.870 | |
+
+The full merge fits the device (18,222 - 18,242 ALMs of 18,480, 99 %); without the prefetch about 70 ALMs less. Closure is the problem, as for either branch alone: the failing paths are the GPU's, the CPU's integer
+write-back paths (`e.vba / m_p0.data -> m.t_val`) and the instruction-cache RAM's write enable, not the FPU after the two timing fixes above.
