@@ -78,6 +78,15 @@ _start:
         or      r10,r4
         mov.w   r3,@r4
         mov.l   @r4,r5
+        LIT32   r3,0xE01F               /* mov #31,r0 */
+        LIT32   r4,0xA0000000
+        or      r11,r4
+        mov.w   r3,@r4
+        LIT32   r3,0xE020               /* mov #32,r0 */
+        LIT32   r4,0xA0000000
+        or      r12,r4
+        mov.w   r3,@r4
+        mov.l   @r4,r5
         mov.l   @r8,r0
         mov     r0,r9
         mov.l   ici_v,r0
@@ -89,10 +98,13 @@ _start:
         nop
         jsr     @r11
         nop
-        CK      21,14
+        CK      31,14
         jsr     @r10
         nop
         CK      30,15
+        jsr     @r12
+        nop
+        CK      32,16
         pass
         .align  2
 exit_a: .long   EXITA
