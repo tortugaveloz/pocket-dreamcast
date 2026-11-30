@@ -85,7 +85,12 @@ module sh4_top #(
 `else
   localparam int ISETB = 7;                     // 2 ways x 128 sets = 8 KiB
 `endif
-  sh4_icache #(.IWAYS(2), .ISETB(ISETB)) ic (.clk, .rst, .ice(ccr_ice), .ici(ici_pulse),
+`ifdef ICACHE_DM16
+  sh4_icache #(.IWAYS(1), .ISETB(9)) ic (                // (timing) direct mapped, 512 sets = 16 KiB: no way to choose between the tag compare and the fetch queue
+`else
+  sh4_icache #(.IWAYS(2), .ISETB(ISETB)) ic (
+`endif
+    .clk, .rst, .ice(ccr_ice), .ici(ici_pulse),
     .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_burst(i_rd_burst), .rd_ready(i_rd_ready),
     .rd_valid(i_rd_valid), .rd_data, .rd_last(i_rd_last));
