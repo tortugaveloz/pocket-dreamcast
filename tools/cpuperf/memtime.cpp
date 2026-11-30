@@ -106,7 +106,8 @@ struct Var {
     int ldrain = 6;              // extra cycles a miss waits for the dc_top write queue after the buffer is empty
     int dsb = 0;                 // D stream buffer: lines kept ahead of a missing line (prefetched into a buffer, copied into the cache when used)
     int Psb = 10;                // a miss served from the stream buffer: copy + replay
-    bool dpf = false;            // tagged next-line prefetch of the operand cache (the bus time is charged)
+    bool dpf = false; bool dseq = false;     // dseq: only a demand miss to the line after the previous demand miss starts a prefetch (a stream)
+               // tagged next-line prefetch of the operand cache (the bus time is charged)
     int Pline = 25;              // bus occupancy of a line fill (first beat + 16 words)
     int sqb = 12;                // cycles a store-queue burst blocks the CPU's stores (PREF issue ... end)
 };
@@ -121,7 +122,7 @@ static Stats run(const Var &V, const std::vector<std::string> &files)
     for (auto &fn : files) {
         FILE *f = fopen(fn.c_str(), "rb"); if (!f) { perror(fn.c_str()); exit(2); }
         dc.inval_all(); ic.inval_all();
-        double t = 0; std::deque<double> wb; double wb_last = 0; u32 wb_tail_beat = ~0u; double wb_tail_issue = 0; double sq_busy_until = 0; double bus_free = 0; std::deque<std::pair<u32, double>> sbq;
+        double t = 0; std::deque<double> wb; double wb_last = 0; u32 wb_tail_beat = ~0u; double wb_tail_issue = 0; double sq_busy_until = 0; double bus_free = 0; u32 last_miss = 0; std::deque<std::pair<u32, double>> sbq;
         std::vector<Rec> buf(1 << 16); size_t n;
         bool have = false; u32 lastpc = 0, lastw = ~0u; Dec pd; bool pdv = false;       // previous instruction decoded
         int pb_kind = 0, pb_slots = 0; bool pb_back = false;
@@ -207,7 +208,8 @@ static Stats run(const Var &V, const std::vector<std::string> &files)
                         if (pa >= 0x0C000000 && pa < 0x0D000000) { u32 rr = pa & 0xFFFFFF; bank = (rr >> 11) & 1; row = rr >> 12; if (open_row[bank] != row) { pen += V.PdRow; open_row[bank] = row; } }
                         t += pen; dc.fill(pa); S.c_dmiss += (u64)(t - s1);
                         if (V.dsb) { bus_free = std::max(bus_free, t - 8); sbq.clear(); u32 nx = (pa >> 5) + 1; for (int q = 0; q < V.dsb; q++) { bus_free += V.Pline; sbq.push_back({nx++, bus_free}); S.npf++; } }
-                        if (V.dpf) { bus_free = t - 8; u32 nx = pa + 32; if (!dc.has(nx)) { dc.fill(nx); int j = dc.find(nx); dc.rdy[j] = bus_free + V.Pline; dc.pfb[j] = 1; bus_free += V.Pline; S.npf++; } }
+                        bool seqm = (pa >> 5) == last_miss + 1; last_miss = pa >> 5;
+                        if (V.dpf && (!V.dseq || seqm)) { bus_free = t - 8; u32 nx = pa + 32; if (!dc.has(nx)) { dc.fill(nx); int j = dc.find(nx); dc.rdy[j] = bus_free + V.Pline; dc.pfb[j] = 1; bus_free += V.Pline; S.npf++; } }
                     }
                 } else if (r.kind == K_ST) {
                     u32 r3 = a >> 29, pa = a & 0x1FFFFFFF;
@@ -250,6 +252,7 @@ int main(int argc, char **argv)
     { Var v = mk("ideal memory (no miss, no store stall)"); v.Pd = 0; v.PdRow = 0; v.Pi = 0; v.Pu = 0; v.Pu_reg = 0; v.Pu_vram = 0; v.Pu_other = 0; v.W = 0; v.sqb = 0; v.ldrain = 0; v.dkb = 1024; v.ikb = 1024; V.push_back(v); }
     { Var v = mk("D 32K 2-way"); v.dkb = 32; v.dways = 2; V.push_back(v); }
     { Var v = mk("D 16K DM + tagged next-line prefetch"); v.dpf = true; V.push_back(v); }
+    { Var v = mk("D 16K DM + tagged prefetch after a sequential miss"); v.dpf = true; v.dseq = true; V.push_back(v); }
     { Var v = mk("D 16K 2-way + tagged next-line prefetch"); v.dpf = true; v.dways = 2; V.push_back(v); }
     { Var v = mk("D stream buffer 1 line"); v.dsb = 1; V.push_back(v); }
     { Var v = mk("D stream buffer 2 lines"); v.dsb = 2; V.push_back(v); }

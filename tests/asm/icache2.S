@@ -33,31 +33,41 @@ _start:
         or      r12,r4
         mov.w   r3,@r4
         mov.l   @r4,r5                  /* (the stores have been issued) */
-        /* C: both still stale: two ways */
+        /* C: both still stale (two ways); f0 is used last, so f1 is the least recently used */
         jsr     @r10
         nop
         ckI     r0,10,3
         jsr     @r11
         nop
         ckI     r0,11,4
-        /* D: f2 is new code (never cached), fills the way of the least recently used (f0) */
+        jsr     @r10
+        nop
+        ckI     r0,10,5
+        /* D: f2 is new code (never cached): it fills the way of f1 */
         jsr     @r12
         nop
-        ckI     r0,22,5
-        /* E: f1 still cached (stale), then f0 was evicted: new code */
-        jsr     @r11
-        nop
-        ckI     r0,11,6
+        ckI     r0,22,6
+        /* E: f0 is still cached (stale); f1 was evicted: its new code (and f2, the least recently used, goes) */
         jsr     @r10
         nop
-        ckI     r0,20,7                 /* evicted f2's way (LRU after E); f0 is fetched again, new */
-        /* G: f1 (older) is still there: stale, f0 now cached with the new code */
+        ckI     r0,10,7
         jsr     @r11
         nop
-        ckI     r0,11,8
+        ckI     r0,21,8
+        /* F: f0 and f1 are cached; f2 misses again and takes f0's way (f1 was used last) */
         jsr     @r10
         nop
-        ckI     r0,20,9
+        ckI     r0,10,9
+        jsr     @r11
+        nop
+        ckI     r0,21,11
+        jsr     @r12
+        nop
+        ckI     r0,22,12
+        /* G: f0 was evicted: new code */
+        jsr     @r10
+        nop
+        ckI     r0,20,13
         /* H: ICI drops everything: f1 new */
         mov.l   @r8,r0
         mov     r0,r9
@@ -70,7 +80,7 @@ _start:
         nop
         jsr     @r11
         nop
-        ckI     r0,21,10
+        ckI     r0,21,14
         pass
         .align  2
 exit_a: .long   EXITA

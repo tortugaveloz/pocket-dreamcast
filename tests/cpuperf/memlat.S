@@ -6,6 +6,7 @@
  *   t5  code: 4 KiB of nops executed twice        t6  uncached loads (P2)
  *   t7  eight stores to one line, repeated        t8  store-queue bursts (8 words + PREF)
  *   t9  loads that miss, stride 32, with 4 ALU instructions between (the miss behind independent work)
+ *   t11 a stream of loads, one line (8 words) an iteration, over fresh memory
  *   t10 two routines of one line each, 8 KiB apart, called in turn (instruction-cache conflicts)
  */
         .text
@@ -168,6 +169,32 @@ t10_loop:
         .global t10_end
 t10_end:
         nop
+/* t11: a stream of loads, a line (8 words) a iteration, over fresh memory (next-line prefetch) */
+        mov.l   a_ram8, r4
+        mov.l   c_n128, r5
+        .global t11_loop
+t11_loop:
+        mov.l   @r4+, r0
+        add     r0, r1
+        mov.l   @r4+, r0
+        add     r0, r1
+        mov.l   @r4+, r0
+        add     r0, r1
+        mov.l   @r4+, r0
+        add     r0, r1
+        mov.l   @r4+, r0
+        add     r0, r1
+        mov.l   @r4+, r0
+        add     r0, r1
+        mov.l   @r4+, r0
+        add     r0, r1
+        mov.l   @r4+, r0
+        add     r0, r1
+        dt      r5
+        bf      t11_loop
+        .global t11_end
+t11_end:
+        nop
 /* exit */
         mov.l   a_exit, r0
         mov     #0, r1
@@ -182,6 +209,8 @@ a_ram4: .long 0x8C140000
 a_ram5: .long 0x8C160000
 a_ram6: .long 0x8C170000
 a_ram7: .long 0x8C180000
+a_ram8: .long 0x8C1C0000
+c_n128: .long 128
 a_p2:   .long 0xAC190000
 a_sq:   .long 0xE0000000
 a_exit: .long 0xBFFF0000

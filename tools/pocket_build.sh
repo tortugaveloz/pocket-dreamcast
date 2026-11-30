@@ -32,6 +32,7 @@ if [ -z "$AICA_NULL" ]; then
   [ "${CUT_ISPL1:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "ISP_L1=1"' >> $D/project/dreamcast.qsf           # the ISP at one pixel a clock
   [ "${CUT_MODVOL:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NOMODVOL=1"' >> $D/project/dreamcast.qsf    # no modifier volumes
 fi
+[ -n "$ICACHE16" ] && echo 'set_global_assignment -name VERILOG_MACRO "ICACHE16=1"' >> $D/project/dreamcast.qsf   # a 16 KiB 2-way instruction cache (default 8 KiB 2-way)
 [ -n "$DBG_AUD" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_AUD=1"' >> $D/project/dreamcast.qsf   # eight flags of the sound block as squares over the picture
 [ -n "$DBG_AUDPC" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_AUDPC=1"' >> $D/project/dreamcast.qsf   # the sound block flags and two samples of the PC as squares over the picture
 [ -n "$PRSP" ] && echo 'set_global_assignment -name VERILOG_MACRO "PRSP=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC) the PRS probe of the SH4 core
