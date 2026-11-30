@@ -69,7 +69,10 @@ cache invalidate pulse `oc_inv` (end of a GD DMA), `sleeping`. `dc_top` orders a
 | read of an uncached register (SB_ISTNRM) | 17.00 | 25.00 (+8.0) | 22.50 | 20.00 |
 
   Each read pays about 8 console clocks (4 for the request, 4 for the answer: two flops, the output register and the alignment of the two clocks).
-  Stores are posted: the store loop is nearly unaffected.
+  Stores are posted: the store loop is nearly unaffected. The two output registers (console side `o_d`, CPU side `c_rd_*`) cost 1.8 of the 8 clocks (tried: both
+  removed, the queue's read port straight into `dc_top` and into the CPU's cache fill: miss kernel 48.45 at CPU 100, 45.44 at 111.1, 44.0 at 125; not kept: those
+  paths would start in the MLAB read of the Gray-pointer compare in both timing-critical domains). The rest is the two synchroniser flops of each direction
+  (about 3 clocks each way): below about 6 clocks a crossing between these two clocks cannot go without leaving the two-flop rule.
 
 ### 4. Is a faster CPU worth the crossing? (Sonic Adventure)
 
