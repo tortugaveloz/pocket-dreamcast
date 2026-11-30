@@ -31,6 +31,7 @@ module isp_tile #(
     parameter int L        = 2,                 // pixels a clock: 2, 4 or 8 (2 in the chip: docs/gpu.md 4.4)
     parameter bit AUTOSORT = 1'b1,              // translucent autosort passes (candidate buffers)
     parameter bit MODVOL   = 1'b1,              // modifier volumes (the parity and shadow buffers)
+    parameter bit SKIP     = 1'b1,              // the rasteriser leaves a row as soon as the rest of it is outside an edge (docs/gpu-perf.md); 0: the serpentine walk of the whole box
     parameter int AW       = $clog2(1024 / L)   // address bits of a lane's bank
 ) (
     input  logic        clk,
@@ -335,6 +336,7 @@ module isp_tile #(
     // left on odd ones (no row-start values to keep)
     // =====================================================================================================
     logic w_v, w_dir;
+    logic signed [EW-1:0] rs_e [3], rs_z;       // SKIP: the first sample of the row (every row is walked left to right)
     logic [4:0] w_y, w_y1;
     logic [SW-1:0] w_seg, w_seg0, w_seg1;
     logic signed [EW-1:0] w_e [3], w_z;
@@ -364,9 +366,14 @@ module isp_tile #(
     // the buffers' read address is taken at the end of S1 and they are written at the end of S4: a segment waits while
     // one of the three ahead of it is to the same word
     wire hazard = (s1_v && s1_a == w_a) || (s2_v && s2_a == w_a) || (s3_v && s3_a == w_a);
-    wire w_adv  = w_v && !hazard;
-    wire w_rowend = w_dir ? (w_seg == w_seg0) : (w_seg == w_seg1);
-    wire w_last = w_rowend && (w_y == w_y1);
+    // SKIP: the edge functions fall along a row where their step in x is negative: a segment already outside such an edge is outside it to the end of the row, and the triangle is convex,
+    // so the rest of the row is not walked (the segment is not offered either)
+    wire skip_row = SKIP && w_v && ((w_edx[0][24] && w_e[0][EW-1]) || (w_edx[1][24] && w_e[1][EW-1]) || (w_edx[2][24] && w_e[2][EW-1]));
+    wire w_adv  = w_v && (!hazard || skip_row);
+    wire w_iss  = w_adv && !skip_row;                                      // a segment goes into S1
+    wire w_rowend = SKIP ? (w_seg == w_seg1) : (w_dir ? (w_seg == w_seg0) : (w_seg == w_seg1));
+    wire w_rdone = w_rowend || skip_row;
+    wire w_last = w_rdone && (w_y == w_y1);
     assign ro_take = ro_v && (!w_v || (w_adv && w_last));
 
     always_ff @(posedge clk) begin
@@ -374,7 +381,7 @@ module isp_tile #(
         else if (ro_take) begin
             w_v <= 1'b1; w_dir <= 1'b0;
             w_y <= ro_by0; w_y1 <= ro_by1; w_seg <= ro_seg0; w_seg0 <= ro_seg0; w_seg1 <= ro_seg1;
-            w_e <= ro_e; w_z <= ro_z;
+            w_e <= ro_e; w_z <= ro_z; rs_e <= ro_e; rs_z <= ro_z;
             for (int e = 0; e < 3; e++) begin w_edx[e] <= {ro_ea[e], 4'b0}; w_edy[e] <= {ro_eb[e], 4'b0}; end
             {w_ze, w_dzx, w_dzy, w_tag, w_cmp, w_zwd} <= {ro_meta[MW-1 -: 8], ro_meta[MW-41 -: 34], ro_meta[MW-75 -: 34],
                                                           ro_meta[27:4], ro_meta[3:1], ro_meta[0]};
@@ -384,7 +391,11 @@ module isp_tile #(
             if (ro_mv) w_cmp <= 3'd6;
         end else if (w_adv) begin
             if (w_last) w_v <= 1'b0;
-            else if (w_rowend) begin
+            else if (SKIP && w_rdone) begin
+                w_y <= w_y + 1'b1; w_seg <= w_seg0;
+                for (int e = 0; e < 3; e++) begin w_e[e] <= rs_e[e] + EW'(w_edy[e]); rs_e[e] <= rs_e[e] + EW'(w_edy[e]); end
+                w_z <= rs_z + EW'(w_dzy); rs_z <= rs_z + EW'(w_dzy);
+            end else if (w_rowend) begin
                 w_y <= w_y + 1'b1; w_dir <= ~w_dir;
                 for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] + EW'(w_edy[e]);
                 w_z <= w_z + EW'(w_dzy);
@@ -404,7 +415,7 @@ module isp_tile #(
     always_ff @(posedge clk) begin
         if (rst) s1_v <= 1'b0;
         else begin
-            s1_v <= w_adv;
+            s1_v <= w_iss;
             s1_a <= w_a; s1_ze <= w_ze; s1_tag <= w_tag; s1_cmp <= w_cmp; s1_zwd <= w_zwd; s1_mv <= w_mv;
             for (int i = 0; i < L; i++) begin
                 logic signed [EW-1:0] e0, e1, e2, z;
