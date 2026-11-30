@@ -72,6 +72,8 @@ vmem_long_beats @@ dc_vmem.sv @@ vram_rd_long && vram_rd_v32 ? 5'd31 : 5'd3 @@ v
 vmem_long_idx @@ dc_vmem.sv @@ j_idx <= {vram_rd_addr[22:8], 6'b000000}; @@ j_idx <= {vram_rd_addr[22:8], 6'b000010}; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_long_kv @@ dc_vmem.sv @@ if (kvq && kq >= need) @@ if (kq >= need) @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 vmem_long_end @@ dc_vmem.sv @@ if (nb == 5'd0) vst <= c_long ? V_RUN : V_IDLE; @@ if (nb == 5'd0) vst <= V_IDLE; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
+vmem_burst_flag_all @@ dc_vmem.sv @@ vst <= (vram_rd_burst && vram_rd_v32) ? V_LW : V_RUN; @@ vst <= V_LW; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
+vmem_burst_c_long_all @@ dc_vmem.sv @@ c_long <= vram_rd_burst && vram_rd_v32; @@ c_long <= vram_rd_burst; @@ vmem VFLAGS_V=-GN_RAND=150 @@ ./build_vmem/Vtb_vmem
 
 discfeed_run_wrap @@ ../soc/dc_discfeed.sv @@ run <= (11'(left) > room) ? room[6:0] : left; @@ run <= left; @@ discfeed @@ for s in 1 2 3; do ./build_discfeed/Vdiscfeed_top $s 80 1 | grep -q PASS || exit 1; donesdram_row_follow_master_off @@ dc_sdram.sv @@ else if (m_bank == 2'(b)) row[b] <= m_row; @@ else if (1'b0) row[b] <= m_row; @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
 sdram_row_follow_slave_off @@ dc_sdram.sv @@ if (b == 3 && s_v) row[3] <= s_row; @@ if (1'b0) row[3] <= s_row; @@ sdram @@ for s in 1 2 3; do ./build_sdram/Vdc_sdram $s 100000 || exit 1; done
