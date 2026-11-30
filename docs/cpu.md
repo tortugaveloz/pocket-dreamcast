@@ -48,7 +48,10 @@ Real SH-4: five integer stages, two instructions per cycle. Here seven stages in
 * **Late selects at the end.** The DEC fields are formed for the plain decode and for the sequence step in parallel and the
   multi-micro-op flag (a flat function of the opcode) selects last; the EX result is an AND-OR of the adder, shifter, other ALU,
   control-register and address results with a one-hot select decided at issue; the SHAD/SHLD shift amount is prepared at issue.
-* **Pipelined units.** FPU and multiplier units are pipelined (FMA 7 stages, dot 8, FLOAT/FTRC 3, MAC 4); see fpu.md.
+* **Pipelined units.** FPU and multiplier units are pipelined (FMA 7 stages, dot 8, FLOAT/FTRC 4, MAC 4); see fpu.md.
+* **Overlapped FP issue** (branch `cpu-pipe`, docs/cpu-perf.md 6): FP loads / stores / moves and the single-precision arithmetic of the pipelined units issue back to back; the
+  issue stage asks the FPU (`hz`) which checks a scoreboard of the FPRs / FPUL with a write in flight and a calendar of the FPR write port. FDIV, FSQRT, FIPR, FTRV, FSCA, FCMP in
+  PR = 1, FPSCR transfers and everything with exceptions enabled stay exclusive. `h_mf & e_ld` still keeps irreversible FP starts and multiplies out of the shadow of a load.
 
 ### 1.2 Latencies and cycle counts
 
@@ -74,6 +77,7 @@ The penalties below are read off the pipeline (they add up to the kernel counts 
 | | Real SH-4 (Table 8.3) | Here |
 |---|---|---|
 | ALU result to next instruction | 1 | 1 (forwarding E to E) |
+| FP instruction to the next independent FP instruction (FMOV, FADD, FMUL ...) | 1 | 1 (overlapped issue; dependent: FMA 9 / FLOAT 5 / FP load 4 clocks until the next reader issues) |
 | MOV Rm,Rn | 0 | 1 |
 | load to use | 2 | 2 (one bubble) |
 | CMP, then BT/BF | 1 | 1 |

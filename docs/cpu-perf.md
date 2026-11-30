@@ -96,3 +96,46 @@ the cutscenes and the start of the Chaos 0 scene (4 of the 19 windows are from t
   (a negative index carries out of the low 16 bits). Sonic's QACR0/QACR1 set-up (`0x8c09e7b2`) uses exactly that, so the store was not treated as an on-chip register
   access. (The BIOS has set QACR before, so it did no visible harm so far.) Test `tests/asm/creg_predec.S`.
 * HLE BIOS calls (`0x085b` traps of Flycast's HLE BIOS at 0x8c001006 etc.) and interrupt handlers end a replay window; the tool stops there (`+stopdiv`).
+
+## 6. What was changed: overlapped FP issue (measured on the same 9.36 M instructions)
+
+The measurement of section 2 said the FPU's one-operation-at-a-time rule was 40 % of the cycles, so that is what was changed (`rtl/sh4_fpu.sv`, `rtl/sh4_pkg.sv`
+`fp_class` / `fp_flags`, `rtl/sh4_core.sv`):
+
+* Every FP-class micro-op has a class decided at decode: **quick** (FMOV load / store / register move, FNEG FABS FLDI0 FLDI1 FLDS FSTS, LDS / STS FPUL,
+  FRCHG FSCHG), **pipelined** (FADD FSUB FMUL FMAC FLOAT FTRC FCMP, single precision, no exception possible) or **exclusive** (FDIV FSQRT FSRRA FIPR FTRV
+  FSCA FCNV*, FPSCR transfers, anything with PR = 1 or with exceptions enabled: as before, alone in the FPU).
+* Quick and pipelined operations issue back to back. The issue stage checks a **scoreboard** (`pend`: one bit per physical FPR, one for FPUL; set at issue,
+  cleared when the write lands; a flush clears the entries of the operations it kills) for read-after-write and write-after-write, and a **write calendar**
+  (`cal`: the single FPR write port is promised at issue for the clock the result lands: FP load issue + 3, quick result + 2, FMA + 8, FLOAT / FTRC + 5).
+  Exclusive operations wait for an idle FPU (no pending writes) and block younger FP instructions until they are done.
+* The FMA / FLOAT units now start in E (they take operands straight from the read-port register `qr`; FMAC reads FR0, FRm, FRn on ports 0, 1, 2): one clock less
+  latency (FADD / FMUL 10 -> 9, FLOAT / FTRC 14 -> 12 per dependent iteration) and no second operand register. A flush in the clock of the start cannot reach
+  the units; the operation is dropped by its tag (`ft_v`, `mt_v`) and, as before, nothing is issued behind a load in E (`h_mf & e_ld`).
+* FP loads, stores and FPUL transfers no longer count as "irreversible starts" for that rule (they are plain memory / control-register micro-ops).
+
+Result (`tools/replay_run.sh`, same windows, same instructions, the RTL still follows the Flycast trace):
+
+| | before (5b1676e) | after | change |
+|---|---|---|---|
+| CPI, `+rlat=20` | 3.715 | **2.923** | -21.3 % cycles |
+| CPI, `+rlat=2` | 3.229 | **2.426** | -24.9 % cycles |
+| FP stalls (all kinds) | 40.0 % of cycles (14.9 M) | 22.1 % of cycles (6.05 M cycles: -59 %) | |
+| FP load / store / move: cycles per instruction | 4.5 / 4.5 / 5.6 | 1.8 / 2.0 / 3.4 | |
+| FMUL / FADD: cycles per instruction | 7.6 / 7.2 | 4.4 / 5.5 | |
+| FCMP/GT: cycles per instruction | 8.4 | 8.3 | (waits on its operands, which are mostly just computed) |
+
+What is left of the FP stalls (percent of the new cycles): an exclusive operation in flight 9.0 % (FDIV 4.1, FTRV / FIPR 3.6, FSCA 0.6, FSQRT / FSRRA 0.6), operands still being
+written (dependent FP chains, FMA latency 9) 11.6 %, exclusive operation waiting for older writes 1.1 %, write slot taken 0.45 %.
+
+`tools/bench_fp.sh` (cycles per iteration of a loop with the operation, dependent chain), before -> after: FADD / FMUL / FMAC 10 -> 9, FLOAT + FTRC 14 -> 12, FDIV 32 -> 32, FSQRT 31 -> 31,
+FIPR 12 -> 12, FTRV 15 -> 15, FMOV load + store 9 -> 9. `tools/bench.sh` (integer kernels) is unchanged.
+
+Verification (all on the final RTL unless noted): `tools/regress.sh` (full set of system tests, random integer and FP programs vs qemu / ISS, FP directed tests): pass;
+`tools/diff_fp.sh` (new): 1,000 random FP programs with many quick operations between arithmetic (`FPMIX=q`), plain, with data / bus waits, with caches, run on the old and the new RTL:
+the dumps (FR0-FR15, FPUL, T, FPSCR flags) are identical (the FPSCR *cause* field is the flags of the operation that completed last: with overlapped results that is not always the
+last in program order; the accumulated flag bits are identical); mutation harness `tools/fpu_ovl_mutations.txt` (10 mutations, `tools/mutate.sh`, test `fpd`): see the end of this file.
+
+Tried or measured and not done: a radix-2 divider doing two iterations per clock (FDIV 32 -> 20 cycles) is +160 ALMs and misses 100 MHz by 1.9 ns (unit fit, seed 1: 467 ALMs, -1.90 ns);
+a result bypass from the FPR write port to the issue-stage read (one clock less per dependent FP operation, est. 2 % of cycles) needs about 150 ALMs; dynamic branch prediction: 83 % of the
+EX redirects are forward BT / BF that are taken (BF forward 78 % taken, BT forward 67 %), but a predicted-taken branch still costs 2 bubbles, so the gain is about 0.4 % of cycles.

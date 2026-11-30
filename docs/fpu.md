@@ -99,33 +99,30 @@ Behaviour fixed by this design where the manual leaves room or the real unit dif
 
 ## Performance (RTL, 100 MHz)
 
-The FPU takes **one FP-class instruction at a time**: a younger FP instruction waits until the previous one has completed
-and its register write has landed; integer instructions run in the shadow of an FP computation. `tools/bench_fp.sh`
-(cycles per iteration of the loop `op; dt; bf`, ideal memory; the loop's backward BF costs 2 of them):
+**Overlapped issue** (branch `cpu-pipe`, docs/cpu-perf.md 6): quick operations (FMOV, FNEG, FABS, FLDI0/1, FLDS, FSTS, LDS/STS FPUL, FRCHG, FSCHG) and the pipelined single-precision
+operations (FADD FSUB FMUL FMAC FLOAT FTRC FCMP with PR = 0, DN = 1 and no enable bit) issue one per clock while the registers they read or write are not being written by an
+operation in flight; every other operation (FDIV FSQRT FSRRA FIPR FTRV FSCA FCNVSD FCNVDS, FPSCR transfers, PR = 1, exceptions enabled) is exclusive: it waits for an idle FPU and blocks the
+younger FP instructions until it is done. In the issue stage `sh4_fpu.sv` keeps `pend` (a bit per physical FPR and one for FPUL, set at issue, cleared when the write lands, cleared by a flush for the
+operations it kills) and `cal` (the one FPR write port is reserved at issue for the clock a result lands: FP load issue + 3, quick result + 2, FMA + 8, FLOAT / FTRC + 5), and the pipelined units start in E with
+the operands in `qr` (FMAC: FR0, FRm, FRn on read ports 0, 1, 2). Results: `tools/diff_fp.sh` against the one-at-a-time FPU (identical FR / FPUL / T / flags), `tools/fpu_ovl_mutations.txt`.
 
-| Operation | cycles per iteration, `FIPR_SER = 0` | `FIPR_SER = 1` | before this version | Real SH-4 (Table 8.3), cycles at 200 MHz: issue / latency |
+`tools/bench_fp.sh` (cycles per iteration of the loop `op; dt; bf`, ideal memory, dependent chain; the loop's backward BF costs 2 of them), one-at-a-time -> overlapped:
+
+| Operation | cycles per iteration, `FIPR_SER = 0` | `FIPR_SER = 1` | one-at-a-time | Real SH-4 (Table 8.3), cycles at 200 MHz: issue / latency |
 |---|---|---|---|---|
-| FADD, FSUB, FMUL, FMAC | 10 | 10 | 17 | 1 / 3-4 |
-| FDIV | 32 | 32 | 37 | 1 (but 12-13 busy) / 12-13 |
-| FSQRT | 31 | 31 | 36 | 1 / 11-12 |
-| FLOAT + FTRC (two instructions) | 14 | 14 | 19 | 1 / 3-4 each |
-| FIPR | 12 | 23 | 18 | 1 / 4-5 |
-| FTRV | 15 | 26 | 22 | 1 (4 busy) / 5-8 |
-| FMOV load + store of one word | 9 | 9 | 11 | 1 / 2 |
+| FADD, FSUB, FMUL, FMAC | 9 | 9 | 10 | 1 / 3-4 |
+| FDIV | 32 | 32 | 32 | 1 (but 12-13 busy) / 12-13 |
+| FSQRT | 31 | 31 | 31 | 1 / 11-12 |
+| FLOAT + FTRC (two instructions) | 12 | 12 | 14 | 1 / 3-4 each |
+| FIPR | 12 | 23 | 12 | 1 / 4-5 |
+| FTRV | 15 | 26 | 15 | 1 (4 busy) / 5-8 |
+| FMOV load + store of one word | 9 | 9 | 9 | 1 / 2 |
 
-With FPSCR.PR = 1 (the same loop, `fadd dr2,dr0` / `fdiv dr2,dr0`; measured once, not part of `tests/bench_fp`):
-FADD 12 cycles (before: 18), FDIV 34 (before: 38): one cycle for the operand conversion, one for the second result word.
-Since then the conversion was split around a register for timing (classification, then rounding and packing: one more cycle
-for every PR = 1 operation with converted operands) and FLOAT / FTRC got a fourth stage (one more cycle each); the table
-above has the current numbers.
+(The `FIPR_SER = 1` column is the old measurement; the build with the serial FIPR was not re-measured.) A dependent chain still costs about 9 clocks per FP operation (FMA: start in E, 7 register
+stages, write; the next reader issues in the following clock); independent operations and FP loads / stores / moves now overlap: on 9.4 M instructions of real Sonic Adventure code the FP stalls fell from 40 % to 22 % of the cycles
+and the CPI from 3.72 to 2.92 (docs/cpu-perf.md). The FPSCR *cause* field is the flags of the operation that completed last (with overlapped results not always the last in program order).
 
-An FP operation therefore costs about 5-6x the real chip's time for a dependent chain (about 9 cycles at 100 MHz against 3-4 at
-200 MHz) and, because nothing overlaps, more than that in throughput for independent operations. This is the largest
-performance risk of the CPU: a Dreamcast game spends a large share of its time in FIPR / FTRV / FMAC / FADD sequences. What it
-would take: a scoreboard on the 32 registers, a write-back calendar, and operand reads for pairs of FP instructions so that
-the pipelined units (which accept one operation per cycle) overlap independent operations; none of that was built.
-Where the latency goes (FADD): issue, E, the start (the flush decision), 7 FMA stages, the write. FIPR_SER = 1: four
-dependent FMA steps 4 cycles apart (the sum of a step is fed back from the normalisation stage, before rounding).
+What a dual-issue, 3-4 clock FPU would still do better: FDIV / FSQRT (29 clocks here against 12-13 at twice the clock), FIPR / FTRV occupying the FPU for 12-15 clocks, the 9-clock FMA latency.
 
 ## Area of the options (stage B)
 
