@@ -540,9 +540,10 @@ module gpu_ta import gpu_ta_pkg::*; (
     end
 
     // ---------------------------------------------------------------- the record's beats to video memory (bursts of four)
-    logic [3:0]  f_wp, f_rp, wbi;
-    logic [4:0]  f_cnt;
-    logic [63:0] f_q;
+    // (room for two records: the next record's beats go in while the last one's bursts drain; each beat carries its address)
+    logic [4:0]  f_wp, f_rp; logic [3:0] wbi, ebc;
+    logic [5:0]  f_cnt;
+    logic [83:0] f_q;
     logic        wburst;
     logic [1:0]  wbn;
     logic [15:0] eblk;                          // the record's block
@@ -570,19 +571,19 @@ module gpu_ta import gpu_ta_pkg::*; (
         if (rst || list_init || list_cont) begin sfw <= '0; sfr <= '0; sfn <= '0; sfpend <= 1'b0; sq_v <= 1'b0; end
     end
     wire         f_pop = wburst && vm_ready;
-    gpu_sdpram #(.W(64), .D(16)) u_fifo (.clk(clk), .we(eb_v), .wa(f_wp), .wd(eb), .ra(f_pop ? f_rp + 4'd1 : f_rp), .q(f_q));
+    gpu_sdpram #(.W(84), .D(32)) u_fifo (.clk(clk), .we(eb_v), .wa(f_wp), .wd({eblk, ebc, eb}), .ra(f_pop ? f_rp + 5'd1 : f_rp), .q(f_q));
     logic        emit_start;
     always_ff @(posedge clk) begin
-        if (eb_v) f_wp <= f_wp + 4'd1;
-        if (f_pop) begin f_rp <= f_rp + 4'd1; wbi <= wbi + 4'd1; wbn <= wbn + 2'd1; if (wbn == 2'd3) wburst <= 1'b0; end
-        f_cnt <= f_cnt + {4'b0, eb_v} - {4'b0, f_pop};
-        if (!wburst && f_cnt >= 5'd4 && !sq_v) begin wburst <= 1'b1; wbn <= '0; end      // (a single word presented first goes first: its vm_ready is its own)
-        if (emit_start) wbi <= '0;
-        if (rst || list_init || list_cont) begin f_wp <= '0; f_rp <= '0; f_cnt <= '0; wburst <= 1'b0; wbi <= '0; wbn <= '0; end
+        if (eb_v) begin f_wp <= f_wp + 5'd1; ebc <= ebc + 4'd1; end
+        if (f_pop) begin f_rp <= f_rp + 5'd1; wbi <= wbi + 4'd1; wbn <= wbn + 2'd1; if (wbn == 2'd3) wburst <= 1'b0; end
+        f_cnt <= f_cnt + {5'b0, eb_v} - {5'b0, f_pop};
+        if (!wburst && f_cnt >= 6'd4 && !sq_v) begin wburst <= 1'b1; wbn <= '0; end      // (a single word presented first goes first: its vm_ready is its own)
+        if (emit_start) begin wbi <= '0; ebc <= '0; end
+        if (rst || list_init || list_cont) begin f_wp <= '0; f_rp <= '0; f_cnt <= '0; wburst <= 1'b0; wbi <= '0; wbn <= '0; ebc <= '0; end
     end
     assign vm_req   = wburst || sq_v;
-    assign vm_addr  = wburst ? {eblk, wbi} : sq_d[52:33];
-    assign vm_data  = wburst ? f_q : {sq_d[31:0], sq_d[31:0]};
+    assign vm_addr  = wburst ? f_q[83:64] : sq_d[52:33];
+    assign vm_data  = wburst ? f_q[63:0] : {sq_d[31:0], sq_d[31:0]};
     assign vm_be    = wburst ? 8'hFF : sq_d[32] ? 8'hF0 : 8'h0F;
     assign vm_burst = wburst;
     assign vm_last  = wburst ? wbn == 2'd3 : 1'b1;
@@ -654,7 +655,7 @@ module gpu_ta import gpu_ta_pkg::*; (
         pg_start = 1'b0; pg_entry = PG_TRI; tri_init = 1'b0; emit_start = 1'b0;
         if (mst == M_PROG && todo != 0) begin pg_start = 1'b1; pg_entry = pg_of(todo_i); end
         if (mst == M_TRI && drained) begin pg_start = 1'b1; tri_init = 1'b1; end
-        if (mst == M_EMIT && drained && f_cnt == 0 && !wburst) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end
+        if (mst == M_EMIT && drained && f_cnt <= 6'd16) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end
     end
     assign s_req  = (mst == M_BIN && (bst == B_LINK || bst == B_ENT)) || (mst == M_CLOSE && bst == B_ENT);
     assign s_ptr  = cp;
