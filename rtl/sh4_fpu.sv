@@ -267,10 +267,16 @@ module sh4_fpu #(
   // ------------------------------------------------------------ results
   // unit results (FMA, divide / square root, FLOAT / FTRC)
   logic        du_v, du_ex; logic [31:0] du_res; logic [5:0] du_fl;
+  // a background divide / square root (class 5, PR = 0, no exception possible): younger operations go through E meanwhile (c_fop, c_fn change),
+  // so its destination is kept (bg_wi); its result takes the register file's port in a clock no other result does (bg_col: a load, a quick or a
+  // pipelined result, a pipelined FCMP's flags), held by the unit until then (ds_hold); its scoreboard entry falls with the write
+  logic        bg_v, ds_hold, bg_col; logic [4:0] bg_wi;
+  assign bg_col = ldw_v | qw_v | p_fv | p_mv | start_c;     // (p_mv also to FPUL: the port's mux takes the pipelined branch for it)
   always_comb begin
     case (st)
       S_FMA:   begin du_v = fma_ov; du_res = fma_res; du_fl = fma_fl | c_cf; end
-      S_DS:    begin du_v = ds_ov & ~((c_fop == F_SRRA) & ~rs2); du_res = ds_res;  du_fl = ds_fl | c_cf; end
+      S_DS:    if (bg_v) begin du_v = (ds_ov | ds_hold) & ~bg_col; du_res = ds_res; du_fl = ds_fl; end
+               else begin du_v = ds_ov & ~((c_fop == F_SRRA) & ~rs2); du_res = ds_res;  du_fl = ds_fl | c_cf; end
       default: begin du_v = (st == S_MS) & ms_ov; du_res = ms_res; du_fl = ms_fl | c_cf; end
     endcase
     du_ex = du_fl[FE] | (|(du_fl[4:0] & enable));
@@ -289,7 +295,7 @@ module sh4_fpu #(
   assign vlast  = vres_v & (vgot == (op_trv ? 3'd3 : 3'd0));
   assign vex    = facc_n[FE] | (|(facc_n[4:0] & enable));
   logic res_fpr;                                                                // the result goes to FRn / DRn
-  assign res_fpr = op_fma | op_ds | (c_fop == F_FLOAT);
+  assign res_fpr = op_fma | op_ds | (c_fop == F_FLOAT) | ((st == S_DS) & bg_v);
 
   assign wide  = s2d(du_res);
   assign wfpul = s2d(fpul);
@@ -301,7 +307,10 @@ module sh4_fpu #(
   logic i_isq, i_isp, i_isx, i_isd;
   assign i_isq = (i_cls == 3'd1);
   assign i_isp = (i_cls == 3'd2) & ~pser;
-  assign i_isx = (i_cls == 3'd3) | ((i_cls == 3'd2) & pser);
+  logic i_isb;                                     // a divide / square root that runs in the background (class 5, arithmetic may overlap)
+  logic bg_iss_q;                                  // one clock without issue after it: qr holds its operands for the start (the next micro-op in E would read them)
+  assign i_isb = (i_cls == 3'd5) & ~pser;
+  assign i_isx = (i_cls == 3'd3) | ((i_cls == 3'd2) & pser) | ((i_cls == 3'd5) & pser);
   assign i_isd = (i_cls == 3'd4);
   logic [31:0] pend;                      // FPRs with a write in flight (set at issue, cleared when the write lands)
   logic        pend_u;                    // FPUL has a write in flight (LDS, FLDS: lands at issue + 2; FTRC: issue + 5)
@@ -312,12 +321,12 @@ module sh4_fpu #(
   assign hz_u = (i_ru | i_wu) & pend_u;
   assign hz_c = ((i_ws == 3'd1) & cal[3]) | ((i_ws == 3'd2) & cal[2]) | ((i_ws == 3'd3) & cal[8]) | ((i_ws == 3'd4) & cal[5]);   // the clock this result would land in is taken
   assign idle_all = ~(|pend) & ~pend_u;
-  assign hz = (i_cls != 3'd0) & (xb | ((i_isx | i_isd) & ~idle_all) | ((i_isq | i_isp) & (hz_r | hz_u | hz_c)));
-  assign dbg_hz = {hz_c & (i_isq | i_isp) & ~hz_r & ~hz_u & ~xb, (hz_r | hz_u) & (i_isq | i_isp) & ~xb, (i_isx | i_isd) & ~idle_all & ~xb, xb & (i_cls != 3'd0)};
+  assign hz = (i_cls != 3'd0) & (xb | bg_iss_q | ((i_isx | i_isd | i_isb) & ~idle_all) | ((i_isq | i_isp) & (hz_r | hz_u | hz_c)));
+  assign dbg_hz = {hz_c & (i_isq | i_isp) & ~hz_r & ~hz_u & ~xb, (hz_r | hz_u) & (i_isq | i_isp) & ~xb, (i_isx | i_isd | i_isb) & ~idle_all & ~xb, xb & (i_cls != 3'd0)};
   assign x_fin = ~go & ~go_r & (st_n == S_IDLE);          // (the next state: the exclusive operation is done in the clock its last state is left)
   logic i_fire, i_tag;
   assign i_fire = i_iss & ~kill;          // (an operation issued in the clock a flush starts is discarded with it)
-  assign i_tag  = i_fire & (i_isq | i_isp);
+  assign i_tag  = i_fire & (i_isq | i_isp | i_isb);
   // the three clocks after issue (E, M, W) of an operation with a write in flight: a flush has to take its scoreboard entry away
   logic        s1v, s2v, s3v, s1n, s2n, s3n, s1u, s2u, s3u;  logic [4:0] s1i, s2i, s3i;
   logic        c1, c2, c3;
@@ -369,15 +378,18 @@ module sh4_fpu #(
   assign p_wi = p_fv ? ft_i[6] : mt_i[3];
   assign p_wd = p_fv ? fma_res : ms_res;
   assign p_fl = p_fv ? fma_fl : ms_fl;
-  assign pw_v = ldw_v | qw_v | p_wr;
-  assign pw_i = ldw_v ? ldw_i : qw_v ? qw_i : p_wi;
+  wire   bg_wr = (st == S_DS) & bg_v & du_v;                                    // (only in a clock without another write: bg_col)
+  assign pw_v = ldw_v | qw_v | p_wr | bg_wr;
+  assign pw_i = ldw_v ? ldw_i : qw_v ? qw_i : bg_wr ? bg_wi : p_wi;
   assign busy = xb | (|pend) | pend_u | go | go_r | (st != S_IDLE) | ldw_v | qw_v | lds_v;
 `ifdef VERILATOR
   // the calendar must have promised every write that happens, and nothing else may write in the same clock
   always_ff @(posedge clk) if (!rst) begin
     if ((ldw_v | qw_v | p_wr) & ~cal[0]) $error("sh4_fpu: a write landed in a clock the calendar did not reserve");
     if (((ldw_v ? 1 : 0) + (qw_v ? 1 : 0) + (p_wr ? 1 : 0)) > 1) $error("sh4_fpu: two overlapped writes in one clock");
-    if ((ldw_v | qw_v | p_wr) & ((st != S_IDLE) | start)) $error("sh4_fpu: an overlapped write during an exclusive operation");
+    if ((ldw_v | qw_v | p_wr) & (((st != S_IDLE) & ~((st == S_DS) & bg_v)) | start)) $error("sh4_fpu: an overlapped write during an exclusive operation");
+    if (bg_wr & (ldw_v | qw_v | p_wr)) $error("sh4_fpu: a background divide's write with another write");
+    if (bg_wr & ~pend[bg_wi]) $error("sh4_fpu: a background divide's write without its scoreboard entry");
   end
 `endif
 
@@ -394,7 +406,8 @@ module sh4_fpu #(
       S_TW0:   begin wi = phys({c_fn[4:1], 1'b0}, fr); wd = tr_sin; end
       S_TW1:   begin wi = phys({c_fn[4:1], 1'b1}, fr); wd = tr_cos; end
       S_VEC:   begin wi = phys({1'b0, c_fvn, op_trv ? vgot[1:0] : 2'd3}, fr); wd = vres; end
-      default: begin wi = phys({c_fn[4:1], c_fn[0] & ~c_pr}, fr); wd = c_pr ? wide[63:32] : du_res; end
+      default: if (bg_v) begin wi = bg_wi; wd = du_res; end                       // (a background divide: S_DS)
+               else begin wi = phys({c_fn[4:1], c_fn[0] & ~c_pr}, fr); wd = c_pr ? wide[63:32] : du_res; end
     endcase
   end
 
@@ -434,12 +447,18 @@ module sh4_fpu #(
     else sq_sel <= 1'b0;
     if (rst) begin
       ser_q <= 1'b0; fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01;
-      st <= S_IDLE; exc_v <= 1'b0; rd_act <= 1'b0; sq_sel <= 1'b0; rs2 <= 1'b0;
+      st <= S_IDLE; exc_v <= 1'b0; rd_act <= 1'b0; sq_sel <= 1'b0; rs2 <= 1'b0; bg_v <= 1'b0; ds_hold <= 1'b0; bg_iss_q <= 1'b0;
       pend <= 32'd0; pend_u <= 1'b0; cal <= 9'd0; xb <= 1'b0; s1v <= 1'b0; s2v <= 1'b0; s3v <= 1'b0;
     end else begin
       st <= st_n;
+      // ---- a background divide: started from E (its class: the same decision as the issue stage's, pser unchanged since), done at its write
+      if (start && (c_fop == F_DIV || c_fop == F_SQRT) && !pser) begin bg_v <= 1'b1; bg_wi <= phys(c_fn, fr); end
+      else if (bg_wr) bg_v <= 1'b0;
+      if (bg_v && st == S_DS && ds_ov && bg_col) ds_hold <= 1'b1;
+      else if (bg_wr) ds_hold <= 1'b0;
       // ---- overlap bookkeeping (scoreboard, calendar, exclusive operation in flight)
       xb <= (i_fire & i_isx) | (xb & ~x_fin);
+      bg_iss_q <= i_fire & i_isb;
       s1v <= i_tag & (i_wn | i_wu);  s1i <= i_phn;  s1n <= i_wn;  s1u <= i_wu;
       s2v <= s1v;  s2i <= s1i;  s2n <= s1n;  s2u <= s1u;
       s3v <= s2v;  s3i <= s2i;  s3n <= s2n;  s3u <= s2u;
@@ -452,7 +471,7 @@ module sh4_fpu #(
       if (lds_v)    fpul <= qw_d;                                 // FLDS FRm,FPUL (issue + 2; the quick result register holds FRm)
       if (p_mv & mt_f[3]) fpul <= ms_res;                         // FTRC through the pipelined path
       if (start & (c_fop == F_CNVDS) & ~dbl) fpul <= qr[1];
-      if (du_v & ~du_ex & (c_fop == F_FTRC)) fpul <= du_res;
+      if (du_v & ~du_ex & (c_fop == F_FTRC) & ~bg_wr) fpul <= du_res;          // (bg_wr: the result is a background divide's, c_fop a younger operation's)
       if ((st == S_CVT) & (c_fop == F_CNVDS) & ~(c_cf[FE] | (|(c_cf[4:0] & enable)))) fpul <= qr[1];
       if (fpscr_wr) begin
         fr <= cw_data[21]; sz <= cw_data[20]; pr <= cw_data[19]; dn <= cw_data[18]; cause <= cw_data[17:12];
@@ -482,7 +501,7 @@ module sh4_fpu #(
         cause <= dfl; flagr <= flagr | dfl[4:0] | ((p_fv | p_mv) ? p_fl[4:0] : 5'd0);
         if (cur_ex) exc_v <= 1'b1;
         else begin
-          if (op_cmp & ~c_p) begin t_we_x <= 1'b1; t_val_x <= cmp_tr; end
+          if (op_cmp & ~c_p & ~bg_wr) begin t_we_x <= 1'b1; t_val_x <= cmp_tr; end
           lo3 <= wide[31:29];
         end
       end

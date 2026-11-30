@@ -437,6 +437,7 @@ package sh4_pkg;
       case (u.fop)
         F_ADD, F_SUB, F_MUL, F_MAC, F_FLOAT, F_FTRC, F_CMPEQ, F_CMPGT: c = 3'd2;
         F_LD, F_ST, F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS, F_RCHG, F_SCHG: c = 3'd1;
+        F_DIV, F_SQRT: c = 3'd5;                 // exclusive, or (PR = 0, no exception possible) run in the background: the FPU goes on with younger operations
         F_NONE:  c = (u.cr == CR_FPSCR) ? 3'd3 : 3'd1;
         default: c = 3'd3;
       endcase
@@ -454,6 +455,8 @@ package sh4_pkg;
         F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 3'd4; end
         F_CMPEQ, F_CMPGT: begin rn = 1'b1; rm = 1'b1; end
         F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 3'd4; end
+        F_DIV:   begin rn = 1'b1; rm = 1'b1; wn = 1'b1; end      // (no write slot: a background result takes the port when it is free)
+        F_SQRT:  begin rn = 1'b1; wn = 1'b1; end
         F_LD:    begin wn = 1'b1; ws = 3'd1; end
         F_ST:    begin rm = 1'b1; end
         F_MOV:   begin rm = 1'b1; wn = 1'b1; ws = 3'd2; end
