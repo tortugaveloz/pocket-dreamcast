@@ -154,3 +154,19 @@ critical-beat-first (-2.9 %, needs the SDRAM controller to reorder a burst), a r
 * Directed: `tests/asm/icache2.S` (2-way LRU behaviour through patched code at three aliasing addresses); the existing cache tests (cacheocbp1, cacheoci1, cacheaa1: the DMA / array flush paths).
 * Mutations (`tools/mutations.txt`, 7 for the instruction cache, 5 for the prefetch; `tools/mem_mutations.txt`, 5 for the write skipping): see the results in 2.5.
 
+### 2.4 Fits (whole system, `tools/pocket_build.sh`, real AICA, FIPR_SER=1, router MAXIMUM, `quartus/pocket.sdc`)
+
+Standalone `sh4_top` (FIPR_SER=1, OBS=0, top.sdc, seed 1): `sound` 5b1676e 5,742 ALMs / 39 M10K, setup +0.65; the I-cache 2-way 5,779 / 42 (+37 ALMs, +3 M10K), the final tree
+(with the prefetch, the second tag RAM, the write skipping is in dc_sdram) 5,816 / 44 (+74 ALMs, +5 M10K), setup +0.39 (the fits close; the margin is thin).
+
+| tag | what | seeds | ALMs | M10K | worst slack (all 16 analyses), clean ones |
+|---|---|---|---|---|---|
+| cm1 (32001-4) | I-cache 2-way + early hold release | 4 | 17,550 - 17,976 | 228 | **+0.088 (s32002, kit `~/pocket-bitstreams/dreamcast-cm1-s32002`)**; -0.040, -0.276, -0.327 |
+| cm2 (33001-4) | + two-clock stores + prefetch (commit 1672f57) | 4 | 18,121 (s33004) | 230 | **+0.114 (s33004, kit `~/pocket-bitstreams/dreamcast-cm2-s33004`)**; others: see below |
+| cm2x (34001-4) | cm2 with `ICACHE16` (16 KiB 2-way I-cache) | 4 | 18,033 - 18,142 | 236 | **+0.036 (s34004, kit `~/pocket-bitstreams/dreamcast-cm2x-s34004`)**; -0.482, -0.314, -0.059 |
+| cm3 (35001-8) | final tree (cm2 + a read starts at once, prefetch limited to RAM) | 8 | 18,051 - 18,131 | 230 | 35001-4: -0.492, -0.400, -0.230, -0.057 |
+
+The whole system is at 98 % of the ALMs now (it was 95 % in cm1): the prefetch and the write skipping cost about what the standalone fit says (+37 ALMs for the instruction cache, ~+40 for
+the rest of the CPU, ~+30 in dc_sdram); the rest of the growth between cm1 and cm2 is the fitter packing a fuller device. Closure is the limit: expect 1 seed in 4 at this fill.
+Kits carry no boot ROM image (the SD already has `dc_boot.bin`). Not measured on the Pocket.
+
