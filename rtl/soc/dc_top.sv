@@ -211,6 +211,9 @@ module dc_top #(
 `ifdef SPG_L0W
              , .L0W(`SPG_L0W)                               // line 0 seen by the next SPG_STATUS read within SPG_L0W lines (gpu_top L0W; with VBL_NOX)
 `endif
+`ifdef SPG_ADAPT
+             , .AXSH(1'b1)                                  // the extra V-blank lines only after a frame that polls SPG_STATUS (gpu_top AXSH)
+`endif
 `ifdef SPG_L0M
              , .L0M(1'b1)                                   // every SPG_STATUS read in lines 0 .. SPG_L0W-1 gives line 0
 `endif

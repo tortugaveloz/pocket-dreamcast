@@ -42,6 +42,7 @@ module gpu_top #(
     parameter int VXSH     = 0,                 // extra lines of vertical blanking (gpu_spg XSH)
     parameter int L0W      = 0,                 // (0: off) SPG_STATUS reads give line 0 once if line 0 went by since the last read and the line is still below L0W (see sync_rd)
     parameter bit L0M      = 1'b0,              // with L0W: 0 = the first read after line 0 gives line 0, 1 = every read in lines 0 .. L0W-1 gives line 0
+    parameter bit AXSH     = 1'b0,              // with VXSH: the extra lines only in frames after one with a polling loop on SPG_STATUS (see xs_on)
     parameter int TAF      = 0                  // the polygon area's input FIFO (beats; 0: none): the CPU's store queues are not held while the TA works on a parameter
 ) (
     input  logic        clk,
@@ -205,6 +206,20 @@ module gpu_top #(
     // lines around line 0 in the game's V-blank handler, so the loop never sees it (the movie start hung with the console's own frame; the
     // frame was lengthened instead, XSH). With L0W the first read after line 0 went by, within L0W lines of it, gives line 0: the loop goes on a few
     // lines late, as it would after a slow handler on the console. The status bits other than the line are the real ones.
+    // Adaptive extra lines (AXSH): the lines are there for a program that busy-waits on SPG_STATUS for a line (Sonic Adventure's movie player waits
+    // for line 0 and this CPU, in the V-blank handler around it, missed it every frame). A frame with 256 SPG_STATUS reads or more turns the extra
+    // lines on for the next 255 frames (4.5 s); otherwise the CPU sees the console's own frame (16.7 ms instead of 18.75 ms a V-blank).
+    logic [9:0]  ax_vq; logic [8:0] ax_n; logic [7:0] ax_cnt; logic xs_on;
+    always_ff @(posedge clk) begin
+        ax_vq <= sync_status[9:0];
+        if (reg_re && reg_addr == 11'h043 && !ax_n[8]) ax_n <= ax_n + 9'd1;
+        if (sync_status[9:0] == 10'd0 && ax_vq != 10'd0) begin
+            ax_n <= '0;
+            if (ax_n[8]) ax_cnt <= 8'd255; else if (ax_cnt != 8'd0) ax_cnt <= ax_cnt - 8'd1;
+        end
+        if (rst) begin ax_n <= '0; ax_cnt <= 8'd0; end                      // (off at reset: the boot runs with the console's frame, as the VBL_NOX builds did up to the movie)
+    end
+    assign xs_on = !AXSH || ax_cnt != 8'd0;
     logic        l0_seen;
     always_ff @(posedge clk) begin
         if (sync_status[9:0] == 10'd0) l0_seen <= 1'b1;
@@ -710,7 +725,7 @@ module gpu_top #(
     // Sync generator and frame-buffer read-out (docs/gpu.md 5g)
     // =====================================================================================================
     logic vid_underflow /* verilator public_flat_rd */;     // a pixel of the picture was not there in time (sticky; simulation checks it)
-    gpu_video #(.LONG(VLONG), .XSH(VXSH), .FD(VFD), .URG(VURG)) u_video (.clk, .rst, .reg_we(reg_we && !pal_sel), .reg_addr(reg_addr[8:0]), .reg_wdata, .status(sync_status),
+    gpu_video #(.LONG(VLONG), .XSH(VXSH), .FD(VFD), .URG(VURG)) u_video (.clk, .rst, .reg_we(reg_we && !pal_sel), .reg_addr(reg_addr[8:0]), .reg_wdata, .xs_on, .status(sync_status),
         .vm_req(v_vm_req), .vm_addr(v_vm_addr), .vm_urgent(v_vm_urgent), .vm_long(v_vm_long), .vm_ready(g_v && vm_rd_ready),
         .vm_valid(rd_own == 2'd3 && vm_rd_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .irq_vin(irq_vblank_in), .irq_vout(irq_vblank_out), .irq_hbl(irq_hblank),

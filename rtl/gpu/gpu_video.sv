@@ -12,6 +12,7 @@ module gpu_video #(
     input  logic        reg_we,                 // a write to 0x000-0x7FC
     input  logic [8:0]  reg_addr,
     input  logic [31:0] reg_wdata,
+    input  logic        xs_on,                  // the CPU-facing generator's extra lines this frame (XSH)
     output logic [31:0] status,                 // SPG_STATUS
     // ---- read channel
     output logic        vm_req,
@@ -45,14 +46,14 @@ module gpu_video #(
     // are only for the CPU (the 589-line frames made it show torn bands). The two run unrelated to each other; the read-out takes its frame-buffer pointers at its own frame's start.
     generate
     if (XSH != 0) begin : g_dec
-        gpu_spg #(.POL(POL), .XSH(XSH)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce(), .hc(), .lc(), .field(), .field_nx(), .ev_line(),
+        gpu_spg #(.POL(POL), .XSH(XSH)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .xs_on, .ce(), .hc(), .lc(), .field(), .field_nx(), .ev_line(),
             .ev_field(), .blank_n(), .o_hs(), .o_vs(), .o_hbl(), .o_vbl(), .o_field(), .o_il(), .status,
             .irq_vin, .irq_vout, .irq_hbl);
-        gpu_spg #(.POL(POL), .XSH(0)) u_spg_d (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
+        gpu_spg #(.POL(POL), .XSH(0)) u_spg_d (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .xs_on(1'b1), .ce, .hc, .lc, .field, .field_nx, .ev_line,
             .ev_field, .blank_n, .o_hs(vid_hs), .o_vs(vid_vs), .o_hbl, .o_vbl, .o_field(vid_field), .o_il(vid_il), .status(),
             .irq_vin(), .irq_vout(), .irq_hbl());
     end else begin : g_one
-        gpu_spg #(.POL(POL), .XSH(0)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
+        gpu_spg #(.POL(POL), .XSH(0)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .xs_on(1'b1), .ce, .hc, .lc, .field, .field_nx, .ev_line,
             .ev_field, .blank_n, .o_hs(vid_hs), .o_vs(vid_vs), .o_hbl, .o_vbl, .o_field(vid_field), .o_il(vid_il), .status,
             .irq_vin, .irq_vout, .irq_hbl);
     end

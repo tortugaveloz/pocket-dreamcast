@@ -32,6 +32,7 @@ module gpu_spg #(
     input  logic        reg_we,                 // a write to 0x000-0x7FC
     input  logic [8:0]  reg_addr,
     input  logic [31:0] reg_wdata,
+    input  logic        xs_on,                  // with XSH: this frame has the extra lines (taken at the frame's start; tie to 1 for always)
     // ---- to the read-out, with ce: the position being taken and what happens after it
     output logic        ce,
     output logic [9:0]  hc,
@@ -106,7 +107,8 @@ module gpu_spg #(
         f_c1   <= cnt <= 10'd1;
     end
     // the last line: SPG_LOAD.vcount plus the extra lines (kept below 1024)
-    wire [10:0] vmax_w = {1'b0, r_vcount} + (XSH == 0 ? 11'd0 : ({1'b0, r_vcount} >> XSH));
+    logic       xs_l;                           // xs_on as taken at the last frame start (a frame's length never changes inside it)
+    wire [10:0] vmax_w = {1'b0, r_vcount} + ((XSH == 0 || !xs_l) ? 11'd0 : ({1'b0, r_vcount} >> XSH));
     logic [9:0] vmax;
     always_ff @(posedge clk) vmax <= vmax_w[10] ? 10'h3FF : vmax_w[9:0];
     wire vstep = f_hmax || (r_il && f_half);
@@ -120,13 +122,13 @@ module gpu_spg #(
     always_ff @(posedge clk) begin
         irq_vin <= 1'b0; irq_vout <= 1'b0; irq_hbl <= 1'b0;
         if (rst) begin
-            hc <= '0; vc <= '0; lc <= '0; field <= 1'b0; vnew <= 1'b0; hbl <= 1'b0; vbl <= 1'b0; cnt <= '0;
+            hc <= '0; vc <= '0; lc <= '0; field <= 1'b0; vnew <= 1'b0; hbl <= 1'b0; vbl <= 1'b0; cnt <= '0; xs_l <= 1'b1;
             o_hs <= 1'b0; o_vs <= 1'b0; o_hbl <= 1'b0; o_vbl <= 1'b0; o_field <= 1'b0; o_il <= 1'b0; status <= '0;
         end else if (ce) begin
             hc <= f_hmax ? 10'd0 : hc + 1'b1;
             if (vstep) vc <= f_vmax ? 10'd0 : vc + 1'b1;
             vnew <= vstep;
-            if (ev_field) begin field <= field_nx; lc <= '0; end
+            if (ev_field) begin field <= field_nx; lc <= '0; xs_l <= xs_on; end
             else if (f_hmax) lc <= lc + 1'b1;
             hbl <= hbl_n; vbl <= vbl_n;
             if (ev_field || (f_hbi && f_c1)) cnt <= r_lcv;
