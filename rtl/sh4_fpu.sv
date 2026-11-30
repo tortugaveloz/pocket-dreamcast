@@ -31,6 +31,9 @@ module sh4_fpu #(
   input  logic [1:0]  g_fvm,
   input  logic [31:0] g_pc,
   input  logic        kill,           // the micro-op in E is being flushed (exception, replay): ignore this cycle's 'go'
+  input  logic [1:0]  g_cls, g_kind, g_fmaop,   // the micro-op in E: class (0 exclusive, 1 quick, 2 pipelined), unit (1 FMA, 2 FLOAT / FTRC), FMA operation: registered at issue
+  input  logic        g_ftrc,
+  output logic        pser_o,         // arithmetic cannot overlap (PR = 1 or exceptions possible): the issue stage decides the class with it
   input  logic        kill_rp,        // ... a cache-miss replay (kill is an exception or a replay): the load that missed is the micro-op that was issued three clocks ago
   // the FP-class micro-op in the issue stage (decided at decode, sh4_pkg::fp_class / fp_flags) and the hazard it sees
   input  logic [2:0]  i_cls,
@@ -104,14 +107,7 @@ module sh4_fpu #(
   logic        tpend_q;
   // class of the micro-op in E (the same decision as the issue stage's: sh4_pkg::fp_class, with PR / exceptions making arithmetic exclusive)
   logic        pser;                                                          // arithmetic cannot overlap: PR = 1 or exceptions possible
-  assign pser = pr | ser_q;
-  function automatic logic [1:0] gcls(input logic [4:0] fop, input logic ps);
-    case (fop)
-      F_ADD, F_SUB, F_MUL, F_MAC, F_FLOAT, F_FTRC, F_CMPEQ, F_CMPGT:      gcls = ps ? 2'd0 : 2'd2;
-      F_NONE, F_LD, F_ST, F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS, F_RCHG, F_SCHG: gcls = 2'd1;
-      default:                                                            gcls = 2'd0;
-    endcase
-  endfunction
+  assign pser = pr | ser_q;  assign pser_o = pser;
   always_ff @(posedge clk) begin
     go_r <= go & ~rst; kill_r <= kill;
     if (go) begin
@@ -122,19 +118,18 @@ module sh4_fpu #(
       imm_wd <= wfpul[63:32];                                                  // FCNVSD FPUL,DRn: high word
     end
   end
-  logic [1:0] g_cls; logic g_isx, g_isp, g_isq, g_fmaop_v, g_msop_v;
-  assign g_cls = gcls(g_fop, pser);
+  logic g_isx, g_isp, g_isq, g_fmaop_v, g_msop_v;
   assign g_isx = (g_cls == 2'd0);  assign g_isp = (g_cls == 2'd2);  assign g_isq = (g_cls == 2'd1);
-  assign g_fmaop_v = (g_fop == F_ADD || g_fop == F_SUB || g_fop == F_MUL || g_fop == F_MAC);
-  assign g_msop_v  = (g_fop == F_FLOAT || g_fop == F_FTRC);
+  assign g_fmaop_v = (g_kind == 2'd1);
+  assign g_msop_v  = (g_kind == 2'd2);
   logic c_x, c_p, c_q;
   assign c_x = (c_cls == 2'd0);  assign c_p = (c_cls == 2'd2);  assign c_q = (c_cls == 2'd1);
   logic start_c, start_q;                                                      // start_c: FCMP (pipelined: no unit), start_q: FRCHG / FSCHG
   logic go_pf, go_pm;                                                          // a pipelined FMA-class / FLOAT-class operation starts in E (a flush in the same clock stops it)
   assign start   = go_r & ~kill_r & c_x & (st == S_IDLE);
   assign start_q = go_r & ~kill_r & c_q;
-  assign go_pf   = go & g_isp & g_fmaop_v & ~kill;
-  assign go_pm   = go & g_isp & g_msop_v & ~kill;
+  assign go_pf   = go & g_isp & g_fmaop_v;                                     // (a flush in this clock is applied to the tag one clock later: the unit's result is then ignored)
+  assign go_pm   = go & g_isp & g_msop_v;
   assign dbg_f   = {st, c_fop, rs2, 1'b0};
 `ifdef DBG_AUDPC
   logic exc_vq = 1'b0, frz = 1'b0; logic [21:0] xf = 22'd0; logic [31:0] la = 32'd0, lb = 32'd0; logic [1:0] lop = 2'd0;
@@ -191,14 +186,12 @@ module sh4_fpu #(
   logic        lv; logic [1:0] lch;                // a unit start in this cycle (the read of the previous one)
   logic        fma_v, fma_ov; logic [1:0] fma_op, fma_ch; logic [31:0] fma_res; logic [5:0] fma_fl;
   assign fma_op = c_fmaop;
-  logic [1:0] gfmaop;                                                            // the operation of the E stage (a pipelined operation starts there)
-  assign gfmaop = (g_fop == F_ADD) ? 2'd0 : (g_fop == F_SUB) ? 2'd1 : (g_fop == F_MUL) ? 2'd2 : 2'd3;
   // FSCA borrows the FMA unit for its six multiply-adds (sh4_fpu_trig): a * b + c
   logic        tr_v, tr_done; logic [31:0] tr_a, tr_b, tr_c, tr_sin, tr_cos;
   logic        tr_on;                                                          // st == S_TRG, a register (it selects the FMA's 32-bit operands)
   // (st_n == S_TRG written out: FSCA starts it from IDLE and the state waits there until the unit is done; the next-state chain is deeper)
   always_ff @(posedge clk) tr_on <= ~rst & ((start & c_fop == F_SCA) | (st == S_TRG & ~tr_done));
-  sh4_fpu_fma fma (.clk, .rst, .in_v(fma_v | tr_v), .in_op(tr_on ? 2'd3 : go_pf ? gfmaop : fma_op), .in_chain(tr_on ? 2'd0 : fma_ch),
+  sh4_fpu_fma fma (.clk, .rst, .in_v(fma_v | tr_v), .in_op(tr_on ? 2'd3 : (g_isp & g_fmaop_v) ? g_fmaop : fma_op), .in_chain(tr_on ? 2'd0 : fma_ch),
                    .in_a(tr_on ? tr_a : qr[0]), .in_b(tr_on ? tr_b : qr[1]), .in_c(tr_on ? tr_c : qr[2]),
                    .in_rm(rm[0] & ~tr_on), .in_dn(dn), .out_v(fma_ov), .out_res(fma_res), .out_flags(fma_fl));       // (FSCA rounds to nearest whatever FPSCR.RM says)
   sh4_fpu_trig trg (.clk, .rst, .start(start & (c_fop == F_SCA)), .angle(fpul[15:0]), .fma_v(tr_v), .fma_a(tr_a), .fma_b(tr_b), .fma_c(tr_c),
@@ -213,7 +206,7 @@ module sh4_fpu #(
                        .in_a(rs1_q ? 32'h3F800000 : qr[0]), .in_b(rs1_q ? ds_res : qr[1]), .in_rm(rm[0]), .in_dn(dn),
                        .busy(), .out_v(ds_ov), .out_res(ds_res), .out_flags(ds_fl));
   logic        ms_ov; logic [31:0] ms_res; logic [5:0] ms_fl;
-  sh4_fpu_misc msc (.clk, .rst, .in_v((lau & op_ms) | go_pm), .in_op(go_pm ? (g_fop == F_FTRC) : c_ftrc), .in_a((go_pm ? (g_fop == F_FTRC) : c_ftrc) ? qr[1] : fpul),
+  sh4_fpu_misc msc (.clk, .rst, .in_v((lau & op_ms) | go_pm), .in_op((g_isp & g_msop_v) ? g_ftrc : c_ftrc), .in_a(((g_isp & g_msop_v) ? g_ftrc : c_ftrc) ? qr[1] : fpul),
                     .in_rm(rm[0]), .out_v(ms_ov), .out_res(ms_res), .out_flags(ms_fl));
   logic        cmp_t, cmp_v, cmp_tr, cmp_vr;                                   // FCMP, evaluated in E (qr holds the operands)
   sh4_fpu_cmp cmpu (.dbl(pr), .a({qr[0], pr ? qr[1] : 32'd0}), .b(pr ? {qr[2], qr[3]} : {qr[1], 32'd0}), .gt(g_fop == F_CMPGT),
@@ -349,9 +342,11 @@ module sh4_fpu #(
   logic [3:0] mt_v, mt_f;  logic [4:0] mt_i [4];
   always_ff @(posedge clk) begin
     ft_v[0] <= go_pf & ~rst;  ft_i[0] <= phys(g_fn, fr);
-    mt_v[0] <= go_pm & ~rst;  mt_i[0] <= phys(g_fn, fr);  mt_f[0] <= (g_fop == F_FTRC);
-    for (int k = 1; k < 7; k++) begin ft_v[k] <= ft_v[k-1] & ~rst; ft_i[k] <= ft_i[k-1]; end
-    for (int k = 1; k < 4; k++) begin mt_v[k] <= mt_v[k-1] & ~rst; mt_i[k] <= mt_i[k-1]; mt_f[k] <= mt_f[k-1]; end
+    mt_v[0] <= go_pm & ~rst;  mt_i[0] <= phys(g_fn, fr);  mt_f[0] <= g_ftrc;
+    ft_v[1] <= ft_v[0] & ~rst & ~kill_r;  mt_v[1] <= mt_v[0] & ~rst & ~kill_r;        // (kill_r: the flush of the clock the operation was in E)
+    ft_i[1] <= ft_i[0];  mt_i[1] <= mt_i[0];  mt_f[1] <= mt_f[0];
+    for (int k = 2; k < 7; k++) begin ft_v[k] <= ft_v[k-1] & ~rst; ft_i[k] <= ft_i[k-1]; end
+    for (int k = 2; k < 4; k++) begin mt_v[k] <= mt_v[k-1] & ~rst; mt_i[k] <= mt_i[k-1]; mt_f[k] <= mt_f[k-1]; end
   end
   logic        p_fv, p_mv, p_wr; logic [4:0] p_wi; logic [31:0] p_wd; logic [5:0] p_fl;
   assign p_fv = fma_ov & ft_v[6];

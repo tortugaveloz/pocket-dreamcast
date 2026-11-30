@@ -307,6 +307,10 @@ package sh4_pkg;
     logic [15:0] ts;             // T select, one-hot (decided at issue): 0 carry, 1 borrow, 2 overflow, 3 DT, 4 DIV1, 5 other ALU,
                                  // 6 EQ, 7 HS, 8 GE, 9 HI, 10 GT, 11 PZ, 12 PL, 13 STR, 14 TST, 15 SETT
     logic [7:0]  ef;             // flags used by the issue logic: 0 srw, 1 rte, 2 mul, 3 load, 4 load writes a register, 5 long FP, 6 FP, 7 FP compare
+    logic [1:0]  fcl;            // FP micro-op: class in E (0 exclusive, 1 quick, 2 pipelined), decided at issue (PR / exceptions make arithmetic exclusive)
+    logic [1:0]  fkd;            // ... pipelined: 1 FMA unit, 2 FLOAT / FTRC unit (0 FCMP: no unit)
+    logic [1:0]  fmo;            // ... FMA operation 0 add, 1 sub, 2 mul, 3 mac
+    logic        ftr;            // ... FTRC (else FLOAT)
     logic [31:0] vba;            // the ALU's copy of vb: the control register read at issue (STC/STS), minus the size (@-Rn)
     logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores
     logic [7:0]  sal, sbl;       // copies of sa / sb per byte lane of the ALU / compare operands (fan-out 8 each)

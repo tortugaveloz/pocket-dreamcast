@@ -179,7 +179,7 @@ module sh4_core
   logic [2:0]  rp_step;  logic rp_arm;
 
   // FPU interface
-  logic        fpu_busy, fpu_tpend, fpu_ser, fp_ser_act, fp_sz, fpu_hz;  logic [3:0] fpu_dbg_hz;
+  logic        fpu_busy, fpu_tpend, fpu_ser, fp_ser_act, fp_sz, fpu_hz, fpu_pser;  logic [3:0] fpu_dbg_hz;
   logic [31:0] fpul_o, fpscr_o;
 
   // =====================================================================================
@@ -401,6 +401,10 @@ module sh4_core
     e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop);
     e_n.ef = {u.fop == F_CMPEQ || u.fop == F_CMPGT, u.fp, u.fe | u.fpl, u.wr1, u.is_ld, u.mulk != MU_NONE, u.br && u.bk == B_RTE, srw_of(u)};
     e_n.ef[7:4] = e_n.ef[7:4] & {4{~ib0_ex}};
+    e_n.fcl = (ib0.fc == 3'd2) ? (fpu_pser ? 2'd0 : 2'd2) : (ib0.fc == 3'd1) ? 2'd1 : 2'd0;
+    e_n.fkd = (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC) ? 2'd1 : (u.fop == F_FLOAT || u.fop == F_FTRC) ? 2'd2 : 2'd0;
+    e_n.fmo = (u.fop == F_ADD) ? 2'd0 : (u.fop == F_SUB) ? 2'd1 : (u.fop == F_MUL) ? 2'd2 : 2'd3;
+    e_n.ftr = (u.fop == F_FTRC);
     // address generation operands are arranged here so that the load / store unit adds two registered-select values:
     // base = register / GBR / zero, index = R0 / displacement / minus size / zero, store data from R0 when asked
     e_n.va = (ib0.agb == 2'd1) ? gbr : (ib0.agb == 2'd2) ? 32'd0 : bva;
@@ -596,7 +600,7 @@ module sh4_core
   logic [87:0] fpu_xf;
   generate if (FPU) begin : g_fpu
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .pser_o(fpu_pser),
                .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws),
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
@@ -604,7 +608,7 @@ module sh4_core
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
                .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
   end else begin : g_nofpu
-    assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0; assign fpu_hz = 1'b0; assign fpu_dbg_hz = 4'd0;
+    assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0; assign fpu_hz = 1'b0; assign fpu_pser = 1'b0; assign fpu_dbg_hz = 4'd0;
     assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
   end endgenerate
   assign fp_sz = fpscr_o[20];
