@@ -115,14 +115,14 @@ module gpu_olw #(
     logic [8:0]  cd_ra;
     logic [63:0] cd_q;
     logic [5:0]  ct_ra;
-    logic [16:0] ct0_q, ct1_q;
+    logic [10:0] ct0_q, ct1_q;                          // {valid, block[15:6]}: the set is block[5:0] ^ block[11:6], so the low six bits follow from the set and the rest
     wire         cfill = RCACHE && st == W_TDAT && vm_valid;
     wire         ctag_w = RCACHE && st == W_TDAT && vm_valid && vm_last;
     wire         cswp = st == W_SWP;
     gpu_sdpram #(.W(64), .D(512)) u_cd (.clk, .we(cfill), .wa({cvic, cset, bc}), .wd(vm_data), .ra(cd_ra), .q(cd_q));
-    gpu_sdpram #(.W(17), .D(64)) u_ct0 (.clk, .we(cswp || (ctag_w && !cvic)), .wa(cswp ? csw : cset), .wd(cswp ? 17'd0 : {1'b1, cblk}), .ra(ct_ra), .q(ct0_q));
-    gpu_sdpram #(.W(17), .D(64)) u_ct1 (.clk, .we(cswp || (ctag_w && cvic)), .wa(cswp ? csw : cset), .wd(cswp ? 17'd0 : {1'b1, cblk}), .ra(ct_ra), .q(ct1_q));
-    wire         chit0 = ct0_q[16] && ct0_q[15:0] == cblk, chit1 = ct1_q[16] && ct1_q[15:0] == cblk;
+    gpu_sdpram #(.W(11), .D(64)) u_ct0 (.clk, .we(cswp || (ctag_w && !cvic)), .wa(cswp ? csw : cset), .wd(cswp ? 11'd0 : {1'b1, cblk[15:6]}), .ra(ct_ra), .q(ct0_q));
+    gpu_sdpram #(.W(11), .D(64)) u_ct1 (.clk, .we(cswp || (ctag_w && cvic)), .wa(cswp ? csw : cset), .wd(cswp ? 11'd0 : {1'b1, cblk[15:6]}), .ra(ct_ra), .q(ct1_q));
+    wire         chit0 = ct0_q[10] && ct0_q[9:0] == cblk[15:6], chit1 = ct1_q[10] && ct1_q[9:0] == cblk[15:6];
     assign vm_req   = st == W_BREQ || st == W_RREQ || st == W_LREQ || st == W_TREQ;                              // (no longer taken back: the entry waits for the buffer before it asks)
     assign vm_burst = st != W_RREQ && st != W_BREQ;
     always_comb begin
