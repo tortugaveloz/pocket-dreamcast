@@ -40,6 +40,7 @@ module gpu_top #(
     parameter int VFD      = 256,               // the read-out FIFO's depth in beats
     parameter int VURG     = 64,                // the read-out asks with priority below this many beats in the FIFO
     parameter int VXSH     = 0,                 // extra lines of vertical blanking (gpu_spg XSH)
+    parameter int L0W      = 0,                 // (0: off) SPG_STATUS reads give line 0 once if line 0 went by since the last read and the line is still below L0W (see sync_rd)
     parameter int TAF      = 0                  // the polygon area's input FIFO (beats; 0: none): the CPU's store queues are not held while the TA works on a parameter
 ) (
     input  logic        clk,
@@ -199,7 +200,19 @@ module gpu_top #(
             default: ;
         endcase
     end
-    assign reg_rdata = rd_pal ? pal_q : rd_id ? 32'h17FD11DB : rd_rev ? 32'h0000_0011 : rd_sync ? sync_status :
+    // Line 0 seen (L0W != 0): Sonic Adventure's movie player waits for SPG_STATUS to read line 0 in a polling loop, and this CPU spends the
+    // lines around line 0 in the game's V-blank handler, so the loop never sees it (the movie start hung with the console's own frame; the
+    // frame was lengthened instead, XSH). With L0W the first read after line 0 went by, within L0W lines of it, gives line 0: the loop goes on a few
+    // lines late, as it would after a slow handler on the console. The status bits other than the line are the real ones.
+    logic        l0_seen;
+    always_ff @(posedge clk) begin
+        if (sync_status[9:0] == 10'd0) l0_seen <= 1'b1;
+        else if (reg_re && reg_addr == 11'h043) l0_seen <= 1'b0;
+        if (rst || L0W == 0) l0_seen <= 1'b0;
+    end
+    logic [31:0] sync_rd;
+    always_ff @(posedge clk) sync_rd <= (l0_seen && sync_status[9:0] < 10'(L0W)) ? {sync_status[31:10], 10'd0} : sync_status;
+    assign reg_rdata = rd_pal ? pal_q : rd_id ? 32'h17FD11DB : rd_rev ? 32'h0000_0011 : rd_sync ? (L0W != 0 ? sync_rd : sync_status) :
                        rd_opb ? {9'b0, ta_next_opb, 2'b0} : rd_itp ? {8'b0, ta_itp, 7'b0} : rd_ycnt ? {19'b0, yuv_count} : reg_q;
 
     // =====================================================================================================

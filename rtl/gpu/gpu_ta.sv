@@ -556,7 +556,7 @@ module gpu_ta import gpu_ta_pkg::*; (
         if (eb_v) f_wp <= f_wp + 4'd1;
         if (f_pop) begin f_rp <= f_rp + 4'd1; wbi <= wbi + 4'd1; wbn <= wbn + 2'd1; if (wbn == 2'd3) wburst <= 1'b0; end
         f_cnt <= f_cnt + {4'b0, eb_v} - {4'b0, f_pop};
-        if (!wburst && f_cnt >= 5'd4) begin wburst <= 1'b1; wbn <= '0; end
+        if (!wburst && f_cnt >= 5'd4 && !s_req) begin wburst <= 1'b1; wbn <= '0; end      // (a single word asked first goes first: its vm_ready is its own)
         if (emit_start) wbi <= '0;
         if (rst || list_init || list_cont) begin f_wp <= '0; f_rp <= '0; f_cnt <= '0; wburst <= 1'b0; wbi <= '0; wbn <= '0; end
     end
@@ -705,7 +705,7 @@ module gpu_ta import gpu_ta_pkg::*; (
                 else if (mv_list) begin vx0 <= wx0; vx1 <= wx1; vy0 <= wy0; vy1 <= wy1; v_any <= 1'b1; end
             end
             M_BIN: case (bst)
-                B_START: if (drained && f_cnt == 0 && !wburst) begin tx <= ix0; ty <= iy0; bst <= B_ADDR; end
+                B_START: if (drained) begin tx <= ix0; ty <= iy0; bst <= B_ADDR; end    // (the record's bursts drain meanwhile: the list words go between them)
                 B_ADDR: bst <= B_RD;
                 B_RD: begin cp <= t_q[26:6]; cl <= t_q[5:0]; ent_void <= !own_tile; bst <= (own_tile || bin_last) ? B_CHK : B_ADV; end
                 B_CHK: begin
@@ -713,8 +713,8 @@ module gpu_ta import gpu_ta_pkg::*; (
                     else if (!nb_ok) bst <= B_ADV;
                     else bst <= B_LINK;
                 end
-                B_LINK: if (vm_ready) begin cp <= nb; cl <= opb_n; next_opb <= r_alloc_down ? nb_dn : next_opb + {15'b0, opb_n}; bst <= B_ENT; end
-                B_ENT: if (vm_ready) begin t_we <= 1'b1; t_wd <= {cp + 21'd1, cl - 6'd1}; bst <= B_ADV; end
+                B_LINK: if (vm_ready && !wburst) begin cp <= nb; cl <= opb_n; next_opb <= r_alloc_down ? nb_dn : next_opb + {15'b0, opb_n}; bst <= B_ENT; end
+                B_ENT: if (vm_ready && !wburst) begin t_we <= 1'b1; t_wd <= {cp + 21'd1, cl - 6'd1}; bst <= B_ADV; end
                 default: begin
                     if (tile_last) mst <= M_NEXT;
                     else begin
@@ -728,13 +728,13 @@ module gpu_ta import gpu_ta_pkg::*; (
                 else begin mst <= M_IN; seq_vdone <= vdone_pend; end
             end
             M_CLOSE: case (bst)                 // an end marker in every tile's list
-                B_START: begin
+                B_START: if (f_cnt == 0 && !wburst) begin                   // (the last record is in video memory before the lists end)
                     tx <= '0; ty <= '0;
                     if (opb_n == 0) bst <= B_CHK; else bst <= B_ADDR;
                 end
                 B_ADDR: bst <= B_RD;
                 B_RD: begin cp <= t_q[26:6]; bst <= B_ENT; end
-                B_ENT: if (vm_ready) bst <= B_ADV;
+                B_ENT: if (vm_ready && !wburst) bst <= B_ADV;
                 B_ADV: begin
                     if (sweep_last) bst <= B_CHK;
                     else begin

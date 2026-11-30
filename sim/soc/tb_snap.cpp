@@ -90,7 +90,7 @@ int main(int argc, char **argv)
     bool loaded = false; uint64_t t_run = 0;
     // ---- the observation
     auto *U = R->snap_top; auto *S = U->u_sys; auto *T = S->u_top;
-    uint64_t bk[12] = {0}; uint64_t rb[8] = {0}; static std::map<uint32_t, uint64_t> uops; int nintev = 0; uint64_t gs[8] = {0}; uint64_t pb[12] = {0}, p_ret = 0, p_idle = 0, p_taacc = 0, p_ren = 0, p_start = 0; int npic = 0; uint64_t vc[24] = {0}; bool rdout = false; int rdown = 0; bool rdlong = false; uint64_t w_sq = 0, w_dwf = 0, w_hzm = 0, w_hzfp = 0, w_hzld = 0, w_idlecyc = 0, w_busycyc = 0, w_wqf = 0; uint64_t n_ret = 0, n_idle = 0, w_ret = 0, w_idle = 0, w_ren = 0, w_tastall = 0, w_taacc = 0, w_cyc = 0, w_rd = 0, w_wr = 0;
+    uint64_t bk[12] = {0}; uint64_t rb[8] = {0}; static std::map<uint32_t, uint64_t> uops; uint64_t tah[16] = {0}, tab_[8] = {0}, tadr = 0; int nintev = 0; uint64_t gs[8] = {0}; uint64_t pb[12] = {0}, p_ret = 0, p_idle = 0, p_taacc = 0, p_ren = 0, p_start = 0; int npic = 0; uint64_t vc[24] = {0}; bool rdout = false; int rdown = 0; bool rdlong = false; uint64_t w_sq = 0, w_dwf = 0, w_hzm = 0, w_hzfp = 0, w_hzld = 0, w_idlecyc = 0, w_busycyc = 0, w_wqf = 0; uint64_t n_ret = 0, n_idle = 0, w_ret = 0, w_idle = 0, w_ren = 0, w_tastall = 0, w_taacc = 0, w_cyc = 0, w_rd = 0, w_wr = 0;
     uint32_t pc = 0; int pr = 0, pv = 0, pvo = 0, ple = 0; bool pbusy = false; uint64_t t_start = 0, t_lastrd = 0, n_rd = 0, n_start = 0, ren_sum = 0;
     std::map<uint32_t, uint64_t> pcs; std::vector<uint32_t> lastpc; uint32_t vbr = (uint32_t)arg(argc, argv, "+vbr=", 0); int nexc = 0;
     auto is_idle = [&](uint32_t p) { return (p >> 8) == 0x8c6420 || (p >> 8) == 0x8c0517 || (p >> 8) == 0x8c6416; };
@@ -167,6 +167,7 @@ int main(int argc, char **argv)
           else if (!T->u_cpu__DOT__core__DOT__dq_v && !T->u_cpu__DOT__core__DOT__iss) k = 8;   // front end empty (instruction-cache miss, redirect)
           else k = 9;                                                                // the rest: load-use, decode holds, pipeline latency
           bk[k]++; pb[k]++;
+          { auto *G = T; int ms = G->u_gpu__DOT__u_ta__DOT__mst & 15; tah[ms]++; if (ms == 11) tab_[G->u_gpu__DOT__u_ta__DOT__bst & 7]++; if (!G->u_gpu__DOT__u_ta__DOT__drained) tadr++; }
           { static uint32_t lip = 0; auto *C = T;                                     // extra micro-ops: an issue at the same pc as the previous issue, by opcode
             if (C->u_cpu__DOT__core__DOT__iss) { uint32_t ip = C->u_cpu__DOT__core__DOT__dbg_pc; if (ip == lip) uops[C->u_cpu__DOT__core__DOT__dq_ir & 0xFFFF]++; lip = ip; } }
           if (k == 9) { auto *C = T; int r;                                          // the rest, by the issue stage's first reason
@@ -180,6 +181,10 @@ int main(int argc, char **argv)
                    (unsigned long long)pb[0], (unsigned long long)pb[1], (unsigned long long)pb[2], (unsigned long long)pb[3], (unsigned long long)pb[4], (unsigned long long)pb[5], (unsigned long long)pb[6], (unsigned long long)pb[7], (unsigned long long)pb[8], (unsigned long long)pb[9], (unsigned long long)p_ret, (unsigned long long)p_taacc, (unsigned long long)p_ren, (unsigned long long)gs[0], (unsigned long long)gs[1], (unsigned long long)gs[2], (unsigned long long)gs[3], (unsigned long long)gs[4], (unsigned long long)gs[5]);
             printf("%11llu RESTPIC %d load-use %llu misc %llu ctrl-reg %llu mac+other-hold %llu sr-block %llu delay-slot %llu no-hazard-no-issue %llu issued-not-retired %llu\n", (unsigned long long)cyc, npic,
                    (unsigned long long)rb[0], (unsigned long long)rb[1], (unsigned long long)rb[2], (unsigned long long)rb[3], (unsigned long long)rb[4], (unsigned long long)rb[5], (unsigned long long)rb[6], (unsigned long long)rb[7]);
+            printf("%11llu TAPIC %d IN %llu GO %llu OPEN %llu PROG %llu PWAIT %llu TRI %llu TWAIT %llu EMIT %llu EWAIT %llu BIN %llu NEXT %llu CLOSE %llu; BIN by state %llu %llu %llu %llu %llu %llu %llu; not drained %llu\n", (unsigned long long)cyc, npic,
+                   (unsigned long long)tah[0], (unsigned long long)tah[1], (unsigned long long)(tah[2]+tah[3]+tah[4]), (unsigned long long)tah[5], (unsigned long long)tah[6], (unsigned long long)tah[7], (unsigned long long)tah[8], (unsigned long long)tah[9], (unsigned long long)tah[10], (unsigned long long)tah[11], (unsigned long long)tah[12], (unsigned long long)tah[13],
+                   (unsigned long long)tab_[0], (unsigned long long)tab_[1], (unsigned long long)tab_[2], (unsigned long long)tab_[3], (unsigned long long)tab_[4], (unsigned long long)tab_[5], (unsigned long long)tab_[6], (unsigned long long)tadr);
+            memset(tah, 0, sizeof tah); memset(tab_, 0, sizeof tab_); tadr = 0;
             memset(rb, 0, sizeof rb);
             memset(gs, 0, sizeof gs); memset(pb, 0, sizeof pb); p_ret = p_taacc = p_ren = 0; p_start = cyc; npic++; }
         if (T->irq_render_done) { ev("RENDERDONE"); ren_sum += cyc - t_start; printf("%11llu render took %llu clocks\n", (unsigned long long)cyc, (unsigned long long)(cyc - t_start)); n_rd++; }

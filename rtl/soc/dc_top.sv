@@ -208,6 +208,9 @@ module dc_top #(
 `ifdef GPU_TAF
              , .TAF(64)                                     // the TA's input FIFO (gpu_top TAF)
 `endif
+`ifdef SPG_L0W
+             , .L0W(`SPG_L0W)                               // line 0 seen by the next SPG_STATUS read within SPG_L0W lines (gpu_top L0W; with VBL_NOX)
+`endif
              ) u_gpu (
         .clk, .rst, .dbg_g(gpu_dbg), .vid_uf, .vid_ufs,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
