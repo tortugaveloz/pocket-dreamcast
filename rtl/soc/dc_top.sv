@@ -204,7 +204,11 @@ module dc_top #(
     logic        rend_busy;
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
-    gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT), .MODVOL(ISP_MODVOL), .YUV(GPU_YUV), .VLONG(VID_LONG), .VXSH(VID_XSH), .VFD(VID_FD), .VURG(VID_URG)) u_gpu (
+    gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT), .MODVOL(ISP_MODVOL), .YUV(GPU_YUV), .VLONG(VID_LONG), .VXSH(VID_XSH), .VFD(VID_FD), .VURG(VID_URG)
+`ifdef GPU_TAF
+             , .TAF(64)                                     // the TA's input FIFO (gpu_top TAF)
+`endif
+             ) u_gpu (
         .clk, .rst, .dbg_g(gpu_dbg), .vid_uf, .vid_ufs,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
         .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last, .ta_empty,

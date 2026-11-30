@@ -90,7 +90,7 @@ int main(int argc, char **argv)
     bool loaded = false; uint64_t t_run = 0;
     // ---- the observation
     auto *U = R->snap_top; auto *S = U->u_sys; auto *T = S->u_top;
-    uint64_t bk[12] = {0}; int nintev = 0; uint64_t gs[8] = {0}; uint64_t pb[12] = {0}, p_ret = 0, p_idle = 0, p_taacc = 0, p_ren = 0, p_start = 0; int npic = 0; uint64_t vc[24] = {0}; bool rdout = false; int rdown = 0; bool rdlong = false; uint64_t w_sq = 0, w_dwf = 0, w_hzm = 0, w_hzfp = 0, w_hzld = 0, w_idlecyc = 0, w_busycyc = 0, w_wqf = 0; uint64_t n_ret = 0, n_idle = 0, w_ret = 0, w_idle = 0, w_ren = 0, w_tastall = 0, w_taacc = 0, w_cyc = 0, w_rd = 0, w_wr = 0;
+    uint64_t bk[12] = {0}; uint64_t rb[8] = {0}; static std::map<uint32_t, uint64_t> uops; int nintev = 0; uint64_t gs[8] = {0}; uint64_t pb[12] = {0}, p_ret = 0, p_idle = 0, p_taacc = 0, p_ren = 0, p_start = 0; int npic = 0; uint64_t vc[24] = {0}; bool rdout = false; int rdown = 0; bool rdlong = false; uint64_t w_sq = 0, w_dwf = 0, w_hzm = 0, w_hzfp = 0, w_hzld = 0, w_idlecyc = 0, w_busycyc = 0, w_wqf = 0; uint64_t n_ret = 0, n_idle = 0, w_ret = 0, w_idle = 0, w_ren = 0, w_tastall = 0, w_taacc = 0, w_cyc = 0, w_rd = 0, w_wr = 0;
     uint32_t pc = 0; int pr = 0, pv = 0, pvo = 0, ple = 0; bool pbusy = false; uint64_t t_start = 0, t_lastrd = 0, n_rd = 0, n_start = 0, ren_sum = 0;
     std::map<uint32_t, uint64_t> pcs; std::vector<uint32_t> lastpc; uint32_t vbr = (uint32_t)arg(argc, argv, "+vbr=", 0); int nexc = 0;
     auto is_idle = [&](uint32_t p) { return (p >> 8) == 0x8c6420 || (p >> 8) == 0x8c0517 || (p >> 8) == 0x8c6416; };
@@ -166,12 +166,21 @@ int main(int argc, char **argv)
           else if (T->u_cpu__DOT__replay_hold) k = 7;                                // data-side memory (cache miss, uncached access)
           else if (!T->u_cpu__DOT__core__DOT__dq_v && !T->u_cpu__DOT__core__DOT__iss) k = 8;   // front end empty (instruction-cache miss, redirect)
           else k = 9;                                                                // the rest: load-use, decode holds, pipeline latency
-          bk[k]++; pb[k]++; }
+          bk[k]++; pb[k]++;
+          { static uint32_t lip = 0; auto *C = T;                                     // extra micro-ops: an issue at the same pc as the previous issue, by opcode
+            if (C->u_cpu__DOT__core__DOT__iss) { uint32_t ip = C->u_cpu__DOT__core__DOT__dbg_pc; if (ip == lip) uops[C->u_cpu__DOT__core__DOT__dq_ir & 0xFFFF]++; lip = ip; } }
+          if (k == 9) { auto *C = T; int r;                                          // the rest, by the issue stage's first reason
+            if (C->u_cpu__DOT__core__DOT__iss) r = 7; else if (!C->u_cpu__DOT__core__DOT__stall) r = 6; else if (C->u_cpu__DOT__core__DOT__hz_ld) r = 0; else if (C->u_cpu__DOT__core__DOT__hz_misc) r = 1; else if (C->u_cpu__DOT__core__DOT__hz_cr) r = 2;
+            else if (C->u_cpu__DOT__core__DOT__hz_mac) r = 3; else if (C->u_cpu__DOT__core__DOT__blk) r = 4; else if (C->u_cpu__DOT__core__DOT__need_ds) r = 5; else r = 3;
+            rb[r]++; } }
         if (T->ta_valid) { if (T->ta_ready) w_taacc++; else w_tastall++; }
         auto ev = [&](const char *n, int a = 0) { printf("%11llu EV %s %d ret=%llu idle=%llu pc=%08x\n", (unsigned long long)cyc, n, a, (unsigned long long)n_ret, (unsigned long long)n_idle, pc); };
         if (busy && !pbusy) { ev("STARTRENDER"); t_start = cyc; n_start++;
             printf("%11llu PIC %d clocks %llu: wait-render %llu wait-TA %llu wait-other %llu exec %llu TA-beat-stall %llu store-wait %llu fpu %llu dmem %llu front %llu rest %llu; retired %llu, TA beats %llu, render busy %llu (of it walker %llu, ISP %llu, TSP front %llu, TSP %llu, write-back %llu, any %llu)\n", (unsigned long long)cyc, npic, (unsigned long long)(cyc - p_start),
                    (unsigned long long)pb[0], (unsigned long long)pb[1], (unsigned long long)pb[2], (unsigned long long)pb[3], (unsigned long long)pb[4], (unsigned long long)pb[5], (unsigned long long)pb[6], (unsigned long long)pb[7], (unsigned long long)pb[8], (unsigned long long)pb[9], (unsigned long long)p_ret, (unsigned long long)p_taacc, (unsigned long long)p_ren, (unsigned long long)gs[0], (unsigned long long)gs[1], (unsigned long long)gs[2], (unsigned long long)gs[3], (unsigned long long)gs[4], (unsigned long long)gs[5]);
+            printf("%11llu RESTPIC %d load-use %llu misc %llu ctrl-reg %llu mac+other-hold %llu sr-block %llu delay-slot %llu no-hazard-no-issue %llu issued-not-retired %llu\n", (unsigned long long)cyc, npic,
+                   (unsigned long long)rb[0], (unsigned long long)rb[1], (unsigned long long)rb[2], (unsigned long long)rb[3], (unsigned long long)rb[4], (unsigned long long)rb[5], (unsigned long long)rb[6], (unsigned long long)rb[7]);
+            memset(rb, 0, sizeof rb);
             memset(gs, 0, sizeof gs); memset(pb, 0, sizeof pb); p_ret = p_taacc = p_ren = 0; p_start = cyc; npic++; }
         if (T->irq_render_done) { ev("RENDERDONE"); ren_sum += cyc - t_start; printf("%11llu render took %llu clocks\n", (unsigned long long)cyc, (unsigned long long)(cyc - t_start)); n_rd++; }
         pbusy = busy;
@@ -194,6 +203,7 @@ int main(int argc, char **argv)
     printf("== vmem dbg %04x; chip0 ce %d%d clk %d; sdram_ready %d vm_ready %d\n", (unsigned)U->vm_dbg, (int)U->c0_ce0, (int)U->c0_ce1, (int)U->c0_clk, (int)m->sdram_ready, (int)m->vm_ready);
     printf("== %llu clocks, %llu retired (%llu in the idle loops), %llu renders started, %llu ended\n", (unsigned long long)cyc, (unsigned long long)n_ret, (unsigned long long)n_idle, (unsigned long long)n_start, (unsigned long long)n_rd);
     { std::vector<std::pair<uint64_t, uint32_t>> v; for (auto &e : pcs) v.push_back({e.second, e.first << 4}); std::sort(v.rbegin(), v.rend());
+    { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : uops) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== extra micro-ops by opcode:"); for (size_t i = 0; i < v.size() && i < 24; i++) printf(" %04x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
       printf("== hottest 16-byte blocks:"); for (int i = 0; i < 16 && i < (int)v.size(); i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
     if (!dumpp.empty()) {                                    // the video memory as the chips hold it, in the console's 32-bit view
         std::vector<uint8_t> out(8 << 20);
