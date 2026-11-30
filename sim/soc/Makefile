@@ -65,3 +65,8 @@ frame: $(FB)/Vframe_top
 $(FB)/Vframe_top: $(GPU) $(FR) tb_frame.cpp
 	$(VERILATOR) --cc --exe --build -j 24 --timing -O2 -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-TIMESCALEMOD -Wno-lint -Wno-style -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
 	    --x-assign fast --x-initial fast --public-flat-rw -CFLAGS -O2 --top-module frame_top $(FRAMEDEF) --Mdir $(FB) $(GPU) $(FR) tb_frame.cpp
+
+# dc_maple alone: the controller and the memory card against a memory model (make maple; build_maple/Vdc_maple <empty-card.bin> [+seed=N])
+maple: build_maple/Vdc_maple
+build_maple/Vdc_maple: ../../rtl/soc/dc_maple.sv tb_maple.cpp
+	$(VERILATOR) $(VFLAGS) --top-module dc_maple --Mdir build_maple ../../rtl/soc/dc_maple.sv tb_maple.cpp

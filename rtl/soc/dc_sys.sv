@@ -57,6 +57,13 @@ module dc_sys #(
     input  logic [63:0] ld_data,
     input  logic [7:0]  ld_be,
     output logic        ld_ready,
+    // the loader's reads (the bridge reads the memory card's image back), one beat at a time
+    input  logic        lr_req,
+    input  logic        lr_main,
+    input  logic [23:3] lr_addr,
+    output logic        lr_ready,
+    output logic        lr_valid,
+    output logic [63:0] lr_data,
     // ---- the rest of the console's ports (dc_top's)
     input  logic        nmi_in,
     // the disc (docs/periph.md 3): the drive's information block and ring are in the aux space; the bridge fills them on request
@@ -98,7 +105,7 @@ module dc_sys #(
     logic       rst;
     always_ff @(posedge clk) begin rs <= {rs[0], rst_n}; rst <= ~rs[1]; end
     wire core_rst_n = rs[1] && sdram_ready && run;
-    logic        mp_rd_req, mp_wr_req, mp_irq;
+    logic        mp_rd_req, mp_wr_req, mp_irq, mp_rd_aux, mp_wr_aux;      // (aux: the memory card's image in the aux space)
     logic [23:3] mp_rd_addr, mp_wr_addr;
     logic [63:0] mp_wr_data;
     logic [7:0]  mp_wr_be;
@@ -393,8 +400,8 @@ module dc_sys #(
     logic [7:0]  b_wr_be;
     localparam int NM = 5;
     dc_maple u_maple (.clk, .rst, .p_sel(pb_sel && pb_mp), .p_we(pb_we), .p_addr(pb_addr[7:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(mp_rdata),
-        .m_rd_req(mp_rd_req), .m_rd_addr(mp_rd_addr), .m_rd_ready(mrd_ready[1]), .m_rd_valid(mrd_valid[1]), .m_rd_data(bm_rd_data),
-        .m_wr_req(mp_wr_req), .m_wr_addr(mp_wr_addr), .m_wr_data(mp_wr_data), .m_wr_be(mp_wr_be), .m_wr_ready(mwr_ready[1]),
+        .m_rd_req(mp_rd_req), .m_rd_aux(mp_rd_aux), .m_rd_addr(mp_rd_addr), .m_rd_ready(mrd_ready[1]), .m_rd_valid(mrd_valid[1]), .m_rd_data(bm_rd_data),
+        .m_wr_req(mp_wr_req), .m_wr_aux(mp_wr_aux), .m_wr_addr(mp_wr_addr), .m_wr_data(mp_wr_data), .m_wr_be(mp_wr_be), .m_wr_ready(mwr_ready[1]),
         .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .irq_done(mp_irq));
     logic        scif_tx_v;
     logic [7:0]  scif_tx;
@@ -429,14 +436,15 @@ module dc_sys #(
         mrd_req[0] = m0_rd_req; mrd_addr[0 +: 21] = rd_img_a; mrd_burst[0] = ext_rd_burst;
         mwr_req[0] = m0_wr_req; mwr_addr[0 +: 21] = m0_wr_addr; mwr_data[0 +: 64] = m0_wr_data; mwr_be[0 +: 8] = m0_wr_be;
         // 1: Maple's DMA
-        mrd_req[1] = mp_rd_req; mrd_main[1] = 1'b1; mrd_addr[21 +: 21] = mp_rd_addr; mrd_burst[1] = 1'b0;
-        mwr_req[1] = mp_wr_req; mwr_main[1] = 1'b1; mwr_addr[21 +: 21] = mp_wr_addr; mwr_data[64 +: 64] = mp_wr_data; mwr_be[8 +: 8] = mp_wr_be;
+        mrd_req[1] = mp_rd_req; mrd_main[1] = !mp_rd_aux; mrd_addr[21 +: 21] = mp_rd_addr; mrd_burst[1] = 1'b0;
+        mwr_req[1] = mp_wr_req; mwr_main[1] = !mp_wr_aux; mwr_addr[21 +: 21] = mp_wr_addr; mwr_data[64 +: 64] = mp_wr_data; mwr_be[8 +: 8] = mp_wr_be;
         // 2: the GD-ROM unit: reads of the disc ring (aux), DMA writes to the main RAM
         mrd_req[2] = g1_rd_req; mrd_main[2] = g1_rd_main; mrd_addr[42 +: 21] = g1_rd_addr; mrd_burst[2] = 1'b0;
         mwr_req[2] = g1_wr_req; mwr_main[2] = 1'b1; mwr_addr[42 +: 21] = g1_wr_addr; mwr_data[128 +: 64] = g1_wr_data; mwr_be[16 +: 8] = 8'hFF;
         // 4: the DMA engines (PVR DMA, G2 DMA): bursts of main RAM
         mrd_req[4] = dm_rd_req; mrd_main[4] = 1'b1; mrd_addr[84 +: 21] = dm_rd_addr; mrd_burst[4] = 1'b0;
         // 3: the loader
+        mrd_req[3] = lr_req; mrd_main[3] = lr_main; mrd_addr[63 +: 21] = lr_addr; mrd_burst[3] = 1'b0;
         mwr_req[3] = ld_req; mwr_main[3] = ld_main; mwr_addr[63 +: 21] = ld_addr; mwr_data[192 +: 64] = ld_data; mwr_be[24 +: 8] = ld_be;
     end
     dc_bmux #(.N(NM)) u_bmux (.clk, .rst,
@@ -446,6 +454,7 @@ module dc_sys #(
         .b_rd_req, .b_rd_main, .b_rd_addr, .b_rd_burst, .b_rd_ready, .b_rd_valid, .b_rd_data, .b_rd_last,
         .b_wr_req, .b_wr_main, .b_wr_addr, .b_wr_data, .b_wr_be, .b_wr_ready);
     assign ld_ready = mwr_ready[3];
+    assign lr_ready = mrd_ready[3]; assign lr_valid = mrd_valid[3]; assign lr_data = bm_rd_data;
 
     // ---------------------------------------------------------------------------------------- the SDRAM
     dc_sdram #(.T_INIT(T_INIT)) u_sdram (.clk, .rst, .ready(sdram_ready), .dbg(dbg_sd),
