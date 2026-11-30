@@ -39,7 +39,8 @@ module gpu_top #(
     parameter bit VLONG    = 1'b0,              // the read-out asks for 32-beat reads (dc_vmem)
     parameter int VFD      = 256,               // the read-out FIFO's depth in beats
     parameter int VURG     = 64,                // the read-out asks with priority below this many beats in the FIFO
-    parameter int VXSH     = 0                  // extra lines of vertical blanking (gpu_spg XSH)
+    parameter int VXSH     = 0,                 // extra lines of vertical blanking (gpu_spg XSH)
+    parameter int TAF      = 0                  // the polygon area's input FIFO (beats; 0: none): the CPU's store queues are not held while the TA works on a parameter
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -78,6 +79,7 @@ module gpu_top #(
     // ---- interrupts
     output logic        irq_render_done,
     output logic        rend_busy,              // observation: a render is under way (from STARTRENDER to its end interrupt)
+    output logic        ta_empty,               // nothing of the polygon area waits in the TA's input FIFO (dc_top holds the register writes until then)
     output logic [4:0]  irq_list_end,
     output logic        irq_yuv,                // the YUV converter has done its last macroblock
     output logic        irq_vblank_in,
@@ -240,7 +242,8 @@ module gpu_top #(
         .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .cmd_mv(w_mv), .cmd_void(w_void), .done_valid, .done_more, .pt_done, .pt_more);
     logic        tap_ready;                     // the tile accelerator takes the polygon area's beats
     logic        y_ready;                       // the YUV converter takes its area's
-    assign ta_ready = ta_area == 2'd0 ? tap_ready : ta_area == 2'd1 ? y_ready : (!cmd_v && !w_busy);
+    logic        tf_ready;                      // the polygon area's input (the FIFO's, or the TA's)
+    assign ta_ready = ta_area == 2'd0 ? tf_ready : ta_area == 2'd1 ? y_ready : (!cmd_v && !w_busy);
     wire        i_v     = cmd_v || w_cmd_v;
     wire        i_w     = !cmd_v;               // the command comes from the walker
     wire [1:0]  i_op    = i_w ? w_op : cw[1:0];
@@ -617,6 +620,35 @@ module gpu_top #(
     // The YUV converter (gpu_yuv) writes on the tile accelerator's side, single beats, while that one is idle.
     // =====================================================================================================
     logic        tw_req, tw_burst, tw_last, ta_busy;
+    // The polygon area's input FIFO: the CPU's beats wait here while the TA writes a parameter out (about 100 clocks a 32-byte
+    // parameter on the Pocket's video memory), instead of holding the CPU's whole write queue. An output register in front of the TA
+    // (the RAM answers a clock after its address); a beat every second clock at most, the TA takes them slower.
+    logic        tf_v;
+    logic [63:0] tf_d;
+    generate if (TAF > 0) begin : g_taf
+        localparam int FA = $clog2(TAF);
+        logic [FA-1:0] fw, fr;
+        logic [FA:0]   fn;                          // beats in the RAM
+        logic          fpend;                       // a read of the RAM under way (its word is in fq at the next clock)
+        logic [63:0]   fq;
+        wire  push = ta_valid && ta_area == 2'd0 && tf_ready;
+        wire  take = tf_v && tap_ready;
+        wire  rd   = fn != '0 && !fpend && (!tf_v || take);
+        assign tf_ready = fn < (FA+1)'(TAF);
+        gpu_sdpram #(.W(64), .D(TAF)) u_taf (.clk, .we(push), .wa(fw), .wd(ta_data), .ra(fr), .q(fq));
+        always_ff @(posedge clk) begin
+            if (push) fw <= fw + 1'b1;
+            if (rd) fr <= fr + 1'b1;
+            fn <= fn + (push ? 1'b1 : 1'b0) - (rd ? 1'b1 : 1'b0);
+            fpend <= rd;
+            if (take) tf_v <= 1'b0;
+            if (fpend) begin tf_v <= 1'b1; tf_d <= fq; end
+            if (rst) begin fw <= '0; fr <= '0; fn <= '0; fpend <= 1'b0; tf_v <= 1'b0; end
+        end
+        assign ta_empty = fn == '0 && !fpend && !tf_v;
+    end else begin : g_notaf
+        assign tf_v = ta_valid && ta_area == 2'd0; assign tf_d = ta_data; assign tf_ready = tap_ready; assign ta_empty = 1'b1;
+    end endgenerate
     logic [22:3] tw_addr;
     logic [63:0] tw_data;
     logic [7:0]  tw_be;
@@ -626,7 +658,7 @@ module gpu_top #(
         .r_isp_limit({1'b0, r_ta_isp_limit[22:7]}), .r_next_opb_init(r_ta_opb_init[22:2]), .r_clip_x(r_ta_clip_x),
         .r_clip_y(r_ta_clip_y), .r_alloc(r_ta_alloc), .r_alloc_down(r_ta_down), .list_init(ta_list_init),
         .list_cont(ta_list_cont), .next_opb(ta_next_opb), .itp(ta_itp), .dbg(ta_dbg),
-        .ta_valid(ta_valid && ta_area == 2'd0), .ta_ready(tap_ready), .ta_data(ta_data),
+        .ta_valid(tf_v), .ta_ready(tap_ready), .ta_data(tf_d),
         .vm_req(tw_req), .vm_addr(tw_addr), .vm_data(tw_data), .vm_be(tw_be), .vm_burst(tw_burst), .vm_last(tw_last),
         .vm_ready(wsel_ta && !y_req && vm_wr_ready), .irq_list_end, .busy(ta_busy));
     logic        y_req;

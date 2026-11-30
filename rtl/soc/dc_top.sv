@@ -207,7 +207,7 @@ module dc_top #(
     gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT), .MODVOL(ISP_MODVOL), .YUV(GPU_YUV), .VLONG(VID_LONG), .VXSH(VID_XSH), .VFD(VID_FD), .VURG(VID_URG)) u_gpu (
         .clk, .rst, .dbg_g(gpu_dbg), .vid_uf, .vid_ufs,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
-        .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last,
+        .ta_valid, .ta_ready, .ta_area, .ta_data, .ta_last, .ta_empty,
         .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_urgent(g_rd_urgent), .vm_rd_long(g_rd_long), .vm_rd_v32(g_rd_v32), .vm_rd_ready(g_rd_ready),
         .vm_rd_valid(g_rd_valid), .vm_rd_data(rsp_data), .vm_rd_last(rsp_last),
         .vm_wr_req(g_wr_req), .vm_wr_addr(g_wr_addr), .vm_wr_data(g_wr_data), .vm_wr_be(g_wr_be),
@@ -325,7 +325,8 @@ module dc_top #(
     // 32-bit registers: the word is in the half the byte enables select; narrower writes write the whole register
     wire   h_hi   = |h.be[7:4];
     wire   [31:0] h_word = h_hi ? h.d[63:32] : h.d[31:0];
-    assign reg_we    = h_v && h.t1[T_PVR] && !rd_uses_reg;
+    logic  ta_empty;                                     // the GPU's TA input FIFO is empty: a register write (TA_LIST_INIT, TA_LIST_CONT, ...) waits for the beats before it
+    assign reg_we    = h_v && h.t1[T_PVR] && !rd_uses_reg && ta_empty;
     logic [31:0] pv [6];
     always_ff @(posedge clk) begin
         if (reg_we) case (reg_addr)

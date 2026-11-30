@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.." || exit 1
 export DC_SCRATCH=${DC_SCRATCH:-/tmp/pocket-dreamcast}
 mkdir -p "$DC_SCRATCH"
 tag=$1; shift
-[ $# -le 3 ] || { echo "at most 3 seeds at once"; exit 2; }
+[ $# -le 6 ] || { echo "at most 6 seeds at once"; exit 2; }
 q=$DC_SCRATCH/router.qsf
 printf 'set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM\nset_global_assignment -name ROUTER_EFFORT_MULTIPLIER 3.0\n' > $q
 [ -n "$PS_OFF" ] && printf 'set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA OFF\n' >> $q   # PS_OFF=1: no combinational physical synthesis for area (the project's qsf has it ON)

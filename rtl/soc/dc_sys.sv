@@ -159,6 +159,8 @@ module dc_sys #(
 `endif
 `ifdef VBL_NOX
              , .VID_XSH(0)
+`elsif VID_XSHN
+             , .VID_XSH(`VID_XSHN)                         // (experiment: VID_XSHN=n, n = 4: 1/16 extra lines, 5: 1/32)
 `else
              , .VID_XSH(3)                                  // the default: 1/8 of SPG_LOAD.vcount extra lines of vertical blanking (the CPU is slower than the original's; see gpu_spg)
 `endif
