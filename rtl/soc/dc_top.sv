@@ -211,6 +211,9 @@ module dc_top #(
 `ifdef SPG_L0W
              , .L0W(`SPG_L0W)                               // line 0 seen by the next SPG_STATUS read within SPG_L0W lines (gpu_top L0W; with VBL_NOX)
 `endif
+`ifdef SPG_L0M
+             , .L0M(1'b1)                                   // every SPG_STATUS read in lines 0 .. SPG_L0W-1 gives line 0
+`endif
              ) u_gpu (
         .clk, .rst, .dbg_g(gpu_dbg), .vid_uf, .vid_ufs,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
