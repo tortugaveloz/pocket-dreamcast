@@ -110,7 +110,12 @@ module sh4_fpu #(
   assign t_val = tw_p ? tv_p : t_val_x;
   // class of the micro-op in E (the same decision as the issue stage's: sh4_pkg::fp_class, with PR / exceptions making arithmetic exclusive)
   logic        pser;                                                          // arithmetic cannot overlap: PR = 1 or exceptions possible
-  assign pser = pr | ser_q;  assign pser_o = pser;
+`ifdef NOPIPE
+  assign pser = 1'b1;                    // (experiment: no pipelined arithmetic, only quick operations overlap)
+`else
+  assign pser = pr | ser_q;
+`endif
+  assign pser_o = pser;
   always_ff @(posedge clk) begin
     go_r <= go & ~rst; kill_r <= kill;
     if (go) begin
