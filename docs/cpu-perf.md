@@ -162,9 +162,9 @@ Standalone `sh4_top` (FIPR_SER=1, OBS=0, top.sdc, seed 1): `sound` 5b1676e 5,742
 | tag | what | seeds | ALMs | M10K | worst slack (all 16 analyses), clean ones |
 |---|---|---|---|---|---|
 | cm1 (32001-4) | I-cache 2-way + early hold release | 4 | 17,550 - 17,976 | 228 | **+0.088 (s32002, kit `~/pocket-bitstreams/dreamcast-cm1-s32002`)**; -0.040, -0.276, -0.327 |
-| cm2 (33001-4) | + two-clock stores + prefetch (commit 1672f57) | 4 | 18,121 (s33004) | 230 | **+0.114 (s33004, kit `~/pocket-bitstreams/dreamcast-cm2-s33004`)**; others: see below |
+| cm2 (33001-8) | + two-clock stores + prefetch (commit 1672f57) | 8 (33001-3 were killed by the machine's memory pressure, not by timing) | 18,087 - 18,154 | 230 | **+0.114 (s33004, kit `~/pocket-bitstreams/dreamcast-cm2-s33004`)**, +0.061 (s33007, no kit); -0.143, -0.097, -0.535 |
 | cm2x (34001-4) | cm2 with `ICACHE16` (16 KiB 2-way I-cache) | 4 | 18,033 - 18,142 | 236 | **+0.036 (s34004, kit `~/pocket-bitstreams/dreamcast-cm2x-s34004`)**; -0.482, -0.314, -0.059 |
-| cm3 (35001-8) | final tree (cm2 + a read starts at once, prefetch limited to RAM) | 8 | 18,051 - 18,131 | 230 | 35001-4: -0.492, -0.400, -0.230, -0.057 |
+| cm3 (35001-8) | final tree (cm2 + a read starts at once, prefetch limited to RAM) | 8 | 18,051 - 18,150 | 230 | none closes (-0.057 .. -0.914); the worst paths are the ORA RAM's write enable (`m.v` -> `ocram`), the I-cache tag RAM -> fetch queue and `rs_flash` -> `dc_sdram` expander, i.e. mostly old logic: seed luck at 98 % |
 
 The whole system is at 98 % of the ALMs now (it was 95 % in cm1): the prefetch and the write skipping cost about what the standalone fit says (+37 ALMs for the instruction cache, ~+40 for
 the rest of the CPU, ~+30 in dc_sdram); the rest of the growth between cm1 and cm2 is the fitter packing a fuller device. Closure is the limit: expect 1 seed in 4 at this fill.
