@@ -72,3 +72,15 @@ link_register_wrong @@ sh4_core.sv @@ : m.wpr ? 32'd4 : @@ : m.wpr ? 32'd2 : @@ 
 pcrel_align_dropped @@ sh4_decode.sv @@ rel_a = (ir[15:13] == 3'b110) ? {pc[31:2], 2'b00} : pc; @@ rel_a = pc; @@ rand
 bra_disp12_wrong @@ sh4_decode.sv @@ 4'hA, 4'hB: rel_b = {{19{ir[11]}}, ir[11:0], 1'b0}; @@ 4'hA, 4'hB: rel_b = {{20{ir[10]}}, ir[10:0], 1'b0}; @@ sys
 movw_pcrel_scale_wrong @@ sh4_decode.sv @@ 4'h9:       rel_b = {23'd0, ir[7:0], 1'b0}; @@ 4'h9:       rel_b = {24'd0, ir[7:0]}; @@ sys
+icache_victim_always_way0 @@ sh4_mem.sv @@ if (IWAYS == 2) victim = !tag_q[0][TW] ? 1'b0 : !tag_q[1][TW] ? 1'b1 : !mru_q; @@ if (IWAYS == 2) victim = 1'b0; @@ cache
+icache_victim_most_recent @@ sh4_mem.sv @@ tag_q[1][TW] ? 1'b1 : !mru_q; @@ tag_q[1][TW] ? 1'b1 : mru_q; @@ cache
+icache_mru_not_updated_on_hit @@ sh4_mem.sv @@ if (st == S_IDLE && a_v && a_cacheable && hit) begin mru_we = 1'b1; mru_wd = hit_w[1]; end @@ if (1'b0) begin mru_we = 1'b1; mru_wd = hit_w[1]; end @@ cache
+icache_fill_data_way0_only @@ sh4_mem.sv @@ d_we[w] = fill_w && (IWAYS == 1 || fill_way == (w != 0)); @@ d_we[w] = fill_w && (w == 0); @@ cache
+icache_fill_tag_other_way @@ sh4_mem.sv @@ tag_we[w] = (fill_w && rd_last && (IWAYS == 1 || fill_way == (w != 0))) || inv_w; @@ tag_we[w] = (fill_w && rd_last && (IWAYS == 1 || fill_way == (w == 0))) || inv_w; @@ cache
+icache_ici_one_way @@ sh4_mem.sv @@ rd_last && (IWAYS == 1 || fill_way == (w != 0))) || inv_w; @@ rd_last && (IWAYS == 1 || fill_way == (w != 0))) || (inv_w && w == 0); @@ cache
+icache_resp_way_from_hit @@ sh4_mem.sv @@ rsel = (st == S_RESP) ? fill_way : hit_w[1]; @@ rsel = (st == S_RESP) ? 1'b0 : hit_w[1]; @@ cache
+dcache_pf_store_beat_collision @@ sh4_mem.sv @@ if (fill_w && !(kind_pf && st_commit && st_hit)) begin @@ if (fill_w) begin @@ cacherand
+dcache_pf_line_store_ignored @@ sh4_mem.sv @@ assign pf_same = (st != S_IDLE) && kind_pf && ((st_commit && !w_p4) || ocbi_commit) && (w_addr[28:5] == ms_a[28:5]); @@ assign pf_same = 1'b0; @@ cacherand
+dcache_pf_victim_not_invalidated @@ sh4_mem.sv @@ assign pf_inval = (st == S_RD) && kind_pf && !pf_invd && !other_tag_w; @@ assign pf_inval = (st == S_RD) && kind_pf && !pf_invd && !other_tag_w && 1'b0; @@ cacherand
+dcache_pf_bad_line_made_valid @@ sh4_mem.sv @@ tag_we = rd_valid && rd_last && pf_last_ok; @@ tag_we = rd_valid && rd_last; @@ cacherand
+dcache_pf_start_with_writes_pending @@ sh4_mem.sv @@ pf_rdy && !oci_pend && wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req && (PF_ANY @@ pf_rdy && !oci_pend && sq_st == SQ_IDLE && !pf_present && (PF_ANY @@ cacherand

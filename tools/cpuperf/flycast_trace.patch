@@ -1,0 +1,185 @@
+--- a/core/hw/sh4/sh4_cache.h
++++ b/core/hw/sh4/sh4_cache.h
+@@ -1,3 +1,6 @@
++#include <cstdio>
++#include <cstdlib>
++#include "sh4_trace.h"
+ /*
+ 	Copyright 2020 flyinghead
+ 
+@@ -55,6 +58,7 @@
+ class Sh4ICache
+ {
+ public:
++	u32 pcForLog() { return ctx ? ctx->pc : 0; }
+ 	void init(Sh4Context *ctx) {
+ 		this->ctx = ctx;
+ 		sh4cycles.init(ctx);
+@@ -238,6 +242,7 @@
+ class Sh4OCache
+ {
+ public:
++	u32 pcForLog() { return ctx ? ctx->pc : 0; }
+ 	void init(Sh4Context *ctx) {
+ 		this->ctx = ctx;
+ 		sh4cycles.init(ctx);
+@@ -476,6 +481,8 @@
+ 
+ 	u32 lineIndex(u32 address)
+ 	{
++		static const bool noora = getenv("FC_NOORA") != nullptr;
++		if (noora) return (address >> 5) & 0x1ff;
+ 		u32 index = CCN_CCR.OIX ?
+ 				((address >> (25 - 8)) & 0x100) | ((address >> 5) & (CCN_CCR.ORA ? 0x7f : 0xff))
+ 				: (address >> 5) & (CCN_CCR.ORA ? 0x17f : 0x1ff);
+@@ -544,6 +551,7 @@
+ 		if (ACCESS == MMU_TT_DWRITE)
+ 			// Use CCR.CB if P1 otherwise use !CCR.WT
+ 			copyBack = area == 4 ? CCN_CCR.CB : !CCN_CCR.WT;
++		{ static const bool wt = getenv("FC_WT") != nullptr; if (wt && ACCESS == MMU_TT_DWRITE) copyBack = false; }
+ 
+ 		if (CCN_MMUCR.AT == 0 || !translatedArea(area)
+ 				// 7C000000 to 7FFFFFFF in P0/U0 not translated
+@@ -614,19 +622,34 @@
+ 
+ extern Sh4OCache ocache;
+ 
++static inline void streamLog(char kind, u32 address, int size)
++{
++	static int n = 0; static u32 lastline = 0; static char lastkind = 0; static const bool on = getenv("FC_STREAMLOG") != nullptr;
++	if (!on) return;
++	u32 a = address & 0x1fffffff;
++	if (a < 0x0cd00000 || a >= 0x0ce20000 || n > 30000) return;
++	if ((a >> 5) == lastline && kind == lastkind) return;
++	lastline = a >> 5; lastkind = kind; n++;
++	fprintf(stderr, "CPU%c addr=%08x size=%d pc=%08x\n", kind, address, size, ocache.pcForLog());
++}
++
+ template<class T>
+ T ReadCachedMem(u32 address)
+ {
++	trc_data(1, address, sizeof(T));
+ 	return ocache.ReadMem<T>(address);
+ }
+ 
+ template<class T>
+ void WriteCachedMem(u32 address, T data)
+ {
++	trc_data(2, address, sizeof(T), (u16)data);
+ 	ocache.WriteMem<T>(address, data);
+ }
+ 
+ static inline u16 IReadCachedMem(u32 address)
+ {
+-	return icache.ReadMem(address);
++	u16 op = icache.ReadMem(address);
++	trc_fetch(address, op);
++	return op;
+ }
+--- a/core/hw/sh4/interpr/sh4_opcodes.cpp
++++ b/core/hw/sh4/interpr/sh4_opcodes.cpp
+@@ -1,3 +1,4 @@
++#include "hw/sh4/sh4_trace.h"
+ /*
+ 	All non fpu opcodes
+ */
+@@ -1121,6 +1122,7 @@
+ //ocbi @<REG_N>
+ sh4op(i0000_nnnn_1001_0011)
+ {
++	trc_data(6, ctx->r[GetN(op)], 32);
+ #ifdef STRICT_MODE
+ 	ocache.WriteBack(ctx->r[GetN(op)], false, true);
+ #endif
+@@ -1129,6 +1131,7 @@
+ //ocbp @<REG_N>
+ sh4op(i0000_nnnn_1010_0011)
+ {
++	trc_data(7, ctx->r[GetN(op)], 32);
+ #ifdef STRICT_MODE
+ 	ocache.WriteBack(ctx->r[GetN(op)], true, true);
+ #endif
+@@ -1137,6 +1140,7 @@
+ //ocbwb @<REG_N>
+ sh4op(i0000_nnnn_1011_0011)
+ {
++	trc_data(8, ctx->r[GetN(op)], 32);
+ #ifdef STRICT_MODE
+ 	ocache.WriteBack(ctx->r[GetN(op)], true, false);
+ #endif
+@@ -1150,10 +1154,12 @@
+ 
+ 	if ((Dest >> 26) == 0x38) // Store Queue
+ 	{
++		trc_data(3, Dest, 32);
+ 		ctx->doSqWrite(Dest, ctx);
+ 	}
+ 	else
+ 	{
++		trc_data(4, Dest, 32);
+ #ifdef STRICT_MODE
+ 		ocache.Prefetch(Dest);
+ #endif
+--- a/core/hw/holly/holly_intc.cpp
++++ b/core/hw/holly/holly_intc.cpp
+@@ -1,3 +1,4 @@
++#include "hw/sh4/sh4_trace.h"
+ #include "holly_intc.h"
+ #include "sb.h"
+ #include "hw/sh4/sh4_interrupts.h"
+@@ -40,6 +41,7 @@
+ 
+ void asic_RaiseInterrupt(HollyInterruptID inter)
+ {
++	trc_event((u16)inter);
+ 	u8 type = inter >> 8;
+ 	u32 mask = 1 << (u8)inter;
+ 	switch(type)
+--- /dev/null
++++ b/core/hw/sh4/sh4_trace.h
+@@ -0,0 +1,45 @@
++#pragma once
++// address trace for the memory-system study (env FC_TRACE=<file> FC_TRACE_FROM=<emulated s> FC_TRACE_N=<instructions>)
++#include <cstdio>
++#include <cstdlib>
++#include "types.h"
++#include "hw/sh4/sh4_sched.h"
++struct TrcRec { u32 addr; u8 kind; u8 size; u16 aux; };   // kind: 0 ifetch, 1 load, 2 store, 3 pref SQ, 4 pref other, 5 event (irq id in aux)
++struct TrcState {
++	// FC_TRACE_TRIGGER=<file>: when the file exists, its first line is "<output path> <instructions>"; the trace of that many
++	// instructions is written, the trigger file is removed, and the emulation goes on (a new trigger file starts another window)
++	FILE *f = nullptr; bool on = false; bool enabled = false; const char *trig = nullptr; u64 nmax = 0, n = 0; u64 cnt = 0;
++	TrcRec buf[1 << 16]; unsigned nb = 0;
++	TrcState() { trig = getenv("FC_TRACE_TRIGGER"); enabled = trig != nullptr; }
++	void flush() { if (nb && f) fwrite(buf, sizeof(TrcRec), nb, f); nb = 0; }
++	inline void put(u8 kind, u32 addr, u8 size, u16 aux = 0) {
++		buf[nb++] = TrcRec{ addr, kind, size, aux };
++		if (nb == (1 << 16)) flush();
++	}
++};
++inline TrcState trc;
++inline void trc_check()
++{
++	if ((++trc.cnt & 0x3ffff) == 0) {
++		static u64 chk = 0;
++		FILE *t = fopen(trc.trig, "r");
++		if (t) {
++			char fn[512]; unsigned long long n = 0;
++			if (fscanf(t, "%511s %llu", fn, &n) == 2 && n) {
++				trc.f = fopen(fn, "wb"); trc.nmax = n; trc.n = 0; trc.on = trc.f != nullptr;
++				fprintf(stderr, "TRACE start %s n=%llu t=%.3f\n", fn, n, sh4_sched_now64() / 200e6);
++				fclose(t); remove(trc.trig);
++			} else fclose(t);
++		}
++		if ((++chk & 15) == 0) fprintf(stderr, "EMU t=%.3f\n", sh4_sched_now64() / 200e6);
++	}
++}
++inline void trc_fetch(u32 a, u16 op)
++{
++	if (!trc.enabled) return;
++	if (!trc.on) { trc_check(); return; }
++	trc.put(0, a, 2, op);
++	if (++trc.n >= trc.nmax) { trc.flush(); fclose(trc.f); trc.f = nullptr; trc.on = false; fprintf(stderr, "TRACE done n=%llu t=%.3f\n", (unsigned long long)trc.n, sh4_sched_now64() / 200e6); }
++}
++inline void trc_data(u8 kind, u32 a, u8 size, u16 aux = 0) { if (trc.on) trc.put(kind, a, size, aux); }
++inline void trc_event(u16 id) { if (trc.on) trc.put(5, 0, 0, id); }
