@@ -1,10 +1,10 @@
 # What limits Sonic Adventure's picture rate on the Pocket (branch `gpu-perf`)
 
-**Answer.** In busy scenes (Chaos 0 gameplay) the picture rate is limited by the **GPU's render time, not the CPU's**: a picture of the heavy scene renders in 160 ms (CPU phase 140 ms), the picture takes
+**Answer.** In busy scenes (Chaos 0 gameplay) the picture rate is limited by the **GPU's render time, not the CPU's**: the first pictures of the heavy scene render in 160 ms (CPU phase 140 ms), take
 9 V-blanks (168.7 ms = 5.9 pictures/s) and the CPU waits 13 - 22 ms for the render at every picture. That is the board's 6.0 - 6.3 pictures/s, and the reason a 21 % cut of the CPU's cycles changed nothing.
-In cutscenes the CPU is the limit (render 57 ms, CPU phase 89 ms). Fixed here: the render is 15 - 23 % shorter (ISP row skip, `dc_vmem` hand-out, walker record cache); in the simulation of the whole
-console the heavy scene goes from 168.7 ms (5.9/s) to **150 ms (6.7/s)** with the CPU as it is, and the CPU is the limit again there: a CPU kit with 20 % fewer cycles would then give 131 ms (7.6/s).
-The picture period is always a whole number of V-blanks of 18.75 ms: both phases have to fall under the next step to gain.
+In cutscenes, and in the lighter pictures of the same scene (render 80 ms), the CPU is the limit (phase 140 - 155 ms = 8 - 9 V-blanks). Fixed here: the render is 15 - 23 % shorter (ISP row skip, `dc_vmem` hand-out, walker record cache).
+In the simulation of the whole console that moves the heavy pictures from 168.7 ms to 150 ms (+12.5 %), but the CPU is the limit right behind it: over six pictures of the scene 156.2 -> 153.1 ms (6.40 -> 6.53/s, **+2 %**), because most of them are
+CPU-limited at 150 ms. The two kits have to be combined: the CPU phase and the render each have to fall under the next V-blank step (18.75 ms); with a CPU kit of -20 % the heavy scene would be at 131 ms (7.6/s, estimated), and the combination does not fit the device yet (section 7).
 
 On the real Pocket Sonic Adventure (USA Rev A) shows about 6.2 pictures a second (160 ms a picture, the console's 30 a second at 25 %), and a 21 % cut of the CPU's cycles
 on Sonic's busy code (docs/cpu-perf.md of `cpu-pipe`) did not move it. This file says where the 160 ms go. Everything is labelled **measured** (RTL
@@ -118,14 +118,14 @@ plus the ISP's wasted pixels. Render time of one captured picture on the GPU alo
 
 ### The whole console with the changes (`tb_snap`, same snapshots, same clock-for-clock memory model)
 
-| scene | picture period before | after | render before | after | CPU phase |
+| scene | picture periods before | after | renders before | after | CPU phase |
 |---|---|---|---|---|---|
-| heavy gameplay (160 s) | 168.7 ms (9 V-blanks, 5.9/s) | **150 ms (8, 6.7/s)** in the first picture, 168.7 in the next (the CPU phase of that picture is longer: 150 - 160 ms) | 159 - 161 ms | **121 - 125 ms** (90 ms in one picture) | 140 - 150 ms |
-| gameplay (150 s) | 93.7 ms (5) | 93.7 ms (5): the CPU phase (73 ms) just misses 4 V-blanks (75 ms) | 78 - 80 ms | **64 - 66 ms** | 73 ms |
-| cutscene (110 s) | 112.5 ms (6) | 112.5 ms (6): the CPU is the limit | 57 ms | **49 ms** | 89 ms |
+| heavy gameplay (160 s), 6 pictures | 168.7, 168.7, 150, 150, 150, 150 ms: mean 156.2 ms (**6.40/s**) | 150, 168.7, 150, 150, 150, 150 ms: mean 153.1 ms (**6.53/s**, +2 %) | 161, 159, 113, 81, 75, 82 ms | **125, 121, 90, 67, 63, 68 ms** | 140 - 155 ms |
+| gameplay (150 s), 5 pictures | 93.7 ms (5 V-blanks, 10.7/s) | 93.7 ms: the CPU phase (73 ms) just misses 4 V-blanks (75 ms) | 78 - 80 ms | **64 - 66 ms** | 73 ms |
+| cutscene (110 s), 4 pictures | 112.5 ms (6, 8.9/s) | 112.5 ms: the CPU is the limit | 57 ms | **49 ms** | 89 ms |
 
-The CPU is now the limit in all three. With the pipelined-FPU CPU (-21 % cycles, to about 110 / 58 / 70 ms) every one of them drops a step or more: the heavy scene 150 -> 131 ms (7.6/s), the 150 s scene 93.7 -> 75 ms (13.3/s), the cutscene
-112.5 -> 75 - 93.7 ms (estimated: the CPU kit's saving on these exact frames was not run).
+The CPU is now the limit in all three (the first two pictures of the heavy scene aside, where the render was). With the pipelined-FPU CPU (-21 % cycles, to about 110 / 58 / 70 ms) each drops a step or more (estimated: the CPU kit's saving on these
+exact frames was not run): the heavy scene to 131 ms (7.6/s), the 150 s scene 93.7 -> 75 ms (13.3/s), the cutscene 112.5 -> 75 - 93.7 ms.
 
 ## 6. Verification
 
@@ -139,6 +139,8 @@ The CPU is now the limit in all three. With the pipelined-FPU CPU (-21 % cycles,
 * **tb_gpu's video check** ("underflow while rendering": the read-out's pixels while a render writes tiles back, memory model with random latency and no arbiter) already fails in some runs of the unchanged GPU:
   `+walker=1` seeds 13, 27, 30, `+ta=1` seeds 17, 26 of 30, interim seeds 13, 18 of 24. With the changes: walker 8, 24, 27, 30, TA 17, 26, interim 2, 13, 18. In every failing run all bytes of the frame equal the model; it is the
   bench's read-out margin, which moves with the render's timing. On the real memory (`tb_frame`: `dc_vram_arb` and `dc_vmem`) the read-out has **no late pixel** in any replayed picture, before or after (`vid_uf` = 0, five pictures).
+* **Real pictures**: the render of two captured pictures of Sonic Adventure (the 150 s scene, a close-up of Sonic by a police car; the 110 s cutscene) by the final RTL leaves all 8 MB of the video memory **byte-identical** to the unchanged
+  GPU's (`cmp` of the `tb_frame +png=` dumps), with no late pixel of the read-out (`tools/fb_png.py` shows the picture).
 * `tools/sys_smoke.sh` (dc_sys, 6 seeds) and `tools/soc_smoke.sh` (dc_top, seeds 1 - 3): PASS.
 * A fix found on the way (commit 04e9cd3, the same as `cpu-pipe`'s fb34a47): the 16-bit slice compare of the on-chip register page (`FF00xxxx`) lost a carry for `MOV.L Rm,@-Rn` from `FF000040` (Sonic's QACR0 / QACR1
   set-up); test `tests/asm/creg_predec.S`. The simulation check of the core stopped the bench on it.
