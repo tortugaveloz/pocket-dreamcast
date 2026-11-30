@@ -55,21 +55,18 @@ module sh4_fpu_divsqrt
   logic signed [9:0] ex_r;
   assign busy = (st != IDLE);
 
-  logic [27:0] trial, rem_n, xs; logic nz_n;
-  logic        ge;
+  // one 28-bit subtractor for both operations (its borrow is the compare): FDIV subtracts the divisor from the remainder, FSQRT the
+  // trial root 4q + 1 from the remainder with the next two radicand bits shifted in
+  logic [27:0] ax, trial, df, pre, rem_n; logic nz_n;
+  logic        ge, bo;
   always_comb begin
-    if (!sq) begin
-      trial = {4'd0, dv};
-      ge    = (rem >= trial);
-      rem_n = (ge ? rem - trial : rem) << 1; xs = rem;
-      nz_n  = ge ? (rem != trial) : (rem != 28'd0);         // the new remainder is not zero (beside the subtraction)
-    end else begin
-      trial = {q[25:0], 2'b01};
-      ge    = ({rem[25:0], rad[25:24]} >= trial);
-      xs    = {rem[25:0], rad[25:24]};
-      rem_n = ge ? (xs - trial) : xs;
-      nz_n  = ge ? (xs != trial) : (xs != 28'd0);
-    end
+    if (!sq) begin ax = rem;                         trial = {4'd0, dv}; end
+    else     begin ax = {rem[25:0], rad[25:24]};     trial = {q[25:0], 2'b01}; end
+    {bo, df} = {1'b0, ax} - {1'b0, trial};
+    ge    = ~bo;
+    pre   = ge ? df : ax;                              // the new remainder (FDIV: before the shift)
+    rem_n = sq ? pre : {pre[26:0], 1'b0};
+    nz_n  = (pre != 28'd0);                            // the new remainder is not zero
   end
 
   logic [37:0] rp;

@@ -45,6 +45,7 @@ module sh4_fpu_trig (
     always_ff @(posedge clk) begin fma_v <= c_v & ~rst; fma_a <= c_a; fma_b <= c_b; fma_c <= c_c; end
     // (T_IB is entered with ph advanced: B of phase ph is issued with u2 / v2 and the constants of its chain)
     logic [31:0] s_raw, c_raw;
+    assign s_raw = ra; assign c_raw = rb;               // (the last results of phase 2: ra (the sine) is not written again, rb is written with the last result)
     always_comb begin
         case (qd)
             2'd0: begin o_sin = s_raw;      o_cos = c_raw;      end
@@ -63,7 +64,7 @@ module sh4_fpu_trig (
             T_WA:   if (fma_ov) begin ra <= fma_res; t <= T_WB; end
             T_WB:   if (fma_ov) begin
                         rb <= fma_res;
-                        if (ph == 2'd2) begin s_raw <= ra; c_raw <= fma_res; t <= T_FIN; end
+                        if (ph == 2'd2) t <= T_FIN;
                         else begin ph <= ph + 2'd1; t <= T_IB; end
                     end
             T_IB:   t <= T_WA;
