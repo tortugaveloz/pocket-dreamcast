@@ -4,9 +4,10 @@
 T=$(cd "$(dirname "$0")/.." && pwd)
 W=${WORK:-${DC_SCRATCH:-/tmp/pocket-dreamcast}/fprand}
 mkdir -p $W; fail=0; s0=$1; s1=$2; nops=${3:-60}; shift 3
+MIX=${FPMIX:-}
 for ((s=s0; s<=s1; s++)); do
   d=$W/r$s; mkdir -p $d
-  python3 $T/tools/gen_fp.py $s $d/t.S $nops; cp $T/tests/asm/epilogue.inc $d/
+  python3 $T/tools/gen_fp.py $s $d/t.S $nops $MIX; cp $T/tests/asm/epilogue.inc $d/
   ( cd $d; $SH4-gcc -x assembler-with-cpp -DQEMU -c t.S -o q.o -m4 -I. && $SH4-ld -Ttext=0x400000 -Tdata=0x500000 -e _start -static q.o -o q.elf \
     && $SH4-gcc -x assembler-with-cpp -c t.S -o r.o -m4 -I. && $SH4-ld -Ttext=0x400000 -Tdata=0x500000 -e _start -static r.o -o r.elf && $SH4-objcopy -O binary r.elf r.bin ) || { echo "seed $s: assemble failed"; fail=1; continue; }
   dbuf=$($SH4-nm $d/r.elf | awk '/ dbuf$/{print $1}'); dend=$($SH4-nm $d/r.elf | awk '/ dbuf_end$/{print $1}'); len=$(( 0x$dend - 0x$dbuf ))

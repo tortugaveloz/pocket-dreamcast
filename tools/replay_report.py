@@ -5,7 +5,7 @@ import sys, subprocess, os, tempfile
 snap, pcsf = sys.argv[1], sys.argv[2]
 N = int(sys.argv[3]) if len(sys.argv) > 3 else 30
 NAMES = ["issue", "extra-uop", "ld-use", "cr-hz", "mac", "fp-wait", "mf-ld", "st-full", "srr", "shd", "blk", "need-ds", "fp-ser",
-         "redir-E", "redir-I", "redir-D", "redir-Q", "dmiss", "imiss", "dec-srw", "fetch", "xcpt", "other"]
+         "redir-E", "redir-I", "redir-D", "redir-Q", "dmiss", "imiss", "dec-srw", "fetch", "xcpt", "other", "fp-x", "fp-drain", "fp-raw", "fp-cal"]
 rows = []
 for l in open(pcsf):
     f = l.split(); pc = int(f[0], 16); ir = int(f[1], 16); ret = int(f[2]); cy = list(map(int, f[3:]))

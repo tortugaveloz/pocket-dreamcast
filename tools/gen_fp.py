@@ -4,6 +4,7 @@ Operands are normal floats with moderate exponents. Both runs dump FR0-FR15, FPU
 buffer; tools/run_fp.sh compares them (NaN patterns and denormal flushing are normalised)."""
 import random, sys, struct
 seed = int(sys.argv[1]); out = sys.argv[2]; nops = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+mix = sys.argv[4] if len(sys.argv) > 4 else ""     # "q": many quick operations (FMOV loads / stores / moves, FLDI, FNEG ...) between independent arithmetic: overlap of the FPU
 R = random.Random(seed)
 def rf():
     e = R.randint(118, 136)
@@ -55,8 +56,30 @@ def ops():
     if c < 0.94: return [f"fmov.s {fr()},@-r10", f"fmov.s @r10+,{fr()}"]
     if c < 0.97: return ["fschg", f"fmov dr{R.randrange(8)*2},@r9", f"fmov @r9,dr{R.randrange(8)*2}", "fschg"]
     return [f"add #1,r{R.choice([0,1,2])}", f"mov.l r{R.choice([0,1,2])},@r8"]
+def ops_q():
+    c = R.random()
+    if c < 0.16: return [f"fmov.s @r10+,{fr()}"] * R.choice([1, 1, 2, 3])
+    if c < 0.30: return [f"fmov.s {fr()},@-r10"] * R.choice([1, 2])
+    if c < 0.36: return [f"fmov.s {fr()},@r9", f"fmov.s @r9,{fr()}"]
+    if c < 0.40: return [f"fmov.s {fr()},@r9", f"add #4,r1", f"fmov.s @r9,{fr()}"]
+    if c < 0.52: return [f"{R.choice(['fadd','fsub','fmul'])} {fr()},{fr()}"]
+    if c < 0.57: return [f"fmac fr0,{fr()},{fr()}"]
+    if c < 0.63: return [f"lds r{R.choice([0,1,2,3,4,5])},fpul", f"float fpul,{fr()}"]
+    if c < 0.67: return [f"ftrc {fr()},fpul", f"sts fpul,r{R.choice([0,1,2,3,4,5,6])}"]
+    if c < 0.71: return [f"ftrc {fr()},fpul", f"float fpul,{fr()}"]
+    if c < 0.75: return [f"flds {fr()},fpul", f"fsts fpul,{fr()}"]
+    if c < 0.80: return [R.choice(["fldi0", "fldi1", "fneg", "fabs"]) + f" {fr()}"]
+    if c < 0.85: return [f"fmov {fr()},{fr()}"]
+    if c < 0.87:
+        lbl[0] += 1; l = f"F{lbl[0]}"
+        return [f"{R.choice(['fcmp/eq','fcmp/gt'])} {fr()},{fr()}", f"{R.choice(['bt','bf'])} {l}", f"fadd {fr()},{fr()}", f"{l}:"]
+    if c < 0.89: r_ = fr(); return [f"fabs {r_}", f"fsqrt {r_}"]
+    if c < 0.90: return [f"fdiv {fr()},{fr()}"]
+    if c < 0.93: return ["fschg", f"fmov @r9,dr{R.randrange(8)*2}", f"fmov dr{R.randrange(8)*2},@r9", "fschg"]
+    if c < 0.95: return [f"lds r{R.choice([0,1,2])},fpul", f"sts fpul,r{R.choice([3,4,5])}"]
+    return [f"add #1,r{R.choice([0,1,2])}", f"mov.l r{R.choice([0,1,2])},@r8", f"mov.l @r8,r{R.choice([3,4,5])}"]
 for _ in range(nops):
-    for s in ops(): (L.append(s) if s.endswith(":") else e(s))
+    for s in (ops_q() if mix == "q" else ops()): (L.append(s) if s.endswith(":") else e(s))
 # dump FR0-FR15 and FPUL, T, FPSCR flags
 e("mov.l fpbase2,r8")
 e("bra Ldump"); e("nop")
@@ -65,6 +88,7 @@ for i in range(16): e(f"fmov.s fr{i},@r8"); e("add #4,r8")
 e("sts fpul,r1"); e("mov.l r1,@r8"); e("add #4,r8")
 e("movt r1"); e("mov.l r1,@r8"); e("add #4,r8")
 e("mov.l r2,@r8")
+if "f" in mix: e("add #4,r8"); e("sts fpscr,r1"); e("mov.l r1,@r8")      # (the accumulated flags and the cause: for the comparison of two builds, not for qemu)
 L.append("#include \"epilogue.inc\"")
 L.append("\t.data\n\t.align 4\nfpvals:")
 for i in range(16): L.append(f"\t.long 0x{rf():08x}")

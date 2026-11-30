@@ -37,11 +37,11 @@ for f in args:
 print('windows used: %d  cycles %d  instructions %d  CPI %.3f' % (len(used), cyc, ret, cyc / max(ret, 1)))
 names = CN
 print('\n%-58s %12s %7s %8s' % ('cause', 'cycles', '%', 'per instr'))
-for i in range(23):
+for i in range(27):
     if tot[i]: print('%-58s %12d %6.2f%% %8.3f' % (names.get(i, str(i)), tot[i], 100.0 * tot[i] / cyc, tot[i] / ret))
 print('\n%-8s %10s %7s %8s   (cycles with the instruction at the head of the issue stage, by cause; bubbles with an empty issue stage are not here)' % ('class', 'instr', '%', 'cyc/ins'))
 for g in GROUPS:
     if g not in cls: continue
     n, cy = cls[g]; s = sum(cy)
-    parts = ' '.join('%s=%.2f' % (names.get(i, str(i)).split(':')[-1].split('(')[0].strip()[:14], cy[i] / max(n, 1)) for i in sorted(range(23), key=lambda i: -cy[i]) if cy[i] and i > 0 and cy[i] / max(n, 1) >= 0.03)
+    parts = ' '.join('%s=%.2f' % (names.get(i, str(i)).split(':')[-1].split('(')[0].strip()[:14], cy[i] / max(n, 1)) for i in sorted(range(27), key=lambda i: -cy[i]) if cy[i] and i > 0 and cy[i] / max(n, 1) >= 0.03)
     print('%-8s %10d %6.2f%% %8.2f   %s' % (g, n, 100.0 * n / ret, s / max(n, 1), parts))

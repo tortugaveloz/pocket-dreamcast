@@ -416,12 +416,12 @@ package sh4_pkg;
     if ((u.is_ld | u.is_st) && (u.am == AM_GBRD || u.am == AM_GBR0)) mk = mk | (12'd1 << CR_GBR);
     if (u.br && u.bk == B_RTS) mk = mk | (12'd1 << CR_PR);
     if (u.br && u.bk == B_RTE) mk = mk | (12'd1 << CR_SPC) | (12'd1 << CR_SSR);
-    if (u.fp && (u.fop == F_FLOAT || u.fop == F_CNVSD || u.fop == F_STS)) mk = mk | (12'd1 << CR_FPUL);
+    if (u.fp && (u.fop == F_CNVSD || u.fop == F_STS)) mk = mk | (12'd1 << CR_FPUL);   // (FLOAT reads FPUL in its start cycle, issue + 2: the FPU's own FPUL scoreboard orders it behind FTRC; behind LDS / FLDS it needs no wait)
     cr_rmask = mk;
   endfunction
   // ---------------------------------------------------------------- FPU issue classes (docs/cpu-perf.md, sh4_fpu.sv)
-  //   1 quick: FMOV loads / stores / register moves, FNEG FABS FLDI0 FLDI1 FLDS FSTS, LDS / STS FPUL: no unit, at most one FPR write (issue + 3)
-  //   2 pipelined: FADD FSUB FMUL FMAC FLOAT FTRC (single precision, no FPU exception possible): the FMA / FLOAT unit takes one per clock
+  //   1 quick: FMOV loads / stores / register moves, FNEG FABS FLDI0 FLDI1 FLDS FSTS, LDS / STS FPUL, FRCHG FSCHG: no unit, at most one FPR write (issue + 3)
+  //   2 pipelined: FADD FSUB FMUL FMAC FLOAT FTRC FCMP (single precision, no FPU exception possible): the FMA / FLOAT unit takes one per clock (FCMP: no unit, no write)
   //   3 exclusive: everything else (FDIV FSQRT FIPR FTRV FSCA FCMP FCNV*, FRCHG FSCHG, FPSCR transfers, anything in PR = 1 or with exceptions enabled): alone in the FPU
   //   4 drain: the micro-ops of LDS.L / STS.L FPUL / FPSCR (wait for an idle FPU)
   function automatic logic [2:0] fp_class(input uop_t u);
@@ -429,8 +429,8 @@ package sh4_pkg;
     c = 3'd0;
     if (u.fp) begin
       case (u.fop)
-        F_ADD, F_SUB, F_MUL, F_MAC, F_FLOAT, F_FTRC: c = 3'd2;
-        F_LD, F_ST, F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS: c = 3'd1;
+        F_ADD, F_SUB, F_MUL, F_MAC, F_FLOAT, F_FTRC, F_CMPEQ, F_CMPGT: c = 3'd2;
+        F_LD, F_ST, F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS, F_RCHG, F_SCHG: c = 3'd1;
         F_NONE:  c = (u.cr == CR_FPSCR) ? 3'd3 : 3'd1;
         default: c = 3'd3;
       endcase
@@ -446,6 +446,7 @@ package sh4_pkg;
         F_ADD, F_SUB, F_MUL: begin rn = 1'b1; rm = 1'b1; wn = 1'b1; ws = 2'd2; end
         F_MAC:   begin rn = 1'b1; rm = 1'b1; r0 = 1'b1; wn = 1'b1; ws = 2'd2; end
         F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 2'd3; end
+        F_CMPEQ, F_CMPGT: begin rn = 1'b1; rm = 1'b1; end
         F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 2'd3; end
         F_LD:    begin wn = 1'b1; ws = 2'd1; end
         F_ST:    begin rm = 1'b1; end
@@ -508,7 +509,7 @@ package sh4_pkg;
       end
       4'hC: if ((x[11:8] <= 4'h2) || (x[11:8] >= 4'h4 && x[11:8] <= 4'h6) || (x[11:8] == 4'hC && step == 3'd0) ||
                 (x[11:8] >= 4'hD && (step == 3'd0 || step == 3'd2))) mk[CR_GBR] = 1'b1;
-      4'hF: if (x[3:0] == 4'hD && (x[7:4] == 4'h0 || x[7:4] == 4'h2 || x[7:4] == 4'hA)) mk[CR_FPUL] = 1'b1;
+      4'hF: if (x[3:0] == 4'hD && (x[7:4] == 4'h0 || x[7:4] == 4'hA)) mk[CR_FPUL] = 1'b1;
       default: ;
     endcase
     crm_of = mk;

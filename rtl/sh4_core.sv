@@ -179,7 +179,7 @@ module sh4_core
   logic [2:0]  rp_step;  logic rp_arm;
 
   // FPU interface
-  logic        fpu_busy, fpu_tpend, fpu_ser, fp_ser_act, fp_sz, fpu_hz;
+  logic        fpu_busy, fpu_tpend, fpu_ser, fp_ser_act, fp_sz, fpu_hz;  logic [3:0] fpu_dbg_hz;
   logic [31:0] fpul_o, fpscr_o;
 
   // =====================================================================================
@@ -598,13 +598,13 @@ module sh4_core
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
                .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v),
                .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws),
-               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
+               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
                .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
   end else begin : g_nofpu
-    assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0; assign fpu_hz = 1'b0;
+    assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0; assign fpu_hz = 1'b0; assign fpu_dbg_hz = 4'd0;
     assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
   end endgenerate
   assign fp_sz = fpscr_o[20];
@@ -747,7 +747,7 @@ module sh4_core
   // simulation-only observation of the issue stage for tb_replay (stall-cause accounting); not part of any build
   logic o_ibv, o_ibds, o_ibsq, o_dqv, o_iss, o_stall, o_blk, o_hzld, o_hzcr, o_hzmac, o_hzfp, o_hzmf, o_hzstm, o_hzsrr, o_hzshd, o_needds, o_rrany, o_rpwait, o_xbusy, o_slp, o_fpser, o_irqh;
   logic [2:0] o_sqstep; logic [15:0] o_ibir; logic [31:0] o_ibpc;
-  logic o_rre, o_rri, o_rrd, o_rrq, o_rpv, o_qne, o_srwp, o_fpbusy, o_efl, o_mfl, o_efp;
+  logic o_rre, o_rri, o_rrd, o_rrq, o_rpv, o_qne, o_srwp, o_fpbusy, o_efl, o_mfl, o_efp; logic [3:0] o_fhz;
   always_comb begin
     o_ibv = ib0.v; o_ibds = ib0.ds; o_ibsq = ib0.sq; o_sqstep = ib0.sqstep; o_ibir = ib0.ir; o_ibpc = ib0.pc; o_dqv = dq_v;
     o_iss = iss; o_stall = stall; o_blk = blk; o_hzld = hz_ld; o_hzcr = hz_cr; o_hzmac = hz_mac; o_hzfp = hz_fp;
@@ -756,7 +756,7 @@ module sh4_core
     o_hzshd = ib0.h_shd & ((m_p1.en & shd_a_q) | shd_b_q);
     o_needds = need_ds & ~(dq_v & dec_ds); o_rrany = rr_any; o_rpwait = rp_wait; o_xbusy = x_busy; o_slp = sleep_q; o_fpser = fp_ser_act; o_irqh = irq_hold;
     o_rre = rr_e_v; o_rri = rr_i_v; o_rrd = rr_d_v; o_rrq = rr_q_v; o_rpv = rp_v; o_qne = (qc != '0); o_srwp = srw_pend; o_fpbusy = fpu_busy;
-    o_efl = e_fplong; o_mfl = m_fplong; o_efp = e_fp;
+    o_efl = e_fplong; o_mfl = m_fplong; o_efp = e_fp; o_fhz = fpu_dbg_hz;
   end
 `endif
 `ifdef DBG_AUDPC

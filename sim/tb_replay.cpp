@@ -72,13 +72,13 @@ static int iclass(uint16_t x) {
 }
 static bool is_fip(uint16_t x) { return (x >> 12) == 0xF && (x & 15) == 0xE && (x & 0xF) == 0xE; }
 
-enum { C_ISSUE, C_EXTRA, C_LDUSE, C_HZ_CR, C_HZ_MAC, C_HZ_FP, C_HZ_MF, C_HZ_STM, C_HZ_SRR, C_HZ_SHD, C_BLK, C_NEEDDS, C_FPSER, C_REDIR_E, C_REDIR_I, C_REDIR_D, C_REDIR_Q, C_DMISS, C_IMISS, C_DEC_SRW, C_FETCH, C_XCPT, C_OTHER, C_N };
+enum { C_ISSUE, C_EXTRA, C_LDUSE, C_HZ_CR, C_HZ_MAC, C_HZ_FP, C_HZ_MF, C_HZ_STM, C_HZ_SRR, C_HZ_SHD, C_BLK, C_NEEDDS, C_FPSER, C_REDIR_E, C_REDIR_I, C_REDIR_D, C_REDIR_Q, C_DMISS, C_IMISS, C_DEC_SRW, C_FETCH, C_XCPT, C_OTHER, C_FP_X, C_FP_DRAIN, C_FP_RAW, C_FP_CAL, C_N };
 static const char* CN[C_N] = { "issue (first uop)", "issue (extra uop of a sequence)", "stall: load-use", "stall: control-register hazard (STC/STS after writer)", "stall: MAC/multiplier busy",
   "stall: FPU busy / FP result wait", "stall: mul/FP start behind a load", "stall: store path full", "stall: STC SR after T/M/Q writer", "stall: SHAD/SHLD amount hazard",
   "stall: SR/FPSCR writer or RTE in flight", "stall: delayed branch waits for its slot", "stall: FP serialisation (FIPR/FTRV)",
   "bubble: redirect from EX (mispredict / BRAF / ...)", "bubble: redirect from ISS (RTS, JMP/JSR)", "bubble: DEC static prediction (BRA/BSR/BT/S..)", "bubble: DQ prediction (BT/BF backward)",
   "d-cache miss (replay, wait, refill)", "i-cache miss (fetch from bus)", "front end: decode held (SR writer pending / sequence)", "front end: fetch queue empty (no redirect, no miss)",
-  "exception / interrupt / sleep", "other" };
+  "exception / interrupt / sleep", "other", "FP stall: an exclusive FP operation is in flight", "FP stall: exclusive / drain operation waits for older FP operations", "FP stall: register or FPUL still being written (RAW / WAW)", "FP stall: FPR write slot taken" };
 
 struct Resp { uint64_t due; uint32_t addr; int beats, sent; bool isi; };
 
@@ -125,6 +125,7 @@ int main(int argc, char** argv) {
   uint64_t cls_ret[K_N] = {0}, cls_cyc[K_N][C_N]; memset(cls_cyc, 0, sizeof cls_cyc);
   struct PcS { uint64_t ret = 0, cy[C_N] = {0}; uint16_t ir = 0; };
   std::map<uint32_t, PcS> pcs;
+  uint64_t xfop[32] = {0}, rawfop[32] = {0};
   int redir = -1; /* the open redirect cause: C_REDIR_*, C_DMISS, or -1 */
   int div_at = -1; size_t ti = 0; bool matching = !trc.empty();
   uint64_t dup = 0;
@@ -157,7 +158,7 @@ int main(int argc, char** argv) {
         else if (C(o_hzld)) c = C_LDUSE;
         else if (C(o_hzcr)) c = C_HZ_CR;
         else if (C(o_hzmac)) c = C_HZ_MAC;
-        else if (C(o_hzfp)) c = C_HZ_FP;
+        else if (C(o_hzfp)) c = (C(o_fhz) & 1) ? C_FP_X : (C(o_fhz) & 2) ? C_FP_DRAIN : (C(o_fhz) & 4) ? C_FP_RAW : (C(o_fhz) & 8) ? C_FP_CAL : C_HZ_FP;
         else if (C(o_hzmf)) c = C_HZ_MF;
         else if (C(o_hzstm)) c = C_HZ_STM;
         else if (C(o_hzsrr)) c = C_HZ_SRR;
@@ -174,6 +175,8 @@ int main(int argc, char** argv) {
         if (redir >= 0 && ic_out && redir != C_DMISS) c = C_IMISS;      // a fetch miss behind a redirect is the i-cache's
       }
       cause[c]++;
+      if (c == C_FP_X) xfop[R.sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__c_fop & 31]++;
+      if (c == C_FP_RAW || c == C_FP_DRAIN) rawfop[(ir & 0xF000) == 0xF000 ? ((ir & 15) == 0xD ? 16 + ((ir >> 4) & 15) : (ir & 15)) : 31]++;
       if (ibv || iss) { int k = iclass(ir); cls_cyc[k][c]++; auto& p = pcs[ipc]; p.cy[c]++; p.ir = ir; }
     }
     // ---- sample outputs
@@ -212,6 +215,8 @@ int main(int argc, char** argv) {
     for (int c = 0; c < C_N; c++) if (cls_cyc[k][c] && c != C_ISSUE) printf(" %d:%llu", c, (unsigned long long)cls_cyc[k][c]);
     printf("\n");
   }
+  printf("XFOP"); for (int k = 0; k < 32; k++) if (xfop[k]) printf(" %d:%llu", k, (unsigned long long)xfop[k]); printf("\n");
+  printf("RAWOP"); for (int k = 0; k < 32; k++) if (rawfop[k]) printf(" %d:%llu", k, (unsigned long long)rawfop[k]); printf("\n");
   if (!pcsf.empty()) {
     FILE* o = fopen(pcsf.c_str(), "w");
     for (auto& kv : pcs) { fprintf(o, "%08x %04x %llu", kv.first, kv.second.ir, (unsigned long long)kv.second.ret); for (int c = 0; c < C_N; c++) fprintf(o, " %llu", (unsigned long long)kv.second.cy[c]); fprintf(o, "\n"); }
