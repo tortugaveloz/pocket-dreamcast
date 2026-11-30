@@ -83,4 +83,4 @@ dcache_pf_store_beat_collision @@ sh4_mem.sv @@ if (fill_w && !(kind_pf && st_co
 dcache_pf_line_store_ignored @@ sh4_mem.sv @@ assign pf_same = (st != S_IDLE) && kind_pf && ((st_commit && !w_p4) || ocbi_commit) && (w_addr[28:5] == ms_a[28:5]); @@ assign pf_same = 1'b0; @@ cacherand
 dcache_pf_victim_not_invalidated @@ sh4_mem.sv @@ assign pf_inval = (st == S_RD) && kind_pf && !pf_invd && !other_tag_w; @@ assign pf_inval = (st == S_RD) && kind_pf && !pf_invd && !other_tag_w && 1'b0; @@ cacherand
 dcache_pf_bad_line_made_valid @@ sh4_mem.sv @@ tag_we = rd_valid && rd_last && pf_last_ok; @@ tag_we = rd_valid && rd_last; @@ cacherand
-dcache_pf_start_with_writes_pending @@ sh4_mem.sv @@ pf_rdy && !oci_pend && wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req) begin @@ pf_rdy && !oci_pend && sq_st == SQ_IDLE && !pf_present) begin @@ cacherand
+dcache_pf_start_with_writes_pending @@ sh4_mem.sv @@ pf_rdy && !oci_pend && wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req && (PF_ANY @@ pf_rdy && !oci_pend && sq_st == SQ_IDLE && !pf_present && (PF_ANY @@ cacherand
