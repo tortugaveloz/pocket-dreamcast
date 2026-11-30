@@ -303,7 +303,12 @@ module sh4_dcache (
 `else
   localparam bit PF_ANY = 1'b0;
 `endif
-  assign trig_b = m_mv && serve && cacheable && tag_hit && pfb_q && (PF_ANY || ea_q[28:26] == 3'b011);
+`ifdef NOPF
+  localparam bit PF_EN = 1'b0;                  // no next-line prefetch (area: docs/cpu-perf.md, merge section)
+`else
+  localparam bit PF_EN = 1'b1;
+`endif
+  assign trig_b = PF_EN && m_mv && serve && cacheable && tag_hit && pfb_q && (PF_ANY || ea_q[28:26] == 3'b011);
 
 
 `ifdef PF_DEBUG
@@ -460,7 +465,7 @@ module sh4_dcache (
             if (rd_last) begin
               st <= S_IDLE; kind_pf <= 1'b0;
               // a demand fill of main RAM names the next line
-              if (!kind_pf && (PF_ANY || ms_a[28:26] == 3'b011)) begin pf_v <= 1'b1; pf_a <= ms_a[28:5] + 24'd1; pf_rdy <= 1'b0; end
+              if (PF_EN && !kind_pf && (PF_ANY || ms_a[28:26] == 3'b011)) begin pf_v <= 1'b1; pf_a <= ms_a[28:5] + 24'd1; pf_rdy <= 1'b0; end
             end
           end
           else begin
