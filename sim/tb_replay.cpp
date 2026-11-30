@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <array>
 #include "Vsh4_top.h"
 #include "Vsh4_top___024root.h"
 #include "verilated.h"
@@ -126,6 +127,8 @@ int main(int argc, char** argv) {
   struct PcS { uint64_t ret = 0, cy[C_N] = {0}; uint16_t ir = 0; };
   std::map<uint32_t, PcS> pcs;
   uint64_t xfop[32] = {0}, rawfop[32] = {0};
+  std::map<uint32_t, std::array<uint64_t, 3>> brev;     // EX redirects by branch pc: events, taken, predicted taken
+  uint64_t brkind[16][2] = {{0}};
   int redir = -1; /* the open redirect cause: C_REDIR_*, C_DMISS, or -1 */
   int div_at = -1; size_t ti = 0; bool matching = !trc.empty();
   uint64_t dup = 0;
@@ -179,6 +182,7 @@ int main(int argc, char** argv) {
       if (c == C_FP_RAW || c == C_FP_DRAIN) rawfop[(ir & 0xF000) == 0xF000 ? ((ir & 15) == 0xD ? 16 + ((ir >> 4) & 15) : (ir & 15)) : 31]++;
       if (ibv || iss) { int k = iclass(ir); cls_cyc[k][c]++; auto& p = pcs[ipc]; p.cy[c]++; p.ir = ir; }
     }
+    if (stats_on && !is_idle(ipc) && C(o_brr)) { auto& b = brev[C(o_brpc)]; b[0]++; b[1] += C(o_brtk); b[2] += C(o_brpred); brkind[C(o_brbk) & 15][C(o_brtk) ? 1 : 0]++; }
     // ---- sample outputs
     if (top->ret_n) {
       retired++;
@@ -215,6 +219,8 @@ int main(int argc, char** argv) {
     for (int c = 0; c < C_N; c++) if (cls_cyc[k][c] && c != C_ISSUE) printf(" %d:%llu", c, (unsigned long long)cls_cyc[k][c]);
     printf("\n");
   }
+  printf("BRKIND"); for (int k = 0; k < 16; k++) if (brkind[k][0] + brkind[k][1]) printf(" bk%d:nt%llu/t%llu", k, (unsigned long long)brkind[k][0], (unsigned long long)brkind[k][1]); printf("\n");
+  if (!pcsf.empty()) { std::string bf = pcsf + ".br"; FILE* o = fopen(bf.c_str(), "w"); for (auto& kv : brev) fprintf(o, "%08x %llu %llu %llu\n", kv.first, (unsigned long long)kv.second[0], (unsigned long long)kv.second[1], (unsigned long long)kv.second[2]); fclose(o); }
   printf("XFOP"); for (int k = 0; k < 32; k++) if (xfop[k]) printf(" %d:%llu", k, (unsigned long long)xfop[k]); printf("\n");
   printf("RAWOP"); for (int k = 0; k < 32; k++) if (rawfop[k]) printf(" %d:%llu", k, (unsigned long long)rawfop[k]); printf("\n");
   if (!pcsf.empty()) {

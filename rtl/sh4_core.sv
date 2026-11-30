@@ -748,6 +748,7 @@ module sh4_core
   logic o_ibv, o_ibds, o_ibsq, o_dqv, o_iss, o_stall, o_blk, o_hzld, o_hzcr, o_hzmac, o_hzfp, o_hzmf, o_hzstm, o_hzsrr, o_hzshd, o_needds, o_rrany, o_rpwait, o_xbusy, o_slp, o_fpser, o_irqh;
   logic [2:0] o_sqstep; logic [15:0] o_ibir; logic [31:0] o_ibpc;
   logic o_rre, o_rri, o_rrd, o_rrq, o_rpv, o_qne, o_srwp, o_fpbusy, o_efl, o_mfl, o_efp; logic [3:0] o_fhz;
+  logic o_brr, o_brtk, o_brpred, o_brjmp; logic [3:0] o_brbk; logic [31:0] o_brpc; logic [15:0] o_prchk;
   always_comb begin
     o_ibv = ib0.v; o_ibds = ib0.ds; o_ibsq = ib0.sq; o_sqstep = ib0.sqstep; o_ibir = ib0.ir; o_ibpc = ib0.pc; o_dqv = dq_v;
     o_iss = iss; o_stall = stall; o_blk = blk; o_hzld = hz_ld; o_hzcr = hz_cr; o_hzmac = hz_mac; o_hzfp = hz_fp;
@@ -757,6 +758,7 @@ module sh4_core
     o_needds = need_ds & ~(dq_v & dec_ds); o_rrany = rr_any; o_rpwait = rp_wait; o_xbusy = x_busy; o_slp = sleep_q; o_fpser = fp_ser_act; o_irqh = irq_hold;
     o_rre = rr_e_v; o_rri = rr_i_v; o_rrd = rr_d_v; o_rrq = rr_q_v; o_rpv = rp_v; o_qne = (qc != '0); o_srwp = srw_pend; o_fpbusy = fpu_busy;
     o_efl = e_fplong; o_mfl = m_fplong; o_efp = e_fp; o_fhz = fpu_dbg_hz;
+    o_brr = br_redir; o_brtk = br_taken; o_brpred = e.pred; o_brjmp = br_jump; o_brbk = e.u.bk; o_brpc = e.pc;
   end
 `endif
 `ifdef DBG_AUDPC
