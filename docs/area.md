@@ -153,6 +153,16 @@ its own normaliser and rounder in sh4_fpu_misc (an estimate, about -100 ALMs; FL
 touches it, but it is architectural). The paths that fail in the seeds that do not close are in the FPU and the fetch redirect (pm2 -> sw3,
 tr_on -> fma in1, rr_e_v -> fe_redir -> fpc), not in anything changed here.
 
+## Overlapped FPU issue (branch `cpu-pipe`, docs/cpu-perf.md 6)
+
+Synthesis estimate, whole Pocket build (`MAP_ONLY`, FIPR_SER = 1), sh4_top: combinational ALUTs 7282 -> 7698 (+416), registers 4197 -> 4349 (+152); sh4_fpu's own logic 760 -> 1090 ALUTs, 373 -> 514
+registers (scoreboard `pend`, write calendar `cal`, the tags of the pipelined units, the quick result register, the hazard logic), sh4_core +80 ALUTs (decode fields, class bits). The second operand register
+of the first version (128 flip-flops) was dropped when the pipelined units started to read `qr` in E. Fitted whole system (real AICA, 2-3 seeds per round, Quartus 25.1, router effort maximum):
+**18,150 - 18,200 ALMs of 18,480 (98 %)**, against about 17,550 for the tree before this change (the fits of the other branches of this campaign at the same base): about +600 ALMs, not offset by any saving. What would
+pay for it: FIPR_SER is already 1 in the Pocket build; a radix-4 divider is more area, not less; nothing in the CPU was found that costs less than it gives (docs/cpu-perf.md 6, "tried"). The paths that failed in the fits
+are the GPU's (`gpu_olw`, `tsp_front`, `r_bg_z`) and the integer issue / write-back paths (`ib0.v -> qc`, `m_p0.data -> m.t_val`, `ib0.pb -> e.vba`); the one path of the new logic that was among them
+(`e.u.fop -> sh4_fpu_fma in1`, -0.45 ns) was removed by taking the pipelined units' class and operation from registers of the E bundle (`e.fcl`, `e.fkd`, `e.fmo`, `e.ftr`).
+
 ## History: stage A (the first version, not 100 MHz)
 
 The first version (5 stages, optional dual issue, decode and pair check in one stage) was 3810 ALMs single issue and 5018 dual
