@@ -67,11 +67,13 @@ host learns the card is there (the reference emulator does the same).
   The location word: partition 7:0, phase 15:8, block number high byte 23:16, low byte 31:24 (KallistiOS builds it this way; Comstedt gives the
   same bytes as a big-endian word); only the low byte is used (256 blocks).
 * **Storage**: the card's 128 KiB are in the SDRAM's aux space at 0x220000 (after the flash image), reached through the Maple master of `dc_bmux`
-  (`m_rd_aux` / `m_wr_aux`). A block read copies 64 beats from the aux space into the answer, one beat read then one written, each answer beat
-  made of the previous beat's high word and this beat's low word (the data starts at the answer's fourth word); a block write reads each
-  parameter word from main RAM and writes it into its lane.
+  (`m_rd_aux` / `m_wr_aux`). Every transfer is one 32-bit word (a write puts it in both halves of the beat and enables its own lanes): a
+  block read reads each of the block's 128 words and writes it as answer word 3 on, a block write reads each parameter word from main RAM and
+  writes it into the card. The answers' constant words (both device infos, the screen and clock words, the empty card's root block and FAT
+  words) are a 128 x 32 ROM in one memory block. Area (standalone fit, `tools/fit.sh`): 549 ALMs, 421 registers, 1 M10K, against 465 ALMs
+  for the controller alone; a first version that moved 64-bit beats and kept the device infos as logic took 812.
 * **Format**: before the first command to the card after a reset is answered, the root block's first beat is read; without the format mark
-  (16 bytes of 0x55) the system blocks of an empty card are written: blocks 241-255 (960 beats; directory 241-253 zero, the FAT with every block
+  (its first word, 0x55555555) the system blocks of an empty card are written: blocks 241-255 (1,920 words; directory 241-253 zero, the FAT with every block
   free but the directory's chain 253 -> 241 and blocks 254 / 255, the root with the mark, colours, a date and the layout). The user blocks
   are not touched. A card loaded from the Pocket's save is therefore kept as it is. `tools/vmu_blank.py` writes the same image as a file;
   its blocks 241-255 are byte-identical to the empty card of the reference emulator.
@@ -83,7 +85,7 @@ host learns the card is there (the reference emulator does the same).
 
 Verification: `sim/soc/tb_maple.cpp` (`make maple`; `build_maple/Vdc_maple <empty-card.bin> [+seed=N]`): `dc_maple` alone on a memory model with
 random ready and latency: the controller's info and condition (sender 0x21), the card's info, memory information on a card of noise (the core
-formats it: blocks 241-255 equal the reference, exactly 960 beats written, user block 5 untouched), a block read, an absent sub-unit, unknown
+formats it: blocks 241-255 equal the reference, exactly 1,920 words written, user block 5 untouched), a block read, an absent sub-unit, unknown
 command / function, the clock, a screen write; block writes of two blocks (four phases, one block with the phases out of order), the sync, the
 blocks read back; then the same on a card loaded already formatted (no write before the first block write). Seeds 1-10 pass.
 `tools/maple_mutate.sh` (`tools/maple_mutations.txt`): 10 mutations of the card's rules, 10 caught. `tests/soc/smoke.S` part G asks the card
