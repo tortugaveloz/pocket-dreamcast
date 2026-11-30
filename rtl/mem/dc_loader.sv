@@ -6,6 +6,10 @@
 // The FIFO has 1024 words and no full check: the bridge cannot be stopped, and the controller takes a word in about five
 // clocks of 100 MHz against the bridge's one in eight or more of 74.25 MHz. (A disc command brings up to 64 sectors, 37,632 words, at the
 // bridge's pace: the loader is the lowest master of the SDRAM's second client, and it has to keep up with what the console does meanwhile.)
+// Reads (the Pocket reads a nonvolatile slot back, the memory card's image, when the core is quit): the bridge sends the word it has on
+// bridge_rd_data four clocks after the address and pulses bridge_rd afterwards, so a read cannot be answered in time from the SDRAM. As
+// MIRLO64's bridge does (its saves are read back this way on the Pocket): at the rising bridge_rd of the loader's window the word at that address is
+// read (lr_*, the same space as the writes), and bridge_rd_data holds the last word read.
 `default_nettype none
 module dc_loader (
     input  wire         clk_74a,
@@ -29,7 +33,16 @@ module dc_loader (
     // words written for the bridge (dc_discfeed's information block made from a track table, clk_74a): an aux-space word, one a clock at most
     input  wire         gen_wr,
     input  wire  [23:2] gen_word,
-    input  wire  [31:0] gen_data
+    input  wire  [31:0] gen_data,
+    // the bridge's reads (clk_74a) and the loader's read port (clk)
+    input  wire         bridge_rd,
+    output logic [31:0] bridge_rd_data,
+    output logic        lr_req,
+    output logic        lr_main,
+    output logic [23:3] lr_addr,
+    input  wire         lr_ready,
+    input  wire         lr_valid,
+    input  wire  [63:0] lr_data
 );
     logic prev_wr;
     always_ff @(posedge clk_74a) prev_wr <= bridge_wr;
@@ -57,5 +70,24 @@ module dc_loader (
         if (rst) ld_req <= 1'b0;
     end
     assign idle = empty && !ld_req;
+    // reads: the address crosses with a toggle (it is stable until the next one), the word comes back the same way
+    logic        prev_rd, rt = 1'b0, at_74 = 1'b0;
+    logic [22:0] ra;                            // {main, word address 23:2}
+    logic [2:0]  rt_s, at_s;
+    logic        at = 1'b0, lr_wait, lr_hi;
+    logic [31:0] lr_q;
+    always_ff @(posedge clk_74a) begin
+        prev_rd <= bridge_rd;
+        if (bridge_rd && !prev_rd && bridge_addr[31:25] == 7'd0) begin ra <= {bridge_addr[24], bridge_addr[23:2]}; rt <= !rt; end
+        at_s <= {at_s[1:0], at};
+        if (at_s[2] != at_s[1]) bridge_rd_data <= lr_q;
+    end
+    always_ff @(posedge clk) begin
+        rt_s <= {rt_s[1:0], rt};
+        if (rt_s[2] != rt_s[1]) begin lr_req <= 1'b1; lr_main <= ra[22]; lr_addr <= ra[21:1]; lr_hi <= ra[0]; end
+        if (lr_req && lr_ready) begin lr_req <= 1'b0; lr_wait <= 1'b1; end
+        if (lr_wait && lr_valid) begin lr_wait <= 1'b0; lr_q <= lr_hi ? lr_data[63:32] : lr_data[31:0]; at <= !at; end
+        if (rst) begin lr_req <= 1'b0; lr_wait <= 1'b0; end
+    end
 endmodule
 `default_nettype wire

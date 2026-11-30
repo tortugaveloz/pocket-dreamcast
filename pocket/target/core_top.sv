@@ -285,11 +285,13 @@ module core_top (
 
   wire reset_n;                       // the host's: low until the Pocket has loaded the slots and lets the core run
   wire [31:0] cmd_bridge_rd_data;
+  wire [31:0] ld_rd_data;
   wire core_ready_74;                 // dc_pocket.ready, seen from clk_74a
 
   always @(*) begin
     casex (bridge_addr)
       32'hF8XX_XXXX: bridge_rd_data = cmd_bridge_rd_data;
+      32'h0XXX_XXXX: bridge_rd_data = ld_rd_data;          // the loader's window: the memory card's image read back (dc_loader: the last word read)
       default:       bridge_rd_data = 32'h0;
     endcase
   end
@@ -359,9 +361,12 @@ module core_top (
   wire [31:0] target_buffer_param_struct = target_dataslot_bridgeaddr;
   wire [31:0] target_buffer_resp_struct = target_dataslot_bridgeaddr;
 
-  wire [9:0] datatable_addr = 10'h0;
-  wire datatable_wren = 1'b0;
-  wire [31:0] datatable_data = 32'h0;
+  // the memory card's save (data slot 3, the fourth of data.json: the table is indexed by the slot's place) is always its 128 KiB: the size is
+  // written into the data table once the slots are loaded, so that the Pocket reads it back on quit even when there was no file to load
+  reg dt_done = 0;
+  reg [9:0] datatable_addr = 10'h0;
+  reg datatable_wren = 1'b0;
+  reg [31:0] datatable_data = 32'h0;
   wire [31:0] datatable_q;
 
   core_bridge_cmd icb (
@@ -451,6 +456,12 @@ module core_top (
   always @(posedge clk_74a) begin
     if (dataslot_requestwrite) begin slots_done <= 0; if (dataslot_requestwrite_id == 16'h0) slot0_seen <= 1; end
     else if (dataslot_allcomplete && slot0_seen) slots_done <= 1;      // (an "all complete" before the boot ROM was asked for is not the load)
+  end
+  // (the memory card's size into the data table: see datatable_addr)
+  always @(posedge clk_74a) begin
+    datatable_wren <= 1'b0;
+    if (dataslot_requestwrite) dt_done <= 1'b0;
+    else if (slots_done && !dt_done) begin dt_done <= 1'b1; datatable_addr <= 10'd3 * 10'd2 + 10'd1; datatable_data <= 32'h0002_0000; datatable_wren <= 1'b1; end
   end
   // the disc image (a slot the Pocket does not load): its information block is read once the cores starts and again when the slot is reloaded
   reg info_tgl = 0, slots_done_q = 0;
@@ -576,7 +587,7 @@ module core_top (
       .cram0_ce0_n(cram0_ce0_n), .cram0_ce1_n(cram0_ce1_n), .cram1_ce0_n(cram1_ce0_n), .cram1_ce1_n(cram1_ce1_n),
       .cram0_oe_n(cram0_oe_n), .cram1_oe_n(cram1_oe_n), .cram0_we_n(cram0_we_n), .cram1_we_n(cram1_we_n),
       .cram0_ub_n(cram0_ub_n), .cram0_lb_n(cram0_lb_n), .cram1_ub_n(cram1_ub_n), .cram1_lb_n(cram1_lb_n),
-      .bridge_wr(bridge_wr), .bridge_addr(bridge_addr), .bridge_wr_data(bridge_wr_data),
+      .bridge_wr(bridge_wr), .bridge_addr(bridge_addr), .bridge_wr_data(bridge_wr_data), .bridge_rd(bridge_rd), .bridge_rd_data(ld_rd_data),
       .info_tgl(info_tgl), .t_read(target_dataslot_request), .t_id(target_dataslot_id), .t_off(target_dataslot_slotoffset),
       .t_addr(target_dataslot_bridgeaddr), .t_len(target_dataslot_length), .t_done(target_dataslot_done), .t_err(target_dataslot_err),
       .pad_btn(pad_btn_dc), .pad_lt(pad_lt), .pad_rt(pad_rt),

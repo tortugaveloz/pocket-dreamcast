@@ -81,3 +81,8 @@ BCD = build_cdsys$(if $(filter 1,$(FIPR_SER)),_s1,)
 cdsys: $(BCD)/Vdc_sys
 $(BCD)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cdsys.cpp ../mem/sdram_chip.h
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --public-flat-rw -DCDDA -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BCD) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cdsys.cpp
+
+# dc_maple alone: the controller and the memory card against a memory model (make maple; build_maple/Vdc_maple <empty-card.bin> [+seed=N])
+maple: build_maple/Vdc_maple
+build_maple/Vdc_maple: ../../rtl/soc/dc_maple.sv tb_maple.cpp
+	$(VERILATOR) $(VFLAGS) --top-module dc_maple --Mdir build_maple ../../rtl/soc/dc_maple.sv tb_maple.cpp

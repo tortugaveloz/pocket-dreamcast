@@ -37,6 +37,12 @@ module snap_top #(
     input  logic [63:0] ld_data,
     input  logic [7:0]  ld_be,
     output logic        ld_ready,
+    input  logic        lr_req,
+    input  logic        lr_main,
+    input  logic [23:3] lr_addr,
+    output logic        lr_ready,
+    output logic        lr_valid,
+    output logic [63:0] lr_data,
     // ---- the rest of the console's ports (dc_top's)
     input  logic        nmi_in,
     // the disc (docs/periph.md 3): the drive's information block and ring are in the aux space; the bridge fills them on request

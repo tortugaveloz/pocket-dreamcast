@@ -36,6 +36,8 @@ module dc_pocket #(
     input  wire         bridge_wr,
     input  wire  [31:0] bridge_addr,
     input  wire  [31:0] bridge_wr_data,
+    input  wire         bridge_rd,              // the bridge's reads of the loader's window (the memory card's image read back): bridge_rd_data is the last word read
+    output wire  [31:0] bridge_rd_data,
     // the disc (dc_discfeed): the bridge's target command "data slot read" (clk_74a) fills the aux space's ring
     input  wire         info_tgl,               // clk_74a: the disc image's information block is to be (re)read
     output wire         t_read,
@@ -121,9 +123,13 @@ module dc_pocket #(
     wire        gen_wr;
     wire [23:2] gen_word;
     wire [31:0] gen_data;
+    wire        lr_req, lr_main, lr_ready, lr_valid;
+    wire [23:3] lr_addr;
+    wire [63:0] lr_data;
     dc_loader u_loader (.clk_74a, .clk, .rst(!rst_n), .bridge_wr, .bridge_addr, .bridge_wr_data,
         .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready, .idle(ld_idle), .pt_on, .pt_word, .pt_old, .pt_new,
-        .gen_wr, .gen_word, .gen_data);
+        .gen_wr, .gen_word, .gen_data,
+        .bridge_rd, .bridge_rd_data, .lr_req, .lr_main, .lr_addr, .lr_ready, .lr_valid, .lr_data);
     wire [15:0] dbg_g1, dbg_feed;
     wire        disc_present, disc_done, disc_req;
     wire [23:0] disc_fad;
@@ -151,7 +157,7 @@ module dc_pocket #(
         .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_long, .vram_wr_ready,
-        .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready,
+        .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready, .lr_req, .lr_main, .lr_addr, .lr_ready, .lr_valid, .lr_data,
         .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r, .dbg_au,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il,
