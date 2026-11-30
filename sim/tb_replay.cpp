@@ -161,7 +161,11 @@ int main(int argc, char** argv) {
         else if (C(o_hzld)) c = C_LDUSE;
         else if (C(o_hzcr)) c = C_HZ_CR;
         else if (C(o_hzmac)) c = C_HZ_MAC;
+#ifndef OLDRTL
         else if (C(o_hzfp)) c = (C(o_fhz) & 1) ? C_FP_X : (C(o_fhz) & 2) ? C_FP_DRAIN : (C(o_fhz) & 4) ? C_FP_RAW : (C(o_fhz) & 8) ? C_FP_CAL : C_HZ_FP;
+#else
+        else if (C(o_hzfp)) c = C_HZ_FP;
+#endif
         else if (C(o_hzmf)) c = C_HZ_MF;
         else if (C(o_hzstm)) c = C_HZ_STM;
         else if (C(o_hzsrr)) c = C_HZ_SRR;
@@ -178,11 +182,15 @@ int main(int argc, char** argv) {
         if (redir >= 0 && ic_out && redir != C_DMISS) c = C_IMISS;      // a fetch miss behind a redirect is the i-cache's
       }
       cause[c]++;
+#ifndef OLDRTL
       if (c == C_FP_X) xfop[R.sh4_top__DOT__core__DOT__g_fpu__DOT__fpu__DOT__c_fop & 31]++;
+#endif
       if (c == C_FP_RAW || c == C_FP_DRAIN) rawfop[(ir & 0xF000) == 0xF000 ? ((ir & 15) == 0xD ? 16 + ((ir >> 4) & 15) : (ir & 15)) : 31]++;
       if (ibv || iss) { int k = iclass(ir); cls_cyc[k][c]++; auto& p = pcs[ipc]; p.cy[c]++; p.ir = ir; }
     }
+#ifndef OLDRTL
     if (stats_on && !is_idle(ipc) && C(o_brr)) { auto& b = brev[C(o_brpc)]; b[0]++; b[1] += C(o_brtk); b[2] += C(o_brpred); brkind[C(o_brbk) & 15][C(o_brtk) ? 1 : 0]++; }
+#endif
     // ---- sample outputs
     if (top->ret_n) {
       retired++;

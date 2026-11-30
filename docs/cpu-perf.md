@@ -22,6 +22,8 @@ numbers) or **estimated** (not measured).
 4. The caches start cold in each window (the first 100,000 instructions are skipped), the interrupts of the game are not delivered during a
    window, the real SoC's memory latency under GPU/audio load is not modelled: see 5.
 
+The replay is built in the production configuration (`FIPR_SER = 1`, the default of `dc_sys` / `dc_pocket`: FIPR / FTRV serial on the FMA unit, no dot-product unit); `sim/Makefile` targets `replay` (FIPR_SER = 0) and `replay1` (FIPR_SER = 1).
+
 Windows used for the numbers below: capture `r5` (Station Square, opening cutscene, Chaos 0 cutscene), 129 windows, 19 usable busy ones (the others are
 frame-wait loops or stop within a few thousand instructions at an HLE BIOS call), **9.36 million instructions** replayed in the RTL.
 
@@ -29,14 +31,14 @@ frame-wait loops or stop within a few thousand instructions at an HLE BIOS call)
 
 | cause | `+rlat=20` | `+rlat=2` |
 |---|---|---|
-| **cycles per instruction (CPI)** | **3.71** | **3.23** |
-| issue (one cycle per instruction / micro-op) | 29.7 % | 34.1 % |
-| **FPU: the next FP-class instruction waits for the previous one (busy, result, register write)** | **40.0 %** | **46.1 %** |
-| data-cache miss (replay, refill; cold caches at the window start, so an upper bound) | 13.8 % | 6.2 % |
-| redirect bubbles (mispredicted / unpredicted branch from EX 4.1 %, RTS and JMP/JSR from ISS 1.0 %) | 5.1 % | 5.8 % |
-| instruction-cache miss | 5.5 % | 1.0 % |
-| load-use (integer) | 2.3 % | 2.6 % |
-| decode held (SR/FPSCR writers, FSCHG/FRCHG, SHAD sequences) / fetch queue empty | 1.9 % / 0.5 % | 2.1 % / 0.5 % |
+| **cycles per instruction (CPI)** | **3.81** | **3.32** |
+| issue (one cycle per instruction / micro-op) | 28.9 % | 33.1 % |
+| **FPU: the next FP-class instruction waits for the previous one (busy, result, register write)** | **41.5 %** | **47.7 %** |
+| data-cache miss (replay, refill; cold caches at the window start, so an upper bound) | 13.4 % | 6.1 % |
+| redirect bubbles (mispredicted / unpredicted branch from EX 4.0 %, RTS and JMP/JSR from ISS 0.9 %) | 4.9 % | 5.7 % |
+| instruction-cache miss | 5.3 % | 1.0 % |
+| load-use (integer) | 2.2 % | 2.5 % |
+| decode held (SR/FPSCR writers, FSCHG/FRCHG, SHAD sequences) / fetch queue empty | 1.8 % / 0.5 % | 2.1 % / 0.5 % |
 | STC/STS-after-writer (control register) hazards | 0.8 % | 0.9 % |
 | everything else (MAC busy, store path full, SHAD, delayed branch, ...) | < 1 % | < 1 % |
 
@@ -48,20 +50,20 @@ Cycles per instruction by class (measured, `+rlat=20`; the stall part is "FPU bu
 
 | class | share of instructions | cycles per instruction | of which waiting for the FPU |
 |---|---|---|---|
-| FP load (`fmov @Rm+,FRn`, ...) | 9.3 % | 4.5 | 3.2 |
+| FP load (`fmov @Rm+,FRn`, ...) | 9.3 % | 4.7 | 3.4 |
 | FP store (`fmov FRm,@-Rn`) | 8.0 % | 4.5 | 3.4 |
-| FP register move, fneg, fabs, fldi, flds/fsts | 4.0 % | 5.6 | 4.3 |
+| FP register move, fneg, fabs, fldi, flds/fsts | 4.0 % | 6.2 | 4.9 |
 | fadd / fsub | 2.4 % | 7.2 | 6.2 |
-| fmul | 4.7 % | 7.6 | 6.5 |
-| fipr / ftrv | 0.9 % | 4.2 | 3.2 |
-| fdiv / fsqrt | 0.5 % | 7.4 | 6.4 |
+| fmul | 4.7 % | 7.9 | 6.8 |
+| fipr / ftrv (serial on the FMA unit) | 0.9 % | 4.9 | 3.8 |
+| fdiv / fsqrt | 0.5 % | 10.7 | 9.7 |
 | float / ftrc | 1.7 % | 3.7 | 1.2 (+1.5 waiting for the `lds r,fpul` before it) |
 | fcmp/eq, fcmp/gt | 1.1 % | 8.4 | 7.3 |
 | `lds/sts fpul`, `lds/sts fpscr` | 2.9 % | 5.0 | 3.1 |
-| fschg / frchg | 1.0 % | 4.3 | 3.3 |
+| fschg / frchg | 1.0 % | 5.6 | 4.6 |
 | integer instructions (load, ALU, branches, ...) | ~ 63 % | 1.1 - 1.8 | none |
 
-So FP-class instructions are 35 % of the instructions and take about 68 % of the cycles. A single FP load or store occupies the FPU for 3-4 cycles
+So FP-class instructions are 35 % of the instructions and take about 70 % of the cycles. A single FP load or store occupies the FPU for 3-4 cycles
 even if nothing it touches is busy (E stage, start cycle, `busy` registered), which is why the vertex-pack loops (eight `fmov fr,@-r14` and a `pref` per vertex,
 code at 0x8c0379e0-0x8c037a4a) run at 3.3 - 5 cycles per instruction.
 
@@ -72,12 +74,12 @@ code at 0x8c0379e0-0x8c037a4a) run at 3.3 - 5 cycles per instruction.
 
 Flycast counts per guest second the instructions executed outside the frame-wait loops and the number of render-done interrupts (`SEC` lines of the capture log):
 
-| seconds of the capture (Flycast, 30 rendered pictures per second in all of them) | instructions outside the wait loops per picture | at CPI 3.71, 100 MHz | at CPI 3.23, 100 MHz |
+| seconds of the capture (Flycast, 30 rendered pictures per second in all of them) | instructions outside the wait loops per picture | at CPI 3.81, 100 MHz | at CPI 3.32, 100 MHz |
 |---|---|---|---|
-| cutscene, the busiest seconds (46-51) | 3.1 M | 115 ms (8.7 pictures/s) | 100 ms |
-| the rest of the cutscene and the Chaos 0 scene (seconds 37-45, 52-75) | 1.6 - 2.3 M | 59 - 85 ms | 52 - 74 ms |
+| cutscene, the busiest seconds (46-51) | 3.1 M | 118 ms (8.5 pictures/s) | 103 ms |
+| the rest of the cutscene and the Chaos 0 scene (seconds 37-45, 52-75) | 1.6 - 2.3 M | 61 - 88 ms | 53 - 76 ms |
 
-Measured on the Pocket: about 6.3 pictures/s (160 ms per picture). **Derived: the CPU alone (this core, 100 MHz, memory at 20 clocks with no contention) already needs 60-115 ms of that
+Measured on the Pocket: about 6.3 pictures/s (160 ms per picture). **Derived: the CPU alone (this core, 100 MHz, memory at 20 clocks with no contention) already needs 60-120 ms of that
 160 ms**, i.e. it is the largest single item but not the only one: the remainder is either memory latency / bandwidth contention from the GPU and audio (the replay's flat memory has none),
 or the store-queue/TA path stalling the CPU. **If the FPU stalls (40 %) went away the CPU part would drop to roughly 40-70 ms per picture (estimate).**
 The "busy" instruction count includes any polling loop that is not one of the three frame-wait loops (so it is slightly high), and the windows cover only
@@ -118,18 +120,19 @@ Result (`tools/replay_run.sh`, same windows, same instructions, the RTL still fo
 
 | | before (5b1676e) | after | change |
 |---|---|---|---|
-| CPI, `+rlat=20` | 3.715 | **2.923** | -21.3 % cycles |
-| CPI, `+rlat=2` | 3.229 | **2.426** | -24.9 % cycles |
-| FP stalls (all kinds) | 40.0 % of cycles (13.9 M cycles) | 22.8 % of cycles (6.2 M cycles: -55 %) | |
-| FP load / store / move: cycles per instruction | 4.5 / 4.5 / 5.6 | 1.8 / 2.0 / 3.4 | |
-| FMUL / FADD: cycles per instruction | 7.6 / 7.2 | 4.4 / 5.5 | |
+| CPI, `+rlat=20` | 3.809 | **3.017** | -20.8 % cycles |
+| CPI, `+rlat=2` | 3.324 | **2.521** | -24.2 % cycles |
+| FP stalls (all kinds) | 41.5 % of cycles (14.8 M cycles) | 25.2 % of cycles (7.1 M cycles: -52 %) | |
+| FP load / store / move: cycles per instruction | 4.7 / 4.5 / 6.2 | 2.0 / 2.1 / 3.9 | |
+| FMUL / FADD: cycles per instruction | 7.9 / 7.2 | 4.8 / 5.5 | |
 | FCMP/GT: cycles per instruction | 8.4 | 8.3 | (waits on its operands, which are mostly just computed) |
+| (the same with `FIPR_SER = 0`, the dot-product unit: CPI at `+rlat=20` / `+rlat=2`) | 3.715 / 3.229 | 2.923 / 2.426 | -21.3 % / -24.9 % |
 
-What is left of the FP stalls (percent of the new cycles): an exclusive operation in flight 9.0 % (FDIV 4.1, FTRV / FIPR 3.6, FSCA 0.6, FSQRT / FSRRA 0.6), operands still being
-written (dependent FP chains, FMA latency 9) 11.6 %, exclusive operation waiting for older writes 1.1 %, write slot taken 0.45 %.
+What is left of the FP stalls (percent of the new cycles, FIPR_SER = 1): an exclusive operation in flight 11.8 % (FDIV / FSQRT, serial FTRV / FIPR, FSCA), operands still being
+written (dependent FP chains, FMA latency 9) 11.2 %, exclusive operation waiting for older writes 1.0 %, write slot taken 0.4 %.
 
 `tools/bench_fp.sh` (cycles per iteration of a loop with the operation, dependent chain), before -> after: FADD / FMUL / FMAC 10 -> 9, FLOAT + FTRC 14 -> 12, FDIV 32 -> 32, FSQRT 31 -> 31,
-FIPR 12 -> 12, FTRV 15 -> 15, FMOV load + store 9 -> 9. `tools/bench.sh` (integer kernels) is unchanged.
+FIPR 12 -> 12, FTRV 15 -> 15 (FIPR_SER = 0; 23 / 26 and unchanged with FIPR_SER = 1), FMOV load + store 9 -> 9. `tools/bench.sh` (integer kernels) is unchanged.
 
 Verification (all on the final RTL unless noted): `tools/regress.sh` (full set of system tests, random integer and FP programs vs qemu / ISS, FP directed tests): pass;
 `tools/diff_fp.sh` (new): 1,000 random FP programs with many quick operations between arithmetic (`FPMIX=q`), plain, with data / bus waits, with caches, run on the old and the new RTL:
