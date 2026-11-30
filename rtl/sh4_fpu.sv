@@ -105,6 +105,9 @@ module sh4_fpu #(
   logic        sq_sel; logic [19:0] sq_ri;
   logic        ldw_v; logic [4:0] ldw_i; logic [31:0] ldw_d;
   logic        tpend_q;
+  logic        t_we_x, t_val_x, tw_p, tv_p;               // T written by an exclusive FCMP (at its start) / by a pipelined one (the clock after E: its compare is done in E)
+  assign t_we  = t_we_x | (tw_p & ~kill_r);
+  assign t_val = tw_p ? tv_p : t_val_x;
   // class of the micro-op in E (the same decision as the issue stage's: sh4_pkg::fp_class, with PR / exceptions making arithmetic exclusive)
   logic        pser;                                                          // arithmetic cannot overlap: PR = 1 or exceptions possible
   assign pser = pr | ser_q;  assign pser_o = pser;
@@ -408,10 +411,11 @@ module sh4_fpu #(
   end
 
   always_ff @(posedge clk) begin
-    t_we <= 1'b0; lv <= 1'b0;
+    t_we_x <= 1'b0; lv <= 1'b0;
+    tw_p <= go & g_isp & (g_fop == F_CMPEQ || g_fop == F_CMPGT) & ~rst;  tv_p <= cmp_t;
     ldw_v <= ld_v & ~rst; ldw_i <= phys(ld_fn, fr); ldw_d <= ld_data;
     if (exc_ack) exc_v <= 1'b0;
-    tpend_q <= ~rst & go & (g_fop == F_CMPEQ || g_fop == F_CMPGT);
+    tpend_q <= ~rst & go & ~g_isp & (g_fop == F_CMPEQ || g_fop == F_CMPGT);       // (a pipelined FCMP writes T in the clock after E: nothing to wait for)
     // sequencer reads: the first one is set up while the micro-op is in E
     if (go && (g_fop == F_IPR || g_fop == F_TRV)) begin sq_sel <= 1'b1; sq_ri <= vidx(g_fop == F_TRV, g_fvn, g_fvm, 5'd0); end
     else sq_sel <= 1'b0;
@@ -465,7 +469,7 @@ module sh4_fpu #(
         cause <= dfl; flagr <= flagr | dfl[4:0] | ((p_fv | p_mv) ? p_fl[4:0] : 5'd0);
         if (cur_ex) exc_v <= 1'b1;
         else begin
-          if (op_cmp) begin t_we <= 1'b1; t_val <= cmp_tr; end
+          if (op_cmp & ~c_p) begin t_we_x <= 1'b1; t_val_x <= cmp_tr; end
           lo3 <= wide[31:29];
         end
       end
