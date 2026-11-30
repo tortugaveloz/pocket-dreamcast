@@ -125,10 +125,11 @@ package sh4_fp_pkg;
 
   // FPR read indices of an FP-class micro-op (four read ports), decided when the instruction is decoded.
   // fop is one of the sh4_pkg F_* codes (passed as a number to keep this package independent of it).
-  function automatic logic [19:0] fp_ri(input logic is_st, input logic is_dbl, input logic is_vec,
+  function automatic logic [19:0] fp_ri(input logic is_st, input logic is_dbl, input logic is_vec, input logic is_mac,
                                         input logic [4:0] fn, input logic [4:0] fm, input logic [1:0] fvn);
     logic [4:0] r0, r1, r2, r3;
-    r0 = fn; r1 = fm; r2 = 5'd0; r3 = 5'd0;               // FR0 on port 2 for FMAC
+    r0 = fn; r1 = fm; r2 = fn; r3 = 5'd0;                 // the FMA unit takes a, b, c from ports 0, 1, 2: FMAC reads FR0, FRm, FRn
+    if (is_mac) r0 = 5'd0;
     if (is_st) r0 = fm;                                    // store data
     if (is_dbl) begin r0 = {fn[4:1], 1'b0}; r1 = {fn[4:1], 1'b1}; r2 = {fm[4:1], 1'b0}; r3 = {fm[4:1], 1'b1}; end
     if (is_vec) begin r0 = {1'b0, fvn, 2'd0}; r1 = {1'b0, fvn, 2'd1}; r2 = {1'b0, fvn, 2'd2}; r3 = {1'b0, fvn, 2'd3}; end

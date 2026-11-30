@@ -273,7 +273,8 @@ package sh4_pkg;
     logic        srw;       // the instruction (any of its micro-ops) changes SR / FPSCR: later decode waits for it to commit
     logic [2:0]  fc;        // FPU issue class (fp_class): 0 none, 1 quick, 2 pipelined, 3 exclusive, 4 drain
     logic        f_rn, f_rm, f_r0, f_wn, f_ru, f_wu;   // FPR / FPUL operands (fp_flags)
-    logic [1:0]  f_ws;      // write slot of the FPR file: 0 none, 1 quick (issue + 3), 2 FMA (issue + 9), 3 FLOAT / FTRC
+    logic [2:0]  f_ws;      // write slot of the FPR file: 0 none, 1 FP load (issue + 3), 2 quick result (issue + 2), 3 FMA (issue + 8), 4 FLOAT / FTRC (issue + 5)
+    logic        f_mac;     // FMAC: FR0 on read port 0, FRn on port 2
     logic [1:0]  agb;       // address generation: base 0 = register, 1 = GBR, 2 = zero
     logic [2:0]  agi;       // ... index 0 = zero, 1 = immediate, 2 = R0, 3 = minus size, 4 = plus size
     logic        ds;        // delay-slot instruction
@@ -416,7 +417,7 @@ package sh4_pkg;
     if ((u.is_ld | u.is_st) && (u.am == AM_GBRD || u.am == AM_GBR0)) mk = mk | (12'd1 << CR_GBR);
     if (u.br && u.bk == B_RTS) mk = mk | (12'd1 << CR_PR);
     if (u.br && u.bk == B_RTE) mk = mk | (12'd1 << CR_SPC) | (12'd1 << CR_SSR);
-    if (u.fp && (u.fop == F_CNVSD || u.fop == F_STS)) mk = mk | (12'd1 << CR_FPUL);   // (FLOAT reads FPUL in its start cycle, issue + 2: the FPU's own FPUL scoreboard orders it behind FTRC; behind LDS / FLDS it needs no wait)
+    if (u.fp && (u.fop == F_FLOAT || u.fop == F_CNVSD || u.fop == F_STS)) mk = mk | (12'd1 << CR_FPUL);
     cr_rmask = mk;
   endfunction
   // ---------------------------------------------------------------- FPU issue classes (docs/cpu-perf.md, sh4_fpu.sv)
@@ -438,22 +439,22 @@ package sh4_pkg;
     fp_class = c;
   endfunction
   // {rn, rm, r0, wn, ru, wu, ws[1:0]}: reads FRn / FRm / FR0, writes FRn, reads / writes FPUL, write slot
-  function automatic logic [7:0] fp_flags(input uop_t u);
-    logic rn, rm, r0, wn, ru, wu; logic [1:0] ws;
-    rn = 1'b0; rm = 1'b0; r0 = 1'b0; wn = 1'b0; ru = 1'b0; wu = 1'b0; ws = 2'd0;
+  function automatic logic [9:0] fp_flags(input uop_t u);
+    logic rn, rm, r0, wn, ru, wu, mac; logic [2:0] ws;
+    rn = 1'b0; rm = 1'b0; r0 = 1'b0; wn = 1'b0; ru = 1'b0; wu = 1'b0; ws = 3'd0; mac = 1'b0;
     if (u.fp) begin
       case (u.fop)
-        F_ADD, F_SUB, F_MUL: begin rn = 1'b1; rm = 1'b1; wn = 1'b1; ws = 2'd2; end
-        F_MAC:   begin rn = 1'b1; rm = 1'b1; r0 = 1'b1; wn = 1'b1; ws = 2'd2; end
-        F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 2'd3; end
+        F_ADD, F_SUB, F_MUL: begin rn = 1'b1; rm = 1'b1; wn = 1'b1; ws = 3'd3; end
+        F_MAC:   begin rn = 1'b1; rm = 1'b1; r0 = 1'b1; wn = 1'b1; ws = 3'd3; mac = 1'b1; end
+        F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 3'd4; end
         F_CMPEQ, F_CMPGT: begin rn = 1'b1; rm = 1'b1; end
-        F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 2'd3; end
-        F_LD:    begin wn = 1'b1; ws = 2'd1; end
+        F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 3'd4; end
+        F_LD:    begin wn = 1'b1; ws = 3'd1; end
         F_ST:    begin rm = 1'b1; end
-        F_MOV:   begin rm = 1'b1; wn = 1'b1; ws = 2'd1; end
-        F_NEG, F_ABS: begin rn = 1'b1; wn = 1'b1; ws = 2'd1; end
-        F_LDI0, F_LDI1: begin wn = 1'b1; ws = 2'd1; end
-        F_STS:   begin ru = 1'b1; wn = 1'b1; ws = 2'd1; end
+        F_MOV:   begin rm = 1'b1; wn = 1'b1; ws = 3'd2; end
+        F_NEG, F_ABS: begin rn = 1'b1; wn = 1'b1; ws = 3'd2; end
+        F_LDI0, F_LDI1: begin wn = 1'b1; ws = 3'd2; end
+        F_STS:   begin ru = 1'b1; wn = 1'b1; ws = 3'd2; end
         F_LDS:   begin rm = 1'b1; wu = 1'b1; end
         F_NONE:  begin ru = u.crr & (u.cr == CR_FPUL); wu = u.crw & (u.cr == CR_FPUL); end
         default: ;
@@ -461,7 +462,7 @@ package sh4_pkg;
     end else begin
       ru = u.crr & (u.cr == CR_FPUL); wu = u.crw & (u.cr == CR_FPUL);
     end
-    fp_flags = {rn, rm, r0, wn, ru, wu, ws};
+    fp_flags = {rn, rm, r0, wn, ru, wu, ws, mac};
   endfunction
   // the same mask written flat from the opcode and the micro-op index (checked against cr_rmask by sim/decode/tb_regidx.sv)
   // The logical destination of write port 0, the same way; only the value when the micro-op writes (wr0) is defined
@@ -509,7 +510,7 @@ package sh4_pkg;
       end
       4'hC: if ((x[11:8] <= 4'h2) || (x[11:8] >= 4'h4 && x[11:8] <= 4'h6) || (x[11:8] == 4'hC && step == 3'd0) ||
                 (x[11:8] >= 4'hD && (step == 3'd0 || step == 3'd2))) mk[CR_GBR] = 1'b1;
-      4'hF: if (x[3:0] == 4'hD && (x[7:4] == 4'h0 || x[7:4] == 4'hA)) mk[CR_FPUL] = 1'b1;
+      4'hF: if (x[3:0] == 4'hD && (x[7:4] == 4'h0 || x[7:4] == 4'h2 || x[7:4] == 4'hA)) mk[CR_FPUL] = 1'b1;
       default: ;
     endcase
     crm_of = mk;

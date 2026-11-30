@@ -233,7 +233,7 @@ module sh4_core
     r.h_macb = uu.mac_rd | (uu.mulk != MU_NONE);
     r.h_mf   = uu.mulk != MU_NONE || (uu.fp && !uu.fpl && !uu.fps && !uu.crr && !uu.crw);   // irreversible starts (FP loads / stores / FPUL transfers are plain memory / control-register micro-ops)
     r.fc     = fp_class(uu);
-    {r.f_rn, r.f_rm, r.f_r0, r.f_wn, r.f_ru, r.f_wu, r.f_ws} = fp_flags(uu);
+    {r.f_rn, r.f_rm, r.f_r0, r.f_wn, r.f_ru, r.f_wu, r.f_ws, r.f_mac} = fp_flags(uu);
     r.h_stm  = uu.is_st | (uu.mop != MO_NONE);
     r.u = uu;
     // (@Rm+: the decoder sets ALU ADD with the size as immediate: the pointer update; the address adder computes the address)
@@ -598,7 +598,7 @@ module sh4_core
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
                .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v),
                .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws),
-               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
+               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
