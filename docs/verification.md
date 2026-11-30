@@ -135,6 +135,17 @@ register, a fixed register, the real-time clock, five words of ARM code run by t
 SB_ISTEXT bit 1; the testbench's sound RAM waits 0-3 clocks and checks the protocol and the sample rate.
 `tools/soc_mutate.sh`: ten mutations of the glue (`tools/soc_mutations.txt`, the last ten), 10 of 10 caught.
 
+## The overlapped FPU and the replay of real code (branch `cpu-pipe`)
+
+* `tools/diff_fp.sh`: random FP programs (`tools/gen_fp.py`, mixes `q` quick operations between arithmetic, `f` FPSCR flags in the dump, `p` PR = 1 and FR-bank sections) on two builds of the
+  RTL (the one-at-a-time FPU at 5b1676e and the overlapped one): the dumps (FR0-FR15, FPUL, T, FPSCR flags) must be identical (the FPSCR cause field is masked: it is the flags of the operation that completed last).
+  Run on about 2,400 programs in total: plain, with data / bus waits (`+dwait +ilat`), with the caches (`+cache`), with `FIPR_SER = 0` and `1`: identical.
+* `tools/irq_fp.sh`: the same programs with interrupts open and a handler that does nothing; each program runs without an interrupt and with an interrupt raised at ten different clocks: the final state is the same.
+* `tools/mutate.sh tools/fpu_ovl_mutations.txt` (test `fpd`, reference build in `FPD_REF`): 10 mutations of the scoreboard, calendar, operand ports and flush logic, 10 of 10 caught.
+* `tests/asm/creg_predec.S`: `mov.l Rm,@-Rn` into the on-chip register page (QACR0/1 as Sonic sets them up).
+* `sim/tb_replay.cpp` with `tools/replay_stub.py`, `replay_run.sh`: a snapshot of a real program (Sonic Adventure, from Flycast) runs on `sh4_top` and the retired PCs are compared with Flycast's trace: the RTL follows it
+  for up to 1.2 million instructions per window (until an interrupt or an HLE BIOS call); this found the on-chip-register compare bug above and checks every change that is only supposed to change timing.
+
 ## Not verified
 
 * No test on a real Dreamcast program or on hardware; no comparison with a real SH7750/SH7091.
