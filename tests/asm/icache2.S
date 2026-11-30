@@ -72,7 +72,12 @@ _start:
         jsr     @r10
         nop
         CK      20,13
-        /* H: ICI drops everything: f1 new */
+        /* H: f0 (in the second way) is patched again, then ICI drops everything: f0 shows the patch, f1 is new */
+        LIT32   r3,0xE01E               /* mov #30,r0 */
+        LIT32   r4,0xA0000000
+        or      r10,r4
+        mov.w   r3,@r4
+        mov.l   @r4,r5
         mov.l   @r8,r0
         mov     r0,r9
         mov.l   ici_v,r0
@@ -85,6 +90,9 @@ _start:
         jsr     @r11
         nop
         CK      21,14
+        jsr     @r10
+        nop
+        CK      30,15
         pass
         .align  2
 exit_a: .long   EXITA
