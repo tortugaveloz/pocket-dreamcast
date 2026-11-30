@@ -308,7 +308,7 @@ module sh4_fpu #(
   assign idle_all = ~(|pend) & ~pend_u;
   assign hz = (i_cls != 3'd0) & (xb | ((i_isx | i_isd) & ~idle_all) | ((i_isq | i_isp) & (hz_r | hz_u | hz_c)));
   assign dbg_hz = {hz_c & (i_isq | i_isp) & ~hz_r & ~hz_u & ~xb, (hz_r | hz_u) & (i_isq | i_isp) & ~xb, (i_isx | i_isd) & ~idle_all & ~xb, xb & (i_cls != 3'd0)};
-  assign x_fin = ~go & ~go_r & (st == S_IDLE);
+  assign x_fin = ~go & ~go_r & (st_n == S_IDLE);          // (the next state: the exclusive operation is done in the clock its last state is left)
   logic i_fire, i_tag;
   assign i_fire = i_iss & ~kill;          // (an operation issued in the clock a flush starts is discarded with it)
   assign i_tag  = i_fire & (i_isq | i_isp);
