@@ -46,3 +46,20 @@ $(BB)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_bios.cpp ../mem/sdram_chip
 varb: build_varb/Vdc_vram_arb
 build_varb/Vdc_vram_arb: ../../rtl/soc/dc_vram_arb.sv tb_varb.cpp
 	$(VERILATOR) $(VFLAGS) --public-flat-rw --top-module dc_vram_arb --Mdir build_varb ../../rtl/soc/dc_vram_arb.sv tb_varb.cpp
+
+# a Flycast snapshot of a game on the whole console with the Pocket's video memory (PSRAMs with their timed model; --timing):
+#   make snap [FIPR_SER=1];  build_snap/Vsnap_top <snapdir> <stub.rom> +cycles=N     (tools/snap_stub.py makes the ROM; docs/gpu-perf.md)
+SNAP = ../../rtl/mem/dc_vmem.sv ../../rtl/mem/psram.sv ../mem/cram_model.sv snap_top.sv
+SB ?= build_snap
+snap: $(SB)/Vsnap_top
+$(SB)/Vsnap_top: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) $(SNAP) tb_snap.cpp ../mem/sdram_chip.h
+	$(VERILATOR) --cc --exe --build -j 24 --timing -O2 -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-TIMESCALEMOD -Wno-lint -Wno-style -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
+	    --x-assign fast --x-initial fast --public-flat-rw -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../mem --top-module snap_top -GFIPR_SER=1 -GOBS=1 -GT_INIT=300 --Mdir $(SB) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) $(SNAP) tb_snap.cpp
+
+# one captured picture on the GPU alone with the Pocket's video-memory timing (tb_snap +cap= makes the files):  make frame;  build_frame/Vframe_top <prefix> +mode=3
+FR = ../../rtl/soc/dc_vram_arb.sv ../../rtl/mem/dc_vmem.sv ../../rtl/mem/psram.sv ../mem/cram_model.sv frame_top.sv
+FB ?= build_frame
+frame: $(FB)/Vframe_top
+$(FB)/Vframe_top: $(GPU) $(FR) tb_frame.cpp
+	$(VERILATOR) --cc --exe --build -j 24 --timing -O2 -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-TIMESCALEMOD -Wno-lint -Wno-style -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
+	    --x-assign fast --x-initial fast --public-flat-rw -CFLAGS -O2 --top-module frame_top --Mdir $(FB) $(GPU) $(FR) tb_frame.cpp

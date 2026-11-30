@@ -1,0 +1,205 @@
+// tb_snap.cpp : a snapshot of a running game (tools/flycast_snap.patch: CPU, main RAM, video memory, sound RAM, Holly / PowerVR /
+// on-chip registers, taken at the game's write of TA_LIST_INIT) on the whole console as the Pocket has it: dc_sys with the SDRAM
+// controller and chip model and dc_vmem on two timed PSRAM models (snap_top.sv). The boot ROM is tools/snap_stub.py's: it writes the
+// registers and jumps into the game. The bench counts what the game does per picture.
+//   Vsnap_top <snapdir> <stub.rom> [+cycles=N] [+every=N] [+pad=0xHHHH] [+jy=N] [+flash=file] [+dump=prefix]
+// Every +every clocks (default 1 M) one line of counters; and one line per event (render start / end, V-blank in / out, list ends).
+#include "Vsnap_top.h"
+#include "verilated.h"
+#include "Vsnap_top___024root.h"
+#include "Vsnap_top_snap_top.h"
+#include "Vsnap_top_dc_sys__FBz1_Oz1_T12c_Vz2.h"
+#include "Vsnap_top_dc_top__pi1.h"
+#include "sdram_chip.h"
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <memory>
+
+static std::vector<uint8_t> slurp(const std::string &fn, size_t n)
+{
+    std::vector<uint8_t> v(n, 0);
+    FILE *f = fopen(fn.c_str(), "rb"); if (!f) { perror(fn.c_str()); exit(2); }
+    size_t got = fread(v.data(), 1, n, f); fclose(f); (void)got;
+    return v;
+}
+static uint64_t arg(int argc, char **argv, const char *k, uint64_t d)
+{
+    for (int i = 1; i < argc; i++) if (strncmp(argv[i], k, strlen(k)) == 0) return strtoull(argv[i] + strlen(k), 0, 0);
+    return d;
+}
+static std::string sarg(int argc, char **argv, const char *k, const char *d)
+{
+    for (int i = 1; i < argc; i++) if (strncmp(argv[i], k, strlen(k)) == 0) return argv[i] + strlen(k);
+    return d;
+}
+
+int main(int argc, char **argv)
+{
+    const std::unique_ptr<VerilatedContext> ctx{new VerilatedContext};
+    ctx->commandArgs(argc, argv);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    std::string dir = argv[1], rom = argv[2];
+    uint64_t maxcyc = arg(argc, argv, "+cycles=", 20000000), every = arg(argc, argv, "+every=", 1000000);
+    uint16_t padbtn = (uint16_t)arg(argc, argv, "+pad=", 0x10);
+    int jy = (int)arg(argc, argv, "+jy=", 0x80);
+    std::string cap = sarg(argc, argv, "+cap=", ""); uint64_t capfrom = arg(argc, argv, "+capfrom=", 1), capto = arg(argc, argv, "+capto=", 1000000); uint64_t rdat = arg(argc, argv, "+rd=", 750000); std::string discimg = sarg(argc, argv, "+disc=", ""); std::string flash = sarg(argc, argv, "+flash=", ""), dumpp = sarg(argc, argv, "+dump=", "");
+    Vsnap_top *m = new Vsnap_top{ctx.get()};
+    auto *R = m->rootp;
+    SdramChip chip;
+    // ---- images: the boot ROM (the stub), flash, main RAM, sound RAM
+    { auto r = slurp(rom, 2 << 20); for (uint32_t a = 0; a < r.size(); a++) chip.wr8_aux(a, r[a]); }
+    for (uint32_t a = 0; a < (128u << 10); a++) chip.wr8_aux(0x200000 + a, 0xFF);
+    if (!flash.empty()) { auto fl = slurp(flash, 128 << 10); for (uint32_t a = 0; a < fl.size(); a++) chip.wr8_aux(0x200000 + a, fl[a]); }
+    { auto ram = slurp(dir + "/ram.bin", 16 << 20); for (uint32_t a = 0; a < ram.size(); a++) chip.wr8_main(a, ram[a]); }
+    { auto ar = slurp(dir + "/aram.bin", 2 << 20); for (uint32_t h = 0; h < (1u << 20); h++) chip.mem[SdramChip::k_snd(h)] = ar[2 * h] | ar[2 * h + 1] << 8; }
+    // a disc: the flat image of tools/make_disc_image.py (information block, then 2352 bytes a sector from LBA 0); the ring is filled on disc_req
+    FILE *df = nullptr; uint64_t disc_due = 0; uint32_t disc_f = 0, disc_c = 0; int disc_n = 0;
+    if (!discimg.empty()) {
+        df = fopen(discimg.c_str(), "rb"); if (!df) { perror(discimg.c_str()); return 2; }
+        std::vector<uint8_t> info(0x1000); if (fread(info.data(), 1, info.size(), df) != info.size()) { printf("short disc image\n"); return 2; }
+        for (uint32_t a = 0; a < 0x1000; a++) chip.wr8_aux(0x7FF000 + a, info[a]);
+    }
+    // Flycast's video memory array is the console's 64-bit view (byte offset B); the PSRAMs hold the 32-bit view: byte B of the 64-bit view is byte {B[2], B[22:3], B[1:0]} of it
+    auto vram = slurp(dir + "/vram.bin", 8 << 20);
+    { std::vector<uint8_t> v32(8 << 20); for (uint32_t b = 0; b < (8u << 20); b++) v32[((b >> 2 & 1) << 22) | ((b >> 3) << 2) | (b & 3)] = vram[b]; vram.swap(v32); }
+    // the PowerVR's registers as the snapshot has them (offsets from 0x005F8000, below 0x800 and the palette at 0x1000), then every write the game makes: a picture's capture
+    std::map<uint32_t, uint32_t> preg; std::vector<uint64_t> tastream;
+    if (!cap.empty()) { FILE *rf = fopen((dir + "/regs.bin").c_str(), "rb"); uint32_t ab[2]; while (rf && fread(ab, 4, 2, rf) == 2) if (ab[0] >= 0x5F8000 && ab[0] < 0x5FA000 && ((ab[0] & 0x1FFF) < 0x800 || (ab[0] & 0x1000))) preg[ab[0] & 0x1FFF] = ab[1]; if (rf) fclose(rf); }
+    // ---- reset and run
+    m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 0; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0;
+    m->pad_dq_i = 0; m->disc_present = df ? 1 : 0; m->disc_done = 0; m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0;
+    m->pad_btn = padbtn; m->pad_lt = 0; m->pad_rt = 0; m->pad_jx = 0x80; m->pad_jy = jy; m->pad_j2x = 0x80; m->pad_j2y = 0x80; m->wake = 0;
+    uint64_t cyc = 0;
+    auto half = [&](int clk, int clkp) {                 // 5 ns: the delayed assignments of the chips' pads fall between the clock's edges
+        m->clk = clk; m->clkp = clkp; m->eval();
+        uint64_t target = ctx->time() + 5000;
+        while (m->eventsPending() && m->nextTimeSlot() <= target) { ctx->time(m->nextTimeSlot()); m->eval(); }
+        ctx->time(target);
+    };
+    auto sdram = [&](long c) {
+        uint16_t dq = 0;
+        chip.step(c, m->pad_cke, m->pad_ras_n, m->pad_cas_n, m->pad_we_n, m->pad_ba, m->pad_a, m->pad_dqm, m->pad_dq_oe, m->pad_dq_o, dq, [&](const char *e) { printf("cyc %llu: SDRAM chip: %s\n", (unsigned long long)c, e); });
+        m->pad_dq_i = dq;
+    };
+    for (int i = 0; i < 8; i++) { half(0, i & 1 ? 1 : 0); half(1, i & 1 ? 0 : 1); }
+    m->rst_n = 1;
+    bool loaded = false; uint64_t t_run = 0;
+    // ---- the observation
+    auto *U = R->snap_top; auto *S = U->u_sys; auto *T = S->u_top;
+    uint64_t bk[12] = {0}; int nintev = 0; uint64_t gs[8] = {0}; uint64_t pb[12] = {0}, p_ret = 0, p_idle = 0, p_taacc = 0, p_ren = 0, p_start = 0; int npic = 0; uint64_t vc[24] = {0}; bool rdout = false; int rdown = 0; bool rdlong = false; uint64_t w_sq = 0, w_dwf = 0, w_hzm = 0, w_hzfp = 0, w_hzld = 0, w_idlecyc = 0, w_busycyc = 0, w_wqf = 0; uint64_t n_ret = 0, n_idle = 0, w_ret = 0, w_idle = 0, w_ren = 0, w_tastall = 0, w_taacc = 0, w_cyc = 0, w_rd = 0, w_wr = 0;
+    uint32_t pc = 0; int pr = 0, pv = 0, pvo = 0, ple = 0; bool pbusy = false; uint64_t t_start = 0, t_lastrd = 0, n_rd = 0, n_start = 0, ren_sum = 0;
+    std::map<uint32_t, uint64_t> pcs; std::vector<uint32_t> lastpc; uint32_t vbr = (uint32_t)arg(argc, argv, "+vbr=", 0); int nexc = 0;
+    auto is_idle = [&](uint32_t p) { return (p >> 8) == 0x8c6420 || (p >> 8) == 0x8c0517 || (p >> 8) == 0x8c6416; };
+    for (cyc = 0; cyc < maxcyc; cyc++) {
+        sdram((long)cyc);
+        if (!loaded && m->vm_ready && m->sdram_ready && cyc > 100) {
+            // the video memory: the 32-bit view's word p is {chip0[p], chip1[p]}
+            for (uint32_t p = 0; p < (1u << 21); p++) {
+                uint32_t w = vram[4 * p] | vram[4 * p + 1] << 8 | vram[4 * p + 2] << 16 | (uint32_t)vram[4 * p + 3] << 24;
+                U->chip0__DOT__mem[p] = w >> 16; U->chip1__DOT__mem[p] = w & 0xFFFF;
+            }
+            loaded = true; m->run = 1; t_run = cyc; printf("%11llu video memory loaded, the CPU starts\n", (unsigned long long)cyc);
+        }
+        m->wake = cyc > 15000;
+        half(0, (cyc & 1) ? 1 : 0);              // clkp (clk / 2) changes with the rising edge of clk: high from an even cycle's edge to the next one's
+        half(1, (cyc & 1) ? 0 : 1);
+        if (df) {                                           // the bridge fetches the sectors of a request into the ring
+            if (m->disc_req) { disc_f = m->disc_fad; disc_c = m->disc_cnt; disc_due = cyc + 300; disc_n++; printf("%11llu disc request #%d: FAD %u, %u sectors\n", (unsigned long long)cyc, disc_n, disc_f, disc_c); }
+            m->disc_done = disc_due && cyc == disc_due;
+            if (m->disc_done) {
+                std::vector<uint8_t> b(2352);
+                for (uint32_t s2 = 0; s2 < disc_c; s2++) {
+                    uint32_t fad = disc_f + s2, lba = fad >= 150 ? fad - 150 : 0;
+                    fseek(df, 0x1000 + (long)lba * 2352, SEEK_SET); if (fread(b.data(), 1, 2352, df) != 2352) std::fill(b.begin(), b.end(), 0);
+                    for (uint32_t i = 0; i < 2352; i++) chip.wr8_aux(0x800000 + (fad & 1023) * 2352 + i, b[i]);
+                }
+                disc_due = 0;
+            }
+        }
+        if (!loaded) continue;
+        // the render the game started just before the snapshot (its STARTRENDER is not repeated: the lists are not in the video memory) ends 7.5 ms after it, as in Flycast
+        if (cyc == t_run + rdat) { T->u_sb__DOT__istnrm |= 7; printf("%11llu the end of the snapshot's render is raised (ISTNRM 7)\n", (unsigned long long)cyc); }
+        // the CPU: retired instructions and their program counters
+        if (m->ret_n) { pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
+            lastpc.push_back(pc); if (lastpc.size() > 64) lastpc.erase(lastpc.begin());
+            if (vbr && (pc == vbr + 0x100 || pc == vbr + 0x400 || pc == vbr + 0x600 || pc == 0xa0000000 + 0) && nexc < 12 && cyc > t_run + 1000) {
+                nexc++; printf("%11llu EXC pc %08x expevt %03x spc %08x ssr %08x tea %08x; last pcs:", (unsigned long long)cyc, pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__spc,
+                       (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea);
+                for (auto p : lastpc) printf(" %08x", p); printf("\n"); } }
+        bool busy = T->rend_busy;
+        if (!cap.empty()) {
+            if (T->u_gpu__DOT__reg_we) { uint32_t a = (uint32_t)T->u_gpu__DOT__reg_addr << 2; preg[a] = T->u_gpu__DOT__reg_wdata; if (a == 0x144 && (T->u_gpu__DOT__reg_wdata >> 31)) tastream.clear(); }
+            if (T->u_gpu__DOT__ta_valid && T->u_gpu__DOT__ta_ready) { tastream.push_back((uint64_t)T->u_gpu__DOT__ta_area << 1 | T->u_gpu__DOT__ta_last); tastream.push_back(T->u_gpu__DOT__ta_data); }
+            if (busy && !pbusy && n_start + 1 >= capfrom && n_start + 1 <= capto) {            // a picture's render starts: its registers, TA stream and video memory
+                char fn[600]; snprintf(fn, sizeof fn, "%s.pic%llu", cap.c_str(), (unsigned long long)(n_start + 1));
+                std::vector<uint32_t> rv; for (auto &e : preg) { rv.push_back(e.first); rv.push_back(e.second); }
+                FILE *o = fopen((std::string(fn) + ".regs").c_str(), "wb"); fwrite(rv.data(), 4, rv.size(), o); fclose(o);
+                o = fopen((std::string(fn) + ".ta").c_str(), "wb"); fwrite(tastream.data(), 8, tastream.size(), o); fclose(o);
+                std::vector<uint8_t> out(8 << 20);
+                for (uint32_t p = 0; p < (1u << 21); p++) { uint32_t w = (uint32_t)U->chip0__DOT__mem[p] << 16 | U->chip1__DOT__mem[p]; out[4 * p] = w; out[4 * p + 1] = w >> 8; out[4 * p + 2] = w >> 16; out[4 * p + 3] = w >> 24; }
+                o = fopen((std::string(fn) + ".vram").c_str(), "wb"); fwrite(out.data(), 1, out.size(), o); fclose(o);
+                printf("%11llu capture %s: %zu TA beats, %zu registers\n", (unsigned long long)cyc, fn, tastream.size() / 2, preg.size());
+            }
+        }
+        if (busy) { if (T->u_gpu__DOT__w_busy) gs[0]++; if (!T->u_gpu__DOT__isp_idle) gs[1]++; if (!T->u_gpu__DOT__fe_idle) gs[2]++; if (!T->u_gpu__DOT__tsp_idle) gs[3]++; if (T->u_gpu__DOT__wb_busy[0] || T->u_gpu__DOT__wb_busy[1]) gs[4]++;
+            if (T->u_gpu__DOT__w_busy || !T->u_gpu__DOT__isp_idle || !T->u_gpu__DOT__fe_idle || !T->u_gpu__DOT__tsp_idle || T->u_gpu__DOT__wb_busy[0] || T->u_gpu__DOT__wb_busy[1]) gs[5]++; }
+        w_cyc++; if (busy) { w_ren++; p_ren++; } if (T->ta_valid && T->ta_ready) p_taacc++; if (m->ret_n) p_ret += m->ret_n;
+        { auto *A = T;                                                                // the video memory port: reads by kind, who waits
+          if (A->u_arb__DOT__vram_rd_req && A->u_arb__DOT__vram_rd_ready) { rdout = true; rdown = A->u_gpu__DOT__rd_own; rdlong = A->u_arb__DOT__vram_rd_long;
+              vc[A->u_arb__DOT__vram_rd_long ? 0 : (A->u_arb__DOT__vram_rd_burst ? (A->u_arb__DOT__vram_rd_v32 ? 1 : 2) : 3)]++; }
+          if (rdout) { vc[4]++; vc[5 + (rdown & 3)]++; if (busy) vc[9]++; }
+          if (A->u_arb__DOT__vram_rd_valid && A->u_arb__DOT__vram_rd_last) rdout = false;
+          if (A->u_arb__DOT__vram_wr_req) { if (A->u_arb__DOT__vram_wr_ready) vc[10 + (A->u_arb__DOT__vram_wr_burst ? (A->u_arb__DOT__vram_wr_v32 ? 1 : 2) : 3)]++; else { vc[14]++; if (T->u_gpu__DOT__wsel_ta) vc[15]++; } }
+          if (busy && T->u_gpu__DOT__wsel_ta && A->u_arb__DOT__vram_wr_req) vc[16]++; }
+        if (T->u_cpu__DOT__dw_sqbusy) w_sq++; if (T->u_cpu__DOT__dw_full) w_dwf++; if (T->u_cpu__DOT__core__DOT__hz_misc) w_hzm++; if (T->u_cpu__DOT__core__DOT__hz_fp) w_hzfp++; if (T->u_cpu__DOT__core__DOT__hz_ld) w_hzld++;
+        if (is_idle(pc)) w_idlecyc++; else w_busycyc++;
+        { bool idl = is_idle(pc), tab = T->u_gpu__DOT__u_ta__DOT__busy; int k;
+          if (idl) k = busy ? 0 : (tab ? 1 : 2);                                     // waiting: render busy / TA busy / the rest (V-blank, flags)
+          else if (m->ret_n) k = 3;                                                  // executing
+          else if (T->ta_valid && !T->ta_ready) k = 4;                               // a store-queue beat waits for the TA
+          else if (T->u_cpu__DOT__dw_full) k = 5;                                    // stores wait (the store queue / write buffer busy) for another reason
+          else if (T->u_cpu__DOT__core__DOT__hz_fp) k = 6;                           // FPU
+          else if (T->u_cpu__DOT__replay_hold) k = 7;                                // data-side memory (cache miss, uncached access)
+          else if (!T->u_cpu__DOT__core__DOT__dq_v && !T->u_cpu__DOT__core__DOT__iss) k = 8;   // front end empty (instruction-cache miss, redirect)
+          else k = 9;                                                                // the rest: load-use, decode holds, pipeline latency
+          bk[k]++; pb[k]++; }
+        if (T->ta_valid) { if (T->ta_ready) w_taacc++; else w_tastall++; }
+        auto ev = [&](const char *n, int a = 0) { printf("%11llu EV %s %d ret=%llu idle=%llu pc=%08x\n", (unsigned long long)cyc, n, a, (unsigned long long)n_ret, (unsigned long long)n_idle, pc); };
+        if (busy && !pbusy) { ev("STARTRENDER"); t_start = cyc; n_start++;
+            printf("%11llu PIC %d clocks %llu: wait-render %llu wait-TA %llu wait-other %llu exec %llu TA-beat-stall %llu store-wait %llu fpu %llu dmem %llu front %llu rest %llu; retired %llu, TA beats %llu, render busy %llu (of it walker %llu, ISP %llu, TSP front %llu, TSP %llu, write-back %llu, any %llu)\n", (unsigned long long)cyc, npic, (unsigned long long)(cyc - p_start),
+                   (unsigned long long)pb[0], (unsigned long long)pb[1], (unsigned long long)pb[2], (unsigned long long)pb[3], (unsigned long long)pb[4], (unsigned long long)pb[5], (unsigned long long)pb[6], (unsigned long long)pb[7], (unsigned long long)pb[8], (unsigned long long)pb[9], (unsigned long long)p_ret, (unsigned long long)p_taacc, (unsigned long long)p_ren, (unsigned long long)gs[0], (unsigned long long)gs[1], (unsigned long long)gs[2], (unsigned long long)gs[3], (unsigned long long)gs[4], (unsigned long long)gs[5]);
+            memset(gs, 0, sizeof gs); memset(pb, 0, sizeof pb); p_ret = p_taacc = p_ren = 0; p_start = cyc; npic++; }
+        if (T->irq_render_done) { ev("RENDERDONE"); ren_sum += cyc - t_start; printf("%11llu render took %llu clocks\n", (unsigned long long)cyc, (unsigned long long)(cyc - t_start)); n_rd++; }
+        pbusy = busy;
+        { static uint32_t pe = 0xFFFF; uint32_t e = T->u_cpu__DOT__core__DOT__reg_intevt; if (e != pe) { pe = e; if (nintev++ < 4000) printf("%11llu INTEVT %03x pc %08x istnrm %06x\n", (unsigned long long)cyc, e, pc, (unsigned)T->u_sb__DOT__istnrm); } }
+        { static bool inv = false; bool nv = m->ret_n && vbr && (pc - (vbr + 0x600)) < 0x20; if (m->ret_n) { if (nv && !inv && nintev < 4000) { nintev++; printf("%11llu IRQ-TAKEN intevt %03x istnrm %06x ret=%llu pc %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__core__DOT__reg_intevt, (unsigned)T->u_sb__DOT__istnrm, (unsigned long long)n_ret, pc); } inv = nv; } }
+        if (T->irq_vblank_in) ev("VBI"); if (T->irq_vblank_out) ev("VBO");
+        if (T->irq_list_end) ev("LISTEND", T->irq_list_end);
+        if ((cyc - t_run) % every == every - 1) {
+            printf("%11llu VM rd: long %llu v32b %llu v64b %llu single %llu; rd busy clocks %llu (front %llu walker %llu readout %llu, while rendering %llu); wr beats v32b %llu v64b %llu single %llu, wr stalled clocks %llu (TA %llu), TA writing during render %llu\n", (unsigned long long)cyc, (unsigned long long)vc[0], (unsigned long long)vc[1], (unsigned long long)vc[2], (unsigned long long)vc[3], (unsigned long long)vc[4], (unsigned long long)vc[6], (unsigned long long)vc[7], (unsigned long long)vc[8], (unsigned long long)vc[9], (unsigned long long)vc[11], (unsigned long long)vc[12], (unsigned long long)vc[13], (unsigned long long)vc[14], (unsigned long long)vc[15], (unsigned long long)vc[16]); memset(vc, 0, sizeof vc);
+            printf("%11llu IRQ istnrm %06x istext %x iml2/4/6 %06x %06x %06x irl_req %d lvl %d; sr.bl %d imask %d md %d; ipra %04x iprb %04x iprc %04x icr %04x; tcr0 %04x tstr %x\n", (unsigned long long)cyc, T->u_sb__DOT__istnrm, T->u_sb__DOT__istext, (uint32_t)T->u_sb__DOT__m_nrm[0], (uint32_t)T->u_sb__DOT__m_nrm[1], (uint32_t)T->u_sb__DOT__m_nrm[2], (int)T->u_sb__DOT__irl_req, (int)T->u_sb__DOT__irl_lvl,
+                   (int)T->u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__core__DOT__sr_imask, (int)T->u_cpu__DOT__core__DOT__sr_md, (unsigned)S->u_onchip__DOT__ipra, (unsigned)S->u_onchip__DOT__iprb, (unsigned)S->u_onchip__DOT__iprc, (unsigned)S->u_onchip__DOT__icr, (unsigned)S->u_onchip__DOT__tcr0, (unsigned)S->u_onchip__DOT__tstr);
+            printf("%11llu BK wait-render %llu wait-TA %llu wait-other %llu exec %llu TA-beat-stall %llu store-wait %llu fpu %llu dmem %llu front %llu rest %llu\n", (unsigned long long)cyc, (unsigned long long)bk[0], (unsigned long long)bk[1], (unsigned long long)bk[2], (unsigned long long)bk[3], (unsigned long long)bk[4], (unsigned long long)bk[5], (unsigned long long)bk[6], (unsigned long long)bk[7], (unsigned long long)bk[8], (unsigned long long)bk[9]);
+            memset(bk, 0, sizeof bk);
+            printf("%11llu WIN %llu clocks: ret %llu (idle %llu), idle-pc clocks %llu, render busy %llu, TA stalled %llu accepted %llu, SQ busy %llu, store wait (dw_full) %llu, hz_misc %llu hz_fp %llu hz_ld %llu; pc %08x\n", (unsigned long long)cyc, (unsigned long long)w_cyc,
+                   (unsigned long long)w_ret, (unsigned long long)w_idle, (unsigned long long)w_idlecyc, (unsigned long long)w_ren, (unsigned long long)w_tastall, (unsigned long long)w_taacc, (unsigned long long)w_sq, (unsigned long long)w_dwf, (unsigned long long)w_hzm, (unsigned long long)w_hzfp, (unsigned long long)w_hzld, pc);
+            w_ret = w_idle = w_ren = w_tastall = w_taacc = w_cyc = w_sq = w_dwf = w_hzm = w_hzfp = w_hzld = w_idlecyc = w_busycyc = 0;
+        }
+    }
+    { auto *G = T; printf("== TA at the end: mst %d bst %d hi_pend %d pk_done %d drained %d seq_vdone %d seq_reset %d busy %d; vram wr req %d ready %d, rd req %d ready %d\n", (int)G->u_gpu__DOT__u_ta__DOT__mst, (int)G->u_gpu__DOT__u_ta__DOT__bst, (int)G->u_gpu__DOT__u_ta__DOT__hi_pend, (int)G->u_gpu__DOT__u_ta__DOT__pk_done, (int)G->u_gpu__DOT__u_ta__DOT__drained, (int)G->u_gpu__DOT__u_ta__DOT__seq_vdone, (int)G->u_gpu__DOT__u_ta__DOT__seq_reset, (int)G->u_gpu__DOT__u_ta__DOT__busy, (int)G->u_gpu__DOT__u_ta__DOT__vm_req, (int)G->u_gpu__DOT__u_ta__DOT__vm_ready, (int)G->vram_rd_req, (int)G->vram_rd_ready); }
+    printf("== vmem dbg %04x; chip0 ce %d%d clk %d; sdram_ready %d vm_ready %d\n", (unsigned)U->vm_dbg, (int)U->c0_ce0, (int)U->c0_ce1, (int)U->c0_clk, (int)m->sdram_ready, (int)m->vm_ready);
+    printf("== %llu clocks, %llu retired (%llu in the idle loops), %llu renders started, %llu ended\n", (unsigned long long)cyc, (unsigned long long)n_ret, (unsigned long long)n_idle, (unsigned long long)n_start, (unsigned long long)n_rd);
+    { std::vector<std::pair<uint64_t, uint32_t>> v; for (auto &e : pcs) v.push_back({e.second, e.first << 4}); std::sort(v.rbegin(), v.rend());
+      printf("== hottest 16-byte blocks:"); for (int i = 0; i < 16 && i < (int)v.size(); i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
+    if (!dumpp.empty()) {                                    // the video memory as the chips hold it, in the console's 32-bit view
+        std::vector<uint8_t> out(8 << 20);
+        for (uint32_t p = 0; p < (1u << 21); p++) { uint32_t w = (uint32_t)U->chip0__DOT__mem[p] << 16 | U->chip1__DOT__mem[p]; out[4 * p] = w; out[4 * p + 1] = w >> 8; out[4 * p + 2] = w >> 16; out[4 * p + 3] = w >> 24; }
+        FILE *o = fopen((dumpp + ".vram").c_str(), "wb"); fwrite(out.data(), 1, out.size(), o); fclose(o);
+    }
+    m->final(); delete m;
+    return 0;
+}

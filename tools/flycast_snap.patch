@@ -1,0 +1,137 @@
+diff -u -r a/core/hw/holly/holly_intc.cpp b/core/hw/holly/holly_intc.cpp
+--- a/core/hw/holly/holly_intc.cpp
++++ b/core/hw/holly/holly_intc.cpp
+@@ -39,12 +39,78 @@
+ }
+ 
+ #include <cstdio>
++#include <vector>
++#include <sys/stat.h>
++#include <ctime>
+ #include "hw/sh4/sh4_sched.h"
+ #include "hw/sh4/sh4_if.h"
+ #include "hw/sh4/sh4_mem.h"
++extern u64 fct_total, fct_idle_n;
++u64 gp_ta_bytes = 0, gp_ta_sq = 0;
++void gpev(const char *name, u32 arg)
++{
++	static u64 lt = 0, li = 0, lidle = 0;
++	double now = sh4_sched_now64() / 200e6 * 1000.0;
++	fprintf(stderr, "EV t=%.4f %s %08x pc=%08x instr=%llu idle=%llu ta=%llu/%llu\n", now, name, arg, Sh4cntx.pc, (unsigned long long)fct_total, (unsigned long long)fct_idle_n, (unsigned long long)gp_ta_bytes, (unsigned long long)gp_ta_sq);
++}
++
++#include "hw/pvr/pvr_mem.h"
++#include "hw/pvr/pvr_regs.h"
++#include "hw/aica/aica_if.h"
++#include "hw/holly/sb.h"
++extern RamRegion mem_b;
++#include "hw/sh4/sh4_cache.h"
++extern Sh4OCache ocache;
++// GP_DUMP_T=t1,t2,..(ms of guest time) GP_DIR=dir: at the first TA_LIST_INIT after each time, a snapshot of the whole machine (cpu.bin, ram.bin, vram.bin, aram.bin, regs.bin)
++static void gp_dump(int n)
++{
++	static const char *dir = getenv("GP_DIR") ? getenv("GP_DIR") : ".";
++	char fn[512]; snprintf(fn, sizeof fn, "%s/snap%d", dir, n); mkdir(fn, 0755);
++	Sh4Context *ctx = &p_sh4rcb->cntx;
++	u32 hdr[256] = {0};
++	hdr[0] = 0x53544e50; hdr[1] = ctx->pc; hdr[2] = ctx->sr.getFull(); hdr[3] = ctx->fpscr.full; hdr[4] = ctx->fpul; hdr[5] = ctx->pr;
++	hdr[6] = ctx->gbr; hdr[7] = ctx->vbr; hdr[8] = ctx->ssr; hdr[9] = ctx->spc; hdr[10] = ctx->sgr; hdr[11] = ctx->dbr;
++	hdr[12] = ctx->mac.l; hdr[13] = ctx->mac.h;
++	for (int i = 0; i < 16; i++) { hdr[16 + i] = ctx->r[i]; memcpy(&hdr[32 + i], &ctx->fr[i], 4); memcpy(&hdr[48 + i], &ctx->xf[i], 4); }
++	for (int i = 0; i < 8; i++) hdr[64 + i] = ctx->r_bank[i];
++	hdr[80] = ReadMem32(0xFF00001C);
++	auto wr = [&](const char *name, const void *p, size_t n) { char f[600]; snprintf(f, sizeof f, "%s/snap%d/%s", dir, n, name); (void)f; };
++	(void)wr;
++	auto put = [&](const char *name, const void *p, size_t sz) { char f[600]; snprintf(f, sizeof f, "%s/snap%d/%s", dir, n, name); FILE *o = fopen(f, "wb"); fwrite(p, 1, sz, o); fclose(o); };
++	put("cpu.bin", hdr, sizeof hdr);
++	u8 *ram = (u8 *)malloc(16 << 20); memcpy(ram, &mem_b[0], 16 << 20); ocache.SnapshotOverlay(ram); put("ram.bin", ram, 16 << 20); free(ram);
++	put("vram.bin", &vram[0], 8 << 20);
++	put("aram.bin", &aica::aica_ram[0], 2 << 20);
++	// registers: (address, value) pairs
++	std::vector<u32> rg;
++	for (u32 a = 0; a < 0x2000; a += 4) { rg.push_back(0x005F8000 + a); rg.push_back(*(u32 *)&pvr_regs[a]); }
++	for (u32 a = 0x5F6800; a < 0x5F7000; a += 4) { rg.push_back(a); rg.push_back(sb_regs[(a - SB_BASE) / 4]); }
++	for (u32 a = 0x5F7000; a < 0x5F7FFF; a += 4) { rg.push_back(a); rg.push_back(0); }
++	auto r32 = [&](u32 a) { rg.push_back(a); rg.push_back(ReadMem32(a)); };
++	auto r16 = [&](u32 a) { rg.push_back(a); rg.push_back(ReadMem16(a)); };
++	auto r8 = [&](u32 a) { rg.push_back(a); rg.push_back(ReadMem8(a)); };
++	r32(0xFF000038); r32(0xFF00003C);                                         // QACR0, QACR1
++	r16(0xFFD00000); r16(0xFFD00004); r16(0xFFD00008); r16(0xFFD0000C);       // ICR, IPRA, IPRB, IPRC
++	r8(0xFFD80000); r8(0xFFD80004);                                           // TOCR, TSTR
++	for (int c = 0; c < 3; c++) { r32(0xFFD80008 + 12 * c); r32(0xFFD8000C + 12 * c); r16(0xFFD80010 + 12 * c); }
++	put("regs.bin", rg.data(), rg.size() * 4);
++	fprintf(stderr, "GPDUMP snap%d done pc=%08x wall=%ld guest_ms=%.3f\n", n, ctx->pc, (long)time(0), sh4_sched_now64() / 200e6 * 1000.0);
++}
++static int gp_pend = -1;
++void gp_maybe_dump()
++{
++	static std::vector<double> times; static int next = 0, init = 0;
++	if (!init) { init = 1; const char *e = getenv("GP_DUMP_T"); if (e) { char *q = strdup(e); for (char *t = strtok(q, ","); t; t = strtok(nullptr, ",")) times.push_back(atof(t)); } }
++	if (next < (int)times.size() && sh4_sched_now64() / 200e6 * 1000.0 >= times[next]) { gp_pend = next; next++; }
++}
++void gp_poll() { if (gp_pend >= 0) { int n = gp_pend; gp_pend = -1; gp_dump(n); } }
+ static void dbgIrq(HollyInterruptID inter)
+ {
+ 	{
++		static const char *nm[32] = {"RDvd","RDisp","RDtsp","VBI","VBO","HBL","EOXferYUV","EOXferOpq","EOXferOpqMV","EOXferTr","EOXferTrMV","EOXferPT","ISPoverflow","ISPDone","MatrNoMem","ETcmd","Xfer13","Xfer14","Xfer15","Xfer16","Xfer17","DMAgd","SortDMA","Maple","MapleVB","Xfer","Xfer27","Xfer28","Xfer29","Xfer30","Xfer31","Xfer32"};
++		if ((inter >> 8) == 0 && inter != holly_HBLank) { char b[32]; snprintf(b, sizeof b, "IRQ_%s", (u8)inter < 32 ? nm[(u8)inter] : "?"); gpev(b, (u8)inter); }
++	}
++	{
+ 		static int done = 0; double now = sh4_sched_now64() / 200e6;
+ 		if (now > 20 && done == 0) {
+ 			done = 1; u32 vbr = Sh4cntx.vbr;
+diff -u -r a/core/hw/pvr/pvr_regs.cpp b/core/hw/pvr/pvr_regs.cpp
+--- a/core/hw/pvr/pvr_regs.cpp
++++ b/core/hw/pvr/pvr_regs.cpp
+@@ -129,6 +129,7 @@
+ 		return; // read only
+ 
+ 	case STARTRENDER_addr:
++		{ extern void gpev(const char *, u32); gpev("STARTRENDER", PvrReg(REGION_BASE_addr, u32)); }
+ 		rend_start_render();
+ 		YUV_init();
+ 		return;
+@@ -136,6 +137,7 @@
+ 	case TA_LIST_INIT_addr:
+ 		if (data >> 31)
+ 		{
++			{ extern void gpev(const char *, u32); extern u64 gp_ta_bytes, gp_ta_sq; gpev("LISTINIT", data); gp_ta_bytes = gp_ta_sq = 0; extern void gp_maybe_dump(); gp_maybe_dump(); }
+ 			ta_vtx_ListInit(false);
+ 			TA_NEXT_OPB = TA_NEXT_OPB_INIT;
+ 			TA_ITP_CURRENT = TA_ISP_BASE;
+@@ -192,6 +194,7 @@
+ 	case FB_R_SOF1_addr:
+ 	case FB_R_SOF2_addr:
+ 		data &= 0x00fffffc;
++		{ extern void gpev(const char *, u32); gpev("FB_R_SOF", data); }
+ 		rend_swap_frame(data);
+ 		break;
+ 
+diff -u -r a/core/hw/pvr/ta.cpp b/core/hw/pvr/ta.cpp
+--- a/core/hw/pvr/ta.cpp
++++ b/core/hw/pvr/ta.cpp
+@@ -524,8 +524,10 @@
+ 	ta_cur_state = TAS_NS;
+ }
+ 
++extern u64 gp_ta_bytes, gp_ta_sq;
+ static void DYNACALL ta_thd_data32_i(const simd256_t *data)
+ {
++	gp_ta_bytes += 32; gp_ta_sq++;
+ 	if (ta_ctx == NULL)
+ 	{
+ 		INFO_LOG(PVR, "Warning: data sent to TA prior to ListInit. Ignored");
+diff -u -r a/core/hw/sh4/interpr/sh4_interpreter.cpp b/core/hw/sh4/interpr/sh4_interpreter.cpp
+--- a/core/hw/sh4/interpr/sh4_interpreter.cpp
++++ b/core/hw/sh4/interpr/sh4_interpreter.cpp
+@@ -41,8 +41,10 @@
+ 	if (fct_file) { fwrite(fct_buf, sizeof(FctRec), fct_idx, fct_file); fclose(fct_file); fct_file = nullptr; }
+ 	fct_idx = 0; fct_on = false;
+ }
++void gp_poll();
+ void fct_boundary()
+ {
++	gp_poll();
+ 	Sh4Context *ctx = &p_sh4rcb->cntx;
+ 	static const u64 every = strtoull(getenv("FCT_EVERY"), nullptr, 10) * 1000000ull;
+ 	static const u64 len = (getenv("FCT_LEN") ? strtoull(getenv("FCT_LEN"), nullptr, 10) : 2000) * 1000ull;
