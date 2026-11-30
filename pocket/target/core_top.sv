@@ -635,6 +635,14 @@ module core_top (
                     .data({36'd0, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
+`elsif DBG_HW
+  // where the time goes (dc_top macro DBG_HW): two rows of 32 squares of 8 x 8 pixels at the top left, white = 1, most significant bit first,
+  // dc_top's dbg_s: row 0 {window number, renders ended, render busy, TA stalled}, row 1 {instructions, instructions in the frame-wait loops, 16 zeros}
+  wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
+  dc_overlay #(.N(64), .H(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
+                    .data(dbg_s), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+  wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
+  wire [23:0] v_rgb = o_rgb_w;
 `elsif DBG_PC
   // The smallest look inside (macro DBG_PC): squares of 8 x 8 pixels at the top left of the picture, three rows of 32, white = 1,
   // most significant bit first: row 0 and row 1 are the CPU's program counter (bits 28..1) sampled every 2^23 clocks, the older one

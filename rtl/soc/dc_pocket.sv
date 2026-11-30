@@ -74,6 +74,8 @@ module dc_pocket #(
     localparam bit OBS_P = 1'b1;                    // the CPU's program counter is observed (the overlay of the picture)
 `elsif DBG_PC
     localparam bit OBS_P = 1'b1;
+`elsif DBG_HW
+    localparam bit OBS_P = 1'b1;                    // the CPU's retirements and program counter are observed (dc_top's DBG_HW counters)
 `elsif DBG_AUDPC
     localparam bit OBS_P = 1'b1;                    // the CPU's program counter is observed (the overlay of the picture)
 `else

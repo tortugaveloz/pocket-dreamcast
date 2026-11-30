@@ -432,7 +432,34 @@ module dc_top #(
         end
         if (rst) begin ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0; ob_dwait <= 1'b0; end
     end
-`ifdef DBG_PERF
+`ifdef DBG_HW
+    // the smallest look at where the time goes (macro DBG_HW), over windows of 2^27 clocks (1.3 s), the last window's figures, 8 bits each:
+    //   {window number, renders ended (count), the render busy (x/256 of the time), the TA unable to take a word it is offered (x/256),
+    //    the SH-4 instructions retired (x/128 of one per clock), of them those in the game's two frame-wait loops (0x8c642058 and 0x8c051794: 128 byte blocks), 16 zeros}
+    // The instruction counts are exact (every clock); the two fractions are sampled every 256 clocks.
+    logic [26:0] hw_t;
+    logic [18:0] hw_ren, hw_ta;
+    logic [27:0] hw_ins, hw_lp;
+    logic [7:0]  hw_n, hw_w, hw_o [5];
+    wire         hw_in_loop = (dbg_pc[28:7] == 22'(29'h0C642058 >> 7)) || (dbg_pc[28:7] == 22'(29'h0C051794 >> 7));
+    always_ff @(posedge clk) begin
+        hw_t <= hw_t + 27'd1;
+        if (irq_render_done && hw_n != 8'hFF) hw_n <= hw_n + 8'd1;
+        if (hw_t[7:0] == 8'd0) begin
+            if (rend_busy) hw_ren <= hw_ren + 19'd1;
+            if (ta_valid && !ta_ready) hw_ta <= hw_ta + 19'd1;
+        end
+        hw_ins <= hw_ins + 28'(ret_n);
+        if (hw_in_loop) hw_lp <= hw_lp + 28'(ret_n);
+        if (&hw_t) begin
+            hw_w <= hw_w + 8'd1;
+            hw_o[0] <= hw_n; hw_o[1] <= hw_ren[18:11]; hw_o[2] <= hw_ta[18:11]; hw_o[3] <= hw_ins[26:19]; hw_o[4] <= hw_lp[26:19];
+            hw_n <= '0; hw_ren <= '0; hw_ta <= '0; hw_ins <= '0; hw_lp <= '0;
+        end
+        if (rst) begin hw_n <= '0; hw_ren <= '0; hw_ta <= '0; hw_ins <= '0; hw_lp <= '0; hw_w <= '0; end
+    end
+    assign dbg_s = {hw_w, hw_o[0], hw_o[1], hw_o[2], hw_o[3], hw_o[4], 16'd0};
+`elsif DBG_PERF
     // where the time goes, over windows of 2^27 clocks (1.3 s), the last window's figures: {renders ended (count), the render busy (x/256 of the time),
     // the SH-4 instructions retired (millions), the TA unable to take a word (x/256), the video memory's read outstanding (x/256), the arbiter's
     // write queue full (x/256)}. The conditions are sampled every 256 clocks (every 16 for the instructions): small counters (area)
