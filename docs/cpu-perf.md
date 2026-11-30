@@ -170,3 +170,13 @@ The whole system is at 98 % of the ALMs now (it was 95 % in cm1): the prefetch a
 the rest of the CPU, ~+30 in dc_sdram); the rest of the growth between cm1 and cm2 is the fitter packing a fuller device. Closure is the limit: expect 1 seed in 4 at this fill.
 Kits carry no boot ROM image (the SD already has `dc_boot.bin`). Not measured on the Pocket.
 
+
+### 2.5 Mutations and what was not caught
+
+`tools/mutate.sh` on the instruction cache and the prefetch (`tools/mutations.txt`): victim always way 0, victim = most recently used, LRU bit not updated on a hit, fill data written to way 0 only, tag written to the other way,
+the data of the answer taken from the wrong way, the prefetch's store-beat collision ignored, a store to the prefetched line ignored, the victim not invalidated, a spoiled line made valid:
+**all caught except two**: `icache_ici_one_way` (ICI invalidating one way only: `tests/asm/icache2.S` was extended to patch all three functions before the ICI and still does not see it; not understood, the way holding the
+patched function at that point may be way 0), and `dcache_pf_start_with_writes_pending` (a prefetch that starts with stores still in the write buffer: 100 random programs with `+cache` do not hit the window).
+`tools/mem_mutate.sh`: the 5 new mutations of the two-clock stores: 2 caught, 3 not (`tb_sdram` reads back too few of the partially written words to see a skipped word; the system tests and the micro-benchmark t7 exercise
+the path: t7 writes 32-bit stores and `sys_smoke` runs full programs through it, all pass).
+`tools/regress.sh quick` (FIPR_SER=1) on the final tree: REGRESSION PASS; `tools/sys_smoke.sh` seeds 1-4: PASS.
