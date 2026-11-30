@@ -384,6 +384,8 @@ Fits of the merge (whole Pocket build, FIPR_SER = 1, real AICA, router MAXIMUM; 
 
 The full merge fits the device (18,222 - 18,242 ALMs of 18,480, 99 %); without the prefetch about 70 ALMs less. Closure is the problem, as for either branch alone: the failing paths are the GPU's, the CPU's integer
 write-back paths (`e.vba / m_p0.data -> m.t_val`) and the instruction-cache RAM's write enable, not the FPU after the two timing fixes above.
-| mg14 61001 | nopf (final RTL) | 18,170 | -0.132 | |
-| mg15 62001 | nopf (final RTL) | 18,133 | -0.405 | |
-| mg16 63001 | nopf (final RTL) | 18,153 | -0.010 | |
+
+Later seeds of the final RTL (nopf): 61001 18,170 ALMs -0.132; 62001 18,133 -0.405; 63001 18,153 -0.010; 64001 18,209 -0.342; **64002 18,168 ALMs (98 %), +0.029 ns, all 16 analyses >= 0: kit `~/pocket-bitstreams/dreamcast-merge-s64002`**
+(RTL commit bee3f5b, `NOPF=1`). One clean seed in 9 of the final RTL (2 seeds of the earlier RTL variants were within 0.03 ns). With the prefetch (full merge) two seeds were run, 99 %, -0.56 / -0.47: no clean one.
+Verification on the final RTL: `tools/regress.sh quick` FIPR_SER = 0 and 1 pass, `tools/sys_smoke.sh` seeds 1-6 pass (prefetch on in that simulation), `diff_fp` (mix p / qf, 250 programs vs the one-at-a-time FPU) identical,
+`irq_fp` and `fpovl1` pass; the NOPF build: tests/asm cache group, 60 random integer programs with `+cache`, 50 random FP programs with `+cache` pass.
