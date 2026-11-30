@@ -34,7 +34,7 @@ module sh4_fpu_fma
   // ---------------------------------------------------------------- R1: unpack, special operands
   logic [31:0] pa, pb, cc;
   logic        has_c;
-  logic [2:0]  ka, kb, kc;
+
   always_comb begin
     pa = in_a; pb = in_b; cc = in_c; has_c = 1'b1;
     if (in_chain != 2'd0) has_c = 1'b0;
@@ -44,16 +44,25 @@ module sh4_fpu_fma
       2'd2:    has_c = 1'b0;
       default: ;
     endcase
-    ka = kind(pa, in_dn); kb = kind(pb, in_dn); kc = kind(cc, in_dn);
   end
-  logic        v1, rm1, sp1, sc1, pz1, cz1; logic [1:0] ch1; logic [7:0] in1;
+  function automatic logic [2:0] kind_f(input logic [3:0] f, input logic dn);    // sh4_fp_pkg::kind from the flags {e0, e255, f0, f22}
+    if (f[2])      kind_f = f[1] ? 3'd2 : (f[0] ? 3'd4 : 3'd3);
+    else if (f[3]) kind_f = f[1] ? 3'd0 : (dn ? 3'd0 : 3'd5);
+    else           kind_f = 3'd1;
+  endfunction
+  wire [2:0] ka2 = kind_f(fa1, dn1), kb2 = kind_f(fb1, dn1), kc2 = kind_f(fc1, dn1);
+  logic        v1, rm1, sp1, sc1; logic [1:0] ch1;
+  // the operands' special-value flags (exponent 0, exponent 255, fraction 0, fraction bit 22), each a shallow function of its operand: the kinds and
+  // the summary (in2, pz2, cz2) are made from them in R2 (timing: in_op -> operand order -> kind -> summary was a long path into R1)
+  logic [3:0]  fa1, fb1, fc1; logic dn1, hc1;
   logic [9:0]  ep1; logic [7:0] ec1; logic [23:0] ma1, mb1, mc1;
   always_ff @(posedge clk) begin
     v1 <= in_v & ~rst; ch1 <= in_chain; rm1 <= in_rm;
     sp1 <= pa[31] ^ pb[31]; sc1 <= cc[31];
-    pz1 <= (ka == 3'd0) || (kb == 3'd0);
-    cz1 <= ~has_c || (kc == 3'd0);
-    in1 <= info_merge(term_info(ka, kb, pa[31] ^ pb[31]), has_c ? term_info(kc, 3'd1, cc[31]) : INFO_NONE);
+    fa1 <= {pa[30:23] == 8'h00, pa[30:23] == 8'hFF, pa[22:0] == 23'd0, pa[22]};
+    fb1 <= {pb[30:23] == 8'h00, pb[30:23] == 8'hFF, pb[22:0] == 23'd0, pb[22]};
+    fc1 <= {cc[30:23] == 8'h00, cc[30:23] == 8'hFF, cc[22:0] == 23'd0, cc[22]};
+    dn1 <= in_dn; hc1 <= has_c;
     ep1 <= {2'b00, pa[30:23]} + {2'b00, pb[30:23]} - 10'd127;
     ec1 <= cc[30:23];
     // zero operands have zero mantissas: a zero product or a missing addend then adds nothing in the datapath
@@ -65,7 +74,10 @@ module sh4_fpu_fma
   logic        v2, rm2, sp2, sc2, pz2, cz2; logic [1:0] ch2; logic [7:0] in2;
   logic [9:0]  ep2; logic [7:0] ec2; logic [23:0] mc2; logic [47:0] pm2;
   always_ff @(posedge clk) begin
-    v2 <= v1 & ~rst; ch2 <= ch1; rm2 <= rm1; sp2 <= sp1; sc2 <= sc1; pz2 <= pz1; cz2 <= cz1; in2 <= in1;
+    v2 <= v1 & ~rst; ch2 <= ch1; rm2 <= rm1; sp2 <= sp1; sc2 <= sc1;
+    pz2 <= (ka2 == 3'd0) || (kb2 == 3'd0);
+    cz2 <= ~hc1 || (kc2 == 3'd0);
+    in2 <= info_merge(term_info(ka2, kb2, sp1), hc1 ? term_info(kc2, 3'd1, sc1) : INFO_NONE);
     ep2 <= ep1; ec2 <= ec1; mc2 <= mc1;
     pm2 <= ma1 * mb1;
   end
