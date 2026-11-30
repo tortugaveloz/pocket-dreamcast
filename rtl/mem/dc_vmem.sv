@@ -66,7 +66,8 @@ module dc_vmem (
     localparam logic [1:0] T_64B = 2'd0, T_64S = 2'd1, T_32B = 2'd2, T_32S = 2'd3;
 
     // ---------------------------------------------------------------------------------------- the job (sys side)
-    logic        j_req;                         // held until j_done
+    logic        j_req;                         // held until j_done (dropped as soon as j_done is seen: the chips' side finishes its handshake while the beats go out)
+    logic        j_fin;                         // the job's j_done has been seen (kept until the next job is requested)
     logic        j_done;                        // (clkp) held until j_req falls
     logic        j_we;
     logic [1:0]  j_typ;
@@ -143,6 +144,7 @@ module dc_vmem (
     always_ff @(posedge clk) begin
         w_we <= 1'b0;
         vram_rd_valid <= 1'b0; vram_rd_last <= 1'b0;
+        if (j_done) begin j_req <= 1'b0; j_fin <= 1'b1; end
         case (vst)
         V_IDLE, V_COL: begin
             if (wr_in) begin
@@ -166,34 +168,34 @@ module dc_vmem (
                 vst <= V_W2;
             end else if (rd_in) begin
                 c_we <= 1'b0; c_burst <= vram_rd_burst; c_v32 <= vram_rd_v32; c_addr <= vram_rd_addr;
-                c_long <= vram_rd_long && vram_rd_burst && vram_rd_v32;
+                c_long <= vram_rd_burst && vram_rd_v32;                           // (every burst of the 32-bit view: its beats go out as their words arrive, the long read is one of them)
                 set_job(1'b0, vram_rd_burst, vram_rd_v32, vram_rd_addr);
-                j_req <= 1'b1;
+                j_req <= 1'b1; j_fin <= 1'b0;
                 jobs2 <= !vram_rd_v32;
                 bi <= 5'd0; nb <= vram_rd_burst ? (vram_rd_long && vram_rd_v32 ? 5'd31 : 5'd3) : 5'd0;
                 if (vram_rd_long && vram_rd_burst && vram_rd_v32) begin
                     j_idx <= {vram_rd_addr[22:8], 6'b000000}; j_len <= 8'd64;                // 32 beats: 64 words in a row
                     vst <= V_LW;
-                end else vst <= V_RUN;
+                end else vst <= (vram_rd_burst && vram_rd_v32) ? V_LW : V_RUN;
             end
         end
         V_W2: begin
             w_we <= 1'b1; w_wa <= c_hia; w_wd <= c_hi;
             if (wr_launch) begin
-                j_req <= 1'b1;
+                j_req <= 1'b1; j_fin <= 1'b0;
                 jobs2 <= !c_v32;
                 vst <= V_RUN;
             end else vst <= V_COL;
         end
         // a job is under way
-        V_RUN: if (j_done) begin
+        V_RUN: if (j_done || j_fin) begin
             j_req <= 1'b0;
             vst <= V_NEXT;
         end
         V_NEXT: if (!j_done) begin
             if (jobs2) begin
                 // the 64-bit view's second job: the high words, 2^20 words on, their places after the low words'
-                j_idx <= j_idx | 21'h100000; j_dst <= c_burst ? 4'd4 : 4'd1; jobs2 <= 1'b0; j_req <= 1'b1; vst <= V_RUN;
+                j_idx <= j_idx | 21'h100000; j_dst <= c_burst ? 4'd4 : 4'd1; jobs2 <= 1'b0; j_req <= 1'b1; j_fin <= 1'b0; vst <= V_RUN;
             end else if (c_we || c_long) vst <= V_IDLE;
             else begin vst <= V_RB0; r_ra <= {3'b000, pos(c_burst ? (c_v32 ? T_32B : T_64B) : (c_v32 ? T_32S : T_64S), 2'd0, 1'b0)}; end
         end
@@ -213,7 +215,7 @@ module dc_vmem (
         end
         default: vst <= V_IDLE;
         endcase
-        if (rst) begin vst <= V_IDLE; j_req <= 1'b0; vram_rd_valid <= 1'b0; end
+        if (rst) begin vst <= V_IDLE; j_req <= 1'b0; j_fin <= 1'b0; vram_rd_valid <= 1'b0; end
     end
 
     // ---------------------------------------------------------------------------------------- the chips' side (clkp)
