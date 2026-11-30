@@ -90,7 +90,7 @@ int main(int argc, char **argv)
     bool loaded = false; uint64_t t_run = 0;
     // ---- the observation
     auto *U = R->snap_top; auto *S = U->u_sys; auto *T = S->u_top;
-    uint64_t bk[12] = {0}; uint64_t rb[8] = {0}; static std::map<uint32_t, uint64_t> uops; uint64_t tah[16] = {0}, tab_[8] = {0}, tadr = 0; int nintev = 0; uint64_t gs[8] = {0}; uint64_t pb[12] = {0}, p_ret = 0, p_idle = 0, p_taacc = 0, p_ren = 0, p_start = 0; int npic = 0; uint64_t vc[24] = {0}; bool rdout = false; int rdown = 0; bool rdlong = false; uint64_t w_sq = 0, w_dwf = 0, w_hzm = 0, w_hzfp = 0, w_hzld = 0, w_idlecyc = 0, w_busycyc = 0, w_wqf = 0; uint64_t n_ret = 0, n_idle = 0, w_ret = 0, w_idle = 0, w_ren = 0, w_tastall = 0, w_taacc = 0, w_cyc = 0, w_rd = 0, w_wr = 0;
+    uint64_t bk[12] = {0}; uint64_t rb[8] = {0}; static std::map<uint32_t, uint64_t> uops; uint64_t fh[5] = {0}, xop[32] = {0}; static std::map<uint32_t, uint64_t> fstall; uint64_t tah[16] = {0}, tab_[8] = {0}, tadr = 0; int nintev = 0; uint64_t gs[8] = {0}; uint64_t pb[12] = {0}, p_ret = 0, p_idle = 0, p_taacc = 0, p_ren = 0, p_start = 0; int npic = 0; uint64_t vc[24] = {0}; bool rdout = false; int rdown = 0; bool rdlong = false; uint64_t w_sq = 0, w_dwf = 0, w_hzm = 0, w_hzfp = 0, w_hzld = 0, w_idlecyc = 0, w_busycyc = 0, w_wqf = 0; uint64_t n_ret = 0, n_idle = 0, w_ret = 0, w_idle = 0, w_ren = 0, w_tastall = 0, w_taacc = 0, w_cyc = 0, w_rd = 0, w_wr = 0;
     uint32_t pc = 0; int pr = 0, pv = 0, pvo = 0, ple = 0; bool pbusy = false; uint64_t t_start = 0, t_lastrd = 0, n_rd = 0, n_start = 0, ren_sum = 0;
     std::map<uint32_t, uint64_t> pcs; std::vector<uint32_t> lastpc; uint32_t vbr = (uint32_t)arg(argc, argv, "+vbr=", 0); int nexc = 0;
     auto is_idle = [&](uint32_t p) { return (p >> 8) == 0x8c6420 || (p >> 8) == 0x8c0517 || (p >> 8) == 0x8c6416; };
@@ -170,6 +170,7 @@ int main(int argc, char **argv)
           { auto *G = T; int ms = G->u_gpu__DOT__u_ta__DOT__mst & 15; tah[ms]++; if (ms == 11) tab_[G->u_gpu__DOT__u_ta__DOT__bst & 7]++; if (!G->u_gpu__DOT__u_ta__DOT__drained) tadr++; }
           { static uint32_t lip = 0; auto *C = T;                                     // extra micro-ops: an issue at the same pc as the previous issue, by opcode
             if (C->u_cpu__DOT__core__DOT__iss) { uint32_t ip = C->u_cpu__DOT__core__DOT__dbg_pc; if (ip == lip) uops[C->u_cpu__DOT__core__DOT__dq_ir & 0xFFFF]++; lip = ip; } }
+          if (k == 6) { fstall[T->u_cpu__DOT__core__DOT__dbg_pc]++; } if (k == 6) { int h = T->u_cpu__DOT__core__DOT__fpu_dbg_hz; fh[(h & 1) ? 0 : (h & 2) ? 1 : (h & 4) ? 2 : (h & 8) ? 3 : 4]++; if (h & 1) xop[T->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__c_fop & 31]++; }
           if (k == 9) { auto *C = T; int r;                                          // the rest, by the issue stage's first reason
             if (C->u_cpu__DOT__core__DOT__iss) r = 7; else if (!C->u_cpu__DOT__core__DOT__stall) r = 6; else if (C->u_cpu__DOT__core__DOT__hz_ld) r = 0; else if (C->u_cpu__DOT__core__DOT__hz_misc) r = 1; else if (C->u_cpu__DOT__core__DOT__hz_cr) r = 2;
             else if (C->u_cpu__DOT__core__DOT__hz_mac) r = 3; else if (C->u_cpu__DOT__core__DOT__blk) r = 4; else if (C->u_cpu__DOT__core__DOT__need_ds) r = 5; else r = 3;
@@ -185,6 +186,13 @@ int main(int argc, char **argv)
                    (unsigned long long)tah[0], (unsigned long long)tah[1], (unsigned long long)(tah[2]+tah[3]+tah[4]), (unsigned long long)tah[5], (unsigned long long)tah[6], (unsigned long long)tah[7], (unsigned long long)tah[8], (unsigned long long)tah[9], (unsigned long long)tah[10], (unsigned long long)tah[11], (unsigned long long)tah[12], (unsigned long long)tah[13],
                    (unsigned long long)tab_[0], (unsigned long long)tab_[1], (unsigned long long)tab_[2], (unsigned long long)tab_[3], (unsigned long long)tab_[4], (unsigned long long)tab_[5], (unsigned long long)tab_[6], (unsigned long long)tadr);
             memset(tah, 0, sizeof tah); memset(tab_, 0, sizeof tab_); tadr = 0;
+            printf("%11llu FPUPIC %d exclusive-busy %llu exclusive-waits-idle %llu operand-not-ready %llu write-calendar %llu other %llu\n", (unsigned long long)cyc, npic,
+                   (unsigned long long)fh[0], (unsigned long long)fh[1], (unsigned long long)fh[2], (unsigned long long)fh[3], (unsigned long long)fh[4]);
+            printf("%11llu XOPPIC %d by the exclusive op in flight: div %llu sqrt %llu ipr %llu trv %llu sca %llu others %llu\n", (unsigned long long)cyc, npic,
+                   (unsigned long long)xop[4], (unsigned long long)xop[9], (unsigned long long)xop[11], (unsigned long long)xop[12], (unsigned long long)xop[27],
+                   (unsigned long long)(fh[0] - xop[4] - xop[9] - xop[11] - xop[12] - xop[27]));
+            memset(xop, 0, sizeof xop);
+            memset(fh, 0, sizeof fh);
             memset(rb, 0, sizeof rb);
             memset(gs, 0, sizeof gs); memset(pb, 0, sizeof pb); p_ret = p_taacc = p_ren = 0; p_start = cyc; npic++; }
         if (T->irq_render_done) { ev("RENDERDONE"); ren_sum += cyc - t_start; printf("%11llu render took %llu clocks\n", (unsigned long long)cyc, (unsigned long long)(cyc - t_start)); n_rd++; }
@@ -208,6 +216,7 @@ int main(int argc, char **argv)
     printf("== vmem dbg %04x; chip0 ce %d%d clk %d; sdram_ready %d vm_ready %d\n", (unsigned)U->vm_dbg, (int)U->c0_ce0, (int)U->c0_ce1, (int)U->c0_clk, (int)m->sdram_ready, (int)m->vm_ready);
     printf("== %llu clocks, %llu retired (%llu in the idle loops), %llu renders started, %llu ended\n", (unsigned long long)cyc, (unsigned long long)n_ret, (unsigned long long)n_idle, (unsigned long long)n_start, (unsigned long long)n_rd);
     { std::vector<std::pair<uint64_t, uint32_t>> v; for (auto &e : pcs) v.push_back({e.second, e.first << 4}); std::sort(v.rbegin(), v.rend());
+    { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : fstall) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== FPU stalls by pc:"); for (size_t i = 0; i < v.size() && i < 30; i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : uops) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== extra micro-ops by opcode:"); for (size_t i = 0; i < v.size() && i < 24; i++) printf(" %04x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
       printf("== hottest 16-byte blocks:"); for (int i = 0; i < 16 && i < (int)v.size(); i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
     if (!dumpp.empty()) {                                    // the video memory as the chips hold it, in the console's 32-bit view
