@@ -120,7 +120,7 @@ Result (`tools/replay_run.sh`, same windows, same instructions, the RTL still fo
 |---|---|---|---|
 | CPI, `+rlat=20` | 3.715 | **2.923** | -21.3 % cycles |
 | CPI, `+rlat=2` | 3.229 | **2.426** | -24.9 % cycles |
-| FP stalls (all kinds) | 40.0 % of cycles (14.9 M) | 22.1 % of cycles (6.05 M cycles: -59 %) | |
+| FP stalls (all kinds) | 40.0 % of cycles (13.9 M cycles) | 22.8 % of cycles (6.2 M cycles: -55 %) | |
 | FP load / store / move: cycles per instruction | 4.5 / 4.5 / 5.6 | 1.8 / 2.0 / 3.4 | |
 | FMUL / FADD: cycles per instruction | 7.6 / 7.2 | 4.4 / 5.5 | |
 | FCMP/GT: cycles per instruction | 8.4 | 8.3 | (waits on its operands, which are mostly just computed) |

@@ -119,7 +119,7 @@ the operands in `qr` (FMAC: FR0, FRm, FRn on read ports 0, 1, 2). Results: `tool
 | FMOV load + store of one word | 9 | 9 | 9 | 1 / 2 |
 
 (The `FIPR_SER = 1` column is the old measurement; the build with the serial FIPR was not re-measured.) A dependent chain still costs about 9 clocks per FP operation (FMA: start in E, 7 register
-stages, write; the next reader issues in the following clock); independent operations and FP loads / stores / moves now overlap: on 9.4 M instructions of real Sonic Adventure code the FP stalls fell from 40 % to 22 % of the cycles
+stages, write; the next reader issues in the following clock); independent operations and FP loads / stores / moves now overlap: on 9.4 M instructions of real Sonic Adventure code the FP stalls fell from 40 % to 23 % of the cycles
 and the CPI from 3.72 to 2.92 (docs/cpu-perf.md). The FPSCR *cause* field is the flags of the operation that completed last (with overlapped results not always the last in program order).
 
 What a dual-issue, 3-4 clock FPU would still do better: FDIV / FSQRT (29 clocks here against 12-13 at twice the clock), FIPR / FTRV occupying the FPU for 12-15 clocks, the 9-clock FMA latency.
