@@ -24,7 +24,9 @@
 //   flat untextured plane needs is read (docs/gpu.md 5e.4): the two instruction words and the last vertex's base colour.
 // Commands go out through the interim decoder's buffer (gpu_top): each record beat k is written to the command's bits
 // 48 + 64 k and up, the other fields come from this block's registers.
-module gpu_olw (
+module gpu_olw #(
+    parameter bit RCACHE = 1'b1                 // a cache of the ISP records (128 of them, two ways: docs/gpu-perf.md): a hit replays the four beats from block RAM
+) (
     input  logic        clk,
     input  logic        rst,
     input  logic        start,
@@ -69,8 +71,8 @@ module gpu_olw (
     input  logic        pt_done,
     input  logic        pt_more
 );
-    typedef enum logic [3:0] {W_IDLE, W_BREQ, W_BDAT, W_RREQ, W_RDAT, W_TILE, W_PASS, W_LREQ, W_LDAT, W_ENTRY, W_TREQ, W_TDAT, W_TRI,
-                              W_END, W_WAIT, W_PTW} st_t;
+    typedef enum logic [4:0] {W_IDLE, W_BREQ, W_BDAT, W_RREQ, W_RDAT, W_TILE, W_PASS, W_LREQ, W_LDAT, W_ENTRY, W_TREQ, W_TDAT, W_TRI,
+                              W_END, W_WAIT, W_PTW, W_SWP, W_LK, W_LK2, W_H0, W_H1, W_H2, W_H3, W_H4} st_t;
     st_t         st;
     logic [22:0] rp;                            // the region entry
     logic [31:0] rw [8];                        // the 32 bytes read from the entry's 8-byte-aligned start
@@ -103,6 +105,24 @@ module gpu_olw (
     wire         no_trn = p_trn[31];
     wire         no_pt  = !type2 || rw[ro + 3'd5][31];                     // the punch-through list (type 2's sixth word)
     wire  [22:0] rp_nx  = rp + (type2 ? 23'd24 : 23'd20);
+    // ---- the record cache: 64 sets of two ways, a record is four beats (block RAM, 64 bits x 512); the tags {valid, block} in two small RAMs; swept at the start of a render
+    wire  [15:0] cblk = blk;
+    wire  [5:0]  cset = cblk[5:0] ^ cblk[11:6];
+    logic        cvic;                                  // the way a miss fills
+    logic        cway;                                  // the way a hit replays
+    logic [5:0]  csw;                                   // the sweep
+    logic [63:0] crr;                                   // the way to replace next, a bit a set
+    logic [8:0]  cd_ra;
+    logic [63:0] cd_q;
+    logic [5:0]  ct_ra;
+    logic [16:0] ct0_q, ct1_q;
+    wire         cfill = RCACHE && st == W_TDAT && vm_valid;
+    wire         ctag_w = RCACHE && st == W_TDAT && vm_valid && vm_last;
+    wire         cswp = st == W_SWP;
+    gpu_sdpram #(.W(64), .D(512)) u_cd (.clk, .we(cfill), .wa({cvic, cset, bc}), .wd(vm_data), .ra(cd_ra), .q(cd_q));
+    gpu_sdpram #(.W(17), .D(64)) u_ct0 (.clk, .we(cswp || (ctag_w && !cvic)), .wa(cswp ? csw : cset), .wd(cswp ? 17'd0 : {1'b1, cblk}), .ra(ct_ra), .q(ct0_q));
+    gpu_sdpram #(.W(17), .D(64)) u_ct1 (.clk, .we(cswp || (ctag_w && cvic)), .wa(cswp ? csw : cset), .wd(cswp ? 17'd0 : {1'b1, cblk}), .ra(ct_ra), .q(ct1_q));
+    wire         chit0 = ct0_q[16] && ct0_q[15:0] == cblk, chit1 = ct1_q[16] && ct1_q[15:0] == cblk;
     assign vm_req   = st == W_BREQ || st == W_RREQ || st == W_LREQ || st == W_TREQ;                              // (no longer taken back: the entry waits for the buffer before it asks)
     assign vm_burst = st != W_RREQ && st != W_BREQ;
     always_comb begin
@@ -120,7 +140,9 @@ module gpu_olw (
             if (cmd_v && cmd_take) cmd_v <= 1'b0;
             if (done_valid) begin pend <= pend - 1'b1; more_r <= done_more; end
             case (st)
-                W_IDLE: if (start) begin rp <= region_base; busy <= 1'b1; rb <= '0; lp <= b_w0; bs <= '0; st <= W_BREQ; end
+                W_IDLE: if (start) begin rp <= region_base; busy <= 1'b1; rb <= '0; lp <= b_w0; bs <= '0; csw <= '0; st <= RCACHE ? W_SWP : W_BREQ; end
+                // the record cache is forgotten (the records are another picture's)
+                W_SWP: begin csw <= csw + 1'b1; if (csw == 6'd63) st <= W_BREQ; end
                 // the background plane: three words, a single beat each
                 W_BREQ: if (vm_ready) st <= W_BDAT;
                 W_BDAT: if (vm_valid) begin
@@ -166,16 +188,28 @@ module gpu_olw (
                             if (li == 3'd7) st <= W_LREQ;
                         end
                     end
-                    else if (e[31:30] == 2'b00) begin if (!cmd_v) begin blk <= e[15:0]; bc <= '0; st <= W_TREQ; end end     // (the buffer is free before the request goes out and its beats are written)
+                    else if (e[31:30] == 2'b00) begin if (!cmd_v) begin blk <= e[15:0]; bc <= '0; ct_ra <= e[5:0] ^ e[11:6]; st <= RCACHE ? W_LK : W_TREQ; end end     // (the buffer is free before the request goes out and its beats are written)
                     else if (e[31:30] == 2'b10) begin lp <= e[22:2]; st <= W_LREQ; end
                     else if (ph == 2'd0 && !mvl && !p_omv[31] && !cmd_kp) begin mvl <= 1'b1; lp <= p_omv[22:2]; st <= W_LREQ; end
                     else st <= W_END;
                 end
+                // the record cache: the tags are read (a clock to the RAM), then a hit replays the four beats, a miss reads the record and fills a way
+                W_LK: st <= W_LK2;
+                W_LK2: begin
+                    cway <= chit1; cvic <= crr[cset];
+                    cd_ra <= {chit1, cset, 2'd0};
+                    st <= (chit0 || chit1) ? W_H0 : W_TREQ;
+                end
+                W_H0: begin cd_ra <= {cway, cset, 2'd1}; st <= W_H1; end
+                W_H1: begin rec_we <= 1'b1; rec_k <= 2'd0; rec_d <= cd_q; cd_ra <= {cway, cset, 2'd2}; st <= W_H2; end
+                W_H2: begin rec_we <= 1'b1; rec_k <= 2'd1; rec_d <= cd_q; cd_ra <= {cway, cset, 2'd3}; st <= W_H3; end
+                W_H3: begin rec_we <= 1'b1; rec_k <= 2'd2; rec_d <= cd_q; st <= W_H4; end
+                W_H4: begin rec_we <= 1'b1; rec_k <= 2'd3; rec_d <= cd_q; cmd_cmp <= cd_q[41:39]; cmd_zwd <= cd_q[42]; st <= W_TRI; end
                 W_TREQ: if (vm_ready) st <= W_TDAT;
                 W_TDAT: if (vm_valid) begin
                     rec_we <= 1'b1; rec_k <= bc; rec_d <= vm_data; bc <= bc + 1'b1;
                     if (bc == 2'd3) begin cmd_cmp <= vm_data[41:39]; cmd_zwd <= vm_data[42]; end
-                    if (vm_last) st <= W_TRI;
+                    if (vm_last) begin st <= W_TRI; if (RCACHE) crr[cset] <= !cvic; end
                 end
                 W_TRI: begin
                     cmd_v <= 1'b1; cmd_op <= 2'd2; cmd_tag <= {6'd0, blk, 2'b01}; cmd_mv <= mvl; cmd_void <= 1'b0;
