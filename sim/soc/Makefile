@@ -65,3 +65,10 @@ frame: $(FB)/Vframe_top
 $(FB)/Vframe_top: $(GPU) $(FR) tb_frame.cpp
 	$(VERILATOR) --cc --exe --build -j 24 --timing -O2 -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-TIMESCALEMOD -Wno-lint -Wno-style -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
 	    --x-assign fast --x-initial fast --public-flat-rw -CFLAGS -O2 --top-module frame_top $(FRAMEDEF) --Mdir $(FB) $(GPU) $(FR) tb_frame.cpp
+
+# a program in main RAM on dc_sys with the CPU's memory-side signals logged every clock (tb_cm.cpp, docs/cpu-perf.md)
+#   make cm [FIPR_SER=1];  build_cm_s1/Vdc_sys <prog.bin> [+cycles=N] [+log=file]
+BCM = build_cm$(if $(filter 1,$(FIPR_SER)),_s1,)
+cm: $(BCM)/Vdc_sys
+$(BCM)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cm.cpp ../mem/sdram_chip.h
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --public-flat-rw -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BCM) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cm.cpp

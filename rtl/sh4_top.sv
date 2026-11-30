@@ -70,17 +70,22 @@ module sh4_top #(
   end endgenerate
 
   // ---- caches
-  logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid, d_rd_last; logic [28:0] d_rd_addr;
+  logic d_rd_req, d_rd_burst, d_rd_pf, d_rd_ready, d_rd_valid, d_rd_last; logic [28:0] d_rd_addr;
   logic i_rd_req, i_rd_burst, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
   sh4_dcache dc (.clk, .rst, .oc_inv,
     .e_req(dr_req), .e_st(dr_st), .e_addr(dr_addr), .e_regpg(dr_regpg),
     .m_mv(dr_mv), .m_done(dr_done), .m_last(c_ret_n[0]), .x_flush(dr_xflush), .m_rdata(dr_data), .m_miss(dr_miss), .hold(replay_hold),
     .w_req(dw_req), .w_addr(dw_addr), .w_data(dw_data), .w_be(dw_be), .w_op(dw_op), .w_full(dw_full), .sq_busy(dw_sqbusy), .sq_bsel(dw_sqsel),
     .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata, .ccr_ice, .ici_pulse,
-    .rd_req(d_rd_req), .rd_addr(d_rd_addr), .rd_burst(d_rd_burst), .rd_ready(d_rd_ready),
+    .rd_req(d_rd_req), .rd_addr(d_rd_addr), .rd_burst(d_rd_burst), .rd_pf(d_rd_pf), .rd_ready(d_rd_ready),
     .rd_valid(d_rd_valid), .rd_data, .rd_last(d_rd_last),
     .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready);
-  sh4_icache ic (.clk, .rst, .ice(ccr_ice), .ici(ici_pulse),
+`ifdef ICACHE16
+  localparam int ISETB = 8;                     // 2 ways x 256 sets = 16 KiB (+7 M10K)
+`else
+  localparam int ISETB = 7;                     // 2 ways x 128 sets = 8 KiB
+`endif
+  sh4_icache #(.IWAYS(2), .ISETB(ISETB)) ic (.clk, .rst, .ice(ccr_ice), .ici(ici_pulse),
     .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_burst(i_rd_burst), .rd_ready(i_rd_ready),
     .rd_valid(i_rd_valid), .rd_data, .rd_last(i_rd_last));
@@ -88,8 +93,9 @@ module sh4_top #(
   // ---- read arbiter: data side first; one request outstanding
   logic rd_busy, rd_own_i;
   logic grant_d, grant_i;
-  assign grant_d = !rd_busy && d_rd_req;
-  assign grant_i = !rd_busy && !d_rd_req && i_rd_req;
+  wire   d_first = d_rd_req && !(d_rd_pf && i_rd_req);                 // (a prefetch gives way to an instruction fetch)
+  assign grant_d = !rd_busy && d_first;
+  assign grant_i = !rd_busy && !d_first && i_rd_req;
   assign rd_req   = grant_d | grant_i;
   assign rd_addr  = grant_d ? d_rd_addr : i_rd_addr;
   assign rd_burst = grant_d ? d_rd_burst : i_rd_burst;

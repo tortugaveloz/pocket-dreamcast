@@ -319,7 +319,6 @@ module dc_sdram #(
     assign b_wr_ready = !pf_v && ready && !a_wr_req;
     wire         a_wr_in = a_wr_req && a_wr_ready;
     wire         b_wr_in = b_wr_req && b_wr_ready;
-    wire         step_end = taken_m && q_h == 2'd3;                  // the beat's last word goes out
 
     // ---------------------------------------------------------------------------------------- read data back
     logic [15:0] dq_q;
@@ -361,8 +360,16 @@ module dc_sdram #(
     assign snd_rdata = snd_rdata_q;
 
     // ---------------------------------------------------------------------------------------- the expander
+    // A write beat is only as long as its words with byte enables: a 32-bit store takes two clocks of the data bus, a byte one (the four words of an
+    // all-enabled beat, a store-queue beat, take four). The words with no byte enable are skipped (no WRITE command: the chip keeps them).
+    wire  [3:0]  q_wv = {|q_be[7:6], |q_be[5:4], |q_be[3:2], |q_be[1:0]};          // the beat's words with a byte enable
+    wire  [3:0]  pf_wv = {|pf_be[7:6], |pf_be[5:4], |pf_be[3:2], |pf_be[1:0]};
+    wire  [3:0]  q_after = q_wv & ~((4'd2 << q_h) - 4'd1);                          // ... after the current word
+    wire         q_more = |q_after;
+    wire  [1:0]  q_next = q_after[0] ? 2'd0 : q_after[1] ? 2'd1 : q_after[2] ? 2'd2 : 2'd3;
+    wire  [1:0]  pf_first = pf_wv[0] ? 2'd0 : pf_wv[1] ? 2'd1 : pf_wv[2] ? 2'd2 : 2'd3;     // (a beat with no byte enable at all sends word 3: one clock, no change)
     task automatic load_write();
-        q_run <= 1'b1; q_we <= 1'b1; q_cl <= pf_cl; q_m <= pf_m; q_d <= pf_d; q_be <= pf_be; q_h <= 2'd0; pf_v <= 1'b0;
+        q_run <= 1'b1; q_we <= 1'b1; q_cl <= pf_cl; q_m <= pf_m; q_d <= pf_d; q_be <= pf_be; q_h <= pf_first; pf_v <= 1'b0;
     endtask
     always_ff @(posedge clk) begin
         // a write beat is taken into pf
@@ -377,13 +384,16 @@ module dc_sdram #(
                 q_run <= 1'b1; q_we <= 1'b0; q_cl <= 1'b1; q_m <= map(b_rd_main, b_rd_addr); q_h <= 2'd0; q_nb <= b_rd_burst ? 2'd3 : 2'd0; last_b <= 1'b1;
             end
         end else if (taken_m) begin
-            q_h <= q_h + 2'd1;
-            if (q_h == 2'd3) begin
-                if (q_we) begin
-                    if (pf_v) load_write(); else q_run <= 1'b0;
-                end else if (q_nb != 2'd0) begin
-                    q_nb <= q_nb - 2'd1; q_m[7:0] <= q_m[7:0] + 8'd1;
-                end else q_run <= 1'b0;
+            if (q_we) begin
+                if (q_more) q_h <= q_next;
+                else if (pf_v) load_write(); else q_run <= 1'b0;
+            end else begin
+                q_h <= q_h + 2'd1;
+                if (q_h == 2'd3) begin
+                    if (q_nb != 2'd0) begin
+                        q_nb <= q_nb - 2'd1; q_m[7:0] <= q_m[7:0] + 8'd1;
+                    end else q_run <= 1'b0;
+                end
             end
         end
         if (rst) begin q_run <= 1'b0; pf_v <= 1'b0; last_b <= 1'b0; end

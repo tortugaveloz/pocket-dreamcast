@@ -55,7 +55,11 @@ module eq_top
 
   logic        in_ready, in_rvalid, ir_ready, ir_rvalid, in_rd_req, ir_rd_req, in_rd_burst, ir_rd_burst;
   logic [63:0] in_rdata, ir_rdata; logic [2:0] in_rtag, ir_rtag; logic [28:0] in_rd_addr, ir_rd_addr;
-  sh4_icache dut_i (.clk, .rst, .ice, .ici, .if_req, .if_addr, .if_tag, .if_ready(in_ready), .if_rvalid(in_rvalid),
+`ifndef EQ_IWAYS
+`define EQ_IWAYS 2
+`define EQ_ISETB 7
+`endif
+  sh4_icache #(.IWAYS(`EQ_IWAYS), .ISETB(`EQ_ISETB)) dut_i (.clk, .rst, .ice, .ici, .if_req, .if_addr, .if_tag, .if_ready(in_ready), .if_rvalid(in_rvalid),
     .if_rdata(in_rdata), .if_rtag(in_rtag), .rd_req(in_rd_req), .rd_addr(in_rd_addr), .rd_burst(in_rd_burst),
     .rd_ready(i_rd_ready), .rd_valid(i_rd_valid), .rd_data, .rd_last(i_rd_last));
   ref_icache ref_i (.clk, .rst, .ice, .ici, .if_req, .if_addr, .if_tag, .if_ready(ir_ready), .if_rvalid(ir_rvalid),
