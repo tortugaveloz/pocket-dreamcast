@@ -4,6 +4,10 @@
  * Exit code 0 = pass, otherwise the number of the failing check. */
 #include "sys.inc"
 #define CCR_A   0xFF00001C
+        .macro CK val, n
+        mov     r0,r4
+        ckI     r4,\val,\n
+        .endm
         .text
         .globl _start
 _start:
@@ -15,10 +19,10 @@ _start:
         /* A: f0, f1 fill both ways of the set */
         jsr     @r10
         nop
-        ckI     r0,10,1
+        CK      10,1
         jsr     @r11
         nop
-        ckI     r0,11,2
+        CK      11,2
         /* B: patch f0 -> 20 and f1 -> 21 through P2 */
         LIT32   r3,0xE014               /* mov #20,r0 */
         LIT32   r4,0xA0000000
@@ -36,38 +40,38 @@ _start:
         /* C: both still stale (two ways); f0 is used last, so f1 is the least recently used */
         jsr     @r10
         nop
-        ckI     r0,10,3
+        CK      10,3
         jsr     @r11
         nop
-        ckI     r0,11,4
+        CK      11,4
         jsr     @r10
         nop
-        ckI     r0,10,5
+        CK      10,5
         /* D: f2 is new code (never cached): it fills the way of f1 */
         jsr     @r12
         nop
-        ckI     r0,22,6
+        CK      22,6
         /* E: f0 is still cached (stale); f1 was evicted: its new code (and f2, the least recently used, goes) */
         jsr     @r10
         nop
-        ckI     r0,10,7
+        CK      10,7
         jsr     @r11
         nop
-        ckI     r0,21,8
+        CK      21,8
         /* F: f0 and f1 are cached; f2 misses again and takes f0's way (f1 was used last) */
         jsr     @r10
         nop
-        ckI     r0,10,9
+        CK      10,9
         jsr     @r11
         nop
-        ckI     r0,21,11
+        CK      21,11
         jsr     @r12
         nop
-        ckI     r0,22,12
+        CK      22,12
         /* G: f0 was evicted: new code */
         jsr     @r10
         nop
-        ckI     r0,20,13
+        CK      20,13
         /* H: ICI drops everything: f1 new */
         mov.l   @r8,r0
         mov     r0,r9
@@ -80,7 +84,7 @@ _start:
         nop
         jsr     @r11
         nop
-        ckI     r0,21,14
+        CK      21,14
         pass
         .align  2
 exit_a: .long   EXITA

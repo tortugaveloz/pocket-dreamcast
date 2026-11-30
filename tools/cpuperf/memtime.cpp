@@ -106,7 +106,7 @@ struct Var {
     int ldrain = 6;              // extra cycles a miss waits for the dc_top write queue after the buffer is empty
     int dsb = 0;                 // D stream buffer: lines kept ahead of a missing line (prefetched into a buffer, copied into the cache when used)
     int Psb = 10;                // a miss served from the stream buffer: copy + replay
-    bool dpf = false; bool dseq = false;     // dseq: only a demand miss to the line after the previous demand miss starts a prefetch (a stream)
+    bool dpf = false; bool dseq = false; int pfd = 1;     // dseq: only a demand miss to the line after the previous demand miss starts a prefetch (a stream)
                // tagged next-line prefetch of the operand cache (the bus time is charged)
     int Pline = 25;              // bus occupancy of a line fill (first beat + 16 words)
     int sqb = 12;                // cycles a store-queue burst blocks the CPU's stores (PREF issue ... end)
@@ -160,7 +160,8 @@ static Stats run(const Var &V, const std::vector<std::string> &files)
                                 S.nimiss++; double s0 = t;
                                 // the read waits for a write buffer's entry in flight (the dc_top queue, 2 entries): a few cycles at most
                                 if (!wb.empty() && wb.front() > t + 0) { double extra = std::min(wb.front() - t, 4.0); t += extra; }
-                                t += V.Pi; ic.fill(pa);
+                                if ((V.dpf || V.dsb) && bus_free > t) t = bus_free;                // (a prefetch in flight holds the bus)
+                                t += V.Pi; ic.fill(pa); bus_free = t;
                                 if (V.nlp_i) { u32 nx = pa + 32; if (!ic.has(nx)) ic.fill(nx); }
                                 S.c_imiss += (u64)(t - s0);
                             }
@@ -184,7 +185,7 @@ static Stats run(const Var &V, const std::vector<std::string> &files)
                     if (hi >= 0 && V.dpf) {
                         dc.probe(pa);
                         if (dc.rdy[hi] > t) { double s0 = t; t = dc.rdy[hi] + 8; S.c_dmiss += (u64)(t - s0); S.npfwait++; }      // the line is on its way: wait, then the replay
-                        if (dc.pfb[hi]) { dc.pfb[hi] = 0; u32 nx = pa + 32; if (!dc.has(nx)) { double st0 = std::max(t, bus_free); dc.fill(nx); int j = dc.find(nx); dc.rdy[j] = st0 + V.Pline; dc.pfb[j] = 1; bus_free = st0 + V.Pline; S.npf++; } }
+                        if (dc.pfb[hi]) { dc.pfb[hi] = 0; u32 nx = pa + 32 * V.pfd; if (!dc.has(nx)) { double st0 = std::max(t, bus_free); dc.fill(nx); int j = dc.find(nx); dc.rdy[j] = st0 + V.Pline; dc.pfb[j] = 1; bus_free = st0 + V.Pline; S.npf++; } }
                         hi = 1; 
                     } else if (hi >= 0) dc.probe(pa);
                     if (hi < 0 && V.dsb) {
@@ -209,7 +210,7 @@ static Stats run(const Var &V, const std::vector<std::string> &files)
                         t += pen; dc.fill(pa); S.c_dmiss += (u64)(t - s1);
                         if (V.dsb) { bus_free = std::max(bus_free, t - 8); sbq.clear(); u32 nx = (pa >> 5) + 1; for (int q = 0; q < V.dsb; q++) { bus_free += V.Pline; sbq.push_back({nx++, bus_free}); S.npf++; } }
                         bool seqm = (pa >> 5) == last_miss + 1; last_miss = pa >> 5;
-                        if (V.dpf && (!V.dseq || seqm)) { bus_free = t - 8; u32 nx = pa + 32; if (!dc.has(nx)) { dc.fill(nx); int j = dc.find(nx); dc.rdy[j] = bus_free + V.Pline; dc.pfb[j] = 1; bus_free += V.Pline; S.npf++; } }
+                        if (V.dpf && (!V.dseq || seqm)) { bus_free = t - 8; for (int q = 1; q <= V.pfd; q++) { u32 nx = pa + 32 * q; if (!dc.has(nx)) { dc.fill(nx); int j = dc.find(nx); dc.rdy[j] = bus_free + V.Pline; dc.pfb[j] = 1; bus_free += V.Pline; S.npf++; } } }
                     }
                 } else if (r.kind == K_ST) {
                     u32 r3 = a >> 29, pa = a & 0x1FFFFFFF;
@@ -245,15 +246,17 @@ int main(int argc, char **argv)
     std::vector<std::string> files; std::string vs = "now";
     for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "-v") && i + 1 < argc) vs = argv[++i]; else files.push_back(argv[i]); }
     std::vector<Var> V;
-    Var nowv; nowv.iways = 2; nowv.Pd = 31;                       // the design now (I 8K 2-way, early hold release); the variants below are changes to it
+    Var nowv; nowv.iways = 2; nowv.Pd = 31; nowv.W = 2; nowv.dpf = true;   // the design now (I 8K 2-way, early hold release, 2-clock write beats, next-line prefetch); the variants below are changes to it
     auto mk = [&](const char *name) { Var v = nowv; v.name = name; return v; };
     { Var v; v.name = "before (commit 5b1676e: I 8K DM, D miss 35)"; v.Pd = 35; V.push_back(v); }
-    { Var v = mk("now: I 8K 2-way, early hold release (D miss 31)"); V.push_back(v); }
+    { Var v = mk("now: I 8K 2-way, early hold release, 2-clock stores, D prefetch"); V.push_back(v); }
     { Var v = mk("ideal memory (no miss, no store stall)"); v.Pd = 0; v.PdRow = 0; v.Pi = 0; v.Pu = 0; v.Pu_reg = 0; v.Pu_vram = 0; v.Pu_other = 0; v.W = 0; v.sqb = 0; v.ldrain = 0; v.dkb = 1024; v.ikb = 1024; V.push_back(v); }
     { Var v = mk("D 32K 2-way"); v.dkb = 32; v.dways = 2; V.push_back(v); }
-    { Var v = mk("D 16K DM + tagged next-line prefetch"); v.dpf = true; V.push_back(v); }
-    { Var v = mk("D 16K DM + tagged prefetch after a sequential miss"); v.dpf = true; v.dseq = true; V.push_back(v); }
-    { Var v = mk("D 16K 2-way + tagged next-line prefetch"); v.dpf = true; v.dways = 2; V.push_back(v); }
+    { Var v = mk("without the D prefetch"); v.dpf = false; V.push_back(v); }
+    { Var v = mk("prefetch only after a sequential miss"); v.dseq = true; V.push_back(v); }
+    { Var v = mk("D 16K 2-way + the prefetch"); v.dways = 2; V.push_back(v); }
+    { Var v = mk("prefetch two lines ahead"); v.pfd = 2; V.push_back(v); }
+    { Var v = mk("prefetch three lines ahead"); v.pfd = 3; V.push_back(v); }
     { Var v = mk("D stream buffer 1 line"); v.dsb = 1; V.push_back(v); }
     { Var v = mk("D stream buffer 2 lines"); v.dsb = 2; V.push_back(v); }
     { Var v = mk("D stream buffer 4 lines"); v.dsb = 4; V.push_back(v); }
@@ -261,17 +264,18 @@ int main(int argc, char **argv)
     
     { Var v = mk("I 8K 2-way + D 16K 2-way"); v.iways = 2; v.dways = 2; V.push_back(v); }
     { Var v = mk("I 16K 2-way + D 16K 2-way"); v.ikb = 16; v.iways = 2; v.dways = 2; V.push_back(v); }
-    { Var v = mk("I 8K 2-way + D 16K DM prefetch + CWF 6"); v.iways = 2; v.dpf = true; v.cwf = 6; V.push_back(v); }
-    { Var v = mk("I 8K 2-way + D 16K DM pf + CWF 6 + W2 + coalesce"); v.iways = 2; v.dpf = true; v.cwf = 6; v.W = 2; v.coalesce = true; V.push_back(v); }
+    
+    
     { Var v = mk("D 16K 2-way"); v.dways = 2; V.push_back(v); }
-    { Var v = mk("I 16K DM"); v.ikb = 16; V.push_back(v); }
+    { Var v = mk("I 8K DM (undo the 2-way)"); v.iways = 1; V.push_back(v); }
+    { Var v = mk("I 16K DM"); v.ikb = 16; v.iways = 1; V.push_back(v); }
     { Var v = mk("I 16K 2-way"); v.ikb = 16; v.iways = 2; V.push_back(v); }
     { Var v = mk("I 8K + next-line prefetch (free)"); v.nlp_i = true; V.push_back(v); }
     { Var v = mk("critical beat first (-6 on a D miss)"); v.cwf = 6; V.push_back(v); }
     { Var v = mk("no wait for the write buffer on a miss (upper bound)"); v.nodrain = true; V.push_back(v); }
-    { Var v = mk("write entry 2 cycles (two-word beats)"); v.W = 2; V.push_back(v); }
+    { Var v = mk("write entries of 4 cycles again"); v.W = 4; V.push_back(v); }
     { Var v = mk("stores to one beat merged"); v.coalesce = true; V.push_back(v); }
-    { Var v = mk("merged + 2-cycle entries"); v.coalesce = true; v.W = 2; V.push_back(v); }
+    
     { Var v = mk("write buffer 16 entries"); v.wbn = 16; V.push_back(v); }
     { Var v = mk("D miss -8 (replay path shortened)"); v.Pd = 23; V.push_back(v); }
     Stats base; u64 ref_cyc = 0;

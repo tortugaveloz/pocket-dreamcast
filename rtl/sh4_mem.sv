@@ -139,6 +139,7 @@ module sh4_dcache (
   // invalidated first, and the line is made valid at the end only if nothing happened to it meanwhile (a store or OCBI to the line, a beat lost to a store's
   // write into the data array); otherwise it stays invalid.
   logic        kind_pf;                     // the running line fill is a prefetch
+  logic        wb_empty;                    // nothing is waiting to go to the bus (and nothing is committing now): a read may go at once
   logic        pf_v, pf_rdy, pf_bad, pf_invd; logic [28:5] pf_a;
   logic [15:0] tm_q; logic pf_present;
   logic        dm_v; logic [28:0] dm_a;      // a load missed while a prefetch was running: its line is fetched when the prefetch ends (the core keeps waiting)
@@ -231,6 +232,7 @@ module sh4_dcache (
   logic [31:0] ub_rd;
   assign ub_hit  = ub_rp ? (ub_v[1] && ub_a1 == ea_q[28:2]) : (ub_v[0] && ub_a0 == ea_q[28:2]);
   assign ub_rd   = ub_rp ? ub_d1 : ub_d0;
+  assign wb_empty = (wf_n == 4'd0) && (sq_st == SQ_IDLE) && !o_v && !w_req;
   assign busy    = (st != S_IDLE) || oci_pend;
   logic busy_hit;                               // a hit is not served while a demand fill or the invalidation sweep runs (a prefetch leaves the other lines alone)
   assign busy_hit = ((st != S_IDLE) && !kind_pf) || oci_pend;
@@ -439,13 +441,13 @@ module sh4_dcache (
       case (st)
         S_IDLE: begin
           if (oci_pend && !(creg_we && creg_addr == 32'hFF00001C)) begin st <= S_INV; ms_a[13:5] <= 9'd0; oci_pend <= 1'b0; end
-          else if (start_fill) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= ea_q[28:0]; end
-          else if (start_unc) begin st <= S_WAIT; kind_fill <= 1'b0; ms_a <= ea_q[28:0]; ub_slot <= ub_rp; end
+          else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; ms_a <= ea_q[28:0]; end
+          else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ms_a <= ea_q[28:0]; ub_slot <= ub_rp; end
           else if (dm_v) begin
             dm_v <= 1'b0;
             if (!dm_drop) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= dm_a; end      // (the line that the prefetch brought needs no fetch)
           end
-          else if (pf_v && pf_rdy && !oci_pend && wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req) begin
+          else if (pf_v && pf_rdy && !oci_pend && wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req && (PF_ANY || pf_a[28:26] == 3'b011)) begin
             st <= S_RD; kind_fill <= 1'b1; kind_pf <= 1'b1; ms_a <= {pf_a, 5'd0}; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0;
           end
         end
