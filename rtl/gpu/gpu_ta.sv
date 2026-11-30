@@ -546,9 +546,29 @@ module gpu_ta import gpu_ta_pkg::*; (
     logic        wburst;
     logic [1:0]  wbn;
     logic [15:0] eblk;                          // the record's block
-    logic        s_req;                         // a single word: a list entry, a link, an end
+    logic        s_req;                         // a single word: a list entry, a link, an end (pushed into sfifo)
     logic [20:0] s_ptr;
     logic [31:0] s_word;
+    // The single words wait in a small queue (16, block RAM, an output register in front of the port), so that binning goes on while
+    // they are written: the TA spent about 0.4 M clocks a Chaos 0 picture waiting for the video memory to take each list word.
+    logic        sq_v;                          // the word at the queue's head (sq_d: {pointer, word})
+    logic [52:0] sq_d;
+    logic [3:0]  sfw, sfr; logic [4:0] sfn; logic sfpend; logic [52:0] sfq;
+    wire         s_take  = sq_v && vm_ready && !wburst;
+    wire         sf_ready = sfn < 5'd15;        // (room for one more, with the head and the read in flight counted below)
+    wire         s_push  = s_req && sf_ready;
+    wire         sf_rd   = sfn != 5'd0 && !sfpend && (!sq_v || s_take);
+    wire         sf_empty = sfn == 5'd0 && !sfpend && !sq_v;
+    gpu_sdpram #(.W(53), .D(16)) u_sfifo (.clk(clk), .we(s_push), .wa(sfw), .wd({s_ptr, s_word}), .ra(sfr), .q(sfq));
+    always_ff @(posedge clk) begin
+        if (s_push) sfw <= sfw + 4'd1;
+        if (sf_rd) sfr <= sfr + 4'd1;
+        sfn <= sfn + (s_push ? 5'd1 : 5'd0) - (sf_rd ? 5'd1 : 5'd0);
+        sfpend <= sf_rd;
+        if (s_take) sq_v <= 1'b0;
+        if (sfpend) begin sq_v <= 1'b1; sq_d <= sfq; end
+        if (rst || list_init || list_cont) begin sfw <= '0; sfr <= '0; sfn <= '0; sfpend <= 1'b0; sq_v <= 1'b0; end
+    end
     wire         f_pop = wburst && vm_ready;
     gpu_sdpram #(.W(64), .D(16)) u_fifo (.clk(clk), .we(eb_v), .wa(f_wp), .wd(eb), .ra(f_pop ? f_rp + 4'd1 : f_rp), .q(f_q));
     logic        emit_start;
@@ -556,14 +576,14 @@ module gpu_ta import gpu_ta_pkg::*; (
         if (eb_v) f_wp <= f_wp + 4'd1;
         if (f_pop) begin f_rp <= f_rp + 4'd1; wbi <= wbi + 4'd1; wbn <= wbn + 2'd1; if (wbn == 2'd3) wburst <= 1'b0; end
         f_cnt <= f_cnt + {4'b0, eb_v} - {4'b0, f_pop};
-        if (!wburst && f_cnt >= 5'd4 && !s_req) begin wburst <= 1'b1; wbn <= '0; end      // (a single word asked first goes first: its vm_ready is its own)
+        if (!wburst && f_cnt >= 5'd4 && !sq_v) begin wburst <= 1'b1; wbn <= '0; end      // (a single word presented first goes first: its vm_ready is its own)
         if (emit_start) wbi <= '0;
         if (rst || list_init || list_cont) begin f_wp <= '0; f_rp <= '0; f_cnt <= '0; wburst <= 1'b0; wbi <= '0; wbn <= '0; end
     end
-    assign vm_req   = wburst || s_req;
-    assign vm_addr  = wburst ? {eblk, wbi} : s_ptr[20:1];
-    assign vm_data  = wburst ? f_q : {s_word, s_word};
-    assign vm_be    = wburst ? 8'hFF : s_ptr[0] ? 8'hF0 : 8'h0F;
+    assign vm_req   = wburst || sq_v;
+    assign vm_addr  = wburst ? {eblk, wbi} : sq_d[52:33];
+    assign vm_data  = wburst ? f_q : {sq_d[31:0], sq_d[31:0]};
+    assign vm_be    = wburst ? 8'hFF : sq_d[32] ? 8'hF0 : 8'h0F;
     assign vm_burst = wburst;
     assign vm_last  = wburst ? wbn == 2'd3 : 1'b1;
 
@@ -713,8 +733,8 @@ module gpu_ta import gpu_ta_pkg::*; (
                     else if (!nb_ok) bst <= B_ADV;
                     else bst <= B_LINK;
                 end
-                B_LINK: if (vm_ready && !wburst) begin cp <= nb; cl <= opb_n; next_opb <= r_alloc_down ? nb_dn : next_opb + {15'b0, opb_n}; bst <= B_ENT; end
-                B_ENT: if (vm_ready && !wburst) begin t_we <= 1'b1; t_wd <= {cp + 21'd1, cl - 6'd1}; bst <= B_ADV; end
+                B_LINK: if (sf_ready) begin cp <= nb; cl <= opb_n; next_opb <= r_alloc_down ? nb_dn : next_opb + {15'b0, opb_n}; bst <= B_ENT; end
+                B_ENT: if (sf_ready) begin t_we <= 1'b1; t_wd <= {cp + 21'd1, cl - 6'd1}; bst <= B_ADV; end
                 default: begin
                     if (tile_last) mst <= M_NEXT;
                     else begin
@@ -734,7 +754,7 @@ module gpu_ta import gpu_ta_pkg::*; (
                 end
                 B_ADDR: bst <= B_RD;
                 B_RD: begin cp <= t_q[26:6]; bst <= B_ENT; end
-                B_ENT: if (vm_ready && !wburst) bst <= B_ADV;
+                B_ENT: if (sf_ready) bst <= B_ADV;
                 B_ADV: begin
                     if (sweep_last) bst <= B_CHK;
                     else begin
@@ -742,7 +762,7 @@ module gpu_ta import gpu_ta_pkg::*; (
                         if (tx == r_clip_x) begin tx <= '0; ty <= ty + 4'd1; end else tx <= tx + 6'd1;
                     end
                 end
-                default: begin irq_list_end[list] <= 1'b1; list_open <= 1'b0; seq_reset <= 1'b1; mst <= M_IN; end
+                default: if (sf_empty) begin irq_list_end[list] <= 1'b1; list_open <= 1'b0; seq_reset <= 1'b1; mst <= M_IN; end   // (every list word written first)
             endcase
             default: mst <= M_IN;
         endcase
@@ -761,5 +781,5 @@ module gpu_ta import gpu_ta_pkg::*; (
         if (pg_done && pg_abort) $display("KILL dz %0d kb %0d", dzero, kill_box);
     end
 `endif
-    assign busy = mst != M_IN || hi_pend || pk_done || !drained || wburst || f_cnt != 0;
+    assign busy = mst != M_IN || hi_pend || pk_done || !drained || wburst || f_cnt != 0 || !sf_empty;
 endmodule
