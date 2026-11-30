@@ -186,7 +186,7 @@ module sh4_fpu #(
   end
 
   // ------------------------------------------------------------ units
-  logic        lv; logic [1:0] lch;                // a unit start in this cycle (the read of the previous one)
+  logic        lv; logic [1:0] lch, lchq;          // a unit start in this cycle (the read of the previous one); lchq: the chain code, 0 when there is no start (a register of its own: the FMA's first stage reads it)
   logic        fma_v, fma_ov; logic [1:0] fma_op, fma_ch; logic [31:0] fma_res; logic [5:0] fma_fl;
   assign fma_op = c_fmaop;
   // FSCA borrows the FMA unit for its six multiply-adds (sh4_fpu_trig): a * b + c
@@ -241,7 +241,7 @@ module sh4_fpu #(
   endfunction
   generate if (FIPR_SER) begin : g_ser
     assign fma_v  = (lau & op_fma) | lv | go_pf;
-    assign fma_ch = lv ? lch : 2'd0;
+    assign fma_ch = lchq;
     assign vres_v = (st == S_VEC) & fma_ov; assign vres = fma_res; assign vfl = fma_fl;
   end else begin : g_par
     logic [31:0] ys [4];                         // FVn
@@ -411,7 +411,7 @@ module sh4_fpu #(
   end
 
   always_ff @(posedge clk) begin
-    t_we_x <= 1'b0; lv <= 1'b0;
+    t_we_x <= 1'b0; lv <= 1'b0; lchq <= 2'd0;
     tw_p <= go & g_isp & (g_fop == F_CMPEQ || g_fop == F_CMPGT) & ~rst;  tv_p <= cmp_t;
     ldw_v <= ld_v & ~rst; ldw_i <= phys(ld_fn, fr); ldw_d <= ld_data;
     if (exc_ack) exc_v <= 1'b0;
@@ -477,7 +477,7 @@ module sh4_fpu #(
       if ((start && op_vec) || (st == S_VEC && rd_act)) begin
         logic [4:0] p;
         p = start ? 5'd0 : pc;
-        lv <= vvalid(op_trv, p); lch <= vchain(p);
+        lv <= vvalid(op_trv, p); lch <= vchain(p); lchq <= vvalid(op_trv, p) ? vchain(p) : 2'd0;
         if (p == vlast_p(op_trv)) rd_act <= 1'b0;
         else begin rd_act <= 1'b1; sq_sel <= 1'b1; sq_ri <= vidx(op_trv, c_fvn, c_fvm, p + 5'd1); pc <= p + 5'd1; end
       end
