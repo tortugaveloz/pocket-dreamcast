@@ -111,6 +111,7 @@ The measurement of section 2 said the FPU's one-operation-at-a-time rule was 40 
   cleared when the write lands; a flush clears the entries of the operations it kills) for read-after-write and write-after-write, and a **write calendar**
   (`cal`: the single FPR write port is promised at issue for the clock the result lands: FP load issue + 3, quick result + 2, FMA + 8, FLOAT / FTRC + 5).
   Exclusive operations wait for an idle FPU (no pending writes) and block younger FP instructions until they are done.
+* A pipelined FCMP writes T in the clock after E (BT / BF behind it issue one clock earlier).
 * The FMA / FLOAT units now start in E (they take operands straight from the read-port register `qr`; FMAC reads FR0, FRm, FRn on ports 0, 1, 2): one clock less
   latency (FADD / FMUL 10 -> 9, FLOAT / FTRC 14 -> 12 per dependent iteration) and no second operand register. A flush in the clock of the start cannot reach
   the units; the operation is dropped by its tag (`ft_v`, `mt_v`) and, as before, nothing is issued behind a load in E (`h_mf & e_ld`).
@@ -120,8 +121,8 @@ Result (`tools/replay_run.sh`, same windows, same instructions, the RTL still fo
 
 | | before (5b1676e) | after | change |
 |---|---|---|---|
-| CPI, `+rlat=20` | 3.809 | **3.017** | -20.8 % cycles |
-| CPI, `+rlat=2` | 3.324 | **2.521** | -24.2 % cycles |
+| CPI, `+rlat=20` | 3.809 | **3.007** | -21.1 % cycles |
+| CPI, `+rlat=2` | 3.324 | **2.511** | -24.5 % cycles |
 | FP stalls (all kinds) | 41.5 % of cycles (14.8 M cycles) | 25.2 % of cycles (7.1 M cycles: -52 %) | |
 | FP load / store / move: cycles per instruction | 4.7 / 4.5 / 6.2 | 2.0 / 2.1 / 3.9 | |
 | FMUL / FADD: cycles per instruction | 7.9 / 7.2 | 4.8 / 5.5 | |
