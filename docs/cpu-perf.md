@@ -96,5 +96,61 @@ frame time, not all of it.** The rest is either stalls this model has no term fo
 waiting for the GPU (the idle loops above run while the render and the vertical sync finish). This needs one measurement on the real design: the share of cycles the CPU is in the poll loops at 0x8c642058 / 0x8c051794
 (a counter in simulation, or the retired-instruction counter of the old DBG_PERF build compared with the busy instruction count above).
 
-## 2. Changes
-(see the commits of the branch)
+## 2. Changes (branch `cpu-mem`)
+
+All of them are in `rtl/sh4_mem.sv`, `rtl/sh4_top.sv` and `rtl/mem/dc_sdram.sv`; none touches the core, the decoder or the FPU.
+
+| # | change | what it does | cost |
+|---|---|---|---|
+| 1 | **instruction cache 2-way** (`sh4_icache` `IWAYS`/`ISETB`, default 2 x 128 sets = 8 KiB; macro `ICACHE16` = 2 x 256 sets = 16 KiB) | LRU (one bit a set, a RAM), an invalid way first; misses of two routines that share sets disappear (t10 below) | standalone sh4_top +37 ALMs, +3 M10K (16 KiB: +7 more) |
+| 2 | **early release of a line fill** (`er`) | the replayed load is fetched again when three of the four beats are in: it reaches MEM 8 clocks later, the last beat 4 clocks after the third; if the line is still busy the load just misses again | ~0 |
+| 3 | **a read starts at once when nothing is waiting for the bus** | S_WAIT skipped (1 clock) | ~0 |
+| 4 | **two-clock stores** (`dc_sdram`) | a write beat sends only the words that have a byte enable (a 32-bit store 2 clocks of the 16-bit bus, a byte 1; a store-queue beat 4) | ~20 ALMs |
+| 5 | **tagged next-line prefetch** for the operand cache (main RAM) | a demand fill and the first hit on a line that a prefetch brought name the next line; it is read if the write buffer is empty and the line is not in a second copy of the tag RAM; the core keeps running meanwhile (hits to other lines are served); a load that misses meanwhile is queued and fetched when the prefetch ends (or dropped if the prefetch brought its line); an instruction-fetch miss goes first on the read channel | +1 M10K x 2 (second tags, one bit a line), ~100 ALMs |
+
+Details and rules of 5 (the best-effort rules are what makes it safe): its victim line is invalidated before the first beat; the line is made valid at the last beat only if nothing happened to it
+meanwhile (a store or OCBI to the line, a beat lost to a store that wanted the data port in the same clock; a store or OCBI that read the tags before the last beat and commits right after it
+invalidates the line again). `oc_inv` / `CCR.OCI` wait for the prefetch like for a demand fill, and a prefetch does not start while one is pending. The prefetch never goes outside `0x0C000000-0x0FFFFFFF`.
+
+### 2.1 Cycles (RTL, `tests/cpuperf/memlat.S`, `sim/soc` `make cm`; cycles per iteration of each loop)
+
+| test | before (5b1676e) | now |
+|---|---|---|
+| t1 hit loop (7 instructions' worth) | 7.0 | 7.0 |
+| t2 load, a new line each time (rows open) | 42.4 | 37.2 |
+| t3 load, a new row each time (stride 4128: the prefetch is useless and costs) | 46.5 | 61.2 |
+| t4 store, then a load that misses | 52.9 | 39.3 |
+| t6 uncached load | 30.3 | 29.2 |
+| t7 eight stores to one line | 32.8 | 16.3 |
+| t8 store queue: 8 words + PREF | 16.0 | 16.0 |
+| t9 miss behind four independent instructions | 45.4 | 37.3 |
+| t10 two routines 8 KiB apart called in turn | 163.7 | 50.0 |
+| t11 a stream of loads, one line (8 words) an iteration | 62.6 | 37.2 |
+| t5 4 KiB of straight-line code, first call (128 line fills) | 5,328 | 5,350 |
+
+The one loss is t3: with a stride that never uses the next line, every miss is followed by a useless 25-clock prefetch that the next miss has to wait for (+15). On the Sonic traces
+the prefetched line is used 71 % of the time (memtrace), so the model still gains 5.5 % (gameplay) and 9 % (cutscene) from it, with the bus held by the prefetch accounted for.
+
+### 2.2 Model, busy code of Sonic (`tools/cpuperf/memtime`, same method as 1.1; CPI without FPU stalls)
+
+| | gameplay (27.0 M instr) | cutscene (22.3 M) |
+|---|---|---|
+| before | 2.349 | 2.279 |
+| now (all of the above) | **1.924 (-18.1 %)** | **1.895 (-16.9 %)** |
+| of that, the prefetch | -5.5 % | -9.1 % |
+| ideal memory (limit) | 1.269 | |
+
+What remains in the memory side (gameplay, cycles per 1000 instructions): data misses 333, instruction misses 195 (the prefetch holds the bus), store-queue bursts about 70, waits for the write buffer 25.
+Ideas that the model values and that were not built: D 16 KiB 2-way (-6.3 % more; the way select would sit in front of the load data path), I 16 KiB 2-way (-3.6 %: macro `ICACHE16`, built as a fit variant),
+critical-beat-first (-2.9 %, needs the SDRAM controller to reorder a burst), a replay path 8 clocks shorter (-3.9 %: the core, `rh_r` / `rp_wait` / the refetch pipeline, not the memory), prefetching two or three lines ahead (worse: +3 / +7 %).
+
+### 2.3 Verification
+
+* `tools/regress.sh` (FIPR_SER=1) before the prefetch: pass; the prefetch is on in the test builds at every address (`-DPF_ALL`, `sim/Makefile`; main RAM is at `0x0C000000` only in the system): `tests/asm` cache group, 650 random
+  integer programs with `+cache` and latencies (seeds 2001-2200, 3001-3150, 4001-4150, 5001-5100), 100 random FP programs with `+cache`: all match. Bugs found by these on the way (all fixed): the prefetch's victim invalidation
+  swallowing a store's data-array update, a store committing in the clock after the last beat (stale line), a comment that swallowed `tag_wd`.
+  A shadow-memory check (`-DPF_DEBUG`, in `sh4_mem.sv`) compares every hit and every fill with the committed stores.
+* `sim/mem` `tb_sdram` seeds 1-6 PASS with the two-clock stores; `tools/sys_smoke.sh` seeds 1-8 PASS (dc_sys: the SDRAM controller, the chip model, GPU, sound, with the prefetch on).
+* Directed: `tests/asm/icache2.S` (2-way LRU behaviour through patched code at three aliasing addresses); the existing cache tests (cacheocbp1, cacheoci1, cacheaa1: the DMA / array flush paths).
+* Mutations (`tools/mutations.txt`, 7 for the instruction cache, 5 for the prefetch; `tools/mem_mutations.txt`, 5 for the write skipping): see the results in 2.5.
+
