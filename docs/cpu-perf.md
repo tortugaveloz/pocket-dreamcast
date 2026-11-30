@@ -347,3 +347,23 @@ patched function at that point may be way 0), and `dcache_pf_start_with_writes_p
 `tools/mem_mutate.sh`: the 5 new mutations of the two-clock stores: 2 caught, 3 not (`tb_sdram` reads back too few of the partially written words to see a skipped word; the system tests and the micro-benchmark t7 exercise
 the path: t7 writes 32-bit stores and `sys_smoke` runs full programs through it, all pass).
 `tools/regress.sh quick` (FIPR_SER=1) on the final tree: REGRESSION PASS; `tools/sys_smoke.sh` seeds 1-4: PASS.
+
+
+---
+
+# Merge of `cpu-pipe` and `cpu-mem` (branch `cpu-merge`)
+
+The two branches touch disjoint files (pipe: `sh4_fpu`, `sh4_core`, `sh4_pkg`; mem: `sh4_mem`, `sh4_top`, `dc_sdram`); the merge had no RTL conflict. Replay of the same 19 windows (9.36 M instructions of busy Sonic code,
+the flat-memory replay of section 1 above, FIPR_SER = 1; the replay sees the caches and the 2-clock-store-free bus of `tb_replay`, not the SDRAM controller):
+
+| tree | CPI, 20 clocks | CPI, 2 clocks | sh4_top ALUTs (synthesis, whole Pocket build) |
+|---|---|---|---|
+| `sound` 5b1676e | 3.809 | 3.324 | 7282 |
+| `cpu-pipe` (overlapped FPU) | 3.007 | 2.511 | 7698 (+416) |
+| merged, everything | **2.713 (-28.8 %)** | 2.371 (-28.7 %) | 7948 (+666) |
+| merged, no prefetch (`NOPF=1` in `tools/pocket_build.sh`, macro `NOPF`) | 2.825 (-25.8 %) | 2.445 (-26.4 %) | 7703 (+421) |
+| merged, no pipelined FP arithmetic (`NOPIPE`, experiment: only the quick FP operations overlap) | 3.135 | | |
+
+Cycles lost per ALUT saved (replay): the next-line prefetch gives 4.0 % (20 clocks) / 3.1 % (2 clocks) of the cycles for 246 ALUTs (all in `sh4_dcache`: 694 -> 448), i.e. 0.014 % per ALUT; the pipelined FP
+arithmetic gives 13.5 % for roughly 100 ALUTs (0.1 % per ALUT or better); the whole overlap 21 % for 416 (0.05 %); the 2-way instruction cache, the early release and the 2-clock stores cost 5 ALUTs in sh4_top
+and about 30 in `dc_sdram` together. So the prefetch is the one piece worth cutting for area (the memory-side model of `cpu-mem` gives it 5.5-9 % on the SDRAM controller's real timing, the flat replay 3-4 %).
