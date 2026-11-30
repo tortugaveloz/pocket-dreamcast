@@ -517,11 +517,17 @@ module sh4_core
     d = x ^ y ^ k; g = (x & y) | ((x ^ y) & ~k);
     sum_eq24 = (d == {g[22:0], c});
   endfunction
+  // (16-bit slice: the carry out of the slice is dropped, as in the adder: x + y + c = K mod 2^16, for a negative index such as the @-Rn pre-decrement)
+  function automatic logic sum_eq16(input logic [15:0] x, input logic [15:0] y, input logic c, input logic [15:0] k);
+    logic [15:0] d, g;
+    d = x ^ y ^ k; g = (x & y) | ((x ^ y) & ~k);
+    sum_eq16 = (d == {g[14:0], c});
+  endfunction
   logic ls_core_sel, ls_creg_sel, ls_pg24, ls_pg16;  logic [8:0] ls_lo8;  logic [16:0] ls_lo16;
   assign ls_lo8  = {1'b0, opa2[7:0]} + {1'b0, opr[7:0]};
   assign ls_lo16 = {1'b0, opa2[15:0]} + {1'b0, opr[15:0]};
   assign ls_pg24 = sum_eq24(opa2[31:8], opr[31:8], ls_lo8[8], 24'hFF0000);               // ls_ea[31:8]  == FF0000
-  assign ls_pg16 = sum_eq24({8'd0, opa2[31:16]}, {8'd0, opr[31:16]}, ls_lo16[16], 24'h00FF00);  // ls_ea[31:16] == FF00
+  assign ls_pg16 = sum_eq16(opa2[31:16], opr[31:16], ls_lo16[16], 16'hFF00);  // ls_ea[31:16] == FF00
   assign ls_core_sel = ls_pg24 && (ls_ea[7:2] == 6'h03 || ls_ea[7:2] == 6'h08 || ls_ea[7:2] == 6'h09 || ls_ea[7:2] == 6'h0A);
   // (the cache-array window F0000000-F7FFFFFF is not built: its loads read 0 and its stores are dropped, like the rest of P4)
   assign ls_creg_sel = ls_pg16 && !ls_core_sel;
