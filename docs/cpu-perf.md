@@ -384,3 +384,6 @@ Fits of the merge (whole Pocket build, FIPR_SER = 1, real AICA, router MAXIMUM; 
 
 The full merge fits the device (18,222 - 18,242 ALMs of 18,480, 99 %); without the prefetch about 70 ALMs less. Closure is the problem, as for either branch alone: the failing paths are the GPU's, the CPU's integer
 write-back paths (`e.vba / m_p0.data -> m.t_val`) and the instruction-cache RAM's write enable, not the FPU after the two timing fixes above.
+| mg14 61001 | nopf (final RTL) | 18,170 | -0.132 | |
+| mg15 62001 | nopf (final RTL) | 18,133 | -0.405 | |
+| mg16 63001 | nopf (final RTL) | 18,153 | -0.010 | |
