@@ -13,6 +13,7 @@ q=$DC_SCRATCH/router.qsf
 printf 'set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM\nset_global_assignment -name ROUTER_EFFORT_MULTIPLIER 3.0\n' > $q
 [ -n "$PS_OFF" ] && printf 'set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA OFF\n' >> $q   # PS_OFF=1: no combinational physical synthesis for area (the project's qsf has it ON)
 [ -n "$FIT_AGGR" ] || [ -e $DC_SCRATCH/fit_aggr ] && printf 'set_global_assignment -name OPTIMIZATION_MODE "AGGRESSIVE PERFORMANCE"\n' >> $q   # FIT_AGGR=1 (or the file fit_aggr in the work area): timing over area, for builds with room
+[ -n "$QSF_LINES" ] && printf '%s\n' "$QSF_LINES" >> $q   # QSF_LINES="set_global_assignment -name ...": extra assignment lines of an experiment (several lines: separated by newlines)
 for k in "$@"; do (EXTRA_QSF=$q tools/pocket_build.sh $k $tag > $DC_SCRATCH/${tag}_s$k.log 2>&1 &); done
 sleep 30
 while pgrep -f "pocket_build.sh [0-9]+ $tag\$" >/dev/null; do sleep 60; done
