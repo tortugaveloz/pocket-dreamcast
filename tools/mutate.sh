@@ -1,6 +1,6 @@
 #!/bin/bash
 # mutate.sh [mutations-file] : inject a deliberate bug into a copy of the RTL, rebuild, and check that the tests notice.
-#   Each line of tools/mutations.txt:  name @@ file @@ old text @@ new text @@ test      test = rand | sys | fp | cache
+#   Each line of tools/mutations.txt:  name @@ file @@ old text @@ new text @@ test      test = rand | sys | fp | fpd | cache
 #   unit: the FPU unit tests of the file's unit (tools/test_fpu.py);  rand: random integer programs vs the ISS (seeds 1-40, with waits);  sys: self-checking system tests;
 #   fp: random FP programs vs qemu;  cache: the cache test on the core + caches build.
 # A mutation that does not apply (its old text is not in the file any more) or does not build tests nothing: the last
@@ -33,6 +33,7 @@ PY
   case $test in
     rand)  out=$(cd $T && tools/run_rand.sh 1 40 20 +dwait=30 +ilat=2 2>&1 | grep -c "MISMATCH") ;;
     fp)    out=$(cd $T && tools/run_fp.sh 1 30 60 2>&1 | grep -c "MISMATCH") ;;
+    fpd)   out=$(cd $T && OLDSIM=${FPD_REF:?set FPD_REF to the reference build of the unchanged FPU} FPMIX=qf tools/diff_fp.sh 1 40 80 2>&1 | grep -c "DIFFERENT") ;;   # (overlapped FPU: results identical to the reference build, timing may differ)
     cache) out=$(cd $T && tools/run_sys.sh $(grep -l "TBARGS: +cache" tests/asm/*.S) 2>&1 | grep -c "FAIL") ;;
     unit)  out=$(cd $T && FPU_SIM_ROOT=$d python3 tools/test_fpu.py $unit 20000 2>&1 | grep -c "MISMATCH") ;;
     *)     out=$(cd $T && tools/run_sys.sh $(grep -L 'TBARGS: +cache' tests/asm/*.S) 2>&1 | grep -c FAIL) ;;

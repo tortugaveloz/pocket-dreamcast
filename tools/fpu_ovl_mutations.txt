@@ -1,0 +1,10 @@
+ovl_raw_rm_missing @@ sh4_fpu.sv @@ assign hz_r = ((i_rn | i_wn) & pend[i_phn]) | (i_rm & pend[i_phm]) | (i_r0 & pend[i_ph0]); @@ assign hz_r = ((i_rn | i_wn) & pend[i_phn]) | (i_r0 & pend[i_ph0]); @@ fpd
+ovl_waw_missing @@ sh4_fpu.sv @@ assign hz_r = ((i_rn | i_wn) & pend[i_phn]) @@ assign hz_r = (i_rn & pend[i_phn]) @@ fpd
+ovl_fpul_pend_missing @@ sh4_fpu.sv @@ assign hz_u = (i_ru | i_wu) & pend_u; @@ assign hz_u = 1'b0; @@ fpd
+ovl_calendar_ignored @@ sh4_fpu.sv @@ assign hz = (i_cls != 3'd0) & (xb | ((i_isx | i_isd) & ~idle_all) | ((i_isq | i_isp) & (hz_r | hz_u | hz_c))); @@ assign hz = (i_cls != 3'd0) & (xb | ((i_isx | i_isd) & ~idle_all) | ((i_isq | i_isp) & (hz_r | hz_u))); @@ fpd
+ovl_exclusive_not_blocking @@ sh4_fpu.sv @@ xb <= (i_fire & i_isx) | (xb & ~x_fin); @@ xb <= xb & ~x_fin; @@ fpd
+ovl_exclusive_no_drain @@ sh4_fpu.sv @@ assign idle_all = ~(|pend) & ~pend_u; @@ assign idle_all = 1'b1; @@ fpd
+ovl_flush_keeps_pend @@ sh4_fpu.sv @@ assign c1 = s1v & (kill | ~go); @@ assign c1 = s1v & kill; @@ fpd
+ovl_qr_hold_lost @@ sh4_fpu.sv @@ if (!(go & g_isx)) for (int i = 0; i < 4; i++) qr[i] <= q[i]; @@ for (int i = 0; i < 4; i++) qr[i] <= q[i]; @@ fpd
+ovl_fmac_fr0_port @@ sh4_fp_pkg.sv @@ if (is_mac) r0 = 5'd0; @@ if (is_mac) r0 = fn; @@ fpd
+ovl_result_tag_wrong @@ sh4_fpu.sv @@ ft_v[0] <= go_pf & ~rst;  ft_i[0] <= phys(g_fn, fr); @@ ft_v[0] <= go_pf & ~rst;  ft_i[0] <= phys(g_fm, fr); @@ fpd
