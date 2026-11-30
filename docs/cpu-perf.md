@@ -143,3 +143,19 @@ last in program order; the accumulated flag bits are identical); mutation harnes
 Tried or measured and not done: a radix-2 divider doing two iterations per clock (FDIV 32 -> 20 cycles) is +160 ALMs and misses 100 MHz by 1.9 ns (unit fit, seed 1: 467 ALMs, -1.90 ns);
 a result bypass from the FPR write port to the issue-stage read (one clock less per dependent FP operation, est. 2 % of cycles) needs about 150 ALMs; dynamic branch prediction: 83 % of the
 EX redirects are forward BT / BF that are taken (BF forward 78 % taken, BT forward 67 %), but a predicted-taken branch still costs 2 bubbles, so the gain is about 0.4 % of cycles.
+
+## 7. What is left (estimates from the same replay, none built)
+
+| idea | est. gain (cycles) | cost |
+|---|---|---|
+| exclusive operations (FDIV, serial FTRV / FIPR, FSCA) no longer block independent younger FP operations (11.8 % of the cycles wait for one in flight) | up to 3 % | write-port arbitration for their variable-time results, read-port sharing with the FIPR / FTRV sequencer; hard |
+| FMA / FLOAT latency one clock less (9 -> 8, 5 -> 4) | about 1.3 % per clock on dependent FP chains | operand unpack merged into the multiplier input stage; 100 MHz timing |
+| bypass of the FPR write port into the issue-stage read (a reader issues in the clock the value lands) | about 2 % | about 150 ALMs; the `iss` path gets longer (it is the CPU's critical path: `ib0.v / pend -> iss -> qc`) |
+| FDIV / FSQRT in 16 clocks instead of 29 (radix 4) | about 1.8 % | +150 ALMs; two radix-2 steps per clock misses 100 MHz by 1.9 ns |
+| FLOAT right behind `lds r,fpul` (forward the LDS data into the FLOAT unit) | about 0.9 % | one more mux level on the FLOAT unit's input |
+| FSCHG / FRCHG without blocking decode (speculative SZ at decode, undone on a flush) | about 1 % | decode state to undo |
+| dynamic prediction of forward BT / BF (taken 67-78 %) | about 0.4 % | a table, a taken branch still costs 2 bubbles |
+| data-cache misses (13 % with cold caches, 6 % at 2 clocks of latency), instruction-cache misses (5 %) | up to 10 % | cpu-mem's area |
+
+Dual issue of an LS and an EX instruction (the most common pair in the replay: loads and ALU / moves are 40 % of the instructions) is the only way to take the 1.07 issue clocks per instruction (36 % of
+the cycles) down, and needs two more register-file read ports, a second decode / issue path and a second pair of write ports: not feasible in the area and at 100 MHz.
