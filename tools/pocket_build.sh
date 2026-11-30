@@ -33,6 +33,7 @@ if [ -z "$AICA_NULL" ]; then
   [ "${CUT_MODVOL:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NOMODVOL=1"' >> $D/project/dreamcast.qsf    # no modifier volumes
 fi
 # area / speed options of the merged CPU + GPU build (docs/perf-merge.md): MACROS="A=1 B=1" adds any of them, CUT_RCACHE=1 drops the walker's record cache
+[ -n "$AICA_STUBCH" ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_STUBCH=1"' >> $D/project/dreamcast.qsf   # (experiment) the sound CPU without the channel engine: every voice ends at once, no sound
 [ "${CUT_RCACHE:-0}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NORCACHE=1"' >> $D/project/dreamcast.qsf
 for m in $MACROS; do echo "set_global_assignment -name VERILOG_MACRO \"$m\"" >> $D/project/dreamcast.qsf; done
 [ -n "$ICACHE16" ] && echo 'set_global_assignment -name VERILOG_MACRO "ICACHE16=1"' >> $D/project/dreamcast.qsf   # a 16 KiB 2-way instruction cache (default 8 KiB 2-way)

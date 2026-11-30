@@ -85,10 +85,21 @@ module aica_top #(
                     .rdata(r_rdata), .ch_we, .fx_we, .dsp_we, .cyc, .tick, .mvol, .mono, .mon_ch, .mon_clr, .mon_lp,
                     .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca, .rbl, .rbp, .arm_rst, .fiq, .sh4_irq, .rtc_set,
                     .rtc_val);
+`ifdef AICA_STUBCH
+    // (experiment, macro AICA_STUBCH: no channel engine) the sound CPU, its timers and the sound RAM are kept, so the game's sound driver
+    // runs and answers the main CPU as before; the 64 channels are not built: every channel reads as finished (the loop-end flag set, the
+    // release state, the envelope at full attenuation), so the driver takes every voice as ended at once (the cutscenes do not wait for
+    // the voices), and the output is silence at the sample rate. For performance and timing experiments only: there is no sound.
+    assign ch_req = 1'b0; assign ch_addr = '0;
+    assign mon_lp = 1'b1; assign mon_sgc = 2'd3; assign mon_eg = 10'h3FF; assign mon_fs = 2'd0; assign mon_feg = 13'h1FFF; assign mon_ca = 16'd0;
+    assign mix_we = 1'b0; assign mix_sel = '0; assign mix_val = '0;
+    always_ff @(posedge clk) begin smp_valid <= tick; out_l <= 16'd0; out_r <= 16'd0; end
+`else
     aica_chan u_chan (.clk, .rst, .tick, .rw_we(ch_we), .rw_ch(r_addr[12:7]), .rw_reg(r_addr[6:2]), .rw_be(r_be),
                       .rw_data(w16), .mvol, .mono, .fx_l, .fx_r, .mem_req(ch_req), .mem_addr(ch_addr),
                       .mem_ack(ch_ack), .mem_data(ram_rdata), .smp_valid, .out_l, .out_r, .mix_we, .mix_sel, .mix_val,
                       .mon_ch, .mon_clr, .mon_lp, .mon_act(), .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca);
+`endif
     generate if (FX != 0) begin : g_fx
         aica_dsp u_dsp (.clk, .rst, .tick, .dsp_we, .be(r_be), .addr(r_addr), .wdata(w16), .rbl, .rbp, .mix_we, .mix_sel,
                         .mix_val, .mem_req(dsp_req), .mem_we(dsp_mwe), .mem_addr(dsp_addr), .mem_wdata(dsp_wdata),
