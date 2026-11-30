@@ -93,3 +93,48 @@ part of a miss stays in nanoseconds), the rest not at all:
 about half of the frame time, so even the +5.7 % is about 3 % of a frame.) **A CPU clock behind a crossing breaks even at about 115 MHz.** The memory
 side dominates (46 % of the busy cycles) and does not scale with a CPU clock; the crossing adds 20 % to every miss. A clock-domain crossing would
 become a gain only together with a much shorter miss path or a CPU at 125 MHz or more.
+
+### 5. Whole-system fits (`tools/pocket_batch.sh`, real AICA, the `sound` build, slow 85 C and the 16 analyses of `sta.log`)
+
+| tag | RTL | CPU clock | seeds | ALMs | worst slack of the 16 analyses | CPU domain Fmax (slow 85 C) |
+|---|---|---|---|---|---|---|
+| cx | CDC only | 111.1 (9.0 ns) | 1 / 2 | 18,197 / 18,159 | -0.998 / -0.622 | 100.4 (s1) |
+| cy | CDC + DQ data load early + registered x_busy/x_fire + short fetch-address increment | 111.1 | 1 / 2 | 18,268 / 18,228 | -0.525 / -0.838 | 106.3 / 102.2 |
+| cb | the same RTL, CPU on the console clock (CPU_X=0) | 100 | 1 / 2 / 3 / 4 | 17,518 / 17,492 / 17,491 / 17,542 | **+0.012 / +0.055** / -0.239 / -1.093 | |
+
+* In cx / cy only the CPU domain fails (path_groups: 182 / 19 / 57 endpoints, all `sh4_top -> sh4_top`); the 100 MHz console domain closes in these seeds.
+  The failing classes differ by seed: fetch redirect (`dq_v` -> `fa`: gone with the short increment), `dq_ir` -> `ib0.*` / `qc` (decode), `ib0.v` -> `qc` / `shd_a_q`
+  (the issue condition: irq_hold, boundary), the FPU register-file read and FMA, `e.sa2` -> data-cache selects, instruction-cache tag -> `fpc` / `f_stale`.
+* **The crossing costs 730 ALMs** in the whole system (cb -> cy: 17,518 -> 18,268, 95 % -> 99 % of the device; the crossing's own 390 plus the fitter's duplication
+  under the tighter clock). The device would be full.
+* **The best CPU clock a seed closed at is about 106 MHz** (cy s1: Fmax 106.3 MHz; the slowest of the seeds 102). The PLL can give the CPU 100 * k / (k - 1) MHz
+  next to the console's 100 / 50 (111.1, 110, 109.1, 108.3, 107.7, 107.1, 106.7 for VCO 1000 ... 1600): no seed closes at any of them, and by section 4 none
+  of them would be faster than 100 MHz without the crossing.
+* No kit above 100 MHz exists. Kits of the same RTL at 100 MHz (timing-clean, **no CPI change**: kernels of tools/bench.sh identical):
+  `~/pocket-bitstreams/dreamcast-clk100-cb1` (+0.012) and `dreamcast-clk100-cb2` (+0.055). They differ from branch `sound` only by the three small timing changes below; 2 of 4 seeds closed
+  (the history of `sound` is about half of the seeds, so this is no evidence of an improvement).
+
+Standalone `sh4_top` at 110 MHz, 3 seeds, before / after the three changes: -0.755 / -0.273 / -0.519 -> -0.680 / -0.453 / -0.563 (Fmax 101.6 / 106.8 / 104.1 -> 102.3 / 104.8 / 103.6): no
+measurable change; the next class of path is always 0.3-0.5 ns behind the one that was fixed.
+
+### 6. The changes in `sh4_core.sv` (all cycle-for-cycle identical except the rare carry case)
+
+1. `dq_ldd`: the DQ register's data (`dq_ir`, `dq_pz`, `dq_pc`) loads whenever the register is free, from the queue or the response, without waiting for the late
+   instruction-cache hit; only `dq_v` / `qh` / `fpc` / `qc` wait for it. Removes the 32-wide `byp` -> sload fan-out that ended the I-cache tag path.
+2. `x_busy_q` / `x_fire_q`: registers of their own (the enable of the exception sequence's registers, `iss`, `dec_take`).
+3. After a redirect `fa` takes only a five-bit increment of the line number (one LUT level) instead of the 29-bit carry chain behind the 7-way target select
+   (`tgt_f` -> `Add29` -> `fa`: the worst path in several fits). When the five bits are all ones (1 redirect in 32) fa keeps the target line and the next request waits a
+   clock (`f_sent`): at most one fetch bubble per 32 redirects; `tests/asm/fetchcarry1.S` (3 passes, targets at address bits 7:3 all ones, BRA / JMP / conditional).
+
+Checks: `tools/regress.sh` full on FIPR_SER=1 and 0 (REGRESSION PASS), the system smoke on `dc_sys` (default and CPU_X) PASS, `tools/clk_mutations.txt` 9 of 10
+caught (the one not caught, `dqldd_no_queue`, is equivalent: `qc != 0` with `pzw` or stale responses does not occur; `f_sent_no_hold` is equivalent while the instruction cache
+does not accept a request in the clock after one), `tools/cdc_mutations.txt` 10 of 10.
+
+### 7. What did not help / what would
+
+* Asking the fitter for more (125 MHz target, speed / aggressive-performance modes of `cpu150`): the same 9.3-9.6 ns.
+* Each local fix gains 0.2-0.4 ns on its own path and the standalone Fmax does not move: the paths are 5-7 LUT levels at 1.0-1.4 ns of routing a hop,
+  so the wall is flat. 125 MHz needs about one more stage in fetch redirect, decode (dq_ir -> ib0), issue (`iss` -> qc, shd, rr_i_v), operand forwarding, load data, FPU
+  register-file read, the cache selects: a restructure of `sh4_core` / `sh4_decode` / `sh4_fpu` that conflicts with `cpu-pipe` and costs branch / load-use CPI.
+* A faster CPU clock only pays together with a CPU at 125 MHz or more *and* a shorter miss path (`cpu-mem`), or a free crossing. The better lever is the
+  memory side (46 % of the busy cycles, in nanoseconds of SDRAM) and the instruction stream.
