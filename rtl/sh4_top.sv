@@ -8,7 +8,7 @@ module sh4_top #(
   input  logic        clk,
   input  logic        rst_n,
   input  logic        man_rst_n,
-  input  logic        oc_inv,                // a pulse: invalidate the whole operand cache (a DMA has written the RAM)
+  input  logic        oc_inv,                // a pulse: invalidate the whole operand cache and the instruction cache (a DMA has written the RAM: code loaded from the disc)
   input  logic        big_endian,
   // interrupts
   input  logic        irq_req,
@@ -92,7 +92,7 @@ module sh4_top #(
 `else
   sh4_icache #(.IWAYS(2), .ISETB(ISETB)) ic (
 `endif
-    .clk, .rst, .ice(ccr_ice), .ici(ici_pulse),
+    .clk, .rst, .ice(ccr_ice), .ici(ici_pulse | oc_inv),
     .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_burst(i_rd_burst), .rd_ready(i_rd_ready),
     .rd_valid(i_rd_valid), .rd_data, .rd_last(i_rd_last));
