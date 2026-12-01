@@ -321,7 +321,10 @@ module sh4_fpu #(
   assign hz_u = (i_ru | i_wu) & pend_u;
   assign hz_c = ((i_ws == 3'd1) & cal[3]) | ((i_ws == 3'd2) & cal[2]) | ((i_ws == 3'd3) & cal[8]) | ((i_ws == 3'd4) & cal[5]);   // the clock this result would land in is taken
   // (|pend as a register: the 32-input OR of the next value is formed from the entries that stay, plus the one issued, off the issue decision's path)
-  logic pend_nz; wire [31:0] pend_keep = pend & ~(pw_v ? (32'd1 << pw_i) : 32'd0) & ~clr_k;
+  // (one write a clock at most: the background divide's, which comes late (bg_wr), only picks between two ORs formed beside it)
+  logic pend_nz;
+  wire [31:0] pend_kx = pend & ~((ldw_v | qw_v | p_wr) ? (32'd1 << (ldw_v ? ldw_i : qw_v ? qw_i : p_wi)) : 32'd0) & ~clr_k;
+  wire        nz_kx = |pend_kx, nz_kb = |(pend_kx & ~(32'd1 << bg_wi));
   assign idle_all = ~pend_nz & ~pend_u;
   assign hz = (i_cls != 3'd0) & (xb | bg_iss_q | ((i_isx | i_isd | i_isb) & ~idle_all) | ((i_isq | i_isp) & (hz_r | hz_u | hz_c)));
   assign dbg_hz = {hz_c & (i_isq | i_isp) & ~hz_r & ~hz_u & ~xb, (hz_r | hz_u) & (i_isq | i_isp) & ~xb, (i_isx | i_isd | i_isb) & ~idle_all & ~xb, xb & (i_cls != 3'd0)};
@@ -467,7 +470,7 @@ module sh4_fpu #(
       s3v <= s2v;  s3i <= s2i;  s3n <= s2n;  s3u <= s2u;
       pend <= (pend | ((i_tag & i_wn) ? (32'd1 << i_phn) : 32'd0)) & ~(pw_v ? (32'd1 << pw_i) : 32'd0) & ~clr_k;
       // (the issued entry: a same-clock clear of its own register cannot happen, its write lands 2 clocks or more later; clr_k takes only older ones)
-      pend_nz <= (|pend_keep) | (i_tag & i_wn);
+      pend_nz <= (bg_wr ? nz_kb : nz_kx) | (i_tag & i_wn);
       pend_u <= (pend_u | (i_tag & i_wu)) & ~(fpul_wr | lds_v | (p_mv & mt_f[3]) | clr_ku);
       cal <= {1'b0, cal[8:1]} | (i_tag & (i_ws == 3'd1) ? 9'd4 : 9'd0) | (i_tag & (i_ws == 3'd2) ? 9'd2 : 9'd0) | (i_tag & (i_ws == 3'd3) ? 9'd128 : 9'd0) | (i_tag & (i_ws == 3'd4) ? 9'd16 : 9'd0);
       // ---- control register writes
