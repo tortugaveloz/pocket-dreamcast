@@ -28,7 +28,7 @@ endmodule
 //   Uncached (P2, or CCR.OCE = 0) loads are one bus read of the word, kept in a one-word buffer for the re-executed load.
 //   P4: store queues SQ0/SQ1 (E0000000..E3FFFFFF) with the PREF burst, CCR and QACR0/1. The operand cache's address array (F4000000..F4FFFFFF) takes stores (the
 //   entry's V bit and tag; Sonic Adventure flushes the cache with it after a GD-ROM DMA); its loads read 0, the data array and the instruction cache's arrays are not
-//   implemented.
+//   implemented (a store to the instruction cache's address array invalidates the whole instruction cache).
 //   CCR.ORA = 1: the on-chip RAM, 0x7C000000-0x7FFFFFFF: 8 KB of its own (the real chip takes half of its cache for it), no bus traffic; the
 //   word is {addr[13] (CCR.OIX = 0) or addr[25] (OIX = 1), addr[11:2]} (the way Flycast maps it): a disc's license code has its stack there.
 module sh4_dcache (
@@ -397,6 +397,9 @@ module sh4_dcache (
       // stores clear the uncached word buffer (it may hold the word being written)
       if (st_commit) ub_v <= 2'b00;
       if (oc_inv) oci_pend <= 1'b1;
+      // the instruction cache's address array (0xF0000000-0xF0FFFFFF): a store (a program invalidating code it loaded, entry by entry) invalidates the
+      // whole instruction cache (its entries and tags are not built; stores that come in a loop are taken by the one sweep, or one more after it)
+      if (st_commit && w_addr[31:24] == 8'hF0) ici_pulse <= 1'b1;
       // control registers
       if (creg_we) begin
         if (creg_addr == 32'hFF00001C) begin
@@ -491,6 +494,10 @@ module sh4_dcache (
     rs_qa1 <= e_regpg && (e_addr[7:2] == 6'h0F);
   end
   assign creg_rdata = ({32{rs_ccr}} & ccr) | ({32{rs_qa0}} & {27'd0, qacr0, 2'd0}) | ({32{rs_qa1}} & {27'd0, qacr1, 2'd0});
+`ifdef VERILATOR
+  int iaa_n = 0;
+  always_ff @(posedge clk) if (st_commit && w_addr[31:24] == 8'hF0) begin iaa_n <= iaa_n + 1; if (iaa_n < 8 || iaa_n % 256 == 0) $display("IAA store %0d: %h data %h", iaa_n, w_addr, w_data); end
+`endif
 `ifdef VERILATOR
   always_ff @(posedge clk) if (!rst && w_full != ((wf_n >= 4'd5) | (sq_st != SQ_IDLE))) $error("w_full flags disagree with the state");
 `endif
