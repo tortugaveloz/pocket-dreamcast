@@ -565,7 +565,8 @@ module sh4_icache #(
     if (IWAYS == 2) victim = !tag_q[0][TW] ? 1'b0 : !tag_q[1][TW] ? 1'b1 : !mru_q;
   end
 
-  assign if_ready = !a_v && (st == S_IDLE);
+  // (not while an ICI waits: a request taken in the clock the sweep starts would be looked up after it with tags read for another address)
+  assign if_ready = !a_v && (st == S_IDLE) && !ici_pend;
   logic        rsel;                              // the way whose data answers: the one that hit, or the one just filled
   always_comb begin
     rsel = 1'b0;
