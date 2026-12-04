@@ -689,7 +689,7 @@ int main(int argc, char **argv) {
         rdacc(cr, rv, m->ram_rd_req, rr, (uint32_t)m->ram_rd_addr << 3, m->ram_rd_burst, nrd[0]);
 #endif
         if (m->vram_rd_req && vr) { cv.v32 = m->vram_rd_v32; nv32[0] += cv.v32; }
-        rdacc(cv, vv, m->vram_rd_req, vr, (uint32_t)m->vram_rd_addr << 3, m->vram_rd_burst, nrd[1], m->vram_rd_long ? 32 : 4);
+        rdacc(cv, vv, m->vram_rd_req, vr, ((uint32_t)m->vram_rd_addr << 3) & ~(m->vram_rd_long && m->vram_rd_v32 ? 8u : 0u), m->vram_rd_burst, nrd[1], m->vram_rd_long ? (m->vram_rd_v32 && (m->vram_rd_addr & 1) ? 12 : 32) : 4);   // a long read with bit 3 set: 12 beats (dc_vmem)
 #ifndef SYS
         rdacc(ce, ev, m->ext_rd_req, er, (uint32_t)m->ext_rd_addr << 3, m->ext_rd_burst, nrd[2]);
 #endif
