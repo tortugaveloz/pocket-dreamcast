@@ -21,6 +21,7 @@ struct VideoModel {
     bool armed = false, vact = false, lact = false, ldone = false, pdp = false;
     uint32_t la = 0; unsigned lines = 0, k = 0; bool rep = false;
     // outputs of the last tick
+    bool pde = false; unsigned pdn = 0;
     bool o_hs = false, o_vs = false, o_de = false, o_field = false, o_il = false, o_vin = false, o_vout = false, o_hbi = false;
     bool o_pic = false;                         // the pixel came from the frame buffer
     uint32_t o_rgb = 0, o_status = 0;
@@ -86,13 +87,15 @@ struct VideoModel {
         o_vin = vnew && vc == (vbl_int & 0x3FF); o_vout = vnew && vc == (vbl_int >> 16 & 0x3FF);
         o_hbi = at_hbi && (mode == 2 || (mode == 0 && vc == lcv) || (mode == 1 && cnt <= 1));
         o_hs = pol ? !(hs ^ (vo_ctrl & 1)) : hs; o_vs = pol ? !(vs ^ (vo_ctrl >> 1 & 1)) : vs;
-        o_de = !(hbl_n || vbl_n); o_field = field; o_il = il;
+        // data enable: the picture's 640 columns from VO_STARTX (rtl gpu_fbread pic_de), outside the V-blank
+        if (hc == startx) { pde = true; pdn = 639; } else if (pdn) pdn--; else pde = false;
+        o_de = pde && !vbl_n; o_field = field; o_il = il;
         o_status = vs << 15 | hs << 14 | vbl_n << 13 | hbl_n << 12 | (hbl_n || vbl_n) << 11 | field << 10 | vc;
         // the picture
         bool pd = vo_ctrl >> 8 & 1, lev = f_hmax || ev_field;
         if (vact && hc == startx) lact = true;
         o_pic = lact;
-        o_rgb = (!o_de || (vo_ctrl >> 3 & 1)) ? 0 : lact ? pixel() : border;
+        o_rgb = ((hbl_n || vbl_n) || (vo_ctrl >> 3 & 1)) ? 0 : lact ? pixel() : border;
         if (lact) {
             if (pd && !pdp) pdp = true;
             else { pdp = false; if (++k == npix()) { lact = false; ldone = true; next_line(); } }

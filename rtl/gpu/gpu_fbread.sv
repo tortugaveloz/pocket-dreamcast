@@ -51,6 +51,7 @@ module gpu_fbread #(
     output logic [23:0] rgb,
     output logic        underflow,
     output logic        uf_pulse,           // a pixel of the window is not there in time (a clock of the pixel enable): observation
+    output logic        pic_de,                 // the picture's columns: from VO_STARTX for 640 pixels (registered like rgb), whatever SPG_HBLANK says
     output logic [31:0] dbg_uf              // observation: the state at the first late pixel of the last run: {line, pixel clock count, fetcher state, vact lact drain wv pv hv, FIFO fill / 256}
 );
     // ---- registers
@@ -59,6 +60,7 @@ module gpu_fbread #(
     logic [2:0]  r_concat;
     logic [20:0] r_sof1, r_sof2;
     logic [9:0]  r_xs, r_ys, r_mod, r_startx, r_sy1, r_sy2;
+    logic [9:0]  pde_n;                         // pixels of pic_de left
     logic [3:0]  r_fmode;
     logic [23:0] r_border;
     always_ff @(posedge clk) begin
@@ -243,6 +245,7 @@ module gpu_fbread #(
         end
         // the pixel
         if (ce) begin
+            if (f_sx) begin pic_de <= 1'b1; pde_n <= 10'd639; end else if (pde_n != 10'd0) pde_n <= pde_n - 10'd1; else pic_de <= 1'b0;
             rgb <= (blank_n || r_blankv) ? 24'd0 : show_e ? px_e : r_border;
             if (win) begin
                 lact <= 1'b1;
