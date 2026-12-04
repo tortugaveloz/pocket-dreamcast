@@ -332,6 +332,7 @@ module sh4_core
   // (an issue in the cycle an exception starts is harmless: EX is cleared and ib0 is discarded when the exception fires)
   assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~(ib0.ds & rr_keep & ~rp_v)) & ~rp_wait;
   logic pop;  assign pop = iss;
+  logic dbg_ib0_v;  assign dbg_ib0_v = ib0.v;   // (observation: the simulation's issue-slot accounting)
 
   // ---- register file read (bypass from the write-back stage), forwarding selects (registered)
   logic [14:0]  rd_idx;  logic [95:0] rd_q;
