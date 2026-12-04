@@ -30,7 +30,8 @@ logic        lg_req = 0;                 // the next read is a long one
 logic [22:3] rd_addr = 0;
 wire         rd_ready, rd_valid, rd_last;
 wire  [63:0] rd_data;
-logic        wr_req = 0, wr_burst = 0, wr_last = 0, wr_v32 = 0;
+logic        wr_req = 0, wr_burst = 0, wr_last = 0, wr_v32 = 0, wr_long = 0;
+logic        lg_wr = 0;                  // the next write burst is a long one (16 beats, 32-bit view, 128-byte block)
 logic [22:3] wr_addr = 0;
 logic [63:0] wr_data = 0;
 logic [7:0]  wr_be = 0;
@@ -43,7 +44,7 @@ dc_vmem dut (.clk, .clkp, .rst, .wake, .ready,
     .vram_rd_req(rd_req), .vram_rd_addr(rd_addr), .vram_rd_burst(rd_burst), .vram_rd_v32(rd_v32), .vram_rd_long(rd_long), .vram_rd_ready(rd_ready),
     .vram_rd_valid(rd_valid), .vram_rd_data(rd_data), .vram_rd_last(rd_last),
     .vram_wr_req(wr_req), .vram_wr_addr(wr_addr), .vram_wr_data(wr_data), .vram_wr_be(wr_be), .vram_wr_burst(wr_burst),
-    .vram_wr_last(wr_last), .vram_wr_v32(wr_v32), .vram_wr_ready(wr_ready),
+    .vram_wr_last(wr_last), .vram_wr_v32(wr_v32), .vram_wr_long(wr_long), .vram_wr_ready(wr_ready),
     .cram0_a(c0_a), .cram1_a(c1_a), .cram0_dq(c0_dq), .cram1_dq(c1_dq), .cram0_clk(c0_clk), .cram1_clk(c1_clk),
     .cram0_adv_n(c0_adv), .cram1_adv_n(c1_adv), .cram0_cre(c0_cre), .cram1_cre(c1_cre),
     .cram0_ce0_n(c0_ce0), .cram0_ce1_n(c0_ce1), .cram1_ce0_n(c1_ce0), .cram1_ce1_n(c1_ce1),
@@ -148,16 +149,18 @@ endtask
 task automatic do_write(input logic v32, input logic burst, input logic [22:3] a, input logic partial);
     int beats, t0;
     logic [63:0] d; logic [7:0] be; logic [22:0] ba;
-    beats = burst ? 4 : 1; t0 = cyc;
+    beats = burst ? (lg_wr ? 16 : 4) : 1; t0 = cyc;
     for (int j = 0; j < beats; j++) begin
         d = {$urandom, $urandom}; be = partial ? 8'($urandom) : 8'hFF;
         if (partial && $urandom_range(0, 3) == 0) be = 8'hFF;
         @(negedge clk);
-        wr_req = 1; wr_addr = burst ? {a[22:5], 2'(j)} : a; wr_data = d; wr_be = be; wr_burst = burst; wr_last = (j == beats - 1); wr_v32 = v32;
+        if (lg_wr && j != 0 && $urandom_range(0, 3) == 0) @(negedge clk);     // (a long write's beats: at most a clock apart, see dc_vmem's header)
+        wr_req = 1; wr_addr = burst ? (lg_wr ? {a[22:7], 4'(j)} : {a[22:5], 2'(j)}) : a; wr_data = d; wr_be = be; wr_burst = burst; wr_last = (j == beats - 1); wr_v32 = v32;
+        wr_long = lg_wr && j == 0;
         do @(posedge clk); while (!wr_ready);
         ba = {wr_addr, 3'b0};
         for (int i = 0; i < 8; i++) if (be[i]) ref_write(v32, ba + 23'(i), d[8*i +: 8]);
-        @(negedge clk); wr_req = 0; wr_burst = 0; wr_last = 0;
+        @(negedge clk); wr_req = 0; wr_burst = 0; wr_last = 0; wr_long = 0;
     end
     t_wr_sum += cyc - t0; n_wr++;
 endtask
@@ -184,6 +187,12 @@ initial begin : main
     do_write(1, 1, 20'h40040, 1); do_read(1, 1, 20'h40040); do_read(0, 1, 20'h00040); do_read(0, 1, 20'h40040);
     do_write(1, 1, 20'h80020, 0); do_read(1, 1, 20'h80020); do_read(0, 1, 20'h80020); do_read(1, 1, 20'h00020); do_write(1, 0, 20'h80011, 1); do_read(1, 0, 20'h80011); do_read(1, 0, 20'h00011);
     do_write(0, 1, 20'hFFFE0, 1); do_read(0, 1, 20'hFFFE0); do_read(1, 1, 20'h7FFE0);
+    begin integer t; t = cyc; lg_wr = 1; do_write(1, 1, 20'h00080, 0); lg_wr = 0; $display("LAT long write: %0d clk to accept 16 beats", cyc - t);
+        t = cyc; do_write(1, 1, 20'h00090, 0); do_write(1, 1, 20'h00094, 0); do_write(1, 1, 20'h00098, 0); do_write(1, 1, 20'h0009C, 0);
+        $display("LAT four 4-beat writes: %0d clk to accept 16 beats", cyc - t);
+        t = cyc; lg_wr = 1; do_write(1, 1, 20'h000A0, 0); lg_wr = 0; do_read(1, 1, 20'h000A0); $display("LAT long write then a read: %0d clk", cyc - t); end
+    for (int i = 0; i < 16; i += 4) begin do_read(1, 1, 20'h00080 + 20'(i)); do_read(0, 1, 20'h00080 + 20'(i)); do_read(1, 1, 20'h00090 + 20'(i)); end
+    lg_req = 1; do_read(1, 1, 20'h00080); lg_req = 0;
     // ---- random: both views over the same few lines, so that one view reads what the other wrote
     for (int i = 0; i < N_RAND; i++) begin
         a = (($urandom_range(0, 3) == 0) ? $urandom_range(0, 32'hFFFFF) : ($urandom_range(0, 5) << 7 | $urandom_range(0, 127))) ;
@@ -195,7 +204,8 @@ initial begin : main
         2:    do_read($urandom_range(0, 1), 0, a);
         3, 4: do_write($urandom_range(0, 1), 1, {a[19:2], 2'b00}, $urandom_range(0, 1));
         5:    do_write($urandom_range(0, 1), 0, a, $urandom_range(0, 1));
-        8, 9: begin lg_req = 1; do_read(1, 1, {a[19:5], 5'b00000}); lg_req = 0; end
+        8: begin lg_req = 1; do_read(1, 1, {a[19:5], 5'b00000}); lg_req = 0; end
+        9: begin lg_wr = 1; do_write(1, 1, {a[19:4], 4'b0000}, $urandom_range(0, 3) == 0); lg_wr = 0; do_read($urandom_range(0, 1), 1, {a[19:2], 2'b00}); end
         default: begin do_write($urandom_range(0, 1), 1, {a[19:2], 2'b00}, 1); do_read($urandom_range(0, 1), 1, {a[19:2], 2'b00}); end
         endcase
     end

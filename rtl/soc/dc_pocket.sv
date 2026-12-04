@@ -95,7 +95,7 @@ module dc_pocket #(
     wire        vram_rd_req, vram_rd_burst, vram_rd_v32, vram_rd_long, vram_rd_ready, vram_rd_valid, vram_rd_last;
     wire [22:3] vram_rd_addr;
     wire [63:0] vram_rd_data;
-    wire        vram_wr_req, vram_wr_burst, vram_wr_last, vram_wr_v32, vram_wr_ready;
+    wire        vram_wr_req, vram_wr_burst, vram_wr_last, vram_wr_v32, vram_wr_long, vram_wr_ready;
     wire [22:3] vram_wr_addr;
     wire [63:0] vram_wr_data;
     wire [7:0]  vram_wr_be;
@@ -109,7 +109,7 @@ module dc_pocket #(
     wire vm_ready;
     dc_vmem u_vmem (.clk, .clkp, .rst(!rst_n), .wake, .ready(vm_ready), .dbg(dbg_vm),
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
-        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
+        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_long, .vram_wr_ready,
         .cram0_a, .cram1_a, .cram0_dq, .cram1_dq, .cram0_clk, .cram1_clk, .cram0_adv_n, .cram1_adv_n, .cram0_cre, .cram1_cre,
         .cram0_ce0_n, .cram0_ce1_n, .cram1_ce0_n, .cram1_ce1_n, .cram0_oe_n, .cram1_oe_n, .cram0_we_n, .cram1_we_n,
         .cram0_ub_n, .cram0_lb_n, .cram1_ub_n, .cram1_lb_n);
@@ -144,7 +144,7 @@ module dc_pocket #(
         .sdram_ready(sd_ready),
         .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
-        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
+        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_long, .vram_wr_ready,
         .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready,
         .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r, .dbg_au,

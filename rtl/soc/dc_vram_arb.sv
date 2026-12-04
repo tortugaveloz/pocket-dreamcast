@@ -3,7 +3,7 @@
 // banks; a beat is two consecutive words of one bank). The arbiter passes the view on: the memory behind the external
 // port owns the permutation (docs/soc.md 2.2). Both sides and the external port use sh4_top's channel protocol
 // (docs/cpu.md 3.6): a read channel with one request outstanding and the data in order, a write channel of beats with
-// bursts of four.
+// bursts of four (or 16: a long write, *_wr_long, the TA's record).
 //
 //   Writes   a two-entry queue drives the external write channel from registers; a burst keeps the grant until its last
 //            beat; otherwise the masters alternate (round robin per transaction).
@@ -30,6 +30,7 @@ module dc_vram_arb (
     input  logic        c_wr_burst,
     input  logic        c_wr_last,
     input  logic        c_wr_v32,
+    input  logic        c_wr_long,          // the burst is 16 beats (dc_vmem's long write)
     output logic        c_wr_ready,
     // GPU
     input  logic        g_rd_req,
@@ -47,6 +48,7 @@ module dc_vram_arb (
     input  logic        g_wr_burst,
     input  logic        g_wr_last,
     input  logic        g_wr_v32,
+    input  logic        g_wr_long,
     output logic        g_wr_ready,
     // read data to both (valid says whose)
     output logic [63:0] rsp_data,
@@ -69,10 +71,11 @@ module dc_vram_arb (
     output logic        vram_wr_burst,
     output logic        vram_wr_last,
     output logic        vram_wr_v32,
+    output logic        vram_wr_long,
     input  logic        vram_wr_ready
 );
     // ---------------------------------------------------------------- writes
-    localparam int WE = 1 + 20 + 64 + 8 + 2;
+    localparam int WE = 2 + 20 + 64 + 8 + 2;
     logic [WE-1:0] wq_h, wq_s;             // the head drives the external port; the second entry waits behind it
     logic [1:0]    wq_n;
     logic          wlock, wlock_g, wpref_g;
@@ -97,10 +100,10 @@ module dc_vram_arb (
     wire  w_acc = !wstop && (sel_g ? g_wr_req : c_wr_req);
     assign c_wr_ready = !wstop && !sel_g;
     assign g_wr_ready = !wstop &&  sel_g;
-    wire [WE-1:0] w_in = sel_g ? {g_wr_v32, g_wr_addr, g_wr_data, g_wr_be, g_wr_burst, g_wr_last}
-                               : {c_wr_v32, c_wr_addr, c_wr_data, c_wr_be, c_wr_burst, c_wr_last};
+    wire [WE-1:0] w_in = sel_g ? {g_wr_long, g_wr_v32, g_wr_addr, g_wr_data, g_wr_be, g_wr_burst, g_wr_last}
+                               : {c_wr_long, c_wr_v32, c_wr_addr, c_wr_data, c_wr_be, c_wr_burst, c_wr_last};
     wire w_in_burst = w_in[1], w_in_last = w_in[0];
-    assign {vram_wr_v32, vram_wr_addr, vram_wr_data, vram_wr_be, vram_wr_burst, vram_wr_last} = wq_h;
+    assign {vram_wr_long, vram_wr_v32, vram_wr_addr, vram_wr_data, vram_wr_be, vram_wr_burst, vram_wr_last} = wq_h;
     assign vram_wr_req = wq_n != 2'd0 && !rq_v;
     wire  w_pop = vram_wr_req && vram_wr_ready;
     always_ff @(posedge clk) begin

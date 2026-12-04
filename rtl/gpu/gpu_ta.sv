@@ -38,6 +38,7 @@ module gpu_ta import gpu_ta_pkg::*; (
     output logic [7:0]  vm_be,
     output logic        vm_burst,
     output logic        vm_last,
+    output logic        vm_long,                // the burst is a whole record: 16 beats from its 128-byte block's start, one job of dc_vmem
     input  logic        vm_ready,
     output logic [4:0]  irq_list_end,
     output logic        busy,
@@ -539,13 +540,16 @@ module gpu_ta import gpu_ta_pkg::*; (
         endcase
     end
 
-    // ---------------------------------------------------------------- the record's beats to video memory (bursts of four)
+    // ---------------------------------------------------------------- the record's beats to video memory
     // (room for two records: the next record's beats go in while the last one's bursts drain; each beat carries its address)
+    // A triangle's record goes as one burst of 16 beats (vm_long: dc_vmem writes it in one job of 32 words instead of four jobs, each
+    // paying the chips' start-up), started once all its beats are in the queue so that they go out back to back; a modifier volume's
+    // record (4 beats) is a burst of four.
     logic [4:0]  f_wp, f_rp; logic [3:0] wbi, ebc;
     logic [5:0]  f_cnt;
     logic [83:0] f_q;
-    logic        wburst;
-    logic [1:0]  wbn;
+    logic        wburst, wlong;
+    logic [3:0]  wbn;
     logic [15:0] eblk;                          // the record's block
     logic        s_req;                         // a single word: a list entry, a link, an end (pushed into sfifo)
     logic [20:0] s_ptr;
@@ -575,18 +579,24 @@ module gpu_ta import gpu_ta_pkg::*; (
     logic        emit_start;
     always_ff @(posedge clk) begin
         if (eb_v) begin f_wp <= f_wp + 5'd1; ebc <= ebc + 4'd1; end
-        if (f_pop) begin f_rp <= f_rp + 5'd1; wbi <= wbi + 4'd1; wbn <= wbn + 2'd1; if (wbn == 2'd3) wburst <= 1'b0; end
+        if (f_pop) begin f_rp <= f_rp + 5'd1; wbi <= wbi + 4'd1; wbn <= wbn + 4'd1; if (vm_last) wburst <= 1'b0; end
         f_cnt <= f_cnt + {5'b0, eb_v} - {5'b0, f_pop};
-        if (!wburst && f_cnt >= 6'd4 && !sq_v) begin wburst <= 1'b1; wbn <= '0; end      // (a single word presented first goes first: its vm_ready is its own)
+        // (a single word presented first goes first: its vm_ready is its own; the record's lists are all of one kind: a list
+        // closes only with the queue empty)
+        if (!wburst && f_cnt >= 6'd4 && !sq_v) begin
+            if (mv || f_q[67:64] != 4'd0) begin wburst <= 1'b1; wlong <= 1'b0; wbn <= '0; end
+            else if (f_cnt >= 6'd16) begin wburst <= 1'b1; wlong <= 1'b1; wbn <= '0; end
+        end
         if (emit_start) begin wbi <= '0; ebc <= '0; end
-        if (rst || list_init || list_cont) begin f_wp <= '0; f_rp <= '0; f_cnt <= '0; wburst <= 1'b0; wbi <= '0; wbn <= '0; ebc <= '0; end
+        if (rst || list_init || list_cont) begin f_wp <= '0; f_rp <= '0; f_cnt <= '0; wburst <= 1'b0; wlong <= 1'b0; wbi <= '0; wbn <= '0; ebc <= '0; end
     end
     assign vm_req   = wburst || sq_v;
     assign vm_addr  = wburst ? f_q[83:64] : sq_d[52:33];
     assign vm_data  = wburst ? f_q[63:0] : {sq_d[31:0], sq_d[31:0]};
     assign vm_be    = wburst ? 8'hFF : sq_d[32] ? 8'hF0 : 8'h0F;
     assign vm_burst = wburst;
-    assign vm_last  = wburst ? wbn == 2'd3 : 1'b1;
+    assign vm_last  = wburst ? (wlong ? wbn == 4'd15 : wbn[1:0] == 2'd3) : 1'b1;
+    assign vm_long  = wburst && wlong;
 
     // ---------------------------------------------------------------- the sequencer; the lists
     typedef enum logic [2:0] { B_START, B_ADDR, B_RD, B_CHK, B_LINK, B_ENT, B_ADV } bst_t;

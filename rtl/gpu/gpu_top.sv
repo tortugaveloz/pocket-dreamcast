@@ -78,6 +78,7 @@ module gpu_top #(
     output logic        vm_wr_burst,
     output logic        vm_wr_last,
     output logic        vm_wr_v32,
+    output logic        vm_wr_long,             // the burst is 16 beats from a 128-byte block's start (the TA's record; with vm_wr_burst, vm_wr_v32)
     input  logic        vm_wr_ready,
     // ---- interrupts
     output logic        irq_render_done,
@@ -649,7 +650,7 @@ module gpu_top #(
     // The tile accelerator (gpu_ta). It shares the write channel with the write-back: the owner changes between bursts.
     // The YUV converter (gpu_yuv) writes on the tile accelerator's side, single beats, while that one is idle.
     // =====================================================================================================
-    logic        tw_req, tw_burst, tw_last, ta_busy;
+    logic        tw_req, tw_burst, tw_last, tw_long, ta_busy;
     // The polygon area's input FIFO: the CPU's beats wait here while the TA writes a parameter out (about 100 clocks a 32-byte
     // parameter on the Pocket's video memory), instead of holding the CPU's whole write queue. An output register in front of the TA
     // (the RAM answers a clock after its address); a beat every second clock at most, the TA takes them slower.
@@ -689,7 +690,7 @@ module gpu_top #(
         .r_clip_y(r_ta_clip_y), .r_alloc(r_ta_alloc), .r_alloc_down(r_ta_down), .list_init(ta_list_init),
         .list_cont(ta_list_cont), .next_opb(ta_next_opb), .itp(ta_itp), .dbg(ta_dbg),
         .ta_valid(tf_v), .ta_ready(tap_ready), .ta_data(tf_d),
-        .vm_req(tw_req), .vm_addr(tw_addr), .vm_data(tw_data), .vm_be(tw_be), .vm_burst(tw_burst), .vm_last(tw_last),
+        .vm_req(tw_req), .vm_addr(tw_addr), .vm_data(tw_data), .vm_be(tw_be), .vm_burst(tw_burst), .vm_last(tw_last), .vm_long(tw_long),
         .vm_ready(wsel_ta && !y_req && vm_wr_ready), .irq_list_end, .busy(ta_busy));
     logic        y_req;
     logic [22:3] y_addr;
@@ -721,6 +722,7 @@ module gpu_top #(
     assign vm_wr_burst = wsel_ta ? tw_burst : 1'b1;             // the converter writes while the TA is idle:
     assign vm_wr_last  = wsel_ta ? tw_last : bt_n[1:0] == 2'd3; // no burst, every beat a last one
     assign vm_wr_v32   = wsel_ta ? !y_req : !sof_tex;       // the converter's texture is in the 64-bit view
+    assign vm_wr_long  = wsel_ta && !y_req && tw_long;
 
     // =====================================================================================================
     // Sync generator and frame-buffer read-out (docs/gpu.md 5g)

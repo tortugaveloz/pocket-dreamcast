@@ -26,7 +26,11 @@
 //           A long read whose address has bit 3 set (a long read is otherwise 256-byte aligned) is 12 beats from the start of that
 //           address's line in one job of 24 words: the TSP's parameter record (tsp_front), which was three
 //           bursts of four, each paying the job's start-up. The 24 words never cross a 128-byte block (the record is in the TA's).
-// Assumptions: a write burst is the four beats of one 32-byte line (the beat's place in the line is its address's bits
+//   A long write (vram_wr_long, with burst and the 32-bit view: the TA's triangle record) is 16 beats from the start of a 128-byte block
+//           in one job of 32 words, asked for at its first beat: the beats are collected while the chips take the words (two clocks a beat
+//           in, four clocks a beat out after the job's start-up), so the writer must present them back to back (the TA starts the burst
+//           with the whole record in its queue). Four jobs of 8 words took about 184 clocks, the one job about 90.
+// Assumptions: a write burst is the four beats of one 32-byte line (or a long write's 16 of a 128-byte block) (the beat's place in the line is its address's bits
 // 4:3), a burst read starts at the line's beginning (as sh4_top's line fills and gpu_top's requests do).
 `default_nettype none
 
@@ -54,6 +58,7 @@ module dc_vmem (
     input  wire         vram_wr_burst,
     input  wire         vram_wr_last,
     input  wire         vram_wr_v32,
+    input  wire         vram_wr_long,
     output logic        vram_wr_ready,
     // ---- the chips' pins
     output wire  [21:16] cram0_a, cram1_a,
@@ -89,10 +94,10 @@ module dc_vmem (
         endcase
     endfunction
 
-    logic [35:0] wram [16];                     // {byte enables, word}
+    logic [35:0] wram [32];                     // {byte enables, word}
     logic [31:0] rram [128];
     logic        w_we;
-    logic [3:0]  w_wa;
+    logic [4:0]  w_wa;
     logic [35:0] w_wd;
     logic [6:0]  r_ra;
     logic [31:0] r_q;
@@ -109,7 +114,8 @@ module dc_vmem (
     logic [22:3] c_addr;
     logic [1:0]  c_s;                           // a write beat's slot
     logic [35:0] c_hi;                          // the second word of the beat being written
-    logic [3:0]  c_hia;
+    logic [4:0]  c_hia;
+    logic        c_lw;                          // the write in hand is a long one (its job already asked for)
     logic        jobs2;                         // a second job follows
     logic [4:0]  bi;                            // beat out
     logic [4:0]  nb;                            // beats still to come after it
@@ -156,15 +162,22 @@ module dc_vmem (
                 begin
                     logic [1:0] s;
                     logic [3:0] plo, phi;
+                    logic lw;
                     s = vram_wr_burst ? vram_wr_addr[4:3] : 2'd0;
+                    lw = vst == V_IDLE ? vram_wr_long : c_lw;
                     plo = pos(vram_wr_burst ? (vram_wr_v32 ? T_32B : T_64B) : (vram_wr_v32 ? T_32S : T_64S), s, 1'b0);
                     phi = pos(vram_wr_burst ? (vram_wr_v32 ? T_32B : T_64B) : (vram_wr_v32 ? T_32S : T_64S), s, 1'b1);
-                    w_we <= 1'b1; w_wa <= plo; w_wd <= {vram_wr_be[3:0], vram_wr_data[31:0]};
-                    c_hi <= {vram_wr_be[7:4], vram_wr_data[63:32]}; c_hia <= phi; c_s <= s;
+                    w_we <= 1'b1; w_wa <= lw ? {vram_wr_addr[6:3], 1'b0} : {1'b0, plo}; w_wd <= {vram_wr_be[3:0], vram_wr_data[31:0]};
+                    c_hi <= {vram_wr_be[7:4], vram_wr_data[63:32]}; c_hia <= lw ? {vram_wr_addr[6:3], 1'b1} : {1'b0, phi}; c_s <= s;
                 end
                 if (vst == V_IDLE) begin
                     set_job(1'b1, vram_wr_burst, vram_wr_v32, vram_wr_addr);
                     j_sv <= 4'd0;
+                    c_lw <= vram_wr_long;
+                    if (vram_wr_long) begin                                     // the long write's one job goes now (see the header)
+                        j_idx <= {vram_wr_addr[22:7], 5'b00000}; j_len <= 8'd32; j_sv <= 4'hF;
+                        j_req <= 1'b1; j_fin <= 1'b0; jobs2 <= 1'b0;
+                    end
                 end
                 j_sv[vram_wr_burst ? vram_wr_addr[4:3] : 2'd0] <= 1'b1;
                 wr_launch <= !vram_wr_burst || vram_wr_last;
@@ -188,8 +201,7 @@ module dc_vmem (
         V_W2: begin
             w_we <= 1'b1; w_wa <= c_hia; w_wd <= c_hi;
             if (wr_launch) begin
-                j_req <= 1'b1; j_fin <= 1'b0;
-                jobs2 <= !c_v32;
+                if (!c_lw) begin j_req <= 1'b1; j_fin <= 1'b0; jobs2 <= !c_v32; end
                 vst <= V_RUN;
             end else vst <= V_COL;
         end
@@ -262,7 +274,7 @@ module dc_vmem (
     wire         wlast = b_wnext && k == p_len - 8'd1;
     // the word the next pull needs: its place in wram (the RAM answers a clock later)
     wire  [7:0]  kn = k + {7'd0, b_wnext};
-    wire  [3:0]  w_ra = kn[3:0] + j_dst;                        // (the second job of the 64-bit view starts at its places 4 or 1)
+    wire  [4:0]  w_ra = kn[4:0] + {1'b0, j_dst};                        // (the second job of the 64-bit view starts at its places 4 or 1)
     logic [35:0] w_q;
     always_ff @(posedge clkp) w_q <= wram[w_ra];
     // is the word one that is to be written? (a slot of the line that was not written is not)

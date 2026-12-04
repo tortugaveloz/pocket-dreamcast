@@ -659,7 +659,7 @@ int main(int argc, char **argv) {
     int phase = tamode ? 1 : 0, lirq = 0, lwant = 0; size_t spos = 0;     // 1: the first stream, 2: the render and the second
     for (int l = 0; l < 5; l++) lwant += tam1.irq[l];
     long ta_c0 = 0, ta_clk = 0;
-    int wbn = 0, wperr = 0; uint32_t wba = 0;
+    int wbn = 0, wperr = 0, wlen = 4; uint32_t wba = 0; bool okl = true;
     auto run = [&](bool second) {
         tail = 0;
         while (cyc < 20000000) {
@@ -700,12 +700,17 @@ int main(int argc, char **argv) {
                 if (second && !getenv("NOSLOW") && I(0, 31) == 0) { rq.wait = I(1100, 1600); nslow++; } }
             bool rbeat = m->vm_rd_valid;
             bool tacc = m->ta_valid && m->ta_ready;
+            if (wbn != 0 && wlen == 16 && !m->vm_wr_req) okl = false;
             if (m->vm_wr_req && m->vm_wr_ready) {
                 uint32_t a = (uint32_t)m->vm_wr_addr << 3;
-                // the write channel's protocol: a burst is four beats in a row at rising addresses, the last one marked
-                bool okb = m->vm_wr_burst ? (wbn == 0 || m->vm_wr_addr == wba + 1) && (m->vm_wr_last == (wbn == 3)) : wbn == 0;
-                if (!okb && wperr++ < 4) printf("write channel: beat %d of a burst, burst %d last %d addr %x (previous %x)\n", wbn, m->vm_wr_burst, m->vm_wr_last, m->vm_wr_addr, wba);
-                wba = m->vm_wr_addr; wbn = m->vm_wr_burst ? (wbn + 1) & 3 : 0;
+                // the write channel's protocol: a burst is four beats in a row at rising addresses, the last one marked; a long one
+                // (vm_wr_long on its beats: the TA's record) is 16 from a 128-byte block's start in the 32-bit view, its request held from the first beat to the last
+                if (m->vm_wr_burst && wbn == 0) { wlen = m->vm_wr_long ? 16 : 4; if (m->vm_wr_long && ((m->vm_wr_addr & 15) || !m->vm_wr_v32)) okl = false; }
+                else if (m->vm_wr_long != (m->vm_wr_burst && wlen == 16)) okl = false;
+                bool okb = okl && (m->vm_wr_burst ? (wbn == 0 || m->vm_wr_addr == wba + 1) && (m->vm_wr_last == (wbn == wlen - 1)) : wbn == 0);
+                if (!okb && wperr++ < 4) printf("write channel: beat %d of a burst of %d, burst %d last %d long %d addr %x (previous %x)\n", wbn, wlen, m->vm_wr_burst, m->vm_wr_last, m->vm_wr_long, m->vm_wr_addr, wba);
+                okl = true;
+                wba = m->vm_wr_addr; wbn = m->vm_wr_burst ? (wbn + 1) % wlen : 0;
                 for (int b = 0; b < 8; b++) if ((m->vm_wr_be >> b) & 1) vram[vidx(m->vm_wr_v32, a + b)] = (m->vm_wr_data >> (8 * b)) & 0xFF;
             }
             tick(); cyc++;

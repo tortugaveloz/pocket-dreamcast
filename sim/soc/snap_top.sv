@@ -76,7 +76,7 @@ module snap_top #(
     wire        vram_rd_req, vram_rd_burst, vram_rd_v32, vram_rd_long, vram_rd_ready, vram_rd_valid, vram_rd_last;
     wire [22:3] vram_rd_addr;
     wire [63:0] vram_rd_data;
-    wire        vram_wr_req, vram_wr_burst, vram_wr_last, vram_wr_v32, vram_wr_ready;
+    wire        vram_wr_req, vram_wr_burst, vram_wr_last, vram_wr_v32, vram_wr_long, vram_wr_ready;
     wire [22:3] vram_wr_addr;
     wire [63:0] vram_wr_data;
     wire [7:0]  vram_wr_be;
@@ -86,7 +86,7 @@ module snap_top #(
     wire [15:0] vm_dbg;
     dc_vmem u_vmem (.clk, .clkp, .rst(!rst_n), .wake, .ready(vm_ready), .dbg(vm_dbg),
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
-        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
+        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_long, .vram_wr_ready,
         .cram0_a(c0_a), .cram1_a(c1_a), .cram0_dq(c0_dq), .cram1_dq(c1_dq), .cram0_clk(c0_clk), .cram1_clk(c1_clk),
         .cram0_adv_n(c0_adv), .cram1_adv_n(c1_adv), .cram0_cre(c0_cre), .cram1_cre(c1_cre),
         .cram0_ce0_n(c0_ce0), .cram0_ce1_n(c0_ce1), .cram1_ce0_n(c1_ce0), .cram1_ce1_n(c1_ce1),

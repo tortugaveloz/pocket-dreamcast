@@ -49,6 +49,7 @@ module dc_sys #(
     output logic        vram_wr_burst,
     output logic        vram_wr_last,
     output logic        vram_wr_v32,
+    output logic        vram_wr_long,
     input  logic        vram_wr_ready,
     // ---- the loader (aux space, or main RAM with ld_main)
     input  logic        ld_req,
@@ -172,7 +173,7 @@ module dc_sys #(
         .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,
         .ram_wr_req, .ram_wr_addr, .ram_wr_data, .ram_wr_be, .ram_wr_burst, .ram_wr_last, .ram_wr_ready,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
-        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
+        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_long, .vram_wr_ready,
         .ext_rd_req, .ext_rd_addr, .ext_rd_a2, .ext_rd_rom, .ext_rd_flash, .ext_rd_burst, .ext_rd_ready, .ext_rd_valid, .ext_rd_data, .ext_rd_last,
         .ext_wr_req, .ext_wr_addr, .ext_wr_data, .ext_wr_be, .ext_wr_burst, .ext_rd_mp, .ext_rd_oc, .ext_rd_hr, .ext_wr_mp, .ext_wr_oc, .ext_wr_hr, .ext_wr_fl, .ext_wr_last, .ext_wr_ready,
         .dma_wr_req(dm_w_req), .dma_wr_addr(dm_w_addr), .dma_wr_data(dm_w_data), .dma_wr_be(8'hFF), .dma_wr_burst(dm_w_burst), .dma_wr_last(dm_w_last), .dma_wr_ready(dm_w_ready),

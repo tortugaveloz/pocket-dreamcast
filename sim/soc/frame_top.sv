@@ -31,12 +31,12 @@ module frame_top #(
     output logic [23:0] vid_rgb,
     output logic        vid_uf
 );
-    wire        g_rd_req, g_rd_burst, g_rd_v32, g_rd_long, g_rd_urgent, g_rd_ready, g_rd_valid, g_wr_req, g_wr_burst, g_wr_last, g_wr_v32, g_wr_ready;
+    wire        g_rd_req, g_rd_burst, g_rd_v32, g_rd_long, g_rd_urgent, g_rd_ready, g_rd_valid, g_wr_req, g_wr_burst, g_wr_last, g_wr_v32, g_wr_long, g_wr_ready;
     wire [22:3] g_rd_addr, g_wr_addr; wire [63:0] g_wr_data, rsp_data; wire [7:0] g_wr_be; wire rsp_last; wire [7:0] arb_dbg;
     wire        vram_rd_req, vram_rd_burst, vram_rd_v32, vram_rd_long, vram_rd_ready, vram_rd_valid, vram_rd_last;
     wire [22:3] vram_rd_addr;
     wire [63:0] vram_rd_data;
-    wire        vram_wr_req, vram_wr_burst, vram_wr_last, vram_wr_v32, vram_wr_ready;
+    wire        vram_wr_req, vram_wr_burst, vram_wr_last, vram_wr_v32, vram_wr_long, vram_wr_ready;
     wire [22:3] vram_wr_addr;
     wire [63:0] vram_wr_data;
     wire [7:0]  vram_wr_be;
@@ -46,7 +46,7 @@ module frame_top #(
     wire [15:0] vm_dbg;
     dc_vmem u_vmem (.clk, .clkp, .rst, .wake, .ready(vm_ready), .dbg(vm_dbg),
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
-        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready,
+        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_long, .vram_wr_ready,
         .cram0_a(c0_a), .cram1_a(c1_a), .cram0_dq(c0_dq), .cram1_dq(c1_dq), .cram0_clk(c0_clk), .cram1_clk(c1_clk),
         .cram0_adv_n(c0_adv), .cram1_adv_n(c1_adv), .cram0_cre(c0_cre), .cram1_cre(c1_cre),
         .cram0_ce0_n(c0_ce0), .cram0_ce1_n(c0_ce1), .cram1_ce0_n(c1_ce0), .cram1_ce1_n(c1_ce1),
@@ -54,12 +54,12 @@ module frame_top #(
         .cram0_ub_n(c0_ub), .cram0_lb_n(c0_lb), .cram1_ub_n(c1_ub), .cram1_lb_n(c1_lb));
     dc_vram_arb u_arb (.clk, .rst, .dbg(arb_dbg),
         .c_rd_req(1'b0), .c_rd_addr(20'd0), .c_rd_burst(1'b0), .c_rd_v32(1'b0), .c_rd_ready(), .c_rd_valid(),
-        .c_wr_req(1'b0), .c_wr_addr(20'd0), .c_wr_data(64'd0), .c_wr_be(8'd0), .c_wr_burst(1'b0), .c_wr_last(1'b0), .c_wr_v32(1'b0), .c_wr_ready(),
+        .c_wr_req(1'b0), .c_wr_addr(20'd0), .c_wr_data(64'd0), .c_wr_be(8'd0), .c_wr_burst(1'b0), .c_wr_last(1'b0), .c_wr_v32(1'b0), .c_wr_long(1'b0), .c_wr_ready(),
         .g_rd_req, .g_rd_addr, .g_rd_burst, .g_rd_v32, .g_rd_long, .g_rd_urgent, .g_rd_ready, .g_rd_valid,
-        .g_wr_req, .g_wr_addr, .g_wr_data, .g_wr_be, .g_wr_burst, .g_wr_last, .g_wr_v32, .g_wr_ready,
+        .g_wr_req, .g_wr_addr, .g_wr_data, .g_wr_be, .g_wr_burst, .g_wr_last, .g_wr_v32, .g_wr_long, .g_wr_ready,
         .rsp_data, .rsp_last,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
-        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_ready);
+        .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_long, .vram_wr_ready);
     logic [31:0] vid_ufs; logic [15:0] dbg_g;
     gpu_top #(.INTERIM(1'b0), .L(ISP_L), .AUTOSORT(1'b1), .MODVOL(MODVOL), .YUV(YUV), .VLONG(1'b1), .VXSH(3), .VFD(1024), .VURG(768)) u_gpu (
         .clk, .rst, .dbg_g, .vid_uf, .vid_ufs,
@@ -68,7 +68,7 @@ module frame_top #(
         .vm_rd_req(g_rd_req), .vm_rd_addr(g_rd_addr), .vm_rd_burst(g_rd_burst), .vm_rd_urgent(g_rd_urgent), .vm_rd_long(g_rd_long), .vm_rd_v32(g_rd_v32), .vm_rd_ready(g_rd_ready),
         .vm_rd_valid(g_rd_valid), .vm_rd_data(rsp_data), .vm_rd_last(rsp_last),
         .vm_wr_req(g_wr_req), .vm_wr_addr(g_wr_addr), .vm_wr_data(g_wr_data), .vm_wr_be(g_wr_be),
-        .vm_wr_burst(g_wr_burst), .vm_wr_last(g_wr_last), .vm_wr_v32(g_wr_v32), .vm_wr_ready(g_wr_ready),
+        .vm_wr_burst(g_wr_burst), .vm_wr_last(g_wr_last), .vm_wr_v32(g_wr_v32), .vm_wr_long(g_wr_long), .vm_wr_ready(g_wr_ready),
         .irq_render_done, .rend_busy, .irq_list_end, .irq_yuv, .irq_vblank_in, .irq_vblank_out, .irq_hblank,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il);
     // ---- the pads' delays (transport): FPGA to chip
