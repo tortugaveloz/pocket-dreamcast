@@ -85,10 +85,15 @@ module sh4_top #(
 `else
   localparam int ISETB = 7;                     // 2 ways x 128 sets = 8 KiB
 `endif
+`ifdef ICACHE_HASH
+  localparam bit IHASH = 1'b1;                  // the instruction cache's set index hashed (sh4_icache IHASH)
+`else
+  localparam bit IHASH = 1'b0;
+`endif
 `ifdef ICACHE_DM32
-  sh4_icache #(.IWAYS(1), .ISETB(10)) ic (               // (experiment) direct mapped, 1024 sets = 32 KiB
+  sh4_icache #(.IWAYS(1), .ISETB(10), .IHASH(IHASH)) ic (               // (experiment) direct mapped, 1024 sets = 32 KiB
 `elsif ICACHE_DM16
-  sh4_icache #(.IWAYS(1), .ISETB(9)) ic (                // (timing) direct mapped, 512 sets = 16 KiB: no way to choose between the tag compare and the fetch queue
+  sh4_icache #(.IWAYS(1), .ISETB(9), .IHASH(IHASH)) ic (                // (timing) direct mapped, 512 sets = 16 KiB: no way to choose between the tag compare and the fetch queue
 `else
   sh4_icache #(.IWAYS(2), .ISETB(ISETB)) ic (
 `endif

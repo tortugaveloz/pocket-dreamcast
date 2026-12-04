@@ -1,3 +1,4 @@
+#include <array>
 // tb_snap.cpp : a snapshot of a running game (tools/flycast_snap.patch: CPU, main RAM, video memory, sound RAM, Holly / PowerVR /
 // on-chip registers, taken at the game's write of TA_LIST_INIT) on the whole console as the Pocket has it: dc_sys with the SDRAM
 // controller and chip model and dc_vmem on two timed PSRAM models (snap_top.sv). The boot ROM is tools/snap_stub.py's: it writes the
@@ -92,7 +93,7 @@ int main(int argc, char **argv)
     auto *U = R->snap_top; auto *S = U->u_sys; auto *T = S->u_top;
     uint64_t bk[12] = {0}; uint64_t rb[8] = {0}; static std::map<uint32_t, uint64_t> uops; uint64_t fh[5] = {0}, xop[32] = {0}; static std::map<uint32_t, uint64_t> fstall; uint64_t tah[16] = {0}, tab_[8] = {0}, tadr = 0; int nintev = 0; uint64_t gs[8] = {0}; uint64_t pb[12] = {0}, p_ret = 0, p_idle = 0, p_taacc = 0, p_ren = 0, p_start = 0; int npic = 0; uint64_t vc[24] = {0}; bool rdout = false; int rdown = 0; bool rdlong = false; uint64_t w_sq = 0, w_dwf = 0, w_hzm = 0, w_hzfp = 0, w_hzld = 0, w_idlecyc = 0, w_busycyc = 0, w_wqf = 0; uint64_t n_ret = 0, n_idle = 0, w_ret = 0, w_idle = 0, w_ren = 0, w_tastall = 0, w_taacc = 0, w_cyc = 0, w_rd = 0, w_wr = 0;
     uint32_t pc = 0; int pr = 0, pv = 0, pvo = 0, ple = 0; bool pbusy = false; uint64_t t_start = 0, t_lastrd = 0, n_rd = 0, n_start = 0, ren_sum = 0;
-    std::map<uint32_t, uint64_t> pcs; std::vector<uint32_t> lastpc; uint32_t vbr = (uint32_t)arg(argc, argv, "+vbr=", 0); int nexc = 0;
+    std::map<uint32_t, uint64_t> pcs; std::string profp = sarg(argc, argv, "+prof=", ""); uint64_t proffrom = arg(argc, argv, "+proffrom=", 0); std::map<uint32_t, std::array<uint64_t,10>> prf; std::vector<uint32_t> lastpc; uint32_t vbr = (uint32_t)arg(argc, argv, "+vbr=", 0); int nexc = 0;
     auto is_idle = [&](uint32_t p) { return (p >> 8) == 0x8c6420 || (p >> 8) == 0x8c0517 || (p >> 8) == 0x8c6416; };
     for (cyc = 0; cyc < maxcyc; cyc++) {
         sdram((long)cyc);
@@ -166,7 +167,7 @@ int main(int argc, char **argv)
           else if (T->u_cpu__DOT__replay_hold) k = 7;                                // data-side memory (cache miss, uncached access)
           else if (!T->u_cpu__DOT__core__DOT__dq_v && !T->u_cpu__DOT__core__DOT__iss) k = 8;   // front end empty (instruction-cache miss, redirect)
           else k = 9;                                                                // the rest: load-use, decode holds, pipeline latency
-          bk[k]++; pb[k]++;
+          bk[k]++; pb[k]++; if (!profp.empty() && cyc >= proffrom) prf[pc >> 5][k]++;
           { auto *G = T; int ms = G->u_gpu__DOT__u_ta__DOT__mst & 15; tah[ms]++; if (ms == 11) tab_[G->u_gpu__DOT__u_ta__DOT__bst & 7]++; if (!G->u_gpu__DOT__u_ta__DOT__drained) tadr++; }
           { static uint32_t lip = 0; auto *C = T;                                     // extra micro-ops: an issue at the same pc as the previous issue, by opcode
             if (C->u_cpu__DOT__core__DOT__iss) { uint32_t ip = C->u_cpu__DOT__core__DOT__dbg_pc; if (ip == lip) uops[C->u_cpu__DOT__core__DOT__dq_ir & 0xFFFF]++; lip = ip; } }
@@ -219,6 +220,7 @@ int main(int argc, char **argv)
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : fstall) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== FPU stalls by pc:"); for (size_t i = 0; i < v.size() && i < 30; i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : uops) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== extra micro-ops by opcode:"); for (size_t i = 0; i < v.size() && i < 24; i++) printf(" %04x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
       printf("== hottest 16-byte blocks:"); for (int i = 0; i < 16 && i < (int)v.size(); i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
+    if (!profp.empty()) { FILE *pf = fopen(profp.c_str(), "w"); for (auto &e : prf) { fprintf(pf, "%08x", e.first << 5); for (int i = 0; i < 10; i++) fprintf(pf, " %llu", (unsigned long long)e.second[i]); fprintf(pf, "\n"); } fclose(pf); }   // clocks by 32-byte block of the last retired pc, by bucket
     if (!dumpp.empty()) {                                    // the video memory as the chips hold it, in the console's 32-bit view
         std::vector<uint8_t> out(8 << 20);
         for (uint32_t p = 0; p < (1u << 21); p++) { uint32_t w = (uint32_t)U->chip0__DOT__mem[p] << 16 | U->chip1__DOT__mem[p]; out[4 * p] = w; out[4 * p + 1] = w >> 8; out[4 * p + 2] = w >> 16; out[4 * p + 3] = w >> 24; }

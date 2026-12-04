@@ -509,7 +509,9 @@ endmodule
 // other and share sets (docs/cpu-perf.md 1.3): 8 KiB two-way has 46 % of the misses of 8 KiB direct mapped for the same RAM.
 module sh4_icache #(
   parameter int IWAYS = 2,
-  parameter int ISETB = 7
+  parameter int ISETB = 7,
+  parameter bit IHASH = 1'b0                      // the set's top five bits XOR the five address bits above the index (pairs of routines
+                                                  // a multiple of the cache's size apart, which call each other, no longer share a set)
 ) (
   input  logic        clk,
   input  logic        rst,
@@ -542,14 +544,19 @@ module sh4_icache #(
 
   logic [31:0] ra_addr;
   assign ra_addr = (st == S_RE) ? a_addr : if_addr;
+  function automatic logic [ISETB-1:0] ix(input logic [31:0] a);
+    ix = a[ISETB+4:5];
+    if (IHASH) ix[ISETB-1 -: 5] = a[ISETB+4 -: 5] ^ a[ISETB+9 -: 5];
+  endfunction
+  wire [ISETB-1:0] ra_ix = ix(ra_addr), a_ix = ix(a_addr);
   logic [TW:0] tag_q [IWAYS]; logic [63:0] data_q [IWAYS];
   logic        tag_we [IWAYS]; logic [ISETB-1:0] tag_wa; logic [TW:0] tag_wd;
   logic        d_we [IWAYS]; logic [ISETB+1:0] d_wa;
   logic        fill_w, inv_w;
   genvar gw;
   generate for (gw = 0; gw < IWAYS; gw++) begin : g_way
-    sh4_sdp #(.AW(ISETB), .DW(TW + 1)) tags (.clk, .ra(ra_addr[ISETB+4:5]), .rq(tag_q[gw]), .we(tag_we[gw]), .be(3'b111), .wa(tag_wa), .wd(tag_wd));
-    sh4_sdp #(.AW(ISETB + 2), .DW(64)) data (.clk, .ra(ra_addr[ISETB+4:3]), .rq(data_q[gw]), .we(d_we[gw]), .be(8'hFF), .wa(d_wa), .wd(rd_data));
+    sh4_sdp #(.AW(ISETB), .DW(TW + 1)) tags (.clk, .ra(ra_ix), .rq(tag_q[gw]), .we(tag_we[gw]), .be(3'b111), .wa(tag_wa), .wd(tag_wd));
+    sh4_sdp #(.AW(ISETB + 2), .DW(64)) data (.clk, .ra({ra_ix, ra_addr[4:3]}), .rq(data_q[gw]), .we(d_we[gw]), .be(8'hFF), .wa(d_wa), .wd(rd_data));
   end endgenerate
 
   assign a_cacheable = ice && (a_addr[31:29] != 3'b101) && (a_addr[31:29] != 3'b111);
@@ -562,7 +569,7 @@ module sh4_icache #(
   // the way used last, per set (a RAM of one bit: read with the tags, written when a request hits or a line is filled)
   logic        mru_q, mru_we, mru_wd; logic [ISETB-1:0] mru_wa;
   generate if (IWAYS == 2) begin : g_lru
-    sh4_sdp #(.AW(ISETB), .DW(1)) mru (.clk, .ra(ra_addr[ISETB+4:5]), .rq(mru_q), .we(mru_we), .be(1'b1), .wa(mru_wa), .wd(mru_wd));
+    sh4_sdp #(.AW(ISETB), .DW(1)) mru (.clk, .ra(ra_ix), .rq(mru_q), .we(mru_we), .be(1'b1), .wa(mru_wa), .wd(mru_wd));
   end else begin : g_nolru
     assign mru_q = 1'b0;
   end endgenerate
@@ -585,14 +592,14 @@ module sh4_icache #(
     if (st == S_RESP) begin if_rvalid = 1'b1; if_rdata = a_cacheable ? data_q[IWAYS == 1 ? 0 : rsel] : ubuf; end
     fill_w = (st == S_DATA) && a_fill && rd_valid;
     inv_w  = (st == S_INV);
-    tag_wa = inv_w ? inv_cnt : a_addr[ISETB+4:5]; tag_wd = {1'b1, a_addr[28:ISETB+5]};
-    d_wa = {a_addr[ISETB+4:5], beat};
+    tag_wa = inv_w ? inv_cnt : a_ix; tag_wd = {1'b1, a_addr[28:ISETB+5]};
+    d_wa = {a_ix, beat};
     for (int w = 0; w < IWAYS; w++) begin
       d_we[w] = fill_w && (IWAYS == 1 || fill_way == (w != 0));
       tag_we[w] = (fill_w && rd_last && (IWAYS == 1 || fill_way == (w != 0))) || inv_w;
     end
     if (inv_w) tag_wd[TW] = 1'b0;                 // (the tag of an invalid line is not looked at)
-    mru_we = 1'b0; mru_wa = a_addr[ISETB+4:5]; mru_wd = 1'b0;
+    mru_we = 1'b0; mru_wa = a_ix; mru_wd = 1'b0;
     if (IWAYS == 2) begin
       if (st == S_IDLE && a_v && a_cacheable && hit) begin mru_we = 1'b1; mru_wd = hit_w[1]; end
       if (fill_w && rd_last) begin mru_we = 1'b1; mru_wd = fill_way; end
