@@ -57,3 +57,26 @@ Render 83-85 ms. The CPU fits 5 V-blanks of 18.75 ms with 0.2-0.5 M clocks to sp
   needs the CPU under about 83 ms (6 % faster). The console's frame stops Sonic's movie start on the Pocket (a frame-sync loop on SPG_STATUS that
   this CPU misses; the line-0 latch `SPG_L0W` did not help); `SPG_ADAPT` gives the extra lines only while a program polls, which leaves the fight
   on the console's frame.
+
+## 6. Round of 2026-12-04 (simulation and fits only, no Pocket)
+
+Measured on the two snapshots (`tb_snap`, `ISP_L1 GPU_NOMODVOL GPU_NOYUV GPU_NORCACHE NOPF ICACHE_DM32 GPU_TAF ICACHE_HASH`), a picture's CPU + TA
+span (clocks of the picture less the wait for the V-blank) and the render:
+
+| change | snapshot 4 span | snapshot 6 span | render (s6) | area (synthesis ALUTs) | fits |
+|---|---|---|---|---|---|
+| base (12-beat parameter read, `ICACHE_HASH`) | 8.18-8.55 M | 8.97-9.09 M | 8.0 M | | kit `pf-s5` clean |
+| + `DCACHE_EF` (early fill, f951d78) | 7.82-8.21 M | 8.67-8.82 M | 8.0 M | +106 (D-cache 448 -> 579) | 0 of 16 seeds (6 do not fit) |
+| + the TA's record as one long write (1940fb6) | 7.75-8.14 M | 8.53-8.67 M | 7.84-7.90 M | +40 | with EF: 3 of 4 do not fit, one -0.159 |
+
+* **The TA's tail.** After the last list's end (LISTEND 1) the CPU waits about 0.5 M clocks for the TA (the translucent list sent by DMA). In that
+  window the render is over, and the TA lost 84 K clocks waiting to write its records: four write jobs of the PSRAMs (each one's start-up) per
+  record. With the record as one job of 32 words: the TA alone on a captured picture 1.08 -> 0.88 M clocks, the CPU's wait for it 0.51 -> 0.43 M.
+  What is left of the tail is the TA's own micro-program (TWAIT 150 K, PWAIT 52 K, BIN 38 K in the tail's window): speeding it up costs area
+  (docs/gpu-area.md, TA options).
+* **`VID_XSHN=4`** (1/16 extra V-blank lines instead of 1/8: a V-blank every 17.7 ms instead of 18.75): with EF and the long write, every picture
+  of both snapshots takes 5 V-blanks = 88.5 ms (**11.3 pictures a second**, against 10.7 with 1/8), the largest span 8.69 M of the 8.85 M allowed.
+  Risk: the extra lines were added for Sonic's movie start (its frame-sync loop on SPG_STATUS); Flycast with the CPU 2x slower passed with 1/16
+  (memory note of 2026-11-16) and this CPU is faster than it was then, but it has to be checked on the Pocket (the movie start, the title).
+* Tried and dropped: the FMA's C > P as one compare of the selected operands (synthesis +16 ALUTs: Quartus had already shared the four
+  compares); the user clip / list-direction cuts of the TA (Sonic sets TA_ALLOC_CTRL bit 20: its lists grow downwards).
