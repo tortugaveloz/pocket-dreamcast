@@ -219,6 +219,7 @@ int main(int argc, char **argv)
             memset(bk, 0, sizeof bk);
             printf("%11llu WIN %llu clocks: ret %llu (idle %llu), idle-pc clocks %llu, render busy %llu, TA stalled %llu accepted %llu, SQ busy %llu, store wait (dw_full) %llu, hz_misc %llu hz_fp %llu hz_ld %llu; pc %08x\n", (unsigned long long)cyc, (unsigned long long)w_cyc,
                    (unsigned long long)w_ret, (unsigned long long)w_idle, (unsigned long long)w_idlecyc, (unsigned long long)w_ren, (unsigned long long)w_tastall, (unsigned long long)w_taacc, (unsigned long long)w_sq, (unsigned long long)w_dwf, (unsigned long long)w_hzm, (unsigned long long)w_hzfp, (unsigned long long)w_hzld, pc);
+            { static uint64_t th0[16] = {0}; printf("%11llu WTA states:", (unsigned long long)cyc); for (int i = 0; i < 14; i++) { printf(" %llu", (unsigned long long)(tah[i] >= th0[i] ? tah[i] - th0[i] : tah[i])); th0[i] = tah[i]; } printf("  (IN GO OPEN0-2 PROG PWAIT TRI TWAIT EMIT EWAIT BIN NEXT CLOSE)\n"); }
             w_ret = w_idle = w_ren = w_tastall = w_taacc = w_cyc = w_sq = w_dwf = w_hzm = w_hzfp = w_hzld = w_idlecyc = w_busycyc = 0;
         }
     }
