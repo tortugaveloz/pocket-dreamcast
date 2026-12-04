@@ -130,7 +130,7 @@ int main(int argc, char **argv) {
         }
         m->eval();
         bool acc = push && m->in_ready;
-        if (!rq.on && m->vm_req && m->vm_ready) { rq.on = true; rq.addr = m->vm_addr; rq.beats = m->vm_burst ? 4 : 1; rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; reqs++; }
+        if (!rq.on && m->vm_req && m->vm_ready) { rq.on = true; rq.addr = m->vm_addr; rq.beats = m->vm_burst ? (m->vm_v32 && (m->vm_addr & 1) ? 12 : 4) : 1; if (m->vm_burst && m->vm_v32) rq.addr &= ~1u;   /* bit 3 set: the 12-beat read (dc_vmem) */ rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; reqs++; }
         bool beat = m->vm_valid;
         if (m->out_valid) {
             const Px &p = px[got];

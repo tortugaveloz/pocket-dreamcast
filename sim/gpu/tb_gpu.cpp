@@ -696,7 +696,7 @@ int main(int argc, char **argv) {
                 m->vm_rd_data = d; m->vm_rd_last = rq.sent == rq.beats - 1;
             }
             m->eval();
-            if (!rq.on && m->vm_rd_req && m->vm_rd_ready) { rq.on = true; rq.addr = m->vm_rd_addr; rq.v32 = m->vm_rd_v32; rq.beats = m->vm_rd_burst ? 4 : 1; rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; reads++;
+            if (!rq.on && m->vm_rd_req && m->vm_rd_ready) { rq.on = true; rq.addr = m->vm_rd_addr; rq.v32 = m->vm_rd_v32; rq.beats = m->vm_rd_burst ? (m->vm_rd_long && m->vm_rd_v32 && (m->vm_rd_addr & 1) ? 12 : 4) : 1; if (rq.beats == 12) rq.addr &= ~1u;   /* a long read with bit 3 set: the 12-beat read (dc_vmem) */ rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; reads++;
                 if (second && !getenv("NOSLOW") && I(0, 31) == 0) { rq.wait = I(1100, 1600); nslow++; } }
             bool rbeat = m->vm_rd_valid;
             bool tacc = m->ta_valid && m->ta_ready;
@@ -776,7 +776,7 @@ int main(int argc, char **argv) {
                 m->vm_rd_data = d; m->vm_rd_last = rq.sent == rq.beats - 1;
             }
             m->eval();
-            if (!rq.on && m->vm_rd_req && m->vm_rd_ready) { rq.on = true; rq.addr = m->vm_rd_addr; rq.v32 = m->vm_rd_v32; rq.beats = m->vm_rd_burst ? 4 : 1; rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; rd_v++; }
+            if (!rq.on && m->vm_rd_req && m->vm_rd_ready) { rq.on = true; rq.addr = m->vm_rd_addr; rq.v32 = m->vm_rd_v32; rq.beats = m->vm_rd_burst ? (m->vm_rd_long && m->vm_rd_v32 && (m->vm_rd_addr & 1) ? 12 : 4) : 1; if (rq.beats == 12) rq.addr &= ~1u;   /* a long read with bit 3 set: the 12-beat read (dc_vmem) */ rq.wait = I(0, 3) ? I(3, 20) : I(0, 2); rq.sent = 0; rd_v++; }
             bool rbeat = m->vm_rd_valid;
             if (m->vm_wr_req) { printf("a write after the render\n"); errors++; break; }
             tick();

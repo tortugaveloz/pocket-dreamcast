@@ -23,6 +23,9 @@
 //           brought crosses to clk), so that the job's start-up and the hand-out are paid once and overlapped: about 8.5 clocks a
 //           beat against 18 for bursts of four (the read-out needs one beat in 18.5 at VGA, and the bursts of four left nothing for
 //           the render).
+//           A long read whose address has bit 3 set (a long read is otherwise 256-byte aligned) is 12 beats from the start of that
+//           address's line in one job of 24 words: the TSP's parameter record (tsp_front), which was three
+//           bursts of four, each paying the job's start-up. The 24 words never cross a 128-byte block (the record is in the TA's).
 // Assumptions: a write burst is the four beats of one 32-byte line (the beat's place in the line is its address's bits
 // 4:3), a burst read starts at the line's beginning (as sh4_top's line fills and gpu_top's requests do).
 `default_nettype none
@@ -172,11 +175,14 @@ module dc_vmem (
                 set_job(1'b0, vram_rd_burst, vram_rd_v32, vram_rd_addr);
                 j_req <= 1'b1; j_fin <= 1'b0;
                 jobs2 <= !vram_rd_v32;
-                bi <= 5'd0; nb <= vram_rd_burst ? (vram_rd_long && vram_rd_v32 ? 5'd31 : 5'd3) : 5'd0;
-                if (vram_rd_long && vram_rd_burst && vram_rd_v32) begin
+                bi <= 5'd0; nb <= vram_rd_burst ? (vram_rd_long && vram_rd_v32 ? (vram_rd_addr[3] ? 5'd11 : 5'd31) : 5'd3) : 5'd0;
+                if (vram_rd_long && vram_rd_burst && vram_rd_v32 && !vram_rd_addr[3]) begin
                     j_idx <= {vram_rd_addr[22:8], 6'b000000}; j_len <= 8'd64;                // 32 beats: 64 words in a row
                     vst <= V_LW;
-                end else vst <= (vram_rd_burst && vram_rd_v32) ? V_LW : V_RUN;
+                end else begin
+                    if (vram_rd_long && vram_rd_burst && vram_rd_v32) j_len <= 8'd24;      // 12 beats from the line's start (long with bit 3 set: see the header)
+                    vst <= (vram_rd_burst && vram_rd_v32) ? V_LW : V_RUN;
+                end
             end
         end
         V_W2: begin

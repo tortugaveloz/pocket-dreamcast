@@ -53,11 +53,14 @@ int main(int argc, char **argv)
     }
     for (int i = 0; i < 200; i++) tick();
     printf("%zu registers written, %zu TA beats, mode %d\n", nreg, nta, mode);
-    uint64_t gs[8] = {0}, vc[8] = {0}, ic[8] = {0}, nc[8] = {0}, nuf = 0;
+    uint64_t gs[8] = {0}, vc[8] = {0}, ic[8] = {0}, nc[8] = {0}, nuf = 0, fc[8] = {0};
     auto observe = [&]() {
         bool busy = m->rend_busy; if (m->vid_uf) nuf++;
         if (busy && R->frame_top__DOT__u_gpu__DOT__u_isp__DOT__in_valid && R->frame_top__DOT__u_gpu__DOT__u_isp__DOT__in_ready) { int op = R->frame_top__DOT__u_gpu__DOT__u_isp__DOT__in_op;
             if (op == 0) nc[0]++; else if (op == 2) nc[1]++; else if (op == 3) nc[2]++; else if (op == 1) { if (R->frame_top__DOT__u_gpu__DOT__u_isp__DOT__in_trans) nc[3]++; else if (R->frame_top__DOT__u_gpu__DOT__u_isp__DOT__in_pt) nc[4]++; else nc[5]++; } }
+        if (busy) { auto *F = R; bool pm = F->frame_top__DOT__u_gpu__DOT__u_front__DOT__v1 && !F->frame_top__DOT__u_gpu__DOT__u_front__DOT__bg1 && !F->frame_top__DOT__u_gpu__DOT__u_front__DOT__hit1;
+                    bool tb = F->frame_top__DOT__u_gpu__DOT__u_front__DOT__u_tc__DOT__busy; int fs = F->frame_top__DOT__u_gpu__DOT__u_front__DOT__u_tc__DOT__fs;
+                    if (pm) fc[0]++; if (tb) fc[1]++; if (pm && tb) fc[2]++; if (fs == 1 || fs == 2) fc[3]++; if (fs == 3 || fs == 4) fc[4]++; if (!F->frame_top__DOT__u_gpu__DOT__fe_idle && !pm && !tb) fc[5]++; }
         if (busy) { if (R->frame_top__DOT__u_gpu__DOT__w_busy) gs[0]++; if (!R->frame_top__DOT__u_gpu__DOT__isp_idle) gs[1]++; if (!R->frame_top__DOT__u_gpu__DOT__fe_idle) gs[2]++; if (!R->frame_top__DOT__u_gpu__DOT__tsp_idle) gs[3]++; if (R->frame_top__DOT__u_gpu__DOT__wb_busy[0] || R->frame_top__DOT__u_gpu__DOT__wb_busy[1]) gs[4]++;
                     { bool ispb = !R->frame_top__DOT__u_gpu__DOT__isp_idle; bool tspb = !R->frame_top__DOT__u_gpu__DOT__fe_idle || !R->frame_top__DOT__u_gpu__DOT__tsp_idle || R->frame_top__DOT__u_gpu__DOT__fe_v;
                       bool wbb = R->frame_top__DOT__u_gpu__DOT__wb_busy[0] || R->frame_top__DOT__u_gpu__DOT__wb_busy[1];
@@ -89,6 +92,7 @@ int main(int argc, char **argv)
         printf("ISP commands: %llu tiles, %llu triangle-tile pairs, %llu ENDs, passes: %llu translucent, %llu punch-through, %llu opaque\n", (unsigned long long)nc[0], (unsigned long long)nc[1], (unsigned long long)nc[2], (unsigned long long)nc[3], (unsigned long long)nc[4], (unsigned long long)nc[5]);
         printf("render: %llu clocks (%.1f ms): walker %llu ISP %llu TSP front %llu TSP %llu write-back %llu; read channel owned by front end %llu walker %llu read-out %llu\n", (unsigned long long)(t_r1 - t_r0), (t_r1 - t_r0) / 1e5,
                (unsigned long long)gs[0], (unsigned long long)gs[1], (unsigned long long)gs[2], (unsigned long long)gs[3], (unsigned long long)gs[4], (unsigned long long)gs[5], (unsigned long long)gs[6], (unsigned long long)gs[7]);
+        printf("TSP front: parameter miss held %llu, texel fill busy %llu (both %llu; lines %llu, code book %llu), busy with neither %llu\n", (unsigned long long)fc[0], (unsigned long long)fc[1], (unsigned long long)fc[2], (unsigned long long)fc[3], (unsigned long long)fc[4], (unsigned long long)fc[5]);
         for (int i = 0; i < 2000; i++) tick();
     }
     if (!png.empty()) {

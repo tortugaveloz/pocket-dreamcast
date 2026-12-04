@@ -64,7 +64,7 @@ module gpu_top #(
     output logic [22:3] vm_rd_addr,
     output logic        vm_rd_burst,
     output logic        vm_rd_urgent,
-    output logic        vm_rd_long,             // the read-out's request is 32 beats (vm_rd_burst, vm_rd_v32)           // the request is the read-out's, and its FIFO is running low
+    output logic        vm_rd_long,             // the read-out's request is 32 beats (vm_rd_burst, vm_rd_v32); with address bit 3 set, 12 (the TSP's parameter record)           // the request is the read-out's, and its FIFO is running low
     output logic        vm_rd_v32,
     input  logic        vm_rd_ready,
     input  logic        vm_rd_valid,
@@ -484,7 +484,8 @@ module gpu_top #(
     wire         rq_go = rq_v;
     assign vm_rd_req   = rq_go;
     assign vm_rd_urgent = rq_go && s_v && v_vm_urgent;
-    assign vm_rd_long   = rq_go && s_v && v_vm_long;
+    // the front end's only request of the 32-bit view is a parameter record: 12 beats, a long read with address bit 3 set (dc_vmem)
+    assign vm_rd_long   = rq_go && ((s_v && v_vm_long) || (s_f && f_vm_v32));
     assign vm_rd_addr  = s_v ? v_vm_addr : s_f ? f_vm_addr : w_vm_addr;
     assign vm_rd_burst = s_v ? 1'b1 : s_f ? f_vm_burst : w_vm_burst;
     assign vm_rd_v32   = !s_f || f_vm_v32;             // textures alone are read in the 64-bit view

@@ -2,7 +2,7 @@
 // polygon's parameters, perspective-correct interpolation, the mip level, the texel addressing (tsp_texel) and the texel
 // cache with its decoders (tsp_tcache); out: one pixel a clock with everything tsp_shade takes.
 //
-// Parameters of a triangle (private format written by the TA; 12 beats of 64 bits at tag[17:0] * 32 bytes, three bursts):
+// Parameters of a triangle (private format written by the TA; 12 beats of 64 bits at tag[17:0] * 32 bytes, one read of 12 beats, dc_vmem):
 //   beat 0   [31:0] TSP instruction word        [63:32] texture control word
 //   beat 1   [26:0] C1   [53:27] A1   [63:54] Xr[9:0]
 //   beat 2   [26:0] B1   [53:27] C2   [63:54] Yr[9:0]
@@ -509,7 +509,8 @@ module tsp_front #(
     wire         grant_p = own == 2'd0 && p_req;
     wire         grant_t = own == 2'd0 && !p_req && tvm_req;
     assign vm_req   = grant_p || grant_t;
-    assign vm_addr  = grant_p ? {tag1[17:0], 2'b00} + 20'({pb, 2'b00}) : tvm_addr;
+    // the record's 12 beats in one request: address bit 3 set, and gpu_top makes it a long read (dc_vmem)
+    assign vm_addr  = grant_p ? {tag1[17:0], 2'b01} : tvm_addr;
     assign vm_burst = grant_p ? 1'b1 : tvm_burst;
     assign vm_v32   = grant_p;
     assign tvm_ready = grant_t && vm_ready;
@@ -529,11 +530,8 @@ module tsp_front #(
                 P_REQ: if (vm_ready && own == 2'd0) begin pcnt <= '0; ps <= P_DATA; end
                 P_DATA: if (vm_valid && own == 2'd1) begin
                     bw_we <= 1'b1; bw_beat <= {pb, pcnt}; bw_slot <= victim; bw_d <= vm_data;
-                    pcnt <= pcnt + 1'b1;
-                    if (vm_last) begin
-                        if (pb == 2'd2) begin ps <= P_IDLE; stag[victim] <= tag1; sv[victim] <= 1'b1; end
-                        else begin pb <= pb + 1'b1; ps <= P_REQ; end
-                    end
+                    {pb, pcnt} <= {pb, pcnt} + 4'd1;
+                    if (vm_last) begin ps <= P_IDLE; stag[victim] <= tag1; sv[victim] <= 1'b1; end
                 end
                 default: ps <= P_IDLE;
             endcase
