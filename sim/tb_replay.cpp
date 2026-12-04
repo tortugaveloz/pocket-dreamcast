@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
     top->rd_ready = rq.empty() ? 1 : 0;
     if (!rq.empty() && rq.front().due <= cyc) {
       Resp& r = rq.front();
-      top->rd_valid = 1; top->rd_data = rd64(r.addr + 8 * r.sent); top->rd_last = (r.sent == r.beats - 1); beat = true;
+      top->rd_valid = 1; top->rd_data = rd64(r.beats == 4 ? ((r.addr & ~31u) | (((r.addr >> 3) + r.sent) & 3) << 3) : (r.addr + 8 * r.sent)); top->rd_last = (r.sent == r.beats - 1); beat = true;
     }
     if (!beat) { top->rd_valid = 0; top->rd_last = 0; }
     top->clk = 0; top->eval();

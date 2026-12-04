@@ -235,12 +235,12 @@ module sh4_dcache (
   assign wb_empty = (wf_n == 4'd0) && (sq_st == SQ_IDLE) && !o_v && !w_req;
   assign busy    = (st != S_IDLE) || oci_pend;
   logic busy_hit;                               // a hit is not served while a demand fill or the invalidation sweep runs (a prefetch leaves the other lines alone)
-  assign busy_hit = ((st != S_IDLE) && !kind_pf) || oci_pend;
+  assign busy_hit = ((st != S_IDLE) && !kind_pf && !(ef && st == S_DATA)) || oci_pend;   // (an early fill's victim is invalid before its data phase)
   assign is_p4_ld = p4;
   always_comb begin
     if (is_p4_ld)      serve = 1'b1;
     else if (sel_ocr)  serve = !conflict;
-    else if (cacheable) serve = tag_hit && !conflict && !busy_hit;
+    else if (cacheable) serve = ((tag_hit && !busy_hit) || fill_hit) && !conflict;
     else               serve = ub_hit && !busy;
     // (zero for P4 addresses other than the cache-block registers, so that the core can OR its own registers in)
     m_rdata = ({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q) | ({32{sel_ub}} & ub_rd) | ({32{sel_ocr}} & ocr_q) | creg_rdata;
@@ -248,8 +248,28 @@ module sh4_dcache (
   end
   // Early release of a line fill: when three of the four beats are in, the replayed load is fetched again while the last one arrives (the load needs 8 clocks from
   // here to MEM and the beat 4 clocks; if the line were still busy the load misses again and is replayed once more).
+  // Early fill (macro DCACHE_EF): a demand fill of main RAM asks for the missing beat first (the SDRAM controller wraps the line's beats), runs like a
+  // prefetch (its victim invalidated first, made valid at the end only if no store / OCBI touched the line and no beat was lost to a store that wanted
+  // the data port) and releases the core as soon as that beat is written: the replayed load is served from the beats already in (fill_hit), hits to
+  // other lines are served meanwhile.
+`ifdef DCACHE_EF
+  localparam bit EF_EN = 1'b1;
+`else
+  localparam bit EF_EN = 1'b0;
+`endif
+  logic ef, lf;
+`ifdef PF_ALL
+  assign ef = EF_EN && kind_fill && !kind_pf;                                  // (simulation: the tests' memory is not at 0x0C000000)
+`else
+  assign ef = EF_EN && kind_fill && !kind_pf && (ms_a[28:26] == 3'b011);    // main RAM only (the SDRAM controller wraps the beats; the video memory does not)
+`endif
+  assign lf = kind_pf || ef;                  // a fill that runs beside the core
+  logic [3:0] bin, bin_q;                     // the beats of the early fill written (bin_q: as the load in MEM read the data RAM, in EX)
+  logic fhv, fhv_end;                         // the early fill's beats may be read (not spoiled; until a clock after its end)
+  logic fill_hit;
+  assign fill_hit = fhv && (ms_a[28:5] == ea_q[28:5]) && bin_q[ea_q[4:3]];
   logic er;
-  assign er   = (st == S_DATA) && kind_fill && !kind_pf && (beat == 2'd3);
+  assign er   = (st == S_DATA) && kind_fill && !kind_pf && (ef ? bin[ms_a[4:3]] : (beat == 2'd3));
   logic dm_drop;                               // the prefetch that ended brought the line the waiting load wants: nothing to fetch
   assign dm_drop = (st == S_IDLE) && pf_last_q && (dm_a[28:5] == pf_last_a);
   assign hold = (busy & ~er) | (dm_v & ~dm_drop) | (sq_st != SQ_IDLE);   // (a store-queue access replayed by the core waits for the burst too)
@@ -266,22 +286,24 @@ module sh4_dcache (
   logic trig_b;
   logic fill_w, pf_beat_lost, pf_same, pf_bad_eff, pf_last_ok, other_tag_w, pf_inval;
   assign fill_w = (st == S_DATA) && kind_fill;
-  assign pf_beat_lost = fill_w && kind_pf && rd_valid && st_commit && st_hit;
-  assign pf_same = (st != S_IDLE) && kind_pf && ((st_commit && !w_p4) || ocbi_commit) && (w_addr[28:5] == ms_a[28:5]);   // a store or OCBI to the line being prefetched
+  assign pf_beat_lost = fill_w && lf && rd_valid && st_commit && st_hit;
+  // (an early fill keeps its line through a store to it by the uncached alias: as on the chip, where the fill is over first, the line holds the
+  // old words; the beats still to come were read before the store reached the SDRAM, whose controller takes a write only after the whole burst)
+  assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || ocbi_commit) && (w_addr[28:5] == ms_a[28:5]);   // a store or OCBI to the line being prefetched
   assign pf_bad_eff = pf_bad || pf_beat_lost || pf_same;
-  assign pf_last_ok = !kind_pf || !pf_bad_eff;
+  assign pf_last_ok = !lf || !pf_bad_eff;
   assign other_tag_w = (ocbi_commit && st_hit) || (st_commit && w_oaa);
   // A store or OCBI that reads the tags (in EX) before a prefetch's last beat and commits (in MEM) right after it, to that line, saw it invalid: it updated nothing, so the line is
   // invalidated again in that clock.
-  logic pf_last_q; logic [28:5] pf_last_a; logic pf_late;
-  assign pf_late = pf_last_q && ((st_commit && !w_p4) || ocbi_commit) && (w_addr[28:5] == pf_last_a);
-  assign pf_inval = (st == S_RD) && kind_pf && !pf_invd && !other_tag_w;         // the victim of the prefetch is invalidated first
+  logic pf_last_q, pf_last_k; logic [28:5] pf_last_a; logic pf_late;
+  assign pf_late = pf_last_q && ((st_commit && !w_p4 && (pf_last_k || w_cacheable)) || ocbi_commit) && (w_addr[28:5] == pf_last_a);
+  assign pf_inval = (st == S_RD) && lf && !pf_invd && !other_tag_w;         // the victim of the prefetch is invalidated first
   always_comb begin
     tag_we = 1'b0; tag_wa = (fill_w || st == S_INV || pf_inval) ? ms_a[13:5] : w_addr[13:5]; tag_wd = {fill_w, fill_tag};   // (pf_late: the store's line is w_addr's)
     dw_en_ev = 1'b0; dw_en_od = 1'b0; dw_wa = {w_addr[13:5], w_addr[4:3]};
     dw_wd_ev = w_data; dw_wd_od = w_data; dw_be_ev = w_be; dw_be_od = w_be;
     pfb_we = 1'b0; pfb_wa = ea_q[13:5]; pfb_wd = 1'b0;
-    if (fill_w && !(kind_pf && st_commit && st_hit)) begin
+    if (fill_w && !(lf && st_commit && st_hit)) begin
       dw_wa = {fill_idx, beat}; dw_wd_ev = rd_data[31:0]; dw_wd_od = rd_data[63:32]; dw_be_ev = 4'hF; dw_be_od = 4'hF;
       dw_en_ev = rd_valid; dw_en_od = rd_valid;
       tag_we = rd_valid && rd_last && pf_last_ok;
@@ -356,9 +378,9 @@ module sh4_dcache (
   logic        o_v, o_burst, o_last; logic [28:0] o_addr; logic [63:0] o_data; logic [7:0] o_be;
   logic        load_o, take;
   always_comb begin
-    rd_req   = (st == S_RD) && (!kind_pf || pf_invd);                  // (a prefetch asks once its victim is invalidated)
+    rd_req   = (st == S_RD) && (!lf || pf_invd);                       // (a prefetch or an early fill asks once its victim is invalidated)
     rd_pf    = kind_pf;
-    rd_addr  = {ms_a[28:5], kind_fill ? 3'd0 : ms_a[4:2], 2'd0};      // (bit 2: the half wanted of a single read)
+    rd_addr  = {ms_a[28:5], kind_fill ? (ef ? {ms_a[4:3], 1'b0} : 3'd0) : ms_a[4:2], 2'd0};      // (bit 2: the half wanted of a single read; an early fill: the beat wanted first)
     rd_burst = kind_fill;
     if (sq_active) begin
       c_v = 1'b1; c_addr = {sq_dest, sq_k, 3'b000}; c_data = {bq_hi_q, bq_lo_q}; c_be = 8'hFF; c_burst = 1'b1; c_last = (sq_st == SQ_B3);
@@ -387,7 +409,7 @@ module sh4_dcache (
     if (rst) begin
       st <= S_IDLE; oci_pend <= 1'b0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
       ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0;
-      wf_hi <= 1'b0; sq_nz <= 1'b0; kind_pf <= 1'b0; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0; pf_last_q <= 1'b0; dm_v <= 1'b0;
+      fhv <= 1'b0; bin <= 4'd0; wf_hi <= 1'b0; sq_nz <= 1'b0; kind_pf <= 1'b0; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0; pf_last_q <= 1'b0; dm_v <= 1'b0;
     end else begin
       // write buffer
       if (push) wf_w <= wf_w + 3'd1;
@@ -440,16 +462,20 @@ module sh4_dcache (
       endcase
       // prefetch bookkeeping
       pf_rdy <= pf_v;
-      pf_last_q <= fill_w && kind_pf && rd_valid && rd_last && pf_last_ok; pf_last_a <= ms_a[28:5];
+      pf_last_q <= fill_w && lf && rd_valid && rd_last && pf_last_ok; pf_last_a <= ms_a[28:5]; pf_last_k <= kind_pf;
       if (pf_v && pf_rdy && pf_present) pf_v <= 1'b0;                                                   // (the candidate is in the cache already)
-      if (kind_pf && st != S_IDLE && (pf_same || pf_beat_lost)) pf_bad <= 1'b1;
+      if (lf && st != S_IDLE && (pf_same || pf_beat_lost)) pf_bad <= 1'b1;
+      // the early fill's beats
+      bin_q <= bin; fhv_end <= fill_w && rd_valid && rd_last;
+      if (fill_w && rd_valid && !(lf && st_commit && st_hit)) bin[beat] <= 1'b1;
+      if (fhv_end || (lf && st != S_IDLE && (pf_same || pf_beat_lost))) fhv <= 1'b0;
       if (m_miss && cacheable && !tag_hit && !conflict && kind_pf && st != S_IDLE && !dm_v) begin dm_v <= 1'b1; dm_a <= ea_q[28:0]; end
       if (trig_b) begin pf_v <= 1'b1; pf_a <= ea_q[28:5] + 24'd1; pf_rdy <= 1'b0; end                      // (the first use of a prefetched line)
       // miss machine
       case (st)
         S_IDLE: begin
           if (oci_pend && !(creg_we && creg_addr == 32'hFF00001C)) begin st <= S_INV; ms_a[13:5] <= 9'd0; oci_pend <= 1'b0; end
-          else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; ms_a <= ea_q[28:0]; end
+          else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; ms_a <= ea_q[28:0]; pf_bad <= 1'b0; pf_invd <= 1'b0; end
           else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ms_a <= ea_q[28:0]; ub_slot <= ub_rp; end
           else if (dm_v) begin
             dm_v <= 1'b0;
@@ -461,7 +487,7 @@ module sh4_dcache (
         end
         S_WAIT: if (wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v) st <= S_RD;
         S_RD:   if (pf_inval) pf_invd <= 1'b1;
-                else if (rd_req && rd_ready) begin st <= S_DATA; beat <= 2'd0; end
+                else if (rd_req && rd_ready) begin st <= S_DATA; beat <= ef ? ms_a[4:3] : 2'd0; bin <= 4'd0; fhv <= ef; end
         S_DATA: if (rd_valid) begin
           if (kind_fill) begin
             beat <= beat + 2'd1;

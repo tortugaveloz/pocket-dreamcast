@@ -5,6 +5,7 @@
 //   +dump=<file> +dumpbase=<hex> +dumplen=<hex>   write a memory range at exit
 //   +maxcyc=<n>      cycle limit
 //   +ilat=<n>        random extra bus read latency 0..n cycles (and gaps between beats)
+//   +bgap=<n>        a read beat at most every n clocks (the SDRAM controller: 4)
 //   +dwait=<pct>     loads miss in a toy 8-line cache (replayed after a few cycles of fill), lines are invalidated at dwait/4 percent per cycle, and (half of dwait) of cycles with the store path full
 //   +be              big-endian
 //   +trace           print retired-instruction trace summary every 1000 cycles
@@ -38,7 +39,7 @@ int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   std::string img; uint32_t base = 0x00400000, entry = 0; bool have_entry = false;
   std::string dumpf; uint32_t dumpbase = 0, dumplen = 0;
-  uint64_t maxcyc = 2000000; int ilat = 0, dwait = 0; bool be = false, verbose = false, cache = false;
+  uint64_t maxcyc = 2000000; int ilat = 0, dwait = 0, bgap = 1; uint64_t last_beat = 0; bool be = false, verbose = false, cache = false;
   uint32_t irq_cycle = 0, irq_lvl = 0, irq_code = 0; bool nmi = false;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -50,6 +51,7 @@ int main(int argc, char** argv) {
     else if (a.rfind("+maxcyc=", 0) == 0) maxcyc = strtoull(a.c_str() + 8, 0, 10);
     else if (a.rfind("+ilat=", 0) == 0) ilat = atoi(a.c_str() + 6);
     else if (a.rfind("+dwait=", 0) == 0) dwait = atoi(a.c_str() + 7);
+    else if (a.rfind("+bgap=", 0) == 0) bgap = atoi(a.c_str() + 6);
     else if (a.rfind("+seed=", 0) == 0) lcg_s ^= strtoull(a.c_str() + 6, 0, 10) * 0x9E3779B97F4A7C15ull;
     else if (a.rfind("+irq=", 0) == 0) sscanf(a.c_str() + 5, "%u,%x,%x", &irq_cycle, &irq_lvl, &irq_code);
     else if (a == "+nmi") nmi = true;
@@ -110,10 +112,10 @@ int main(int argc, char** argv) {
     bool beat = false;
     if (!rq.empty() && rq.front().due <= cyc) {
       RdOp& r = rq.front();
-      if (!(ilat && (rnd() % 4) == 0)) {            // occasional gaps between beats
-        uint64_t d; memcpy(&d, &mem[(r.addr & (MEMSZ - 1)) + 8 * r.sent], 8);
+      if (!(ilat && (rnd() % 4) == 0) && cyc - last_beat >= (uint64_t)bgap) {            // occasional gaps between beats; +bgap=N: a beat at most every N clocks (the SDRAM: 4)
+        uint64_t d; memcpy(&d, &mem[r.beats == 4 ? ((r.addr & (MEMSZ - 1) & ~31u) | (((r.addr >> 3) + r.sent) & 3) << 3) : ((r.addr & (MEMSZ - 1)) + 8 * r.sent)], 8);   // (a burst wraps in its line)
         top->rd_valid = 1; top->rd_data = d; top->rd_last = (r.sent == r.beats - 1);
-        beat = true;
+        beat = true; last_beat = cyc;
       }
     }
     if (!beat) { top->rd_valid = 0; top->rd_last = 0; }

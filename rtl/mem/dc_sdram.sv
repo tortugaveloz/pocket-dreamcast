@@ -391,7 +391,7 @@ module dc_sdram #(
                 q_h <= q_h + 2'd1;
                 if (q_h == 2'd3) begin
                     if (q_nb != 2'd0) begin
-                        q_nb <= q_nb - 2'd1; q_m[7:0] <= q_m[7:0] + 8'd1;
+                        q_nb <= q_nb - 2'd1; q_m[1:0] <= q_m[1:0] + 2'd1;     // (the line's beats wrap: a read may start at the beat it needs first)
                     end else q_run <= 1'b0;
                 end
             end
