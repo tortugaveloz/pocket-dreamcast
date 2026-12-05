@@ -163,6 +163,7 @@ module dc_g1_old (
     logic [1:0]  soffb;                         // beats before the data in the raw sector (0, 2, 3)
     logic [23:0] win_lo;
     logic [6:0]  win_n;                         // the window of the ring: sectors win_lo ... win_lo + win_n - 1
+    logic        nw;                            // G_NEED's first clock has passed
     logic [20:0] dma_w;
     logic [7:0]  ses_n;
 
@@ -288,6 +289,7 @@ module dc_g1_old (
         // ---- the disc information, once
         if (disc_present && !pres_q && g == G_IDLE) begin br_go <= 1'b1; br_a <= INFO_B + 21'(24'h400 >> 3); g <= G_INFO; end
         // ---- the sequencer
+        if (g != G_NEED) nw <= 1'b0;                   // (G_NEED's wait starts over at every entry, whatever left it)
         case (g)
             G_INFO: if (br_v) begin dtype <= br_q[7:0]; ntoc <= br_q[15:8]; nsess <= br_q[23:16]; secnum <= br_q[7:0] | 8'h02; g <= G_IDLE; end
             G_DEC: begin
@@ -360,7 +362,8 @@ module dc_g1_old (
                 else g <= G_CHUNK;
             end
             // sectors: is the next one in the ring?
-            G_NEED: begin
+            G_NEED: if (!nw) nw <= 1'b1; else begin
+                nw <= 1'b0;
                 if (scnt == 16'd0) begin
                     if (dflag) begin dma_busy <= 1'b0; dma_go <= 1'b0; irq_dma <= 1'b1; end
                     finish(8'd0);
@@ -399,7 +402,7 @@ module dc_g1_old (
 `ifdef DBG_RBK
             rb_s <= 2'd0; rb_ab <= 1'b0;
 `endif
-            dwt <= 1'b0; g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
+            dwt <= 1'b0; nw <= 1'b0; g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
             nien <= 1'b0; intrq <= 1'b0; dma_en <= 1'b0; dma_go <= 1'b0; dma_busy <= 1'b0; dma_a <= '0; dma_len <= '0; gd_lend <= '0; dma_dir <= 1'b0;
             win_lo <= '0; win_n <= '0; dtype <= 8'd0; ntoc <= 8'd0; nsess <= 8'd0; pres_q <= 1'b0; m_wr_req <= 1'b0; dma_w <= '0;
         end
