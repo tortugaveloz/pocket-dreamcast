@@ -66,6 +66,10 @@ TA = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_ta_pkg.sv ../../rtl/gpu/gpu_t
 ta: build_tart/Vgpu_ta
 build_tart/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
 	$(VERILATOR) $(VFLAGS) --top-module gpu_ta --Mdir build_tart $(TA) tb_ta.cpp
+# tan: the TA without modifier volumes (MODVOL = 0, as the Pocket builds it): the volume lists are lists of no blocks
+tan: build_tan/Vgpu_ta
+build_tan/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
+	$(VERILATOR) $(VFLAGS) --top-module gpu_ta -GMODVOL=0 -CFLAGS -DNOMODVOL --Mdir build_tan $(TA) tb_ta.cpp
 tatrace: $(TA) tb_ta.cpp ta_model.h
 	$(VERILATOR) $(VFLAGS) -DTA_TRACE --top-module gpu_ta --Mdir build_tatr $(TA) tb_ta.cpp
 

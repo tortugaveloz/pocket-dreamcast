@@ -260,6 +260,9 @@ int main(int argc, char **argv) {
     // ---- +ta=1: the scene as the tile accelerator's parameters
     std::vector<uint8_t> tamem;
     tam::TA tam1, tam2;
+#ifdef NOMODVOL
+    tam1.nomv = tam2.nomv = true;
+#endif
     std::vector<uint32_t> strm1, strm2;
     std::vector<std::pair<int, int>> ttile;
     // with a clip rectangle, the first two tiles are the ones with its far and near corners (on the screen)
@@ -589,7 +592,7 @@ int main(int argc, char **argv) {
                     auto lp0 = [&](int l) {
                         if (!tam1.opbn(l) || !tam1.irq[l]) return 0x80000000u | (uint32_t)I(0, 0x7FFFFF);
                         uint32_t a = tam1.ol_base;
-                        for (int k = 0; k < l; k++) a += tam1.opbn(k) * 300 * 4;
+                        for (int k = 0; k < l; k++) a += tam1.opbn_raw(k) * 300 * 4;
                         return a + (uint32_t)(w.ty * 20 + w.tx) * tam1.opbn(l) * 4;
                     };
                     w32(ra + 4, lp0(0)); w32(ra + 8, lp0(1)); w32(ra + 12, lp0(2)); w32(ra + 16, 0x80000000u);

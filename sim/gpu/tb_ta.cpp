@@ -103,6 +103,9 @@ int main(int argc, char **argv) {
     rng.seed(seed);
     std::vector<uint8_t> mm(8 << 20), mr(8 << 20);
     tam::TA m; m.mem = &mm;
+#ifdef NOMODVOL
+    m.nomv = true;                              // (gpu_ta built with MODVOL = 0)
+#endif
     Vgpu_ta *d = new Vgpu_ta;
     long clk = 0, fails = 0, tris = 0, busy_clk = 0;
     int irq[5] = {0, 0, 0, 0, 0};

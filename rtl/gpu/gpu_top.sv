@@ -691,7 +691,7 @@ module gpu_top #(
     logic [7:0]  tw_be;
     logic [7:0] ta_dbg;
     assign dbg_g = {rd_own, f_vm_req, w_vm_req, v_vm_req, v_vm_urgent, wsel_ta, wb_req, t_req, y_req, vm_wr_ready, 5'd0};
-    gpu_ta u_ta (.clk, .rst, .r_ol_base(r_ta_ol_base[22:2]), .r_ol_limit(r_ta_ol_limit[22:2]), .r_isp_base(r_ta_isp_base),
+    gpu_ta #(.MODVOL(MODVOL)) u_ta (.clk, .rst, .r_ol_base(r_ta_ol_base[22:2]), .r_ol_limit(r_ta_ol_limit[22:2]), .r_isp_base(r_ta_isp_base),
         .r_isp_limit({1'b0, r_ta_isp_limit[22:7]}), .r_next_opb_init(r_ta_opb_init[22:2]), .r_clip_x(r_ta_clip_x),
         .r_clip_y(r_ta_clip_y), .r_alloc(r_ta_alloc), .r_alloc_down(r_ta_down), .list_init(ta_list_init),
         .list_cont(ta_list_cont), .next_opb(ta_next_opb), .itp(ta_itp), .dbg(ta_dbg),

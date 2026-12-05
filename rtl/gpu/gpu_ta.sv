@@ -10,7 +10,10 @@
 // rounding shift with saturation that writes the result back; a serial divider gives the reciprocal of the triangle's
 // determinant. A micro-program (tools/gen_ta_ucode.py -> gpu_ta_pkg.sv) issues one operation a clock; a result is
 // readable TA_DEP clocks after its operation.
-module gpu_ta import gpu_ta_pkg::*; (
+module gpu_ta import gpu_ta_pkg::*; #(
+    parameter bit MODVOL = 1'b1                 // 0: no modifier volumes (gpu_top MODVOL): their lists are taken as lists of no blocks (TA_ALLOC_CTRL 0): the
+                                                // parameters are read and dropped, nothing is written, the list's end interrupt is raised
+) (
     input  logic        clk,
     input  logic        rst,
     // registers (already cut to the 8 MiB)
@@ -57,10 +60,11 @@ module gpu_ta import gpu_ta_pkg::*; (
     logic [3:0]  ucy0, ucy1;
     logic [1:0]  vslot, nvc;                    // the incoming vertex's slot; vertices of the strip so far (saturating)
     logic        par;
-    wire         mv_list = list_open && (list == 3'd1 || list == 3'd3);
+    wire         mv_list_p = list_open && (list == 3'd1 || list == 3'd3);       // a volume list: the parameters' sizes
+    wire         mv_list = MODVOL && mv_list_p;                                  // its triangles are made
     wire  [1:0]  opb_code = r_alloc[2 * list +: 2];
     logic [5:0]  opb_n;                         // registered: a clock after the list is chosen (M_OPEN0 comes before any use)
-    always_ff @(posedge clk) opb_n <= opb_code == 0 ? 6'd0 : (6'd4 << opb_code);
+    always_ff @(posedge clk) opb_n <= (opb_code == 0 || (!MODVOL && (list == 3'd1 || list == 3'd3))) ? 6'd0 : (6'd4 << opb_code);
 
     // ---------------------------------------------------------------- input: a word a clock into the scratch RAM
     typedef enum logic [3:0] { M_IN, M_GO, M_OPEN0, M_OPEN1, M_OPEN2, M_PROG, M_PWAIT, M_TRI, M_TWAIT, M_EMIT, M_EWAIT, M_BIN, M_NEXT, M_CLOSE } mst_t;
@@ -74,9 +78,9 @@ module gpu_ta import gpu_ta_pkg::*; (
     logic        drained, seq_vdone, seq_reset;
     wire  [31:0] w0 = ta_data[31:0];
     wire  [2:0]  w0_pt = w0[31:29], w0_list = w0[26:24];
-    wire         w0_mv = list_open ? mv_list : (w0_list == 3'd1 || w0_list == 3'd3);
+    wire         w0_mv = list_open ? mv_list_p : (w0_list == 3'd1 || w0_list == 3'd3);
     wire         w0_64 = w0_pt == 3'd4 ? (!w0_mv && w0[5:4] == 2'd2 && ((w0[3] && w0[2]) || w0[6])) :
-                         w0_pt == 3'd7 ? (mv_list || is_sprite || (g_tex && (g_ct == 2'd1 || g_vol))) : 1'b0;
+                         w0_pt == 3'd7 ? (mv_list_p || is_sprite || (g_tex && (g_ct == 2'd1 || g_vol))) : 1'b0;
     assign dbg = {mst, hi_pend, pk_done, drained, seq_vdone};
     // A strip's next vertex parameter may come in while the triangle before it is entered in the tiles' lists (ovl: binning does
     // not read the scratch RAM nor the state a vertex parameter sets; the strip's bookkeeping was done when the record ended).
@@ -725,7 +729,7 @@ module gpu_ta import gpu_ta_pkg::*; (
             end
             M_OPEN1: begin
                 t_we <= 1'b1; t_wd <= {cp, opb_n}; cp <= cp + {15'b0, opb_n};
-                mst <= M_OPEN2;
+                mst <= opb_n == 6'd0 ? M_PROG : M_OPEN2;        // (a list of no blocks takes no entries: its tiles are not set up, as its end writes none)
             end
             M_OPEN2: begin
                 if (sweep_last) mst <= M_PROG;

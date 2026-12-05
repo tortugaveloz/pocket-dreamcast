@@ -139,7 +139,9 @@ struct TA {
     void w32(uint32_t a, uint32_t v) { for (int b = 0; b < 4; b++) (*mem)[(a + b) & 0x7FFFFF] = (uint8_t)(v >> (8 * b)); }
     int tw() const { return (glob_clip & 63) + 1; }
     int th() const { return ((glob_clip >> 16) & 15) + 1; }
-    int opbn(int l) const { int c = (alloc >> (4 * l)) & 3; return c ? 4 << c : 0; }
+    bool nomv = false;                          // the TA built with MODVOL = 0: the volume lists are taken as lists of no blocks
+    int opbn_raw(int l) const { int c = (alloc >> (4 * l)) & 3; return c ? 4 << c : 0; }      // the layout of the lists' first blocks (as software sets it)
+    int opbn(int l) const { return (nomv && (l == 1 || l == 3)) ? 0 : opbn_raw(l); }
     // (the vertex format of the last global parameter stays, but not its being a sprite: only seen with vertices sent
     // before any accepted global parameter)
     void list_init() { next_opb = next_opb_init >> 2; itp = (isp_base + 127) >> 7; list = -1; nv = 0; have = 0; is_sprite = false; v_any = false; }
@@ -147,7 +149,7 @@ struct TA {
     void open(int l) {
         list = l; nv = 0; v_any = false;
         uint32_t p = ol_base >> 2;
-        for (int k = 0; k < l; k++) p += opbn(k) * tw() * th();
+        for (int k = 0; k < l; k++) p += opbn_raw(k) * tw() * th();
         for (int y = 0; y < th(); y++) for (int x = 0; x < tw(); x++) { ptr[y * 64 + x] = p; left[y * 64 + x] = opbn(l); p += opbn(l); }
     }
     void close() {
