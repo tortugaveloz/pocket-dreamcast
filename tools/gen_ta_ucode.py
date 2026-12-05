@@ -95,50 +95,60 @@ for k in range(3): f2i(p, P(1 + 3 * k), 'XY', S(k, X)); f2i(p, P(2 + 3 * k), 'XY
 p.end()
 
 # ---- a triangle. Roles 1 and 2 are exchanged from slot 6 on when the determinant is negative.
-p = Prog('TRI')
-p.op(a=R(1, X), b=R(0, X), c=R(2, Y), d=R(0, Y), sp='CAPA')                                  # 0
-p.op(a=R(1, Y), b=R(0, Y), c=R(2, X), d=R(0, X), acc='SUB', sp='CAPB')                       # 1
-p.op(acc='ABS', post='NORM', w=T['DM'], sp='SWAP')                                           # 2  |d|; the divider starts
-p.op(a=R(2, X), b=R(1, X), c=R(2, Y), d=R(1, Y), sp='CAPC')                                  # 3
-p.op(a=R(0, Z), b=R(1, Z), c=R(2, Z), sp='EZ', cond='NOT_T2'); rom[-1]['ben'] = 0            # 4  the block exponent
-p.until(6)
-for k in range(3):                                                                           # 6..8 block-fixed 1/w; the box
-    p.op(a=R(k, Z), am='FLTZ', cm='FOUR', c=R(k, X), d=R(k, Y), post='FIX', fx='ZB', w=R(k, ZB), box=1,
-         cond='NOT_T2' if k else 'ALWAYS'); rom[-1]['den'] = 0
-p.op(a=R(0, X), am='CEN', c=R(2, Y), d=R(0, Y))                                              # 9
-p.op(a=R(0, Y), am='CEN', c=R(2, X), d=R(0, X), acc='SUB', post='NORM', w=T['N1'])
-p.op(a=R(0, Y), am='CEN', c=R(1, X), d=R(0, X))
-p.op(a=R(0, X), am='CEN', c=R(1, Y), d=R(0, Y), acc='SUB', post='NORM', w=T['N2'])           # 12
-p.until(14); p.op(kind='CHK', lane=0)           # nothing to draw: stop (a sprite's first half goes on to slot 22)
-p.until(8 + DEP)                                # 17
-p.op(a=R(1, ZB), b=R(0, ZB), c=R(2, Y), d=R(0, Y))
-p.op(a=R(2, ZB), b=R(0, ZB), c=R(1, Y), d=R(0, Y), acc='SUB', post='NORM', w=T['NX'])
-p.op(a=R(2, ZB), b=R(0, ZB), c=R(1, X), d=R(0, X))
-p.op(a=R(1, ZB), b=R(0, ZB), c=R(2, X), d=R(0, X), acc='SUB', post='NORM', w=T['NY'])        # 20
-p.op(a=S(0, ZB), b=S(1, ZB), cm='ONE', cond='SPR1')                                          # the sprite's fourth corner
-p.op(a=S(2, ZB), cm='ONE', acc='ADD', post='FIX', fx='ZD', w=S(3, ZB), cond='SPR1')          # 22
-p.op(kind='CHK', lane=1)
-p.until(29); p.op(post='DIV', w=T['RR'])        # 29: the reciprocal of |d| is ready at this operation's write
-p.until(29 + DEP)                               # 38
-p.op(a=R(1, ZB), c=T['RR'], post='NORM', w=T['Q1'])
-p.op(a=R(2, ZB), c=T['RR'], post='NORM', w=T['Q2'])
-p.op(a=T['NX'], c=T['RR'], post='FIX', fx='DZ', w=T['DZX'])
-p.op(a=T['NY'], c=T['RR'], post='FIX', fx='DZ', w=T['DZY'])
-p.until(38 + DEP)                               # 47
-p.op(a=R(2, Y), b=R(0, Y), c=T['Q1'], post='FIX', fx='AB', w=T['A1'])
-p.op(a=R(0, X), b=R(2, X), c=T['Q1'], post='FIX', fx='AB', w=T['B1'])
-p.op(a=R(0, Y), b=R(1, Y), c=T['Q2'], post='FIX', fx='AB', w=T['A2'])
-p.op(a=R(1, X), b=R(0, X), c=T['Q2'], post='FIX', fx='AB', w=T['B2'])
-p.op(a=T['N1'], c=T['Q1'], post='FIX', fx='C', w=T['C1'])
-p.op(a=T['N2'], c=T['Q2'], post='FIX', fx='C', w=T['C2'])
-p.op(post='KFIN', lastc=1)                      # 53: without a texture this is all
-p.until(50 + DEP)                               # 59: the mip level's constant
-for f in (U, V):
-    p.op(a=T['A1'], c=R(1, f), d=R(0, f), cm='W25')
-    p.op(a=T['A2'], c=R(2, f), d=R(0, f), cm='W25', acc='ADD', post='LOG')
-    p.op(a=T['B1'], c=R(1, f), d=R(0, f), cm='W25')
-    p.op(a=T['B2'], c=R(2, f), d=R(0, f), cm='W25', acc='ADD', post='LOG')
-p.op(post='KFIN'); p.end()
+def tri(name, dv):
+    p = Prog(name)
+    p.op(a=R(1, X), b=R(0, X), c=R(2, Y), d=R(0, Y), sp='CAPA')                                  # 0
+    p.op(a=R(1, Y), b=R(0, Y), c=R(2, X), d=R(0, X), acc='SUB', sp='CAPB')                       # 1
+    p.op(acc='ABS', post='NORM', w=T['DM'], sp='SWAP')                                           # 2  |d|; the divider starts
+    p.op(a=R(2, X), b=R(1, X), c=R(2, Y), d=R(1, Y), sp='CAPC')                                  # 3
+    p.op(a=R(0, Z), b=R(1, Z), c=R(2, Z), sp='EZ', cond='NOT_T2'); rom[-1]['ben'] = 0            # 4  the block exponent
+    p.until(6)
+    for k in range(3):                                                                           # 6..8 block-fixed 1/w; the box
+        p.op(a=R(k, Z), am='FLTZ', cm='FOUR', c=R(k, X), d=R(k, Y), post='FIX', fx='ZB', w=R(k, ZB), box=1,
+             cond='NOT_T2' if k else 'ALWAYS'); rom[-1]['den'] = 0
+    p.op(a=R(0, X), am='CEN', c=R(2, Y), d=R(0, Y))                                              # 9
+    p.op(a=R(0, Y), am='CEN', c=R(2, X), d=R(0, X), acc='SUB', post='NORM', w=T['N1'])
+    p.op(a=R(0, Y), am='CEN', c=R(1, X), d=R(0, X))
+    p.op(a=R(0, X), am='CEN', c=R(1, Y), d=R(0, Y), acc='SUB', post='NORM', w=T['N2'])           # 12
+    p.until(14); p.op(kind='CHK', lane=0)           # nothing to draw: stop (a sprite's first half goes on to slot 22)
+    def div():                                      # the reciprocal of |d| is ready at this operation's write (the divider's last step is before its stage 7)
+        p.until(dv); p.op(post='DIV', w=T['RR'])
+    if dv < 8 + DEP: div()
+    p.until(8 + DEP)                                # 17
+    p.op(a=R(1, ZB), b=R(0, ZB), c=R(2, Y), d=R(0, Y))
+    p.op(a=R(2, ZB), b=R(0, ZB), c=R(1, Y), d=R(0, Y), acc='SUB', post='NORM', w=T['NX'])
+    p.op(a=R(2, ZB), b=R(0, ZB), c=R(1, X), d=R(0, X))
+    p.op(a=R(1, ZB), b=R(0, ZB), c=R(2, X), d=R(0, X), acc='SUB', post='NORM', w=T['NY'])        # 20
+    p.op(a=S(0, ZB), b=S(1, ZB), cm='ONE', cond='SPR1')                                          # the sprite's fourth corner
+    p.op(a=S(2, ZB), cm='ONE', acc='ADD', post='FIX', fx='ZD', w=S(3, ZB), cond='SPR1')          # 22
+    p.op(kind='CHK', lane=1)
+    if dv >= 8 + DEP: div()
+    q = dv + DEP
+    p.until(q)
+    p.op(a=R(1, ZB), c=T['RR'], post='NORM', w=T['Q1'])
+    p.op(a=R(2, ZB), c=T['RR'], post='NORM', w=T['Q2'])
+    p.until(max(q + 2, 18 + DEP))                   # (NX: slot 18)
+    p.op(a=T['NX'], c=T['RR'], post='FIX', fx='DZ', w=T['DZX'])
+    p.until(max(q + 3, 20 + DEP))                   # (NY: slot 20)
+    p.op(a=T['NY'], c=T['RR'], post='FIX', fx='DZ', w=T['DZY'])
+    a0 = max(q + DEP, p.slot)
+    p.until(a0)
+    p.op(a=R(2, Y), b=R(0, Y), c=T['Q1'], post='FIX', fx='AB', w=T['A1'])
+    p.op(a=R(0, Y), b=R(1, Y), c=T['Q2'], post='FIX', fx='AB', w=T['A2'])
+    p.op(a=R(0, X), b=R(2, X), c=T['Q1'], post='FIX', fx='AB', w=T['B1'])
+    p.op(a=R(1, X), b=R(0, X), c=T['Q2'], post='FIX', fx='AB', w=T['B2'])
+    p.op(a=T['N1'], c=T['Q1'], post='FIX', fx='C', w=T['C1'])
+    p.op(a=T['N2'], c=T['Q2'], post='FIX', fx='C', w=T['C2'])
+    p.op(post='KFIN', lastc=1)                      # without a texture this is all
+    p.until(a0 + DEP)                               # the mip level's constant (A1, A2, B1, B2 in the order they are read)
+    for f in (U, V):
+        p.op(a=T['A1'], c=R(1, f), d=R(0, f), cm='W25')
+        p.op(a=T['A2'], c=R(2, f), d=R(0, f), cm='W25', acc='ADD', post='LOG')
+        p.op(a=T['B1'], c=R(1, f), d=R(0, f), cm='W25')
+        p.op(a=T['B2'], c=R(2, f), d=R(0, f), cm='W25', acc='ADD', post='LOG')
+    p.op(post='KFIN'); p.end()
+# the divider gives two bits a clock with TA_DIV4 (gpu_ta): its result is there 13 clocks sooner
+tri('TRI', 29); tri('TRI4', 16)
 
 # ---- the record's beats (fx = the beat)
 p = Prog('EMIT')

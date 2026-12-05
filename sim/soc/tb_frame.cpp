@@ -68,6 +68,7 @@ int main(int argc, char **argv)
                     if (R->frame_top__DOT__u_gpu__DOT__rd_own == 1) gs[5]++; else if (R->frame_top__DOT__u_gpu__DOT__rd_own == 2) gs[6]++; else if (R->frame_top__DOT__u_gpu__DOT__rd_own == 3) gs[7]++; }
     };
     uint64_t t_ta0 = 0, t_ta1 = 0, t_taidle = 0, t_r0 = 0, t_r1 = 0, ta_stall = 0;
+    uint64_t tsh[16] = {0}, ntri = 0; int pst = 0;
     if (mode & 1) {
         regw(0x144, 0x80000000u); for (int i = 0; i < 20; i++) tick();
         t_ta0 = cyc; size_t k = 0;
@@ -76,13 +77,16 @@ int main(int argc, char **argv)
             half(0, (cyc & 1) ? 1 : 0); bool rdy = m->ta_ready;
             half(1, (cyc & 1) ? 0 : 1); cyc++;
             if (rdy) k++; else ta_stall++;
+            { int st = R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__mst; tsh[st & 15]++; if (st == 7 && pst != 7) ntri++; pst = st; }
             if (cyc - t_ta0 > 400000000) { printf("TA stream did not finish\n"); break; }
         }
         m->ta_valid = 0; t_ta1 = cyc;
-        int idle = 0; while (idle < 50) { tick(); if (R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__busy || !R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__drained) idle = 0; else idle++; }
+        int idle = 0; while (idle < 50) { tick(); { int st = R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__mst; tsh[st & 15]++; if (st == 7 && pst != 7) ntri++; pst = st; } if (R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__busy || !R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__drained) idle = 0; else idle++; }
         t_taidle = cyc - 50;
         printf("TA: %zu beats in %llu clocks (the last accepted after %llu), idle %llu clocks after it; %.1f clocks a 32-byte parameter\n", nta, (unsigned long long)(t_ta1 - t_ta0), (unsigned long long)(t_ta1 - t_ta0), (unsigned long long)(t_taidle - t_ta1), (double)(t_taidle - t_ta0) / (nta / 4.0));
     }
+    if (mode & 1) { const char *nm[14] = {"IN","GO","OPEN0","OPEN1","OPEN2","PROG","PWAIT","TRI","TWAIT","EMIT","EWAIT","BIN","NEXT","CLOSE"};
+        printf("TA states (%llu triangles):", (unsigned long long)ntri); for (int i = 0; i < 14; i++) printf(" %s %llu", nm[i], (unsigned long long)tsh[i]); printf("\n"); }
     if (mode & 2) {
         regw(0x014, 1); t_r0 = cyc;
         while (!m->irq_render_done && cyc - t_r0 < 400000000) { tick(); observe(); }
