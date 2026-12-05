@@ -121,15 +121,17 @@ module gpu_fbread #(
     // beats in the FIFO, counted when they are taken from the channel (a clock before they are written), so that `room`
     // is right in the clock after a burst's last beat
     wire [AW:0] cnt_n = cnt + (push ? (AW+1)'(1) : (AW+1)'(0)) - (pop ? (AW+1)'(1) : (AW+1)'(0));
+    wire [AW:0] cnt_q = cnt - (pop ? (AW+1)'(1) : (AW+1)'(0));          // = cnt_n without the push (never below 0: pop only with a beat in)
     assign vm_req  = st == F_REQ && (lg ? room_l : room) && !f_start;
     assign vm_long = lg;
     assign vm_addr = ba;
     always_ff @(posedge clk) begin
         fw_we <= push;
         fw_d  <= {b_last && lines == 0 && (rep || !r_ld), b_last, !(b_last && !le[0]), !(first && la[0]), vm_data};
-        room  <= cnt_n <= (AW+1)'(FD - 4);
-        room_l <= cnt_n <= (AW+1)'(FD - 36);
-        vm_urgent <= st != F_IDLE && cnt_n < (AW+1)'(URG);
+        // (the compares for both values of push, push picks last: the channel's owner -> push -> the count -> the compares was a path)
+        room  <= push ? (cnt_q <= (AW+1)'(FD - 5))  : (cnt_q <= (AW+1)'(FD - 4));
+        room_l <= push ? (cnt_q <= (AW+1)'(FD - 37)) : (cnt_q <= (AW+1)'(FD - 36));
+        vm_urgent <= st != F_IDLE && (push ? (cnt_q < (AW+1)'(URG - 1)) : (cnt_q < (AW+1)'(URG)));
         if (flush) f_start <= 1'b1;
         case (st)
             F_LINE: begin le <= la + 21'(r_xs); ba <= la[20:1]; first <= 1'b1; ldone_f <= 1'b0; st <= F_ASK; end

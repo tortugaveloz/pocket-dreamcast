@@ -351,6 +351,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
         for (int i = 0; i <= 54; i++) if (v[i] != v[55]) lsc = 6'(54 - i);
     endfunction
     wire  [2:0]  usz = tsp[5:3], vsz = tex[31] ? tsp[5:3] : tsp[2:0];
+    // ez - 150 a register of its own: ez is set in E2 and read in E4 of a later operation, two clocks or more after (ez -> the sum ->
+    // the shift count -> sh5 was a worst path)
+    logic signed [10:0] ezb;
+    always_ff @(posedge clk) ezb <= $signed({3'b0, ez}) - 11'sd150;
     logic signed [10:0] kfix;
     always_comb case (c[4].fx)
         4'(FX_XY):  kfix = -11'sd4;
@@ -358,7 +362,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
         4'(FX_V):   kfix = -11'sd11 - $signed({8'b0, vsz});
         4'(FX_COL), 4'(FX_INT): kfix = -11'sd8;
         4'(FX_B8):  kfix = 11'sd8;
-        4'(FX_ZB):  kfix = $signed({3'b0, ez}) - 11'sd150;
+        4'(FX_ZB):  kfix = ezb;
         4'(FX_DZ):  kfix = 11'sd41;
         4'(FX_AB):  kfix = 11'sd48;
         4'(FX_C):   kfix = 11'sd52;
