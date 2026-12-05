@@ -80,3 +80,40 @@ span (clocks of the picture less the wait for the V-blank) and the render:
   (memory note of 2026-11-16) and this CPU is faster than it was then, but it has to be checked on the Pocket (the movie start, the title).
 * Tried and dropped: the FMA's C > P as one compare of the selected operands (synthesis +16 ALUTs: Quartus had already shared the four
   compares); the user clip / list-direction cuts of the TA (Sonic sets TA_ALLOC_CTRL bit 20: its lists grow downwards).
+
+## 7. Round of 2026-12-05 (simulation and fits only, no Pocket)
+
+**The TA's own time** (`tb_frame +mode=1` on the captured picture 2 of snapshot 6, the TA alone; the new TA-states line):
+877.7 K clocks, of it per triangle (6,364): parameter input 25, the vertex programs 19, the drain before the triangle 8, the triangle's program 49,
+the record 16, binning 15. Changes (1797931), the video memory identical after each:
+
+| change | TA alone |
+|---|---|
+| before | 877.7 K |
+| the next vertex parameter taken while the triangle before it is binned; the triangle starts when no vertex x / y is on its way | 829.1 K |
+| a vertex's programs back to back | 823.3 K |
+| binning 3 clocks a tile instead of 5 | 818.1 K |
+| the triangle program reads A1 A2 B1 B2 in the order they are written | **808.6 K** |
+| `TA_DIV4` (off: the divider two bits a clock, about +30 ALMs) | 774.5 K |
+
+In the system the CPU's wait for the TA drops about half as much (0.40 -> 0.37 M a picture in snapshot 6): the TA works on the lists the DMA
+sends at the end of the picture, and only that part is waited for. Without the early fill snapshot 6 still has one picture of three at 8.90 M
+(6 V-blanks); with it every picture of both snapshots is at 5 V-blanks of 17.7 ms (the largest 8.64 M).
+
+**Area** for the early fill (synthesis ALUTs, against the build with EF and the long write of section 6):
+
+| change | ALUTs | registers |
+|---|---|---|
+| `dc_maple`: the device info as a ROM in block RAM, the condition from the pad as the beat goes out, the parameter word as a flag (35d0074) | -198 in all (the write data path through `dc_bmux` / `dc_sdram` is simpler) | -59 |
+| `gpu_spg`: one generator, the CPU's frame with the extra lines as a second vertical count (6654ceb) | +1 (Quartus had already merged the two copies' registers) | -10 |
+| D-cache: the early fill's spoil tests by the index only (c3441f3) | -12 | -15 |
+| the TA's changes | +13 | +20 |
+
+With them EF + the long write + `VID_XSHN=4` fits (18,227-18,266 ALMs on seeds 31-34, where 3 of 4 did not fit before), but none of eight
+seeds closes (31-38: -0.43, -0.60, -0.40, -0.25, -0.37, -0.89, -0.58, -0.12 ns). The failing paths are spread (the device is 99 % full); the
+ones that come back in several seeds: `dc_sdram`'s command choice (the main lane's bank and row compare -> the WRITE / ACTIVATE registers, and
+`ref_due` -> `open`), the I-cache's miss address -> `dc_top`'s VRAM request, `dc_top`'s `rd_uses_reg` -> `h_v`, the CPU's issue (`ib0` -> `qc`),
+the ISP's `w_y` -> `w_ze`, and in one seed the TA's list -> its record beat select (a19ef5b registers `texon` / `offon`).
+With a19ef5b, seeds 41-44: +0.017, -0.330, **+0.030**, -0.944 ns. **Kit `dreamcast-all-efc-s43`** (EF + the long write + `VID_XSHN=4` + the TA's
+changes; clean +0.030): in simulation every picture of both snapshots at 5 V-blanks of 17.7 ms (11.3 pictures a second). Not yet on the Pocket:
+the movie start (XSH=4) and the fight's rate are to be checked there.
