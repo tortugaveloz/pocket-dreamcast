@@ -970,6 +970,11 @@ module sh4_core
   logic byp;
   assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
   assign dq_load   = ((qc != '0) | byp) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start;
+  // dec_take / dq_load without the exception's start, for the DEC and fetch registers whose x_start branch comes first (x_start is late: from
+  // MEM; dstep -> irq_hold -> x_start -> dec_take -> dq_load -> fpc was a worst path of the area-technique fits): equal where they are used
+  logic dec_take_nx, dq_load_nx;
+  assign dec_take_nx = dq_v & (~ib0.v | iss) & ~srw_pend & ~(fe_redir & ~dq_keep) & ~x_busy & ~rp_fe & ~rp_v;
+  assign dq_load_nx  = ((qc != '0) | byp) & (~dq_v | (dec_take_nx & d_last)) & ~fe_redir;
   // the queue count for both values of the (late) response flag, selected last
   // ... and for both values of 'iss' (where no redirect or exception start is acting: the branch that updates qc)
   logic dt_base, dc_i0, dc_i1;  logic [QB:0] qc_00, qc_01, qc_10, qc_11;      // qc_<response><iss>
@@ -1162,12 +1167,12 @@ module sh4_core
       else if (if_rvalid && f_stale != 3'd0) f_stale <= f_stale - 3'd1;
       // DEC state
       if (x_start || (fe_redir && !dq_keep)) dec_ds <= 1'b0;
-      else if (dec_take && d_last) dec_ds <= dp.dly;
+      else if (dec_take_nx && d_last) dec_ds <= dp.dly;
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
-      else if (dq_load) begin
+      else if (dq_load_nx) begin
         dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
         dq_v <= 1'b1; dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc;
-      end else if (dec_take) begin
+      end else if (dec_take_nx) begin
         if (d_last) dq_v <= 1'b0; else dstep <= dstep + 3'd1;
         dq_res <= 1'b0;
       end
@@ -1182,7 +1187,7 @@ module sh4_core
           qh <= qh; qc <= '0; qt <= qh;
         end else begin
           if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
-          qh <= qh + QB'(dq_load); if (dq_load) fpc <= fpc + 32'd2;
+          qh <= qh + QB'(dq_load_nx); if (dq_load_nx) fpc <= fpc + 32'd2;
           // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
           qc <= (if_rvalid & (f_stale == 3'd0)) ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00);
 
