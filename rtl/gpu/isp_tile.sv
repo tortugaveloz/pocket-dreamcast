@@ -379,9 +379,12 @@ module isp_tile #(
     wire skip_row = SKIP && w_v && ((w_edx[0][24] && w_e[0][EW-1]) || (w_edx[1][24] && w_e[1][EW-1]) || (w_edx[2][24] && w_e[2][EW-1]));
     wire w_adv  = w_v && (!hazard || skip_row);
     wire w_iss  = w_adv && !skip_row;                                      // a segment goes into S1
-    wire w_rowend = SKIP ? (w_seg == w_seg1) : (w_dir ? (w_seg == w_seg0) : (w_seg == w_seg1));
+    // SKIP: the row's end and the last row registered (re_q, yl_q: from the same four candidates as hz_q below)
+    logic re_q, yl_q;
+    wire w_rowend_c = SKIP ? (w_seg == w_seg1) : (w_dir ? (w_seg == w_seg0) : (w_seg == w_seg1));
+    wire w_rowend = SKIP ? re_q : w_rowend_c;
     wire w_rdone = w_rowend || skip_row;
-    wire w_last = w_rdone && (w_y == w_y1);
+    wire w_last = w_rdone && (SKIP ? yl_q : (w_y == w_y1));
     assign ro_take = ro_v && (!w_v || (w_adv && w_last));
 
     // The next clock's hazard. The walker's next address is one of four: a new box's first ({ro_by0, ro_seg0}), the next row's first ({w_y + 1,
@@ -397,8 +400,12 @@ module isp_tile #(
     always_ff @(posedge clk) begin
         if (rst) hz_q <= 1'b0;
         else hz_q <= ro_take ? hn_a : !w_adv ? hn_d : (SKIP && w_rdone) ? hn_b : hn_c;
+        re_q <= ro_take ? ro_seg0 == ro_seg1 : !w_adv ? re_q : w_rdone ? w_seg0 == w_seg1 : w_seg + 1'b1 == w_seg1;
+        yl_q <= ro_take ? ro_by0 == ro_by1   : !w_adv ? yl_q : w_rdone ? w_y + 1'b1 == w_y1 : yl_q;
     end
 `ifndef SYNTHESIS
+    always_ff @(posedge clk) if (SKIP && !rst && w_v && (re_q != w_rowend_c || yl_q != (w_y == w_y1)))
+        $error("isp_tile: registered row end %0d / last row %0d, live %0d / %0d", re_q, yl_q, w_rowend_c, w_y == w_y1);
     always_ff @(posedge clk) if (SKIP && !rst && w_v && hz_q != hazard_c) $error("isp_tile: registered hazard %0d, live %0d", hz_q, hazard_c);
 `endif
 
