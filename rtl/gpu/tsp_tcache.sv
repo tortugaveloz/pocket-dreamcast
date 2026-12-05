@@ -156,6 +156,7 @@ module tsp_tcache #(
     // Lookup pipeline
     // =================================================================================================
     logic        busy;                          // the fill engine is working
+    logic        mq;                            // a main miss taken: its fill starts next clock (the start registered: tag RAM -> miss -> fill state was a worst path)
     logic        v1, v2, v3, v4, v5, v6, v7, v8;
     logic [6:0]  e1, e2, e3, e4, e5, e6, e7, e8;
     logic        sq2, sq4, sq5;
@@ -332,21 +333,25 @@ module tsp_tcache #(
     end
     always_ff @(posedge clk) begin
         tg_we <= 1'b0; dt_we <= 1'b0; cb_we <= 1'b0;
-        if (rst) begin fs <= F_IDLE; busy <= 1'b0; end
+        if (rst) begin fs <= F_IDLE; busy <= 1'b0; mq <= 1'b0; end
         else case (fs)
             F_IDLE: begin
-                // the misses' details are loaded every clock (no enable from the tag compare); a miss starts the fill
-                for (int k = 0; k < 4; k++) begin
-                    ce[k] <= w5[k][19:0]; cm[k] <= !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8]);
-                    ml[k] <= a2[k][22:5]; mw[k] <= tg_q[k]; mm[k] <= !hit2[k];
-                    hv[k] <= hit2[k]; hw[k] <= way2[k];
+                // the misses' details are loaded every clock (no enable from the tag compare) until a main miss is taken; a miss starts the fill
+                if (!mq) begin
+                    for (int k = 0; k < 4; k++) begin
+                        ce[k] <= w5[k][19:0]; cm[k] <= !(ct_q[k][12] && ct_q[k][11:0] == w5[k][19:8]);
+                        ml[k] <= a2[k][22:5]; mw[k] <= tg_q[k]; mm[k] <= !hit2[k];
+                        hv[k] <= hit2[k]; hw[k] <= way2[k];
+                    end
+                    fkc <= first(cbm5); fk <= first(mm2);
                 end
-                fkc <= first(cbm5); fk <= first(mm2);
-                if (inval) begin fs <= F_SWEEP; busy <= 1'b1; swc <= '0; end
+                // (the clock after a main miss: no older quad is in K3-K5, so no code-book miss can come; the fill as it would have started)
+                if (mq) begin mq <= 1'b0; fs <= F_MREQ; end
+                else if (inval) begin fs <= F_SWEEP; busy <= 1'b1; swc <= '0; end
                 else if (sq5) begin fs <= F_CREQ; busy <= 1'b1; end
                 // only for the oldest quad not yet committed: a fill for a younger one could evict a line of an
                 // older quad still in K3-K5 whose own miss would then never be served (it just retries meanwhile)
-                else if (sq2 && !v3 && !v4 && !v5) begin fs <= F_MREQ; busy <= 1'b1; end
+                else if (sq2 && !v3 && !v4 && !v5) begin mq <= 1'b1; busy <= 1'b1; end
             end
             F_MREQ: begin
                 // the way: not the one another texel of the quad hits on; else an invalid one, else the round-robin bit's
@@ -397,7 +402,7 @@ module tsp_tcache #(
     // `avw` is that another texel of the quad hits in its set, on the way of the last such texel): the simulation checks
     // that the selected texel's answer is the one made from the registered hits now
     logic av_o [4], avw_o [4];
-    always_ff @(posedge clk) if (fs == F_IDLE) begin
+    always_ff @(posedge clk) if (fs == F_IDLE && !mq) begin
         for (int k = 0; k < 4; k++) begin
             av_o[k] = 1'b0; avw_o[k] = 1'b0;
             for (int j = 0; j < 4; j++)
