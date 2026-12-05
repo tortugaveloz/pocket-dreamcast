@@ -154,6 +154,14 @@ module sh4_dcache (
 
   logic [15:0] tag_q;
   logic        tag_hit;
+  // A store that hits writes the data RAM a clock later, from registers (pw_*): the tags' read -> hit -> the data RAM's write enable, address and
+  // data in one clock was the worst path of most fits with DCACHE32 (a RAM to a RAM, 3 levels and the routing). A load that reads the word in the
+  // store's clock or the next is replayed (conflict: lst, pw2); an early fill's beat that arrives in the clock of the write is lost (the line is not
+  // made valid), as it was when the store's write took the port in its own clock.
+  logic        pw_v, pw2_v;
+  logic [28:2] pw_a, pw2_a;
+  logic [31:0] pw_d;
+  logic [3:0]  pw_be;
   logic        tag_we; logic [IW-1:0] tag_wa; logic [15:0] tag_wd;
   // DCACHE32: the tags in two banks of 512 (address bit 14 picks the bank): a store to the address array (entries 0-511, as software sees a
   // 16 KiB cache) writes the line of its tag's bit 14 and invalidates the other line of the pair in the same clock, so a loop that
@@ -162,7 +170,7 @@ module sh4_dcache (
     logic [15:0] tq0, tq1, wd1;
     logic        we0, we1, oaa_w;
     // the write enable of each bank from the write's own source and the bit 14 of its own address (both early), not from the address mux
-    wire         fw_we = fill_w && !(lf && st_commit && st_hit) && rd_valid && rd_last && pf_last_ok;
+    wire         fw_we = fill_w && rd_valid && rd_last && pf_last_ok;
     wire         ms_we = fw_we || st == S_INV || (!fill_w && st != S_INV && pf_inval);
     wire         wa_we = !fill_w && st != S_INV && (pf_late || (ocbi_commit && st_hit));
     always_comb begin
@@ -254,10 +262,12 @@ module sh4_dcache (
   always_ff @(posedge clk) begin
     lst_v <= (st_commit && !w_p4) || (ocbi_commit && st_hit);
     lst_line <= ocbi_commit; lst_a <= w_addr[28:0];
+    pw_v <= st_commit && st_hit && !rst; pw_a <= w_addr[28:2]; pw_d <= w_data; pw_be <= w_be;
+    pw2_v <= pw_v && !rst; pw2_a <= pw_a;
   end
   logic        conflict;
   always_ff @(posedge clk) oaa_q <= st_commit && w_oaa;
-  assign conflict = oaa_q || (lst_v && (lst_line ? (lst_a[28:5] == ea_q[28:5]) : (lst_a[28:2] == ea_q[28:2])));
+  assign conflict = oaa_q || (lst_v && (lst_line ? (lst_a[28:5] == ea_q[28:5]) : (lst_a[28:2] == ea_q[28:2]))) || (pw2_v && pw2_a == ea_q[28:2]);
 
   // ---------------------------------------------------------------- loads
   // uncached words fetched for a load that is being replayed: two entries (an instruction can load twice), forgotten when
@@ -323,7 +333,7 @@ module sh4_dcache (
   logic trig_b;
   logic fill_w, pf_beat_lost, pf_same, pf_bad_eff, pf_last_ok, other_tag_w, pf_inval;
   assign fill_w = (st == S_DATA) && kind_fill;
-  assign pf_beat_lost = fill_w && lf && rd_valid && st_commit && st_hit;
+  assign pf_beat_lost = fill_w && rd_valid && pw_v;
   // (an early fill keeps its line through a store to it by the uncached alias: as on the chip, where the fill is over first, the line holds the
   // old words; the beats still to come were read before the store reached the SDRAM, whose controller takes a write only after the whole burst)
   // a store or OCBI to the line being prefetched (by the index alone: one to another line of that index spoils the fill too, which only costs a refetch)
@@ -338,18 +348,21 @@ module sh4_dcache (
   assign pf_inval = (st == S_RD) && lf && !pf_invd && !other_tag_w;         // the victim of the prefetch is invalidated first
   always_comb begin
     tag_we = 1'b0; tag_wa = (fill_w || st == S_INV || pf_inval) ? ms_a[IH:5] : w_addr[IH:5]; tag_wd = {fill_w, fill_tag};   // (pf_late: the store's line is w_addr's)
-    dw_en_ev = 1'b0; dw_en_od = 1'b0; dw_wa = {w_addr[IH:5], w_addr[4:3]};
-    dw_wd_ev = w_data; dw_wd_od = w_data; dw_be_ev = w_be; dw_be_od = w_be;
+    dw_en_ev = 1'b0; dw_en_od = 1'b0; dw_wa = {pw_a[IH:5], pw_a[4:3]};
+    dw_wd_ev = pw_d; dw_wd_od = pw_d; dw_be_ev = pw_be; dw_be_od = pw_be;
     pfb_we = 1'b0; pfb_wa = ea_q[IH:5]; pfb_wd = 1'b0;
-    if (fill_w && !(lf && st_commit && st_hit)) begin
+    // the data port: a fill's beat, or the write of a store that hit in the clock before (it wins: the beat is lost, pf_beat_lost)
+    if (fill_w && !pw_v) begin
       dw_wa = {fill_idx, beat}; dw_wd_ev = rd_data[31:0]; dw_wd_od = rd_data[63:32]; dw_be_ev = 4'hF; dw_be_od = 4'hF;
       dw_en_ev = rd_valid; dw_en_od = rd_valid;
+    end else if (pw_v) begin dw_en_ev = ~pw_a[2]; dw_en_od = pw_a[2]; end
+    // the tag port (a store that hits does not use it)
+    if (fill_w) begin
       tag_we = rd_valid && rd_last && pf_last_ok;
       if (rd_valid && rd_last) begin pfb_we = 1'b1; pfb_wa = fill_idx; pfb_wd = kind_pf && pf_last_ok; end         // (a line filled by a demand miss is not a prefetched one)
     end else if (st == S_INV) begin
       tag_we = 1'b1;
     end else begin
-      if (st_commit && st_hit) begin dw_en_ev = ~w_addr[2]; dw_en_od = w_addr[2]; end
       if (pf_inval || pf_late) begin tag_we = 1'b1; tag_wd[15] = 1'b0; end                       // (the victim of a prefetch, no other tag write in this clock; a prefetched line that a store or OCBI missed)
       if (ocbi_commit && st_hit) tag_we = 1'b1;
       if (st_commit && w_oaa) begin tag_we = 1'b1; tag_wd = {w_data[0], w_data[28:14]}; end   // (the entry's tag is written too, as the real array does)
@@ -508,7 +521,7 @@ module sh4_dcache (
       if (lf && st != S_IDLE && (pf_same || pf_beat_lost)) pf_bad <= 1'b1;
       // the early fill's beats
       bin_q <= bin; fhv_end <= fill_w && rd_valid && rd_last;
-      if (fill_w && rd_valid && !(lf && st_commit && st_hit)) bin[beat] <= 1'b1;
+      if (fill_w && rd_valid && !pw_v) bin[beat] <= 1'b1;
       if (fhv_end || (lf && st != S_IDLE && (pf_same || pf_beat_lost))) fhv <= 1'b0;
       if (m_miss && cacheable && !tag_hit && !conflict && kind_pf && st != S_IDLE && !dm_v) begin dm_v <= 1'b1; dm_a <= ea_q[28:0]; end
       if (trig_b) begin pf_v <= 1'b1; pf_a <= ea_q[28:5] + 24'd1; pf_rdy <= 1'b0; end                      // (the first use of a prefetched line)

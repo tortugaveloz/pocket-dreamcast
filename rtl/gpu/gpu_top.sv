@@ -142,6 +142,12 @@ module gpu_top #(
     gpu_sdpram #(.W(32), .D(512))  u_regram (.clk, .we(reg_we && !pal_sel), .wa(reg_addr[8:0]), .wd(reg_wdata),
                                              .ra(reg_addr[8:0]), .q(reg_q));
     // the palette RAM is in the TSP front end (tsp_front, ports pal_*), and so is the fog table (0x200-0x3FC)
+    // the registers' writes a clock late, from registers: the CPU's register address (dc_top's read / write select) -> the decode -> a register's
+    // enable was a path of its own (seed 73: rd_uses_reg -> r_ta_isp_base, -0.43 ns); nothing reads these registers in the clock after a write
+    logic        rw_we;
+    logic [8:0]  rw_a;
+    logic [31:0] rw_d;
+    always_ff @(posedge clk) begin rw_we <= reg_we && !pal_sel && !rst; rw_a <= reg_addr[8:0]; rw_d <= reg_wdata; end
     always_ff @(posedge clk) begin
         logic [2:0] lz;
         lz = 3'd0;
@@ -166,40 +172,40 @@ module gpu_top #(
             r_ta_ol_base <= '0; r_ta_isp_base <= '0; r_ta_ol_limit <= '0; r_ta_isp_limit <= '0; r_ta_opb_init <= '0;
             r_ta_clip_x <= '0; r_ta_clip_y <= '0; r_ta_alloc <= '0; r_ta_down <= 1'b0;
             r_yuv_base <= '0; r_yuv_usz <= '0; r_yuv_vsz <= '0; r_yuv_tex <= 1'b0;
-        end else if (reg_we && !pal_sel) case (reg_addr[8:0])
-            9'h010: r_border   <= reg_wdata;    // 0x040 BORDER_COLOR
-            9'h012: r_fbw_ctrl <= reg_wdata;    // 0x048 FB_W_CTRL (pack mode 2:0, dither 3, K value 15:8, alpha threshold 23:16)
-            9'h013: r_fbw_mod  <= reg_wdata;    // 0x04C FB_W_LINESTRIDE (8-byte units)
-            9'h018: r_fbw_sof  <= reg_wdata;    // 0x060 FB_W_SOF1
-            9'h022: r_bg_z     <= reg_wdata;    // 0x088 ISP_BACKGND_D
-            9'h023: r_bg_cfg   <= reg_wdata[26:0];  // 0x08C ISP_BACKGND_T: skip 26:24, the plane's word 23:3, first vertex 2:0
-            9'h008: r_param_base <= reg_wdata[22:20];   // 0x020 PARAM_BASE
-            9'h02C: r_fog_col  <= reg_wdata;    // 0x0B0 FOG_COL_RAM
-            9'h02D: r_fog_colv <= reg_wdata[23:0];  // 0x0B4 FOG_COL_VERT
-            9'h02E: r_fog_den  <= reg_wdata[15:0];  // 0x0B8 FOG_DENSITY: mantissa 15:8 (Q1.7), exponent 7:0 (signed)
-            9'h019: r_fbw_sof2 <= reg_wdata[24:0];  // 0x064 FB_W_SOF2
-            9'h01A: begin r_xclip_min <= reg_wdata[10:0]; r_xclip_max <= reg_wdata[26:16]; end      // 0x068 FB_X_CLIP
-            9'h01B: begin r_yclip_min <= reg_wdata[9:0];  r_yclip_max <= reg_wdata[25:16]; end      // 0x06C FB_Y_CLIP
-            9'h03D: r_wfield2  <= reg_wdata[17] && reg_wdata[18];   // 0x0F4 SCALER_CTL: interlace and field select
-            9'h00B: r_region   <= reg_wdata[22:0];  // 0x02C REGION_BASE
-            9'h01D: r_shad     <= reg_wdata[8:0];   // 0x074 FPU_SHAD_SCALE
-            9'h01F: r_rtype2   <= reg_wdata[21];    // 0x07C FPU_PARAM_CFG: region array type 2
-            9'h026: r_presort  <= reg_wdata[0];     // 0x098 ISP_FEED_CFG: pre-sorted translucency (region array type 1)
-            9'h039: r_txctl    <= reg_wdata[4:0];   // 0x0E4 TEXT_CONTROL (stride)
-            9'h042: r_palctl   <= reg_wdata[1:0];   // 0x108 PAL_RAM_CTRL
-            9'h047: r_pt_ref   <= reg_wdata;    // 0x11C PT_ALPHA_REF
-            9'h049: r_ta_ol_base   <= reg_wdata[22:0];  // 0x124 TA_OL_BASE
-            9'h04A: r_ta_isp_base  <= reg_wdata[22:0];  // 0x128 TA_ISP_BASE
-            9'h04B: r_ta_ol_limit  <= reg_wdata[22:0];  // 0x12C TA_OL_LIMIT
-            9'h04C: r_ta_isp_limit <= reg_wdata[22:0];  // 0x130 TA_ISP_LIMIT
-            9'h04F: begin r_ta_clip_x <= reg_wdata[5:0]; r_ta_clip_y <= reg_wdata[19:16]; end       // 0x13C TA_GLOB_TILE_CLIP
+        end else if (rw_we) case (rw_a)
+            9'h010: r_border   <= rw_d;    // 0x040 BORDER_COLOR
+            9'h012: r_fbw_ctrl <= rw_d;    // 0x048 FB_W_CTRL (pack mode 2:0, dither 3, K value 15:8, alpha threshold 23:16)
+            9'h013: r_fbw_mod  <= rw_d;    // 0x04C FB_W_LINESTRIDE (8-byte units)
+            9'h018: r_fbw_sof  <= rw_d;    // 0x060 FB_W_SOF1
+            9'h022: r_bg_z     <= rw_d;    // 0x088 ISP_BACKGND_D
+            9'h023: r_bg_cfg   <= rw_d[26:0];  // 0x08C ISP_BACKGND_T: skip 26:24, the plane's word 23:3, first vertex 2:0
+            9'h008: r_param_base <= rw_d[22:20];   // 0x020 PARAM_BASE
+            9'h02C: r_fog_col  <= rw_d;    // 0x0B0 FOG_COL_RAM
+            9'h02D: r_fog_colv <= rw_d[23:0];  // 0x0B4 FOG_COL_VERT
+            9'h02E: r_fog_den  <= rw_d[15:0];  // 0x0B8 FOG_DENSITY: mantissa 15:8 (Q1.7), exponent 7:0 (signed)
+            9'h019: r_fbw_sof2 <= rw_d[24:0];  // 0x064 FB_W_SOF2
+            9'h01A: begin r_xclip_min <= rw_d[10:0]; r_xclip_max <= rw_d[26:16]; end      // 0x068 FB_X_CLIP
+            9'h01B: begin r_yclip_min <= rw_d[9:0];  r_yclip_max <= rw_d[25:16]; end      // 0x06C FB_Y_CLIP
+            9'h03D: r_wfield2  <= rw_d[17] && rw_d[18];   // 0x0F4 SCALER_CTL: interlace and field select
+            9'h00B: r_region   <= rw_d[22:0];  // 0x02C REGION_BASE
+            9'h01D: r_shad     <= rw_d[8:0];   // 0x074 FPU_SHAD_SCALE
+            9'h01F: r_rtype2   <= rw_d[21];    // 0x07C FPU_PARAM_CFG: region array type 2
+            9'h026: r_presort  <= rw_d[0];     // 0x098 ISP_FEED_CFG: pre-sorted translucency (region array type 1)
+            9'h039: r_txctl    <= rw_d[4:0];   // 0x0E4 TEXT_CONTROL (stride)
+            9'h042: r_palctl   <= rw_d[1:0];   // 0x108 PAL_RAM_CTRL
+            9'h047: r_pt_ref   <= rw_d;    // 0x11C PT_ALPHA_REF
+            9'h049: r_ta_ol_base   <= rw_d[22:0];  // 0x124 TA_OL_BASE
+            9'h04A: r_ta_isp_base  <= rw_d[22:0];  // 0x128 TA_ISP_BASE
+            9'h04B: r_ta_ol_limit  <= rw_d[22:0];  // 0x12C TA_OL_LIMIT
+            9'h04C: r_ta_isp_limit <= rw_d[22:0];  // 0x130 TA_ISP_LIMIT
+            9'h04F: begin r_ta_clip_x <= rw_d[5:0]; r_ta_clip_y <= rw_d[19:16]; end       // 0x13C TA_GLOB_TILE_CLIP
             9'h050: begin                       // 0x140 TA_ALLOC_CTRL
-                r_ta_alloc <= {reg_wdata[17:16], reg_wdata[13:12], reg_wdata[9:8], reg_wdata[5:4], reg_wdata[1:0]};
-                r_ta_down  <= reg_wdata[20];
+                r_ta_alloc <= {rw_d[17:16], rw_d[13:12], rw_d[9:8], rw_d[5:4], rw_d[1:0]};
+                r_ta_down  <= rw_d[20];
             end
-            9'h059: r_ta_opb_init  <= reg_wdata[22:0];  // 0x164 TA_NEXT_OPB_INIT
-            9'h052: r_yuv_base <= reg_wdata[22:3];      // 0x148 TA_YUV_TEX_BASE
-            9'h053: begin r_yuv_usz <= reg_wdata[5:0]; r_yuv_vsz <= reg_wdata[13:8]; r_yuv_tex <= reg_wdata[16]; end    // 0x14C TA_YUV_TEX_CTRL
+            9'h059: r_ta_opb_init  <= rw_d[22:0];  // 0x164 TA_NEXT_OPB_INIT
+            9'h052: r_yuv_base <= rw_d[22:3];      // 0x148 TA_YUV_TEX_BASE
+            9'h053: begin r_yuv_usz <= rw_d[5:0]; r_yuv_vsz <= rw_d[13:8]; r_yuv_tex <= rw_d[16]; end    // 0x14C TA_YUV_TEX_CTRL
             default: ;
         endcase
     end
