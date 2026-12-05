@@ -160,12 +160,19 @@ module sh4_dcache (
   generate if (IW == 10) begin : g_tb
     logic [15:0] tq0, tq1, wd1;
     logic        we0, we1, oaa_w;
+    // the write enable of each bank from the write's own source and the bit 14 of its own address (both early), not from the address mux
+    wire         fw_we = fill_w && !(lf && st_commit && st_hit) && rd_valid && rd_last && pf_last_ok;
+    wire         ms_we = fw_we || st == S_INV || (!fill_w && st != S_INV && pf_inval);
+    wire         wa_we = !fill_w && st != S_INV && (pf_late || (ocbi_commit && st_hit));
     always_comb begin
       oaa_w = st_commit && w_oaa && !fill_w && st != S_INV;       // (the address-array write of the tag write mux below)
-      we0 = tag_we && (oaa_w ? 1'b1 : !tag_wa[9]);
-      we1 = tag_we && (oaa_w ? 1'b1 : tag_wa[9]);
+      we0 = (ms_we && !ms_a[14]) || (wa_we && !w_addr[14]) || oaa_w;
+      we1 = (ms_we && ms_a[14]) || (wa_we && w_addr[14]) || oaa_w;
       wd1 = tag_wd;
     end
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!rst && ((we0 || we1) != tag_we || (!oaa_w && tag_we && we1 != tag_wa[9]))) $error("sh4_dcache: the tag banks' write enables disagree with the tag write");
+`endif
     wire [15:0] wd0 = (oaa_w && w_data[14]) ? {1'b0, tag_wd[14:0]} : tag_wd;
     wire [15:0] wd1x = (oaa_w && !w_data[14]) ? {1'b0, tag_wd[14:0]} : wd1;
     sh4_sdp #(.AW(9), .DW(16)) tags0 (.clk, .ra(e_addr[13:5]), .rq(tq0), .we(we0), .be(2'b11), .wa(tag_wa[8:0]), .wd(wd0));
