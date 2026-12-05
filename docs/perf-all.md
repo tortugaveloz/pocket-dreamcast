@@ -123,3 +123,17 @@ the ISP's `w_y` -> `w_ze`, and in one seed the TA's list -> its record beat sele
 With a19ef5b, seeds 41-44: +0.017, -0.330, **+0.030**, -0.944 ns. **Kit `dreamcast-all-efc-s43`** (EF + the long write + `VID_XSHN=4` + the TA's
 changes; clean +0.030): in simulation every picture of both snapshots at 5 V-blanks of 17.7 ms (11.3 pictures a second). Not yet on the Pocket:
 the movie start (XSH=4) and the fight's rate are to be checked there.
+
+### 7.1 Towards 12 pictures a second (same day)
+
+| change | snapshot 6, pictures 1-3 (CPU + TA span) | snapshot 4 |
+|---|---|---|
+| EF + long write + the TA's changes (kit efc-s43) | 8.49 / 8.64 / 8.20 M | 7.74-8.39 M |
+| + the replayed instruction fetched again at once (3f4aef7, always on) | 8.41 / 8.56 / 8.02 M | 7.67-8.31 M |
+| + `DCACHE32` (32 KiB direct-mapped operand cache, +17 M10K, cbe52f2 / 5c38bd2) | **7.97 / 8.22 / 7.46 M** | **7.40-8.03 M** |
+
+Every picture is then under 8.34 M = 5 V-blanks of the console's own frame (16.7 ms). With `SPG_ADAPT` (the extra lines only while a program
+polls SPG_STATUS, as the movie player does) the fight runs on the console's frame: in both snapshots every picture takes exactly 5 V-blanks,
+**12.0 pictures a second** (10.7 before this round). Fits: `DCACHE32` with XSH 4 (seeds 51-54) -0.36 .. -0.09 ns; with `SPG_ADAPT` too
+(55-58) **seed 55 clean +0.034: kit `dreamcast-all-d32a-s55`**. On the Pocket it must be checked that Sonic's movie start still works with
+`SPG_ADAPT` (it never ran there), then the fight's rate.
