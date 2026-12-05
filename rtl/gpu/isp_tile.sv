@@ -109,6 +109,7 @@ module isp_tile #(
     logic [AW-1:0] sw_cnt;
     logic        sw_depth;                      // which buffers the sweep clears
     logic [1:0]  sw_set;
+    logic        sw_hi;                         // the reset's sweep (both sets): the second set's half of the tag buffers (one RAM, the set its high address bit)
     logic        pipe_idle;
     logic        p0_free;
     logic        cmb_pend;                      // a volume's last triangle is in: nothing is taken until it is folded
@@ -128,12 +129,15 @@ module isp_tile #(
         if (tsp_release) set_busy[tsp_release_set] <= 1'b0;
         if (rst) begin
             tc <= '0; ps[0] <= '0; ps[1] <= '0; s <= 1'b1; kind <= 1'b0; kpt <= 1'b0; kps <= 1'b0; first <= 1'b0; set_busy <= '0;
-            sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b1; sw_set <= 2'b11;
+            sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b1; sw_set <= 2'b11; sw_hi <= 1'b0;
             tx <= '0; ty <= '0; bgz <= '0; done_set <= 1'b0; done_trans <= 1'b0; done_pt <= 1'b0; done_more <= 1'b0;
         end else begin
             if (sweeping) begin
                 sw_cnt <= sw_cnt + 1'b1;
-                if (sw_cnt == AW'(D - 1)) sweeping <= 1'b0;
+                if (sw_cnt == AW'(D - 1)) begin
+                    if (sw_set == 2'b11 && !sw_hi) sw_hi <= 1'b1;           // (the other set's half: D clocks more, after a reset only)
+                    else sweeping <= 1'b0;
+                end
             end
             if (acc) case (in_op)
                 OP_TILE: begin
@@ -642,7 +646,7 @@ module isp_tile #(
     end endgenerate
 
     // ---- the buffers: one bank per lane. The TSP's reads come out two clocks after the address.
-    logic [63:0] tq0 [L], tq1 [L];
+    logic [63:0] tq [L];
     logic tsp_set_r, tsp_set_rr;
     always_ff @(posedge clk) begin tsp_set_r <= tsp_set; tsp_set_rr <= tsp_set_r; sq0_r <= sq0; sq1_r <= sq1; end
     wire [L+8:0] sq = tsp_set_rr ? sq1_r : sq0_r;
@@ -652,28 +656,26 @@ module isp_tile #(
     generate for (i = 0; i < L; i++) begin : bank
         wire [AW-1:0] wa = sweeping ? sw_cnt : s4_a;
         gpu_sdpram #(.W(40), .D(D), .OREG(1'b1)) u_depth (.clk, .we(sweeping ? sw_depth : we_d[i]), .wa,
-                                                          .wd(sweeping ? 40'd0 : wd_d[i]), .ra(rd_a), .q(dq[i]));
-        gpu_sdpram #(.W(64), .D(D)) u_tag0 (.clk, .we(sweeping ? sw_set[0] : (we_t[i] && !s)), .wa,
-                                            .wd(sweeping ? 64'd0 : wd_t[i]), .ra(tsp_addr), .q(tq0[i]));
-        gpu_sdpram #(.W(64), .D(D)) u_tag1 (.clk, .we(sweeping ? sw_set[1] : (we_t[i] && s)), .wa,
-                                            .wd(sweeping ? 64'd0 : wd_t[i]), .ra(tsp_addr), .q(tq1[i]));
+                                                          .wd({sweeping ? 9'd0 : wd_d[i][39:31], wd_d[i][30:0]}), .ra(rd_a), .q(dq[i]));
+        // the two sets' tag buffers in one RAM, the set the high address bit: the TSP reads its set's word (no pick behind the register)
+        gpu_sdpram #(.W(64), .D(2 * D)) u_tag (.clk, .we(sweeping ? (sw_set != 2'b00) : we_t[i]),
+                                            .wa({sweeping ? (sw_set == 2'b11 ? sw_hi : sw_set[1]) : s, wa}),
+                                            .wd({sweeping ? 9'd0 : wd_t[i][63:55], wd_t[i][54:0]}), .ra({tsp_set, tsp_addr}), .q(tq[i]));
         if (AUTOSORT) begin : g_cand
             gpu_sdpram #(.W(64), .D(D), .OREG(1'b1)) u_cand0 (.clk, .we(sweeping ? sw_set[0] : (we_c[i] && !s)), .wa,
-                                                              .wd(sweeping ? 64'd0 : wd_c[i]), .ra(rd_a), .q(cq0[i]));
+                                                              .wd({sweeping ? 9'd0 : wd_c[i][63:55], wd_c[i][54:0]}), .ra(rd_a), .q(cq0[i]));
             gpu_sdpram #(.W(64), .D(D), .OREG(1'b1)) u_cand1 (.clk, .we(sweeping ? sw_set[1] : (we_c[i] && s)), .wa,
-                                                              .wd(sweeping ? 64'd0 : wd_c[i]), .ra(rd_a), .q(cq1[i]));
+                                                              .wd({sweeping ? 9'd0 : wd_c[i][63:55], wd_c[i][54:0]}), .ra(rd_a), .q(cq1[i]));
         end else begin : g_nocand
             assign cq0[i] = '0;
             assign cq1[i] = '0;
         end
-        // both sets' words through a register with nothing in front of it (the RAM's own output register); the set
-        // is picked behind it
-        logic [63:0] tq0_r, tq1_r;
-        always_ff @(posedge clk) begin tq0_r <= tq0[i]; tq1_r <= tq1[i]; end
-        wire [63:0] tq = tsp_set_rr ? tq1_r : tq0_r;
-        assign tsp_tag[i*24 +: 24] = tq[23:0];
-        assign tsp_z[i*31 +: 31]   = tq[54:24];
-        assign tsp_hit[i]          = tq[63:55] == ps[tsp_set_rr];
+        // the word through a register with nothing in front of it (the RAM's own output register)
+        logic [63:0] tq_r;
+        always_ff @(posedge clk) tq_r <= tq[i];
+        assign tsp_tag[i*24 +: 24] = tq_r[23:0];
+        assign tsp_z[i*31 +: 31]   = tq_r[54:24];
+        assign tsp_hit[i]          = tq_r[63:55] == ps[tsp_set_rr];
     end endgenerate
 
     assign pipe_idle = !p0_v && !issuing && !m0_v && !m1_v && !m2_v && !ro_busy && !w_v && !s1_v && !s2_v && !s3_v && !s4_v;
