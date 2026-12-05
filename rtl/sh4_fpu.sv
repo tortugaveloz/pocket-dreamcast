@@ -337,6 +337,12 @@ module sh4_fpu #(
   assign c2 = s2v & kill;                 // in M
   assign c3 = s3v & kill_rp;              // the load that missed (an exception does not take the older operation in W with it)
   logic [31:0] clr_k; logic clr_ku;
+  // the scoreboard's next value with the issue in the last level only: the entries kept (the clears, from registers) and the entry the operation
+  // would set (from the issue register's fields) are formed apart (keep), the late issue decision only picks (the issue -> pend was the worst path of
+  // the area-technique fits). The issued entry is never cleared in its own clock (its write lands 2 clocks or more later): the order does not matter
+  (* keep *) logic [31:0] p_set, p_hold;
+  assign p_set  = ((i_isq | i_isp | i_isb) & i_wn) ? (32'd1 << i_phn) : 32'd0;
+  assign p_hold = pend & ~((ldw_v | qw_v | p_wr) ? (32'd1 << (ldw_v ? ldw_i : qw_v ? qw_i : p_wi)) : 32'd0) & ~({32{bg_wr}} & (32'd1 << bg_wi)) & ~clr_k;
   always_comb begin
     clr_k = 32'd0;
     if (c1 & s1n) clr_k[s1i] = 1'b1;
@@ -467,8 +473,7 @@ module sh4_fpu #(
       s2v <= s1v;  s2i <= s1i;  s2n <= s1n;  s2u <= s1u;
       s3v <= s2v;  s3i <= s2i;  s3n <= s2n;  s3u <= s2u;
       // (the background divide's write, late, only masks its register's bit: decoded from bg_wi, a register; the other writes share one decoder)
-      pend <= (pend | ((i_tag & i_wn) ? (32'd1 << i_phn) : 32'd0)) & ~((ldw_v | qw_v | p_wr) ? (32'd1 << (ldw_v ? ldw_i : qw_v ? qw_i : p_wi)) : 32'd0)
-              & ~({32{bg_wr}} & (32'd1 << bg_wi)) & ~clr_k;
+      pend <= p_hold | ({32{i_fire}} & p_set);
       // (the issued entry: a same-clock clear of its own register cannot happen, its write lands 2 clocks or more later; clr_k takes only older ones)
       pend_nz <= (|pend) | (i_tag & i_wn);
       pend_u <= (pend_u | (i_tag & i_wu)) & ~(fpul_wr | lds_v | (p_mv & mt_f[3]) | clr_ku);

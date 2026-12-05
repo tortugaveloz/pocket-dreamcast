@@ -387,8 +387,12 @@ module gpu_top #(
     // last answer has been given then (the ISP holds the next command back while an answer is in its stages)
     // the first pass of a render starts on an idle front end, which then forgets the previous render's parameters and texels
     logic        new_r, render_end;
-    wire tsp_empty = !fe_v && fe_idle && tsp_idle;
-    wire pass_ok = ((!pq_trans[pq_r] && !pq_pt[pq_r]) || tsp_empty) && (!new_r || (!fe_v && fe_idle));
+    // (the front end's and the TSP's idle flags a clock late, from registers, with no pixel offered in that clock: they are empty now too, as nothing
+    //  starts them but a pixel. The texel cache's stages -> idle -> the tile's write-back start was a worst path of the area-technique fits)
+    logic fidl_q, tidl_q;
+    always_ff @(posedge clk) begin fidl_q <= fe_idle && !fe_v && !rst; tidl_q <= fe_idle && tsp_idle && !fe_v && !rst; end
+    wire tsp_empty = !fe_v && tidl_q;
+    wire pass_ok = ((!pq_trans[pq_r] && !pq_pt[pq_r]) || tsp_empty) && (!new_r || (!fe_v && fidl_q));
     wire sh_last = sh_v && rel_sent && !tw_v && (!sh_pt || (tsp_empty && !ao_valid));
     wire sh_again = sh_pt && pt_fail && sh_more;
 
@@ -436,7 +440,7 @@ module gpu_top #(
                 if (sh_end[11] && !sh_again) tile_end <= 1'b1;
                 pt_done <= sh_pt; pt_more <= sh_again;
             end
-            if (tile_end && !fe_v && fe_idle && tsp_idle && !wbr_v && !wb_start) begin
+            if (tile_end && tsp_empty && !wbr_v && !wb_start) begin
                 // (a tile that is not written back leaves its colours where they are, for the next tile: whose first
                 // pass, like any tile's, starts after this, on an empty TSP)
                 tile_end <= 1'b0;
