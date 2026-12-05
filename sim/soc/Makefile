@@ -51,11 +51,12 @@ build_varb/Vdc_vram_arb: ../../rtl/soc/dc_vram_arb.sv tb_varb.cpp
 #   make snap [FIPR_SER=1];  build_snap/Vsnap_top <snapdir> <stub.rom> +cycles=N     (tools/snap_stub.py makes the ROM; docs/gpu-perf.md)
 SNAP = ../../rtl/mem/dc_vmem.sv ../../rtl/mem/psram.sv ../mem/cram_model.sv snap_top.sv
 SB ?= build_snap
+SNAP_FSER ?= 1                            # FIPR_SER of the snapshot build (1: as on the Pocket)
 SNAPDEF ?=                                # e.g. +define+ISP_L1 +define+GPU_NOMODVOL +define+GPU_NOYUV: the Pocket build's GPU cuts (dc_sys.sv)
 snap: $(SB)/Vsnap_top
 $(SB)/Vsnap_top: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) $(SNAP) tb_snap.cpp ../mem/sdram_chip.h
 	$(VERILATOR) --cc --exe --build -j 24 --timing -O2 -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-TIMESCALEMOD -Wno-lint -Wno-style -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
-	    --x-assign fast --x-initial fast --public-flat-rw -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../mem --top-module snap_top $(SNAPDEF) -GFIPR_SER=1 -GOBS=1 -GT_INIT=300 --Mdir $(SB) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) $(SNAP) tb_snap.cpp
+	    --x-assign fast --x-initial fast --public-flat-rw -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../mem --top-module snap_top $(SNAPDEF) -GFIPR_SER=$(SNAP_FSER) -GOBS=1 -GT_INIT=300 --Mdir $(SB) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) $(SNAP) tb_snap.cpp
 
 # one captured picture on the GPU alone with the Pocket's video-memory timing (tb_snap +cap= makes the files):  make frame;  build_frame/Vframe_top <prefix> +mode=3
 FR = ../../rtl/soc/dc_vram_arb.sv ../../rtl/mem/dc_vmem.sv ../../rtl/mem/psram.sv ../mem/cram_model.sv frame_top.sv
