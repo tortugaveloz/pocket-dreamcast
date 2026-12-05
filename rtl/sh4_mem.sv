@@ -289,14 +289,15 @@ module sh4_dcache (
   assign pf_beat_lost = fill_w && lf && rd_valid && st_commit && st_hit;
   // (an early fill keeps its line through a store to it by the uncached alias: as on the chip, where the fill is over first, the line holds the
   // old words; the beats still to come were read before the store reached the SDRAM, whose controller takes a write only after the whole burst)
-  assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || ocbi_commit) && (w_addr[28:5] == ms_a[28:5]);   // a store or OCBI to the line being prefetched
+  // a store or OCBI to the line being prefetched (by the index alone: one to another line of that index spoils the fill too, which only costs a refetch)
+  assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || ocbi_commit) && (w_addr[13:5] == ms_a[13:5]);
   assign pf_bad_eff = pf_bad || pf_beat_lost || pf_same;
   assign pf_last_ok = !lf || !pf_bad_eff;
   assign other_tag_w = (ocbi_commit && st_hit) || (st_commit && w_oaa);
   // A store or OCBI that reads the tags (in EX) before a prefetch's last beat and commits (in MEM) right after it, to that line, saw it invalid: it updated nothing, so the line is
   // invalidated again in that clock.
   logic pf_last_q, pf_last_k; logic [28:5] pf_last_a; logic pf_late;
-  assign pf_late = pf_last_q && ((st_commit && !w_p4 && (pf_last_k || w_cacheable)) || ocbi_commit) && (w_addr[28:5] == pf_last_a);
+  assign pf_late = pf_last_q && ((st_commit && !w_p4 && (pf_last_k || w_cacheable)) || ocbi_commit) && (w_addr[13:5] == pf_last_a[13:5]);   // (index alone: the cache is write-through, invalidating a clean line loses nothing)
   assign pf_inval = (st == S_RD) && lf && !pf_invd && !other_tag_w;         // the victim of the prefetch is invalidated first
   always_comb begin
     tag_we = 1'b0; tag_wa = (fill_w || st == S_INV || pf_inval) ? ms_a[13:5] : w_addr[13:5]; tag_wd = {fill_w, fill_tag};   // (pf_late: the store's line is w_addr's)
