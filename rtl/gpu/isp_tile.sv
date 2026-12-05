@@ -367,9 +367,13 @@ module isp_tile #(
     (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic        s1_zwd, s2_zwd, s3_zwd, s4_zwd;
 
     wire [AW-1:0] w_a = {w_y, w_seg};
+    wire [AW-1:0] rd_a = cm_valid ? cm_pix[9:LG] : s1_a;          // S2's buffer read address (below)
     // the buffers' read address is taken at the end of S1 and they are written at the end of S4: a segment waits while
     // one of the three ahead of it is to the same word
-    wire hazard = (s1_v && s1_a == w_a) || (s2_v && s2_a == w_a) || (s3_v && s3_a == w_a);
+    // (registered: hz_q, computed a clock ahead from the walker's next address; the compare of the live address is kept for the simulation's check)
+    wire hazard_c = (s1_v && s1_a == w_a) || (s2_v && s2_a == w_a) || (s3_v && s3_a == w_a);
+    logic hz_q;
+    wire hazard = SKIP ? hz_q : hazard_c;        // (the serpentine walk: the live compare)
     // SKIP: the edge functions fall along a row where their step in x is negative: a segment already outside such an edge is outside it to the end of the row, and the triangle is convex,
     // so the rest of the row is not walked (the segment is not offered either)
     wire skip_row = SKIP && w_v && ((w_edx[0][24] && w_e[0][EW-1]) || (w_edx[1][24] && w_e[1][EW-1]) || (w_edx[2][24] && w_e[2][EW-1]));
@@ -379,6 +383,24 @@ module isp_tile #(
     wire w_rdone = w_rowend || skip_row;
     wire w_last = w_rdone && (w_y == w_y1);
     assign ro_take = ro_v && (!w_v || (w_adv && w_last));
+
+    // The next clock's hazard. The walker's next address is one of four: a new box's first ({ro_by0, ro_seg0}), the next row's first ({w_y + 1,
+    // w_seg0}: SKIP walks every row left to right), the next segment ({w_y, w_seg + 1}), or this one (no advance). The stages then hold: S1 this
+    // segment (if it issues), S2 the address S2 loads now (rd_a: S1's or a punch-through pixel's), S3 S2's. Each candidate is compared at once
+    // and the walker's own decision picks the result.
+    wire [AW-1:0] wa_a = {ro_by0, ro_seg0}, wa_b = {w_y + 1'b1, w_seg0}, wa_c = {w_y, w_seg + 1'b1};
+    wire s2v_n = s1_v || cm_valid;
+    wire hn_a = (w_iss && w_a == wa_a) || (s2v_n && rd_a == wa_a) || (s2_v && s2_a == wa_a);
+    wire hn_b = (s2v_n && rd_a == wa_b) || (s2_v && s2_a == wa_b);             // (a different row from this segment's)
+    wire hn_c = (s2v_n && rd_a == wa_c) || (s2_v && s2_a == wa_c);             // (the segment after this one)
+    wire hn_d = (s2v_n && rd_a == w_a) || (s2_v && s2_a == w_a);               // (nothing issues)
+    always_ff @(posedge clk) begin
+        if (rst) hz_q <= 1'b0;
+        else hz_q <= ro_take ? hn_a : !w_adv ? hn_d : (SKIP && w_rdone) ? hn_b : hn_c;
+    end
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (SKIP && !rst && w_v && hz_q != hazard_c) $error("isp_tile: registered hazard %0d, live %0d", hz_q, hazard_c);
+`endif
 
     always_ff @(posedge clk) begin
         if (rst) w_v <= 1'b0;
@@ -437,7 +459,6 @@ module isp_tile #(
     //      loaded (rd_a); the word is in the RAM's output register at the end of the cycle.
     //      A punch-through pixel that passed the alpha test enters here (the rasteriser is idle then): its word is read
     //      for the depth of its candidate
-    wire [AW-1:0] rd_a = cm_valid ? cm_pix[9:LG] : s1_a;
     always_ff @(posedge clk) begin
         if (rst) begin s2_v <= 1'b0; s2_cm <= 1'b0; end
         else begin

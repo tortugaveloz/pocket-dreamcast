@@ -332,6 +332,7 @@ module sh4_fpu #(
   assign i_tag  = i_fire & (i_isq | i_isp | i_isb);
   // the three clocks after issue (E, M, W) of an operation with a write in flight: a flush has to take its scoreboard entry away
   logic        s1v, s2v, s3v, s1n, s2n, s3n, s1u, s2u, s3u;  logic [4:0] s1i, s2i, s3i;
+  logic [31:0] s1m, s2m, s3m;             // s1i..s3i one-hot with their write flag (s*n), registered: a flush's clear is not behind a decoder
   logic        c1, c2, c3;
   assign c1 = s1v & (kill | ~go);         // in E: flushed, or killed in the issue-to-E step (a mispredicted branch's shadow)
   assign c2 = s2v & kill;                 // in M
@@ -345,9 +346,7 @@ module sh4_fpu #(
   assign p_hold = pend & ~((ldw_v | qw_v | p_wr) ? (32'd1 << (ldw_v ? ldw_i : qw_v ? qw_i : p_wi)) : 32'd0) & ~({32{bg_wr}} & (32'd1 << bg_wi)) & ~clr_k;
   always_comb begin
     clr_k = 32'd0;
-    if (c1 & s1n) clr_k[s1i] = 1'b1;
-    if (c2 & s2n) clr_k[s2i] = 1'b1;
-    if (c3 & s3n) clr_k[s3i] = 1'b1;
+    clr_k = ({32{c1}} & s1m) | ({32{c2}} & s2m) | ({32{c3}} & s3m);
     clr_ku = (c1 & s1u) | (c2 & s2u) | (c3 & s3u);
   end
   // quick results: computed in E and written (FPR) at issue + 2; a load's data lands at issue + 3; FLDS writes FPUL at issue + 2
@@ -472,6 +471,7 @@ module sh4_fpu #(
       s1v <= i_tag & (i_wn | i_wu);  s1i <= i_phn;  s1n <= i_wn;  s1u <= i_wu;
       s2v <= s1v;  s2i <= s1i;  s2n <= s1n;  s2u <= s1u;
       s3v <= s2v;  s3i <= s2i;  s3n <= s2n;  s3u <= s2u;
+      s1m <= i_wn ? (32'd1 << i_phn) : 32'd0;  s2m <= s1m;  s3m <= s2m;
       // (the background divide's write, late, only masks its register's bit: decoded from bg_wi, a register; the other writes share one decoder)
       pend <= p_hold | ({32{i_fire}} & p_set);
       // (the issued entry: a same-clock clear of its own register cannot happen, its write lands 2 clocks or more later; clr_k takes only older ones)
