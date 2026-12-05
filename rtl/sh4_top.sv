@@ -47,7 +47,7 @@ module sh4_top #(
   logic rst;
   assign rst = ~rst_n | ~man_rst_n;
 
-  logic        if_req, if_ready, if_rvalid; logic [31:0] if_addr; logic [2:0] if_tag, if_rtag; logic [63:0] if_rdata;
+  logic        if_req, if_ready, if_rvalid; logic [31:0] if_addr; logic [4:0] if_hx; logic [2:0] if_tag, if_rtag; logic [63:0] if_rdata;
   logic        dr_regpg;
   logic        dr_req, dr_st, dr_mv, dr_done, dr_xflush, dr_miss, replay_hold; logic [31:0] dr_addr, dr_data; logic [1:0] dr_size;
   logic        dw_req, dw_full, dw_sqbusy, dw_sqsel; logic [31:0] dw_addr, dw_data; logic [3:0] dw_be; logic [2:0] dw_op;
@@ -55,8 +55,17 @@ module sh4_top #(
   logic        ccr_ice, ici_pulse;
 
   logic [1:0] c_ret_n; logic [31:0] c_dbg_pc, c_trc_pc; logic [35:0] c_dbg_st; logic c_trc_v;
-  sh4_core #(.FPU(FPU), .FIPR_SER(FIPR_SER)) core (.clk, .rst_n, .man_rst_n, .big_endian,
-    .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
+`ifdef ICACHE_DM32
+  localparam int HXL = 10;
+`elsif ICACHE_DM16
+  localparam int HXL = 9;
+`elsif ICACHE16
+  localparam int HXL = 8;
+`else
+  localparam int HXL = 7;
+`endif
+  sh4_core #(.FPU(FPU), .FIPR_SER(FIPR_SER), .HXL(HXL)) core (.clk, .rst_n, .man_rst_n, .big_endian,
+    .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .dr_req, .dr_st, .dr_addr, .dr_size, .dr_regpg, .dr_mv, .dr_done, .dr_xflush, .dr_data, .dr_miss, .replay_hold,
     .dw_req, .dw_addr, .dw_data, .dw_be, .dw_op, .dw_full, .dw_sqbusy, .dw_sqsel,
     .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata,
@@ -98,7 +107,7 @@ module sh4_top #(
   sh4_icache #(.IWAYS(2), .ISETB(ISETB)) ic (
 `endif
     .clk, .rst, .ice(ccr_ice), .ici(ici_pulse | oc_inv),
-    .if_req, .if_addr, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
+    .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_burst(i_rd_burst), .rd_ready(i_rd_ready),
     .rd_valid(i_rd_valid), .rd_data, .rd_last(i_rd_last));
 

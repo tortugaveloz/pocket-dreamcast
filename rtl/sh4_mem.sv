@@ -600,6 +600,7 @@ module sh4_icache #(
   // core
   input  logic        if_req,
   input  logic [31:0] if_addr,
+  input  logic [4:0]  if_hx,                      // with IHASH: the index's top five bits of if_addr, hashed (formed by the core before its address select)
   input  logic [2:0]  if_tag,
   output logic        if_ready,
   output logic        if_rvalid,
@@ -628,7 +629,12 @@ module sh4_icache #(
     ix = a[ISETB+4:5];
     if (IHASH) ix[ISETB-1 -: 5] = a[ISETB+4 -: 5] ^ a[ISETB+9 -: 5];
   endfunction
-  wire [ISETB-1:0] ra_ix = ix(ra_addr), a_ix = ix(a_addr);
+  wire [ISETB-1:0] a_ix = ix(a_addr);
+  logic [ISETB-1:0] ra_ix;
+  always_comb begin
+    ra_ix = ix(ra_addr);
+    if (IHASH && st != S_RE) ra_ix[ISETB-1 -: 5] = if_hx;          // (the XOR not behind the core's address select: the redirect -> index was a worst path)
+  end
   logic [TW:0] tag_q [IWAYS]; logic [63:0] data_q [IWAYS];
   logic        tag_we [IWAYS]; logic [ISETB-1:0] tag_wa; logic [TW:0] tag_wd;
   logic        d_we [IWAYS]; logic [ISETB+1:0] d_wa;

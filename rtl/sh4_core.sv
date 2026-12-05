@@ -16,7 +16,8 @@ module sh4_core
   parameter bit BP  = 1'b1,         // static prediction (BRA/BSR, backward BT/BF) at issue
   parameter bit FPU = 1'b1,         // 0: no FPU (all FPU instructions are illegal): for the area breakdown
   parameter bit FIPR_SER = 1'b0,    // 1: FIPR / FTRV run serially on the FMA unit (no dot-product unit)
-  parameter bit BE = 1'b0           // 1: big-endian mode built (selected by the big_endian pin); 0: little endian only
+  parameter bit BE = 1'b0,          // 1: big-endian mode built (selected by the big_endian pin); 0: little endian only
+  parameter int HXL = 10            // if_hx: the fetch address's bits HXL+4..HXL XOR bits HXL+9..HXL+5 (the hashed I-cache index's top five bits)
 ) (
   input  logic        clk,
   input  logic        rst_n,
@@ -26,6 +27,7 @@ module sh4_core
   // instruction port
   output logic        if_req,
   output logic [31:0] if_addr,
+  output logic [4:0]  if_hx,                 // hx(if_addr), from each candidate before the select (sh4_icache IHASH: not behind the address select)
   output logic [2:0]  if_tag,
   input  logic        if_ready,
   input  logic        if_rvalid,
@@ -733,6 +735,11 @@ module sh4_core
   assign sq_conf = m.v & m.st & ~ex_any & ~rp_v & (m.ea[31:26] == 6'b111000) & dw_sqbusy &
                    ((m.st_op == 3'd2) | ((m.st_op == 3'd0) & (m.ea[5] == dw_sqsel)));
   assign miss    = (dr_mv & dr_miss) | sq_conf;
+  // the redirect registers' terms other than the miss, apart (keep): the load's miss (the D-cache's tags -> hit -> miss) comes in their last level
+  // only (the tags -> miss -> e_kill -> rr_keep / rr_e_v was the worst path of the area-technique seed 91)
+  (* keep *) logic br_a, br_ik;
+  assign br_a  = br_redir & ~x_start & ~rp_v;
+  assign br_ik = br_iss & ~x_start & u.dly;
   assign dr_done = dr_mv & ~dr_miss;       // dr_miss must be 0 for the on-chip register space
   assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg & ~sq_conf;
   assign dw_addr = m.ea; assign dw_data = m.wdat; assign dw_be = m.st_be; assign dw_op = m.st_op;
@@ -909,6 +916,18 @@ module sh4_core
     else if (d_go)                   tgt_f = rr_id_tgt;
     else begin                       tgt_f = 32'd0; fe_redir = 1'b0; end
   end
+  function automatic logic [4:0] hx(input logic [31:0] a); return a[HXL+4 -: 5] ^ a[HXL+9 -: 5]; endfunction
+  logic [4:0] tgt_hx;
+  always_comb begin                     // (tgt_f's priority, on each candidate's hx)
+    if (x_fire)                      tgt_hx = hx(x_tgt);
+    else if (rp_v)                   tgt_hx = hx(rp_pc);
+    else if (rr_e_v)                 tgt_hx = hx(rr_e_tgt);
+    else if (rr_i_v)                 tgt_hx = hx(e.va);
+    else if (rp_fe & ~rh_r)          tgt_hx = hx(rp_pc);
+    else if (rr_q_v)                 tgt_hx = hx(rr_q_tgt);
+    else if (d_go)                   tgt_hx = hx(rr_id_tgt);
+    else                             tgt_hx = 5'd0;
+  end
   assign d_go     = rr_d_v & (~rr_d_dly | (dq_v & dec_ds));
   assign fe_qg    = rr_q_v & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_fe & ~rh_r);  // the DQ prediction acts now
   assign fe_dg    = d_go & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_fe & ~rh_r) & ~rr_q_v;   // the DEC prediction acts now
@@ -923,6 +942,10 @@ module sh4_core
   assign fe_fast   = (rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
   assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_fe);
   assign if_addr   = fe_fast ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
+  assign if_hx     = fe_fast ? tgt_hx : hx({fa, 3'b000});
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (rst_n && if_hx != hx(if_addr)) $error("sh4_core: if_hx disagrees with if_addr");
+`endif
   assign if_tag    = fe_fast ? {1'b0, tgt_f[2:1]} : {1'b0, f_off};
   assign resp_ok   = if_rvalid & (f_stale == 3'd0) & ~x_start;
   assign off_r     = {1'b0, if_rtag[1:0]};
@@ -1017,7 +1040,7 @@ module sh4_core
       ib0.v <= ib0_vn;
       if (x_start) ib0.pr <= 5'd23;             // R15 is read through the R0 port for SGR (ib0 is discarded at x_fire)
       e <= e_n; if (x_start | rp_v) e.v <= 1'b0;          // (every use of a bundle's fields is qualified by its valid bit)
-      e_kill <= br_redir & ~e.u.dly & ~x_start & ~rp_v & ~miss;
+      e_kill <= br_a & ~e.u.dly & ~miss;
       m <= m_n;
       m_p0 <= mp0_n; m_p1 <= mp1_n;
       if (x_start | rp_v) begin m_p0.en <= 1'b0; m_p1.en <= 1'b0; end
@@ -1026,9 +1049,9 @@ module sh4_core
       // the bundle that was in MEM when a replay flush starts is dropped (ok = 0 through rp_v); EX is cleared above
 
       // ---------------------------------------------------------------- redirect requests (registered)
-      rr_e_v <= br_redir & ~x_start & ~rp_v & ~miss;
+      rr_e_v <= br_a & ~miss;
       rr_e_tgt <= re_tgt;
-      rr_keep <= (br_redir & ~x_start & ~rp_v & ~miss) ? e.u.dly : (br_iss & ~x_start & u.dly);   // (rr_e_v ? EX's slot flag : rr_i_v & the issue's)
+      rr_keep <= (br_a & ~miss) ? e.u.dly : br_ik;   // (rr_e_v ? EX's slot flag : rr_i_v & the issue's)
       rr_i_v <= br_iss & ~x_start;
       // (while a DEC prediction waits for its slot, its branch is in ib0: no register-indirect branch is there)
       if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
