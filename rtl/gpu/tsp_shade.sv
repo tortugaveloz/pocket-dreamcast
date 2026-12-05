@@ -152,7 +152,10 @@ module tsp_shade #(
     logic [7:0]          s5_tex [4];
     logic signed [19:0]  s6_p [4];
     logic [7:0]          s6_tex [4];
+    logic [8:0]          s7_cs [3];         // R, G, B with the offset added, not yet saturated (the saturation is stage 8's: DSP -> lerp add -> add -> sat was a worst path)
+    logic [7:0]          s7_a;
     logic [7:0]          s7_col [4];
+    always_comb begin for (int i = 0; i < 3; i++) s7_col[i] = sat(s7_cs[i]); s7_col[3] = s7_a; end
     logic signed [26:0]  s8_x [2];
     logic [8:0]          s8_f;
     logic [7:0]          s8_col [4];
@@ -256,12 +259,12 @@ module tsp_shade #(
                     2'd2: c[i] = fin(bs, s6_p[i]);
                     default: c[i] = s6_p[i][15:8];
                 endcase
-                s7_col[i] <= sat({1'b0, c[i]} + (offs6 ? {1'b0, o6[i*8 +: 8]} : 9'd0));
+                s7_cs[i] <= {1'b0, c[i]} + (offs6 ? {1'b0, o6[i*8 +: 8]} : 9'd0);
             end
-            if (!ua6) s7_col[3] <= 8'hFF;
-            else if (!tex6 || inst6 == 2'd2) s7_col[3] <= base6a;
-            else if (inst6 == 2'd3) s7_col[3] <= s6_p[3][15:8];
-            else s7_col[3] <= s6_tex[3];
+            if (!ua6) s7_a <= 8'hFF;
+            else if (!tex6 || inst6 == 2'd2) s7_a <= base6a;
+            else if (inst6 == 2'd3) s7_a <= s6_p[3][15:8];
+            else s7_a <= s6_tex[3];
         end
         // 8: fog operands (the factor f + f[7])
         s8_x[0] <= pk(s7_col[0], fogc7[7:0], s7_col[1], fogc7[15:8]);
