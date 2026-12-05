@@ -111,6 +111,7 @@ module dc_dma (
     logic [28:3] dst;
     logic [24:0] left;
     logic [23:3] src;
+    wire  [23:3] src_n = src + 21'd1;
     logic [20:2] gw;                            // the next sound-block word of the G2 DMA
     logic        te_set;
     wire pv_ready = pv_go && chcr2[0] && dmaor[0];
@@ -179,10 +180,10 @@ module dc_dma (
                 if (bt == 2'd3 && !who) tcr2s <= tcr2s - 24'd1;
                 if (left <= 32'd8) begin
                     d <= D_IDLE;
-                    if (!who) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= sar2s + pv_lens; end
+                    if (!who) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'(src_n >> 2)}; end     // (SAR2 + the length: the beat after the last read; main RAM is 16 MiB)
                     else begin g_go <= 1'b0; g_busy <= 1'b0; g2_end <= 1'b1; if (g_size[31]) g_en <= 1'b0; end
                 end else begin
-                    left <= left - 32'd8; src <= src + 21'd1; dst <= dst + 26'd1;
+                    left <= left - 32'd8; src <= src_n; dst <= dst + 26'd1;
                     d <= D_RD;
                 end
             end

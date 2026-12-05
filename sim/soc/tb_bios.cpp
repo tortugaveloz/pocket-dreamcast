@@ -7,7 +7,11 @@
 #include "verilated.h"
 #include "Vdc_sys___024root.h"
 #include "Vdc_sys_dc_sys.h"
+#if __has_include("Vdc_sys_dc_top__Fz1_FBz2_Oz1_Vz2_VB3.h")
 #include "Vdc_sys_dc_top__Fz1_FBz2_Oz1_Vz2_VB3.h"
+#else
+#include "Vdc_sys_dc_top__pi1.h"                  // (the name Verilator gives dc_top with this parameter set now)
+#endif
 #include "Vdc_sys_aica_top__Fz2.h"
 #include "sdram_chip.h"
 #include <cstdio>
@@ -177,8 +181,8 @@ int main(int argc, char **argv)
                 if ((bool)R->u_g1__DOT__irq_dma != pd) { pd = R->u_g1__DOT__irq_dma; nlog++; printf("%11llu G1 irq_dma %d\n", (unsigned long long)cyc, (int)pd); }
             }
         }
-        if (getenv("TMUDBG") && cyc % 2000000 == 0) printf("%11llu tcnt0 %08x tcr0 %04x tstr %x pc %08x\n", (unsigned long long)cyc, (unsigned)R->u_onchip__DOT__tcnt0, (unsigned)R->u_onchip__DOT__tcr0, (unsigned)R->u_onchip__DOT__tstr, (unsigned)m->dbg_pc);
-        if (tmuskip && cyc > 25000000 && g_pk < 18 && (cyc & 63) == 0) R->u_onchip__DOT__tcnt0 = R->u_onchip__DOT__tcnt0 - 7 * tmuskip;   // TMUSKIP=k: the TMU0 counts (1+k) times as fast until the first sector read (a boot of 10 s of the console's time)
+        if (getenv("TMUDBG") && cyc % 2000000 == 0) printf("%11llu tcnt0 %08x tcr0 %04x tstr %x pc %08x\n", (unsigned long long)cyc, (unsigned)R->u_onchip__DOT__tm[0], (unsigned)R->u_onchip__DOT__tcr0, (unsigned)R->u_onchip__DOT__tstr, (unsigned)m->dbg_pc);
+        if (tmuskip && cyc > 25000000 && g_pk < 18 && (cyc & 63) == 0) R->u_onchip__DOT__tm[0] = R->u_onchip__DOT__tm[0] - 7 * tmuskip;   // TMUSKIP=k: the TMU0 counts (1+k) times as fast until the first sector read (a boot of 10 s of the console's time)
         if (m->ret_n && win) { win_ret++; uint32_t pb = m->dbg_pc >> 4; if (!wseen[pb]) { wseen[pb] = true; wblocks.push_back({cyc, pb}); } }
         if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
         if (m->ret_n && pc == 0x8c00c104 && excn < 3) {          // the general exception vector: who raised it
@@ -225,7 +229,7 @@ int main(int argc, char **argv)
         printf("== CPU sr.bl %d sr.imask %d sr.md %d vbr %08x\n", (int)T->u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__core__DOT__sr_imask, (int)T->u_cpu__DOT__core__DOT__sr_md, (uint32_t)T->u_cpu__DOT__core__DOT__vbr);
         printf("== INTC icr %04x ipra %04x iprb %04x iprc %04x; TMU tstr %x tcr0 %04x tcnt0 %08x tcor0 %08x tcr1 %04x tcr2 %04x; irl_req %d lvl %d\n",
                O->u_onchip__DOT__icr, O->u_onchip__DOT__ipra, O->u_onchip__DOT__iprb, O->u_onchip__DOT__iprc, O->u_onchip__DOT__tstr,
-               O->u_onchip__DOT__tcr0, O->u_onchip__DOT__tcnt0, O->u_onchip__DOT__tcor0, O->u_onchip__DOT__tcr1, O->u_onchip__DOT__tcr2,
+               O->u_onchip__DOT__tcr0, O->u_onchip__DOT__tm[0], O->u_onchip__DOT__tcor0, O->u_onchip__DOT__tcr1, O->u_onchip__DOT__tcr2,
                (int)T->u_sb__DOT__irl_req, (int)T->u_sb__DOT__irl_lvl);
         printf("== Holly ISTNRM %06x ISTEXT %x ISTERR %08x; IML2/4/6 NRM %06x %06x %06x\n", T->u_sb__DOT__istnrm, T->u_sb__DOT__istext, T->u_sb__DOT__isterr,
                (uint32_t)T->u_sb__DOT__m_nrm[0], (uint32_t)T->u_sb__DOT__m_nrm[1], (uint32_t)T->u_sb__DOT__m_nrm[2]);
