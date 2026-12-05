@@ -880,6 +880,14 @@ module sh4_core
   // =====================================================================================
   logic        rh_r;                      // replay_hold, registered
   always_ff @(posedge clk) rh_r <= replay_hold;
+  // The replayed instruction is fetched and decoded again at once (the redirect of rp_v) and waits in the issue register until the memory side
+  // lets go (rp_wait holds only the issue): Chaos 0 snapshots -1 % of the CPU's clocks. Macro RP_LATE: the re-fetch starts when replay_hold drops
+`ifdef RP_LATE
+  localparam bit RPE = 1'b0;
+`else
+  localparam bit RPE = 1'b1;
+`endif
+  wire         rp_fe = rp_wait & ~RPE;    // the front end waits for the replay
   logic        fe_redir, tgt_fault, credit, iaerr_seq, pz_seq, resp_ok, pzw, dec_take;
   logic [31:0] tgt_f;
   logic [2:0]  off_r, enq_n;
@@ -891,14 +899,14 @@ module sh4_core
     else if (rp_v)                   tgt_f = rp_pc;                    // (the real re-fetch waits for rp_wait to clear below)
     else if (rr_e_v)                 tgt_f = rr_e_tgt;
     else if (rr_i_v)                 tgt_f = e.va;
-    else if (rp_wait & ~rh_r) tgt_f = rp_pc;
+    else if (rp_fe & ~rh_r)   tgt_f = rp_pc;
     else if (rr_q_v)                 tgt_f = rr_q_tgt;
     else if (d_go)                   tgt_f = rr_id_tgt;
     else begin                       tgt_f = 32'd0; fe_redir = 1'b0; end
   end
   assign d_go     = rr_d_v & (~rr_d_dly | (dq_v & dec_ds));
-  assign fe_qg    = rr_q_v & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_wait & ~rh_r);  // the DQ prediction acts now
-  assign fe_dg    = d_go & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_wait & ~rh_r) & ~rr_q_v;   // the DEC prediction acts now
+  assign fe_qg    = rr_q_v & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_fe & ~rh_r);  // the DQ prediction acts now
+  assign fe_dg    = d_go & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_fe & ~rh_r) & ~rr_q_v;   // the DEC prediction acts now
   assign ib_flush = fe_redir & ~fe_dg & ~fe_qg;                                       // (they keep the issue register)
   assign dq_keep  = kd | (fe_dg & rr_d_dly) | fe_qg;                                  // the delay slot / the branch in DQ stays
   assign tgt_fault = ~x_fire & (tgt_f[0] | (~sr_md & tgt_f[31]));
@@ -908,7 +916,7 @@ module sh4_core
   // a branch redirect issues the fetch of its target in the same cycle (the fetch queue has just been flushed)
   logic fe_fast;
   assign fe_fast   = (rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
-  assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_wait);
+  assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_fe);
   assign if_addr   = fe_fast ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
   assign if_tag    = fe_fast ? {1'b0, tgt_f[2:1]} : {1'b0, f_off};
   assign resp_ok   = if_rvalid & (f_stale == 3'd0) & ~x_start;
@@ -925,7 +933,7 @@ module sh4_core
   endcase
   assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
   assign pzw       = pz_pend | pz_seq;
-  assign dec_take  = dq_v & (~ib0.v | iss) & ~srw_pend & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_wait & ~rp_v;
+  assign dec_take  = dq_v & (~ib0.v | iss) & ~srw_pend & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_fe & ~rp_v;
   logic dq_load;
   logic byp;
   assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
@@ -933,7 +941,7 @@ module sh4_core
   // the queue count for both values of the (late) response flag, selected last
   // ... and for both values of 'iss' (where no redirect or exception start is acting: the branch that updates qc)
   logic dt_base, dc_i0, dc_i1;  logic [QB:0] qc_00, qc_01, qc_10, qc_11;      // qc_<response><iss>
-  assign dt_base = dq_v & ~srw_pend & ~x_busy & ~rp_wait & ~rp_v;
+  assign dt_base = dq_v & ~srw_pend & ~x_busy & ~rp_fe & ~rp_v;
   assign dc_i0 = ~dq_v | (dt_base & ~ib0.v & d_last);
   assign dc_i1 = ~dq_v | (dt_base & d_last);
   // (the count with and without the instruction leaving DQ, formed apart: dc_i0 / dc_i1 are late - the decode of the micro-op's last step -
