@@ -161,7 +161,8 @@ module tsp_tcache #(
     logic        sq2, sq4, sq5;
     wire         iss = (rd != wr) && !busy;
     wire         sqa = sq2 || sq4 || sq5;
-    wire  [6:0]  rd_b = sq4 ? e4 : iss ? rd + 1'b1 : rd;      // the next issue pointer when neither the K2 nor the K5 squash acts
+    (* keep *) logic [6:0] rd_b;                             // the next issue pointer when neither the K2 nor the K5 squash acts (kept apart: the
+    assign rd_b = sq4 ? e4 : iss ? rd + 1'b1 : rd;           //  squashes come into rd's last level only)
     always_ff @(posedge clk) begin
         if (rst) begin
             rd <= '0; fr <= '0;
@@ -205,15 +206,19 @@ module tsp_tcache #(
 
     // ---- K2: main hit / miss; data read
     logic        hit2 [4], way2 [4];
+    // (each texel's miss formed on its own from the tag RAM's word, kept apart from the data address's way select: the area technique had put
+    //  the miss behind the way select, tags -> dt_ra -> hit -> squash -> rd was a worst path)
+    (* keep *) logic [3:0] mk2;
+    always_comb for (int k = 0; k < 4; k++)
+        mk2[k] = !((tg_q[k][12] && tg_q[k][11:0] == a2[k][22:11]) || (tg_q[k][25] && tg_q[k][24:13] == a2[k][22:11]));
     always_comb begin
-        sq2 = 1'b0;
+        sq2 = v2 && !x2 && (|mk2);
         for (int k = 0; k < 4; k++) begin
             logic h0, h1;
             h0 = tg_q[k][12] && tg_q[k][11:0] == a2[k][22:11];
             h1 = tg_q[k][25] && tg_q[k][24:13] == a2[k][22:11];
             hit2[k] = h0 || h1; way2[k] = h1;
             dt_ra[k] = {h1, a2[k][10:5], a2[k][4:3]};
-            if (!(h0 || h1) && !x2) sq2 = v2;
         end
     end
     logic [2:0]  lo3 [4];

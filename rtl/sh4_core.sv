@@ -938,15 +938,19 @@ module sh4_core
   assign iaerr_seq = ~sr_md & fa[28];
   assign pz_seq    = ~f_halt & credit & iaerr_seq & (f_infl == 3'd0);
   // a branch redirect issues the fetch of its target in the same cycle (the fetch queue has just been flushed)
-  logic fe_fast;
-  assign fe_fast   = (rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~x_start & ~tgt_fault;
-  assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_fe);
-  assign if_addr   = fe_fast ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
-  assign if_hx     = fe_fast ? tgt_hx : hx({fa, 3'b000});
+  logic fe_fast, fe_fast_a;
+  // fe_fast_a: fe_fast but for the exception's start (x_start: late, from MEM): the address and tag the fetch port shows are chosen without it
+  // (m.v -> take -> x_start -> fe_fast -> the I-cache's index was a worst path of the area-technique fits); in the clock x_start is high no
+  // request goes out (one would be stale anyway: the flush starts), so a fetch never carries an address its request did not choose
+  assign fe_fast_a = (rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~tgt_fault;
+  assign fe_fast   = fe_fast_a & ~x_start;
+  assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_fe & ~x_start);
+  assign if_addr   = fe_fast_a ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
+  assign if_hx     = fe_fast_a ? tgt_hx : hx({fa, 3'b000});
 `ifdef VERILATOR
   always_ff @(posedge clk) if (rst_n && if_hx != hx(if_addr)) $error("sh4_core: if_hx disagrees with if_addr");
 `endif
-  assign if_tag    = fe_fast ? {1'b0, tgt_f[2:1]} : {1'b0, f_off};
+  assign if_tag    = fe_fast_a ? {1'b0, tgt_f[2:1]} : {1'b0, f_off};
   assign resp_ok   = if_rvalid & (f_stale == 3'd0) & ~x_start;
   assign off_r     = {1'b0, if_rtag[1:0]};
   assign enq_n     = resp_ok ? (3'd4 - off_r) : 3'd0;
