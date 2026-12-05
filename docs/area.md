@@ -193,6 +193,7 @@ Fits (whole system, d32a macros, 4 seeds each, worst slack over the 16 analyses)
 | d32a (before) | 5c38bd2 | 18,242-18,284 | +0.034 (55), -0.15, -0.58, (56 incomplete) | `dc_sdram`, I-cache -> VRAM request, `rd_uses_reg` |
 | alm1 | d8796fb (dc_g1, dc_onchip, 888 write-back) | 18,075-18,125 (98 %) | -0.29, -0.50, -0.57, -0.59 | DCACHE32's tag banks: tags' read -> bank mux -> hit -> a RAM's write (seeds 61, 64, and 62 at 0 C); `m.ea` -> `w_p1.data`; `ib0` -> `dq_ir`; gpu_top's write-back row address (three terms, seed 63) |
 | alm2 | e5bbb4f (+ dc_dma, no volume lists, the bank-wise hit, the row address in two adds) | 18,014-18,101 | -0.65, -0.14, -0.97, -0.12 | every seed: the tags -> the store's hit -> the data RAM's write enable / address / data (the store-or-fill choice of the data port); seed 66 also the texel cache's data RAM write and FMA `out_v` -> `pend` |
+| alm3 | 760fea5 (+ the load's event registers after the lanes) | 18,026-18,126 | -0.09, -0.34, -0.18, -0.22; -0.48, -0.40, -0.31, -0.16 (seeds 69-76) | 5 of 8: tags -> store hit -> the data RAM's write; also `tsp_front`, `tsp_texel`, the texel cache's RAM, `x_cnt` -> the I-cache's address, `rd_uses_reg` -> a GPU register |
 
 After alm1: the DCACHE32 hit from each bank's own compare, then bit 14 picks; the write-back row address in two adds a clock apart
 (e5bbb4f). Cache system tests, 300 random integer and 80 FP programs with +cache +bgap=4 pass on the Pocket's cache options.
@@ -202,6 +203,9 @@ four registers, which the manual does not define, now gives the whole word.
 Tried after alm2 and reverted (5f2c309, 760fea5): the data port's choice between an early fill's beat and a store made from early signals (a
 cacheable store committing during an early fill takes the port; the hit only its write enable). A store that misses then loses the fill's
 beat too, and such stores are common (no allocation on a write): in Chaos 0 snapshot 6 picture 2 went from 5 to 6 V-blanks.
+After alm3 (f94a732): a store that hits writes the data RAM a clock later from registers (a load of that word in the store's clock or the next
+is replayed; a fill beat in the write's clock is lost as before); gpu_top's register writes a clock late from registers. Chaos 0: every
+picture still 5 V-blanks, the margin 0.1 ms smaller at most.
 
 ## History: stage A (the first version, not 100 MHz)
 
