@@ -386,7 +386,9 @@ module sh4_fpu #(
   assign p_wi = p_fv ? ft_i[6] : mt_i[3];
   assign p_wd = p_fv ? fma_res : ms_res;
   assign p_fl = p_fv ? fma_fl : ms_fl;
-  wire   bg_wr = (st == S_DS) & bg_v & du_v;                                    // (only in a clock without another write: bg_col)
+  // (st_ds = st == S_DS, a register of its own from st_n; du_v of S_DS spelled out: st -> its decode -> bg_wr -> the scoreboard was a worst path)
+  logic  st_ds;
+  wire   bg_wr = st_ds & bg_v & (ds_ov | ds_hold) & ~bg_col;                     // = (st == S_DS) & bg_v & du_v (only in a clock without another write: bg_col)
   assign pw_v = ldw_v | qw_v | p_wr | bg_wr;
   assign pw_i = ldw_v ? ldw_i : qw_v ? qw_i : bg_wr ? bg_wi : p_wi;
   assign busy = xb | (|pend) | pend_u | go | go_r | (st != S_IDLE) | ldw_v | qw_v | lds_v;
@@ -396,6 +398,7 @@ module sh4_fpu #(
     if ((ldw_v | qw_v | p_wr) & ~cal[0]) $error("sh4_fpu: a write landed in a clock the calendar did not reserve");
     if (((ldw_v ? 1 : 0) + (qw_v ? 1 : 0) + (p_wr ? 1 : 0)) > 1) $error("sh4_fpu: two overlapped writes in one clock");
     if ((ldw_v | qw_v | p_wr) & (((st != S_IDLE) & ~((st == S_DS) & bg_v)) | start)) $error("sh4_fpu: an overlapped write during an exclusive operation");
+    if (st_ds != (st == S_DS) || bg_wr != ((st == S_DS) & bg_v & du_v)) $error("sh4_fpu: st_ds / bg_wr disagree with the state");
     if (bg_wr & (ldw_v | qw_v | p_wr)) $error("sh4_fpu: a background divide's write with another write");
     if (!rst && !pend_nz && (|pend)) $error("sh4_fpu: pend_nz 0 with pend %h", pend);
     if (bg_wr & ~pend[bg_wi]) $error("sh4_fpu: a background divide's write without its scoreboard entry");
@@ -456,10 +459,10 @@ module sh4_fpu #(
     else sq_sel <= 1'b0;
     if (rst) begin
       ser_q <= 1'b0; fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01;
-      st <= S_IDLE; exc_v <= 1'b0; rd_act <= 1'b0; sq_sel <= 1'b0; rs2 <= 1'b0; bg_v <= 1'b0; ds_hold <= 1'b0; bg_iss_q <= 1'b0;
+      st <= S_IDLE; st_ds <= 1'b0; exc_v <= 1'b0; rd_act <= 1'b0; sq_sel <= 1'b0; rs2 <= 1'b0; bg_v <= 1'b0; ds_hold <= 1'b0; bg_iss_q <= 1'b0;
       pend <= 32'd0; pend_nz <= 1'b0; pend_u <= 1'b0; cal <= 9'd0; xb <= 1'b0; s1v <= 1'b0; s2v <= 1'b0; s3v <= 1'b0;
     end else begin
-      st <= st_n;
+      st <= st_n; st_ds <= st_n == S_DS;
       // ---- a background divide: started from E (its class: the same decision as the issue stage's, pser unchanged since), done at its write
       if (start && (c_fop == F_DIV || c_fop == F_SQRT) && !pser) begin bg_v <= 1'b1; bg_wi <= phys(c_fn, fr); end
       else if (bg_wr) bg_v <= 1'b0;
