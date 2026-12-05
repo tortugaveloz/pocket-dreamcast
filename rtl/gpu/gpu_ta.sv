@@ -307,6 +307,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic [3:0]  m0r;
     logic [5:0]  capf [3];                      // {pa < 0, pa == 0, pb < 0, pb == 0} of the three edge operations
     logic signed [19:0] mnx, mxx, mny, mxy;
+    logic        tri_init_q;
     wire  [7:0]  ez_max = (ez_e[0][7:0] >= ez_e[1][7:0] ? (ez_e[0][7:0] >= ez_e[2][7:0] ? ez_e[0][7:0] : ez_e[2][7:0])
                                                         : (ez_e[1][7:0] >= ez_e[2][7:0] ? ez_e[1][7:0] : ez_e[2][7:0]));
     always_ff @(posedge clk) begin
@@ -321,7 +322,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
             if ($signed(bx_y) < mny) mny <= bx_y;
             if ($signed(bx_y) > mxy) mxy <= bx_y;
         end
-        if (tri_init) begin mnx <= 20'sh7FFFF; mny <= 20'sh7FFFF; mxx <= 20'sh80000; mxy <= 20'sh80000; end
+        // (the box starts over a clock after the triangle's start: its first box operation is three clocks or more behind it; the start's
+        //  logic -> the 80 box registers was a worst path)
+        tri_init_q <= tri_init;
+        if (tri_init_q) begin mnx <= 20'sh7FFFF; mny <= 20'sh7FFFF; mxx <= 20'sh80000; mxy <= 20'sh80000; end
     end
 
     // ---------------------------------------------------------------- E3: the accumulator
