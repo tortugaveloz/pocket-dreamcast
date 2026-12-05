@@ -119,6 +119,9 @@ int main(int argc, char **argv) {
     int errors = 0;
     if (rreg(0) != 0x17FD11DB) { printf("ID register %08x\n", rreg(0)); errors++; }
     int mode = I(0, 6), dither = I(0, 1), kval = I(0, 255), kbit = kval >> 7, athr = I(0, 255);
+#ifdef NO888P
+    if (mode == 4) mode = 5;                    // (built with GPU_NO888P: no 24-bit packed write-back)
+#endif
     int bpp = mode >= 5 ? 4 : mode == 4 ? 3 : 2;
     // the clip rectangle of the frame buffer: everything, or part of it
     int cx0 = 0, cx1 = 2047, cy0 = 0, cy1 = 1023;
@@ -155,6 +158,9 @@ int main(int argc, char **argv) {
     // a small video mode (200 x 40 pixels a frame, or two fields of 20.5 lines) showing 160 pixels by 26 lines of a part
     // of the memory that nothing writes, while the scene is rendered: the read-out shares the read channel
     int vil = I(0, 2) == 0, vdepth = I(0, 3), vclk = I(0, 3) != 0, vpd = !vclk && I(0, 1);
+#ifdef NO888P
+    if (vdepth == 2) vdepth = 1;                // (no 24-bit packed read-out either: 565, the smaller window)
+#endif
     uint32_t vsof = 0x700000 + 4 * I(0, 10000);
     int vxs = (vdepth == 3 ? 160 : vdepth == 2 ? 120 : 80) / (vpd ? 2 : 1) - 1;
     wregv(0x0D8, (vil ? 40 : 39) << 16 | 199); wregv(0x0D0, 0x100 | vil << 4); wregv(0x0D4, 20 << 16 | 190);

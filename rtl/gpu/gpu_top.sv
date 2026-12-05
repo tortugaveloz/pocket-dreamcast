@@ -553,7 +553,13 @@ module gpu_top #(
     logic [5:0]  wb_tx;
     logic [4:0]  wb_ty;
     logic        wb_frame;
+`ifdef GPU_NO888P
+    // (docs/audio-cuts.md cut 8, its write-back half: the 24-bit packed mode is written as 16-bit pixels, inside the tile's own bytes of
+    //  the frame buffer; the read-out cannot show that mode either. -210 ALUTs)
+    wire         wb24 = 1'b0;
+`else
     wire         wb24 = r_fbw_ctrl[2:0] == 3'd4;
+`endif
     wire         wb32 = r_fbw_ctrl[2:0] >= 3'd5;
     logic [55:0] acc;
     logic [6:0]  acc_e;                         // the bytes' enables

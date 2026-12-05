@@ -28,6 +28,10 @@ build_gpu/Vgpu_top: $(GPUDEP)
 gput: build_gput/Vgpu_top
 build_gput/Vgpu_top: $(GPUDEP)
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top --Mdir build_gput $(GPU) tb_gpu.cpp
+# gputn: gput with the Pocket build's GPU_NO888P (no 24-bit packed read-out or write-back; the bench draws no such mode)
+gputn: build_gputn/Vgpu_top
+build_gputn/Vgpu_top: $(GPUDEP)
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top +define+GPU_NO888P -CFLAGS -DNO888P --Mdir build_gputn $(GPU) tb_gpu.cpp
 
 tex: build_texel/Vtsp_texel build_texdec/Vtsp_texdec
 build_texel/Vtsp_texel: ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
