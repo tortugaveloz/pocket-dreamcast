@@ -9,10 +9,18 @@ seed=${1:-1}; tag=${2:-pk}
 D=${DC_SCRATCH:-/tmp/pocket-dreamcast}/pocket_${tag}_s${seed}
 rm -rf $D; mkdir -p $D/rtl; cp -r $T/pocket/platform $T/pocket/target $T/pocket/project $D/
 cp $T/rtl/*.sv $T/rtl/gpu/*.sv $T/rtl/aica/*.sv $T/rtl/soc/*.sv $T/rtl/mem/*.sv $D/rtl/
+# CPU_VQM=<netlist of tools/cpu_vqm.sh>: the CPU as that mapped netlist (its own synthesis), not from rtl/sh4_*.sv (with its RAM contents, cpu_mif/)
+# BLK_VQM="<netlist of tools/blk_vqm.sh> ...": those blocks as their netlists (macro <BLOCK>_VQM: TC_VQM for tcache), RAM contents in <block>_mif/
+for v in $BLK_VQM; do cp $v $D/rtl/; mkdir -p $D/project/$(basename $v .vqm)_mif; cp $(dirname $v)/$(basename $v .vqm)_mif/* $D/project/$(basename $v .vqm)_mif/ 2>/dev/null; done
+[ -n "$CPU_VQM" ] && { rm -f $D/rtl/sh4_*.sv; cp $CPU_VQM $D/rtl/sh4_cpu.vqm; mkdir -p $D/project/cpu_mif; cp $(dirname $CPU_VQM)/cpu_mif/* $D/project/cpu_mif/ 2>/dev/null; }
 {
   for f in $D/rtl/*_pkg.sv; do [ -e $f ] && echo "set_global_assignment -name SYSTEMVERILOG_FILE [file join \$::quartus(qip_path) \"rtl/$(basename $f)\"]"; done
   for f in $D/rtl/*.sv; do case $f in *_pkg.sv) ;; *) echo "set_global_assignment -name SYSTEMVERILOG_FILE [file join \$::quartus(qip_path) \"rtl/$(basename $f)\"]" ;; esac; done
+  for v in $BLK_VQM; do echo "set_global_assignment -name VQM_FILE [file join \$::quartus(qip_path) \"rtl/$(basename $v)\"]"; done
+  [ -n "$CPU_VQM" ] && echo "set_global_assignment -name VQM_FILE [file join \$::quartus(qip_path) \"rtl/sh4_cpu.vqm\"]"
 } > $D/project/rtl.qip
+[ -n "$CPU_VQM" ] && echo 'set_global_assignment -name VERILOG_MACRO "CPU_VQM=1"' >> $D/project/dreamcast.qsf
+for v in $BLK_VQM; do case $(basename $v .vqm) in tcache) echo 'set_global_assignment -name VERILOG_MACRO "TC_VQM=1"' ;; esac; done >> $D/project/dreamcast.qsf
 mv $D/rtl $D/project/rtl
 sed -i "s/^set_global_assignment -name SEED .*/set_global_assignment -name SEED $seed/" $D/project/dreamcast.qsf
 # BRINGUP=<boot ROM image>: the bring-up core (dc_bringup) with that image's hash instead of the console

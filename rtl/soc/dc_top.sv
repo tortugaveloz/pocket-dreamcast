@@ -178,12 +178,24 @@ module dc_top #(
     logic        trc_v;
     logic [31:0] trc_pc;
     always_ff @(posedge clk) nmi_q <= nmi_in;
+`ifdef CPU_VQM
+    // (the CPU as a mapped netlist synthesized on its own with the balanced technique (tools/cpu_vqm.sh: FPU 1, FIPR_SER 1, OBS 0): the rest of the
+    //  design may then use the area technique, which the Lite edition applies only to a whole design)
+    sh4_cpu u_cpu (
+        .clk(clk), .rst_n(rsync[1]), .man_rst_n(mrst_q), .oc_inv(sb_nrm_in[14]),
+        .irq_req(irq_req), .irq_lvl(irq_lvl), .irq_code(irq_code), .nmi_req(nmi_q), .irq_ack(irq_ack), .irq_ack_nmi(irq_ack_nmi), .sleeping(sleeping),
+        .rd_req(rd_req), .rd_addr(rd_addr), .rd_addr_d(rd_addr_d), .rd_addr_i(rd_addr_i), .rd_burst_d(rd_burst_d), .rd_burst_i(rd_burst_i), .rd_pick_d(rd_pick_d),
+        .rd_burst(rd_burst), .rd_ready(rd_ready), .rd_valid(rd_valid), .rd_data(rd_data), .rd_last(rd_last),
+        .wr_req(wr_req), .wr_addr(wr_addr), .wr_data(wr_data), .wr_be(wr_be), .wr_burst(wr_burst), .wr_last(wr_last), .wr_ready(wr_ready));
+    assign ret_n = '0; assign dbg_pc = '0; assign dbg_st = '0; assign trc_v = 1'b0; assign trc_pc = '0;
+`else
     sh4_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_cpu (
         .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0), .oc_inv(sb_nrm_in[14]),
         .irq_req, .irq_lvl, .irq_code, .nmi_req(nmi_q), .nmi_bl_en(1'b0), .irq_ack, .irq_ack_nmi, .sleeping,
         .rd_req, .rd_addr, .rd_addr_d, .rd_addr_i, .rd_burst_d, .rd_burst_i, .rd_pick_d, .rd_burst, .rd_ready, .rd_valid, .rd_data, .rd_last,
         .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready,
         .ret_n, .dbg_pc, .dbg_st, .trc_v, .trc_pc);
+`endif
 
     // ============================================================================================ GPU
     logic        reg_we, reg_re;

@@ -479,12 +479,26 @@ module tsp_front #(
     logic        tvm_req, tvm_burst, tvm_ready, tvm_valid;
     logic [22:3] tvm_addr;
     logic        tc_idle;
+`ifdef TC_VQM
+    // (the texel cache as a mapped netlist synthesized on its own with the balanced technique (tools/blk_vqm.sh tcache): its K2 squash loop, the tags ->
+    //  hit -> the issue pointer, kept fast while the rest of the design is synthesized for area; packed ports)
+    logic [127:0] out_t_p;
+    tsp_tcache_v u_tc (
+        .clk(clk), .rst(rst), .inval(inval), .in_valid(vs[15]), .in_ready(tc_ready), .in_addr_p({tx_a[3], tx_a[2], tx_a[1], tx_a[0]}),
+        .in_nib_p({tx_n[3], tx_n[2], tx_n[1], tx_n[0]}), .in_sub_p({tx_s[3], tx_s[2], tx_s[1], tx_s[0]}), .in_fmt(fmt15),
+        .in_vq(vq15), .in_cbase(cb15), .in_palsel(ps15), .in_none(bg15 || !fl15[12]), .in_pay(pay), .pal_fmt(pal_fmt),
+        .pal_we(pal_we), .pal_re(pal_re), .pal_a(pal_a), .pal_wd(pal_wd), .pal_q(pal_q),
+        .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
+        .vm_data(vm_data), .vm_last(vm_last), .out_valid(out_valid), .out_argb_p(out_t_p), .out_pay(opay), .idle(tc_idle));
+    assign out_t[0] = out_t_p[31:0]; assign out_t[1] = out_t_p[63:32]; assign out_t[2] = out_t_p[95:64]; assign out_t[3] = out_t_p[127:96];
+`else
     tsp_tcache #(.PW(PW), .YUV(YUV), .SLACK(20)) u_tc (
         .clk, .rst, .inval, .in_valid(vs[15]), .in_ready(tc_ready), .in_addr(tx_a), .in_nib(tx_n), .in_sub(tx_s), .in_fmt(fmt15),
         .in_vq(vq15), .in_cbase(cb15), .in_palsel(ps15), .in_none(bg15 || !fl15[12]), .in_pay(pay), .pal_fmt,
         .pal_we, .pal_re, .pal_a, .pal_wd, .pal_q,
         .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
         .vm_data, .vm_last, .out_valid, .out_argb(out_t), .out_pay(opay), .idle(tc_idle));
+`endif
     assign credit = tc_ready;
     assign {out_pix, out_buf, out_fu, out_fv, out_base, out_off, out_fogf, out_tex, out_inst, out_ita, out_ua, out_offs,
             out_fog, out_fogv, out_sf, out_df, out_shd} = opay;
