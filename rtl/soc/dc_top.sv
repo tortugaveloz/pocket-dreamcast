@@ -309,6 +309,7 @@ module dc_top #(
     rst_t        rs;
     // rs_t as one hot as well (a register of its own, loaded with it): the selects of the return register are then one flag each
     logic        rq_ram, rq_ext, rq_vram;               // rs == R_REQ && rt_ram / rt_ext / rt_vram as registers of their own (the memories' requests)
+    logic        rq_aica;                               // ... and rs_t == T_AICA (the sound block's bus: rs / rs_t -> its arbitration was a path)
     logic [6:0]  rt1;                                   // {NUL/TA/other, AICA, SB, PVR, VRAM, EXT, RAM}
     wire         rt_ram = rt1[0], rt_ext = rt1[1], rt_vram = rt1[2], rt_pvr = rt1[3], rt_sb = rt1[4], rt_aica = rt1[5], rt_oth = rt1[6];
     tgt_t        rs_t;
@@ -376,7 +377,7 @@ module dc_top #(
     // later (a_done), with the request down in that clock.
     logic        s_req, s_ack, a_irq, a_done;
     logic [31:0] s_rdata, a_q;
-    wire         a_rd = rs == R_REQ && rs_t == T_AICA;
+    wire         a_rd = rq_aica;                       // = rs == R_REQ && rs_t == T_AICA
     wire         a_wr = h_v && h.t1[T_AICA] && !a_rd;
     wire  [28:3] a_a  = a_rd ? rs_a : h.a;
     logic        g2_gnt;                         // a DMA word is on the port (the CPU's access waits)
@@ -570,11 +571,11 @@ module dc_top #(
     assign rdd_d = rdec(rd_addr_d, rd_burst_d), rdd_i = rdec(rd_addr_i, rd_burst_i);
     assign rdd = rd_pick_d ? rdd_d : rdd_i;
 `ifdef VERILATOR
-    always_ff @(posedge clk) if (!rst && (rq_ram != (rs == R_REQ && rt_ram) || rq_ext != (rs == R_REQ && rt_ext) || rq_vram != (rs == R_REQ && rt_vram))) $error("read request registers disagree with the state");
+    always_ff @(posedge clk) if (!rst && (rq_ram != (rs == R_REQ && rt_ram) || rq_ext != (rs == R_REQ && rt_ext) || rq_vram != (rs == R_REQ && rt_vram) || rq_aica != (rs == R_REQ && rs_t == T_AICA))) $error("read request registers disagree with the state");
 `endif
     always_ff @(posedge clk) begin
         out_v <= 1'b0; out_last <= 1'b0;
-        if (rst) begin rs <= R_IDLE; rd_uses_reg <= 1'b0; rq_ram <= 1'b0; rq_ext <= 1'b0; rq_vram <= 1'b0; end
+        if (rst) begin rs <= R_IDLE; rd_uses_reg <= 1'b0; rq_ram <= 1'b0; rq_ext <= 1'b0; rq_vram <= 1'b0; rq_aica <= 1'b0; end
         else begin
             // (the next value of the state test, from registers alone: the read is in R_REQ and goes to R_PVR0, or it is in R_PVR0 and goes to R_PVR1;
             //  the decode of the CPU's address and the cache's request were a path into it)
@@ -583,6 +584,7 @@ module dc_top #(
             rq_ram  <= (rs == R_IDLE && rd_req && rd_ready && rdd.o[0]) || (rq_ram  && !ram_rd_ready && !(ram_rd_valid && ram_rd_last));
             rq_ext  <= (rs == R_IDLE && rd_req && rd_ready && rdd.o[1]) || (rq_ext  && !ext_rd_ready && !(ext_rd_valid && ext_rd_last));
             rq_vram <= (rs == R_IDLE && rd_req && rd_ready && rdd.o[2]) || (rq_vram && !c_rd_ready   && !(c_rd_valid && rsp_last));
+            rq_aica <= (rs == R_IDLE && rd_req && rd_ready && rdd.t == T_AICA) || (rq_aica && !a_done);
             case (rs)
                 R_IDLE: if (rd_req && rd_ready) begin
                     rs <= R_REQ; rs_t <= rdd.t; rt1 <= rdd.o; rs_a <= rdd.a; rs_burst <= rdd.b;
