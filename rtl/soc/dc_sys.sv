@@ -254,8 +254,6 @@ module dc_sys #(
     fl_t         fl;
     logic [16:0] fl_ea;                         // the byte address of the write being handled (offset in the image): a register
     logic [7:0]  fl_ed;                         // its byte
-    logic [63:0] fl_ew;                         // its beat and byte enables, for a programmed byte
-    logic [7:0]  fl_eb;
     logic        fl_v;                          // a write is held in the registers above: the chip's state machine takes it in this clock
     logic [2:0]  fl_lane;
     always_comb begin
@@ -268,14 +266,14 @@ module dc_sys #(
     logic        er_busy, er_chip, pg_pend;
     logic [13:0] er_a, er_end;                  // the beat being erased / the last beat (64-bit words)
     logic [13:0] pg_a;
-    logic [63:0] pg_d;
-    logic [7:0]  pg_be;
+    logic [7:0]  pg_b;                          // the byte being programmed (the chip is 8 bits wide: a wider write programs its lowest byte)
+    logic [2:0]  pg_l;                          // its lane
     wire         fl_wr_take = fl_v;
     wire         fl_in = ext_wr_req && wr_flash && !er_busy && !pg_pend && !fl_v;       // the write is taken into the registers
     always_ff @(posedge clk) begin
         fl_v <= 1'b0;
         if (fl_in) begin
-            fl_v <= 1'b1; fl_ea <= {ext_wr_addr[16:3], fl_lane}; fl_ed <= ext_wr_data[8 * fl_lane +: 8]; fl_ew <= ext_wr_data; fl_eb <= ext_wr_be;
+            fl_v <= 1'b1; fl_ea <= {ext_wr_addr[16:3], fl_lane}; fl_ed <= ext_wr_data[8 * fl_lane +: 8];
         end
         if (fl_wr_take) begin
             case (fl)
@@ -288,7 +286,7 @@ module dc_sys #(
                 FL_PRG: begin
                     fl <= FL_N;
                     if (fl_ea[16:13] != 4'b1101) begin                                   // 0x1A000-0x1BFFF is the factory's
-                        pg_pend <= 1'b1; pg_a <= fl_ea[16:3]; pg_d <= fl_ew; pg_be <= fl_eb;
+                        pg_pend <= 1'b1; pg_a <= fl_ea[16:3]; pg_b <= fl_ed; pg_l <= fl_ea[2:0];
                     end
                 end
                 FL_E1: fl <= (fl_ed == 8'hAA && fl_c555) ? FL_E2 : FL_N;
@@ -323,8 +321,8 @@ module dc_sys #(
     end
     wire         m0_wr_req = pg_pend || er_busy;
     wire  [20:0] m0_wr_addr = {2'b00, 1'b1, 4'b0, er_busy ? er_a : pg_a};
-    wire  [63:0] m0_wr_data = er_busy ? 64'hFFFF_FFFF_FFFF_FFFF : pg_d;
-    wire  [7:0]  m0_wr_be   = er_busy ? 8'hFF : pg_be;
+    wire  [63:0] m0_wr_data = er_busy ? 64'hFFFF_FFFF_FFFF_FFFF : {8{pg_b}};
+    wire  [7:0]  m0_wr_be   = er_busy ? 8'hFF : 8'd1 << pg_l;
     // the blocks on the peripheral bus (32-bit, zero wait): Maple 0x005F6C00-0x005F6CFF
     wire         rd_mp = ext_rd_mp;                                    // Maple 0x005F6C00-0x005F6CFF (the class of the read's address comes from dc_top's read state)
     wire         wr_mp = ext_wr_mp;
