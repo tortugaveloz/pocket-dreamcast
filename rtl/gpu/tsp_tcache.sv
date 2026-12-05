@@ -159,22 +159,24 @@ module tsp_tcache #(
     logic        mq;                            // a main miss taken: its fill starts next clock (the start registered: tag RAM -> miss -> fill state was a worst path)
     logic        v1, v2, v3, v4, v5, v6, v7, v8;
     logic [6:0]  e1, e2, e3, e4, e5, e6, e7, e8;
-    logic        sq2, sq4, sq5;
+    logic        sq2, sq3, sq4, sq5;            // sq3: the K2 miss, acted on a clock later (the quad then in K3): tag RAM -> miss -> rd was a worst path
     wire         iss = (rd != wr) && !busy;
-    wire         sqa = sq2 || sq4 || sq5;
+    wire         sqa = sq3 || sq4 || sq5;
     (* keep *) logic [6:0] rd_b;                             // the next issue pointer when neither the K2 nor the K5 squash acts (kept apart: the
     assign rd_b = sq4 ? e4 : iss ? rd + 1'b1 : rd;           //  squashes come into rd's last level only)
     always_ff @(posedge clk) begin
         if (rst) begin
-            rd <= '0; fr <= '0;
+            rd <= '0; fr <= '0; sq3 <= 1'b0;
             {v1, v2, v3, v4, v5, v6, v7, v8} <= '0;
         end else begin
             // (sq2 and sq5 come from the tag RAMs' outputs, the rest is early: rd_b is formed apart and each bit is one LUT after them)
             if (sq5)               rd <= e5;
-            else if (sq2 && !sq4)  rd <= e2;
+            else if (sq3 && !sq4)  rd <= e3;
             else                   rd <= rd_b;
+            // (a K2 miss of a quad an older squash removes now is not taken)
+            sq3 <= sq2 && !sqa;
             v1 <= iss && !sqa;  v2 <= v1 && !sqa;  v3 <= v2 && !sqa;
-            v4 <= v3 && !sq4 && !sq5;  v5 <= v4 && !sq4 && !sq5;
+            v4 <= v3 && !sqa;  v5 <= v4 && !sq4 && !sq5;
             v6 <= v5 && !sq5;  v7 <= v6;  v8 <= v7;
             if (v8) fr <= fr + 1'b1;
         end
