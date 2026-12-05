@@ -198,12 +198,14 @@ module dc_sys #(
     // reads of the blocks without a register: zeros (the beats of a burst the same)
     typedef enum logic [3:0] { X_IDLE, X_ZERO, X_IMG, X_PB0, X_PB, X_PB2, X_PB3, X_PBR, X_FID } xs_t;
     xs_t         xs;
+    xs_t         xs_n;
+    logic        f_img = 1'b0, f_pbr = 1'b0, f_fid = 1'b0, f_zero = 1'b0, f_idle = 1'b1;   // (power-up: xs is X_IDLE, 0) xs == X_IMG / X_PBR / X_FID / X_ZERO / X_IDLE, registers of their own (below)
     logic [1:0]  xcnt;
     logic        xburst;
     // master 0 of dc_bmux: the CPU's reads of the images and the writes to the flash
     wire         fl_busy = er_busy || pg_pend || fl_v;
     wire         fl_id   = fl == FL_ID && rd_flash;
-    wire         m0_rd_req = ext_rd_req && rd_img && xs == X_IDLE && !(rd_flash && (fl_busy || fl_id));
+    wire         m0_rd_req = ext_rd_req && rd_img && f_idle && !(rd_flash && (fl_busy || fl_id));
     logic [4:0]  mrd_ready, mrd_valid;
     logic [4:0]  mwr_ready;
     logic [63:0] bm_rd_data;
@@ -237,13 +239,39 @@ module dc_sys #(
             default: xs <= X_IDLE;
         endcase
     end
+    // the read answer's selects as flags of their own, registered from the next state (xs -> the data select -> dc_top's return register was a path)
+    always_comb begin
+        xs_n = xs;
+        case (xs)
+            X_IDLE: if (ext_rd_req) begin
+                if (rd_pb) xs_n = X_PB0;
+                else if (fl_id) xs_n = X_FID;
+                else if (rd_img) begin if (mrd_ready[0] && !(rd_flash && fl_busy)) xs_n = X_IMG; end
+                else xs_n = X_ZERO;
+            end
+            X_ZERO, X_PBR: if (!xburst || xcnt == 2'd3) xs_n = X_IDLE;
+            X_IMG: if (mrd_valid[0] && bm_rd_last) xs_n = X_IDLE;
+            X_FID: xs_n = X_IDLE;
+            X_PB0: xs_n = X_PB;
+            X_PB:  xs_n = X_PB2;
+            X_PB2: xs_n = X_PB3;
+            X_PB3: xs_n = X_PBR;
+            default: xs_n = X_IDLE;
+        endcase
+        if (rst) xs_n = X_IDLE;
+    end
+    always_ff @(posedge clk) begin f_img <= xs_n == X_IMG; f_pbr <= xs_n == X_PBR; f_fid <= xs_n == X_FID; f_zero <= xs_n == X_ZERO; f_idle <= xs_n == X_IDLE; end
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!rst && (f_img != (xs == X_IMG) || f_pbr != (xs == X_PBR) || f_fid != (xs == X_FID) || f_zero != (xs == X_ZERO) || f_idle != (xs == X_IDLE)))
+        $error("dc_sys: the read flags disagree with xs");
+`endif
     assign dbg_x = {sleeping, xs, ext_rd_req, ext_wr_req, ext_rd_addr};
-    assign ext_rd_ready = xs == X_IDLE && (rd_pb ? 1'b1 : fl_id ? 1'b1 : rd_img ? (mrd_ready[0] && !(rd_flash && fl_busy)) : 1'b1);
-    assign ext_rd_valid = xs == X_ZERO || xs == X_PBR || xs == X_FID || (xs == X_IMG && mrd_valid[0]);
+    assign ext_rd_ready = f_idle && (rd_pb ? 1'b1 : fl_id ? 1'b1 : rd_img ? (mrd_ready[0] && !(rd_flash && fl_busy)) : 1'b1);
+    assign ext_rd_valid = f_zero || f_pbr || f_fid || (f_img && mrd_valid[0]);
     // the chip's identity: the manufacturer's code at byte 0, the device's at 1, the sector's protection at 2 (the factory's sector is protected)
     wire  [7:0]  fl_prot = {7'd0, ext_rd_addr[16:13] == 4'b1101};
-    assign ext_rd_data  = xs == X_IMG ? bm_rd_data : xs == X_PBR ? {pbq, pbq} : xs == X_FID ? {8'd0, fl_prot, 8'hB0, 8'h04, 8'd0, fl_prot, 8'hB0, 8'h04} : 64'd0;
-    assign ext_rd_last  = xs == X_FID ? 1'b1 : (xs == X_ZERO || xs == X_PBR) ? (!xburst || xcnt == 2'd3) : bm_rd_last;
+    assign ext_rd_data  = f_img ? bm_rd_data : f_pbr ? {pbq, pbq} : f_fid ? {8'd0, fl_prot, 8'hB0, 8'h04, 8'd0, fl_prot, 8'hB0, 8'h04} : 64'd0;
+    assign ext_rd_last  = f_fid ? 1'b1 : (f_zero || f_pbr) ? (!xburst || xcnt == 2'd3) : bm_rd_last;
     // writes: the flash goes to the image, the rest is dropped
     // ---- the flash chip (Macronix 29LV160 as the console has it, 128 KiB seen; the command sequences as the reference emulator's model): the writes to it are
     // commands, not data. 0xAA @ 0x555/0xAAA, 0x55 @ 0x2AA/0x2AAA/0x555, then 0xA0 (program a byte: the next write's byte lands in the image), 0x80 and the same two
@@ -316,7 +344,7 @@ module dc_sys #(
             else er_a <= (er_chip && er_a == 14'h33FF) ? 14'h3800 : er_a + 14'd1;
         end
         // the read that gets the identity ends the mode
-        if (fl == FL_ID && ext_rd_req && rd_flash && xs == X_IDLE) fl <= FL_N;      // (ext_rd_ready is xs == X_IDLE here: the identity read is answered at once)
+        if (fl == FL_ID && ext_rd_req && rd_flash && f_idle) fl <= FL_N;      // (ext_rd_ready is xs == X_IDLE here: the identity read is answered at once)
         if (rst) begin fl <= FL_N; er_busy <= 1'b0; er_chip <= 1'b0; pg_pend <= 1'b0; fl_v <= 1'b0; end
     end
     wire         m0_wr_req = pg_pend || er_busy;
@@ -335,7 +363,7 @@ module dc_sys #(
     wire         wr_pb = wr_mp || wr_oc || wr_hr;
     logic        wph;                                   // a write has two halves: 0 the low word, 1 the high
     logic [31:0] pbq;
-    wire         wr_act = ext_wr_req && wr_pb && xs == X_IDLE;
+    wire         wr_act = ext_wr_req && wr_pb && f_idle;
     // The blocks' bus is registered: a request (a read's address when it is taken, a write's address and data when its half is taken)
     // is in registers a clock later and strobes then; the decode of the CPU's address was a path of its own.
     logic        pbw_v, pbw_m, pbw_o, pbw_h;
@@ -350,7 +378,7 @@ module dc_sys #(
             pbw_a <= {ext_wr_addr[22:3], wph}; pbw_m <= wr_mp; pbw_o <= wr_oc; pbw_h <= wr_hr;
             pbw_be <= wph ? ext_wr_be[7:4] : ext_wr_be[3:0]; pbw_d <= wph ? ext_wr_data[63:32] : ext_wr_data[31:0];
         end
-        if (xs == X_IDLE && ext_rd_req && rd_pb) begin
+        if (f_idle && ext_rd_req && rd_pb) begin
             pbr_a <= {ext_rd_addr[22:3], ext_rd_a2}; pbr_m <= rd_mp; pbr_o <= rd_oc; pbr_h <= rd_hr;
         end
         if (rst) pbw_v <= 1'b0;
