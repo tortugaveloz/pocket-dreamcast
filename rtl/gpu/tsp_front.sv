@@ -505,7 +505,12 @@ module tsp_front #(
     // channel owner: 0 none, 1 parameters, 2 texel cache
     logic [1:0]  own;
     wire         p_req = ps == P_REQ;
-    assign       fill_end = !rst && ps == P_DATA && vm_valid && own == 2'd1 && vm_last && pb == 2'd2;
+    // the record's beats taken a clock after they come (pv_q: a beat of this block's read): the memory's answer -> the slots' valid bits and the
+    // beats' RAM crossed the chip in one clock, a worst path of the area-technique fits; a record read takes one clock more
+    logic        pv_q, pl_q;
+    logic [63:0] pd_q;
+    always_ff @(posedge clk) begin pv_q <= vm_valid && own == 2'd1 && !rst; pl_q <= vm_last; pd_q <= vm_data; end
+    assign       fill_end = !rst && ps == P_DATA && pv_q && pl_q && pb == 2'd2;
     wire         grant_p = own == 2'd0 && p_req;
     wire         grant_t = own == 2'd0 && !p_req && tvm_req;
     assign vm_req   = grant_p || grant_t;
@@ -528,10 +533,10 @@ module tsp_front #(
                     if (!inuse_rr) begin victim <= rr; sv[rr] <= 1'b0; pb <= '0; ps <= P_REQ; end
                 end
                 P_REQ: if (vm_ready && own == 2'd0) begin pcnt <= '0; ps <= P_DATA; end
-                P_DATA: if (vm_valid && own == 2'd1) begin
-                    bw_we <= 1'b1; bw_beat <= {pb, pcnt}; bw_slot <= victim; bw_d <= vm_data;
+                P_DATA: if (pv_q) begin
+                    bw_we <= 1'b1; bw_beat <= {pb, pcnt}; bw_slot <= victim; bw_d <= pd_q;
                     {pb, pcnt} <= {pb, pcnt} + 4'd1;
-                    if (vm_last) begin ps <= P_IDLE; stag[victim] <= tag1; sv[victim] <= 1'b1; end
+                    if (pl_q) begin ps <= P_IDLE; stag[victim] <= tag1; sv[victim] <= 1'b1; end
                 end
                 default: ps <= P_IDLE;
             endcase
@@ -550,7 +555,7 @@ module tsp_front #(
 `ifdef TRACE
     always_ff @(posedge clk) begin
         if (adv1) $display("FE1 tag %0d slot %0d bg %0d buf %0d pix %0d sv %b", tag1, slot1, bg1, buf1, pix1, sv);
-        if (ps == P_DATA && vm_valid && own == 2'd1 && vm_last && pb == 2'd2) $display("FEFILL slot %0d tag %0d", victim, tag1);
+        if (fill_end) $display("FEFILL slot %0d tag %0d", victim, tag1);
         if (inval) $display("FEINVAL");
     end
 `endif
