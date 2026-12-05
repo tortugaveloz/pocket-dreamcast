@@ -57,6 +57,12 @@ Render 83-85 ms. The CPU fits 5 V-blanks of 18.75 ms with 0.2-0.5 M clocks to sp
   needs the CPU under about 83 ms (6 % faster). The console's frame stops Sonic's movie start on the Pocket (a frame-sync loop on SPG_STATUS that
   this CPU misses; the line-0 latch `SPG_L0W` did not help); `SPG_ADAPT` gives the extra lines only while a program polls, which leaves the fight
   on the console's frame.
+* Bounds measured on 2026-12-05 (snapshot 6, EF + long write): 15 / s needs every picture under 6.67 M clocks (4 V-blanks of the console's
+  frame); now the CPU + TA span is up to 8.64 M and the render up to 7.9 M. The render alone gets there with the ISP at two pixels a clock (picture 2:
+  7.64 -> 5.97 M, with the walker's record cache 5.62 M; the cut `ISP_L1` saved about 300 ALMs). The CPU does not: the dot-product unit
+  (`FIPR_SER = 0`, about +900 ALMs) gives only -3 % (8.64 -> 8.40 M); its time is the FMA's 9-clock dependent latency (0.85 M a picture),
+  instruction-buffer starvation (2.3 M issue slots) and data misses (1.0 M), i.e. a single-issue core at 100 MHz against the original's
+  dual-issue 200 MHz. With the sound block the device has no room for either.
 
 ## 6. Round of 2026-12-04 (simulation and fits only, no Pocket)
 
