@@ -167,6 +167,42 @@ Fit rounds (whole system, FIPR_SER = 1, worst slack over the 16 analyses; **4900
 and the integer issue / write-back paths; the paths of the new logic that were on the lists were `e.u.fop` -> FMA unpack (-0.45, removed by taking the pipelined units' class and operation from registers of the E bundle: `e.fcl`, `e.fkd`,
 `e.fmo`, `e.ftr`), `lv` -> FMA first stage (-0.12 at 0 C, removed: `lchq`) and `pend[...]` -> `qc[3]` through `iss` (-0.08 .. -0.42 ns, 3 of 8 seeds, always behind or next to the integer paths into the same endpoint).
 
+## Area round 2026-12-05 (branch `all`): the peripherals, and what the cuts left behind
+
+The d32a build (kit `dreamcast-all-d32a-s55`) was at 18,242-18,284 ALMs of 18,480 and closed timing on one seed in four. This round looked
+for logic that does nothing for a game: peripherals never given an area round of their own, and the parts of the existing cuts
+(docs/audio-cuts.md) that were still built. Measured with synthesis alone (`quartus_map`, ALUTs: the design is ALUT bound) of the block,
+and of the whole Pocket build with the d32a macros (`tools/area_map.sh <tag>`, `tools/area_map.sh diff <a> <b>`: per-entity ALUTs).
+
+| change | ALUTs | what a game sees | verified by |
+|---|---|---|---|
+| `dc_g1`: the progress count in 8-byte beats up to bit 24 (GDLEND / GDSTARD show bits 24:5), the ring slot's base `fad * 294` in a DSP block, the DMA's write address a counter of its own, the beat's words into the FIFO by index (no shift, no REQ_SES repack), the window test as one unsigned difference | block 1147 -> 1012, whole build -143; +1 DSP | nothing | `sim/g1_eq` (old and new block on one random host: every output equal every clock, seeds 1-6; 5 of 6 injected faults caught, the 6th is equivalent) |
+| `dc_onchip`: TCNT0-2 in a block RAM (two ports; a channel's step reads, then writes two clocks later; the channels' decisions at prescaler phases 0 / 1 / 4 so that the steps never meet; a CPU write during a step wins; a read of the word being written gets the count before the step). TCNT writes are whole longwords (the manual's access size) | block 673 -> 566, whole build -98; +2 M10K | the counters' phase a few clocks off (the rate as set) | `sim/mem/tb_onchip` model updated (the step's clocks and drop rules): seeds 1-6; four injected faults caught (the RAM's undefined read is 0xDEADBEEF in Verilator); `tools/sys_smoke.sh` |
+| `gpu_top`: `GPU_NO888P` also drops the 24-bit packed write-back (the read-out of that mode was already cut; a render in it is written as 16-bit pixels inside the tile's bytes) | gpu_top own 1010 -> 799 (-211) | a render in 888 packed (already not shown) | `sim/gpu` `make gputn` (the Pocket's GPU options) and `gput` (mode 4 still right without the macro) |
+| `dc_dma`: SAR2's end value from the source counter instead of an adder | 510 -> 487 | nothing | `tools/sys_smoke.sh` (SAR2 after a PVR DMA) |
+| `gpu_olw`, `gpu_ta`: with the modifier volumes cut (`GPU_NOMODVOL`, MODVOL = 0) the walker does not walk the opaque volume list, and the TA takes the volume lists as lists of no blocks (as TA_ALLOC_CTRL 0 would): the parameters are read and dropped, no triangle set up, no record or list word written, the end interrupt raised. A list of no blocks also skips the tiles' set-up at its start | gpu_olw 508 -> 490, gpu_ta 2901 -> 2809 | nothing more than the cut (no shadows); the TA's and the walker's time on the volumes is gone (tb_ta seed 1: 330,895 -> 204,922 clocks busy) | `ta_model` (`nomv`), `make tan` seeds 1-8, `tb_ta` seeds 1-12 with volumes, `gputn` / `gput` |
+
+Whole build after the first three (synthesis): 27,376 -> 27,085 ALUTs. The Chaos 0 snapshots (4 and 6) run with these changes give the
+same instructions retired and the same picture times as before, clock for clock (15,973,467 / 15,541,751 retired in 40 M clocks); the
+BIOS with the Sonic disc runs identically too (the GD-ROM unit's log, cycle for cycle).
+
+Fits (whole system, d32a macros, 4 seeds each, worst slack over the 16 analyses):
+
+| round | tree | ALMs | worst slack | failing paths |
+|---|---|---|---|---|
+| d32a (before) | 5c38bd2 | 18,242-18,284 | +0.034 (55), -0.15, -0.58, (56 incomplete) | `dc_sdram`, I-cache -> VRAM request, `rd_uses_reg` |
+| alm1 | d8796fb (dc_g1, dc_onchip, 888 write-back) | 18,075-18,125 (98 %) | -0.29, -0.50, -0.57, -0.59 | DCACHE32's tag banks: tags' read -> bank mux -> hit -> a RAM's write (seeds 61, 64, and 62 at 0 C); `m.ea` -> `w_p1.data`; `ib0` -> `dq_ir`; gpu_top's write-back row address (three terms, seed 63) |
+| alm2 | e5bbb4f (+ dc_dma, no volume lists, the bank-wise hit, the row address in two adds) | 18,014-18,101 | -0.65, -0.14, -0.97, -0.12 | every seed: the tags -> the store's hit -> the data RAM's write enable / address / data (the store-or-fill choice of the data port); seed 66 also the texel cache's data RAM write and FMA `out_v` -> `pend` |
+
+After alm1: the DCACHE32 hit from each bank's own compare, then bit 14 picks; the write-back row address in two adds a clock apart
+(e5bbb4f). Cache system tests, 300 random integer and 80 FP programs with +cache +bgap=4 pass on the Pocket's cache options.
+Then (77d418d) a load's byte lanes and sign come from the cache's word alone and TEA / TRA / EXPEVT / INTEVT (longword registers)
+are ORed in after them: the decode of the address is out of the load's path (`m.ea` -> `w_p1.data`). A byte or word read of those
+four registers, which the manual does not define, now gives the whole word.
+Tried after alm2 and reverted (5f2c309, 760fea5): the data port's choice between an early fill's beat and a store made from early signals (a
+cacheable store committing during an early fill takes the port; the hit only its write enable). A store that misses then loses the fill's
+beat too, and such stores are common (no allocation on a write): in Chaos 0 snapshot 6 picture 2 went from 5 to 6 V-blanks.
+
 ## History: stage A (the first version, not 100 MHz)
 
 The first version (5 stages, optional dual issue, decode and pair check in one stage) was 3810 ALMs single issue and 5018 dual
