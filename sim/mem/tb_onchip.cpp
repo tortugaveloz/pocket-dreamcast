@@ -19,10 +19,10 @@ static long errors, cyc, nties;
 #define ERR(...) do { if (errors++ < 20) { printf("cyc %ld: ", cyc); printf(__VA_ARGS__); printf("\n"); fflush(stdout); } } while (0)
 
 struct Model {
-    uint32_t tcor[3], tcnt[3]; uint16_t tcr[3]; uint8_t tstr, tocr; uint16_t icr, ipr[3]; uint32_t pre; int pend = -1;
+    uint32_t tcor[3], tcnt[3]; uint16_t tcr[3]; uint8_t tstr, tocr; uint16_t icr, ipr[3]; uint32_t pre; int s1 = -1, s2 = -1, s3 = -1; uint32_t cnt2 = 0, cnt3 = 0; bool d2 = false, d3 = false;
     std::map<uint32_t, uint32_t> keep;                         // by {block, word}
     Model() { reset(); }
-    void reset() { for (int c = 0; c < 3; c++) { tcor[c] = tcnt[c] = 0xFFFFFFFF; tcr[c] = 0; } tstr = tocr = 0; icr = 0; ipr[0] = ipr[1] = ipr[2] = 0; pre = 0; pend = -1; keep.clear(); }
+    void reset() { for (int c = 0; c < 3; c++) { tcor[c] = tcnt[c] = 0xFFFFFFFF; tcr[c] = 0; } tstr = tocr = 0; icr = 0; ipr[0] = ipr[1] = ipr[2] = 0; pre = 0; s1 = s2 = s3 = -1; d2 = d3 = false; keep.clear(); }
     static bool tick(int tpsc, uint32_t p) {
         static const int sh[6] = {3, 5, 7, 9, 11, 13};
         return tpsc < 6 && (p & ((1u << sh[tpsc]) - 1)) == 0;
@@ -31,11 +31,18 @@ struct Model {
     static uint32_t mg(uint32_t o, uint32_t n, int be) { uint32_t r = o; for (int i = 0; i < 4; i++) if (be >> i & 1) r = (r & ~(0xffu << 8 * i)) | (n & (0xffu << 8 * i)); return r; }
     void step(bool wr, uint32_t blk, uint32_t reg6, uint32_t d, int be) {
         // the counters first, then a write over them
-        // (channel c looks at the prescaler in the clock whose low bits are c, c clocks late; the step itself is made a clock after the decision)
-        int dec = -1;
-        for (int c = 0; c < 3; c++) if ((pre & 3) == (uint32_t)c && (tstr >> c & 1) && tick(tcr[c] & 7, (pre - c) & 0x1FFF)) dec = c;
-        if (pend >= 0) { int c = pend; if (tcnt[c] == 0) { tcnt[c] = tcor[c]; tcr[c] |= 0x100; } else tcnt[c]--; }
-        pend = dec;
+        // (channel c looks at the prescaler in the clock whose bits 2:0 are 0 / 1 / 4, that many clocks late; the step reads TCNT in the clock
+        //  after the decision and writes the count two clocks later; a CPU write of the channel's TCNT in the read's clock or the next drops the
+        //  step, one in the write's clock wins over it)
+        int dec = -1; static const int ph[3] = {0, 1, 4};
+        for (int c = 0; c < 3; c++) if ((pre & 7) == (uint32_t)ph[c] && (tstr >> c & 1) && tick(tcr[c] & 7, (pre - ph[c]) & 0x1FFF)) dec = c;
+        bool wcnt = wr && blk == 11 && (reg6 == 3 || reg6 == 6 || reg6 == 9);
+        int wch = (int)(reg6 - 3) / 3;
+        // the edge: stage 3 writes (from the count read and TCOR now), stage 1 reads
+        bool nd3 = d2 || (s2 >= 0 && wcnt && wch == s2), nd2 = s1 >= 0 && wcnt && wch == s1;
+        if (s3 >= 0 && !d3) { int c = s3; uint32_t nv = cnt3 == 0 ? tcor[c] : cnt3 - 1; if (cnt3 == 0) tcr[c] |= 0x100; if (!(wcnt && wch == c)) tcnt[c] = nv; }
+        uint32_t ncnt3 = s2 >= 0 ? cnt2 : cnt3, ncnt2 = s1 >= 0 ? tcnt[s1] : cnt2;
+        s3 = s2; s2 = s1; s1 = dec; d3 = nd3; d2 = nd2; cnt3 = ncnt3; cnt2 = ncnt2;
         pre = (pre + 1) & 0x1FFF;
         if (!wr) return;
         if (blk == 11) {
@@ -44,7 +51,7 @@ struct Model {
             for (int c = 0; c < 3; c++) {
                 int b = 2 + 3 * c;
                 if (reg6 == (uint32_t)b) tcor[c] = mg(tcor[c], d, be);
-                if (reg6 == (uint32_t)b + 1) tcnt[c] = mg(tcnt[c], d, be);
+                if (reg6 == (uint32_t)b + 1) tcnt[c] = d;               // (a longword register: the byte lanes are not looked at)
                 if (reg6 == (uint32_t)b + 2) {
                     uint16_t o = tcr[c], m = c == 2 ? 0x3FF : 0x13F, n = (uint16_t)mg(o, d, be & 3) & m;
                     if (be & 2) { n = (n & ~0x300) | ((o & 0x100) & (d & 0x100)) | (c == 2 ? (o & 0x200) & (d & 0x200) : 0); }
@@ -124,6 +131,7 @@ int main(int argc, char **argv)
             phase = 1;
         }
         t->p_sel = phase == 1 || (phase == 2 && false);
+        t->p_rd = phase == 1 && !is_wr;
         t->p_we = is_wr; t->p_addr = (blk << 17) | (reg6 << 0); t->p_raddr = t->p_addr; t->p_be = is_wr ? be : 0xF; t->p_wdata = wd;
         if (phase == 0) t->p_sel = 0;
         t->clk = 0; t->eval();
@@ -131,8 +139,10 @@ int main(int argc, char **argv)
         bool rq; int lv, cd; { bool r0; int l0, c0; m.irq(r0, l0, c0); static bool pr = false; static int pl = 0, pc = 0x400; rq = pr; lv = pl; cd = pc; pr = r0; pl = l0; pc = c0; }     // (the output is registered: the interrupt of the clock before)
         if (t->irq_req != rq || (rq && (t->irq_lvl != lv || t->irq_code != cd))) ERR("interrupt: req %d lvl %d code %x, expected %d %d %x", t->irq_req, t->irq_lvl, t->irq_code, rq, lv, cd);
         if (rq) nirq++;
+        static uint32_t exp1;                   // TCNT: the word of the strobe's clock (a block RAM read then)
+        if (phase == 1 && !is_wr) exp1 = m.read(blk, reg6);
         if (phase == 2 && !is_wr) {
-            uint32_t exp = m.read(blk, reg6);
+            uint32_t exp = (blk == 11 && (reg6 == 3 || reg6 == 6 || reg6 == 9)) ? exp1 : m.read(blk, reg6);
             if (t->p_rdata != exp) ERR("read blk %u reg %u: %08x, expected %08x", blk, reg6, t->p_rdata, exp);
             nrd++; phase = 0;
         }

@@ -420,7 +420,7 @@ module dc_sys #(
         .w_req(dm_w_req), .w_addr(dm_w_addr), .w_data(dm_w_data), .w_burst(dm_w_burst), .w_last(dm_w_last), .w_ready(dm_w_ready),
         .s_req(dm_s_req), .s_sel(dm_s_sel), .s_addr(dm_s_addr), .s_wdata(dm_s_wdata), .s_ack(dm_s_ack));
     dc_hstore u_hstore (.clk, .p_sel(pbw_v && pbw_h), .p_we(1'b1), .p_addr(pbw_a[15:2]), .p_raddr(pbr_a[15:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(hs_rdata));
-    dc_onchip u_onchip (.clk, .rst, .p_sel(pbw_v && pbw_o), .p_we(1'b1), .p_addr(pbw_a), .p_raddr(pbr_a), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(oc_rdata),
+    dc_onchip u_onchip (.clk, .rst, .p_sel(pbw_v && pbw_o), .p_we(1'b1), .p_addr(pbw_a), .p_raddr(pbr_a), .p_rd(xs == X_PB && pbr_o), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(oc_rdata),
         .dmte2, .irq_req(oc_irq_req), .irq_lvl(oc_irq_lvl), .irq_code(oc_irq_code), .tx_v(scif_tx_v), .tx_data(scif_tx));
     logic [NM-1:0]    mrd_req, mrd_main, mrd_burst, mwr_req, mwr_main;
     logic [NM*21-1:0] mrd_addr, mwr_addr;

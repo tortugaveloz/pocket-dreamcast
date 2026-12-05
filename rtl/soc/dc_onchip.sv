@@ -20,6 +20,7 @@ module dc_onchip (
     input  logic        p_we,
     input  logic [22:2] p_addr,                 // offset from 0x1F800000: a write's (straight from the write register)
     input  logic [22:2] p_raddr,                // a read's (straight from the read register): the muxed bus address was a path into both
+    input  logic        p_rd,                   // the clock a read's address is looked up (the word is taken the clock after: dc_sys X_PB)
     input  logic [3:0]  p_be,
     input  logic [31:0] p_wdata,
     output logic [31:0] p_rdata,
@@ -88,7 +89,6 @@ module dc_onchip (
     // ---------------------------------------------------------------------------------------- TMU
     logic [2:0]  tstr;
     logic [7:0]  tocr;
-    logic [31:0] tcor0, tcor1, tcor2, tcnt0, tcnt1, tcnt2;
     logic [15:0] tcr0, tcr1, tcr2;               // UNF 8, ICPF 9 (channel 2), UNIE 5, CKEG 4:3, TPSC 2:0
     logic [12:0] pre;
     function automatic logic tick(input logic [2:0] tpsc, input logic [12:0] p);
@@ -119,48 +119,70 @@ module dc_onchip (
             else cnt = cnt - 32'd1;
         end
     endtask
-    // One decrementer for the three channels: channel k looks at its prescaler tick in the clock whose low bits of `pre` are k (the
-    // prescaler is seen up to two clocks later by channels 1 and 2: 20 ns of 100 MHz, below anything a program can see), so a
-    // step is at most one channel's.
-    logic [31:0] n0, n1, n2; logic [15:0] r0, r1, r2;
-    wire  [1:0]  ph = pre[1:0];
-    wire  [12:0] pre_k = ph == 2'd1 ? pre - 13'd1 : ph == 2'd2 ? pre - 13'd2 : pre;
-    wire  [2:0]  tp_k  = ph == 2'd0 ? tcr0[2:0] : ph == 2'd1 ? tcr1[2:0] : tcr2[2:0];
-    wire         run_k = ph == 2'd0 ? tstr[0] : ph == 2'd1 ? tstr[1] : ph == 2'd2 ? tstr[2] : 1'b0;
-    wire         hit_a = run_k && tick(tp_k, pre_k);
-    // (the step itself a clock after the decision, from registers: the prescaler is seen one clock later still by every channel, 30 ns of the 100 MHz
-    //  at most, and the counters are as accurate as before at every rate a program can set)
-    logic        hit_k;
-    logic [2:0]  ph_o;                          // the channel of the step, one hot (hit_k is never set for the phase 3)
-    always_ff @(posedge clk) begin hit_k <= hit_a; ph_o <= {ph == 2'd2, ph == 2'd1, ph == 2'd0}; if (rst) hit_k <= 1'b0; end
-    wire  [31:0] cnt_q = ({32{ph_o[0]}} & tcnt0) | ({32{ph_o[1]}} & tcnt1) | ({32{ph_o[2]}} & tcnt2);
-    wire  [31:0] cor_q = ({32{ph_o[0]}} & tcor0) | ({32{ph_o[1]}} & tcor1) | ({32{ph_o[2]}} & tcor2);
-    // (zero of each counter, then chosen: the choice does not come before the compare)
-    wire         zero_k = (ph_o[0] && tcnt0 == 32'd0) || (ph_o[1] && tcnt1 == 32'd0) || (ph_o[2] && tcnt2 == 32'd0);
-    wire  [31:0] new_k = zero_k ? cor_q : cnt_q - 32'd1;
-    always_comb begin
-        n0 = tcnt0; n1 = tcnt1; n2 = tcnt2; r0 = tcr0; r1 = tcr1; r2 = tcr2;
-        if (hit_k) begin
-            if (ph_o[0]) begin n0 = new_k; if (zero_k) r0[8] = 1'b1; end
-            if (ph_o[1]) begin n1 = new_k; if (zero_k) r1[8] = 1'b1; end
-            if (ph_o[2]) begin n2 = new_k; if (zero_k) r2[8] = 1'b1; end
-        end
+    // TCNT0-2 in a block RAM (index = channel), two ports. Port A is the counters': channel k's step is decided in the clock whose
+    // prescaler bits 2:0 are 0 / 1 / 4 (k = 0 / 1 / 2; each channel looks at its prescaler value of that clock less 0 / 1 / 4, so
+    // its rate is the one set, its phase a few clocks off: below anything a program can see), reads TCNT in the next clock and writes
+    // the new count two clocks later (reads at bits 2:0 = 1, 2, 5, writes at 3, 4, 7: never two in a clock). Port B is the CPU's: its
+    // writes of TCNT (whole longwords) and the read of the TCNT a read names, in the clock the read is looked up (p_rd). A CPU write of
+    // the channel's TCNT while its step is under way wins: the step is dropped (its tick is lost, once, at a write). TCOR stays in registers.
+    (* ramstyle = "M10K, no_rw_check" *) logic [31:0] tm [4];            // (set to all ones after reset, below)
+    logic [31:0] tcor0, tcor1, tcor2;
+    function automatic logic [2:0] tidx(input logic [5:0] r);  // {a TCNT, its channel}: TCNTk at 3 + 3k
+        case (r) 6'h03: tidx = 3'b100; 6'h06: tidx = 3'b101; 6'h09: tidx = 3'b110; default: tidx = 3'b000; endcase
+    endfunction
+    wire  [2:0]  wti = tidx(reg6), rti = tidx(rreg6);
+    wire         b_we = wr && blk == 4'd11 && wti[2];
+    wire  [1:0]  b_a = b_we ? wti[1:0] : p_rd ? rti[1:0] : 2'd3;       // (3: no register; a read of the word port A writes is undefined)
+    logic [31:0] qb, qa;
+    always_ff @(posedge clk) begin
+        if (b_we) tm[b_a] <= p_wdata;           // (TCNT is a longword register: SH7750 manual 12.2; the byte lanes are not looked at)
+        qb <= tm[b_a];
+`ifdef VERILATOR
+        if (a_we && !b_we && b_a == a_a) qb <= 32'hDEADBEEF;   // (simulation: the block RAM's read of a word the other port writes is undefined)
+`endif
     end
+    wire  [2:0]  p8 = pre[2:0];
+    wire         dk1 = p8 == 3'd1, dk2 = p8 == 3'd4;
+    wire  [12:0] pre_k = dk1 ? pre - 13'd1 : dk2 ? pre - 13'd4 : pre;
+    wire  [2:0]  tp_k  = dk1 ? tcr1[2:0] : dk2 ? tcr2[2:0] : tcr0[2:0];
+    wire         run_k = (p8 == 3'd0 && tstr[0]) || (dk1 && tstr[1]) || (dk2 && tstr[2]);
+    logic        v1, v2, v3, d2, d3;            // a step at its read (1), its data (2), its write (3); dropped
+    logic [1:0]  c1, c2, c3;
+    logic [31:0] cnt3, cnt3_d;
+    logic [3:0]  ini;                           // after reset: the counters set to all ones, one a clock (bit 3: under way)
+    wire  [31:0] cor3 = c3 == 2'd0 ? tcor0 : c3 == 2'd1 ? tcor1 : tcor2;
+    wire         a_we = v3 && !d3 && !(b_we && b_a == c3);
+    wire  [31:0] a_new = cnt3 == 32'd0 ? cor3 : cnt3 - 32'd1;
+    wire  [1:0]  a_a = ini[3] ? ini[1:0] : v3 ? c3 : c1;
+    always_ff @(posedge clk) begin
+        if (ini[3] || a_we) tm[a_a] <= ini[3] ? '1 : a_new;
+        qa <= tm[a_a];
+    end
+    logic        col;                           // the CPU's read named the TCNT a step wrote in that clock: it gets the count before the step
+    always_ff @(posedge clk) begin
+        v1 <= run_k && tick(tp_k, pre_k) && !ini[3]; c1 <= dk1 ? 2'd1 : dk2 ? 2'd2 : 2'd0;
+        v2 <= v1; c2 <= c1; d2 <= b_we && b_a == c1;
+        v3 <= v2; c3 <= c2; d3 <= d2 || (b_we && b_a == c2);
+        if (v2) cnt3 <= qa;
+        cnt3_d <= cnt3;
+        col <= a_we && !b_we && b_a == a_a;
+        if (ini[3]) ini <= ini + 4'd1;
+        if (rst) begin v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; ini <= 4'b1000; end
+    end
+    wire         unf = v3 && !d3 && cnt3 == 32'd0;
+    wire  [15:0] u0 = tcr0 | {7'd0, unf && c3 == 2'd0, 8'd0}, u1 = tcr1 | {7'd0, unf && c3 == 2'd1, 8'd0}, u2 = tcr2 | {7'd0, unf && c3 == 2'd2, 8'd0};   // UNF set by the step
     always_ff @(posedge clk) begin
         pre <= pre + 13'd1;
-        tcnt0 <= n0; tcnt1 <= n1; tcnt2 <= n2; tcr0 <= r0; tcr1 <= r1; tcr2 <= r2;
+        tcr0 <= u0; tcr1 <= u1; tcr2 <= u2;
         if (wr && blk == 4'd11) case (reg6)
             6'h00: if (p_be[0]) tocr <= p_wdata[7:0];
             6'h01: if (p_be[0]) tstr <= p_wdata[2:0];
             6'h02: tcor0 <= merge(tcor0, p_wdata, p_be);
-            6'h03: tcnt0 <= merge(n0, p_wdata, p_be);
-            6'h04: tcr0 <= tcr_wr(r0, p_wdata, p_be, 1'b0);
+            6'h04: tcr0 <= tcr_wr(u0, p_wdata, p_be, 1'b0);
             6'h05: tcor1 <= merge(tcor1, p_wdata, p_be);
-            6'h06: tcnt1 <= merge(n1, p_wdata, p_be);
-            6'h07: tcr1 <= tcr_wr(r1, p_wdata, p_be, 1'b0);
+            6'h07: tcr1 <= tcr_wr(u1, p_wdata, p_be, 1'b0);
             6'h08: tcor2 <= merge(tcor2, p_wdata, p_be);
-            6'h09: tcnt2 <= merge(n2, p_wdata, p_be);
-            6'h0A: tcr2 <= tcr_wr(r2, p_wdata, p_be, 1'b1);
+            6'h0A: tcr2 <= tcr_wr(u2, p_wdata, p_be, 1'b1);
             default: ;
         endcase
         if (wr && blk == 4'd10) case (reg6)
@@ -174,9 +196,11 @@ module dc_onchip (
         tx_data <= p_wdata[7:0];
         if (rst) begin
             tstr <= '0; tocr <= '0; pre <= '0; icr <= '0; ipra <= '0; iprb <= '0; iprc <= '0;
-            tcor0 <= '1; tcor1 <= '1; tcor2 <= '1; tcnt0 <= '1; tcnt1 <= '1; tcnt2 <= '1; tcr0 <= '0; tcr1 <= '0; tcr2 <= '0;
+            tcr0 <= '0; tcr1 <= '0; tcr2 <= '0; tcor0 <= '1; tcor1 <= '1; tcor2 <= '1;
         end
     end
+    logic        rq_tm;                         // the read named a TMU counter register (the RAM's word is a clock later, as kq's)
+    always_ff @(posedge clk) if (p_rd) rq_tm <= rti[2];
 
     // ---------------------------------------------------------------------------------------- reads
     always_comb begin
@@ -184,10 +208,10 @@ module dc_onchip (
         if (rblk == 4'd11) case (rreg6)
             6'h00: p_rdata = {24'd0, tocr};
             6'h01: p_rdata = {29'd0, tstr};
-            6'h02: p_rdata = tcor0;  6'h03: p_rdata = tcnt0;  6'h04: p_rdata = {16'd0, tcr0};
-            6'h05: p_rdata = tcor1;  6'h06: p_rdata = tcnt1;  6'h07: p_rdata = {16'd0, tcr1};
-            6'h08: p_rdata = tcor2;  6'h09: p_rdata = tcnt2;  6'h0A: p_rdata = {16'd0, tcr2};
-            default: ;
+            6'h02: p_rdata = tcor0;  6'h04: p_rdata = {16'd0, tcr0};
+            6'h05: p_rdata = tcor1;  6'h07: p_rdata = {16'd0, tcr1};
+            6'h08: p_rdata = tcor2;  6'h0A: p_rdata = {16'd0, tcr2};
+            default: if (rq_tm) p_rdata = col ? cnt3_d : qb;
         endcase
         else if (rblk == 4'd10) case (rreg6)
             6'h00: p_rdata = {16'd0, icr};   6'h01: p_rdata = {16'd0, ipra};
