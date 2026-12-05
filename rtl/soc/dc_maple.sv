@@ -103,11 +103,11 @@ module dc_maple (
     logic [28:2] recv;
     logic [7:0]  plen, port;
     logic        last, gun;
-    logic [31:0] hdr, par0;
+    logic [31:0] hdr;
+    logic        par_ok;                        // the parameter word is the controller's function (0x01000000)
     logic [7:0]  r_code, r_dst, r_src, r_len;   // the answer's header
     logic [1:0]  r_kind;                        // 0 nothing (all ones), 1 header only, 2 device info, 3 condition
     logic [4:0]  beat;
-    logic [31:0] cond1, cond2;
     // the read of a word
     logic        rq, rw_wait, rds;                  // rds: the main sequence asks for a read (raddr is set with it)
     logic [28:2] raddr;
@@ -124,16 +124,24 @@ module dc_maple (
         if (rst) begin rq <= 1'b0; rw_wait <= 1'b0; end
     end
 
-    // answer words
+    // answer words. The device info sits in block RAM, a beat's two words a word of the ROM (read a clock ahead: its address
+    // is the beat that comes next); the condition is the pad's as the beat is written (both words in one beat).
     wire [5:0]  nwords = r_kind == 2'd0 ? 6'd1 : 6'd1 + {1'b0, r_len[4:0]};
-    function automatic logic [31:0] ans_word(input int i);
-        if (r_kind == 2'd0) return 32'hFFFFFFFF;
-        if (i == 0) return {r_len, r_src, r_dst, r_code};
-        if (r_kind == 2'd2) return di_word(i - 1);
-        if (i == 1) return 32'h01000000;
-        return i == 2 ? cond1 : cond2;
-    endfunction
-    wire [31:0] w_lo = ans_word({26'd0, beat, 1'b0}), w_hi = ans_word({26'd0, beat, 1'b1});
+    (* romstyle = "M10K" *) logic [63:0] di_rom [0:15];
+    initial for (int b = 0; b < 16; b++) di_rom[b] = {di_word(2 * b), di_word(2 * b - 1)};
+    logic [63:0] di_q;
+    logic [3:0]  di_a;
+    always_comb di_a = st == M_EVAL ? 4'd0 : (st == M_WR && m_wr_ready) ? 4'(beat + 5'd1) : beat[3:0];
+    always_ff @(posedge clk) di_q <= di_rom[di_a];
+    wire [31:0] hdr_w = {r_len, r_src, r_dst, r_code};
+    wire [31:0] cond1 = {pad_lt, pad_rt, ~pad_btn}, cond2 = {pad_j2y, pad_j2x, pad_jy, pad_jx};
+    logic [31:0] w_lo, w_hi;
+    always_comb begin
+        if (r_kind == 2'd0)      begin w_lo = 32'hFFFFFFFF; w_hi = 32'hFFFFFFFF; end
+        else if (r_kind == 2'd2) begin w_lo = beat == 5'd0 ? hdr_w : di_q[31:0]; w_hi = di_q[63:32]; end
+        else if (beat == 5'd0)   begin w_lo = hdr_w; w_hi = 32'h01000000; end
+        else                     begin w_lo = cond1; w_hi = cond2; end
+    end
     wire        hi_ok = {beat, 1'b1} < nwords;
     assign m_wr_req  = st == M_WR;
     assign m_wr_addr = recv[23:3] + {16'd0, beat};
@@ -156,17 +164,16 @@ module dc_maple (
             M_H: if (rdone) begin
                 hdr <= rword;
                 if (plen != 8'd0) begin st <= M_P; raddr <= ptr + 27'd3; rds <= 1'b1; end
-                else begin par0 <= 32'd0; st <= M_EVAL; end
+                else begin par_ok <= 1'b0; st <= M_EVAL; end
             end
-            M_P: if (rdone) begin par0 <= rword; st <= M_EVAL; end
+            M_P: if (rdone) begin par_ok <= rword == 32'h01000000; st <= M_EVAL; end
             M_EVAL: begin
                 r_dst <= hdr[23:16]; r_src <= hdr[15:8]; r_len <= 8'd0; r_code <= 8'd7; r_kind <= 2'd1; beat <= 5'd0;
-                cond1 <= {pad_lt, pad_rt, ~pad_btn}; cond2 <= {pad_j2y, pad_j2x, pad_jy, pad_jx};
                 if (!present) r_kind <= 2'd0;
                 else case (hdr[7:0])
                     8'd1: begin r_code <= 8'd5; r_len <= 8'd28; r_kind <= 2'd2; end
                     8'd3, 8'd4: ;
-                    8'd9: if (par0 == 32'h01000000) begin r_code <= 8'd8; r_len <= 8'd3; r_kind <= 2'd3; end
+                    8'd9: if (par_ok) begin r_code <= 8'd8; r_len <= 8'd3; r_kind <= 2'd3; end
                           else r_code <= 8'hFE;
                     default: r_code <= 8'hFD;
                 endcase
