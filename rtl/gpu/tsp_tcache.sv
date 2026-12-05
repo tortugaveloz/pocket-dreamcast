@@ -243,26 +243,37 @@ module tsp_tcache #(
     logic [1:0]  s4 [4];
     logic [2:0]  f4;
     logic        q4, pq4;
+    logic [7:0]  cbl4;                          // VQ: the code book's base bits 7:0, and bits 19:8 + 1 (K4's add)
+    logic [11:0] cbp4;
     always_ff @(posedge clk) begin
         for (int k = 0; k < 4; k++) begin
-            logic [31:0] h; logic [7:0] by; logic [3:0] nb; logic [8:0] lowsum;
+            logic [31:0] h; logic [7:0] by; logic [3:0] nb;
             h  = lo3[k][2] ? dt_q[k][63:32] : dt_q[k][31:0];
             by = dt_q[k][8*lo3[k] +: 8];
             nb = n3[k] ? by[7:4] : by[3:0];
-            lowsum = 9'(cb3[7:0]) + 9'(by);
-            w4[k] <= ({32{m3q}}  & 32'({lowsum[8] ? cbp3 : cb3[19:8], lowsum[7:0]}))      // (= cb3 + by)
+            // VQ: {the code book's base bits 19:8, the index byte}; the sum (cb3 + by) is made in K4, from registers (the data RAM's word ->
+            // the byte -> the add -> w4 was a worst path)
+            w4[k] <= ({32{m3q}}  & 32'({cb3[19:8], by}))
                    | ({32{m3p4}} & 32'({ps3, nb}))
                    | ({32{m3p8}} & 32'({ps3[5:4], by}))
                    | ({32{m3h}}  & h);
             o4[k] <= lo3[k][1];
         end
         s4 <= s3; f4 <= f3; q4 <= q3; pq4 <= !x3 && !q3 && (f3 == 3'd5 || f3 == 3'd6);
+        cbl4 <= cb3[7:0]; cbp4 <= cbp3;
+    end
+    // K4: the code-book entry's address (VQ): base + index byte; else the word as it is
+    logic [31:0] ve4 [4];
+    always_comb for (int k = 0; k < 4; k++) begin
+        logic [8:0] ls;
+        ls = 9'(w4[k][7:0]) + 9'(q4 ? cbl4 : 8'd0);
+        ve4[k] = {w4[k][31:20], (q4 && ls[8]) ? cbp4 : w4[k][19:8], ls[7:0]};
     end
 
     // ---- K4: palette and code-book reads
     always_comb begin
-        for (int k = 0; k < 4; k++) begin pl_ra[k] = w4[k][9:0]; ct_ra[k] = w4[k][7:0]; cd_ra[k] = '0; end
-        for (int k = 0; k < 4; k++) cd_ra[s4[k]] = w4[k][7:0];
+        for (int k = 0; k < 4; k++) begin pl_ra[k] = w4[k][9:0]; ct_ra[k] = ve4[k][7:0]; cd_ra[k] = '0; end
+        for (int k = 0; k < 4; k++) cd_ra[s4[k]] = ve4[k][7:0];
         sq4 = v4 && pq4 && pal_acc;
     end
     logic [31:0] w5 [4];
@@ -270,7 +281,7 @@ module tsp_tcache #(
     logic [1:0]  s5 [4];
     logic [2:0]  f5;
     logic        q5, pq5;
-    always_ff @(posedge clk) begin w5 <= w4; o5 <= o4; s5 <= s4; f5 <= f4; q5 <= q4; pq5 <= pq4; end
+    always_ff @(posedge clk) begin w5 <= ve4; o5 <= o4; s5 <= s4; f5 <= f4; q5 <= q4; pq5 <= pq4; end
 
     // ---- K5: code-book hit; the decoders' inputs
     logic [15:0] t16 [4], p16 [4];
