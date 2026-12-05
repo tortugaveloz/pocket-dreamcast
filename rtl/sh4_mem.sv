@@ -131,8 +131,15 @@ module sh4_dcache (
   logic        oci_pend;                    // a CCR write with OCI waits for the cache to be idle (the sweep starts then; a miss that starts in the same clock or is running must not drop it)
   logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
                                             // CCR.OCI sweep (no miss then) bits 13:5 count the lines
-  logic [8:0]  fill_idx; logic [14:0] fill_tag; logic [1:0] beat;
-  assign fill_idx = ms_a[13:5]; assign fill_tag = ms_a[28:14];
+  // DCACHE32: 32 KiB, direct mapped (1024 lines: the index is address bits 14:5; the tag keeps bits 28:14, bit 14 being then the index's own)
+`ifdef DCACHE32
+  localparam int IW = 10;
+`else
+  localparam int IW = 9;
+`endif
+  localparam int IH = IW + 4;                 // the index's top address bit
+  logic [IW-1:0] fill_idx; logic [14:0] fill_tag; logic [1:0] beat;
+  assign fill_idx = ms_a[IH:5]; assign fill_tag = ms_a[28:14];
   // Prefetch (docs/cpu-perf.md): a demand line fill of main RAM, and the first hit on a line that a prefetch brought, name the next line as a candidate. If the
   // candidate is not in the cache (a second copy of the tag RAM, read at the candidate's address) and the write buffer is empty, the cache reads it too, without
   // stopping the core: loads that hit other lines are served meanwhile; a load that misses waits for the end. The prefetch is best effort: its victim line is
@@ -146,17 +153,36 @@ module sh4_dcache (
   assign pf_present = tm_q[15] && (tm_q[14:0] == pf_a[28:14]);
 
   logic [15:0] tag_q;
-  logic        tag_we; logic [8:0] tag_wa; logic [15:0] tag_wd;
-  sh4_sdp #(.AW(9), .DW(16)) tags (.clk, .ra(e_addr[13:5]), .rq(tag_q), .we(tag_we), .be(2'b11), .wa(tag_wa), .wd(tag_wd));
+  logic        tag_we; logic [IW-1:0] tag_wa; logic [15:0] tag_wd;
+  // DCACHE32: the tags in two banks of 512 (address bit 14 picks the bank): a store to the address array (entries 0-511, as software sees a
+  // 16 KiB cache) writes the line of its tag's bit 14 and invalidates the other line of the pair in the same clock, so a loop that
+  // invalidates the array by its entries reaches all 1024 lines
+  generate if (IW == 10) begin : g_tb
+    logic [15:0] tq0, tq1, wd1;
+    logic        we0, we1, oaa_w;
+    always_comb begin
+      oaa_w = st_commit && w_oaa && !fill_w && st != S_INV;       // (the address-array write of the tag write mux below)
+      we0 = tag_we && (oaa_w ? 1'b1 : !tag_wa[9]);
+      we1 = tag_we && (oaa_w ? 1'b1 : tag_wa[9]);
+      wd1 = tag_wd;
+    end
+    wire [15:0] wd0 = (oaa_w && w_data[14]) ? {1'b0, tag_wd[14:0]} : tag_wd;
+    wire [15:0] wd1x = (oaa_w && !w_data[14]) ? {1'b0, tag_wd[14:0]} : wd1;
+    sh4_sdp #(.AW(9), .DW(16)) tags0 (.clk, .ra(e_addr[13:5]), .rq(tq0), .we(we0), .be(2'b11), .wa(tag_wa[8:0]), .wd(wd0));
+    sh4_sdp #(.AW(9), .DW(16)) tags1 (.clk, .ra(e_addr[13:5]), .rq(tq1), .we(we1), .be(2'b11), .wa(tag_wa[8:0]), .wd(wd1x));
+    assign tag_q = ea_q[14] ? tq1 : tq0;
+  end else begin : g_t1
+    sh4_sdp #(.AW(IW), .DW(16)) tags (.clk, .ra(e_addr[IH:5]), .rq(tag_q), .we(tag_we), .be(2'b11), .wa(tag_wa), .wd(tag_wd));
+  end endgenerate
   // a second copy of the tags, read at the prefetch candidate's address (the first one is read at every access's address); and a bit a line: the line came by prefetch and has not been used
-  sh4_sdp #(.AW(9), .DW(16)) tags_pf (.clk, .ra(pf_a[13:5]), .rq(tm_q), .we(tag_we), .be(2'b11), .wa(tag_wa), .wd(tag_wd));
-  logic        pfb_q, pfb_we, pfb_wd; logic [8:0] pfb_wa;
-  sh4_sdp #(.AW(9), .DW(1)) pfbits (.clk, .ra(e_addr[13:5]), .rq(pfb_q), .we(pfb_we), .be(1'b1), .wa(pfb_wa), .wd(pfb_wd));
+  sh4_sdp #(.AW(IW), .DW(16)) tags_pf (.clk, .ra(pf_a[IH:5]), .rq(tm_q), .we(tag_we), .be(2'b11), .wa(tag_wa), .wd(tag_wd));
+  logic        pfb_q, pfb_we, pfb_wd; logic [IW-1:0] pfb_wa;
+  sh4_sdp #(.AW(IW), .DW(1)) pfbits (.clk, .ra(e_addr[IH:5]), .rq(pfb_q), .we(pfb_we), .be(1'b1), .wa(pfb_wa), .wd(pfb_wd));
 
   logic [31:0] ev_q, od_q;
-  logic        dw_en_ev, dw_en_od; logic [10:0] dw_ra_row; logic [10:0] dw_wa; logic [31:0] dw_wd_ev, dw_wd_od; logic [3:0] dw_be_ev, dw_be_od;
-  sh4_sdp #(.AW(11), .DW(32)) data_ev (.clk, .ra({e_addr[13:5], e_addr[4:3]}), .rq(ev_q), .we(dw_en_ev), .be(dw_be_ev), .wa(dw_wa), .wd(dw_wd_ev));
-  sh4_sdp #(.AW(11), .DW(32)) data_od (.clk, .ra({e_addr[13:5], e_addr[4:3]}), .rq(od_q), .we(dw_en_od), .be(dw_be_od), .wa(dw_wa), .wd(dw_wd_od));
+  logic        dw_en_ev, dw_en_od; logic [IW+1:0] dw_wa; logic [31:0] dw_wd_ev, dw_wd_od; logic [3:0] dw_be_ev, dw_be_od;
+  sh4_sdp #(.AW(IW+2), .DW(32)) data_ev (.clk, .ra({e_addr[IH:5], e_addr[4:3]}), .rq(ev_q), .we(dw_en_ev), .be(dw_be_ev), .wa(dw_wa), .wd(dw_wd_ev));
+  sh4_sdp #(.AW(IW+2), .DW(32)) data_od (.clk, .ra({e_addr[IH:5], e_addr[4:3]}), .rq(od_q), .we(dw_en_od), .be(dw_be_od), .wa(dw_wa), .wd(dw_wd_od));
 
   logic        tag_hit;
   assign tag_hit = tag_q[15] && (tag_q[14:0] == ea_q[28:14]);
@@ -290,20 +316,20 @@ module sh4_dcache (
   // (an early fill keeps its line through a store to it by the uncached alias: as on the chip, where the fill is over first, the line holds the
   // old words; the beats still to come were read before the store reached the SDRAM, whose controller takes a write only after the whole burst)
   // a store or OCBI to the line being prefetched (by the index alone: one to another line of that index spoils the fill too, which only costs a refetch)
-  assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || ocbi_commit) && (w_addr[13:5] == ms_a[13:5]);
+  assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || ocbi_commit) && (w_addr[IH:5] == ms_a[IH:5]);
   assign pf_bad_eff = pf_bad || pf_beat_lost || pf_same;
   assign pf_last_ok = !lf || !pf_bad_eff;
   assign other_tag_w = (ocbi_commit && st_hit) || (st_commit && w_oaa);
   // A store or OCBI that reads the tags (in EX) before a prefetch's last beat and commits (in MEM) right after it, to that line, saw it invalid: it updated nothing, so the line is
   // invalidated again in that clock.
   logic pf_last_q, pf_last_k; logic [28:5] pf_last_a; logic pf_late;
-  assign pf_late = pf_last_q && ((st_commit && !w_p4 && (pf_last_k || w_cacheable)) || ocbi_commit) && (w_addr[13:5] == pf_last_a[13:5]);   // (index alone: the cache is write-through, invalidating a clean line loses nothing)
+  assign pf_late = pf_last_q && ((st_commit && !w_p4 && (pf_last_k || w_cacheable)) || ocbi_commit) && (w_addr[IH:5] == pf_last_a[IH:5]);   // (index alone: the cache is write-through, invalidating a clean line loses nothing)
   assign pf_inval = (st == S_RD) && lf && !pf_invd && !other_tag_w;         // the victim of the prefetch is invalidated first
   always_comb begin
-    tag_we = 1'b0; tag_wa = (fill_w || st == S_INV || pf_inval) ? ms_a[13:5] : w_addr[13:5]; tag_wd = {fill_w, fill_tag};   // (pf_late: the store's line is w_addr's)
-    dw_en_ev = 1'b0; dw_en_od = 1'b0; dw_wa = {w_addr[13:5], w_addr[4:3]};
+    tag_we = 1'b0; tag_wa = (fill_w || st == S_INV || pf_inval) ? ms_a[IH:5] : w_addr[IH:5]; tag_wd = {fill_w, fill_tag};   // (pf_late: the store's line is w_addr's)
+    dw_en_ev = 1'b0; dw_en_od = 1'b0; dw_wa = {w_addr[IH:5], w_addr[4:3]};
     dw_wd_ev = w_data; dw_wd_od = w_data; dw_be_ev = w_be; dw_be_od = w_be;
-    pfb_we = 1'b0; pfb_wa = ea_q[13:5]; pfb_wd = 1'b0;
+    pfb_we = 1'b0; pfb_wa = ea_q[IH:5]; pfb_wd = 1'b0;
     if (fill_w && !(lf && st_commit && st_hit)) begin
       dw_wa = {fill_idx, beat}; dw_wd_ev = rd_data[31:0]; dw_wd_od = rd_data[63:32]; dw_be_ev = 4'hF; dw_be_od = 4'hF;
       dw_en_ev = rd_valid; dw_en_od = rd_valid;
@@ -318,7 +344,7 @@ module sh4_dcache (
       if (st_commit && w_oaa) begin tag_we = 1'b1; tag_wd = {w_data[0], w_data[28:14]}; end   // (the entry's tag is written too, as the real array does)
     end
     // the first hit on a prefetched line clears its bit (not in a clock where a fill ends)
-    if (!pfb_we && trig_b) begin pfb_we = 1'b1; pfb_wa = ea_q[13:5]; pfb_wd = 1'b0; end
+    if (!pfb_we && trig_b) begin pfb_we = 1'b1; pfb_wa = ea_q[IH:5]; pfb_wd = 1'b0; end
   end
   // the first use of a prefetched line (main RAM only)
 `ifdef PF_ALL
@@ -364,6 +390,9 @@ module sh4_dcache (
         $display("%0d *** LOAD WRONG %h: cache %h shadow %h", cyc_d, ea_q, (({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q)), shw[ea_q[23:2]]);
     end
   end
+`endif
+`ifdef OAA_TRACE
+  always_ff @(posedge clk) if (!rst && st_commit && w_oaa) $display("OAA store %h data %h", w_addr, w_data);
 `endif
   // ---------------------------------------------------------------- bus
   logic [1:0] sq_k;
@@ -475,7 +504,7 @@ module sh4_dcache (
       // miss machine
       case (st)
         S_IDLE: begin
-          if (oci_pend && !(creg_we && creg_addr == 32'hFF00001C)) begin st <= S_INV; ms_a[13:5] <= 9'd0; oci_pend <= 1'b0; end
+          if (oci_pend && !(creg_we && creg_addr == 32'hFF00001C)) begin st <= S_INV; ms_a[IH:5] <= '0; oci_pend <= 1'b0; end
           else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; ms_a <= ea_q[28:0]; pf_bad <= 1'b0; pf_invd <= 1'b0; end
           else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ms_a <= ea_q[28:0]; ub_slot <= ub_rp; end
           else if (dm_v) begin
@@ -505,8 +534,8 @@ module sh4_dcache (
           end
         end
         S_INV: begin
-          ms_a[13:5] <= ms_a[13:5] + 9'd1;
-          if (ms_a[13:5] == 9'd511) st <= S_IDLE;
+          ms_a[IH:5] <= ms_a[IH:5] + 1'b1;
+          if (&ms_a[IH:5]) st <= S_IDLE;
         end
         default: st <= S_IDLE;
       endcase
