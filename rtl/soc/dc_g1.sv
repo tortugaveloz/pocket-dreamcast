@@ -66,7 +66,7 @@ module dc_g1 (
     logic        nien, intrq;
     logic [28:5] dma_a;
     logic [31:0] dma_len;                       // as written (the unit never changes it)
-    logic [31:0] gd_lend;                       // GDLEND (0x5F74F8): bytes done; the bytes left are dma_len - gd_lend, GDSTARD (0x5F74F4) is the start address + gd_lend
+    logic [24:3] gd_lend;                       // GDLEND (0x5F74F8): bytes done (in 8-byte beats: what the registers show is bits 24:5); the bytes left are dma_len - gd_lend, GDSTARD (0x5F74F4) is the start address + gd_lend
     logic        dma_dir, dma_en, dma_go, dma_busy;
 `ifdef DBG_RBK
     logic [1:0] rb_s = 2'd0; logic rb_ab = 1'b0; logic [20:0] rb_a; logic [17:0] rb_n_l; logic [31:0] rb_sum, rb_ds;
@@ -79,8 +79,8 @@ module dc_g1 (
 `endif
     // what the progress registers show: whole 32-byte units, and while the transfer runs one sector behind the writes (a reader that follows them never meets a
     // half-written cache line or a word still on its way to the RAM); the exact count once it is over
-    wire  [31:0] gd_beh   = (gd_lend > 32'd2048) ? gd_lend - 32'd2048 : 32'd0;
-    wire  [31:0] gd_shown = (dma_busy ? gd_beh : gd_lend) & 32'h01FFFFE0;
+    wire  [24:3] gd_beh   = (gd_lend > 22'd256) ? gd_lend - 22'd256 : 22'd0;
+    wire  [31:0] gd_shown = {7'd0, dma_busy ? gd_beh[24:5] : gd_lend[24:5], 5'd0};
     logic        dfin, dwt;                     // gd_lend >= dma_len, registered; the first clock of G_DB has passed
     logic [7:0]  dtype, ntoc, nsess;
     logic        pres_q;
@@ -156,6 +156,8 @@ module dc_g1 (
     logic [23:3] fa;                            // next beat to fill from
     logic [6:0]  fleft;                         // beats left in the chunk
     logic [2:0]  fw;                            // words of the beat still to push
+    logic [1:0]  bw;                            // the word of br_q pushed next
+    logic        ses_st;                        // REQ_SES: the status word goes first
     logic        ses_beat;                      // the chunk is REQ_SES's six bytes
     logic [23:0] fad;
     logic [15:0] scnt;
@@ -163,7 +165,7 @@ module dc_g1 (
     logic [1:0]  soffb;                         // beats before the data in the raw sector (0, 2, 3)
     logic [23:0] win_lo;
     logic [6:0]  win_n;                         // the window of the ring: sectors win_lo ... win_lo + win_n - 1
-    logic [20:0] dma_w;
+    logic [23:3] dma_wa;                        // the next beat the DMA writes: GDSTAR's (bits 23:5) + the beats written since it was set
     logic [7:0]  ses_n;
 
     wire [7:0] pb [12];
@@ -174,8 +176,9 @@ module dc_g1 (
     wire [15:0] pcnt     = {pb[9], pb[10]};
     // the ring is contiguous (2352 bytes = 294 beats a slot, so that the bridge can fill many sectors with one command): the slot's first beat,
     // a register (it follows `fad` a clock later; the sequencer is more than a clock from using it)
-    logic [18:0] rbase;
-    always_ff @(posedge clk) rbase <= 19'({9'd0, fad[9:0]} << 8) + 19'({9'd0, fad[9:0]} << 5) + 19'({9'd0, fad[9:0]} << 2) + 19'({9'd0, fad[9:0]} << 1);
+    // (the product in a DSP block: 64 ALUTs of adders otherwise)
+    (* multstyle = "dsp" *) logic [18:0] rbase;
+    always_ff @(posedge clk) rbase <= 19'(fad[9:0] * 10'd294);
     wire [20:0] sect_b   = RING_B + 21'(rbase) + 21'(soffb) + 21'(sbeat);        // the beat of the sector being read
 
     function automatic logic [7:0] cbyte(input logic [2:0] k, input logic [2:0] i);
@@ -213,13 +216,13 @@ module dc_g1 (
     always_comb begin
         ff_we = 1'b0; ff_wa = wp[7:0]; ff_wd = 16'd0;
         if (g == G_CONST) begin ff_we = 1'b1; ff_wd = {cb1, cb0}; end
-        else if (g == G_WORDS) begin ff_we = 1'b1; ff_wd = br_q[15:0]; end
+        else if (g == G_WORDS) begin ff_we = 1'b1; ff_wd = ses_st ? {8'd0, secnum & 8'h0F} : br_q[16 * bw +: 16]; end
         else if (g == G_PKT || g == G_OUTW) ff_we = 1'b0;
     end
 
     always_ff @(posedge clk) begin
         disc_req <= 1'b0; irq_dma <= 1'b0; br_go <= 1'b0;
-        // ---- the backing-store read (br_q is also the shift register the FIFO fill takes its words from)
+        // ---- the backing-store read (the FIFO fill takes br_q's words by index, bw)
         br_v <= 1'b0;
         if (br_go) begin m_rd_req <= 1'b1; m_rd_addr <= br_a; br_busy <= 1'b1; end
         if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
@@ -239,7 +242,7 @@ module dc_g1 (
         end
 `endif
         pres_q <= disc_present;
-        dfin <= gd_lend >= dma_len;
+        dfin <= dma_len[31:25] == 7'd0 && {gd_lend, 3'd0} >= dma_len[24:0];     // (a transfer is never 32 MiB: the RAM is 16)
         // ---- register writes
         if (w_v) begin
             if (wa_alt) begin
@@ -251,11 +254,11 @@ module dc_g1 (
             else if (wa_cyl_l) cyl[7:0] <= w_data[7:0];
             else if (wa_cyl_h) cyl[15:8] <= w_data[7:0];
             else if (wa_drv) drvsel <= w_data[7:0];
-            else if (wa_dadr) begin dma_a <= w_data[28:5]; dma_w <= 21'd0; end
+            else if (wa_dadr) begin dma_a <= w_data[28:5]; dma_wa <= {w_data[23:5], 2'b00}; end
             else if (wa_dlen) dma_len <= w_data;
             else if (wa_ddir) dma_dir <= w_data[0];
             else if (wa_den)  dma_en <= w_data[0];
-            else if (wa_dgo)  begin if (w_data[0] && dma_en) begin dma_go <= 1'b1; gd_lend <= 32'd0; end end
+            else if (wa_dgo)  begin if (w_data[0] && dma_en) begin dma_go <= 1'b1; gd_lend <= '0; end end
             else if (wa_stat) begin                                          // a command
                 intrq <= 1'b0; status <= 8'h80; dflag <= feat[0]; op <= w_data[7:0];
                 case (w_data[7:0])
@@ -341,12 +344,12 @@ module dc_g1 (
             G_FILL: begin br_go <= 1'b1; br_a <= fa; g <= G_FILLW; end
             G_FILLW: if (br_v) begin
                 if (ses_beat) begin                                     // REQ_SES: the status nibble, 0, the session's entry (4 bytes)
-                    br_q <= {16'd0, pb[2][0] ? br_q[63:48] : br_q[31:16], pb[2][0] ? br_q[47:32] : br_q[15:0], 8'd0, secnum & 8'h0F}; fw <= 3'd3;
-                end else fw <= 3'd4;
+                    ses_st <= 1'b1; bw <= {pb[2][0], 1'b0}; fw <= 3'd3;      // (the status word, then the entry's two words: the beat's half n[0])
+                end else begin ses_st <= 1'b0; bw <= 2'd0; fw <= 3'd4; end
                 g <= G_WORDS;
             end
             G_WORDS: begin
-                wp <= wp + 9'd1; br_q <= {16'd0, br_q[63:16]}; fw <= fw - 3'd1;
+                wp <= wp + 9'd1; fw <= fw - 3'd1; ses_st <= 1'b0; if (!ses_st) bw <= bw + 2'd1;
                 if (fw == 3'd1) begin
                     fa <= fa + 21'd1; fleft <= fleft - 7'd1;
                     if (fleft == 7'd1) present(wp + 9'd1);        // (REQ_SES: three words)
@@ -365,7 +368,7 @@ module dc_g1 (
                     if (dflag) begin dma_busy <= 1'b0; dma_go <= 1'b0; irq_dma <= 1'b1; end
                     finish(8'd0);
                 end
-                else if (fad >= win_lo && fad - win_lo < 24'(win_n)) begin
+                else if (24'(fad - win_lo) < 24'(win_n)) begin            // (unsigned: a FAD below the window is a difference near 2^24)
                     if (dflag) g <= G_DMAW; else g <= G_CHUNK;
                 end
                 else begin disc_req <= 1'b1; disc_fad <= fad; disc_cnt <= scnt > 16'd64 ? 7'd64 : scnt[6:0]; g <= G_NEEDW; end
@@ -387,10 +390,10 @@ module dc_g1 (
                 else if (sbeat == beats_s) begin sbeat <= 9'd0; fad <= fad + 24'd1; scnt <= scnt - 16'd1; g <= G_NEED; end
                 else begin br_go <= 1'b1; br_a <= sect_b; g <= G_DBW; end
             end
-            G_DBW: if (br_v) begin m_wr_req <= 1'b1; m_wr_addr <= {dma_a[23:5], 2'b00} + dma_w; m_wr_data <= br_q; g <= G_DBV; end
+            G_DBW: if (br_v) begin m_wr_req <= 1'b1; m_wr_addr <= dma_wa; m_wr_data <= br_q; g <= G_DBV; end
             G_DBV: if (m_wr_req && m_wr_ready) begin
-                m_wr_req <= 1'b0; dma_w <= dma_w + 21'd1; sbeat <= sbeat + 9'd1;
-                gd_lend <= gd_lend + 32'd8; g <= G_DB;
+                m_wr_req <= 1'b0; dma_wa <= dma_wa + 21'd1; sbeat <= sbeat + 9'd1;
+                gd_lend <= gd_lend + 22'd1; g <= G_DB;
             end
             default: ;
         endcase
@@ -401,7 +404,7 @@ module dc_g1 (
 `endif
             dwt <= 1'b0; g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
             nien <= 1'b0; intrq <= 1'b0; dma_en <= 1'b0; dma_go <= 1'b0; dma_busy <= 1'b0; dma_a <= '0; dma_len <= '0; gd_lend <= '0; dma_dir <= 1'b0;
-            win_lo <= '0; win_n <= '0; dtype <= 8'd0; ntoc <= 8'd0; nsess <= 8'd0; pres_q <= 1'b0; m_wr_req <= 1'b0; dma_w <= '0;
+            win_lo <= '0; win_n <= '0; dtype <= 8'd0; ntoc <= 8'd0; nsess <= 8'd0; pres_q <= 1'b0; m_wr_req <= 1'b0; dma_wa <= '0;
         end
     end
     assign irq_cmd = intrq && !nien;
@@ -488,7 +491,7 @@ module dc_g1 (
     end
     // the DMA: {enable, go, busy, direction, the command interrupt level, nien, dflag, the sector's feature bit 0}, GDLEND, the DMA length
     assign dbg_x = {x_fad, 1'b0, x_cnt, x_nr, x_np, 3'd0, 5'(g), status, error, ireason,
-                    dma_en, dma_go, dma_busy, dma_dir, intrq, nien, dflag, feat[0], gd_lend[23:0],
+                    dma_en, dma_go, dma_busy, dma_dir, intrq, nien, dflag, feat[0], {gd_lend[23:3], 3'd0},
                     pb[0], pb[1], pb[2], pb[3], 8'd0, dma_len[23:0]};
 endmodule
 `default_nettype wire
