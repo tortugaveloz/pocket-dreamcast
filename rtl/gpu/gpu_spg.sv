@@ -25,7 +25,9 @@ module gpu_spg #(
     parameter int XSH = 0                       // extra lines at the end of the frame, inside the vertical blanking: SPG_LOAD.vcount >> XSH (0: none). The console's CPU is slower than the
                                                 // original's, and a game's per-frame routine that starts at V-blank-in must be over before the line a frame-sync loop waits for
                                                 // (found with Sonic Adventure: its movie start waits for line 0 and never sees it; the reference emulator with a CPU twice as slow
-                                                // stalls the same way, and passes with 1/16 extra lines)
+                                                // stalls the same way, and passes with 1/16 extra lines).
+                                                // Only the CPU sees them (status, interrupts: a second vertical count, on the same lines and pixel enable); the picture and its
+                                                // syncs keep the standard frame (the Pocket's scaler wants a steady 525-line, 59.94 Hz signal).
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -106,11 +108,7 @@ module gpu_spg #(
         f_vin  <= vc == r_vin;    f_vout <= vc == r_vout; f_hbi <= hc == r_hbi;  f_lcv <= vc == r_lcv;
         f_c1   <= cnt <= 10'd1;
     end
-    // the last line: SPG_LOAD.vcount plus the extra lines (kept below 1024)
-    logic       xs_l;                           // xs_on as taken at the last frame start (a frame's length never changes inside it)
-    wire [10:0] vmax_w = {1'b0, r_vcount} + ((XSH == 0 || !xs_l) ? 11'd0 : ({1'b0, r_vcount} >> XSH));
-    logic [9:0] vmax;
-    always_ff @(posedge clk) vmax <= vmax_w[10] ? 10'h3FF : vmax_w[9:0];
+    wire [9:0]  vmax = r_vcount;
     wire vstep = f_hmax || (r_il && f_half);
     wire hbl_n = f_hbs ? 1'b1 : f_hbe ? 1'b0 : hbl;
     wire vbl_n = f_vbs ? 1'b1 : f_vbe ? 1'b0 : vbl;
@@ -119,25 +117,65 @@ module gpu_spg #(
     assign field_nx = r_il && !field;
     assign blank_n  = hbl_n || vbl_n;
     wire hfire = f_hbi && (r_hmode == 2'd2 || (r_hmode == 2'd0 && f_lcv) || (r_hmode == 2'd1 && f_c1));
+    logic        b_vin, b_vout, b_hbl;
+    logic [31:0] b_status;
     always_ff @(posedge clk) begin
-        irq_vin <= 1'b0; irq_vout <= 1'b0; irq_hbl <= 1'b0;
+        b_vin <= 1'b0; b_vout <= 1'b0; b_hbl <= 1'b0;
         if (rst) begin
-            hc <= '0; vc <= '0; lc <= '0; field <= 1'b0; vnew <= 1'b0; hbl <= 1'b0; vbl <= 1'b0; cnt <= '0; xs_l <= 1'b1;
-            o_hs <= 1'b0; o_vs <= 1'b0; o_hbl <= 1'b0; o_vbl <= 1'b0; o_field <= 1'b0; o_il <= 1'b0; status <= '0;
+            hc <= '0; vc <= '0; lc <= '0; field <= 1'b0; vnew <= 1'b0; hbl <= 1'b0; vbl <= 1'b0; cnt <= '0;
+            o_hs <= 1'b0; o_vs <= 1'b0; o_hbl <= 1'b0; o_vbl <= 1'b0; o_field <= 1'b0; o_il <= 1'b0; b_status <= '0;
         end else if (ce) begin
             hc <= f_hmax ? 10'd0 : hc + 1'b1;
             if (vstep) vc <= f_vmax ? 10'd0 : vc + 1'b1;
             vnew <= vstep;
-            if (ev_field) begin field <= field_nx; lc <= '0; xs_l <= xs_on; end
+            if (ev_field) begin field <= field_nx; lc <= '0; end
             else if (f_hmax) lc <= lc + 1'b1;
             hbl <= hbl_n; vbl <= vbl_n;
             if (ev_field || (f_hbi && f_c1)) cnt <= r_lcv;
             else if (f_hbi) cnt <= cnt - 1'b1;
-            irq_vin <= vnew && f_vin; irq_vout <= vnew && f_vout; irq_hbl <= hfire;
+            b_vin <= vnew && f_vin; b_vout <= vnew && f_vout; b_hbl <= hfire;
             o_hs <= POL ? ~(f_hs ^ r_hpol) : f_hs;
             o_vs <= POL ? ~(f_vs ^ r_vpol) : f_vs;
             o_hbl <= hbl_n; o_vbl <= vbl_n; o_field <= field; o_il <= r_il;
-            status <= {16'd0, f_vs, f_hs, vbl_n, hbl_n, hbl_n || vbl_n, field, vc};
+            b_status <= {16'd0, f_vs, f_hs, vbl_n, hbl_n, hbl_n || vbl_n, field, vc};
         end
     end
+    assign irq_vin = XSH != 0 ? x_vin : b_vin; assign irq_vout = XSH != 0 ? x_vout : b_vout; assign irq_hbl = XSH != 0 ? x_hbl : b_hbl;
+    assign status = XSH != 0 ? x_status : b_status;
+
+    // ---- the CPU's frame with the extra lines (XSH != 0): its own vertical count, blanking, field and line interrupts on the
+    // same pixel enable and horizontal count (the lines are the same; the frame has more of them)
+    logic        x_vin, x_vout, x_hbl;
+    logic [31:0] x_status;
+    generate if (XSH != 0) begin : g_x
+        logic [9:0] xvc, xcnt, xvmax;
+        logic       xvnew, xvbl, xfield, xs_l;
+        logic       xf_vmax, xf_vbs, xf_vbe, xf_vs, xf_vin, xf_vout, xf_lcv, xf_c1;
+        wire [10:0] xvmax_w = {1'b0, r_vcount} + (!xs_l ? 11'd0 : ({1'b0, r_vcount} >> XSH));     // (kept below 1024)
+        always_ff @(posedge clk) begin
+            xvmax <= xvmax_w[10] ? 10'h3FF : xvmax_w[9:0];
+            xf_vmax <= xvc == xvmax; xf_vbs <= xvc == r_vbs; xf_vbe <= xvc == r_vbe; xf_vs <= xvc < {5'b0, vsw};
+            xf_vin <= xvc == r_vin; xf_vout <= xvc == r_vout; xf_lcv <= xvc == r_lcv; xf_c1 <= xcnt <= 10'd1;
+        end
+        wire xev_field = vstep && xf_vmax;
+        wire xvbl_n = xf_vbs ? 1'b1 : xf_vbe ? 1'b0 : xvbl;
+        wire xhfire = f_hbi && (r_hmode == 2'd2 || (r_hmode == 2'd0 && xf_lcv) || (r_hmode == 2'd1 && xf_c1));
+        always_ff @(posedge clk) begin
+            x_vin <= 1'b0; x_vout <= 1'b0; x_hbl <= 1'b0;
+            if (rst) begin
+                xvc <= '0; xfield <= 1'b0; xvnew <= 1'b0; xvbl <= 1'b0; xcnt <= '0; xs_l <= 1'b1; x_status <= '0;
+            end else if (ce) begin
+                if (vstep) xvc <= xf_vmax ? 10'd0 : xvc + 1'b1;
+                xvnew <= vstep;
+                if (xev_field) begin xfield <= r_il && !xfield; xs_l <= xs_on; end
+                xvbl <= xvbl_n;
+                if (xev_field || (f_hbi && xf_c1)) xcnt <= r_lcv;
+                else if (f_hbi) xcnt <= xcnt - 1'b1;
+                x_vin <= xvnew && xf_vin; x_vout <= xvnew && xf_vout; x_hbl <= xhfire;
+                x_status <= {16'd0, xf_vs, f_hs, xvbl_n, hbl_n, hbl_n || xvbl_n, xfield, xvc};
+            end
+        end
+    end else begin : g_nx
+        assign x_vin = 1'b0; assign x_vout = 1'b0; assign x_hbl = 1'b0; assign x_status = '0;
+    end endgenerate
 endmodule
