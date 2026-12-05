@@ -153,6 +153,7 @@ module sh4_dcache (
   assign pf_present = tm_q[15] && (tm_q[14:0] == pf_a[28:14]);
 
   logic [15:0] tag_q;
+  logic        tag_hit;
   logic        tag_we; logic [IW-1:0] tag_wa; logic [15:0] tag_wd;
   // DCACHE32: the tags in two banks of 512 (address bit 14 picks the bank): a store to the address array (entries 0-511, as software sees a
   // 16 KiB cache) writes the line of its tag's bit 14 and invalidates the other line of the pair in the same clock, so a loop that
@@ -178,8 +179,13 @@ module sh4_dcache (
     sh4_sdp #(.AW(9), .DW(16)) tags0 (.clk, .ra(e_addr[13:5]), .rq(tq0), .we(we0), .be(2'b11), .wa(tag_wa[8:0]), .wd(wd0));
     sh4_sdp #(.AW(9), .DW(16)) tags1 (.clk, .ra(e_addr[13:5]), .rq(tq1), .we(we1), .be(2'b11), .wa(tag_wa[8:0]), .wd(wd1x));
     assign tag_q = ea_q[14] ? tq1 : tq0;
+    // the hit: each bank compared at once, then bit 14 picks (the bank mux in front of the compare was a level on the worst paths: the
+    // tags' read -> hit -> the data or tag RAM's write, seeds 61 / 64)
+    wire hit0 = tq0[15] && (tq0[14:0] == ea_q[28:14]), hit1 = tq1[15] && (tq1[14:0] == ea_q[28:14]);
+    assign tag_hit = ea_q[14] ? hit1 : hit0;
   end else begin : g_t1
     sh4_sdp #(.AW(IW), .DW(16)) tags (.clk, .ra(e_addr[IH:5]), .rq(tag_q), .we(tag_we), .be(2'b11), .wa(tag_wa), .wd(tag_wd));
+    assign tag_hit = tag_q[15] && (tag_q[14:0] == ea_q[28:14]);
   end endgenerate
   // a second copy of the tags, read at the prefetch candidate's address (the first one is read at every access's address); and a bit a line: the line came by prefetch and has not been used
   sh4_sdp #(.AW(IW), .DW(16)) tags_pf (.clk, .ra(pf_a[IH:5]), .rq(tm_q), .we(tag_we), .be(2'b11), .wa(tag_wa), .wd(tag_wd));
@@ -191,8 +197,6 @@ module sh4_dcache (
   sh4_sdp #(.AW(IW+2), .DW(32)) data_ev (.clk, .ra({e_addr[IH:5], e_addr[4:3]}), .rq(ev_q), .we(dw_en_ev), .be(dw_be_ev), .wa(dw_wa), .wd(dw_wd_ev));
   sh4_sdp #(.AW(IW+2), .DW(32)) data_od (.clk, .ra({e_addr[IH:5], e_addr[4:3]}), .rq(od_q), .we(dw_en_od), .be(dw_be_od), .wa(dw_wa), .wd(dw_wd_od));
 
-  logic        tag_hit;
-  assign tag_hit = tag_q[15] && (tag_q[14:0] == ea_q[28:14]);
 
   // ---------------------------------------------------------------- store queues
   typedef enum logic [2:0] {SQ_IDLE, SQ_WAIT, SQ_B0, SQ_B1, SQ_B2, SQ_B3} sq_t;

@@ -637,16 +637,18 @@ module gpu_top #(
     logic [22:0] ty_off, x_off, row_a, wa;
     wire  [22:0] sof_w = r_wfield2 ? r_fbw_sof2[22:0] : r_fbw_sof[22:0];
     wire         sof_tex = r_wfield2 ? r_fbw_sof2[24] : r_fbw_sof[24];      // a render to a texture: the 64-bit view
-    logic        wb_s1, wb_s2;
+    logic        wb_s1, wb_s2, wb_s3;
+    logic [22:0] txy_off;                       // the row's and the column's offsets added a clock before the start's (a path of three terms, seed 63)
     always_ff @(posedge clk) begin
-        wb_s1 <= wb_start; wb_s2 <= wb_s1;
+        wb_s1 <= wb_start; wb_s2 <= wb_s1; wb_s3 <= wb_s2;
         if (wb_s1) begin
             ty_off <= 23'({wb_ty, 5'd0}) * stride;
             x_off  <= wb24 ? 23'({wb_tx, 6'b0}) + 23'({wb_tx, 5'b0}) : wb32 ? 23'({wb_tx, 7'b0}) : 23'({wb_tx, 6'b0});
         end
-        if (wb_s2) begin
-            row_a <= sof_w + ty_off + x_off;
-            wa    <= sof_w + ty_off + x_off;
+        if (wb_s2) txy_off <= ty_off + x_off;
+        if (wb_s3) begin
+            row_a <= sof_w + txy_off;
+            wa    <= sof_w + txy_off;
         end else if (pop) begin
             if (row_end) begin row_a <= row_a + stride; wa <= row_a + stride; end
             else wa <= wa + 23'd8;
