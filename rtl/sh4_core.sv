@@ -684,7 +684,7 @@ module sh4_core
   logic m_mem_int, m_creg;
   assign m_mem_int = m.mem_int;
   assign m_creg    = m.creg;
-  logic [31:0] int_rdata, raw_ld;
+  logic [31:0] int_rdata, raw_ld, int_w;
   always_comb begin
     case (m.ea[7:2])
       6'h03:   int_rdata = reg_tea;
@@ -696,14 +696,19 @@ module sh4_core
     // dr_data is zero for the core's own registers and carries the cache-block registers (sh4_dcache); OR the core's in
     // the core register being read: decided here from the registered address (it was a register of its own, set from the sum of the operands: SR.RB ->
     // the bank mux -> the adder -> the compare was a path of the execute stage); m.mem_int already holds the page's compare
-    raw_ld = ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h03)}} & reg_tea) | ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h08)}} & {22'd0, reg_tra, 2'b00}) |
-             ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h09)}} & {20'd0, reg_expevt}) | ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h0A)}} & {20'd0, reg_intevt}) | dr_data;
+    int_w  = ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h03)}} & reg_tea) | ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h08)}} & {22'd0, reg_tra, 2'b00}) |
+             ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h09)}} & {20'd0, reg_expevt}) | ({32{m.mem_int & ~m.exc & (m.ea[7:2] == 6'h0A)}} & {20'd0, reg_intevt});
+    raw_ld = int_w | dr_data;
     if (!BE) begin                       // little endian: AND-OR with the selects decided in EX
+      // (the byte lanes of the cache's word only; TEA, TRA, EXPEVT and INTEVT are longword registers (SH7750 manual 5.2, 4.2): their word
+      //  is ORed in after the lanes, so that the decode of the address is not in front of the lanes and the sign: m.ea -> w_p1.data was a
+      //  worst path, -0.37 ns, seed 62)
       logic sgn;
-      sgn = |(m.lsb & {raw_ld[31], raw_ld[23], raw_ld[15], raw_ld[7]});
-      ld_val[7:0]   = ({8{m.lb0[0]}} & raw_ld[7:0]) | ({8{m.lb0[1]}} & raw_ld[15:8]) | ({8{m.lb0[2]}} & raw_ld[23:16]) | ({8{m.lb0[3]}} & raw_ld[31:24]);
-      ld_val[15:8]  = m.lb1[0] ? raw_ld[15:8] : m.lb1[1] ? raw_ld[31:24] : {8{sgn}};
-      ld_val[31:16] = m.lhi ? raw_ld[31:16] : {16{sgn}};
+      sgn = |(m.lsb & {dr_data[31], dr_data[23], dr_data[15], dr_data[7]});
+      ld_val[7:0]   = ({8{m.lb0[0]}} & dr_data[7:0]) | ({8{m.lb0[1]}} & dr_data[15:8]) | ({8{m.lb0[2]}} & dr_data[23:16]) | ({8{m.lb0[3]}} & dr_data[31:24]);
+      ld_val[15:8]  = m.lb1[0] ? dr_data[15:8] : m.lb1[1] ? dr_data[31:24] : {8{sgn}};
+      ld_val[31:16] = m.lhi ? dr_data[31:16] : {16{sgn}};
+      ld_val = ld_val | int_w;
     end else
     case (m.ld_sz)
       2'd0: begin
