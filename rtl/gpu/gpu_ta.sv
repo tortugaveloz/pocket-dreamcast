@@ -163,7 +163,8 @@ module gpu_ta import gpu_ta_pkg::*; (
     logic [1:0]  rs0, rs1, rs2;                 // the triangle's vertex slots by role
     logic        spr_t2, sw, kill;
     wire         mv = mv_list;
-    wire         texon = g_tex && !mv, offon = g_tex && g_off && !mv;
+    logic        texon, offon;                  // registered: they change with a global parameter or a list's start, long before a triangle uses them
+    always_ff @(posedge clk) begin texon <= g_tex && !mv; offon <= g_tex && g_off && !mv; end
     wire         is_wait = rq_v && u0.kind == 3'(UK_WAIT);
     wire         hold = is_wait ? (u0.a != 0) : (wcnt != 0);
     wire         chk_stop = rq_v && u0.kind == 3'(UK_CHK) && kill && (u0.lane[0] || !(is_sprite && !spr_t2));
