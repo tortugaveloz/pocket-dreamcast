@@ -468,7 +468,9 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic [31:0] creg;
     logic signed [11:0] lm, kreg;
     wire  signed [8:0]  sp_w = $signed({1'b0, ez}) - 9'sd151 < -9'sd128 ? -9'sd128 : $signed({1'b0, ez}) - 9'sd151;
-    wire  signed [13:0] kexp = 14'(sp_w) + $signed({6'b0, e0r}) - 14'sd135;
+    logic signed [8:0]  sp_wq;                  // (sp_w a clock later: kbase two clocks after ez, e0r, m0r, which the triangle's first operations set)
+    always_ff @(posedge clk) sp_wq <= sp_w;
+    wire  signed [13:0] kexp = 14'(sp_wq) + $signed({6'b0, e0r}) - 14'sd135;
     logic signed [13:0] kbase;                  // registered: ez, e0r and m0r are set by the triangle's first operations
     always_ff @(posedge clk) kbase <= (kexp <<< 4) + $signed({10'b0, m0r}) + 14'sd3;
     wire  signed [13:0] ksum = 14'(lm) + kbase;

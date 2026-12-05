@@ -105,6 +105,7 @@ module isp_tile #(
     logic        first;
     logic        more;
     logic [1:0]  set_busy;                      // the TSP owns the set
+    (* preserve *) logic [L-1:0] s_l;           // s, a copy a lane (the candidates' set picks: 128 multiplexers a lane)
     logic        sweeping;
     logic [AW-1:0] sw_cnt;
     logic        sw_depth;                      // which buffers the sweep clears
@@ -128,7 +129,7 @@ module isp_tile #(
         done_valid <= 1'b0;
         if (tsp_release) set_busy[tsp_release_set] <= 1'b0;
         if (rst) begin
-            tc <= '0; ps[0] <= '0; ps[1] <= '0; s <= 1'b1; kind <= 1'b0; kpt <= 1'b0; kps <= 1'b0; first <= 1'b0; set_busy <= '0;
+            tc <= '0; ps[0] <= '0; ps[1] <= '0; s <= 1'b1; s_l <= '1; kind <= 1'b0; kpt <= 1'b0; kps <= 1'b0; first <= 1'b0; set_busy <= '0;
             sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b1; sw_set <= 2'b11; sw_hi <= 1'b0;
             tx <= '0; ty <= '0; bgz <= '0; done_set <= 1'b0; done_trans <= 1'b0; done_pt <= 1'b0; done_more <= 1'b0;
         end else begin
@@ -148,7 +149,7 @@ module isp_tile #(
                     end else tc <= tc + 1'b1;
                 end
                 OP_PASS: begin
-                    s <= ~s; kind <= (in_trans || in_pt) && AUTOSORT; kpt <= in_pt && AUTOSORT; first <= in_first;
+                    s <= ~s; s_l <= {L{~s}}; kind <= (in_trans || in_pt) && AUTOSORT; kpt <= in_pt && AUTOSORT; first <= in_first;
                     kps <= in_presort && in_trans && AUTOSORT;
                     if (ps[~s] == 9'd511) begin
                         ps[~s] <= 9'd1; sweeping <= 1'b1; sw_cnt <= '0; sw_depth <= 1'b0;
@@ -393,14 +394,14 @@ module isp_tile #(
 
     // The next clock's hazard. The walker's next address is one of four: a new box's first ({ro_by0, ro_seg0}), the next row's first ({w_y + 1,
     // w_seg0}: SKIP walks every row left to right), the next segment ({w_y, w_seg + 1}), or this one (no advance). The stages then hold: S1 this
-    // segment (if it issues), S2 the address S2 loads now (rd_a: S1's or a punch-through pixel's), S3 S2's. Each candidate is compared at once
-    // and the walker's own decision picks the result.
+    // segment (if it issues), S2 S1's, S3 S2's. Each candidate is compared at once and the walker's own decision picks the result.
+    // (A punch-through pixel (cm_valid) never meets a walk: they come after the pass's END, the next command waits for the last of them and
+    // the next pass for the empty pipeline; hz_q may be wrong while the walker is idle, never while it walks: the check below.)
     wire [AW-1:0] wa_a = {ro_by0, ro_seg0}, wa_b = {w_y + 1'b1, w_seg0}, wa_c = {w_y, w_seg + 1'b1};
-    wire s2v_n = s1_v || cm_valid;
-    wire hn_a = (w_iss && w_a == wa_a) || (s2v_n && rd_a == wa_a) || (s2_v && s2_a == wa_a);
-    wire hn_b = (s2v_n && rd_a == wa_b) || (s2_v && s2_a == wa_b);             // (a different row from this segment's)
-    wire hn_c = (s2v_n && rd_a == wa_c) || (s2_v && s2_a == wa_c);             // (the segment after this one)
-    wire hn_d = (s2v_n && rd_a == w_a) || (s2_v && s2_a == w_a);               // (nothing issues)
+    wire hn_a = (w_iss && w_a == wa_a) || (s1_v && s1_a == wa_a) || (s2_v && s2_a == wa_a);
+    wire hn_b = (s1_v && s1_a == wa_b) || (s2_v && s2_a == wa_b);             // (a different row from this segment's)
+    wire hn_c = (s1_v && s1_a == wa_c) || (s2_v && s2_a == wa_c);             // (the segment after this one)
+    wire hn_d = (s1_v && s1_a == w_a) || (s2_v && s2_a == w_a);               // (nothing issues)
     always_ff @(posedge clk) begin
         if (rst) hz_q <= 1'b0;
         else hz_q <= ro_take ? hn_a : !w_adv ? hn_d : (SKIP && w_rdone) ? hn_b : hn_c;
@@ -550,7 +551,7 @@ module isp_tile #(
                     s4_dok[i] <= s3_in[i] && (s3_cm || zmode(s3_cmp, lt, eq));
                     // layers, keys (depth, tag). Translucent: the smallest key above the previous pass's (the farthest
                     // layer first); punch-through: the largest key below it (the nearest first)
-                    cc = s ? cq1[i] : cq0[i]; cp = s ? cq0[i] : cq1[i];
+                    cc = s_l[i] ? cq1[i] : cq0[i]; cp = s_l[i] ? cq0[i] : cq1[i];
                     ccv = cc[63:55] == ps[s]; cpv = cp[63:55] == ps[~s];
                     kp = kcmp(cp[54:0], {s3_zn[i], s3_tag}, kps); kc = kcmp({s3_zn[i], s3_tag}, cc[54:0], kps);
                     s4_ccv[i] <= ccv;
