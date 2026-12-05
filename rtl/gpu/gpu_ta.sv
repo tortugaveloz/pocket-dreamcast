@@ -269,22 +269,25 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire signed [15:0] a_pix = $signed(qa[19:4]);
     wire  [10:0] a_cen = a_pix < 0 ? 11'd0 : a_pix > 16'sd2047 ? 11'd2047 : a_pix[10:0];
     logic signed [26:0] ax, ay, cx, cy;
-    logic signed [9:0]  ea1;
+    logic signed [9:0]  ea1, ea_a, ea_c, ea_k;
     always_comb begin
-        ax = '0; ay = '0; ea1 = '0;
+        // the exponent: one three-input sum (a's exponent, c's, the float's bias), the constant from the control alone (the scratch
+        // RAM's word -> two chained adds -> ea[2] was a worst path)
+        ax = '0; ay = '0; ea_a = '0; ea_k = '0;
         case (c[1].am)
-            3'(AM_INT): begin ax = qa[26:0]; ay = c[1].ben ? qb[26:0] : 27'd0; ea1 = 10'($signed(qa[35:27])); end
+            3'(AM_INT): begin ax = qa[26:0]; ay = c[1].ben ? qb[26:0] : 27'd0; ea_a = 10'($signed(qa[35:27])); end
             3'(AM_BYTE): ax = {19'd0, a_byte};
             3'(AM_CEN): begin ax = {12'd0, a_cen, 4'b1000}; ay = 27'($signed(qa[19:0])); end
-            default: begin ax = f_neg ? 27'd0 : {3'd0, f_m}; ay = f_neg ? {3'd0, f_m} : 27'd0; ea1 = $signed({2'b0, fw[30:23]}) - 10'sd150; end
+            default: begin ax = f_neg ? 27'd0 : {3'd0, f_m}; ay = f_neg ? {3'd0, f_m} : 27'd0; ea_a = $signed({2'b0, fw[30:23]}); ea_k = -10'sd150; end
         endcase
-        cx = '0; cy = '0;
+        cx = '0; cy = '0; ea_c = '0;
         case (c[1].cm)
-            2'(CM_INT): begin cx = qc[26:0]; cy = c[1].den ? qd[26:0] : 27'd0; ea1 = ea1 + 10'($signed(qc[35:27])); end
+            2'(CM_INT): begin cx = qc[26:0]; cy = c[1].den ? qd[26:0] : 27'd0; ea_c = 10'($signed(qc[35:27])); end
             2'(CM_ONE): cx = 27'sd1;
             2'(CM_FOUR): cx = 27'sd4;
             default: begin cx = qc[26:0]; cy = qd[26:0]; end      // 25 bits modulo: wrapped below
         endcase
+        ea1 = ea_a + ea_c + ea_k;
     end
     logic signed [26:0] pa, pb;
     wire  signed [26:0] pb_d = cx - cy;
