@@ -154,7 +154,6 @@ module sh4_dcache (
 
   logic [15:0] tag_q;
   logic        tag_hit;
-  logic        st_port;                         // a cacheable store takes the data port in a clock of an early fill (below)
   logic        tag_we; logic [IW-1:0] tag_wa; logic [15:0] tag_wd;
   // DCACHE32: the tags in two banks of 512 (address bit 14 picks the bank): a store to the address array (entries 0-511, as software sees a
   // 16 KiB cache) writes the line of its tag's bit 14 and invalidates the other line of the pair in the same clock, so a loop that
@@ -163,7 +162,7 @@ module sh4_dcache (
     logic [15:0] tq0, tq1, wd1;
     logic        we0, we1, oaa_w;
     // the write enable of each bank from the write's own source and the bit 14 of its own address (both early), not from the address mux
-    wire         fw_we = fill_w && !st_port && rd_valid && rd_last && pf_last_ok;
+    wire         fw_we = fill_w && !(lf && st_commit && st_hit) && rd_valid && rd_last && pf_last_ok;
     wire         ms_we = fw_we || st == S_INV || (!fill_w && st != S_INV && pf_inval);
     wire         wa_we = !fill_w && st != S_INV && (pf_late || (ocbi_commit && st_hit));
     always_comb begin
@@ -324,11 +323,7 @@ module sh4_dcache (
   logic trig_b;
   logic fill_w, pf_beat_lost, pf_same, pf_bad_eff, pf_last_ok, other_tag_w, pf_inval;
   assign fill_w = (st == S_DATA) && kind_fill;
-  // A cacheable store committing in a clock of an early fill takes the data port (whether it hits or not: the choice of the port's address and
-  // data must not wait for the tags' compare, which was the worst path of DCACHE32's fits, tags -> hit -> the data RAM's write; only the write
-  // enable waits for it): that beat of the fill is lost and the line is not made valid (it is fetched again when used)
-  assign st_port = lf && st_commit && w_cacheable;
-  assign pf_beat_lost = fill_w && rd_valid && st_port;
+  assign pf_beat_lost = fill_w && lf && rd_valid && st_commit && st_hit;
   // (an early fill keeps its line through a store to it by the uncached alias: as on the chip, where the fill is over first, the line holds the
   // old words; the beats still to come were read before the store reached the SDRAM, whose controller takes a write only after the whole burst)
   // a store or OCBI to the line being prefetched (by the index alone: one to another line of that index spoils the fill too, which only costs a refetch)
@@ -346,7 +341,7 @@ module sh4_dcache (
     dw_en_ev = 1'b0; dw_en_od = 1'b0; dw_wa = {w_addr[IH:5], w_addr[4:3]};
     dw_wd_ev = w_data; dw_wd_od = w_data; dw_be_ev = w_be; dw_be_od = w_be;
     pfb_we = 1'b0; pfb_wa = ea_q[IH:5]; pfb_wd = 1'b0;
-    if (fill_w && !st_port) begin
+    if (fill_w && !(lf && st_commit && st_hit)) begin
       dw_wa = {fill_idx, beat}; dw_wd_ev = rd_data[31:0]; dw_wd_od = rd_data[63:32]; dw_be_ev = 4'hF; dw_be_od = 4'hF;
       dw_en_ev = rd_valid; dw_en_od = rd_valid;
       tag_we = rd_valid && rd_last && pf_last_ok;
@@ -513,7 +508,7 @@ module sh4_dcache (
       if (lf && st != S_IDLE && (pf_same || pf_beat_lost)) pf_bad <= 1'b1;
       // the early fill's beats
       bin_q <= bin; fhv_end <= fill_w && rd_valid && rd_last;
-      if (fill_w && rd_valid && !st_port) bin[beat] <= 1'b1;
+      if (fill_w && rd_valid && !(lf && st_commit && st_hit)) bin[beat] <= 1'b1;
       if (fhv_end || (lf && st != S_IDLE && (pf_same || pf_beat_lost))) fhv <= 1'b0;
       if (m_miss && cacheable && !tag_hit && !conflict && kind_pf && st != S_IDLE && !dm_v) begin dm_v <= 1'b1; dm_a <= ea_q[28:0]; end
       if (trig_b) begin pf_v <= 1'b1; pf_a <= ea_q[28:5] + 24'd1; pf_rdy <= 1'b0; end                      // (the first use of a prefetched line)
