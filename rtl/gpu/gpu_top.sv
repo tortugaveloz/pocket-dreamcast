@@ -263,7 +263,7 @@ module gpu_top #(
     always_ff @(posedge clk) if (rst || irq_render_done) rend_busy <= 1'b0; else if (start_render) rend_busy <= 1'b1;
     wire  [31:0] bg_col = (INTERIM && !w_seen) ? {8'hFF, r_bg_cfg[23:0]} : w_bg_col;
     wire  [6:0]  bg_bl  = (INTERIM && !w_seen) ? 7'b1_001_000 : w_bg_bl;
-    gpu_olw u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .type2(r_rtype2), .presort(r_presort), .busy(w_busy),
+    gpu_olw #(.MODVOL(MODVOL)) u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .type2(r_rtype2), .presort(r_presort), .busy(w_busy),
         .param_base(r_param_base), .bg_tag(r_bg_cfg), .bg_col(w_bg_col), .bg_bl(w_bg_bl),
         .vm_req(w_vm_req), .vm_addr(w_vm_addr), .vm_burst(w_vm_burst), .vm_ready(w_vm_ready), .vm_valid(w_vm_valid),
         .vm_data(vm_rd_data), .vm_last(vm_rd_last),

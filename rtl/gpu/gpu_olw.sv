@@ -25,6 +25,7 @@
 // Commands go out through the interim decoder's buffer (gpu_top): each record beat k is written to the command's bits
 // 48 + 64 k and up, the other fields come from this block's registers.
 module gpu_olw #(
+    parameter bit MODVOL = 1'b1,                // 0: the ISP drops the modifier volumes (gpu_top MODVOL): their list is not walked (no reads of it or of its records)
 `ifdef GPU_NORCACHE
     parameter bit RCACHE = 1'b0                 // (macro of the Pocket build, CUT_RCACHE=1: no record cache)
 `else
@@ -185,7 +186,7 @@ module gpu_olw #(
                 end
                 W_ENTRY: begin
                     logic [31:0] e; e = lw[li];
-                    if (e[31:30] == 2'b00 && e[16]) begin          // a volume's end without a triangle
+                    if (MODVOL && e[31:30] == 2'b00 && e[16]) begin          // a volume's end without a triangle
                         if (!cmd_v) begin
                             cmd_v <= 1'b1; cmd_op <= 2'd2; cmd_mv <= 1'b1; cmd_void <= 1'b1; cmd_cmp <= {1'b0, e[18:17]};
                             li <= li + 1'b1; lp <= lp + 1'b1;
@@ -194,7 +195,7 @@ module gpu_olw #(
                     end
                     else if (e[31:30] == 2'b00) begin if (!cmd_v) begin blk <= e[15:0]; bc <= '0; ct_ra <= e[5:0] ^ e[11:6]; st <= RCACHE ? W_LK : W_TREQ; end end     // (the buffer is free before the request goes out and its beats are written)
                     else if (e[31:30] == 2'b10) begin lp <= e[22:2]; st <= W_LREQ; end
-                    else if (ph == 2'd0 && !mvl && !p_omv[31] && !cmd_kp) begin mvl <= 1'b1; lp <= p_omv[22:2]; st <= W_LREQ; end
+                    else if (MODVOL && ph == 2'd0 && !mvl && !p_omv[31] && !cmd_kp) begin mvl <= 1'b1; lp <= p_omv[22:2]; st <= W_LREQ; end
                     else st <= W_END;
                 end
                 // the record cache: the tags are read (a clock to the RAM), then a hit replays the four beats, a miss reads the record and fills a way

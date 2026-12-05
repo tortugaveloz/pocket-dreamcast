@@ -461,7 +461,12 @@ int main(int argc, char **argv) {
             };
             for (int p = 0; p < 1024; p++) {
                 if (keep && !hit[p]) continue;
-                bool insh = hit[p] && shd[p] && !ops.empty(), sh = insh && shen && recs[tg[p]].shd; ninvol += insh; nshd += sh;
+#ifdef NOMODVOL
+                bool insh = false, sh = false;          // (built with MODVOL = 0: the volumes are dropped, no pixel is in shadow)
+#else
+                bool insh = hit[p] && shd[p] && !ops.empty(), sh = insh && shen && recs[tg[p]].shd;
+#endif
+                ninvol += insh; nshd += sh;
                 Px x = mkpx(hit[p] ? tsp_out(p, tg[p], zf[p]) : bgout, p, sh ? shadf : 256); bool pass;
                 if (getenv("DBGT") && t == atoi(getenv("DBGT")) && p == atoi(getenv("DBGP")))
                     printf("EXP tile %d pix %d tag %d base %08x off %08x tex %d inst %d ita %d ua %d offs %d fog %d sf %d df %d fogf %02x fu %d fv %d t %08x %08x %08x %08x dst %08x\n",
