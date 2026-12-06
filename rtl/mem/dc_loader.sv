@@ -21,7 +21,7 @@ module dc_loader (
     output logic [7:0]  ld_be,
     input  wire         ld_ready,
     output wire         idle,
-    // a runtime disc patch (dc_discfeed): the aux space's word pt_word, when it comes with the value pt_old, is written as pt_new
+    // a runtime disc patch (dc_discfeed, clk): the aux space's word pt_word, when it comes with the value pt_old, is written as pt_new
     input  wire         pt_on,
     input  wire  [23:2] pt_word,
     input  wire  [31:0] pt_old,
@@ -34,7 +34,10 @@ module dc_loader (
     logic [54:0] q;
     logic        empty;
     wire         r_en = !empty && (!ld_req || ld_ready);
-    afifo #(.W(55), .AW(10)) u_fifo (.wclk(clk_74a), .wrst(1'b0), .w_en, .w_data({bridge_addr[24], bridge_addr[23:2], bridge_wr_data}), .w_level,
+    // the patch is applied on the bridge's side (74 MHz, a long clock): pt_* are the system clock's but hold still while a disc command's words come
+    wire         pmatch = pt_on && !bridge_addr[24] && bridge_addr[23:2] == pt_word && bridge_wr_data == pt_old;
+    wire  [31:0] w_word = pmatch ? pt_new : bridge_wr_data;
+    afifo #(.W(55), .AW(10)) u_fifo (.wclk(clk_74a), .wrst(1'b0), .w_en, .w_data({bridge_addr[24], bridge_addr[23:2], w_word}), .w_level,
                                     .rclk(clk), .rrst(rst), .r_en, .r_data(q), .r_empty(empty));
     always_ff @(posedge clk) begin
         if (ld_req && ld_ready) ld_req <= 1'b0;
@@ -42,7 +45,7 @@ module dc_loader (
             ld_req  <= 1'b1;
             ld_main <= q[54];
             ld_addr <= q[53:33];                 // word address bits 23:3
-            ld_data <= (pt_on && !q[54] && q[53:32] == pt_word && q[31:0] == pt_old) ? {pt_new, pt_new} : {q[31:0], q[31:0]};
+            ld_data <= {q[31:0], q[31:0]};
             ld_be   <= q[32] ? 8'hF0 : 8'h0F;    // address bit 2
         end
         if (rst) ld_req <= 1'b0;
