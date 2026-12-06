@@ -118,14 +118,17 @@ module dc_pocket #(
     wire [23:3] ld_addr;
     wire [63:0] ld_data;
     wire [7:0]  ld_be;
+    wire        pt_on;
+    wire [23:2] pt_word;
+    wire [31:0] pt_old, pt_new;
     dc_loader u_loader (.clk_74a, .clk, .rst(!rst_n), .bridge_wr, .bridge_addr, .bridge_wr_data,
-        .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready, .idle(ld_idle));
+        .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready, .idle(ld_idle), .pt_on, .pt_word, .pt_old, .pt_new);
     wire [15:0] dbg_g1, dbg_feed;
     wire        disc_present, disc_done, disc_req;
     wire [23:0] disc_fad;
     wire [6:0]  disc_cnt;
     dc_discfeed u_disc (.clk, .rst(!rst_n), .clk_74a, .disc_req, .disc_fad, .disc_cnt, .disc_done, .disc_present, .ld_idle, .info_tgl,
-        .t_read, .t_id, .t_off, .t_addr, .t_len, .t_done, .t_err, .dbg(dbg_feed));
+        .t_read, .t_id, .t_off, .t_addr, .t_len, .t_done, .t_err, .pt_on, .pt_word, .pt_old, .pt_new, .dbg(dbg_feed));
     assign dbg_d = {dbg_g1, dbg_feed};
     logic [1:0] done_s;
     always_ff @(posedge clk) done_s <= {done_s[0], slots_done};

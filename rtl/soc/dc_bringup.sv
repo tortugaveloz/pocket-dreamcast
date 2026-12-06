@@ -338,7 +338,7 @@ module dc_bringup #(
     wire [63:0] ld_data;
     wire [7:0]  ld_be;
     dc_loader u_loader (.clk_74a, .clk, .rst(!rst_n), .bridge_wr, .bridge_addr, .bridge_wr_data,
-        .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready, .idle(ld_idle));
+        .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready, .idle(ld_idle), .pt_on(1'b0), .pt_word(22'd0), .pt_old(32'd0), .pt_new(32'd0));
     logic [1:0] done_s;
     always_ff @(posedge clk) done_s <= {done_s[0], slots_done};
     wire run = done_s[1] && ld_idle;

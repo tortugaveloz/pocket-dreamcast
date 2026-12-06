@@ -20,7 +20,12 @@ module dc_loader (
     output logic [63:0] ld_data,
     output logic [7:0]  ld_be,
     input  wire         ld_ready,
-    output wire         idle
+    output wire         idle,
+    // a runtime disc patch (dc_discfeed): the aux space's word pt_word, when it comes with the value pt_old, is written as pt_new
+    input  wire         pt_on,
+    input  wire  [23:2] pt_word,
+    input  wire  [31:0] pt_old,
+    input  wire  [31:0] pt_new
 );
     logic prev_wr;
     always_ff @(posedge clk_74a) prev_wr <= bridge_wr;
@@ -37,7 +42,7 @@ module dc_loader (
             ld_req  <= 1'b1;
             ld_main <= q[54];
             ld_addr <= q[53:33];                 // word address bits 23:3
-            ld_data <= {q[31:0], q[31:0]};
+            ld_data <= (pt_on && !q[54] && q[53:32] == pt_word && q[31:0] == pt_old) ? {pt_new, pt_new} : {q[31:0], q[31:0]};
             ld_be   <= q[32] ? 8'hF0 : 8'h0F;    // address bit 2
         end
         if (rst) ld_req <= 1'b0;
