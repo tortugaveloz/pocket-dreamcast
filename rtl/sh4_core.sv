@@ -185,7 +185,17 @@ module sh4_core
   // a halfword that comes into DQ behind a branch that DEC predicts now or whose DEC prediction waits is on the wrong path: not predicted in DQ
   // (the DQ prediction acts before DEC's: a younger branch's would win; with BHT a forward BT / BF right after a BT / BF from a response)
   logic        dq_after_dp;
-`ifdef BHT
+`ifdef BHT1
+  // (BHT1: one bit an entry, the last outcome, in two MLAB copies read without a clock (DQ's and DEC's reads): no counters to read back, no reset;
+  // the 2-bit form's 64 x 2 registers and two 64-to-1 selections were about 220 LUTs)
+  (* ramstyle = "MLAB, no_rw_check" *) logic bht_a [64];
+  (* ramstyle = "MLAB, no_rw_check" *) logic bht_b [64];
+  assign bht_q = bht_a[fpc[6:1]];
+  assign bht_d = dq_qp | bht_b[dq_pc[6:1]];
+`ifndef SYNTHESIS
+  initial for (int i = 0; i < 64; i++) begin bht_a[i] = 1'b0; bht_b[i] = 1'b0; end
+`endif
+`elsif BHT
   logic [1:0]  bht [64];
   assign bht_q = bht[fpc[6:1]][1];
   assign bht_d = dq_qp | bht[dq_pc[6:1]][1];
@@ -602,7 +612,13 @@ module sh4_core
     br_fall = e_pcd;
   end
   assign br_redir = br_v & ((br_jump & ~e.pred) | (br_cond & (br_taken != e.pred)));
-`ifdef BHT
+`ifdef BHT1
+  logic       bht_wv, bht_wt;  logic [5:0] bht_wa;
+  always_ff @(posedge clk) begin
+    bht_wv <= br_v & br_cond & ~rst_any; bht_wt <= br_taken; bht_wa <= e.pc[6:1];
+    if (bht_wv) begin bht_a[bht_wa] <= bht_wt; bht_b[bht_wa] <= bht_wt; end
+  end
+`elsif BHT
   // the table's counters: a conditional branch's outcome in EX (registered first: the write is off the branch's path)
   logic       bht_wv, bht_wt;  logic [5:0] bht_wa;
   always_ff @(posedge clk) begin
@@ -1044,7 +1060,9 @@ module sh4_core
   assign ld_pz = byp ? 1'b0 : q_pz[qh];
   assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
   // (from the queue only: a halfword that comes straight from a response is predicted in DEC)
-`ifdef BHT
+`ifdef BHT1
+  assign dq_after_dp = (dec_take & d_ent.pred & ~dec_ds & ~dq_qp) | rr_d_v;
+`elsif BHT
   assign dq_after_dp = (dec_take & d_ent.pred & ~dec_ds & ~dq_qp) | rr_d_v;
 `else
   assign dq_after_dp = 1'b0;
