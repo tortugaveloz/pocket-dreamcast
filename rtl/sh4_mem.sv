@@ -170,11 +170,11 @@ module sh4_dcache (
     logic [15:0] tq0, tq1, wd1;
     logic        we0, we1, oaa_w;
     // the write enable of each bank from the write's own source and the bit 14 of its own address (both early), not from the address mux
-    wire         fw_we = fill_w && rd_valid && rd_last && pf_last_ok;
+    wire         fw_we = fill_w && !tw_steal && rd_valid && rd_last && pf_last_ok;
     wire         ms_we = fw_we || st == S_INV || (!fill_w && st != S_INV && pf_inval);
-    wire         wa_we = !fill_w && st != S_INV && (pf_late || (ocbi_commit && st_hit));
+    wire         wa_we = st != S_INV && (fill_w ? ocbi_commit : (pf_late || (ocbi_commit && st_hit)));
     always_comb begin
-      oaa_w = st_commit && w_oaa && !fill_w && st != S_INV;       // (the address-array write of the tag write mux below)
+      oaa_w = st_commit && w_oaa && st != S_INV;                  // (the address-array write of the tag write mux below)
       we0 = (ms_we && !ms_a[14]) || (wa_we && !w_addr[14]) || oaa_w;
       we1 = (ms_we && ms_a[14]) || (wa_we && w_addr[14]) || oaa_w;
       wd1 = tag_wd;
@@ -331,8 +331,13 @@ module sh4_dcache (
   // The tag written by an invalidation (OCBI, the OCI sweep) is not looked at: only its valid bit (0) matters.
   // A prefetch's beat is written unless a store that hit a line wants the data port in the same clock (the store wins and the prefetch is spoiled: it will not be made valid).
   logic trig_b;
-  logic fill_w, pf_beat_lost, pf_same, pf_bad_eff, pf_last_ok, other_tag_w, pf_inval;
+  logic fill_w, pf_beat_lost, pf_same, pf_bad_eff, pf_last_ok, other_tag_w, pf_inval, tw_steal;
   assign fill_w = (st == S_DATA) && kind_fill;
+  // An OCBI or an address-array store that commits while a fill runs beside the core (early fill, prefetch) takes the tag port: the fill
+  // writes its tag only with its last beat, and if that is this clock the fill is not made valid (write-through: a refetch is all it costs).
+  // The OCBI invalidates its index whether it hits or not (the hit is late; invalidating a clean line loses nothing). Before this an OCBI in
+  // a fill's data phase was lost: the BIOS logo (OCBI, then the vertex through a store queue, then a load of it) read the stale line.
+  assign tw_steal = fill_w && (ocbi_commit || (st_commit && w_oaa));
   assign pf_beat_lost = fill_w && rd_valid && pw_v;
   // (an early fill keeps its line through a store to it by the uncached alias: as on the chip, where the fill is over first, the line holds the
   // old words; the beats still to come were read before the store reached the SDRAM, whose controller takes a write only after the whole burst)
@@ -347,7 +352,7 @@ module sh4_dcache (
   assign pf_late = pf_last_q && ((st_commit && !w_p4 && (pf_last_k || w_cacheable)) || ocbi_commit) && (w_addr[IH:5] == pf_last_a[IH:5]);   // (index alone: the cache is write-through, invalidating a clean line loses nothing)
   assign pf_inval = (st == S_RD) && lf && !pf_invd && !other_tag_w;         // the victim of the prefetch is invalidated first
   always_comb begin
-    tag_we = 1'b0; tag_wa = (fill_w || st == S_INV || pf_inval) ? ms_a[IH:5] : w_addr[IH:5]; tag_wd = {fill_w, fill_tag};   // (pf_late: the store's line is w_addr's)
+    tag_we = 1'b0; tag_wa = ((fill_w && !tw_steal) || st == S_INV || pf_inval) ? ms_a[IH:5] : w_addr[IH:5]; tag_wd = {fill_w && !tw_steal, fill_tag};   // (pf_late: the store's line is w_addr's)
     dw_en_ev = 1'b0; dw_en_od = 1'b0; dw_wa = {pw_a[IH:5], pw_a[4:3]};
     dw_wd_ev = pw_d; dw_wd_od = pw_d; dw_be_ev = pw_be; dw_be_od = pw_be;
     pfb_we = 1'b0; pfb_wa = ea_q[IH:5]; pfb_wd = 1'b0;
@@ -357,7 +362,10 @@ module sh4_dcache (
       dw_en_ev = rd_valid; dw_en_od = rd_valid;
     end else if (pw_v) begin dw_en_ev = ~pw_a[2]; dw_en_od = pw_a[2]; end
     // the tag port (a store that hits does not use it)
-    if (fill_w) begin
+    if (tw_steal) begin
+      tag_we = 1'b1;
+      if (st_commit) tag_wd = {w_data[0], w_data[28:14]};
+    end else if (fill_w) begin
       tag_we = rd_valid && rd_last && pf_last_ok;
       if (rd_valid && rd_last) begin pfb_we = 1'b1; pfb_wa = fill_idx; pfb_wd = kind_pf && pf_last_ok; end         // (a line filled by a demand miss is not a prefetched one)
     end else if (st == S_INV) begin
