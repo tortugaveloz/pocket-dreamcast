@@ -177,11 +177,14 @@ module sh4_core
   // ... and earlier still for a backward BT / BF without delay slot: predicted from the raw halfword as it is loaded into DQ
   // (a few gates and an adder), acting in the next cycle while the branch is in DQ (it stays; the fall-through is dropped)
   logic        rr_q_v, pq, fe_qg, dq_qp;  logic [31:0] rr_q_tgt;  logic [15:0] ld_ir;  logic ld_pz, ld_ds;
-  // BHT (macro; the 240p build): the forward BT / BF (and BT/S, BF/S) are predicted from a table of 64 two-bit counters (PC bits 6:1), set by the
+  // BHT (macro; the 240p build): the forward BT / BF (not BT/S, BF/S: a delay slot replayed from its branch broke a random program) are predicted from a table of 64 two-bit counters (PC bits 6:1), set by the
   // branches' outcomes in EX; a backward one stays predicted taken. (Street Fighter III's integer code: forward conditional branches taken most of the
   // time cost an EX redirect each: 9 % of its cycles in the replay.) An instruction predicted in DQ keeps its prediction in DEC (dq_qp), so that EX
   // checks the prediction the fetch followed.
   logic        bht_q, bht_d;
+  // a halfword that comes into DQ behind a branch that DEC predicts now or whose DEC prediction waits is on the wrong path: not predicted in DQ
+  // (the DQ prediction acts before DEC's: a younger branch's would win; with BHT a forward BT / BF right after a BT / BF from a response)
+  logic        dq_after_dp;
 `ifdef BHT
   logic [1:0]  bht [64];
   assign bht_q = bht[fpc[6:1]][1];
@@ -272,7 +275,7 @@ module sh4_core
     d_ent.v = 1'b1; d_ent.pc = d_pc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ds = dec_ds;
     d_ent.ill = dp.ill | (dec_ds & dp.noslot) | (~FPU & dp.fpu); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
     // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
-    d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && ((d_ir[7] && !(&d_ir[6:1])) || bht_d)));
+    d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && ((d_ir[7] && !(&d_ir[6:1])) || (bht_d && !dp.dly))));
     d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_last;
     d_ent.crm = crm_of(d_ir, dstep);           // flat from the opcode (= cr_rmask of the micro-op)
     d_ent.h_shd = (d_ir[15:12] == 4'h4) && (d_ir[3:1] == 3'b110) && (dstep != '0);   // SHAD / SHLD, flat from the opcode (= the micro-op's test, which is the second micro-op's only: the first is A_SHPRE): one level, not the decoder's output
@@ -1041,8 +1044,13 @@ module sh4_core
   assign ld_pz = byp ? 1'b0 : q_pz[qh];
   assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
   // (from the queue only: a halfword that comes straight from a response is predicted in DEC)
+`ifdef BHT
+  assign dq_after_dp = (dec_take & d_ent.pred & ~dec_ds & ~dq_qp) | rr_d_v;
+`else
+  assign dq_after_dp = 1'b0;
+`endif
   assign pq = BP & (qc != '0) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start & ~q_pz[qh] & ~ld_ds &
-              ((q_h[qh][15:8] == 8'h89) | (q_h[qh][15:8] == 8'h8B)) & ((q_h[qh][7] & ~(&q_h[qh][6:1])) | bht_q);
+              ((q_h[qh][15:8] == 8'h89) | (q_h[qh][15:8] == 8'h8B)) & ((q_h[qh][7] & ~(&q_h[qh][6:1])) | bht_q) & ~dq_after_dp;
   always_comb begin
     for (int j = 0; j < 4; j++) hw[j] = be_m ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
   end
