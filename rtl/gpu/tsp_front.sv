@@ -113,7 +113,7 @@ module tsp_front #(
     // =================================================================================================
     // Parameter cache: tags in registers, the beats in RAMs
     // =================================================================================================
-    logic [23:0] stag [NS];
+    logic [17:0] stag [NS];                     // the record's address (tag bits 17:0: what is read; the bits above do not change the record)
     logic [NS-1:0] sv;
     logic        bw_we;
     logic [3:0]  bw_beat;
@@ -163,7 +163,7 @@ module tsp_front #(
     logic        hit_in; logic [SW-1:0] slot_in;
     always_comb begin
         hit_in = 1'b0; slot_in = '0;
-        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == in_tag) begin hit_in = 1'b1; slot_in = SW'(i); end
+        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == in_tag[17:0]) begin hit_in = 1'b1; slot_in = SW'(i); end
     end
     wire adv1 = v1 && (bg1 || hit1);
     assign in_ready = (!v1 || adv1) && credit;
@@ -564,7 +564,7 @@ module tsp_front #(
                 P_DATA: if (pv_q) begin
                     bw_we <= 1'b1; bw_beat <= {pb, pcnt}; bw_slot <= victim; bw_d <= pd_q;
                     {pb, pcnt} <= {pb, pcnt} + 4'd1;
-                    if (pl_q) begin ps <= P_IDLE; stag[victim] <= tag1; sv[victim] <= 1'b1; end
+                    if (pl_q) begin ps <= P_IDLE; stag[victim] <= tag1[17:0]; sv[victim] <= 1'b1; end
                 end
                 default: ps <= P_IDLE;
             endcase
