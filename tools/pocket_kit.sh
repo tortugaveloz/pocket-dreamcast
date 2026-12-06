@@ -11,6 +11,8 @@ cp $b/project/sta.log $k/dreamcast.sta.log
 mkdir -p $k/Assets/dreamcast/common
 [ -n "$bios" ] && cp "$bios" $k/Assets/dreamcast/common/dc_boot.bin
 find $k -name .gitkeep -delete
+# the 240p build (VID240=1: macros CABLE_RGB VID240 ...): the Pocket's scaler takes 320 x 240 pictures
+[ -n "$VID240" ] && sed -i 's/"width": 640,/"width": 320,/; s/"height": 480,/"height": 240,/' $k/Cores/tortuga.Dreamcast/video.json
 # the install check: the worst setup / hold slack of every analysis
 python3 - $k/dreamcast.sta.log <<'PY'
 import re, sys
