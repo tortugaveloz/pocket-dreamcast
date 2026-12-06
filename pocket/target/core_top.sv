@@ -689,6 +689,16 @@ module core_top (
   reg [9:0]   t_x = 10'd0;
   always @(posedge clk) if (v_ce) t_x <= v_de ? t_x + 10'd1 : 10'd0;
   wire [23:0] v_rgb = {t_x[7] ? 8'hD0 : 8'h40, t_x[6] ? 8'hD0 : 8'h40, t_x[5] ? 8'hD0 : 8'h40};
+`elsif VID240_DOT
+  // (test) the 240p build with a mark: a white square of 4 x 2 console pixels at the picture's top left while the console runs a progressive mode
+  // (SPG_CONTROL interlace off: the game's 240p), none in 480i
+  wire        v_ce = vid_ce, v_hs = vid_hs, v_vs = vid_vs, v_de = vid_de;
+  reg [9:0]   dt_x = 10'd0, dt_y = 10'd0; reg dt_de = 1'b0;
+  always @(posedge clk) if (vid_ce) begin
+    dt_de <= vid_de; dt_x <= vid_de ? dt_x + 10'd1 : 10'd0;
+    if (vid_vs) dt_y <= 10'd0; else if (dt_de && !vid_de) dt_y <= dt_y + 10'd1;
+  end
+  wire [23:0] v_rgb = (!vid_il && dt_x < 10'd4 && dt_y < 10'd2) ? 24'hFFFFFF : vid_rgb;
 `else
   wire        v_ce = vid_ce, v_hs = vid_hs, v_vs = vid_vs, v_de = vid_de;
   wire [23:0] v_rgb = vid_rgb;
