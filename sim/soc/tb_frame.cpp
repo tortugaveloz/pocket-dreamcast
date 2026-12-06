@@ -89,7 +89,9 @@ int main(int argc, char **argv)
         printf("TA states (%llu triangles):", (unsigned long long)ntri); for (int i = 0; i < 14; i++) printf(" %s %llu", nm[i], (unsigned long long)tsh[i]); printf("\n"); }
     if (mode & 2) {
         regw(0x014, 1); t_r0 = cyc;
-        while (!m->irq_render_done && cyc - t_r0 < 400000000) { tick(); observe(); }
+        { uint64_t rlim = getenv("RLIM") ? strtoull(getenv("RLIM"), 0, 10) : 400000000ull;      // RLIM=<clocks>: give up on the render after that many
+          while (!m->irq_render_done && cyc - t_r0 < rlim) { tick(); observe(); }
+          if (!m->irq_render_done) printf("the render did not end in %llu clocks\n", (unsigned long long)rlim); }
         t_r1 = cyc;
         printf("video read-out: %llu late pixels (vid_uf pulses) up to the end of the render\n", (unsigned long long)nuf);
         printf("ISP busy %llu; ISP idle: walker reading %llu, command waiting %llu, TSP busy %llu, write-back only %llu, nothing %llu\n", (unsigned long long)ic[0], (unsigned long long)ic[1], (unsigned long long)ic[2], (unsigned long long)ic[3], (unsigned long long)ic[4], (unsigned long long)ic[5]);

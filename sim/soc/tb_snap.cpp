@@ -67,8 +67,27 @@ int main(int argc, char **argv)
     // Flycast's video memory array is the console's 64-bit view (byte offset B); the PSRAMs hold the 32-bit view: byte B of the 64-bit view is byte {B[2], B[22:3], B[1:0]} of it
     auto vram = slurp(dir + "/vram.bin", 8 << 20);
     { std::vector<uint8_t> v32(8 << 20); for (uint32_t b = 0; b < (8u << 20); b++) v32[((b >> 2 & 1) << 22) | ((b >> 3) << 2) | (b & 3)] = vram[b]; vram.swap(v32); }
+    // +emptyrgn=<address>: Flycast draws its pictures itself and never writes the object lists into video memory, so the first render after
+    // the snapshot, of a TA context made before it (double-buffered: the previous picture's, REGION_BASE written just before STARTRENDER),
+    // reads no lists (the walker may loop for ever). The region array at <address> has every list pointer marked empty up to the end of that
+    // render (the background only), then its words are put back: the game's later renders of that context use lists the TA made
+    std::vector<std::pair<uint32_t, uint32_t>> rgn_keep;           // (byte address in the 32-bit view, original word)
+    if (uint32_t rgn = arg(argc, argv, "+emptyrgn=", 0)) {
+        FILE *rf = fopen((dir + "/regs.bin").c_str(), "rb"); uint32_t ab[2], cfg = 0;
+        while (rf && fread(ab, 4, 2, rf) == 2) if (ab[0] == 0x5F807C) cfg = ab[1];
+        if (rf) fclose(rf);
+        uint32_t esz = (cfg >> 21 & 1) ? 6 : 5, a = rgn & 0x7FFFFC, n = 0;
+        auto rd32 = [&](uint32_t x) { return (uint32_t)vram[x] | vram[x + 1] << 8 | vram[x + 2] << 16 | (uint32_t)vram[x + 3] << 24; };
+        for (; n < 2000; n++, a += 4 * esz) {
+            uint32_t c = rd32(a);
+            for (uint32_t k = 1; k < esz; k++) { rgn_keep.push_back({a + 4 * k, rd32(a + 4 * k)}); vram[a + 4 * k + 3] |= 0x80; }
+            if (c >> 31) { n++; break; }
+        }
+        printf("emptyrgn: the region array at %06x (%u entries of %u words) made empty up to the first render's end\n", rgn & 0x7FFFFC, n, esz);
+    }
     // the PowerVR's registers as the snapshot has them (offsets from 0x005F8000, below 0x800 and the palette at 0x1000), then every write the game makes: a picture's capture
     std::map<uint32_t, uint32_t> preg; std::vector<uint64_t> tastream;
+    FILE *talog = nullptr; { std::string tl = sarg(argc, argv, "+talog=", ""); if (!tl.empty()) talog = fopen(tl.c_str(), "w"); }
     if (!cap.empty()) { FILE *rf = fopen((dir + "/regs.bin").c_str(), "rb"); uint32_t ab[2]; while (rf && fread(ab, 4, 2, rf) == 2) if (ab[0] >= 0x5F8000 && ab[0] < 0x5FA000 && ((ab[0] & 0x1FFF) < 0x800 || (ab[0] & 0x1000))) preg[ab[0] & 0x1FFF] = ab[1]; if (rf) fclose(rf); }
     // ---- reset and run
     m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 0; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0;
@@ -135,6 +154,7 @@ int main(int argc, char **argv)
         if (!cap.empty()) {
             if (T->u_gpu__DOT__reg_we) { uint32_t a = (uint32_t)T->u_gpu__DOT__reg_addr << 2; preg[a] = T->u_gpu__DOT__reg_wdata; if (a == 0x144 && (T->u_gpu__DOT__reg_wdata >> 31)) tastream.clear(); }
             if (T->u_gpu__DOT__ta_valid && T->u_gpu__DOT__ta_ready) { tastream.push_back((uint64_t)T->u_gpu__DOT__ta_area << 1 | T->u_gpu__DOT__ta_last); tastream.push_back(T->u_gpu__DOT__ta_data); }
+
             if (busy && !pbusy && n_start + 1 >= capfrom && n_start + 1 <= capto) {            // a picture's render starts: its registers, TA stream and video memory
                 char fn[600]; snprintf(fn, sizeof fn, "%s.pic%llu", cap.c_str(), (unsigned long long)(n_start + 1));
                 std::vector<uint32_t> rv; for (auto &e : preg) { rv.push_back(e.first); rv.push_back(e.second); }
@@ -184,6 +204,31 @@ int main(int argc, char **argv)
             rb[r]++; } }
         if (T->ta_valid) { if (T->ta_ready) w_taacc++; else w_tastall++; }
         auto ev = [&](const char *n, int a = 0) { printf("%11llu EV %s %d ret=%llu idle=%llu pc=%08x\n", (unsigned long long)cyc, n, a, (unsigned long long)n_ret, (unsigned long long)n_idle, pc); };
+        if (talog) {                                             // +talog=<file>: every TA beat (cycle, area, last, data) and every TA_LIST_INIT / STARTRENDER
+            if (T->u_gpu__DOT__ta_valid && T->u_gpu__DOT__ta_ready) fprintf(talog, "B %llu %d %d %016llx %08x\n", (unsigned long long)cyc, (int)T->u_gpu__DOT__ta_area, (int)T->u_gpu__DOT__ta_last, (unsigned long long)T->u_gpu__DOT__ta_data, pc);
+            { static uint64_t clo = getenv("CLO") ? strtoull(getenv("CLO"), 0, 10) : ~0ull, chi = getenv("CHI") ? strtoull(getenv("CHI"), 0, 10) : 0;   // CLO/CHI: every operand-cache access in those clocks
+              static uint32_t alo = getenv("ALO") ? strtoul(getenv("ALO"), 0, 16) : 0, ahi = getenv("AHI") ? strtoul(getenv("AHI"), 0, 16) : 0xFFFFFFFF;
+              if (cyc >= clo && cyc < chi) {
+                uint32_t ea = T->u_cpu__DOT__dc__DOT__e_addr, wa = T->u_cpu__DOT__dc__DOT__w_addr, ipc = T->u_cpu__DOT__core__DOT__dbg_pc;
+                if (T->u_cpu__DOT__dc__DOT__e_req && (ea & 0x1FFFFFFF) >= alo && (ea & 0x1FFFFFFF) < ahi) fprintf(talog, "E %llu %08x st%d hold%d %08x\n", (unsigned long long)cyc, ea, (int)T->u_cpu__DOT__dc__DOT__e_st, (int)T->u_cpu__DOT__dc__DOT__hold, ipc);
+                if (T->u_cpu__DOT__dc__DOT__m_mv && T->u_cpu__DOT__dc__DOT__m_done) fprintf(talog, "Q %llu %08x miss%d %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__dc__DOT__m_rdata, (int)T->u_cpu__DOT__dc__DOT__m_miss, ipc);
+                if (T->u_cpu__DOT__dc__DOT__w_req && T->u_cpu__DOT__dc__DOT__w_op == 1) { auto *D = T; fprintf(talog, "O %llu %08x tag_hit%d st_hit%d cach%d ea_q %08x tq0 %04x tq1 %04x st%d fill_w%d tag_we%d wa %03x wd %04x we %d%d wa_we%d\n", (unsigned long long)cyc, wa,
+                    (int)D->u_cpu__DOT__dc__DOT__tag_hit, (int)D->u_cpu__DOT__dc__DOT__st_hit, (int)D->u_cpu__DOT__dc__DOT__w_cacheable, (unsigned)D->u_cpu__DOT__dc__DOT__ea_q << 0,
+                    (unsigned)D->u_cpu__DOT__dc__DOT__g_tb__DOT__tq0, (unsigned)D->u_cpu__DOT__dc__DOT__g_tb__DOT__tq1, (int)D->u_cpu__DOT__dc__DOT__st, (int)D->u_cpu__DOT__dc__DOT__fill_w,
+                    (int)D->u_cpu__DOT__dc__DOT__tag_we, (unsigned)D->u_cpu__DOT__dc__DOT__tag_wa, (unsigned)D->u_cpu__DOT__dc__DOT__tag_wd, (int)D->u_cpu__DOT__dc__DOT__g_tb__DOT__we0, (int)D->u_cpu__DOT__dc__DOT__g_tb__DOT__we1, (int)D->u_cpu__DOT__dc__DOT__g_tb__DOT__wa_we); }
+                if (T->u_cpu__DOT__dc__DOT__w_req && (wa & 0x1FFFFFFF) >= alo && (wa & 0x1FFFFFFF) < ahi) fprintf(talog, "S %llu %08x %08x be%x op%d full%d %08x\n", (unsigned long long)cyc, wa, (unsigned)T->u_cpu__DOT__dc__DOT__w_data, (unsigned)T->u_cpu__DOT__dc__DOT__w_be, (int)T->u_cpu__DOT__dc__DOT__w_op, (int)T->u_cpu__DOT__dc__DOT__w_full, ipc);
+              } }
+            if (S->u_dma__DOT__m_rd_valid && S->u_dma__DOT__d == 2 && !S->u_dma__DOT__who)                   // the channel-2 DMA's reads (D_RDW): source address, data
+                fprintf(talog, "D %llu %07x %016llx\n", (unsigned long long)cyc, (unsigned)S->u_dma__DOT__src << 3, (unsigned long long)S->u_dma__DOT__m_rd_data);
+            { static uint32_t wlo = getenv("WLO") ? strtoul(getenv("WLO"), 0, 16) : 1, whi = getenv("WHI") ? strtoul(getenv("WHI"), 0, 16) : 0;   // WLO/WHI: the CPU's bus writes in [WLO, WHI) (29-bit addresses)
+              if (T->u_cpu__DOT__wr_req && T->u_cpu__DOT__wr_ready && T->u_cpu__DOT__wr_addr >= wlo && T->u_cpu__DOT__wr_addr < whi)
+                fprintf(talog, "M %llu %07x %016llx %02x b%d l%d %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__wr_addr, (unsigned long long)T->u_cpu__DOT__wr_data,
+                        (unsigned)T->u_cpu__DOT__wr_be, (int)T->u_cpu__DOT__wr_burst, (int)T->u_cpu__DOT__wr_last, pc); }
+            if (T->u_cpu__DOT__wr_req && T->u_cpu__DOT__wr_ready && ((T->u_cpu__DOT__wr_addr >> 25) & 0xF) == 0x8)   // the CPU's writes into 0x10000000-0x11FFFFFF (the TA's area)
+                fprintf(talog, "W %llu %07x %016llx %02x b%d l%d %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__wr_addr, (unsigned long long)T->u_cpu__DOT__wr_data,
+                        (unsigned)T->u_cpu__DOT__wr_be, (int)T->u_cpu__DOT__wr_burst, (int)T->u_cpu__DOT__wr_last, pc);
+            if (T->u_gpu__DOT__reg_we) { uint32_t ra = (uint32_t)T->u_gpu__DOT__reg_addr << 2; if (ra == 0x144 || ra == 0x160 || ra == 0x14 || ra == 0x2C || ra == 0x124) fprintf(talog, "R %llu %03x %08x\n", (unsigned long long)cyc, ra, (unsigned)T->u_gpu__DOT__reg_wdata); }
+        }
         if (busy && !pbusy) { ev("STARTRENDER"); t_start = cyc; n_start++;
             printf("%11llu PIC %d clocks %llu: wait-render %llu wait-TA %llu wait-other %llu exec %llu TA-beat-stall %llu store-wait %llu fpu %llu dmem %llu front %llu rest %llu; retired %llu, TA beats %llu, render busy %llu (of it walker %llu, ISP %llu, TSP front %llu, TSP %llu, write-back %llu, any %llu)\n", (unsigned long long)cyc, npic, (unsigned long long)(cyc - p_start),
                    (unsigned long long)pb[0], (unsigned long long)pb[1], (unsigned long long)pb[2], (unsigned long long)pb[3], (unsigned long long)pb[4], (unsigned long long)pb[5], (unsigned long long)pb[6], (unsigned long long)pb[7], (unsigned long long)pb[8], (unsigned long long)pb[9], (unsigned long long)p_ret, (unsigned long long)p_taacc, (unsigned long long)p_ren, (unsigned long long)gs[0], (unsigned long long)gs[1], (unsigned long long)gs[2], (unsigned long long)gs[3], (unsigned long long)gs[4], (unsigned long long)gs[5]);
@@ -205,6 +250,10 @@ int main(int argc, char **argv)
             memset(fh, 0, sizeof fh);
             memset(rb, 0, sizeof rb);
             memset(gs, 0, sizeof gs); memset(pb, 0, sizeof pb); p_ret = p_taacc = p_ren = 0; p_start = cyc; npic++; }
+        if (T->irq_render_done && !rgn_keep.empty()) {          // +emptyrgn: the region array's words back
+            for (auto &kw : rgn_keep) { uint32_t p = kw.first >> 2; U->chip0__DOT__mem[p] = kw.second >> 16; U->chip1__DOT__mem[p] = kw.second & 0xFFFF; }
+            printf("%11llu emptyrgn: the region array put back\n", (unsigned long long)cyc); rgn_keep.clear();
+        }
         if (T->irq_render_done) { ev("RENDERDONE"); ren_sum += cyc - t_start; printf("%11llu render took %llu clocks\n", (unsigned long long)cyc, (unsigned long long)(cyc - t_start)); n_rd++; }
         pbusy = busy;
         { static uint32_t pe = 0xFFFF; uint32_t e = T->u_cpu__DOT__core__DOT__reg_intevt; if (e != pe) { pe = e; if (nintev++ < 4000) printf("%11llu INTEVT %03x pc %08x istnrm %06x\n", (unsigned long long)cyc, e, pc, (unsigned)T->u_sb__DOT__istnrm); } }
