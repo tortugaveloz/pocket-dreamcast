@@ -421,23 +421,24 @@ module dc_sys #(
     logic [63:0] b_wr_data;
     logic [7:0]  b_wr_be;
     localparam int NM = 5;
-    // The controller's buttons and left trigger as the maple unit answers them. FORCE240 (the 240p build): Start and L are held from the reset
-    // until the game sets a progressive mode after an interlaced one (SPG_CONTROL bit 4: 1 -> 0, the 240p of a game that offers it with the RGB
-    // cable, e.g. Street Fighter III 3rd Strike, which looks for Start + L during its Capcom logo) or for 60 s at most (a game without 240p).
+    // The controller's buttons and left trigger as the maple unit answers them. FORCE240 (the 240p build): L is held and Start pressed and
+    // released every 0.17 s from the reset until the game sets a progressive mode after an interlaced one (SPG_CONTROL bit 4: 1 -> 0, the 240p of a
+    // game that offers it with the RGB cable, e.g. Street Fighter III 3rd Strike, which looks for Start + L during its Capcom logo) or for 90 s at
+    // most (a game without 240p). Start comes and goes so that a screen that waits for a press (SF3's "memory card not inserted") goes on.
     logic [15:0] pad_btn_m;
     logic [7:0]  pad_lt_m;
 `ifdef FORCE240
     logic        f240_hold, f240_il;
-    logic [32:0] f240_t;
+    logic [33:0] f240_t;
     always_ff @(posedge clk) begin
         if (rst) begin f240_hold <= 1'b1; f240_il <= 1'b0; f240_t <= '0; end
         else if (f240_hold) begin
-            f240_t <= f240_t + 33'd1;
+            f240_t <= f240_t + 34'd1;
             if (pv_x[68]) f240_il <= 1'b1;                                 // SPG_CONTROL (dbg_pv word 3) interlaced
-            if ((f240_il && !pv_x[68]) || f240_t == 33'd6_000_000_000) f240_hold <= 1'b0;
+            if ((f240_il && !pv_x[68]) || f240_t == 34'd9_000_000_000) f240_hold <= 1'b0;
         end
     end
-    assign pad_btn_m = pad_btn | {12'd0, f240_hold, 3'd0};               // bit 3: Start
+    assign pad_btn_m = pad_btn | {12'd0, f240_hold & f240_t[24], 3'd0};  // bit 3: Start, 2^24 clocks pressed, 2^24 released
     assign pad_lt_m  = f240_hold ? 8'hFF : pad_lt;
 `else
     assign pad_btn_m = pad_btn;
