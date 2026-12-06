@@ -94,7 +94,13 @@ module aica_top #(
     // (the current address moves on one sample a sample period, as if every voice played at its own rate: a driver that follows the playing
     // position to refill a streamed voice sees it advance)
     logic [15:0] st_ca;
+`ifdef AICA_STUBCH_CA0
+    // (AICA_STUBCH_CA0: the current address stays at 0, as for a voice never keyed on: SF3 3rd Strike's driver waits at the Capcom logo for
+    // ever when it moves (Flycast with the same stub: a moving address hangs there, an address at 0 goes on to the title))
+    assign st_ca = '0;
+`else
     always_ff @(posedge clk) begin if (tick) st_ca <= st_ca + 16'd1; if (rst) st_ca <= '0; end
+`endif
     assign mon_lp = 1'b1; assign mon_sgc = 2'd3; assign mon_eg = 10'h3FF; assign mon_fs = 2'd0; assign mon_feg = 13'h1FFF; assign mon_ca = st_ca;
     assign mix_we = 1'b0; assign mix_sel = '0; assign mix_val = '0;
     always_ff @(posedge clk) begin smp_valid <= tick; out_l <= 16'd0; out_r <= 16'd0; end
