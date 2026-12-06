@@ -36,6 +36,8 @@ module gpu_olw #(
     input  logic        rst,
     input  logic        start,
     input  logic [22:0] region_base,            // byte address
+    input  logic        rs_x,                   // RSCALE (gpu_top): the picture is drawn at half its width / height: a region entry of a tile beyond
+    input  logic        rs_y,                   // column 9 / row 7 is passed over (no commands, no write-back), unless it is the last
     input  logic        type2,
     input  logic        presort,                // ISP_FEED_CFG bit 0: the translucent lists are pre-sorted (type 1)
     input  logic [22:20] param_base,            // PARAM_BASE (the megabyte: its low 20 bits are not kept)
@@ -165,7 +167,8 @@ module gpu_olw #(
                     rb <= rb + 1'b1;
                     st <= (rb == 2'd3) ? W_TILE : W_RREQ;
                 end
-                W_TILE: if (!cmd_v) begin
+                W_TILE: if (((rs_x && ctrl[7:2] >= 6'd10) || (rs_y && ctrl[12:8] >= 5'd8)) && !ctrl[31]) begin rp <= rp_nx; rb <= '0; st <= W_RREQ; end
+                else if (!cmd_v) begin
                     cmd_v <= 1'b1; cmd_op <= 2'd0; cmd_tx <= ctrl[7:2]; cmd_ty <= ctrl[12:8]; last_t <= ctrl[31];
                     cmd_kp <= ctrl[30]; cmd_nf <= ctrl[28] && !ctrl[31];
                     ph <= 2'd0; first_l <= 1'b1; st <= W_PASS;

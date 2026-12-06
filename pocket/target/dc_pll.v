@@ -25,8 +25,14 @@ module dc_pll (
         .reference_clock_frequency("74.25 MHz"),
         .operation_mode("normal"),
         .number_of_clocks(2),
+`ifdef VID240
+        // the 240p build: 320 pixels a line, every other one of the console's 13.5 MHz pixel clock (core_top VID240)
+        .output_clock_frequency0("6.750000 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50),
+        .output_clock_frequency1("6.750000 MHz"), .phase_shift1("37037 ps"), .duty_cycle1(50),
+`else
         .output_clock_frequency0("27.000000 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50),
         .output_clock_frequency1("27.000000 MHz"), .phase_shift1("9259 ps"), .duty_cycle1(50),
+`endif
         .pll_type("General"), .pll_subtype("General")
     ) pll_vid (
         .rst(1'b0), .outclk({clk_vid_90, clk_vid}), .locked(locked_vid), .fboutclk(), .fbclk(1'b0), .refclk(refclk)

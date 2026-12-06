@@ -184,6 +184,14 @@ int main(int argc, char **argv)
         if (getenv("TMUDBG") && cyc % 2000000 == 0) printf("%11llu tcnt0 %08x tcr0 %04x tstr %x pc %08x\n", (unsigned long long)cyc, (unsigned)R->u_onchip__DOT__tm[0], (unsigned)R->u_onchip__DOT__tcr0, (unsigned)R->u_onchip__DOT__tstr, (unsigned)m->dbg_pc);
         if (tmuskip && cyc > 25000000 && g_pk < 18 && (cyc & 63) == 0) R->u_onchip__DOT__tm[0] = R->u_onchip__DOT__tm[0] - 7 * tmuskip;   // TMUSKIP=k: the TMU0 counts (1+k) times as fast until the first sector read (a boot of 10 s of the console's time)
         if (m->ret_n && win) { win_ret++; uint32_t pb = m->dbg_pc >> 4; if (!wseen[pb]) { wseen[pb] = true; wblocks.push_back({cyc, pb}); } }
+        {   // the video mode registers as the game leaves them (dc_top dbg_pv: FB_R_CTRL, FB_R_SIZE, FB_R_SOF1, SPG_CONTROL, VO_CONTROL, SPG_LOAD): a line on each change
+            static uint32_t pvq[6] = {0}; const char *nm[6] = {"VO_CONTROL/SPG_LOAD?", "", "", "", "", ""}; (void)nm;
+            static const char *nmw[6] = {"SPG_LOAD", "VO_CONTROL", "SPG_CONTROL", "FB_R_SOF1", "FB_R_SIZE", "FB_R_CTRL"};
+            for (int w = 0; w < 6; w++) { uint32_t v = m->dbg_h[w]; if (v != pvq[w]) { pvq[w] = v; if (w != 3) printf("%11llu PV %s %08x pc %08x\n", (unsigned long long)cyc, nmw[w], v, pc); } }
+#ifdef FORCE240
+            static int fh = -1; int h = R->f240_hold; if (h != fh) { fh = h; printf("%11llu FORCE240 hold %d\n", (unsigned long long)cyc, h); }
+#endif
+        }
         if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
         if (m->ret_n && pc == 0x8c00c104 && excn < 3) {          // the general exception vector: who raised it
             excn++;

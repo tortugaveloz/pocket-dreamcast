@@ -23,15 +23,22 @@ ccr_w = (ccr | 0x808) & ~0x4
 SKIP = {0x5F8008, 0x5F8014, 0x5F8144, 0x5F8160, 0x5F8004, 0x5F8000, 0x5F810C, 0x5F8138,
         0x5F6808, 0x5F6810, 0x5F6818, 0x5F6820, 0x5F6840, 0x5F6860, 0x5F6880, 0x5F6C14,
         0x5F6900, 0x5F6904, 0x5F6908}
+# of 0x5F7000..0x5F7CFF (the drive's ATA registers, G1, G2, PVR-DMA; a newer capture keeps their values) only the G2 DMA's (channel 0, 0x5F7800..0x5F781F) are
+# written: a game sets that DMA up once (enable, trigger) and later only starts it; the drive's and G1's would send commands or start a transfer
+SKIP |= {a for a in range(0x5F7000, 0x5F7D00, 4) if not 0x5F7800 <= a < 0x5F7820}
 ta = [(a, v) for a, v in zip(regs[0::2], regs[1::2])]
 mmio = []
 for a, v in ta:
     if a in SKIP or (0x5F6800 <= a < 0x5F7000 and a >= 0x5F6C00 and a not in (0x5F6C04, 0x5F6C10, 0x5F6C80)): continue
     if 0x5F6800 <= a < 0x5F7000 and not (a < 0x5F6B00 or a in (0x5F6C04, 0x5F6C10, 0x5F6C80)): continue
     if 0x5F8800 <= a < 0x5F9000: continue          # the PowerVR's decode ignores the address bits above 0x7FF: 0x5F8814 would be STARTRENDER again
-    if 0x5F8000 <= a < 0x5FA000 or 0x5F6800 <= a < 0x5F7000:
+    if 0x5F8000 <= a < 0x5FA000 or 0x5F6800 <= a < 0x5F7000 or 0x5F7800 <= a < 0x5F7820:
         mmio.append((0xA0000000 | a, v))
 special = [(a, v) for a, v in ta if a >= 0xFF000000]       # on-chip registers: sizes by address
+# DMAOR: the capture does not keep the DMA controller's registers; the boot ROM sets DMAOR = 0x8201 once (DME, the priority mode) and a game that
+# feeds the TA through channel 2 (Street Fighter III) starts each transfer with SAR2 / DMATCR2 / CHCR2 only
+if not any(a == 0xFFA00040 for a, v in special):
+    special.append((0xFFA00040, 0x8201))
 asm = []; tbl = []
 def A(s): asm.append('\t' + s)
 def T(v): tbl.append(v & 0xFFFFFFFF)

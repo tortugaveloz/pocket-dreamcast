@@ -29,6 +29,8 @@ module gpu_fbread #(
     input  logic        reg_we,
     input  logic [8:0]  reg_addr,
     input  logic [31:0] reg_wdata,
+    input  logic        rs_x,                   // RSCALE (the 240p build, gpu_top): the picture was drawn at half its width: half of each line's words are
+    input  logic        rs_y,                   // read, each pixel shown twice; at half its height: the lines follow each other at half the step, both fields from FB_R_SOF1
     // ---- from gpu_spg
     input  logic        ce,
     input  logic [9:0]  hc,
@@ -113,7 +115,7 @@ module gpu_fbread #(
     localparam fst_t F_ASK = LONG ? F_PRE : F_REQ;      // (with LONG a clock to decide the request's size)
     logic        lg, room_l;
     logic        f_start, first, ldone_f, rep;
-    logic [20:0] la, le;
+    logic [20:0] la, le, l_step;
     logic [19:0] ba;
     logic [9:0]  lines;
     wire         b_last = ba == le[20:1];
@@ -133,8 +135,9 @@ module gpu_fbread #(
         room_l <= push ? (cnt_q <= (AW+1)'(FD - 37)) : (cnt_q <= (AW+1)'(FD - 36));
         vm_urgent <= st != F_IDLE && (push ? (cnt_q < (AW+1)'(URG - 1)) : (cnt_q < (AW+1)'(URG)));
         if (flush) f_start <= 1'b1;
+        l_step <= rs_y ? 21'({1'b0, 11'(r_xs) + 11'(r_mod)} >> 1) : 21'(11'(r_xs) + 11'(r_mod));     // one line to the next (FB_R_SIZE.x + modulus words; registered)
         case (st)
-            F_LINE: begin le <= la + 21'(r_xs); ba <= la[20:1]; first <= 1'b1; ldone_f <= 1'b0; st <= F_ASK; end
+            F_LINE: begin le <= la + 21'(rs_x ? {1'b0, r_xs[9:1]} : r_xs); ba <= la[20:1]; first <= 1'b1; ldone_f <= 1'b0; st <= F_ASK; end
             F_PRE:  begin lg <= LONG && ba[4:0] == 5'd0 && (le[20:1] - ba) >= 20'd31; st <= F_REQ; end
             F_REQ:  if (vm_req && vm_ready) st <= F_DATA;
             F_DATA: if (vm_valid) begin
@@ -145,12 +148,12 @@ module gpu_fbread #(
             F_NEXT: begin
                 if (r_ld && !rep) begin rep <= 1'b1; st <= F_LINE; end
                 else if (lines == 0) st <= F_IDLE;
-                else begin lines <= lines - 1'b1; rep <= 1'b0; la <= le + 21'(r_mod); st <= F_LINE; end
+                else begin lines <= lines - 1'b1; rep <= 1'b0; la <= la + l_step; st <= F_LINE; end
             end
             default: ;
         endcase
         if (f_start && st != F_DATA && !(st == F_REQ && vm_req)) begin
-            f_start <= flush; la <= fsel ? r_sof2 : r_sof1; lines <= r_ys; rep <= 1'b0; st <= F_LINE;
+            f_start <= flush; la <= (fsel && !rs_y) ? r_sof2 : r_sof1; lines <= r_ys; rep <= 1'b0; st <= F_LINE;
         end
         if (rst) begin st <= F_IDLE; f_start <= 1'b0; fw_we <= 1'b0; lg <= 1'b0; end
     end
@@ -197,7 +200,8 @@ module gpu_fbread #(
     wire         clx    = ls ? (fits && worth && !nl0 && (nlast == '0 || drain)) : cl;
 `endif
     wire         pdx_c  = ls ? 1'b0 : pdx;
-    wire         xi_step = ce && win && (!r_pd || pdx_c);
+    wire         pd_e   = r_pd || rs_x;
+    wire         xi_step = ce && win && (!pd_e || pdx_c);
     wire         cl_end = clx && (lw == 10'd0 || (xi_step && xi + 10'd1 >= lw));
     wire         lb_we  = ce && win && !clx && show;
     gpu_sdpram #(.W(24), .D(1024)) u_lb (.clk, .we(lb_we), .wa(xi), .wd(px), .ra(xi), .q(lb_q));
@@ -210,7 +214,7 @@ module gpu_fbread #(
         if (uf_pulse && uf_gap > 16'd1500) uf_snap <= {lc, hc, st, vact, lact, drain, wv, pv, hv, cnt[AW -: 3]};
     end
     assign dbg_uf = uf_snap;
-    wire        take = ce && show && !clx && (!r_pd || pdp);
+    wire        take = ce && show && !clx && (!pd_e || pdp);
     always_ff @(posedge clk) begin
         // FIFO pointers
         fw_we1 <= fw_we;

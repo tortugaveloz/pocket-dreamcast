@@ -72,7 +72,13 @@ module dc_onchip (
     // them reads what the other drives, the pulled-up 1 when that is an input too
     wire  out0 = pctra[0], out1 = pctra[2];
     always_comb begin
+`ifdef CABLE_RGB
+        // the 240p build (branch 240p): an RGB (SCART) cable, pins 9:8 = 2 (KallistiOS CT_RGB): the console's 15 kHz modes, 480i and the 240p
+        // that some games offer (Street Fighter III 3rd Strike: Start + L at power on), instead of the VGA cable's 31 kHz 480p
+        for (int i = 0; i < 16; i++) pin[i] = pctra[2*i] ? pdtra[i] : (i != 8);
+`else
         for (int i = 0; i < 16; i++) pin[i] = pctra[2*i] ? pdtra[i] : !(i == 8 || i == 9);
+`endif
         if (!out0) pin[0] = out1 ? pdtra[1] : 1'b1;
         if (!out1) pin[1] = out0 ? pdtra[0] : 1'b1;
     end

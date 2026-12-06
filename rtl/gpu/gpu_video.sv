@@ -13,6 +13,8 @@ module gpu_video #(
     input  logic [8:0]  reg_addr,
     input  logic [31:0] reg_wdata,
     input  logic        xs_on,                  // the CPU-facing generator's extra lines this frame (XSH)
+    input  logic        rs_x,                   // RSCALE: the picture drawn at half width / height (gpu_fbread)
+    input  logic        rs_y,
     output logic [31:0] status,                 // SPG_STATUS
     // ---- read channel
     output logic        vm_req,
@@ -47,7 +49,7 @@ module gpu_video #(
     gpu_spg #(.POL(POL), .XSH(XSH)) u_spg (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .xs_on, .ce, .hc, .lc, .field, .field_nx, .ev_line,
         .ev_field, .blank_n, .o_hs(vid_hs), .o_vs(vid_vs), .o_hbl, .o_vbl, .o_field(vid_field), .o_il(vid_il), .status,
         .irq_vin, .irq_vout, .irq_hbl);
-    gpu_fbread #(.FD(FD), .URG(URG), .LONG(LONG)) u_fb (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .ce, .hc, .lc, .field, .field_nx, .ev_line,
+    gpu_fbread #(.FD(FD), .URG(URG), .LONG(LONG)) u_fb (.clk, .rst, .reg_we, .reg_addr, .reg_wdata, .rs_x, .rs_y, .ce, .hc, .lc, .field, .field_nx, .ev_line,
         .ev_field, .blank_n, .vm_req, .vm_addr, .vm_urgent, .vm_long, .vm_ready, .vm_valid, .vm_data, .vm_last, .rgb(vid_rgb),
         .underflow, .uf_pulse, .pic_de, .dbg_uf);
     // the Pocket shows exactly the data-enable window (video.json: 640 x 480): the columns are the picture's own (VO_STARTX, 640 pixels), not the

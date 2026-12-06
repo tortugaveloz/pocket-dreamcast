@@ -421,10 +421,32 @@ module dc_sys #(
     logic [63:0] b_wr_data;
     logic [7:0]  b_wr_be;
     localparam int NM = 5;
+    // The controller's buttons and left trigger as the maple unit answers them. FORCE240 (the 240p build): Start and L are held from the reset
+    // until the game sets a progressive mode after an interlaced one (SPG_CONTROL bit 4: 1 -> 0, the 240p of a game that offers it with the RGB
+    // cable, e.g. Street Fighter III 3rd Strike, which looks for Start + L during its Capcom logo) or for 60 s at most (a game without 240p).
+    logic [15:0] pad_btn_m;
+    logic [7:0]  pad_lt_m;
+`ifdef FORCE240
+    logic        f240_hold, f240_il;
+    logic [32:0] f240_t;
+    always_ff @(posedge clk) begin
+        if (rst) begin f240_hold <= 1'b1; f240_il <= 1'b0; f240_t <= '0; end
+        else if (f240_hold) begin
+            f240_t <= f240_t + 33'd1;
+            if (pv_x[68]) f240_il <= 1'b1;                                 // SPG_CONTROL (dbg_pv word 3) interlaced
+            if ((f240_il && !pv_x[68]) || f240_t == 33'd6_000_000_000) f240_hold <= 1'b0;
+        end
+    end
+    assign pad_btn_m = pad_btn | {12'd0, f240_hold, 3'd0};               // bit 3: Start
+    assign pad_lt_m  = f240_hold ? 8'hFF : pad_lt;
+`else
+    assign pad_btn_m = pad_btn;
+    assign pad_lt_m  = pad_lt;
+`endif
     dc_maple u_maple (.clk, .rst, .p_sel(pb_sel && pb_mp), .p_we(pb_we), .p_addr(pb_addr[7:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(mp_rdata),
         .m_rd_req(mp_rd_req), .m_rd_addr(mp_rd_addr), .m_rd_ready(mrd_ready[1]), .m_rd_valid(mrd_valid[1]), .m_rd_data(bm_rd_data),
         .m_wr_req(mp_wr_req), .m_wr_addr(mp_wr_addr), .m_wr_data(mp_wr_data), .m_wr_be(mp_wr_be), .m_wr_ready(mwr_ready[1]),
-        .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .irq_done(mp_irq));
+        .pad_btn(pad_btn_m), .pad_lt(pad_lt_m), .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .irq_done(mp_irq));
     logic        scif_tx_v;
     logic [7:0]  scif_tx;
     // Holly's G1 drive and the registers that keep their value

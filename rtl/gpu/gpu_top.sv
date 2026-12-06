@@ -119,6 +119,16 @@ module gpu_top #(
     logic [24:0] r_fbw_sof2;
     logic [10:0] r_xclip_min, r_xclip_max;
     logic [9:0]  r_yclip_min, r_yclip_max;
+    // RSCALE (the 240p build): a picture drawn for a 640-pixel width (FB_X_CLIP up to 639) is drawn at half the width, one for 480 lines (FB_Y_CLIP up
+    // to 479) at half the height: the TA halves the vertices' x / y, the read-out shows the 320 x 240 corner (each pixel twice across: the Pocket
+    // takes every other one). A smaller picture (a texture drawn into, a 240-line mode) keeps its size in that direction.
+    logic        rs_x, rs_y;
+`ifdef RSCALE
+    always_ff @(posedge clk) begin rs_x <= r_xclip_max >= 11'd639; rs_y <= r_yclip_max >= 10'd479; end
+`else
+    assign rs_x = 1'b0;
+    assign rs_y = 1'b0;
+`endif
     logic        r_wfield2;
     logic [4:0]  r_txctl;
     logic [1:0]  r_palctl;
@@ -269,7 +279,7 @@ module gpu_top #(
     always_ff @(posedge clk) if (rst || irq_render_done) rend_busy <= 1'b0; else if (start_render) rend_busy <= 1'b1;
     wire  [31:0] bg_col = (INTERIM && !w_seen) ? {8'hFF, r_bg_cfg[23:0]} : w_bg_col;
     wire  [6:0]  bg_bl  = (INTERIM && !w_seen) ? 7'b1_001_000 : w_bg_bl;
-    gpu_olw #(.MODVOL(MODVOL)) u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .type2(r_rtype2), .presort(r_presort), .busy(w_busy),
+    gpu_olw #(.MODVOL(MODVOL)) u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .rs_x, .rs_y, .type2(r_rtype2), .presort(r_presort), .busy(w_busy),
         .param_base(r_param_base), .bg_tag(r_bg_cfg), .bg_col(w_bg_col), .bg_bl(w_bg_bl),
         .vm_req(w_vm_req), .vm_addr(w_vm_addr), .vm_burst(w_vm_burst), .vm_ready(w_vm_ready), .vm_valid(w_vm_valid),
         .vm_data(vm_rd_data), .vm_last(vm_rd_last),
@@ -706,7 +716,7 @@ module gpu_top #(
     gpu_ta #(.MODVOL(MODVOL)) u_ta (.clk, .rst, .r_ol_base(r_ta_ol_base[22:2]), .r_ol_limit(r_ta_ol_limit[22:2]), .r_isp_base(r_ta_isp_base),
         .r_isp_limit({1'b0, r_ta_isp_limit[22:7]}), .r_next_opb_init(r_ta_opb_init[22:2]), .r_clip_x(r_ta_clip_x),
         .r_clip_y(r_ta_clip_y), .r_alloc(r_ta_alloc), .r_alloc_down(r_ta_down), .list_init(ta_list_init),
-        .list_cont(ta_list_cont), .next_opb(ta_next_opb), .itp(ta_itp), .dbg(ta_dbg),
+        .list_cont(ta_list_cont), .next_opb(ta_next_opb), .itp(ta_itp), .dbg(ta_dbg), .rs_x, .rs_y,
         .ta_valid(tf_v), .ta_ready(tap_ready), .ta_data(tf_d),
         .vm_req(tw_req), .vm_addr(tw_addr), .vm_data(tw_data), .vm_be(tw_be), .vm_burst(tw_burst), .vm_last(tw_last), .vm_long(tw_long),
         .vm_ready(wsel_ta && !y_req && vm_wr_ready), .irq_list_end, .busy(ta_busy));
@@ -746,7 +756,8 @@ module gpu_top #(
     // Sync generator and frame-buffer read-out (docs/gpu.md 5g)
     // =====================================================================================================
     logic vid_underflow /* verilator public_flat_rd */;     // a pixel of the picture was not there in time (sticky; simulation checks it)
-    gpu_video #(.LONG(VLONG), .XSH(VXSH), .FD(VFD), .URG(VURG)) u_video (.clk, .rst, .reg_we(rw_we), .reg_addr(rw_a), .reg_wdata(rw_d), .xs_on, .status(sync_status),   // (the register writes a clock later, as gpu_top's own)
+    gpu_video #(.LONG(VLONG), .XSH(VXSH), .FD(VFD), .URG(VURG)) u_video (.clk, .rst, .reg_we(rw_we), .reg_addr(rw_a), .reg_wdata(rw_d), .xs_on,
+        .rs_x, .rs_y, .status(sync_status),   // (the register writes a clock later, as gpu_top's own)
         .vm_req(v_vm_req), .vm_addr(v_vm_addr), .vm_urgent(v_vm_urgent), .vm_long(v_vm_long), .vm_ready(g_v && vm_rd_ready),
         .vm_valid(rd_own == 2'd3 && vm_rd_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .irq_vin(irq_vblank_in), .irq_vout(irq_vblank_out), .irq_hbl(irq_hblank),

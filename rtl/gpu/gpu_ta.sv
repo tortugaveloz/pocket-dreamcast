@@ -26,6 +26,8 @@ module gpu_ta import gpu_ta_pkg::*; #(
     input  logic [3:0]  r_clip_y,
     input  logic [9:0]  r_alloc,                // TA_ALLOC_CTRL: two bits a list (0 none, 1 8 words, 2 16, 3 32)
     input  logic        r_alloc_down,           // TA_ALLOC_CTRL bit 20: new blocks downwards
+    input  logic        rs_x,                   // RSCALE (the 240p build): the picture is drawn at half its width / height (gpu_top): the vertices' x / y
+    input  logic        rs_y,                   // are halved as they come in (and the user clip's tiles), the rest follows from them
     input  logic        list_init,              // a write of bit 31 to TA_LIST_INIT
     input  logic        list_cont,              // TA_LIST_CONT
     output logic [20:0] next_opb,               // TA_NEXT_OPB in words
@@ -127,15 +129,15 @@ module gpu_ta import gpu_ta_pkg::*; #(
                 end
             end
             if (bcnt == 3'd1 && c_gtsp) tsp <= ta_data[31:0];
-            if (bcnt == 3'd2 && c_pt == 3'd1) ucx0 <= ta_data[5:0];
-            if (bcnt == 3'd3 && c_pt == 3'd1) ucx1 <= ta_data[5:0];
+            if (bcnt == 3'd2 && c_pt == 3'd1) ucx0 <= rs_x ? {1'b0, ta_data[5:1]} : ta_data[5:0];
+            if (bcnt == 3'd3 && c_pt == 3'd1) ucx1 <= rs_x ? {1'b0, ta_data[5:1]} : ta_data[5:0];
         end
         if (hi_pend) begin
             hi_pend <= 1'b0;
             if (bcnt == 3'd1 && c_gok) begin i_cmp <= hi_word[31:29]; i_cull <= hi_word[28:27]; i_zwd <= hi_word[26]; end
             if (bcnt == 3'd2 && c_gtsp) tex <= hi_word;
-            if (bcnt == 3'd3 && c_pt == 3'd1) ucy0 <= hi_word[3:0];
-            if (bcnt == 3'd4 && c_pt == 3'd1) ucy1 <= hi_word[3:0];
+            if (bcnt == 3'd3 && c_pt == 3'd1) ucy0 <= rs_y ? {1'b0, hi_word[3:1]} : hi_word[3:0];
+            if (bcnt == 3'd4 && c_pt == 3'd1) ucy1 <= rs_y ? {1'b0, hi_word[3:1]} : hi_word[3:0];
             if (bcnt == (p64 ? 3'd0 : 3'd4)) begin pk_done <= 1'b1; bcnt <= '0; end
         end
         // the strip's bookkeeping, when a vertex is finished (seq_vdone) or the list state changes
@@ -217,7 +219,12 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire         ram_we = sr_we || in_we;
     wire  [6:0]  ram_wa = sr_we ? sr_wa : in_wa;
     // an input word carries, in bits 33:32, "the exponent is zero" of its low half and of the word as floats
-    wire  [35:0] ram_wd = sr_we ? sr_wd : {2'b0, wword[14:7] == 8'd0, wword[30:23] == 8'd0, wword};
+    // a vertex parameter's x / y (words 1 / 2; a sprite's or a volume's triangle 1, 4, 7, 10 / 2, 5, 8, 11) halved with RSCALE: the exponent - 1
+    // (0 for a zero or a tiny number)
+    wire         is_xw = c_vtx && (c_sv ? (widx == 4'd1 || widx == 4'd4 || widx == 4'd7 || widx == 4'd10) : widx == 4'd1);
+    wire         is_yw = c_vtx && (c_sv ? (widx == 4'd2 || widx == 4'd5 || widx == 4'd8 || widx == 4'd11) : widx == 4'd2);
+    wire  [31:0] wword_s = ((is_xw && rs_x) || (is_yw && rs_y)) ? {wword[31], wword[30:23] > 8'd1 ? wword[30:23] - 8'd1 : 8'd0, wword[22:0]} : wword;
+    wire  [35:0] ram_wd = sr_we ? sr_wd : {2'b0, wword_s[14:7] == 8'd0, wword_s[30:23] == 8'd0, wword_s};
     gpu_sdpram #(.W(36), .D(128)) u_sra (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.a)), .q(qa));
     gpu_sdpram #(.W(36), .D(128)) u_srb (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.b)), .q(qb));
     gpu_sdpram #(.W(36), .D(128)) u_src (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.c)), .q(qc));

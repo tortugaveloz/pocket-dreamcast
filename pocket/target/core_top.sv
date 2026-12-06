@@ -696,7 +696,16 @@ module core_top (
   wire [27:0] vf_q;
   wire        vf_empty;
   wire [4:0]  vf_level_w;
+`ifdef VID240
+  // The 240p build: the console runs its 15 kHz modes (an RGB cable, dc_onchip CABLE_RGB) with the 13.5 MHz pixel clock; the Pocket takes every
+  // other pixel (6.75 MHz, dc_pll): 320 of the picture's 640 columns, 240 lines a field (480i shows each field as a picture), video.json 320 x 240
+  // (5 x 6 on the Pocket's 1600 x 1440 screen). The phase restarts with every line's sync, so the kept columns are the same on every line.
+  reg         vf_ph = 1'b0, vf_hs_q = 1'b0;
+  always @(posedge clk) if (v_ce) begin vf_hs_q <= v_hs; vf_ph <= (v_hs && !vf_hs_q) ? 1'b1 : !vf_ph; end
+  wire        vf_we = v_ce && !vf_ph && vf_level_w < 5'd14;
+`else
   wire        vf_we = v_ce && vf_level_w < 5'd14;
+`endif
   afifo #(.W(28), .AW(4)) u_vfifo (
       .wclk(clk), .wrst(!rst_n), .w_en(vf_we), .w_data({v_rgb[23:16] , v_rgb[15:8], v_rgb[7:0], v_hs, v_vs, v_de, vid_field}),
       .w_level(vf_level_w),
