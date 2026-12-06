@@ -63,6 +63,7 @@ module tsp_tcache #(
     output logic        vm_req,
     output logic [22:3] vm_addr,
     output logic        vm_burst,
+    output logic        vm_long,                // TC_BLK: the request is a texture block, 16 beats from its 128-byte block's start (dc_vmem)
     input  logic        vm_ready,
     input  logic        vm_valid,
     input  logic [63:0] vm_data,
@@ -309,7 +310,26 @@ module tsp_tcache #(
     // =================================================================================================
     // Fill engine
     // =================================================================================================
-    typedef enum logic [2:0] {F_IDLE, F_MREQ, F_MDAT, F_CREQ, F_CDAT, F_SWEEP} fst_t;
+    typedef enum logic [3:0] {F_IDLE, F_MREQ, F_MDAT, F_CREQ, F_CDAT, F_SWEEP, F_BCHK, F_BCPY} fst_t;
+    // TC_BLK (the 240p build): a block buffer of eight 128-byte blocks (four lines each) beside the main cache. A main miss first looks there
+    // (F_BCHK, registered): a hit copies the line's four beats into the data RAM (F_BCPY, about 5 clocks); a miss reads the whole block in
+    // one long read (two jobs of 16 words in dc_vmem instead of two of 4 a line) into the buffer's next entry, the line's own beats going to
+    // the data RAM as they pass. The textures of a picture are read about once each and the lines of a block mostly all (SF3 3rd Strike:
+    // 9774 line fills of 7996 lines in 2229 blocks), so most fills become copies. Cleared with the cache (inval).
+    logic [15:0] bb_tag [8];
+    logic [7:0]  bb_v;
+    logic [2:0]  bb_rr, bb_e;
+    logic        bb_hit;
+    logic [63:0] bb_ram [128];
+    logic        bb_we;
+    logic [6:0]  bb_wa, bb_ra;
+    logic [63:0] bb_wd, bb_q;
+    logic [3:0]  lbeat;                         // a block's beat (the long read)
+    logic [2:0]  bc2;                           // the copy's step
+    always_ff @(posedge clk) begin
+        if (bb_we) bb_ram[bb_wa] <= bb_wd;
+        bb_q <= bb_ram[bb_ra];
+    end
     logic [7:0]  swc;
     fst_t        fs;
     logic [3:0]  mm;                            // main: texels whose line is still to be filled
@@ -340,13 +360,20 @@ module tsp_tcache #(
         end
     end
     always_comb begin
+`ifdef TC_BLK
+        vm_req   = (fs == F_MREQ && !bb_hit) || fs == F_CREQ;
+        vm_long  = fs == F_MREQ;
+        vm_addr  = fs == F_MREQ ? {ml[fk][17:2], 4'b0000} : ce[fkc];          // the block's start (the fold is in line bit 0, not in the block's number)
+`else
         vm_req   = fs == F_MREQ || fs == F_CREQ;
-        vm_burst = fs == F_MREQ;
+        vm_long  = 1'b0;
         vm_addr  = fs == F_MREQ ? {ml[fk][17:1], ml[fk][0] ^ ml[fk][6], 2'b00} : ce[fkc];   // the fold undone
+`endif
+        vm_burst = fs == F_MREQ;
     end
     always_ff @(posedge clk) begin
-        tg_we <= 1'b0; dt_we <= 1'b0; cb_we <= 1'b0;
-        if (rst) begin fs <= F_IDLE; busy <= 1'b0; mq <= 1'b0; end
+        tg_we <= 1'b0; dt_we <= 1'b0; cb_we <= 1'b0; bb_we <= 1'b0;
+        if (rst) begin fs <= F_IDLE; busy <= 1'b0; mq <= 1'b0; bb_v <= '0; bb_rr <= '0; bb_hit <= 1'b0; end
         else case (fs)
             F_IDLE: begin
                 // the misses' details are loaded every clock (no enable from the tag compare) until a main miss is taken; a miss starts the fill
@@ -359,7 +386,11 @@ module tsp_tcache #(
                     fkc <= first(cbm5); fk <= first(mm2);
                 end
                 // (the clock after a main miss: no older quad is in K3-K5, so no code-book miss can come; the fill as it would have started)
+`ifdef TC_BLK
+                if (mq) begin mq <= 1'b0; fs <= F_BCHK; end
+`else
                 if (mq) begin mq <= 1'b0; fs <= F_MREQ; end
+`endif
                 else if (inval) begin fs <= F_SWEEP; busy <= 1'b1; swc <= '0; end
                 else if (sq5) begin fs <= F_CREQ; busy <= 1'b1; end
                 // only for the oldest quad not yet committed: a fill for a younger one could evict a line of an
@@ -367,6 +398,9 @@ module tsp_tcache #(
                 else if (sq2 && !v3 && !v4 && !v5) begin mq <= 1'b1; busy <= 1'b1; end
             end
             F_MREQ: begin
+`ifdef TC_LOG
+                if (vm_ready) $display("TCF %0t %05x", $time, {ml[fk][17:1], ml[fk][0] ^ ml[fk][6]});
+`endif
                 // the way: not the one another texel of the quad hits on; else an invalid one, else the round-robin bit's
                 // (av: another texel of the quad hits in this line's set, on way avw -- the last such texel's)
                 fway <= av_f ? !avw_f : !mw[fk][12] ? 1'b0 : !mw[fk][25] ? 1'b1 : mw[fk][26];
@@ -376,10 +410,47 @@ module tsp_tcache #(
                     mset[j] <= same[j];
                     mnx[j]  <= mm[j] && ml[j] != ml[fk];
                 end
+`ifdef TC_BLK
+                lbeat <= '0;
+                if (bb_hit) begin bb_ra <= {bb_e, ml[fk][1], ml[fk][0] ^ ml[fk][6], 2'd0}; bc2 <= '0; fs <= F_BCPY; end
+                else if (vm_ready) fs <= F_MDAT;
+            end
+            F_BCHK: begin
+                logic h; logic [2:0] he;
+                h = 1'b0; he = bb_rr;
+                for (int e = 0; e < 8; e++) if (bb_v[e] && bb_tag[e] == ml[fk][17:2]) begin h = 1'b1; he = 3'(e); end
+                bb_hit <= h; bb_e <= he; fs <= F_MREQ;
+            end
+            F_BCPY: begin
+                // the line's beats from the block buffer: bb_q holds beat bc2 - 1 (the RAM answers a clock after bb_ra)
+                bb_ra <= {bb_e, ml[fk][1], ml[fk][0] ^ ml[fk][6], 2'(bc2 + 3'd1)};
+                bc2 <= bc2 + 3'd1;
+                if (bc2 != 3'd0) begin dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], 2'(bc2 - 3'd1)}; dt_wd <= bb_q; end
+                if (bc2 == 3'd4) begin
+                    logic [26:0] nw;
+                    nw = mw[fk];
+                    if (fway) nw[25:13] = {1'b1, ml[fk][17:6]}; else nw[12:0] = {1'b1, ml[fk][17:6]};
+                    nw[26] = !fway;
+                    tg_we <= 1'b1; tg_wa <= ml[fk][5:0]; tg_wd <= nw;
+                    for (int j = 0; j < 4; j++) if (mset[j]) mw[j] <= nw;
+                    mm <= mnx; fk <= first(mnx);
+                    if (mnx == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_BCHK;
+                end
+            end
+`else
                 if (vm_ready) fs <= F_MDAT;
             end
+`endif
             F_MDAT: if (vm_valid) begin
+`ifdef TC_BLK
+                // the block's 16 beats into the buffer's entry; the line's own four into the data RAM as they pass
+                bb_we <= 1'b1; bb_wa <= {bb_e, lbeat}; bb_wd <= vm_data;
+                lbeat <= lbeat + 4'd1;
+                if (lbeat[3:2] == {ml[fk][1], ml[fk][0] ^ ml[fk][6]}) begin dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], lbeat[1:0]}; dt_wd <= vm_data; end
+                if (vm_last) begin bb_tag[bb_e] <= ml[fk][17:2]; bb_v[bb_e] <= 1'b1; bb_rr <= bb_rr + 3'd1; end
+`else
                 dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], beat}; dt_wd <= vm_data;
+`endif
                 beat <= beat + 1'b1;
                 if (vm_last) begin
                     logic [26:0] nw;
@@ -389,7 +460,11 @@ module tsp_tcache #(
                     tg_we <= 1'b1; tg_wa <= ml[fk][5:0]; tg_wd <= nw;
                     for (int j = 0; j < 4; j++) if (mset[j]) mw[j] <= nw;
                     mm <= mnx; fk <= first(mnx);
+`ifdef TC_BLK
+                    if (mnx == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_BCHK;
+`else
                     if (mnx == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_MREQ;
+`endif
                 end
             end
             F_CREQ: begin
@@ -402,6 +477,7 @@ module tsp_tcache #(
                 if (cnx == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_CREQ;
             end
             F_SWEEP: begin
+                bb_v <= '0;
                 tg_we <= 1'b1; tg_wa <= swc[5:0]; tg_wd <= '0;
                 cb_we <= 1'b1; cb_wa <= swc; cb_wt <= '0; cb_wd <= '0;
                 swc <= swc + 1'b1;

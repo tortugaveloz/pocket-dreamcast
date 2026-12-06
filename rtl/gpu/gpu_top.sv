@@ -479,7 +479,7 @@ module gpu_top #(
     logic [1:0]  f_inst;
     logic [2:0]  f_sf, f_df;
     logic        f_shd;
-    logic        f_vm_req, f_vm_burst, f_vm_v32, f_vm_ready, f_vm_valid;
+    logic        f_vm_req, f_vm_burst, f_vm_v32, f_vm_ready, f_vm_valid, f_vm_long;
     logic [22:3] f_vm_addr;
     // the read channel: one request at a time, the TSP front end first; the beats go to the request's owner
     // the read-out goes first when its FIFO runs low, and last otherwise
@@ -506,7 +506,7 @@ module gpu_top #(
     assign vm_rd_req   = rq_go;
     assign vm_rd_urgent = rq_go && s_v && v_vm_urgent;
     // the front end's only request of the 32-bit view is a parameter record: 12 beats, a long read with address bit 3 set (dc_vmem)
-    assign vm_rd_long   = rq_go && ((s_v && v_vm_long) || (s_f && f_vm_v32));
+    assign vm_rd_long   = rq_go && ((s_v && v_vm_long) || (s_f && (f_vm_v32 || f_vm_long)));      // (TC_BLK: a texture block, 64-bit view)
     assign vm_rd_addr  = s_v ? v_vm_addr : s_f ? f_vm_addr : w_vm_addr;
     assign vm_rd_burst = s_v ? 1'b1 : s_f ? f_vm_burst : w_vm_burst;
     assign vm_rd_v32   = !s_f || f_vm_v32;             // textures alone are read in the 64-bit view
@@ -530,7 +530,7 @@ module gpu_top #(
         .bg_col, .bg_bl, .stride(r_txctl), .pal_fmt(r_palctl),
         .fog_m, .fog_e, .fog_we(reg_we && reg_addr[10:7] == 4'b0001), .fog_wa(reg_addr[6:0]), .fog_wd(reg_wdata[15:0]),
         .pal_we(reg_we && pal_sel), .pal_re(reg_re && pal_sel), .pal_a(reg_addr[9:0]), .pal_wd(reg_wdata), .pal_q,
-        .vm_req(f_vm_req), .vm_addr(f_vm_addr), .vm_burst(f_vm_burst), .vm_v32(f_vm_v32), .vm_ready(f_vm_ready),
+        .vm_req(f_vm_req), .vm_addr(f_vm_addr), .vm_burst(f_vm_burst), .vm_v32(f_vm_v32), .vm_long(f_vm_long), .vm_ready(f_vm_ready),
         .vm_valid(f_vm_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .out_valid(f_valid), .out_buf(f_buf), .out_pix(f_pix), .out_t(f_t), .out_fu(f_fu), .out_fv(f_fv),
         .out_base(f_base), .out_off(f_off), .out_fogf(f_fogf), .out_tex(f_tex), .out_inst(f_inst), .out_ita(f_ita),

@@ -78,6 +78,7 @@ module tsp_front #(
     output logic [22:3] vm_addr,
     output logic        vm_burst,
     output logic        vm_v32,                 // the request is in the 32-bit view (a parameter record), else a texture
+    output logic        vm_long,                // TC_BLK: a texture block (16 beats, dc_vmem's long read of the 64-bit view)
     input  logic        vm_ready,
     input  logic        vm_valid,
     input  logic [63:0] vm_data,
@@ -98,7 +99,15 @@ module tsp_front #(
     output logic        out_shd,                // in a volume, and the polygon takes the shadow
     output logic        idle
 );
+`ifdef TP32
+    localparam int NS = 32;                     // (TP32: 1047 misses in SF3's picture)
+`elsif TP16
+    localparam int NS = 16;                     // parameter-cache slots (TP16, the 240p build: SF3's 725 records a picture over 4166 triangle-tile pairs miss
+                                                // 2391 times with 8, 1250 with 16; the beats' RAMs are MLABs, 32 deep anyway)
+`else
     localparam int NS = 8;                      // parameter-cache slots
+`endif
+    localparam int SW = $clog2(NS);
     localparam int PW = 114;                    // payload through the texel cache
 
     // =================================================================================================
@@ -108,17 +117,17 @@ module tsp_front #(
     logic [NS-1:0] sv;
     logic        bw_we;
     logic [3:0]  bw_beat;
-    logic [2:0]  bw_slot;
+    logic [SW-1:0] bw_slot;
     logic [63:0] bw_d;
-    logic [2:0]  ra_123, ra_456, ra_0, ra_8b, ra_7;
+    logic [SW-1:0] ra_123, ra_456, ra_0, ra_8b, ra_7;
     logic [63:0] bq [12];
     genvar g;
     generate for (g = 0; g < 12; g++) begin : beat
         localparam int BWID = (g == 5 || g == 6) ? 50 : (g >= 9) ? 36 : (g == 8) ? 51 : 64;
-        logic [2:0] ra;
+        logic [SW-1:0] ra;
         logic [BWID-1:0] q;
         assign ra = (g >= 1 && g <= 3) ? ra_123 : (g >= 4 && g <= 6) ? ra_456 : (g == 0) ? ra_0 : (g == 7) ? ra_7 : ra_8b;
-        gpu_sdpram_m #(.W(BWID), .D(8)) u_b (.clk, .we(bw_we && bw_beat == 4'(g)), .wa(bw_slot), .wd(bw_d[BWID-1:0]),
+        gpu_sdpram_m #(.W(BWID), .D(NS)) u_b (.clk, .we(bw_we && bw_beat == 4'(g)), .wa(bw_slot), .wd(bw_d[BWID-1:0]),
                                              .ra, .q);
         assign bq[g] = 64'(q);
     end endgenerate
@@ -147,14 +156,14 @@ module tsp_front #(
     // The look-up is made on the way in (the tag offered against the slots) and kept: hit1 and slot1 are registers.
     // While a pixel waits here on a miss nothing else is loaded, so the only changes are the fill's end (its slot now
     // holds this tag) and a sweep.
-    logic [2:0]  slot1;
+    logic [SW-1:0] slot1;
     logic        hit1, credit;
-    logic [2:0]  rr, victim;
+    logic [SW-1:0] rr, victim;
     logic        fill_end;
-    logic        hit_in; logic [2:0] slot_in;
+    logic        hit_in; logic [SW-1:0] slot_in;
     always_comb begin
         hit_in = 1'b0; slot_in = '0;
-        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == in_tag) begin hit_in = 1'b1; slot_in = 3'(i); end
+        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == in_tag) begin hit_in = 1'b1; slot_in = SW'(i); end
     end
     wire adv1 = v1 && (bg1 || hit1);
     assign in_ready = (!v1 || adv1) && credit;
@@ -162,6 +171,9 @@ module tsp_front #(
         if (rst) v1 <= 1'b0;
         else if (in_valid && in_ready) v1 <= 1'b1;
         else if (adv1) v1 <= 1'b0;
+`ifdef TP_LOG
+        if (in_valid && in_ready && !in_bg && in_tag != tag1) $display("TPL %06x %0d", in_tag, hit_in);
+`endif
         if (in_valid && in_ready) begin
             tag1 <= in_tag; z1 <= in_z; pix1 <= in_pix; tx1 <= in_tx; ty1 <= in_ty; buf1 <= in_buf; bg1 <= in_bg; shd1 <= in_shd;
             hit1 <= hit_in; slot1 <= slot_in;
@@ -174,7 +186,7 @@ module tsp_front #(
 
     // per-stage valid, slot and background flag (stages 2..14)
     logic [15:2] vs, bgs;
-    logic [2:0]  sl [15:2];
+    logic [SW-1:0] sl [15:2];
     always_ff @(posedge clk) begin
         if (rst) vs <= '0;
         else vs <= {vs[14:2], adv1};
@@ -300,9 +312,9 @@ module tsp_front #(
     logic [5:0]  lf7;                                         // mipmapped, filtered, the U size
     // the sum's K is in the record's word 4, which arrives a stage too late for this: a copy in its own small buffer
     logic [11:0] kq; logic signed [11:0] K6;
-    gpu_sdpram_m #(.W(12), .D(8)) u_bk (.clk, .we(bw_we && bw_beat == 4'd4), .wa(bw_slot), .wd(bw_d[61:50]),
+    gpu_sdpram_m #(.W(12), .D(NS)) u_bk (.clk, .we(bw_we && bw_beat == 4'd4), .wa(bw_slot), .wd(bw_d[61:50]),
         .ra(sl[5]), .q(kq));
-    gpu_sdpram_m #(.W(19), .D(8)) u_bl (.clk, .we(bw_we && bw_beat == 4'd0), .wa(bw_slot),
+    gpu_sdpram_m #(.W(19), .D(NS)) u_bl (.clk, .we(bw_we && bw_beat == 4'd0), .wa(bw_slot),
         .wd({bw_d[63], bw_d[14:13] != 2'd0, 13'(13'sd4072 + 13'(dadj(bw_d[11:8]))), {1'b0, bw_d[5:3]} + 4'd3}),
         .ra(sl[5]), .q(lq));
     logic [3:0]  lvl8, lvl9;
@@ -476,7 +488,7 @@ module tsp_front #(
     end
     logic [PW-1:0] opay;
     logic        tc_ready;
-    logic        tvm_req, tvm_burst, tvm_ready, tvm_valid;
+    logic        tvm_req, tvm_burst, tvm_ready, tvm_valid, tvm_long;
     logic [22:3] tvm_addr;
     logic        tc_idle;
 `ifdef TC_VQM
@@ -491,12 +503,13 @@ module tsp_front #(
         .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
         .vm_data(vm_data), .vm_last(vm_last), .out_valid(out_valid), .out_argb_p(out_t_p), .out_pay(opay), .idle(tc_idle));
     assign out_t[0] = out_t_p[31:0]; assign out_t[1] = out_t_p[63:32]; assign out_t[2] = out_t_p[95:64]; assign out_t[3] = out_t_p[127:96];
+    assign tvm_long = 1'b0;
 `else
     tsp_tcache #(.PW(PW), .YUV(YUV), .SLACK(20)) u_tc (
         .clk, .rst, .inval, .in_valid(vs[15]), .in_ready(tc_ready), .in_addr(tx_a), .in_nib(tx_n), .in_sub(tx_s), .in_fmt(fmt15),
         .in_vq(vq15), .in_cbase(cb15), .in_palsel(ps15), .in_none(bg15 || !fl15[12]), .in_pay(pay), .pal_fmt,
         .pal_we, .pal_re, .pal_a, .pal_wd, .pal_q,
-        .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
+        .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_long(tvm_long), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
         .vm_data, .vm_last, .out_valid, .out_argb(out_t), .out_pay(opay), .idle(tc_idle));
 `endif
     assign credit = tc_ready;
@@ -532,6 +545,7 @@ module tsp_front #(
     assign vm_addr  = grant_p ? {tag1[17:0], 2'b01} : tvm_addr;
     assign vm_burst = grant_p ? 1'b1 : tvm_burst;
     assign vm_v32   = grant_p;
+    assign vm_long  = grant_t && tvm_long;
     assign tvm_ready = grant_t && vm_ready;
     assign tvm_valid = own == 2'd2 && vm_valid;
     always_ff @(posedge clk) begin
