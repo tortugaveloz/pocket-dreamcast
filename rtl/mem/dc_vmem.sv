@@ -163,6 +163,7 @@ module dc_vmem (
             if (wr_in) begin
                 // the beat's two words go to wram in two clocks
                 c_we <= 1'b1; c_burst <= vram_wr_burst; c_v32 <= vram_wr_v32; c_addr <= vram_wr_addr;
+                c_lx <= 1'b0;                                                       // (a write after a texture block is not one: its high words' job from wram 4 / 1, not 16)
                 begin
                     logic [1:0] s;
                     logic [3:0] plo, phi;

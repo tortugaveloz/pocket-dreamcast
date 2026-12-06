@@ -190,8 +190,16 @@ module sh4_core
   // the 2-bit form's 64 x 2 registers and two 64-to-1 selections were about 220 LUTs)
   (* ramstyle = "MLAB, no_rw_check" *) logic bht_a [64];
   (* ramstyle = "MLAB, no_rw_check" *) logic bht_b [64];
+`ifdef BHT_RAND
+  // (simulation test, BHT_RAND: random predictions from an LFSR, to exercise every misprediction recovery)
+  logic [15:0] bht_lfsr = 16'hACE1;
+  always_ff @(posedge clk) bht_lfsr <= {bht_lfsr[14:0], bht_lfsr[15] ^ bht_lfsr[13] ^ bht_lfsr[12] ^ bht_lfsr[10]};
+  assign bht_q = bht_lfsr[0];
+  assign bht_d = dq_qp | bht_lfsr[7];
+`else
   assign bht_q = bht_a[fpc[6:1]];
   assign bht_d = dq_qp | bht_b[dq_pc[6:1]];
+`endif
 `ifndef SYNTHESIS
   initial for (int i = 0; i < 64; i++) begin bht_a[i] = 1'b0; bht_b[i] = 1'b0; end
 `endif
