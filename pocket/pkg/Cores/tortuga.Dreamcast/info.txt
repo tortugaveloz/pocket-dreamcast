@@ -1,15 +1,17 @@
 Pocket Dreamcast v0.1: Proof of Concept
 
-An FPGA implementation of the console: SH-4 CPU and FPU, PowerVR2
-graphics, AICA sound and GD-ROM disc feed. It runs the Dreamcast's own
-boot ROM and flash.
+How to add games:
+1. Boot ROM: copy your console's dc_boot.bin (2 MB) to
+   /Assets/dreamcast/common/
+2. Disc: copy the original Redump dump, all its .bin files with their
+   names unchanged, to its own folder:
+   /Assets/dreamcast/common/<game>/
+   The folder is named like the .cue (<game>.cue).
+3. Game file: on a computer, run
+   python3 tools/make_disc_json.py <game>.cue
+   (tools/ is in github.com/tortugaveloz/pocket-dreamcast) and copy the
+   <game>.json it writes to /Assets/dreamcast/tortuga.Dreamcast/
+4. Pick <game>.json in the core's Game slot.
 
-Games load from the original Redump dumps (.bin tracks) plus a small JSON
-per game: the JSON goes in /Assets/dreamcast/tortuga.Dreamcast/ and the
-tracks in /Assets/dreamcast/common/<game>/. tools/make_disc_json.py makes it.
-
-Video: 320 x 240. Controls: Stick and D-pad options in the core's menu map
-the Pocket's D-pad or a dock pad's stick to the Dreamcast pad.
-
-A proof of concept: speed and compatibility vary by game.
-Not affiliated with Sega.
+Video is forced to 320x240 resolution. Games run typically at half speed,
+with sound issues and graphical issues.
