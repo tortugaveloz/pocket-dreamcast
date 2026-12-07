@@ -2,10 +2,10 @@
 """make_disc_json.py <disc.cue> [<out.json>] [--writes f] [--info f] : the Pocket's instance JSON that loads a Redump GD-ROM dump as it is.
 
 The dump's files are not changed: the JSON names them (data slot 2 + k for the cue's track k + 1, up to 10 tracks) and carries the disc's
-layout as memory writes the Pocket makes when the instance is loaded (rtl/soc/dc_discfeed.sv, bridge addresses from 0x05000000, at most 32):
+layout as memory writes the Pocket makes when the instance is loaded (rtl/soc/dc_discfeed.sv, bridge addresses from 0x05000000, at most 16: a Pocket hung on 17):
   0x05000000 + 4i         word i of the information block (tools/make_disc_image.py's) where it differs from the core's default
                           (0xFFFFFFFF in the TOCs' track entries, words 0-98 and 128-226; 0 elsewhere): about 13 words for 3 tracks
-  0x05000800 + 4k         the LBA of track k's file's first sector
+  0x05000800 + 4k         the LBA of track k's file's first sector (not written for track 0 when it is 0: the table's reset value)
   0x05000FFC              {"DC", the number of tracks}
 
 On the SD card:
@@ -20,6 +20,7 @@ from make_disc_image import parse_cue, layout, info_block, SEC
 
 TKB = 0x05000000
 MAXT = 10
+MAXW = 16          # the APF documents 32 memory writes; a Pocket hung on 17 (measured 2026-12-07: 16 load)
 
 def writes(tracks):
     """the memory writes: (bridge address, word)"""
@@ -27,9 +28,9 @@ def writes(tracks):
     info = struct.unpack('<1024I', info_block(tracks))
     dflt = lambda i: 0xFFFFFFFF if i < 99 or 128 <= i < 227 else 0
     w = [(TKB + 4 * i, info[i]) for i in range(264) if info[i] != dflt(i)]
-    w += [(TKB + 0x800 + 4 * k, t['lba']) for k, t in enumerate(tracks)]
+    w += [(TKB + 0x800 + 4 * k, t['lba']) for k, t in enumerate(tracks) if k or t['lba']]      # (track 0's file starts at LBA 0, the table's reset value: no write)
     w.append((TKB + 0xFFC, 0x4443 << 16 | len(tracks)))
-    if len(w) > 32: raise SystemExit('%d memory writes: the Pocket takes 32' % len(w))
+    if len(w) > MAXW: raise SystemExit('%d memory writes: the Pocket hangs on more than %d' % (len(w), MAXW))
     return w
 
 def main():
