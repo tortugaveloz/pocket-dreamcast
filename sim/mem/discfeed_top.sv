@@ -12,6 +12,8 @@ module discfeed_top (
     input  wire info_tgl,
     input  wire [31:0] rnd,                  // random bits for the model's delays and errors
     input  wire        errs,
+    input  wire        br_wr, input wire [31:0] br_addr, input wire [31:0] br_data,     // (clk_74a) the bridge's writes (the track table)
+    output wire        gen_wr, output wire [23:2] gen_word, output wire [31:0] gen_data,
     output reg         c_valid,              // (clk_74a) a command was issued: its fields
     output reg  [31:0] nfail,
     output reg  [15:0] c_id, output reg [31:0] c_off, output reg [31:0] c_addr, output reg [31:0] c_len,
@@ -21,7 +23,7 @@ module discfeed_top (
     reg         t_done = 1'b0; reg [2:0] t_err = 3'd0;
     reg         ld_idle = 1'b1;
     dc_discfeed u_f (.clk, .rst, .clk_74a, .disc_req, .disc_fad, .disc_cnt, .disc_done, .disc_present, .ld_idle, .info_tgl,
-                     .t_read, .t_id, .t_off, .t_addr, .t_len, .t_done, .t_err, .pt_on, .pt_word, .pt_old(), .pt_new, .dbg());
+                     .t_read, .t_id, .t_off, .t_addr, .t_len, .t_done, .t_err, .br_wr, .br_addr, .br_data, .gen_wr, .gen_word, .gen_data, .pt_on, .pt_word, .pt_old(), .pt_new, .dbg());
     wire pt_on; wire [23:2] pt_word; wire [31:0] pt_new;
     // the bridge model
     reg         rd1 = 1'b0, queued = 1'b0, busy = 1'b0;

@@ -1,13 +1,18 @@
 // dc_discfeed.sv : the disc's supply on the Pocket (docs/remaining.md 4). dc_g1 asks for sectors with disc_req (disc_fad, disc_cnt); this
-// reads them from the disc image, a data slot the core does not load (`deferload`), with the bridge's target command "data slot read"
+// reads them from the disc's files, data slots the core does not load (`deferload`), with the bridge's target command "data slot read"
 // (core_bridge_cmd: the request is a rising edge, `ack` starts the command, `done` is high from its end until the next command is
 // issued), whose data comes back through the bridge's write path into the loader (dc_loader) at the bridge address given: the ring.
 //
-// The image is a flat file:
-//   0x000000 .. 0x000FFF  the information block (dc_g1: TOCs, disc type, sessions), which goes to INFO (aux space 0x7FF000) once
-//                         the cores starts and again whenever the Pocket reloads the slot
-//   0x001000 + 2352 * LBA the raw sector LBA (FAD = LBA + 150), from LBA 0: the gap between the low and the high density areas
-//                         (to LBA 45000) is zeros in the file (tools/make_disc_image.py)
+// The disc is a Redump dump as it is, raw 2352-byte sectors in one file a track, picked with the Pocket's instance JSON (the Game slot; made
+// by tools/make_disc_json.py from the cue): track k's file is data slot 2 + k (k from 0, up to 10 tracks), and the instance's memory writes,
+// to bridge addresses from TKB (outside the loader's window: nothing goes to memory), carry the rest:
+//   TKB + 4i (i < 264)      word i of the information block (dc_g1: TOCs, disc type, sessions), where it is not its default (0xFFFFFFFF
+//                           in the TOCs' track entries, words 0-98 and 128-226; 0 elsewhere): the block is a RAM here that starts with the
+//                           defaults (the Game slot reloads the core's bitstream: a game's words never stay for the next)
+//   TKB + 0x800 + 4k        the LBA of track k's file's first sector (the tracks in the order of the disc)
+//   TKB + 0xFFC             {"DC", 12'd0, the number of tracks}: the mark (without it there is no disc)
+// When the cores start, the RAM goes to the loader as if the bridge had written it at INFO (aux space 0x7FF000); a request reads each
+// sector from the file of the last track that starts at or before it (FAD = LBA + 150), a command ending where the next track's file starts.
 // Sectors go to the ring at RING + (FAD & 1023) * 2352 (the ring is contiguous, like the file: a request is a command for all its sectors, up to
 // the ring's wrap, so at most two).
 //
@@ -18,7 +23,8 @@
 module dc_discfeed #(
     parameter logic [15:0] SLOT = 16'd2,
     parameter logic [31:0] RING = 32'h0080_0000,
-    parameter logic [31:0] INFO = 32'h007F_F000
+    parameter logic [31:0] INFO = 32'h007F_F000,
+    parameter logic [31:0] TKB  = 32'h0500_0000           // the track table's bridge address (bridge_addr[31:25] != 0: not the loader's)
 ) (
     input  wire         clk,
     input  wire         rst,                    // clk
@@ -40,6 +46,13 @@ module dc_discfeed #(
     output logic [31:0] t_len,
     input  wire         t_done,
     input  wire  [2:0]  t_err,
+    // the bridge's writes (clk_74a), looked at for the track table; the information block, to the loader (clk_74a)
+    input  wire         br_wr,
+    input  wire  [31:0] br_addr,
+    input  wire  [31:0] br_data,
+    output logic        gen_wr,
+    output logic [23:2] gen_word,
+    output logic [31:0] gen_data,
     // runtime disc patches: while a command's sectors hold a patched word, its place in the ring and its old and new values (to dc_loader)
     output logic        pt_on,
     output logic [23:2] pt_word,
@@ -51,22 +64,53 @@ module dc_discfeed #(
     logic        fin, fin_err;
     logic [31:0] j_off_q, j_addr_q, j_len_q;      // (clk domain's, stable while go is up)
     logic        go_q;                          // (clk) the job is up
-    typedef enum logic [2:0] { C_IDLE, C_ASK, C_WAIT0, C_WAIT1, C_FALL } cst_t;
+    typedef enum logic [2:0] { C_IDLE, C_ASK, C_WAIT0, C_WAIT1, C_FALL, C_GEN, C_GENW } cst_t;
     cst_t        cst = C_IDLE;
     logic [2:0]  cn;
     logic        go_sync;
     synch_3 #(.WIDTH(1)) u_go (go_q, go_sync, clk_74a);
+    logic        j_gen_q;                       // (clk, stable while go is up) the job is the information block of a track table
+    logic [15:0] j_id_q;
+
+    // ------------------------------------------------------------------------------------------ clk_74a: the track table, the information block
+    logic        br_p = 1'b0, tk74 = 1'b0;
+    logic [3:0]  ntk74 = 4'd0;
+    (* ramstyle = "M10K, no_rw_check" *) logic [31:0] ib [512];
+    initial for (int i = 0; i < 512; i++) ib[i] = (i < 99 || (i >= 128 && i < 227)) ? 32'hFFFF_FFFF : 32'd0;
+    (* ramstyle = "M10K, no_rw_check" *) logic [19:0] tst [16];       // the tracks' files' first LBAs (the system clock reads them)
+    always_ff @(posedge clk_74a) begin
+        br_p <= br_wr;
+        if (br_wr && !br_p && br_addr[31:12] == TKB[31:12]) begin
+            if (br_addr[11:2] == 10'h3FF) begin tk74 <= br_data[31:16] == 16'h4443; ntk74 <= br_data[3:0]; end      // "DC"
+            else if (!br_addr[11]) ib[br_addr[10:2]] <= br_data;
+            else if (br_addr[10:6] == 5'd0) tst[br_addr[5:2]] <= br_data[19:0];
+        end
+    end
+    logic [8:0]  gw;                            // the word given to the loader
+    logic [1:0]  gs;
+    logic [31:0] ib_q;
+    always_ff @(posedge clk_74a) ib_q <= ib[gw];
     always_ff @(posedge clk_74a) begin
         case (cst)
-            C_IDLE:  if (go_sync) begin t_id <= SLOT; t_off <= j_off_q; t_addr <= j_addr_q; t_len <= j_len_q; t_read <= 1'b1; cn <= '0; cst <= C_ASK; end
+            C_IDLE:  if (go_sync) begin
+                if (j_gen_q) begin gw <= '0; gs <= '0; cst <= C_GEN; end
+                else begin t_id <= j_id_q; t_off <= j_off_q; t_addr <= j_addr_q; t_len <= j_len_q; t_read <= 1'b1; cn <= '0; cst <= C_ASK; end
+            end
+            // the information block's words 0-263 (dc_g1 reads no further), one every four clocks
+            C_GEN:   begin gen_wr <= 1'b0; gs <= gs + 2'd1; if (gs == 2'd2) cst <= C_GENW; end
+            C_GENW:  begin
+                gen_wr <= 1'b1; gen_word <= {INFO[23:11], gw}; gen_data <= ib_q;
+                gs <= '0; gw <= gw + 9'd1;
+                if (gw == 9'd263) begin fin <= 1'b1; fin_err <= 1'b0; cst <= C_FALL; end else cst <= C_GEN;
+            end
             C_ASK:   begin cn <= cn + 3'd1; if (cn == 3'd3) cst <= C_WAIT0; end                   // the edge has to be seen
             C_WAIT0: if (!t_done) begin t_read <= 1'b0; cst <= C_WAIT1; end                       // (the last command's `done` goes low when this one starts)
             C_WAIT1: if (t_done) begin fin <= 1'b1; fin_err <= t_err != 3'd0; cst <= C_FALL; end
-            C_FALL:  if (!go_sync) begin fin <= 1'b0; cst <= C_IDLE; end
+            C_FALL:  begin gen_wr <= 1'b0; if (!go_sync) begin fin <= 1'b0; cst <= C_IDLE; end end
             default: cst <= C_IDLE;
         endcase
     end
-    initial begin t_read = 1'b0; fin = 1'b0; fin_err = 1'b0; t_id = '0; t_off = '0; t_addr = '0; t_len = '0; end
+    initial begin t_read = 1'b0; fin = 1'b0; fin_err = 1'b0; t_id = '0; t_off = '0; t_addr = '0; t_len = '0; gen_wr = 1'b0; end
     logic        fin_sync, err_sync;
     synch_3 #(.WIDTH(2)) u_fin ({fin_err, fin}, {err_sync, fin_sync}, clk);
 
@@ -83,7 +127,7 @@ module dc_discfeed #(
     localparam logic [31:0] P_NEW [NP] = '{32'hA0102560};
 
     // ------------------------------------------------------------------------------------------ clk: the job
-    typedef enum logic [3:0] { J_IDLE, J_SECT, J_MUL, J_RUN, J_WFALL, J_DRAIN } jst_t;
+    typedef enum logic [3:0] { J_IDLE, J_SECT, J_MUL, J_RUN, J_WFALL, J_DRAIN, J_FIND, J_FCHK, J_SUB } jst_t;
     jst_t        jst;
     logic [23:0] fad;
     logic [6:0]  left;
@@ -98,6 +142,12 @@ module dc_discfeed #(
         return (x << 11) + (x << 8) + (x << 5) + (x << 4);
     endfunction
     synch_3 #(.WIDTH(1)) u_tgl (info_tgl, tgl_q, clk);
+    logic        tkm;                           // (clk) a track table (quasi-static: written before the core runs)
+    logic [3:0]  ntk, fk, tk;
+    synch_3 #(.WIDTH(5)) u_tk ({tk74, ntk74}, {tkm, ntk}, clk);
+    logic [19:0] tst_q, cst_s;                  // the track looked at's first LBA; the chosen track's
+    always_ff @(posedge clk) tst_q <= tst[fk];
+    (* multstyle = "dsp" *) logic [19:0] rel;                           // the sector's place in its file
     always_ff @(posedge clk) begin
         tgl_p <= tgl_q;
         if (tgl_p != tgl_q) info_go <= 1'b1;
@@ -106,7 +156,7 @@ module dc_discfeed #(
             J_IDLE: begin
                 if (info_go) begin
                     info_go <= 1'b0; disc_present <= 1'b0; is_info <= 1'b1; tries <= '0; pt_on <= 1'b0;
-                    j_off_q <= 32'd0; j_addr_q <= INFO; j_len_q <= 32'h1000; go_q <= 1'b1; jst <= J_RUN;
+                    j_gen_q <= 1'b1; go_q <= 1'b1; jst <= J_RUN;
                 end else if (disc_req) begin
                     if (disc_present && disc_cnt != 7'd0) begin fad <= disc_fad; left <= disc_cnt; is_info <= 1'b0; tries <= '0; jst <= J_SECT; end
                     else disc_done <= 1'b1;                                            // no disc (or nothing asked): the drive reports it
@@ -115,10 +165,25 @@ module dc_discfeed #(
             J_SECT: begin
                 lba <= {8'd0, fad >= 24'd150 ? fad - 24'd150 : 24'd0};
                 run <= (11'(left) > room) ? room[6:0] : left;
-                jst <= J_MUL;
+                fk <= 4'd0; tk <= 4'd0; cst_s <= '0; dly <= '0;
+                jst <= J_FIND;
             end
+            // the track: the last whose file starts at or before the sector (the next one's start ends the command)
+            J_FIND: begin dly <= dly + 6'd1; if (dly[1]) jst <= J_FCHK; end                 // (the table's word: two clocks)
+            J_FCHK: begin
+                dly <= '0;
+                if (lba[19:0] >= tst_q) begin
+                    tk <= fk; cst_s <= tst_q;
+                    if (fk + 4'd1 == ntk) jst <= J_SUB; else begin fk <= fk + 4'd1; jst <= J_FIND; end
+                end else begin
+                    if (20'(run) > tst_q - lba[19:0]) run <= 7'(tst_q - lba[19:0]);
+                    jst <= J_SUB;
+                end
+            end
+            J_SUB: begin rel <= lba[19:0] - cst_s; jst <= J_MUL; end                   // (a clock of its own: the subtraction, then the multiplication)
             J_MUL: begin                                                               // the sectors of the file are contiguous, the ring's too (2352 bytes a slot)
-                j_off_q  <= 32'h1000 + x2352(lba);
+                j_off_q  <= {12'd0, rel} * 32'd2352;                                       // (a DSP block: the logic it saves is the core's)
+                j_id_q   <= SLOT + {12'd0, tk}; j_gen_q <= 1'b0;
                 j_addr_q <= RING + x2352({22'd0, fad[9:0]});
                 j_len_q  <= x2352({25'd0, run});
                 go_q <= 1'b1; jst <= J_RUN;
@@ -138,7 +203,7 @@ module dc_discfeed #(
             J_DRAIN: begin                                                             // the command's words reach the loader's FIFO a little late
                 dly <= dly + 6'd1;
                 if (dly[5] && ld_idle) begin
-                    if (is_info) begin disc_present <= !bad; jst <= J_IDLE; end
+                    if (is_info) begin disc_present <= tkm; jst <= J_IDLE; end                // (no track table: no disc)
                     else if (left == run) begin disc_done <= 1'b1; jst <= J_IDLE; end
                     else begin left <= left - run; fad <= fad + 24'(run); tries <= '0; jst <= J_SECT; end
                 end
