@@ -53,6 +53,7 @@ for m in $MACROS; do echo "set_global_assignment -name VERILOG_MACRO \"$m\"" >> 
 [ -n "$DBG_PC" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_PC=1"' >> $D/project/dreamcast.qsf   # the smallest look inside: the PC (two samples) and the interrupt status as squares over the picture
 [ -n "$VBL_NOX" ] && echo 'set_global_assignment -name VERILOG_MACRO "VBL_NOX=1"' >> $D/project/dreamcast.qsf   # no extra lines of vertical blanking: the frame has the SPG_LOAD lines (525: 59.94 Hz), the slower CPU gets no extra time
 [ -n "$NOOC" ] && echo 'set_global_assignment -name VERILOG_MACRO "NOOC=1"' >> $D/project/dreamcast.qsf   # (experiment) the SH-4 operand cache never caches: every P1/P0 access goes to the bus
+[ -n "$DBG_FEED" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_FEED=1"' >> $D/project/dreamcast.qsf   # the disc supply's state as 32 squares over the picture (core_top; no pad mapping)
 [ -n "$DBG_OVERLAY" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_OVERLAY=1"' >> $D/project/dreamcast.qsf   # the CPU's PC and the interrupt status as squares over the picture
 [ -n "$DBG_RBK" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_RBK=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC) the RAM read-back probe of dc_g1
 [ -n "$DBG_VID" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_VID=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC) the video read-out observation (late pixels, waits) in place of the read-back figures

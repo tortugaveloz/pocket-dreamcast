@@ -500,7 +500,11 @@ module core_top (
   synch_3 #(.WIDTH(4)) u_pset ({dpd74, stk74}, {set_dpd, set_stk}, clk);
   wire [3:0] pm_dpad;
   wire [7:0] pm_jx, pm_jy;
+`ifdef DBG_FEED
+  assign pm_dpad = {k1_b[0], k1_b[1], k1_b[2], k1_b[3]}; assign pm_jx = 8'h80; assign pm_jy = 8'h80;      // (the debug build: no pad mapping, the area goes to the overlay)
+`else
   dc_padmap u_padmap (.clk(clk), .key(k1_b), .joy(j1_b), .stk(set_stk), .dpd(set_dpd), .dpad(pm_dpad), .jx(pm_jx), .jy(pm_jy));
+`endif
   wire dc_up = pm_dpad[3], dc_down = pm_dpad[2], dc_left = pm_dpad[1], dc_right = pm_dpad[0];
   wire [15:0] pad_btn_dc = {4'b0000, dc_d, dc_x, dc_y, dc_z, dc_right, dc_left, dc_down, dc_up, dc_start, dc_a, dc_b, dc_c};
   wire [7:0] pad_lt = k1_b[8] ? 8'hFF : t1_b[7:0];            // L1 or the analog trigger
@@ -590,7 +594,15 @@ module core_top (
   always @(posedge clk_vid) rv_s <= {rv_s[2:0], rst_n};
   wire rst_n_vid = rv_s[3];
   wire vf_rd;
-`ifdef DBG_AUD
+`ifdef DBG_FEED
+  // (debug build, DBG_FEED) the disc supply's state (dc_pocket dbg_d) as one row of 32 squares at the top left of the picture, white = 1, the first at the left:
+  //   16 the drive's packets (dc_g1), then {disc present, job state (3), command state (3), the last command failed, the commands issued (7, up to 127), 1 spare}
+  wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
+  dc_overlay #(.N(32), .H(8), .W(32)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
+                    .data(dbg_d), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+  wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
+  wire [23:0] v_rgb = o_rgb_w;
+`elsif DBG_AUD
   // The sound block's eight flags (aica_top dbg_f) as squares at the top left of the picture: one row of eight, white = set, the first at the left:
   // 0 sample valid, 1 a sample that is not 0, 2 the sound CPU's reset released, 3 256 fetches of the sound CPU, 4 its fast interrupt,
   // 5 a write by it, 6 a write by the main CPU into the sound RAM, 7 a channel read the sound RAM (so a channel plays)
