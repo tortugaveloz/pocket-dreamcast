@@ -108,6 +108,12 @@ around the protocol, so that the missing part is a single state machine behind a
   the high-density area at LBA 45000 is zeros). Bench `sim/mem/tb_discfeed.cpp` (`make discfeed`, 8 mutations in `tools/mem_mutations.txt`),
   `tools/test_disc_image.py`. A command for all the sectors of a request (up to 64, split at the ring's wrap; the ring is contiguous, 2352 bytes a slot, like the file), repeated up to three times on an error. (The first version made a command a sector with a stride of 4096: the BIOS restarted the drive's initialisation after the first read, 7 sectors, and gave the disc up: too slow for its timeout.)
   **Not yet run on the board.**
+  **Redump dumps as they are (2026-12-06)**: the core's first data slot is now "Game", an instance JSON (`tools/make_disc_json.py <cue>`): it
+  names the dump's .bin files (data slots 2-16, one a track, `deferload`) and carries the disc's layout as memory writes (a track table at bridge
+  address 0x05000000: the file's first LBA, area, audio or data, INDEX 01, sectors). `dc_discfeed` takes the table from the bridge's writes,
+  makes the information block from it (the words `make_disc_image.py` writes, given to the loader as if the bridge had written them) and
+  reads each sector from its track's file. JSON in `/Assets/dreamcast/tortuga.Dreamcast/`, the .bin files in `/Assets/dreamcast/common/<game>/`.
+  The .dcimg slot is gone (a dump's high-density track is the whole area, 1.19 GB, so a dump takes what the disc's two areas take).
   Latency: an SD read of 64 sectors is in the milliseconds; the console's drive seeks in tens of ms, so software cannot tell.
 * **The gap**: with the protocol known, `gd_cmd` is about 300 lines (command decode, 10 byte-count/interrupt-reason sequences, TOC from the table
   file, REQ_STAT/REQ_SES/CD_INFO canned from it); with only the BIOS system calls (KallistiOS) one could instead **replace the BIOS's GD
@@ -144,6 +150,10 @@ Files of a Pocket core (all but the SoC are the framework's and MIRLO64's, MIT, 
 * **Controller**: APF `cont1_key[15:0]` (dpad, A, B, X, Y, L1, R1, L2, R2, L3, R3, select, start) and `cont1_joy`/`cont1_trig`: Dreamcast A <- Pocket B, B <- A, X <- Y, Y <- X (physical layout),
   Start <- Start, triggers: L2/R2 digital 0 or 255 (`cont1_trig` when the controller has analog triggers), sticks 0x80 +- joy. The mapping is a table in the top
   (`pad_*` of `dc_pocket`), synchronised to the 100 MHz clock.
+  **Stick and D-pad settings** (`interact.json`, as the Mirlo 64 core's; `rtl/soc/dc_padmap.sv`, bench `sim/pad`): *Stick* (the Dreamcast's analog stick) is the D-pad keys, the left stick, the
+  right stick (default) or none; *D-pad* is none, the D-pad keys (default), the left or the right stick (past 64 of 127 from the centre). The Pocket writes them at 0x10000100 / 0x10000104
+  (`core_top.sv`). The stick bytes are believed only of a dock pad of type 3 (with analog), or of type 2 unless they are all 0x00 or 0xFF; with a stick chosen, any other pad (the Pocket's own controls,
+  which send bytes that do not decode) and a stick inside its dead zone (12) give the D-pad keys as the stick, as Mirlo 64 does.
 * **Video**: `vid_ce` is 27/100 of the system clock (3 or 4 clocks apart): the Pocket needs a pixel clock. Two crossings are possible: (a) a 4-entry async FIFO
   from (clk 100, `vid_ce`) to the 27 MHz PLL clock (both clocks derive from the same reference, so the rates match on average and the FIFO never over- or underflows
   once started; on a rare underflow repeat the last pixel), or (b) pulse `video_rgb_clock` from `vid_ce`; (a) is the safe one, (b) needs the board to

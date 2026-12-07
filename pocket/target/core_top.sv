@@ -489,7 +489,19 @@ module core_top (
   // (Pocket B below = A, Pocket A right = B, Pocket Y left = X, Pocket X above = Y)
   wire dc_a = k1_b[5], dc_b = k1_b[4], dc_x = k1_b[7], dc_y = k1_b[6];
   wire dc_c = k1_b[11], dc_z = k1_b[10], dc_d = k1_b[14], dc_start = k1_b[15];
-  wire dc_up = k1_b[0], dc_down = k1_b[1], dc_left = k1_b[2], dc_right = k1_b[3];
+  // the settings "Stick" and "D-pad" (interact.json: the bridge writes 0x10000100 and 0x10000104, clk_74a): which of the Pocket's controls are the
+  // Dreamcast's analog stick and D-pad (dc_padmap)
+  reg [1:0] stk74 = 2'd1, dpd74 = 2'd1;
+  always @(posedge clk_74a) if (bridge_wr && bridge_addr[31:8] == 24'h100001) begin
+    if (bridge_addr[7:2] == 6'd0) stk74 <= bridge_wr_data[1:0];
+    if (bridge_addr[7:2] == 6'd1) dpd74 <= bridge_wr_data[1:0];
+  end
+  wire [1:0] set_stk, set_dpd;
+  synch_3 #(.WIDTH(4)) u_pset ({dpd74, stk74}, {set_dpd, set_stk}, clk);
+  wire [3:0] pm_dpad;
+  wire [7:0] pm_jx, pm_jy;
+  dc_padmap u_padmap (.clk(clk), .key(k1_b), .joy(j1_b), .stk(set_stk), .dpd(set_dpd), .dpad(pm_dpad), .jx(pm_jx), .jy(pm_jy));
+  wire dc_up = pm_dpad[3], dc_down = pm_dpad[2], dc_left = pm_dpad[1], dc_right = pm_dpad[0];
   wire [15:0] pad_btn_dc = {4'b0000, dc_d, dc_x, dc_y, dc_z, dc_right, dc_left, dc_down, dc_up, dc_start, dc_a, dc_b, dc_c};
   wire [7:0] pad_lt = k1_b[8] ? 8'hFF : t1_b[7:0];            // L1 or the analog trigger
   wire [7:0] pad_rt = k1_b[9] ? 8'hFF : t1_b[15:8];
@@ -559,7 +571,7 @@ module core_top (
       .info_tgl(info_tgl), .t_read(target_dataslot_request), .t_id(target_dataslot_id), .t_off(target_dataslot_slotoffset),
       .t_addr(target_dataslot_bridgeaddr), .t_len(target_dataslot_length), .t_done(target_dataslot_done), .t_err(target_dataslot_err),
       .pad_btn(pad_btn_dc), .pad_lt(pad_lt), .pad_rt(pad_rt),
-      .pad_jx(8'h80), .pad_jy(8'h80), .pad_j2x(8'h80), .pad_j2y(8'h80),   // (the sticks are held at rest: the Pocket's cont1_joy bytes do not decode as 8-bit offset-binary values -- measured on 2026-11-28, x = 264 * deflection wrapped at 8 bits, neutral lx 0x00 / ly 0x80 -- and the character wheel of Sonic Adventure spun by itself; the D-pad works. To do: decode the format, then pass them again)
+      .pad_jx(pm_jx), .pad_jy(pm_jy), .pad_j2x(8'h80), .pad_j2y(8'h80),   // (the stick from dc_padmap: the stick bytes are believed only of a dock pad with analog -- the Pocket's own controls send none that decode, and the character wheel of Sonic Adventure spun by itself on them)
       // The Pocket's calendar is NOT loaded into the console's clock (rtc_set is held low): the flash image (dc_flash.bin) stores the date
       // 2001-01-01, the BIOS takes a clock earlier than that stored date, or later than it by about a year or more, as unset and asks for the date
       // at every start (measured with the reference emulator: -60 s fails, +30 days passes, +1 year fails), and the clock starts at that date.
@@ -759,11 +771,22 @@ module core_top (
 
   dc_resamp u_resamp (.clk(clk), .rst(!rst_n), .in_valid(aud_valid), .in_l(aud_l), .in_r(aud_r),
                       .out_valid(rs_valid), .out_l(rs_l), .out_r(rs_r));
+`ifdef DBG_PCAUD
+  // (profiling build, DBG_PCAUD: no sound out; each 48 kHz sample carries the last retiring pc of the CPU (CPU_PCOUT netlist):
+  //  left = pc[16:1], right = {pc[23:17], 1, left[7:0] ^ left[15:8]}; tools/pc_audio.py makes a profile from a capture of the HDMI audio)
+  reg  [23:1] pa_pc = 23'd0;
+  always @(posedge clk) if (dbg_ret != 2'd0) pa_pc <= dbg_pc[23:1];
+  wire [15:0] pa_l = pa_pc[16:1];
+  wire [15:0] pa_r = {pa_pc[23:17], 1'b1, pa_l[7:0] ^ pa_l[15:8]};
+  wire [31:0] au_bus = {pa_l, pa_r};
+`else
+  wire [31:0] au_bus = {rs_l, rs_r};
+`endif
   audio audio (
       .clk_74b(clk_74b),
       .clk_sys(clk),
       .reset(!rst_n),
-      .audio_bus_in({rs_l, rs_r}),
+      .audio_bus_in(au_bus),
       .audio_bus_wr(rs_valid),
       .audio_playback_en(play),
       .audio_flush(1'b0),

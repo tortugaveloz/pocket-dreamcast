@@ -59,6 +59,10 @@ module sh4_cpu (
     .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready, .ret_n(), .dbg_pc(), .dbg_st(), .trc_v(), .trc_pc());
 endmodule
 EOF
+# CPU_PCOUT=1: the netlist also gives the retiring instruction's pc (ret_n, dbg_pc: OBS on, the other observation outputs left out), for a profile
+if [ -n "$CPU_PCOUT" ]; then
+  sed -i -e 's/  input  logic        wr_ready);/  input  logic        wr_ready, output logic [1:0] ret_n, output logic [31:0] dbg_pc);/' -e "s/\.OBS(1'b0)/.OBS(1'b1)/" -e 's/\.ret_n(), \.dbg_pc()/.ret_n, .dbg_pc/' sh4_cpu.sv
+fi
 printf 'create_clock -name clk -period 10.0 [get_ports clk]\n' > p.sdc
 {
   echo 'set_global_assignment -name FAMILY "Cyclone V"'
