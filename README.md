@@ -86,6 +86,10 @@ tools/sta_ends.sh <fit dir>                                       # worst slack 
 tools/gpu_fits.sh isp_tile "L=4 AUTOSORT=1" isp_L4A1             # a GPU block (rtl/gpu, quartus/gpu.sdc), seeds 1-2
 ```
 
+### Nightly builds
+
+Every night at 00:00 (Europe/Madrid) the default branch is built with the fit recorded in `tools/nightly.env` (the seed is not searched for) and, if that compile closes timing in every analysis, published as an artifact of the [Nightly workflow](https://github.com/tortugaveloz/pocket-dreamcast/actions/workflows/nightly.yml), kept for two weeks: a zip to unpack onto the SD card's root, like a release. `tools/nightly.sh` is that build, and it can be run by hand (it needs Quartus and `QUARTUS_BIN`). It can also be run by hand on any branch (Actions > Nightly > Run workflow). When the sources change so that the recorded seed no longer closes, the nightly fails and a seed sweep (`tools/pocket_batch.sh`) is due; the seed that closes goes into `tools/nightly.env`. The workflow uses Quartus Prime Lite 23.1 in a container, the recorded fit was measured with Standard 25.1. A nightly is the tree of that day: it has not been tried on a Pocket the way a release has.
+
 ## Prior art looked at
 
 * The SH-2 core under `pocket_saturn_core/src/fpga/rtl/SH` (from Saturn_MiSTer, no licence file upstream): only
