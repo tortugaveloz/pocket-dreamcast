@@ -55,22 +55,23 @@ module dc_discfeed #(
     output logic [31:0] gen_data,
     // runtime disc patches: while a command's sectors hold a patched word, its place in the ring and its old and new values (to dc_loader)
     output logic        pt_on,
-    output logic [23:2] pt_word,
-    output logic [31:0] pt_old,
-    output logic [31:0] pt_new,
+    output wire  [23:2] pt_word,
+    output wire  [31:0] pt_old,
+    output wire  [31:0] pt_new,
     output wire  [15:0] dbg                     // observation: {disc present, job state, command state, last failed, commands issued (up to 127)}
 );
     // ------------------------------------------------------------------------------------------ clk_74a: the command
     logic        fin, fin_err;
     logic [31:0] j_off_q, j_addr_q, j_len_q;      // (clk domain's, stable while go is up)
     logic        go_q;                          // (clk) the job is up
-    typedef enum logic [2:0] { C_IDLE, C_ASK, C_WAIT0, C_WAIT1, C_FALL, C_GEN, C_GENW } cst_t;
+    typedef enum logic [2:0] { C_IDLE, C_ASK, C_WAIT0, C_WAIT1, C_FALL, C_GEN, C_GENW, C_GENN } cst_t;
     cst_t        cst = C_IDLE;
     logic [2:0]  cn;
     logic        go_sync;
     synch_3 #(.WIDTH(1)) u_go (go_q, go_sync, clk_74a);
     logic        j_gen_q;                       // (clk, stable while go is up) the job is the information block of a track table
     logic [15:0] j_id_q;
+    assign t_id = j_id_q; assign t_off = j_off_q; assign t_addr = j_addr_q; assign t_len = j_len_q;      // (the command's fields are the job's registers: they hold from J_MUL to the next job)
 
     // ------------------------------------------------------------------------------------------ clk_74a: the track table, the information block
     logic        br_p = 1'b0, tk74 = 1'b0;
@@ -90,18 +91,20 @@ module dc_discfeed #(
     logic [1:0]  gs;
     logic [31:0] ib_q;
     always_ff @(posedge clk_74a) ib_q <= ib[gw];
+    assign gen_word = {INFO[23:11], gw}; assign gen_data = ib_q;
     always_ff @(posedge clk_74a) begin
         case (cst)
             C_IDLE:  if (go_sync) begin
                 if (j_gen_q) begin gw <= '0; gs <= '0; cst <= C_GEN; end
-                else begin t_id <= j_id_q; t_off <= j_off_q; t_addr <= j_addr_q; t_len <= j_len_q; t_read <= 1'b1; cn <= '0; cst <= C_ASK; end
+                else begin t_read <= 1'b1; cn <= '0; cst <= C_ASK; end
             end
             // the information block's words 0-263 (dc_g1 reads no further), one every four clocks
             C_GEN:   begin gen_wr <= 1'b0; gs <= gs + 2'd1; if (gs == 2'd2) cst <= C_GENW; end
-            C_GENW:  begin
-                gen_wr <= 1'b1; gen_word <= {INFO[23:11], gw}; gen_data <= ib_q;
-                gs <= '0; gw <= gw + 9'd1;
-                if (gw == 9'd263) begin fin <= 1'b1; fin_err <= 1'b0; cst <= C_FALL; end else cst <= C_GEN;
+            C_GENW:  begin gen_wr <= 1'b1; cst <= C_GENN; end                                   // (the word is written while gw still names it)
+            C_GENN:  begin
+                gen_wr <= 1'b0;
+                if (gw == 9'd263) begin fin <= 1'b1; fin_err <= 1'b0; cst <= C_FALL; end
+                else begin gw <= gw + 9'd1; gs <= '0; cst <= C_GEN; end
             end
             C_ASK:   begin cn <= cn + 3'd1; if (cn == 3'd3) cst <= C_WAIT0; end                   // the edge has to be seen
             C_WAIT0: if (!t_done) begin t_read <= 1'b0; cst <= C_WAIT1; end                       // (the last command's `done` goes low when this one starts)
@@ -110,7 +113,7 @@ module dc_discfeed #(
             default: cst <= C_IDLE;
         endcase
     end
-    initial begin t_read = 1'b0; fin = 1'b0; fin_err = 1'b0; t_id = '0; t_off = '0; t_addr = '0; t_len = '0; gen_wr = 1'b0; end
+    initial begin t_read = 1'b0; fin = 1'b0; fin_err = 1'b0; gen_wr = 1'b0; end
     logic        fin_sync, err_sync;
     synch_3 #(.WIDTH(2)) u_fin ({fin_err, fin}, {err_sync, fin_sync}, clk);
 
@@ -126,8 +129,18 @@ module dc_discfeed #(
     localparam logic [31:0] P_OLD [NP] = '{32'h93192560};
     localparam logic [31:0] P_NEW [NP] = '{32'hA0102560};
 
+    logic [$clog2(NP+1)-1:0] pidx;              // the patch in this command (its word's place, old and new values are constants of the table)
+    function automatic logic [23:2] pword(input int i);
+        logic [31:0] a;
+        a = RING + x2352({22'd0, P_FAD[i][9:0]}) + {20'd0, P_OFF[i]};
+        return a[23:2];
+    endfunction
+    assign pt_word = pword(int'(pidx) % NP);
+    assign pt_old = P_OLD[int'(pidx) % NP];
+    assign pt_new = P_NEW[int'(pidx) % NP];
+
     // ------------------------------------------------------------------------------------------ clk: the job
-    typedef enum logic [3:0] { J_IDLE, J_SECT, J_MUL, J_RUN, J_WFALL, J_DRAIN, J_FIND, J_FCHK, J_SUB } jst_t;
+    typedef enum logic [3:0] { J_IDLE, J_SECT, J_MUL, J_RUN, J_WFALL, J_DRAIN, J_FIND, J_FCHK } jst_t;
     jst_t        jst;
     logic [23:0] fad;
     logic [6:0]  left;
@@ -145,8 +158,9 @@ module dc_discfeed #(
     logic        tkm;                           // (clk) a track table (quasi-static: written before the core runs)
     logic [3:0]  ntk, fk, tk;
     synch_3 #(.WIDTH(5)) u_tk ({tk74, ntk74}, {tkm, ntk}, clk);
-    logic [19:0] tst_q, cst_s;                  // the track looked at's first LBA; the chosen track's
+    logic [19:0] tst_q;                         // the track looked at's first LBA
     always_ff @(posedge clk) tst_q <= tst[fk];
+    wire  [20:0] df = {1'b0, lba[19:0]} - {1'b0, tst_q};      // the sector's place in the track looked at (negative: before it)
     (* multstyle = "dsp" *) logic [19:0] rel;                           // the sector's place in its file
     always_ff @(posedge clk) begin
         tgl_p <= tgl_q;
@@ -165,22 +179,21 @@ module dc_discfeed #(
             J_SECT: begin
                 lba <= {8'd0, fad >= 24'd150 ? fad - 24'd150 : 24'd0};
                 run <= (11'(left) > room) ? room[6:0] : left;
-                fk <= 4'd0; tk <= 4'd0; cst_s <= '0; dly <= '0;
+                fk <= 4'd0; tk <= 4'd0; dly <= '0;
                 jst <= J_FIND;
             end
             // the track: the last whose file starts at or before the sector (the next one's start ends the command)
             J_FIND: begin dly <= dly + 6'd1; if (dly[1]) jst <= J_FCHK; end                 // (the table's word: two clocks)
             J_FCHK: begin
                 dly <= '0;
-                if (lba[19:0] >= tst_q) begin
-                    tk <= fk; cst_s <= tst_q;
-                    if (fk + 4'd1 == ntk) jst <= J_SUB; else begin fk <= fk + 4'd1; jst <= J_FIND; end
+                if (!df[20]) begin                                                             // (the first track starts at LBA 0: this is true at least once)
+                    tk <= fk; rel <= df[19:0];
+                    if (fk + 4'd1 == ntk) jst <= J_MUL; else begin fk <= fk + 4'd1; jst <= J_FIND; end
                 end else begin
                     if (20'(run) > tst_q - lba[19:0]) run <= 7'(tst_q - lba[19:0]);
-                    jst <= J_SUB;
+                    jst <= J_MUL;
                 end
             end
-            J_SUB: begin rel <= lba[19:0] - cst_s; jst <= J_MUL; end                   // (a clock of its own: the subtraction, then the multiplication)
             J_MUL: begin                                                               // the sectors of the file are contiguous, the ring's too (2352 bytes a slot)
                 j_off_q  <= {12'd0, rel} * 32'd2352;                                       // (a DSP block: the logic it saves is the core's)
                 j_id_q   <= SLOT + {12'd0, tk}; j_gen_q <= 1'b0;
@@ -190,9 +203,7 @@ module dc_discfeed #(
                 pt_on <= 1'b0;
                 for (int i = 0; i < NP; i++)
                     if (P_FAD[i] >= fad && P_FAD[i] - fad < 24'(run)) begin
-                        logic [31:0] a;
-                        a = RING + x2352({22'd0, P_FAD[i][9:0]}) + {20'd0, P_OFF[i]};
-                        pt_on <= 1'b1; pt_word <= a[23:2]; pt_old <= P_OLD[i]; pt_new <= P_NEW[i];
+                        pt_on <= 1'b1; pidx <= i[$clog2(NP+1)-1:0];
                     end
             end
             J_RUN: if (fin_sync) begin go_q <= 1'b0; bad <= err_sync; jst <= J_WFALL; end

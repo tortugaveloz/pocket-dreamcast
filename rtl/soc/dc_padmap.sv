@@ -8,7 +8,7 @@
 //   controls have no stick; the dock's type 3 pad at rest gives the centre).
 `default_nettype none
 module dc_padmap (
-    input  wire        clk,
+    input  wire        clk,                     // (not used: the outputs follow the inputs, which are the system clock's registers)
     input  wire [31:0] key, joy,
     input  wire [1:0]  stk, dpd,
     output logic [3:0] dpad,                    // up, down, left, right
@@ -27,10 +27,10 @@ module dc_padmap (
     // the stick the D-pad setting names
     wire [7:0] dx = dpd[0] ? joy[23:16] : joy[7:0], dy = dpd[0] ? joy[31:24] : joy[15:8];
     wire       from_stick = dpd[1] && analog;
-    always_ff @(posedge clk) begin
-        jx <= from_pad ? kx : use_stick ? (sxc ? 8'h80 : sx) : 8'h80;
-        jy <= from_pad ? ky : use_stick ? (syc ? 8'h80 : sy) : 8'h80;
-        dpad <= (dpd == 2'd1) ? {k_u, k_d, k_l, k_r}
+    always_comb begin
+        jx = from_pad ? kx : use_stick ? (sxc ? 8'h80 : sx) : 8'h80;
+        jy = from_pad ? ky : use_stick ? (syc ? 8'h80 : sy) : 8'h80;
+        dpad = (dpd == 2'd1) ? {k_u, k_d, k_l, k_r}
               : from_stick    ? {dy[7:6] == 2'b00, dy[7:6] == 2'b11 && dy[5:0] != 6'd0, dx[7:6] == 2'b00, dx[7:6] == 2'b11 && dx[5:0] != 6'd0}
               : 4'b0000;
     end
