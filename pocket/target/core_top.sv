@@ -357,10 +357,10 @@ module core_top (
   wire [31:0] target_buffer_resp_struct = target_dataslot_bridgeaddr;
 
   // The two nonvolatile slots (data.json: "Flash save" and "Memory card", 128 KiB each; docs/vmu.md): the data table is indexed by the slot's place
-  // in data.json (Game 0, Boot ROM 1, Flash 2, Flash save 3, Tracks 4..18, Memory card 19: tools/check_slots.py compares these numbers with the file).
+  // in data.json (Game 0, Boot ROM 1, Flash 2, Flash save 3, Tracks 4..18, Track table 19, Memory card 20: tools/check_slots.py compares these numbers with the file).
   // The host writes the size of a file it loaded; a slot without a file has size 0 and would never be written back, so once the slots are loaded
   // the core writes both sizes (0x20000) into the table: the Pocket reads the two images back through the bridge when the core is quit.
-  localparam [4:0] SLOT_FLASH_SAVE = 5'd3, SLOT_VMU = 5'd19;
+  localparam [4:0] SLOT_FLASH_SAVE = 5'd3, SLOT_VMU = 5'd20;
   reg dt_done = 0, dt_second = 0;
   reg [9:0] datatable_addr = 10'h0;
   reg datatable_wren = 1'b0;

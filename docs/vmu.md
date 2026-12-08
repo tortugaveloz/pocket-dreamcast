@@ -25,7 +25,7 @@ Flash so that it loads over it; the Memory card is the last).
 
 * The data table (Pocket's BRAM, indexed by a slot's place in data.json, size at entry place * 2 + 1): the host writes the size of a file it loaded; a slot
   with no file has size 0 and would not be written back. `core_top` writes 0x20000 for both slots once the slots are loaded (`SLOT_FLASH_SAVE` = 3,
-  `SLOT_VMU` = 19; `tools/check_slots.py` compares these with data.json).
+  `SLOT_VMU` = 20 (after the Track table, id 20); `tools/check_slots.py` compares these with data.json).
 * On shutdown the Pocket reads each nonvolatile slot with bridge reads from the slot's address (bridge address 0x00200000 and 0x00220000, 32-bit words).
   The bridge gives the core until the next read strobe to drive `bridge_rd_data`. `dc_loader` therefore reads, at each rising `bridge_rd` in its
   window, the word at that address from the SDRAM (its read port is client 3 of `dc_bmux`: the loader) and holds the word on `bridge_rd_data`. The address
