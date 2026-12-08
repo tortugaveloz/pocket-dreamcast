@@ -57,28 +57,47 @@ Flash so that it loads over it; the Memory card is the last).
 * The save files' names and folder (APF docs, not tested), that the Pocket flushes both slots, that the order of loading puts the flash save over the factory flash,
   the data-table index rule, the read-back's timing on the bridge, a game's save screen, the BIOS memory-card screen.
 
-## Area: the blocker (measured 2026-12-08)
+## Area (measured 2026-12-08, redesign of the same day)
 
-The design is at the device's limit: `origin/main` (c2b0bcc) fitted with the nightly configuration (`tools/nightly.env`, CPU netlist cached) takes
-**18,228-18,256 ALMs** (seeds 2001-2004; 18,272 for the recorded seed 841) and the Fitter fails above roughly 1,848 LABs, i.e. about 18,300 ALMs
-for this design (every failure says "requires 1855-1874 LABs, device has 1848"). With the changes of this branch:
+The design is at the device's limit. `origin/main` (c2b0bcc), nightly configuration (`tools/nightly.env`, CPU netlist cached): synthesis 27,552 ALUTs / 23,803
+registers; fits of **18,228-18,256 ALMs** (seeds 2001-2004: three fit but none closes timing, -0.64 / -0.31 / -0.10 ns; the fourth needs 1,849 LABs of 1,848;
+only the recorded seed 841, 18,272 ALMs, is clean). A fit fails when it needs more than 1,848 LABs, which for this design is about 18,28x ALMs
+(`ALMs unavailable due to LAB input limits`: about 290 ALMs of the 18,480 are lost to packing at this density).
 
-| build | synthesis (ALUTs / registers) | fits, 8 seeds each | result |
+Synthesis ALUTs of the branch (whole Pocket build, `/tmp` map-only runs, per entity in `area_*.txt`; +-30 of chaos between runs that change nothing in an entity
+(`dc_onchip` went 361 -> 393 with no change in it) makes a single number a guess, so the differences below are of the totals):
+
+| build | ALUTs | registers | vs main |
 |---|---|---|---|
-| origin/main | 27,552 / 23,803 | 18,228-18,256 ALMs (4 seeds) | fits; timing: -0.64, -0.31, -0.10 ns and one incomplete (only seed 841 is recorded clean) |
-| card + flash save + read port (first version) | 27,810 / 24,054 | 18,411-18,527 (seeds 2001-2008) | **8 of 8 fail** (1,865-1,874 LABs) |
-| the same, slimmed (read port without the second copy of the word and address, the location echoed with 10 bits) | 27,756 / 23,972 | not fitted | |
-| `VMU_OFF`: flash save only, no card | 27,681 / 23,940 | 18,320-18,419 (seeds 2011-2018) | **8 of 8 fail** (1,855-1,861 LABs) |
+| origin/main | 27,552 | 23,803 | |
+| first version of this branch (card + flash save, `dc_maple` as of 2026-11-30) | 27,810 | 24,054 | +258 |
+| + loader read port without the second copies, bridge_rd_data folded into core_bridge_cmd, one card counter, bmux halves, Maple's two stored registers dropped | 27,740 | 23,839 | +188 |
+| `VMU_OFF`: flash save only (controller-only host `dc_maple_ctl.sv` = main's), the same other changes | 27,575 | 23,777 | **+23** |
 
-Where the +204 ALUTs of the full build go (per-entity synthesis, `tools/area_map.sh`-style, nightly configuration): the card +174 (`dc_maple` 326 -> about 470), the loader's read port
-+55 before the slimming, `core_top` +34 (the 32-bit read-data mux between the command space and the loader: one LUT a bit), `dc_bmux` +142 with `dc_sdram` -111
-(the Maple master and the loader's read master now have a variable "main RAM / aux" bit: a net +31), the rest noise of +-30.
-Variants measured and not worth keeping: the card without its format sweep (the blank image would then have to be a file on the SD card) saves 9 ALUTs only.
+`dc_maple` alone (standalone `quartus_map`, area): card host 555 ALUTs / 262 registers, controller-only host 349 / 206 (the ctl host without the two registers
+that were dropped: main's is 326 in the whole build). What the card's parts cost inside the 555: the format sweep of an empty card 59, block read 25, memory
+information 19, the screen and clock answers 12, block write 4; the rest (about 436) is the host with its counters. A card is **+190 ALUTs of the +213**
+(flash path +23).
 
-What would make room (synthesis ALUTs of the cut, nightly configuration; none is taken because each changes what a game shows or how fast it runs, and
-the project's rule is that the user decides): `ISP_NOSORT` (no translucent / punch-through layers) -239; `RSCALE` -31; `TP16` -26. The earlier rounds
-(docs/area.md, docs/audio-cuts.md) already took every cut that changes nothing a game shows. The flash save alone needs about 130 ALUTs of that (about 85 ALMs),
-the card another 75-100.
+What changed in the redesign:
 
-To build with the card (the default) or without it: `MACROS="... VMU_OFF"` (tools/pocket_build.sh). No kit was made: no fit of this branch
-fits the device, so nothing was installed or copied anywhere.
+* One 15-bit counter `ca` is the card's word for the format sweep, memory information, block read and block write (was: a base + word adder, a block-write counter,
+  an 11-bit format counter and two address multiplexers), the result address is the write counter (no `recv`, no adder), consecutive descriptor words
+  are read with an incrementer: 57 registers fewer in `dc_maple`.
+* `dc_loader`: the read port holds only the 32-bit word (the address is the bridge's own bus: it keeps its value until the next access, and the answer is due before
+  that), no toggle back: 121 registers -> 39.
+* The loader's window is selected inside `core_bridge_cmd`'s output multiplexer (a 3:1 mux per bit still fits one ALUT): no 32-bit mux in `core_top` (was +34).
+* `dc_bmux` (`DUP`): the high half of a write beat is the low half's for the masters that send one word in both halves (flash writes, Maple's card, the loader).
+* `MAPLE_SPEED` (0x80) and the DMA protection (0x8C) of Maple were registers that only stored what was written (64 flip-flops and their byte-merge logic, -27 ALUTs): the host
+  now accepts the writes and reads 0. The BIOS and KallistiOS only write them (the BIOS boot simulation wrote them four times in 33 M clocks and read them never).
+* The card host as a separate file: `VMU_OFF` instantiates `dc_maple_ctl.sv` (main's host) so that a build without the card pays nothing for it.
+
+Fits (nightly configuration, 8 at a time):
+
+| build | seeds | ALMs | LABs needed (1,848 available) | clean |
+|---|---|---|---|---|
+| first version, card + flash save | 2001-2008 | 18,411-18,527 | 1,865-1,874 | 0 |
+| the same with `OPTIMIZATION_MODE AGGRESSIVE AREA` (4 seeds; main with it: 18,298 / 18,319, 1,851 and 1,856 LABs) | 2021-2024 | 18,373-18,450 | 1,851-1,867 | 0 |
+| card + flash save after the redesign (round 1) | 2101-2108 | 18,368-18,452 | 1,858-1,867 | 0 |
+| fitter options on the same: `ALM_REGISTER_PACKING_EFFORT HIGH`, `FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION NEVER`, `PHYSICAL_SYNTHESIS_MAP_LOGIC_TO_MEMORY_FOR_AREA ON` | 2111-2112 each | 18,439-18,477 | not better | 0 |
+| flash save only (`VMU_OFF`), before dropping Maple's two registers | 2201-2208 | 18,279-18,376 | 1,850-1,860 | 0 |
