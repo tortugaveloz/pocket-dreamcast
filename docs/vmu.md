@@ -1,4 +1,8 @@
-# The memory card, the flash and their saves (branch `vmu`, 2026-12-08)
+# The memory card, the flash and their saves (branch `vmu`, 2026-12-08 / 09)
+
+**Status.** Both are implemented and verified in simulation. The whole Pocket build with both does not fit the device (see Area below): it is `VMU_OFF`, the
+build with the flash save only, that fits at the same density as `origin/main`. Build options: default = card + flash save; `MACROS="... VMU_OFF"` = flash save
+only (the kit script then drops the Memory card slot: `VMU_OFF=1 tools/pocket_kit.sh <build> <kit>`).
 
 What persists on the Pocket, where the bytes live, how the Pocket gets them back, and what was measured. The card itself (commands,
 format, area) is in docs/periph.md 1.2; the loader's read port is in docs/apf.md and rtl/mem/dc_loader.sv.
