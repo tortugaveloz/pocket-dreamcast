@@ -72,7 +72,10 @@ Synthesis ALUTs of the branch (whole Pocket build, `/tmp` map-only runs, per ent
 | origin/main | 27,552 | 23,803 | |
 | first version of this branch (card + flash save, `dc_maple` as of 2026-11-30) | 27,810 | 24,054 | +258 |
 | + loader read port without the second copies, bridge_rd_data folded into core_bridge_cmd, one card counter, bmux halves, Maple's two stored registers dropped | 27,740 | 23,839 | +188 |
-| `VMU_OFF`: flash save only (controller-only host `dc_maple_ctl.sv` = main's), the same other changes | 27,575 | 23,777 | **+23** |
+| `VMU_OFF`: flash save only (controller-only host `dc_maple_ctl.sv` = main's), the same other changes | 27,575 | 23,777 | +23 |
+| + the flash chip's program and erase share one beat register (`dc_sys`) | 27,546 | 23,764 | -6 |
+| + DAR2 and the G2 trigger select of `dc_dma` accepted and not kept: **flash save only, final** | 27,489 | 23,723 | **-63** |
+| the same with the card (`VMU_OFF` off): **card + flash save, final** | 27,693 | 23,785 | **+141** |
 
 `dc_maple` alone (standalone `quartus_map`, area): card host 555 ALUTs / 262 registers, controller-only host 349 / 206 (the ctl host without the two registers
 that were dropped: main's is 326 in the whole build). What the card's parts cost inside the 555: the format sweep of an empty card 59, block read 25, memory
@@ -90,6 +93,10 @@ What changed in the redesign:
 * `dc_bmux` (`DUP`): the high half of a write beat is the low half's for the masters that send one word in both halves (flash writes, Maple's card, the loader).
 * `MAPLE_SPEED` (0x80) and the DMA protection (0x8C) of Maple were registers that only stored what was written (64 flip-flops and their byte-merge logic, -27 ALUTs): the host
   now accepts the writes and reads 0. The BIOS and KallistiOS only write them (the BIOS boot simulation wrote them four times in 33 M clocks and read them never).
+* Registers that only stored what was written and were never used (in the whole build, not only in Maple): `MAPLE_SPEED` / the DMA protection (64 flip-flops),
+  `DAR2` of the DMAC and the G2 trigger select (40): the writes are accepted, a read gives 0. Only the boot code and KallistiOS write them.
+* The flash chip model (`dc_sys`) kept two 14-bit beat registers (erase, program) and a 14-bit end register: one register and a 2-bit sector kind now
+  (a program never runs during an erase: the chip takes no write while it is busy).
 * The card host as a separate file: `VMU_OFF` instantiates `dc_maple_ctl.sv` (main's host) so that a build without the card pays nothing for it.
 
 Fits (nightly configuration, 8 at a time):
