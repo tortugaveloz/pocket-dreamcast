@@ -10,9 +10,10 @@ layout as memory writes the Pocket makes when the instance is loaded (rtl/soc/dc
   The Pocket hands the words of memory_writes to the core with their bytes reversed (measured 2026-12-08 with the DBG_FEED overlay: "data":
   "0x44430003" arrived as 0x03004344), so the JSON carries each word byte-swapped; the addresses are not changed.
 
---bios <file> / --flash <file>: the JSON also names the console's boot ROM (data slot 0) and flash (slot 1) for this game, files of the game's folder (the Pocket does not take
-relative paths: a file in a subfolder, "usa/dc_boot.bin", is fine; one outside the folder is not), so each game boots on the BIOS of its own region without a shared
-/Assets/dreamcast/common/dc_boot.bin (measured 2026-12-08 on the Pocket: Street Fighter III with both in its folder and no common one boots).
+The BIOS: by default the console's boot ROM and flash are the common /Assets/dreamcast/common/dc_boot.bin and dc_flash.bin. --region-bios makes the JSON name the BIOS
+of the disc's own region instead: the area symbols of its IP.BIN (offset 0x30: J, U, E) choose dc_boot_<jp|usa|eu>.bin and dc_flash_<jp|usa|eu>.bin (a disc of several regions:
+the first of U, J, E whose file is in --common <the SD's /Assets/dreamcast/common, if given>, else U; with none of its regions' files there, whichever BIOS is), data_path is the common folder itself (the Pocket takes no relative
+paths: a shared file has to be inside it) and the disc's files are named with their folder (<game>/<file>.bin). --bios <file> / --flash <file> name them by hand.
 
 On the SD card:
   /Assets/dreamcast/tortuga.Dreamcast/<game>.json          this file (the core's Game slot lists the JSON files of that folder)
@@ -40,22 +41,41 @@ def writes(tracks):
     if len(w) > MAXW: raise SystemExit('%d memory writes: the Pocket hangs on more than %d' % (len(w), MAXW))
     return w
 
+def disc_areas(tracks):
+    """the area symbols of the disc's IP.BIN (offset 0x30, J / U / E): the first sector of a track whose user data starts with the signature"""
+    for t in tracks:
+        with open(t['file'], 'rb') as f: d = f.read(2352)
+        i = d.find(b'SEGA SEGAKATANA ')
+        if 0 <= i <= 16: return d[i + 0x30:i + 0x38].decode('ascii', 'replace').replace(' ', '')
+    raise SystemExit('--region-bios: no track starts with an IP.BIN (SEGA SEGAKATANA)')
+
 def main():
     args = [a for a in sys.argv[1:]]
     opt = {}
-    for k in ('--writes', '--info', '--bios', '--flash'):
+    for k in ('--writes', '--info', '--bios', '--flash', '--common'):
         if k in args: i = args.index(k); opt[k] = args[i + 1]; del args[i:i + 2]
+    region = '--region-bios' in args
+    if region: args.remove('--region-bios')
     if not args: raise SystemExit(__doc__)
     cue = args[0]
     game = os.path.splitext(os.path.basename(cue))[0]
     out = args[1] if len(args) > 1 else game + '.json'
     tracks = layout(parse_cue(cue))
     w = writes(tracks)
+    if region:
+        areas = disc_areas(tracks)
+        names = {'J': 'jp', 'U': 'usa', 'E': 'eu'}
+        cand = [c for c in 'UJE' if c in areas] or ['U']
+        def choose(stem):       # the disc's own region first (U, J, E among its areas), else whichever file of that kind the folder has (the BIOS may then refuse the disc), else the first candidate
+            have = lambda c: '--common' in opt and os.path.exists(os.path.join(opt['--common'], '%s_%s.bin' % (stem, names[c])))
+            return '%s_%s.bin' % (stem, names[next((c for c in cand if have(c)), next((c for c in 'UJE' if have(c)), cand[0]))])
+        opt.setdefault('--bios', choose('dc_boot')); opt.setdefault('--flash', choose('dc_flash'))
+        print('area symbols %r: BIOS %s, flash %s' % (areas, opt['--bios'], opt['--flash']))
     inst = {"instance": {
         "magic": "APF_VER_1",
-        "data_path": game + "/",
+        "data_path": "" if region else game + "/",
         "data_slots": [{"id": i, "filename": opt[k]} for i, k in ((0, '--bios'), (1, '--flash')) if k in opt]
-                      + [{"id": 2 + k, "filename": os.path.basename(t['file'])} for k, t in enumerate(tracks)],
+                      + [{"id": 2 + k, "filename": (game + '/' if region else '') + os.path.basename(t['file'])} for k, t in enumerate(tracks)],
         "memory_writes": [{"address": "0x%08X" % a, "data": "0x%08X" % bswap32(v)} for a, v in w]}}
     with open(out, 'w') as f: json.dump(inst, f, indent=4)
     if '--writes' in opt:
