@@ -68,7 +68,7 @@ module dc_dma (
     // (the registers keep only the bits that do something: addresses are 32-byte aligned and below 2^29, lengths below 2^25, the control
     //  registers' defined bits; the rest read as zero. DAR2 is not used by the DMA to Holly: it reads back what is written, 32 bits wide.)
     logic [28:5] sar2s;
-    logic [31:0] dar2;
+    // (DAR2 and the G2 trigger select are accepted and not kept: nothing here uses them and the boot code and KallistiOS only write them; area)
     logic [23:0] tcr2s;
     logic [15:0] chcr2s, dmaors;
     logic [28:5] pv_dsts;
@@ -80,8 +80,7 @@ module dc_dma (
     logic        g_size31;
     logic [24:0] g_sizel;
     wire  [31:0] g_size = {g_size31, 6'd0, g_sizel};     // bit 31 (clear the enable at the end) and the length (the other bits are not kept)
-    logic [7:0]  g_trigs;
-    wire  [31:0] g_g2a = {3'd0, g_g2as, 5'd0}, g_sh4 = {3'd0, g_sh4s, 5'd0}, g_trig = {24'd0, g_trigs};
+    wire  [31:0] g_g2a = {3'd0, g_g2as, 5'd0}, g_sh4 = {3'd0, g_sh4s, 5'd0};
     logic        g_dir, g_en, g_go, g_busy;
     wire pv_hit = h_addr[15:2] == 14'h1A00 || h_addr[15:2] == 14'h1A01 || h_addr[15:2] == 14'h1A02;       // 0x5F6800 / 04 / 08 (the write's)
     wire g2_hit = h_addr[15:5] == 11'h3C0;                                                                // 0x5F7800 - 0x5F781F
@@ -93,13 +92,13 @@ module dc_dma (
         if (pv_rhit) case (h_raddr[3:2]) 2'd0: h_rdata = pv_dst; 2'd1: h_rdata = pv_len; default: h_rdata = {31'd0, pv_busy}; endcase
         else if (g2_rhit) case (h_raddr[4:2])
             3'd0: h_rdata = g_g2a; 3'd1: h_rdata = g_sh4; 3'd2: h_rdata = g_size; 3'd3: h_rdata = {31'd0, g_dir};
-            3'd4: h_rdata = g_trig; 3'd5: h_rdata = {31'd0, g_en}; 3'd6: h_rdata = {31'd0, g_busy}; default: h_rdata = 32'd0;
+            3'd5: h_rdata = {31'd0, g_en}; 3'd6: h_rdata = {31'd0, g_busy}; default: h_rdata = 32'd0;
         endcase
     end
     assign c_hit = c_raddr == 6'd8 || c_raddr == 6'd9 || c_raddr == 6'd10 || c_raddr == 6'd11 || c_raddr == 6'd16;
     always_comb begin
         c_rdata = 32'd0;
-        case (c_raddr) 6'd8: c_rdata = sar2; 6'd9: c_rdata = dar2; 6'd10: c_rdata = tcr2; 6'd11: c_rdata = chcr2; 6'd16: c_rdata = dmaor; default: ; endcase
+        case (c_raddr) 6'd8: c_rdata = sar2; 6'd10: c_rdata = tcr2; 6'd11: c_rdata = chcr2; 6'd16: c_rdata = dmaor; default: ; endcase
     end
     assign dmte2 = chcr2[1] && chcr2[2];
 
@@ -159,7 +158,6 @@ module dc_dma (
                 3'd1: g_sh4s <= merge(g_sh4, h_wdata, h_be) >> 5;
                 3'd2: begin g_size31 <= merge(g_size, h_wdata, h_be) >> 31; g_sizel <= merge(g_size, h_wdata, h_be); end
                 3'd3: if (h_be[0]) g_dir <= h_wdata[0];
-                3'd4: g_trigs <= merge(g_trig, h_wdata, h_be);
                 3'd5: if (h_be[0]) g_en <= h_wdata[0];
                 3'd6: if (h_be[0] && h_wdata[0]) begin g_go <= 1'b1; g_busy <= 1'b1; end
                 default: ;
@@ -168,7 +166,6 @@ module dc_dma (
         // ---- the DMAC's
         if (c_sel && c_we) case (c_addr)
             6'd8:  sar2s <= merge(sar2, c_wdata, c_be) >> 5;
-            6'd9:  dar2 <= merge(dar2, c_wdata, c_be);
             6'd10: tcr2s <= merge(tcr2, c_wdata, c_be);
             6'd11: begin
                 chcr2s <= {chcr_n[15:2], chcr_n[1] & chcr2[1], chcr_n[0]};                     // TE only falls (a 0 written)
@@ -238,7 +235,7 @@ module dc_dma (
             d <= D_IDLE; m_rd_req <= 1'b0; w_req <= 1'b0; s_req <= 1'b0;
             pe <= 1'b0; infl <= 2'd0; fpend <= 1'b0; fn <= 4'd0; res <= 4'd0;
             pv_go <= 1'b0; pv_busy <= 1'b0; g_go <= 1'b0; g_busy <= 1'b0; g_en <= 1'b0; g_dir <= 1'b0;
-            sar2s <= '0; dar2 <= '0; tcr2s <= '0; chcr2s <= '0; dmaors <= '0; pv_dsts <= '0; pv_lens <= '0; g_g2as <= '0; g_sh4s <= '0; g_size31 <= 1'b0; g_sizel <= '0; g_trigs <= '0;
+            sar2s <= '0; tcr2s <= '0; chcr2s <= '0; dmaors <= '0; pv_dsts <= '0; pv_lens <= '0; g_g2as <= '0; g_sh4s <= '0; g_size31 <= 1'b0; g_sizel <= '0;
         end
     end
 endmodule
