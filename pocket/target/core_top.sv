@@ -467,7 +467,11 @@ module core_top (
     else if (slots_done && !dt_done) begin
       datatable_wren <= 1'b1; datatable_data <= 32'h0002_0000;
       datatable_addr <= {4'd0, dt_second ? SLOT_VMU : SLOT_FLASH_SAVE, 1'b1};
+`ifdef VMU_OFF
+      dt_done <= 1'b1;                                   // (no memory card in this build: only the flash save's size)
+`else
       dt_second <= 1'b1; if (dt_second) dt_done <= 1'b1;
+`endif
     end
   end
   // the disc image (a slot the Pocket does not load): its information block is read once the cores starts and again when the slot is reloaded
