@@ -100,3 +100,11 @@ Every night at 00:00 (Europe/Madrid) the default branch is built with the fit re
 * MIRLO64's `rtl/mips/mips_core.sv` and `fpu_n64.sv` and `docs/mips.md` (same author): the fp64-as-fp32 rule and the
   write-through data cache with a store FIFO are taken from there as ideas, not as code.
 * qemu's `target/sh4`: used as an executable reference only (and found wrong in places; see verification.md).
+
+## License
+
+Pocket Dreamcast is released under the [Apache License 2.0](LICENSE). The third-party material it includes keeps its own license: see [NOTICE](NOTICE).
+
+Dreamcast is a trademark of SEGA. This project is not affiliated with or endorsed by SEGA or Analogue.
+
+This development is AI assisted.
