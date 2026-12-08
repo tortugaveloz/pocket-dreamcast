@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""make_disc_json.py <disc.cue> [<out.json>] [--writes f] [--info f] : the Pocket's instance JSON that loads a Redump GD-ROM dump as it is.
+"""make_disc_json.py <disc.cue> [<out.json>] [--region-bios [--common <dir>]] [--bios f] [--flash f] [--per-track] : the Pocket's instance JSON (and files) that load a Redump GD-ROM / CD dump.
 
-The dump's files are not changed: the JSON names them (data slot 2 + k for the cue's track k + 1, up to 10 tracks) and carries the disc's
-layout as memory writes the Pocket makes when the instance is loaded (rtl/soc/dc_discfeed.sv, bridge addresses from 0x05000000, at most 16: a Pocket hung on 17):
-  0x05000000 + 4i         word i of the information block (tools/make_disc_image.py's) where it differs from the core's default
-                          (0xFFFFFFFF in the TOCs' track entries, words 0-98 and 128-226; 0 elsewhere): about 13 words for 3 tracks
-  0x05000800 + 4k         the LBA of track k's file's first sector (not written for track 0 when it is 0: the table's reset value)
-  0x05000FFC              {"DC", the number of tracks}
-  The Pocket hands the words of memory_writes to the core with their bytes reversed (measured 2026-12-08 with the DBG_FEED overlay: "data":
-  "0x44430003" arrived as 0x03004344), so the JSON carries each word byte-swapped; the addresses are not changed.
+The disc's sectors are joined, one .bin for each area (single density: tracks before `REM HIGH-DENSITY AREA`; high density: the rest), in the folder `<out dir>/<game>/`; the disc's layout is
+a 4 KB table file `<game>/<game>.tbl` that the Pocket loads into the core's track table (data slot 20, bridge address 0x05000000, rtl/soc/dc_discfeed.sv):
+  +0x000  the information block's words 0-511 (dc_g1: the TOCs of both areas, disc type, sessions): any number of tracks up to 99 (Bangai-O has 37)
+  +0x800  the LBA of each file's first sector (file k: data slot 2 + k); the sectors of an area are contiguous, so a joined area is placed as its tracks were
+  +0xFFC  {"DC", the number of files}: the mark (without it there is no disc)   (words are little-endian, as the Pocket hands a file's bytes to the core)
+The instance JSON names the files (slots 2, 3) and the table (slot 20) and carries no memory writes (the Pocket hangs on more than 16 of them: the format of the first release, one file
+a track with the table as memory writes, is still --per-track: at most 10 tracks and 16 writes).
 
 The BIOS: by default the console's boot ROM and flash are the common /Assets/dreamcast/common/dc_boot.bin and dc_flash.bin. --region-bios makes the JSON name the BIOS
 of the disc's own region instead: the area symbols of its IP.BIN (offset 0x30: J, U, E) choose dc_boot_<jp|usa|eu>.bin and dc_flash_<jp|usa|eu>.bin (a disc of several regions:
@@ -17,9 +16,8 @@ paths: a shared file has to be inside it) and the disc's files are named with th
 
 On the SD card:
   /Assets/dreamcast/tortuga.Dreamcast/<game>.json          this file (the core's Game slot lists the JSON files of that folder)
-  /Assets/dreamcast/common/<game>/<the cue's .bin files>   the dump, as it is (data_path "<game>/": the folder's name is the cue's)
-The cue itself is not needed on the card. --writes / --info write the memory writes (address, word pairs) and the information block for the bench
-(sim/mem/tb_discfeed.cpp).
+  /Assets/dreamcast/common/<game>/                          the folder this tool wrote (the .bin files and <game>.tbl)
+--writes / --info write the memory writes (address, word pairs) and the information block for the bench (sim/mem/tb_discfeed.cpp).
 """
 import json, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -28,9 +26,10 @@ from make_disc_image import parse_cue, layout, info_block, SEC
 TKB = 0x05000000
 bswap32 = lambda v: int.from_bytes(v.to_bytes(4, 'little'), 'big')      # (what the Pocket does to the data of a memory write)
 MAXT = 10
+TBL_SLOT = 20      # the track table's data slot (data.json: loaded at bridge address 0x05000000)
 MAXW = 16          # the APF documents 32 memory writes; a Pocket hung on 17 (measured 2026-12-07: 16 load)
 
-def writes(tracks):
+def writes(tracks, limit=None):
     """the memory writes: (bridge address, word)"""
     if len(tracks) > MAXT: raise SystemExit('%d tracks: the core takes %d' % (len(tracks), MAXT))
     info = struct.unpack('<1024I', info_block(tracks))
@@ -38,7 +37,7 @@ def writes(tracks):
     w = [(TKB + 4 * i, info[i]) for i in range(264) if info[i] != dflt(i)]
     w += [(TKB + 0x800 + 4 * k, t['lba']) for k, t in enumerate(tracks) if k or t['lba']]      # (track 0's file starts at LBA 0, the table's reset value: no write)
     w.append((TKB + 0xFFC, 0x4443 << 16 | len(tracks)))
-    if len(w) > MAXW: raise SystemExit('%d memory writes: the Pocket hangs on more than %d' % (len(w), MAXW))
+    if len(w) > (MAXW if limit is None else limit): raise SystemExit('%d memory writes: the Pocket hangs on more than %d' % (len(w), MAXW))
     return w
 
 def disc_areas(tracks):
@@ -52,6 +51,8 @@ def disc_areas(tracks):
 def main():
     args = [a for a in sys.argv[1:]]
     opt = {}
+    per_track = '--per-track' in args
+    if per_track: args.remove('--per-track')
     for k in ('--writes', '--info', '--bios', '--flash', '--common'):
         if k in args: i = args.index(k); opt[k] = args[i + 1]; del args[i:i + 2]
     region = '--region-bios' in args
@@ -61,7 +62,7 @@ def main():
     game = os.path.splitext(os.path.basename(cue))[0]
     out = args[1] if len(args) > 1 else game + '.json'
     tracks = layout(parse_cue(cue))
-    w = writes(tracks)
+    w = writes(tracks) if per_track else []
     if region:
         areas = disc_areas(tracks)
         names = {'J': 'jp', 'U': 'usa', 'E': 'eu'}
@@ -71,20 +72,41 @@ def main():
             return '%s_%s.bin' % (stem, names[next((c for c in cand if have(c)), next((c for c in 'UJE' if have(c)), cand[0]))])
         opt.setdefault('--bios', choose('dc_boot')); opt.setdefault('--flash', choose('dc_flash'))
         print('area symbols %r: BIOS %s, flash %s' % (areas, opt['--bios'], opt['--flash']))
-    inst = {"instance": {
-        "magic": "APF_VER_1",
-        "data_path": "" if region else game + "/",
-        "data_slots": [{"id": i, "filename": opt[k]} for i, k in ((0, '--bios'), (1, '--flash')) if k in opt]
-                      + [{"id": 2 + k, "filename": (game + '/' if region else '') + os.path.basename(t['file'])} for k, t in enumerate(tracks)],
-        "memory_writes": [{"address": "0x%08X" % a, "data": "0x%08X" % bswap32(v)} for a, v in w]}}
+    pre = game + '/' if region else ''
+    if per_track:
+        files = [(os.path.basename(t['file']), 2 + k) for k, t in enumerate(tracks)]
+        slots = [{"id": i, "filename": opt[k]} for i, k in ((0, '--bios'), (1, '--flash')) if k in opt] + [{"id": sid, "filename": pre + fn} for fn, sid in files]
+        mem = [{"address": "0x%08X" % a, "data": "0x%08X" % bswap32(v)} for a, v in w]
+    else:
+        bindir = os.path.join(os.path.dirname(os.path.abspath(out)), game); os.makedirs(bindir, exist_ok=True)
+        areas_t = [[t for t in tracks if t['hd'] == hd] for hd in (False, True)]
+        areas_t = [a for a in areas_t if a]
+        lbas, slots = [], [{"id": i, "filename": opt[k]} for i, k in ((0, '--bios'), (1, '--flash')) if k in opt]
+        for n, area in enumerate(areas_t):
+            name = game + ' (Area %d).bin' % (n + 1)
+            with open(os.path.join(bindir, name), 'wb') as o:
+                for t in area:
+                    with open(t['file'], 'rb') as f:
+                        while True:
+                            blk = f.read(1 << 22)
+                            if not blk: break
+                            o.write(blk)
+            lbas.append(area[0]['lba']); slots.append({"id": 2 + n, "filename": pre + name})
+            print('area %d (%s): tracks %d-%d joined into %s, %d sectors from LBA %d' % (n + 1, 'high density' if area[0]['hd'] else 'single density', area[0]['n'], area[-1]['n'], name, sum(t['sectors'] for t in area), area[0]['lba']))
+        tbl = bytearray(info_block(tracks)[:0x800]) + bytearray(0x800)
+        for k, l in enumerate(lbas): struct.pack_into('<I', tbl, 0x800 + 4 * k, l)
+        struct.pack_into('<I', tbl, 0xFFC, 0x4443 << 16 | len(lbas))
+        with open(os.path.join(bindir, game + '.tbl'), 'wb') as f: f.write(tbl)
+        slots.append({"id": TBL_SLOT, "filename": pre + game + '.tbl'}); mem = []
+    inst = {"instance": {"magic": "APF_VER_1", "data_path": "" if region else game + "/", "data_slots": slots, "memory_writes": mem}}
     with open(out, 'w') as f: json.dump(inst, f, indent=4)
     if '--writes' in opt:
         with open(opt['--writes'], 'wb') as f:
-            for a, v in w: f.write(struct.pack('<II', a, v))
+            for a, v in writes(tracks, 999): f.write(struct.pack('<II', a, v))
     if '--info' in opt:
         with open(opt['--info'], 'wb') as f: f.write(info_block(tracks))
     for t in tracks:
-        print('track %d %s%s: file at LBA %d, INDEX 01 at FAD %d, %d sectors: slot %d' % (t['n'], t['mode'], ' HD' if t['hd'] else '', t['lba'], t['start'] + 150, t['sectors'], 2 + t['n'] - 1))
-    print('%s: copy it to /Assets/dreamcast/tortuga.Dreamcast/, the .bin files to /Assets/dreamcast/common/%s/' % (out, game))
+        print('track %d %s%s: LBA %d, INDEX 01 at FAD %d, %d sectors' % (t['n'], t['mode'], ' HD' if t['hd'] else '', t['lba'], t['start'] + 150, t['sectors']))
+    print('%s: copy it to /Assets/dreamcast/tortuga.Dreamcast/%s' % (out, '' if per_track else ', and the folder %s/ (the .bin files and the .tbl) to /Assets/dreamcast/common/' % game))
 
 if __name__ == '__main__': main()

@@ -29,7 +29,7 @@
 <body>
 <main>
   <h1>Pocket Dreamcast: CHD to .bin + .json</h1>
-  <p class="lead">Turns a Dreamcast disc image in <code>.chd</code> format into the files the Pocket Dreamcast core loads: one <code>.bin</code> per track and the game's <code>.json</code>.
+  <p class="lead">Turns a Dreamcast disc image in <code>.chd</code> format into the files the Pocket Dreamcast core loads: the disc as one <code>.bin</code> for each area, its layout table and the game's <code>.json</code>.
   Everything happens in this page, on your computer: the file is read from your disk and written to your disk (or the SD card). Nothing is uploaded.</p>
 
   <div class="card">
@@ -40,7 +40,7 @@
   <div class="card" id="info" hidden>
     <h2>The disc</h2>
     <dl id="ipinfo"></dl>
-    <table id="tracks"><thead><tr><th>Track</th><th>Type</th><th>Area</th><th>LBA</th><th>Sectors</th><th>.bin size</th></tr></thead><tbody></tbody></table>
+    <table id="tracks"><thead><tr><th>Track</th><th>Type</th><th>Area</th><th>LBA</th><th>Sectors</th><th>Size</th></tr></thead><tbody></tbody></table>
     <div id="discmsg"></div>
   </div>
 
@@ -58,10 +58,11 @@
   <div class="card">
     <h2>Where the files go</h2>
     <pre>/Assets/dreamcast/tortuga.Dreamcast/&lt;game&gt;.json          the game's file (pick it in the core's Game slot)
-/Assets/dreamcast/common/&lt;game&gt;/&lt;game&gt; (Track N).bin     the tracks
+/Assets/dreamcast/common/&lt;game&gt;/&lt;game&gt; (Area N).bin         the disc, one file for each area (single / high density)
+/Assets/dreamcast/common/&lt;game&gt;/&lt;game&gt;.tbl                the disc's layout (loaded into the core's track table)
 /Assets/dreamcast/common/dc_boot_usa.bin, dc_flash_usa.bin    your console's BIOS and flash (also _jp, _eu), as you dumped them</pre>
     <p class="small">The BIOS and the flash are not in this page: use your own console's dumps. With the region option off, the JSON uses the single <code>dc_boot.bin</code> and <code>dc_flash.bin</code> of <code>/Assets/dreamcast/common/</code> instead.
-    The core's disc table takes at most 10 tracks and 16 memory writes: a disc with many audio tracks cannot be loaded yet and this page tells you so.</p>
+    The tracks of an area are joined into one file and the layout goes in a small table file, so a disc can have any number of tracks (up to 99): there is no limit from the disc's audio tracks.</p>
   </div>
 </main>
 <script type="module" src="app.js"></script>

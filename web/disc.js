@@ -97,39 +97,72 @@ export const REGIONS = { J: 'jp', U: 'usa', E: 'eu' };
 // the file names of a track: <game> (Track N).bin, as Redump names them
 export const trackFile = (game, t) => game + ' (Track ' + t.n + ').bin';
 
-// opts: { game, region: bool (BIOS and flash named by the disc's region, files in the common folder), have: Set of the region files known to be on the card (optional) }
+export const TBL_SLOT = 20;
+
+// the disc's files: the tracks of each area joined into one file (the sectors of an area are contiguous in the layout), in the order of the areas
+export function areas(disc) {
+  const out = [];
+  for (const hd of [false, true]) { const ts = disc.tracks.filter((t) => t.hd === hd); if (ts.length) out.push(ts); }
+  return out;
+}
+export const areaFile = (game, n) => game + ' (Area ' + (n + 1) + ').bin';
+
+// the 4 KB track table the Pocket loads at bridge address 0x05000000 (rtl/soc/dc_discfeed.sv): the information block's words 0-511, each file's first LBA from +0x800, the mark at +0xFFC
+export function trackTable(disc) {
+  const t = new Uint8Array(4096), v = new DataView(t.buffer);
+  t.set(infoBlock(disc.tracks).subarray(0, 0x800), 0);
+  const ar = areas(disc);
+  ar.forEach((a, k) => v.setUint32(0x800 + 4 * k, a[0].lba, true));
+  v.setUint32(0xFFC, ((0x4443 << 16) | ar.length) >>> 0, true);
+  return t;
+}
+export const tableFile = (game) => game + '.tbl';
+
+// opts: { game, region: bool (BIOS and flash named by the disc's region, files in the common folder), perTrack: bool (the earlier format: a file a track, the table as memory writes) }
 export function makeJson(disc, opts) {
-  const { tracks, ip } = disc, game = opts.game, w = writes(tracks);
+  const { tracks, ip } = disc, game = opts.game;
   const slots = [];
   let note = '';
   if (opts.region) {
-    const areas = ip ? ip.areas : '', cand = [...'UJE'].filter((c) => areas.includes(c)); if (!cand.length) cand.push('U');
+    const areasStr = ip ? ip.areas : '', cand = [...'UJE'].filter((c) => areasStr.includes(c)); if (!cand.length) cand.push('U');
     const stem = (s) => 'dc_' + s + '_' + REGIONS[cand[0]] + '.bin';
     slots.push({ id: 0, filename: stem('boot') }, { id: 1, filename: stem('flash') });
-    note = 'BIOS ' + stem('boot') + ', flash ' + stem('flash') + ' (the disc is ' + (areas || 'of no known region') + ')';
+    note = 'BIOS ' + stem('boot') + ', flash ' + stem('flash') + ' (the disc is ' + (areasStr || 'of no known region') + ')';
   }
-  tracks.forEach((t, k) => slots.push({ id: 2 + k, filename: (opts.region ? game + '/' : '') + trackFile(game, t) }));
-  const inst = { instance: { magic: 'APF_VER_1', data_path: opts.region ? '' : game + '/', data_slots: slots,
-    memory_writes: w.map(([a, v]) => ({ address: hex(a), data: hex(bswap32(v)) })) } };
+  const pre = opts.region ? game + '/' : '';
+  let mem = [];
+  if (opts.perTrack) {
+    const w = writes(tracks);
+    tracks.forEach((t, k) => slots.push({ id: 2 + k, filename: pre + trackFile(game, t) }));
+    mem = w.map(([a, v]) => ({ address: hex(a), data: hex(bswap32(v)) }));
+  } else {
+    areas(disc).forEach((a, k) => slots.push({ id: 2 + k, filename: pre + areaFile(game, k) }));
+    slots.push({ id: TBL_SLOT, filename: pre + tableFile(game) });
+  }
+  const inst = { instance: { magic: 'APF_VER_1', data_path: opts.region ? '' : game + '/', data_slots: slots, memory_writes: mem } };
   return { json: JSON.stringify(inst, null, 4), note };
 }
 
-// every track's sectors (2352 bytes, no subcode) through sink.openFile(name) -> { write(Uint8Array), close() }
-export async function exportTracks(chd, disc, game, sink, progress = () => {}) {
+// the disc's files through sink.openFile(name) -> { write(Uint8Array), close() }: each area's tracks joined into one file, and the track table
+export async function exportDisc(chd, disc, game, sink, progress = () => {}) {
   const total = disc.tracks.reduce((s, t) => s + t.sectors, 0);
   let done = 0;
-  for (const t of disc.tracks) {
-    const out = await sink.openFile(trackFile(game, t));
-    const per = chd.hunkBytes / FRAME, BATCH = 256;
-    let buf = new Uint8Array(BATCH * SEC), n = 0;
-    for (let k = 0; k < t.sectors; k++) {
-      const f = await chd.frame(t.chdStart + k);
-      buf.set(f.subarray(0, SEC), n * SEC);
-      if (++n === BATCH) { await out.write(buf.slice(0, n * SEC)); n = 0; }
-      if (++done % 2000 === 0) progress(done / total, t);
+  const ar = areas(disc);
+  for (let n = 0; n < ar.length; n++) {
+    const out = await sink.openFile(areaFile(game, n));
+    const BATCH = 256;
+    let buf = new Uint8Array(BATCH * SEC), k = 0;
+    for (const t of ar[n]) {
+      for (let i = 0; i < t.sectors; i++) {
+        const f = await chd.frame(t.chdStart + i);
+        buf.set(f.subarray(0, SEC), k * SEC);
+        if (++k === BATCH) { await out.write(buf.slice(0, k * SEC)); k = 0; }
+        if (++done % 2000 === 0) progress(done / total, t);
+      }
     }
-    if (n) await out.write(buf.slice(0, n * SEC));
+    if (k) await out.write(buf.slice(0, k * SEC));
     await out.close();
   }
+  const tb = await sink.openFile(tableFile(game)); await tb.write(trackTable(disc)); await tb.close();
   progress(1, null);
 }

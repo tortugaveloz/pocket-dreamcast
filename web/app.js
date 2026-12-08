@@ -1,7 +1,7 @@
 // app.js : the page's logic. A CHD is read in place (File.slice), decoded a hunk at a time, and the track files are written to a folder the user picks
 // (File System Access API) or offered as downloads. No network use at all.
 import { Chd } from './chd.js';
-import { readDisc, makeJson, exportTracks, trackFile, SEC, MAXT } from './disc.js';
+import { readDisc, makeJson, exportDisc, areas } from './disc.js';
 
 const $ = (id) => document.getElementById(id);
 let chd = null, disc = null, jsonOk = null, fileName = '';
@@ -36,7 +36,7 @@ function show() {
   tb.textContent = '';
   for (const t of disc.tracks) {
     const tr = document.createElement('tr');
-    for (const v of [t.n, t.mode, t.hd ? 'high density' : 'single density', t.lba, t.sectors, mb(t.sectors * SEC)]) { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); }
+    for (const v of [t.n, t.mode, t.hd ? 'high density' : 'single density', t.lba, t.sectors, mb(t.sectors * 2352)]) { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); }
     tb.appendChild(tr);
   }
   for (const w of disc.warnings) msg($('discmsg'), 'warn', w);
@@ -51,7 +51,7 @@ function update() {
   try { jsonOk = makeJson(disc, { game: clean($('game').value), region: $('region').checked }); $('save').disabled = $('dl').disabled = false; $('regionhelp').textContent = jsonOk.note; }
   catch (e) {
     jsonOk = null; $('save').disabled = $('dl').disabled = true; $('regionhelp').textContent = '';
-    msg($('outmsg'), 'bad', 'This disc cannot be loaded by the core yet: ' + e.message + '. The core\'s table holds ' + MAXT + ' tracks and 16 memory writes.');
+    msg($('outmsg'), 'bad', 'This disc cannot be loaded: ' + e.message);
   }
   $('save').hidden = !window.showDirectoryPicker;
 }
@@ -63,8 +63,8 @@ async function run(sink) {
   $('save').disabled = $('dl').disabled = true; $('outmsg').textContent = '';
   try {
     await sink.writeJson(game + '.json', json);
-    await exportTracks(chd, disc, game, sink, (f) => { p.value = f; });
-    msg($('outmsg'), 'ok', 'Done: ' + game + '.json and ' + disc.tracks.length + ' track files. ' + sink.where);
+    await exportDisc(chd, disc, game, sink, (f) => { p.value = f; });
+    msg($('outmsg'), 'ok', 'Done: ' + game + '.json, ' + areas(disc).length + ' disc file(s) and the track table. ' + sink.where);
   } catch (e) { msg($('outmsg'), 'bad', e.message); }
   $('save').disabled = $('dl').disabled = false; p.hidden = true;
 }
