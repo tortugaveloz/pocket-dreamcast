@@ -1,6 +1,6 @@
 # The CHD page (`web/`)
 
-A static page (no server, no build) that turns a Dreamcast `.chd` into what the core loads: the disc as one `.bin` for each area (single / high density), a 4 KB track table (`<game>.tbl`) and the game's `.json`. It runs entirely in the
+A static page (no server, no build) that turns a Dreamcast `.chd` into what the core loads: the disc's tracks as Redump has them (a `.bin` a track and a `<game>.cue`) for a disc of up to 15 tracks, or joined into one `.bin` for each area (single / high density) for a disc with more (the core's file table holds 15 files), a 4 KB track table (`<game>.tbl`) and the game's `.json`. It runs entirely in the
 browser: the file is read in place (`File.slice`), decoded a hunk at a time and written to the folder the user picks on the SD card (File System Access API,
 Chromium browsers) or offered as downloads. Nothing is uploaded; the only code it loads is in `web/` (`vendor/` holds fflate and fzstd, MIT).
 
@@ -20,3 +20,7 @@ The track table is a data slot (id 20, bridge address 0x05000000) the Pocket loa
 GitHub Pages does not take this repository while it is private (the API answers 422, "your current plan does not support GitHub Pages for this repository"): once it is public, enable Pages (Settings > Pages > Source: GitHub Actions) and run `.github/workflows/pages.yml` by hand; the page is then https://tortugaveloz.github.io/pocket-dreamcast/.
 
 The area files of Bangai-O's single-density area written by the page in Chromium are byte-identical (SHA-256) to tracks 1 + 2 of the node export; the JSON and the track table are byte-identical to what `make_disc_json.py` writes for the same disc.
+
+## Beyond 15 tracks with the disc's own files (not built)
+
+The Pocket's instance JSON names at most 32 data slots, so a disc of 37 tracks (Bangai-O) cannot have one file a track through data slots: the core would have to open the files by path itself, with the target command 0x0192 ("Open new file into data slot", a 256-byte path plus flags in a struct the Pocket reads from the core's bridge address space) into one deferload slot, as the cue-reader cores do. It needs, in the bitstream: the path table (a data slot loaded into the SDRAM aux space, 99 entries of 264 bytes), a bridge read port on that memory (the VMU branch has one), a file-index search for 99 entries and the open sequence in `dc_discfeed` before a read that crosses into another track. Until then, joined area files are the way for those discs.

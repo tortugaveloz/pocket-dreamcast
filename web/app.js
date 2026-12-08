@@ -1,7 +1,7 @@
 // app.js : the page's logic. A CHD is read in place (File.slice), decoded a hunk at a time, and the track files are written to a folder the user picks
 // (File System Access API) or offered as downloads. No network use at all.
 import { Chd } from './chd.js';
-import { readDisc, makeJson, exportDisc, areas } from './disc.js';
+import { readDisc, makeJson, exportDisc, areas, autoMode, MAXF } from './disc.js';
 
 const $ = (id) => document.getElementById(id);
 let chd = null, disc = null, jsonOk = null, fileName = '';
@@ -9,6 +9,7 @@ const msg = (el, cls, text) => { const d = document.createElement('div'); d.clas
 const clean = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim();
 const mb = (n) => n >= 1 << 30 ? (n / (1 << 30)).toFixed(2) + ' GB' : (n / (1 << 20)).toFixed(1) + ' MB';
 
+const curMode = () => ($('keep').checked ? 'tracks' : 'merge');
 const drop = $('drop'), fileInput = $('file');
 drop.addEventListener('click', () => fileInput.click());
 drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
@@ -42,29 +43,31 @@ function show() {
   for (const w of disc.warnings) msg($('discmsg'), 'warn', w);
   if (!ip) msg($('discmsg'), 'warn', 'No IP.BIN (the "SEGA SEGAKATANA" boot sector) was found.');
   $('game').value = clean(fileName.replace(/\.chd$/i, ''));
+  $('keep').checked = disc.tracks.length <= MAXF; $('keep').disabled = disc.tracks.length > MAXF;
+  $('keephelp').textContent = disc.tracks.length > MAXF ? 'This disc has ' + disc.tracks.length + ' tracks: the core takes up to ' + MAXF + ' files, so the tracks of each area are joined.' : '';
   $('info').hidden = false; $('opts').hidden = false;
   update();
 }
 
 function update() {
   $('outmsg').textContent = '';
-  try { jsonOk = makeJson(disc, { game: clean($('game').value), region: $('region').checked }); $('save').disabled = $('dl').disabled = false; $('regionhelp').textContent = jsonOk.note; }
+  try { jsonOk = makeJson(disc, { game: clean($('game').value), region: $('region').checked, mode: curMode() }); $('save').disabled = $('dl').disabled = false; $('regionhelp').textContent = jsonOk.note; }
   catch (e) {
     jsonOk = null; $('save').disabled = $('dl').disabled = true; $('regionhelp').textContent = '';
     msg($('outmsg'), 'bad', 'This disc cannot be loaded: ' + e.message);
   }
   $('save').hidden = !window.showDirectoryPicker;
 }
-$('game').addEventListener('input', update); $('region').addEventListener('change', update);
+$('game').addEventListener('input', update); $('region').addEventListener('change', update); $('keep').addEventListener('change', update);
 
 async function run(sink) {
-  const game = clean($('game').value), { json } = makeJson(disc, { game, region: $('region').checked });
+  const game = clean($('game').value), { json } = makeJson(disc, { game, region: $('region').checked, mode: curMode() });
   const p = $('prog'); p.hidden = false; p.value = 0;
   $('save').disabled = $('dl').disabled = true; $('outmsg').textContent = '';
   try {
     await sink.writeJson(game + '.json', json);
-    await exportDisc(chd, disc, game, sink, (f) => { p.value = f; });
-    msg($('outmsg'), 'ok', 'Done: ' + game + '.json, ' + areas(disc).length + ' disc file(s) and the track table. ' + sink.where);
+    await exportDisc(chd, disc, game, sink, (f) => { p.value = f; }, curMode());
+    msg($('outmsg'), 'ok', 'Done: ' + game + '.json, ' + (curMode() === 'tracks' ? disc.tracks.length + ' track files, ' + game + '.cue' : areas(disc).length + ' joined disc file(s)') + ' and the track table. ' + sink.where);
   } catch (e) { msg($('outmsg'), 'bad', e.message); }
   $('save').disabled = $('dl').disabled = false; p.hidden = true;
 }

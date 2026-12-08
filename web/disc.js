@@ -108,17 +108,33 @@ export function areas(disc) {
 export const areaFile = (game, n) => game + ' (Area ' + (n + 1) + ').bin';
 
 // the 4 KB track table the Pocket loads at bridge address 0x05000000 (rtl/soc/dc_discfeed.sv): the information block's words 0-511, each file's first LBA from +0x800, the mark at +0xFFC
-export function trackTable(disc) {
+export function trackTable(disc, mode = autoMode(disc)) {
   const t = new Uint8Array(4096), v = new DataView(t.buffer);
   t.set(infoBlock(disc.tracks).subarray(0, 0x800), 0);
-  const ar = areas(disc);
-  ar.forEach((a, k) => v.setUint32(0x800 + 4 * k, a[0].lba, true));
-  v.setUint32(0xFFC, ((0x4443 << 16) | ar.length) >>> 0, true);
+  const first = mode === 'tracks' ? disc.tracks.map((x) => x.lba) : areas(disc).map((a) => a[0].lba);       // the first sector of each file
+  first.forEach((l, k) => v.setUint32(0x800 + 4 * k, l, true));
+  v.setUint32(0xFFC, ((0x4443 << 16) | first.length) >>> 0, true);
   return t;
+}
+// a disc of up to MAXF tracks is written as its own tracks (Redump's layout: a .bin a track); more tracks are joined by area
+export const MAXF = 15;
+export const autoMode = (disc) => (disc.tracks.length <= MAXF ? 'tracks' : 'merge');
+// a standard cue sheet of the tracks written as separate files (REM HIGH-DENSITY AREA as Redump writes it for a GD-ROM)
+export function cueText(disc, game) {
+  const L = [], f2 = (n) => String(n).padStart(2, '0');
+  let hd = false;
+  for (const t of disc.tracks) {
+    if (t.n === 1 || (t.hd && !hd)) L.push(t.hd ? 'REM HIGH-DENSITY AREA' : 'REM SINGLE-DENSITY AREA');
+    hd = hd || t.hd;
+    L.push('FILE "' + trackFile(game, t) + '" BINARY', '  TRACK ' + f2(t.n) + ' ' + t.mode);
+    if (t.pregap) { const p = t.pregap; L.push('    INDEX 00 00:00:00', '    INDEX 01 ' + f2(Math.floor(p / 4500)) + ':' + f2(Math.floor(p / 75) % 60) + ':' + f2(p % 75)); }
+    else L.push('    INDEX 01 00:00:00');
+  }
+  return L.join('\n') + '\n';
 }
 export const tableFile = (game) => game + '.tbl';
 
-// opts: { game, region: bool (BIOS and flash named by the disc's region, files in the common folder), perTrack: bool (the earlier format: a file a track, the table as memory writes) }
+// opts: { game, region: bool (BIOS and flash named by the disc's region, files in the common folder), mode: 'tracks' | 'merge' | 'writes' (default: the disc's own tracks up to MAXF of them, else joined by area; 'writes' is the earlier format, the table as memory writes) }
 export function makeJson(disc, opts) {
   const { tracks, ip } = disc, game = opts.game;
   const slots = [];
@@ -131,28 +147,30 @@ export function makeJson(disc, opts) {
   }
   const pre = opts.region ? game + '/' : '';
   let mem = [];
-  if (opts.perTrack) {
+  const mode = opts.mode || autoMode(disc);
+  if (mode === 'writes') {
     const w = writes(tracks);
     tracks.forEach((t, k) => slots.push({ id: 2 + k, filename: pre + trackFile(game, t) }));
     mem = w.map(([a, v]) => ({ address: hex(a), data: hex(bswap32(v)) }));
   } else {
-    areas(disc).forEach((a, k) => slots.push({ id: 2 + k, filename: pre + areaFile(game, k) }));
+    if (mode === 'tracks') tracks.forEach((t, k) => slots.push({ id: 2 + k, filename: pre + trackFile(game, t) }));
+    else areas(disc).forEach((a, k) => slots.push({ id: 2 + k, filename: pre + areaFile(game, k) }));
     slots.push({ id: TBL_SLOT, filename: pre + tableFile(game) });
   }
   const inst = { instance: { magic: 'APF_VER_1', data_path: opts.region ? '' : game + '/', data_slots: slots, memory_writes: mem } };
   return { json: JSON.stringify(inst, null, 4), note };
 }
 
-// the disc's files through sink.openFile(name) -> { write(Uint8Array), close() }: each area's tracks joined into one file, and the track table
-export async function exportDisc(chd, disc, game, sink, progress = () => {}) {
+// the disc's files through sink.openFile(name) -> { write(Uint8Array), close() }: the tracks as they are (a .bin a track and a cue sheet) or each area's tracks joined into one file, and the track table
+export async function exportDisc(chd, disc, game, sink, progress = () => {}, mode = autoMode(disc)) {
   const total = disc.tracks.reduce((s, t) => s + t.sectors, 0);
   let done = 0;
-  const ar = areas(disc);
-  for (let n = 0; n < ar.length; n++) {
-    const out = await sink.openFile(areaFile(game, n));
+  const groups = mode === 'tracks' ? disc.tracks.map((t) => [t]) : areas(disc);
+  for (let n = 0; n < groups.length; n++) {
+    const out = await sink.openFile(mode === 'tracks' ? trackFile(game, groups[n][0]) : areaFile(game, n));
     const BATCH = 256;
     let buf = new Uint8Array(BATCH * SEC), k = 0;
-    for (const t of ar[n]) {
+    for (const t of groups[n]) {
       for (let i = 0; i < t.sectors; i++) {
         const f = await chd.frame(t.chdStart + i);
         buf.set(f.subarray(0, SEC), k * SEC);
@@ -163,6 +181,7 @@ export async function exportDisc(chd, disc, game, sink, progress = () => {}) {
     if (k) await out.write(buf.slice(0, k * SEC));
     await out.close();
   }
-  const tb = await sink.openFile(tableFile(game)); await tb.write(trackTable(disc)); await tb.close();
+  if (mode === 'tracks') { const c = await sink.openFile(game + '.cue'); await c.write(new TextEncoder().encode(cueText(disc, game))); await c.close(); }
+  const tb = await sink.openFile(tableFile(game)); await tb.write(trackTable(disc, mode)); await tb.close();
   progress(1, null);
 }
