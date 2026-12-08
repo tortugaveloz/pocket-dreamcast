@@ -10,6 +10,10 @@ layout as memory writes the Pocket makes when the instance is loaded (rtl/soc/dc
   The Pocket hands the words of memory_writes to the core with their bytes reversed (measured 2026-12-08 with the DBG_FEED overlay: "data":
   "0x44430003" arrived as 0x03004344), so the JSON carries each word byte-swapped; the addresses are not changed.
 
+--bios <file> / --flash <file>: the JSON also names the console's boot ROM (data slot 0) and flash (slot 1) for this game, files of the game's folder (the Pocket does not take
+relative paths: a file in a subfolder, "usa/dc_boot.bin", is fine; one outside the folder is not), so each game boots on the BIOS of its own region without a shared
+/Assets/dreamcast/common/dc_boot.bin (measured 2026-12-08 on the Pocket: Street Fighter III with both in its folder and no common one boots).
+
 On the SD card:
   /Assets/dreamcast/tortuga.Dreamcast/<game>.json          this file (the core's Game slot lists the JSON files of that folder)
   /Assets/dreamcast/common/<game>/<the cue's .bin files>   the dump, as it is (data_path "<game>/": the folder's name is the cue's)
@@ -39,7 +43,7 @@ def writes(tracks):
 def main():
     args = [a for a in sys.argv[1:]]
     opt = {}
-    for k in ('--writes', '--info'):
+    for k in ('--writes', '--info', '--bios', '--flash'):
         if k in args: i = args.index(k); opt[k] = args[i + 1]; del args[i:i + 2]
     if not args: raise SystemExit(__doc__)
     cue = args[0]
@@ -50,7 +54,8 @@ def main():
     inst = {"instance": {
         "magic": "APF_VER_1",
         "data_path": game + "/",
-        "data_slots": [{"id": 2 + k, "filename": os.path.basename(t['file'])} for k, t in enumerate(tracks)],
+        "data_slots": [{"id": i, "filename": opt[k]} for i, k in ((0, '--bios'), (1, '--flash')) if k in opt]
+                      + [{"id": 2 + k, "filename": os.path.basename(t['file'])} for k, t in enumerate(tracks)],
         "memory_writes": [{"address": "0x%08X" % a, "data": "0x%08X" % bswap32(v)} for a, v in w]}}
     with open(out, 'w') as f: json.dump(inst, f, indent=4)
     if '--writes' in opt:
