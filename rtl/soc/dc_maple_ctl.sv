@@ -51,7 +51,7 @@ module dc_maple_ctl (
     // ---------------------------------------------------------------------------------------- registers
     logic [28:2] dma_addr;
     logic        tsel, ena, busy, abort, start;
-    logic [31:0] speed, prot;
+    // (MAPLE_SPEED 0x80 and the DMA protection 0x8C are accepted and not kept: nothing in this host uses them and the boot code and KallistiOS only write them; area)
     function automatic logic [31:0] merge(input logic [31:0] o, input logic [31:0] n, input logic [3:0] be);
         return {be[3] ? n[31:24] : o[31:24], be[2] ? n[23:16] : o[23:16], be[1] ? n[15:8] : o[15:8], be[0] ? n[7:0] : o[7:0]};
     endfunction
@@ -61,8 +61,6 @@ module dc_maple_ctl (
             6'h04:   p_rdata = {31'd0, tsel};
             6'h05:   p_rdata = {31'd0, ena};
             6'h06:   p_rdata = {31'd0, busy};
-            6'h20:   p_rdata = speed;
-            6'h23:   p_rdata = prot;
             default: p_rdata = 32'd0;
         endcase
     end
@@ -75,11 +73,9 @@ module dc_maple_ctl (
             6'h04: if (p_be[0]) tsel <= p_wdata[0];
             6'h05: if (p_be[0]) ena <= p_wdata[0];
             6'h06: if (p_be[0]) begin if (p_wdata[0] && ena && !busy) start <= 1'b1; if (!p_wdata[0]) abort <= 1'b1; end
-            6'h20: speed <= merge(speed, p_wdata, p_be);
-            6'h23: prot <= merge(prot, p_wdata, p_be);
             default: ;
         endcase
-        if (rst) begin dma_addr <= '0; tsel <= 1'b0; ena <= 1'b0; speed <= '0; prot <= '0; start <= 1'b0; abort <= 1'b0; end
+        if (rst) begin dma_addr <= '0; tsel <= 1'b0; ena <= 1'b0; start <= 1'b0; abort <= 1'b0; end
     end
 
     // ---------------------------------------------------------------------------------------- the device
