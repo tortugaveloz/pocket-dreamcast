@@ -47,9 +47,38 @@ Flash so that it loads over it; the Memory card is the last).
   memory information, block read / write in four phases, formatted empty card equal to the reference's blocks 241-255, clock, screen, errors): seeds 1-10 pass;
   `tools/maple_mutate.sh`: 10 of 10 mutations caught.
 * sim/maple_eq (the area-equivalence bench of the controller-only host) was retired: the host now has a second unit and answers as 0x21.
-* BIOS boot simulation (`sim/soc` `make bios`, the owner's boot ROM and flash): see the results section.
+* BIOS boot simulation (`sim/soc` `make bios`, `MAPLE_LOG=1 TMUSKIP=60 FLASH=<dc_flash.bin>`, the owner's boot ROM): the BIOS reaches its Maple scan at cycle 93.9 M and
+  asks every port's main unit for its device info (0x20, 0x60, 0xA0, 0xE0) and then polls port A's condition; it does not ask unit 0x01 in the first
+  100 M clocks (the memory card screens come later), so the BIOS's own probe of the card is **not** exercised in simulation.
+* `tools/regress.sh quick`: REGRESSION PASS (the CPU is untouched; run for completeness). `tools/sys_smoke.sh` seeds 1-4: PASS with the read-back.
 
 ## Not verified (needs the Pocket)
 
 * The save files' names and folder (APF docs, not tested), that the Pocket flushes both slots, that the order of loading puts the flash save over the factory flash,
   the data-table index rule, the read-back's timing on the bridge, a game's save screen, the BIOS memory-card screen.
+
+## Area: the blocker (measured 2026-12-08)
+
+The design is at the device's limit: `origin/main` (c2b0bcc) fitted with the nightly configuration (`tools/nightly.env`, CPU netlist cached) takes
+**18,228-18,256 ALMs** (seeds 2001-2004; 18,272 for the recorded seed 841) and the Fitter fails above roughly 1,848 LABs, i.e. about 18,300 ALMs
+for this design (every failure says "requires 1855-1874 LABs, device has 1848"). With the changes of this branch:
+
+| build | synthesis (ALUTs / registers) | fits, 8 seeds each | result |
+|---|---|---|---|
+| origin/main | 27,552 / 23,803 | 18,228-18,256 ALMs (4 seeds) | fits; timing: -0.64, -0.31, -0.10 ns and one incomplete (only seed 841 is recorded clean) |
+| card + flash save + read port (first version) | 27,810 / 24,054 | 18,411-18,527 (seeds 2001-2008) | **8 of 8 fail** (1,865-1,874 LABs) |
+| the same, slimmed (read port without the second copy of the word and address, the location echoed with 10 bits) | 27,756 / 23,972 | not fitted | |
+| `VMU_OFF`: flash save only, no card | 27,681 / 23,940 | 18,320-18,419 (seeds 2011-2018) | **8 of 8 fail** (1,855-1,861 LABs) |
+
+Where the +204 ALUTs of the full build go (per-entity synthesis, `tools/area_map.sh`-style, nightly configuration): the card +174 (`dc_maple` 326 -> about 470), the loader's read port
++55 before the slimming, `core_top` +34 (the 32-bit read-data mux between the command space and the loader: one LUT a bit), `dc_bmux` +142 with `dc_sdram` -111
+(the Maple master and the loader's read master now have a variable "main RAM / aux" bit: a net +31), the rest noise of +-30.
+Variants measured and not worth keeping: the card without its format sweep (the blank image would then have to be a file on the SD card) saves 9 ALUTs only.
+
+What would make room (synthesis ALUTs of the cut, nightly configuration; none is taken because each changes what a game shows or how fast it runs, and
+the project's rule is that the user decides): `ISP_NOSORT` (no translucent / punch-through layers) -239; `RSCALE` -31; `TP16` -26. The earlier rounds
+(docs/area.md, docs/audio-cuts.md) already took every cut that changes nothing a game shows. The flash save alone needs about 130 ALUTs of that (about 85 ALMs),
+the card another 75-100.
+
+To build with the card (the default) or without it: `MACROS="... VMU_OFF"` (tools/pocket_build.sh). No kit was made: no fit of this branch
+fits the device, so nothing was installed or copied anywhere.
