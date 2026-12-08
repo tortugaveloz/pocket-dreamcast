@@ -12,7 +12,7 @@ meets the board's chips, and it is what a `core_top` would instantiate. This pag
 | `clkp` | `clk / 2`, rising edges together with `clk` | the PSRAMs' controller; `psram.sv` is calibrated at reset for the board's latencies |
 | `clk_dram` | `clk` with the SDRAM's phase | MIRLO64's SDRAM clock was `sys2x` shifted a quarter; for 100 MHz the phase has to be found on the board, and the input capture (`RL` in `dc_sdram`, the pins' fast input register assignments) with it |
 | `clk_74a`, `bridge_wr/addr/wr_data` | the bridge's writes | `dc_loader`: window `bridge_addr[31:25] = 0`; slot 0 -> address 0 (boot ROM image, 2 MiB), a second slot at 0x200000 (flash image) |
-| `bridge_rd`, `bridge_rd_data` | the bridge's reads | `dc_loader`, the same window: the word at each `bridge_rd`'s address is read, `bridge_rd_data` is the last word read (the memory card's image, data slot 3 at 0x220000, read back on quit; docs/periph.md 1.2) |
+| `bridge_rd`, `bridge_rd_data` | the bridge's reads | `dc_loader`, the same window: the word at each `bridge_rd`'s address is read, `bridge_rd_data` is the last word read (the memory card's image at 0x220000 and the flash image at 0x200000, read back on quit; docs/vmu.md) |
 | `slots_done` | every data slot is loaded | the bridge's "all slots complete" (clk_74a); the CPU is held until then and until the loader is idle |
 | `rst_n`, `man_rst_n` | resets | `rst_n` also resets the controllers |
 | `pad_*` | the controller on port A | buttons in the console's order (1 = pressed: C B A Start Up Down Left Right Z Y X D and the second d-pad), triggers, sticks 0x80 centred. APF's `cont1_key` bits (A B X Y L1 R1 L2 R2 L3 R3 Select Start d-pad) and the sticks map to them in the top level |

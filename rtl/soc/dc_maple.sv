@@ -28,7 +28,7 @@
 //   12 (block write): storage -> 128 bytes (one of four phases) at block * 512 + phase * 128; screen, clock -> acknowledged, nothing kept;
 //   the location word (as the CPU reads it): partition 7:0, phase 15:8, block number high byte 23:16 and low byte 31:24 (only the low byte is used: 256 blocks).
 // The card's 128 KiB are in the SDRAM's aux space at VMU_BASE (the Pocket loads them from the card's save file and reads them back when the core is
-// quit: data slot 3, docs/apf.md). Before the first command to the card is answered the root block is checked: without its format mark (16 bytes
+// quit: data slot "Memory card", id 17, docs/vmu.md). Before the first command to the card is answered the root block is checked: without its format mark (16 bytes
 // of 0x55) the system blocks of an empty card are written (root, FAT, directory: blocks 241-255; the 200 user blocks are left as they are).
 `default_nettype none
 module dc_maple #(

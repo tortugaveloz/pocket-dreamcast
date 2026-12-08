@@ -77,11 +77,9 @@ host learns the card is there (the reference emulator does the same).
   free but the directory's chain 253 -> 241 and blocks 254 / 255, the root with the mark, colours, a date and the layout). The user blocks
   are not touched. A card loaded from the Pocket's save is therefore kept as it is. `tools/vmu_blank.py` writes the same image as a file;
   its blocks 241-255 are byte-identical to the empty card of the reference emulator.
-* **The Pocket**: data slot 3 (`data.json`, nonvolatile, extension `vmu`, address 0x00220000, 128 KiB): the Pocket loads the card's save into the
-  aux space before the core starts, and reads it back through the bridge when the core is quit. Reads cannot be answered from the SDRAM within
-  the bridge's four clocks, so `dc_loader` does what MIRLO64's bridge does (its saves are read back this way on the Pocket): at each
-  `bridge_rd` of its window it reads that word, and `bridge_rd_data` holds the last word read. `core_top` writes the slot's size (0x20000) into
-  the data table once the slots are loaded, so the Pocket writes the file back even when there was none to load.
+* **The Pocket**: data slot "Memory card" (id 17, `data.json`, nonvolatile, extension `vmu`, address 0x00220000, 128 KiB, a file named after the Game slot's;
+  docs/vmu.md): the Pocket loads the card's save into the aux space before the core starts, and reads it back through the bridge when the core is quit
+  (`dc_loader`'s read port, docs/apf.md; the size goes into the data table, `core_top`).
 
 Verification: `sim/soc/tb_maple.cpp` (`make maple`; `build_maple/Vdc_maple <empty-card.bin> [+seed=N]`): `dc_maple` alone on a memory model with
 random ready and latency: the controller's info and condition (sender 0x21), the card's info, memory information on a card of noise (the core

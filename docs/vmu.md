@@ -1,0 +1,55 @@
+# The memory card, the flash and their saves (branch `vmu`, 2026-12-08)
+
+What persists on the Pocket, where the bytes live, how the Pocket gets them back, and what was measured. The card itself (commands,
+format, area) is in docs/periph.md 1.2; the loader's read port is in docs/apf.md and rtl/mem/dc_loader.sv.
+
+## What is saved
+
+| What | Where it lives while the core runs | Data slot (data.json) | File on the SD card |
+|---|---|---|---|
+| the console's flash (settings, language, the flash chip's user blocks), 128 KiB | SDRAM aux space 0x200000 (the image the CPU reads and the chip model writes: dc_sys, docs/mem.md 3) | "Flash save", id 18, nonvolatile, address 0x00200000 | `/Saves/dreamcast/tortuga.Dreamcast/<Game slot file name>.fls` |
+| the memory card (VMU, port A slot 1), 128 KiB | SDRAM aux space 0x220000 (dc_maple) | "Memory card", id 17, nonvolatile, address 0x00220000 | `/Saves/dreamcast/tortuga.Dreamcast/<Game slot file name>.vmu` |
+
+`<Game slot file name>` is the instance JSON picked in the Game slot (for example `Sonic Adventure (USA).json` gives `Sonic Adventure (USA).vmu`): APF names
+a nonvolatile slot's file from slot 0's with the slot's first extension (parameters bit 2) in the core's own folder (bit 1). So the card and the
+flash settings are per game. Both slots are optional: with no file the card starts empty (the loader fills the slot with 0xFF, parameters bit 5, and the
+core formats it at the first command: an empty, valid card for the BIOS and for games) and the flash is the factory image of the Flash slot
+(`/Assets/dreamcast/common/dc_flash.bin`, as before: it is loaded first; a "Flash save" file, when there is one, is loaded over it at the same
+address because the slots load in the order of data.json). The first time the core is quit (menu Quit, power off, sleep: the Pocket
+writes nonvolatile slots on every core shutdown) the two files are created.
+
+Slot ids: tracks keep 2..16, Boot ROM 0, Flash 1, Game 63; the card is 17, the flash save 18 (the order in data.json matters: Flash save sits right after
+Flash so that it loads over it; the Memory card is the last).
+
+## How the Pocket gets the bytes back
+
+* The data table (Pocket's BRAM, indexed by a slot's place in data.json, size at entry place * 2 + 1): the host writes the size of a file it loaded; a slot
+  with no file has size 0 and would not be written back. `core_top` writes 0x20000 for both slots once the slots are loaded (`SLOT_FLASH_SAVE` = 3,
+  `SLOT_VMU` = 19; `tools/check_slots.py` compares these with data.json).
+* On shutdown the Pocket reads each nonvolatile slot with bridge reads from the slot's address (bridge address 0x00200000 and 0x00220000, 32-bit words).
+  The bridge gives the core until the next read strobe to drive `bridge_rd_data`. `dc_loader` therefore reads, at each rising `bridge_rd` in its
+  window, the word at that address from the SDRAM (its read port is client 3 of `dc_bmux`: the loader) and holds the word on `bridge_rd_data`. The address
+  crosses to the system clock with a toggle, the 64-bit beat is read, the half is selected, and a toggle brings it back.
+* Cost in area: the read port is about 100 registers and a few dozen ALMs (see the fit table below). The flash needed no new hardware: the
+  chip model (dc_sys: program, sector and chip erase, identity, the factory sector protected) already kept every write in the aux image.
+
+## Verification
+
+* `sim/mem` `make loader; build_loader/Vdc_loader <seed> [gap]` (tb_loader.cpp): the write path as before plus 5,700 random bridge reads of the flash and card
+  windows (and of the main RAM window) against the array the beats went to, SDRAM model answering 4..39 clocks after a random ready. A strobe finds the
+  word of the previous address on `bridge_rd_data`; the last word is read after a pause. Passes for a gap between strobes of 40 clk_74a or more (540 ns);
+  with 30 or fewer the answer is late (as it must be): **the read-back is right if the Pocket's strobes are 540 ns or more apart**. The bridge's documented rate
+  is "a few MB/s" (one word per about 1 us); this is not measured on the Pocket.
+* `tools/sys_smoke.sh` (tests/soc/smoke.S on dc_sys, with the chip model): parts F (flash program/erase/read) and G (the card's memory information through
+  dc_maple, dc_bmux and the SDRAM controller) and, new, a read-back of 2 x 128 KiB through the loader's read port after the program, compared with
+  the chip's contents (flash and card, written by the program and the core's format).
+* `sim/soc` `make maple` (tb_maple.cpp, `tools/vmu_blank.py` image): the card against a model written from the reference emulator's and KallistiOS's answers (device info,
+  memory information, block read / write in four phases, formatted empty card equal to the reference's blocks 241-255, clock, screen, errors): seeds 1-10 pass;
+  `tools/maple_mutate.sh`: 10 of 10 mutations caught.
+* sim/maple_eq (the area-equivalence bench of the controller-only host) was retired: the host now has a second unit and answers as 0x21.
+* BIOS boot simulation (`sim/soc` `make bios`, the owner's boot ROM and flash): see the results section.
+
+## Not verified (needs the Pocket)
+
+* The save files' names and folder (APF docs, not tested), that the Pocket flushes both slots, that the order of loading puts the flash save over the factory flash,
+  the data-table index rule, the read-back's timing on the bridge, a game's save screen, the BIOS memory-card screen.

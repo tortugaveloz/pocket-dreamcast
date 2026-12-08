@@ -575,7 +575,7 @@ int main(int argc, char **argv) {
     Vdc_top *m = new Vdc_top;
     auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
 #ifdef SYS
-    m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 1; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0;
+    m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 1; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0; m->lr_req = 0; m->lr_main = 0; m->lr_addr = 0;
     m->vram_rd_ready = 0; m->vram_rd_valid = 0; m->vram_wr_ready = 0; m->pad_dq_i = 0;
     m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0;
     m->pad_btn = 0x0014; m->pad_lt = 0x11; m->pad_rt = 0x22; m->pad_jx = 0x70; m->pad_jy = 0x90; m->pad_j2x = 0x80; m->pad_j2y = 0x80;
@@ -768,6 +768,24 @@ int main(int argc, char **argv) {
     }
     if (snd_bad) { printf("the sound RAM's port changed or dropped an access %ld times\n", snd_bad); errors++; }
     printf("sound: %ld samples, %ld sound RAM accesses\n", nsmp, nsnd);
+#ifdef SYS
+    // the Pocket's read-back of the two nonvolatile images (the flash at aux 0x200000 and the memory card at 0x220000, 128 KiB each) through the loader's read
+    // port (lr_*, dc_loader): every beat must be what the chip holds, with the program's flash and card writes in it
+    long rb_bad = 0, rb_n = 0;
+    uint64_t rcyc = cyc;
+    auto rtick = [&]() { uint16_t dq = 0; chip.step((long)rcyc++, m->pad_cke, m->pad_ras_n, m->pad_cas_n, m->pad_we_n, m->pad_ba, m->pad_a, m->pad_dqm, m->pad_dq_oe, m->pad_dq_o, dq, [&](const char *){ chip_err++; }); m->pad_dq_i = dq; tick(); };
+    for (uint32_t base : {0x200000u, 0x220000u}) for (uint32_t a = base; a < base + 0x20000; a += 8) {
+        m->lr_req = 1; m->lr_main = 0; m->lr_addr = a >> 3;
+        int guard = 0; while (!m->lr_ready && guard++ < 100000) { rtick(); m->eval(); }
+        rtick(); m->lr_req = 0;
+        guard = 0; while (!m->lr_valid && guard++ < 100000) rtick();
+        uint64_t want = 0; for (int i = 0; i < 8; i++) want |= (uint64_t)chip.rd8_aux(a + i) << (8 * i);
+        if (m->lr_data != want) { if (rb_bad < 4) printf("read-back %06x: %016llx, chip %016llx\n", a, (unsigned long long)m->lr_data, (unsigned long long)want); rb_bad++; }
+        rb_n++;
+    }
+    printf("read-back through the loader's read port: %ld beats, %ld differ\n", rb_n, rb_bad);
+    if (rb_bad) errors++;
+#endif
     uint32_t rcount = r32(ram, 0x1E0000), vcount = r32(ram, 0x1E0004);
     if (tamode && done) {
         uint32_t lc = r32(ram, 0x1E0014), opb = r32(ram, 0x1E0018), itp = r32(ram, 0x1E001C);
