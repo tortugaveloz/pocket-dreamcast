@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocket Dreamcast: CHD to .bin + .json</title>
+<style>
+  :root { color-scheme: dark; --bg: #14161a; --panel: #1d2026; --line: #2d323b; --fg: #e6e8eb; --dim: #9aa3ae; --acc: #ff6a1a; --ok: #5fd38d; --bad: #ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 0 0 10px; }
+  p.lead { color: var(--dim); margin: 0 0 22px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 0 0 16px; }
+  #drop { border: 2px dashed var(--line); text-align: center; padding: 34px 12px; cursor: pointer; border-radius: 10px; }
+  #drop.over { border-color: var(--acc); background: #1f1a16; }
+  #drop b { color: var(--acc); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); } th { color: var(--dim); font-weight: 500; }
+  dl { display: grid; grid-template-columns: 120px 1fr; gap: 2px 12px; margin: 0 0 12px; } dt { color: var(--dim); } dd { margin: 0; }
+  label { display: block; margin: 8px 0; } input[type=text] { width: 100%; padding: 7px 9px; background: #101216; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  button { background: var(--acc); color: #1a0d03; border: 0; border-radius: 7px; padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer; margin: 6px 8px 0 0; }
+  button.sec { background: #2a2f38; color: var(--fg); } button:disabled { opacity: .45; cursor: default; }
+  .msg { padding: 8px 12px; border-radius: 6px; margin: 8px 0; font-size: 14px; } .bad { background: #2a1717; color: var(--bad); } .ok { background: #15261c; color: var(--ok); } .warn { background: #2a2414; color: #f0c060; }
+  progress { width: 100%; height: 14px; margin-top: 10px; } code, pre { background: #101216; border-radius: 5px; padding: 1px 5px; font-size: 13px; } pre { padding: 10px 12px; overflow: auto; }
+  .small { font-size: 13px; color: var(--dim); } [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pocket Dreamcast: CHD to .bin + .json</h1>
+  <p class="lead">Turns a Dreamcast disc image in <code>.chd</code> format into the files the Pocket Dreamcast core loads: one <code>.bin</code> per track and the game's <code>.json</code>.
+  Everything happens in this page, on your computer: the file is read from your disk and written to your disk (or the SD card). Nothing is uploaded.</p>
+
+  <div class="card">
+    <div id="drop"><b>Drop a .chd here</b>, or click to choose one<input id="file" type="file" accept=".chd" hidden></div>
+    <div id="readmsg"></div>
+  </div>
+
+  <div class="card" id="info" hidden>
+    <h2>The disc</h2>
+    <dl id="ipinfo"></dl>
+    <table id="tracks"><thead><tr><th>Track</th><th>Type</th><th>Area</th><th>LBA</th><th>Sectors</th><th>.bin size</th></tr></thead><tbody></tbody></table>
+    <div id="discmsg"></div>
+  </div>
+
+  <div class="card" id="opts" hidden>
+    <h2>Output</h2>
+    <label>Game name (the folder and the file names)<input id="game" type="text"></label>
+    <label><input id="region" type="checkbox" checked> Name the BIOS and flash by the disc's region (<code>dc_boot_usa.bin</code> / <code>dc_flash_usa.bin</code>, <code>_jp</code>, <code>_eu</code>) so every game boots on the BIOS of its own region</label>
+    <p class="small" id="regionhelp"></p>
+    <button id="save">Save to the SD card…</button><button id="dl" class="sec">Download the files instead</button>
+    <p class="small">"Save to the SD card" asks for the card's <code>Assets</code> folder (Chrome, Edge and other Chromium browsers) and writes the files in place. The download needs the browser to hold each track in memory first: a 1.2 GB track may fail there.</p>
+    <progress id="prog" value="0" max="1" hidden></progress>
+    <div id="outmsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Where the files go</h2>
+    <pre>/Assets/dreamcast/tortuga.Dreamcast/&lt;game&gt;.json          the game's file (pick it in the core's Game slot)
+/Assets/dreamcast/common/&lt;game&gt;/&lt;game&gt; (Track N).bin     the tracks
+/Assets/dreamcast/common/dc_boot_usa.bin, dc_flash_usa.bin    your console's BIOS and flash (also _jp, _eu), as you dumped them</pre>
+    <p class="small">The BIOS and the flash are not in this page: use your own console's dumps. With the region option off, the JSON uses the single <code>dc_boot.bin</code> and <code>dc_flash.bin</code> of <code>/Assets/dreamcast/common/</code> instead.
+    The core's disc table takes at most 10 tracks and 16 memory writes: a disc with many audio tracks cannot be loaded yet and this page tells you so.</p>
+  </div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

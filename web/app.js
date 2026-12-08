@@ -1,0 +1,96 @@
+// app.js : the page's logic. A CHD is read in place (File.slice), decoded a hunk at a time, and the track files are written to a folder the user picks
+// (File System Access API) or offered as downloads. No network use at all.
+import { Chd } from './chd.js';
+import { readDisc, makeJson, exportTracks, trackFile, SEC, MAXT } from './disc.js';
+
+const $ = (id) => document.getElementById(id);
+let chd = null, disc = null, jsonOk = null, fileName = '';
+const msg = (el, cls, text) => { const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; el.appendChild(d); };
+const clean = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim();
+const mb = (n) => n >= 1 << 30 ? (n / (1 << 30)).toFixed(2) + ' GB' : (n / (1 << 20)).toFixed(1) + ' MB';
+
+const drop = $('drop'), fileInput = $('file');
+drop.addEventListener('click', () => fileInput.click());
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
+fileInput.addEventListener('change', () => { if (fileInput.files[0]) load(fileInput.files[0]); });
+
+async function load(file) {
+  for (const id of ['readmsg', 'discmsg', 'outmsg']) $(id).textContent = '';
+  $('info').hidden = $('opts').hidden = true; chd = disc = null;
+  fileName = file.name;
+  try {
+    chd = await Chd.open(async (o, l) => new Uint8Array(await file.slice(o, o + l).arrayBuffer()), file.size);
+    disc = await readDisc(chd);
+  } catch (e) { msg($('readmsg'), 'bad', e.message); return; }
+  msg($('readmsg'), 'ok', file.name + ': ' + mb(file.size) + ', ' + chd.hunkCount + ' hunks, ' + disc.tracks.length + ' tracks');
+  show();
+}
+
+function show() {
+  const ip = disc.ip, tb = $('tracks').querySelector('tbody');
+  $('ipinfo').textContent = '';
+  const rows = ip ? [['Title', ip.title], ['Product', ip.product + ' ' + ip.version], ['Date', ip.date], ['Regions', ip.areas || '(none)'], ['Maker', ip.maker]] : [['IP.BIN', 'not found: this does not look like a Dreamcast disc']];
+  for (const [k, v] of rows) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v; $('ipinfo').append(dt, dd); }
+  tb.textContent = '';
+  for (const t of disc.tracks) {
+    const tr = document.createElement('tr');
+    for (const v of [t.n, t.mode, t.hd ? 'high density' : 'single density', t.lba, t.sectors, mb(t.sectors * SEC)]) { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); }
+    tb.appendChild(tr);
+  }
+  for (const w of disc.warnings) msg($('discmsg'), 'warn', w);
+  if (!ip) msg($('discmsg'), 'warn', 'No IP.BIN (the "SEGA SEGAKATANA" boot sector) was found.');
+  $('game').value = clean(fileName.replace(/\.chd$/i, ''));
+  $('info').hidden = false; $('opts').hidden = false;
+  update();
+}
+
+function update() {
+  $('outmsg').textContent = '';
+  try { jsonOk = makeJson(disc, { game: clean($('game').value), region: $('region').checked }); $('save').disabled = $('dl').disabled = false; $('regionhelp').textContent = jsonOk.note; }
+  catch (e) {
+    jsonOk = null; $('save').disabled = $('dl').disabled = true; $('regionhelp').textContent = '';
+    msg($('outmsg'), 'bad', 'This disc cannot be loaded by the core yet: ' + e.message + '. The core\'s table holds ' + MAXT + ' tracks and 16 memory writes.');
+  }
+  $('save').hidden = !window.showDirectoryPicker;
+}
+$('game').addEventListener('input', update); $('region').addEventListener('change', update);
+
+async function run(sink) {
+  const game = clean($('game').value), { json } = makeJson(disc, { game, region: $('region').checked });
+  const p = $('prog'); p.hidden = false; p.value = 0;
+  $('save').disabled = $('dl').disabled = true; $('outmsg').textContent = '';
+  try {
+    await sink.writeJson(game + '.json', json);
+    await exportTracks(chd, disc, game, sink, (f) => { p.value = f; });
+    msg($('outmsg'), 'ok', 'Done: ' + game + '.json and ' + disc.tracks.length + ' track files. ' + sink.where);
+  } catch (e) { msg($('outmsg'), 'bad', e.message); }
+  $('save').disabled = $('dl').disabled = false; p.hidden = true;
+}
+
+$('save').addEventListener('click', async () => {
+  let root;
+  try { root = await window.showDirectoryPicker({ mode: 'readwrite', id: 'pocket-assets' }); } catch (e) { return; }
+  // the Assets folder of the card (or its dreamcast folder, or any folder: a dreamcast folder is made in it)
+  let dc = root;
+  if (root.name.toLowerCase() !== 'dreamcast') { if (root.name.toLowerCase() !== 'assets') { try { root = await root.getDirectoryHandle('Assets', { create: true }); } catch (e) { return msg($('outmsg'), 'bad', e.message); } } dc = await root.getDirectoryHandle('dreamcast', { create: true }); }
+  const game = clean($('game').value);
+  const common = await (await dc.getDirectoryHandle('common', { create: true })).getDirectoryHandle(game, { create: true });
+  const inst = await dc.getDirectoryHandle('tortuga.Dreamcast', { create: true });
+  const put = async (dir, name) => { const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); return { write: (b) => w.write(b), close: () => w.close() }; };
+  await run({
+    where: 'Written to ' + (dc.name) + '/ on the card. Eject it safely before putting it in the Pocket.',
+    writeJson: async (name, text) => { const f = await put(inst, name); await f.write(text); await f.close(); },
+    openFile: (name) => put(common, name),
+  });
+});
+
+$('dl').addEventListener('click', async () => {
+  const save = (name, parts) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(parts)); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+  await run({
+    where: 'Downloaded: put the .json in /Assets/dreamcast/tortuga.Dreamcast/ and the .bin files in /Assets/dreamcast/common/<game>/ on the card.',
+    writeJson: async (name, text) => save(name, [text]),
+    openFile: async (name) => { const parts = []; return { write: async (b) => { parts.push(b); }, close: async () => save(name, parts) }; },
+  });
+});
