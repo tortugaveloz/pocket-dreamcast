@@ -31,12 +31,6 @@
 // quit: data slot "Memory card", id 21, docs/vmu.md). Before the first command to the card is answered the root block is checked: without its format mark (16 bytes
 // of 0x55) the system blocks of an empty card are written (root, FAT, directory: blocks 241-255; the 200 user blocks are left as they are).
 `default_nettype none
-// VMU_OFF (a build option, tools/pocket_build.sh MACROS): no memory card, the controller answers as 0x20 and the card's logic is not built (area).
-`ifdef VMU_OFF
-`define VMU_EN 1'b0
-`else
-`define VMU_EN 1'b1
-`endif
 module dc_maple #(
     parameter logic [23:0] VMU_BASE = 24'h220000            // the card's image in the aux space (byte address, 128 KiB)
 ) (
@@ -205,7 +199,7 @@ module dc_maple #(
     logic [31:0] wd;
     always_comb begin
         case (wsrc)
-            W_HDR:   wd = r_kind == 3'd0 ? 32'hFFFFFFFF : {r_len, hdr[15:8] | {7'd0, present && `VMU_EN}, hdr[23:16], r_code};
+            W_HDR:   wd = r_kind == 3'd0 ? 32'hFFFFFFFF : {r_len, hdr[15:8] | {7'd0, present}, hdr[23:16], r_code};
             W_FN:    wd = {4'd0, fn, 24'd0};                    // the function word echoed
             W_ROM:   wd = rq_rom;
             W_COND1: wd = {pad_lt, pad_rt, ~pad_btn};
@@ -223,7 +217,7 @@ module dc_maple #(
 
     // the request's answer
     wire        present = portz && hdr[15:8] == 8'h20;                       // port A's main unit
-    wire        card    = `VMU_EN && portz && hdr[15:8] == 8'h01;                       // the unit in its first slot
+    wire        card    = portz && hdr[15:8] == 8'h01;                       // the unit in its first slot
     wire [7:0]  cmd     = hdr[7:0];
     wire [7:0]  blk     = par1[31:24];
     wire [1:0]  phase   = par1[9:8];
