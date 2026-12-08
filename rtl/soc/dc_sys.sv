@@ -289,8 +289,9 @@ module dc_sys #(
     wire         fl_c2aa  = fl_ea[15:0] == 16'h02AA || fl_ea[15:0] == 16'h2AAA || fl_ea[11:0] == 12'h555;
     wire         fl_c5555 = fl_ea[15:0] == 16'h0555 || fl_ea[15:0] == 16'h5555 || fl_ea[11:0] == 12'hAAA;
     logic        er_busy, er_chip, pg_pend;
-    logic [13:0] er_a, er_end;                  // the beat being erased / the last beat (64-bit words)
-    logic [13:0] pg_a;
+    logic [13:0] fa;                            // the beat being erased, or the one holding the byte being programmed (64-bit words: one register for both)
+    logic [1:0]  er_k;                          // the erase's last beat: 0x1FFF, 0x2FFF, 0x33FF or 0x3FFF
+    wire  [13:0] er_end = er_k == 2'd0 ? 14'h1FFF : er_k == 2'd1 ? 14'h2FFF : er_k == 2'd2 ? 14'h33FF : 14'h3FFF;
     logic [7:0]  pg_b;                          // the byte being programmed (the chip is 8 bits wide: a wider write programs its lowest byte)
     logic [2:0]  pg_l;                          // its lane
     wire         fl_wr_take = fl_v;
@@ -311,7 +312,7 @@ module dc_sys #(
                 FL_PRG: begin
                     fl <= FL_N;
                     if (fl_ea[16:13] != 4'b1101) begin                                   // 0x1A000-0x1BFFF is the factory's
-                        pg_pend <= 1'b1; pg_a <= fl_ea[16:3]; pg_b <= fl_ed; pg_l <= fl_ea[2:0];
+                        pg_pend <= 1'b1; fa <= fl_ea[16:3]; pg_b <= fl_ed; pg_l <= fl_ea[2:0];
                     end
                 end
                 FL_E1: fl <= (fl_ed == 8'hAA && fl_c555) ? FL_E2 : FL_N;
@@ -319,13 +320,13 @@ module dc_sys #(
                 FL_E3: begin
                     fl <= FL_N;
                     if (fl_ed == 8'h10 && fl_c555) begin              // the chip: all but the factory's sector
-                        er_busy <= 1'b1; er_chip <= 1'b1; er_a <= 14'd0; er_end <= 14'h3FFF;
+                        er_busy <= 1'b1; er_chip <= 1'b1; fa <= 14'd0; er_k <= 2'd3;
                     end else if (fl_ed == 8'h30) begin
                         casez (fl_ea[16:13])
-                            4'b0???:                            begin er_busy <= 1'b1; er_chip <= 1'b0; er_a <= 14'd0;       er_end <= 14'h1FFF; end   // 0x00000-0x0FFFF
-                            4'b10??:                            begin er_busy <= 1'b1; er_chip <= 1'b0; er_a <= 14'h2000;    er_end <= 14'h2FFF; end   // 0x10000-0x17FFF
-                            4'b1100:                            begin er_busy <= 1'b1; er_chip <= 1'b0; er_a <= 14'h3000;    er_end <= 14'h33FF; end   // 0x18000-0x19FFF
-                            4'b111?:                            begin er_busy <= 1'b1; er_chip <= 1'b0; er_a <= 14'h3800;    er_end <= 14'h3FFF; end   // 0x1C000-0x1FFFF
+                            4'b0???:                            begin er_busy <= 1'b1; er_chip <= 1'b0; fa <= 14'd0;       er_k <= 2'd0; end   // 0x00000-0x0FFFF
+                            4'b10??:                            begin er_busy <= 1'b1; er_chip <= 1'b0; fa <= 14'h2000;    er_k <= 2'd1; end   // 0x10000-0x17FFF
+                            4'b1100:                            begin er_busy <= 1'b1; er_chip <= 1'b0; fa <= 14'h3000;    er_k <= 2'd2; end   // 0x18000-0x19FFF
+                            4'b111?:                            begin er_busy <= 1'b1; er_chip <= 1'b0; fa <= 14'h3800;    er_k <= 2'd3; end   // 0x1C000-0x1FFFF
                             default: ;                                                                                           // 0x1A000: the factory's
                         endcase
                     end
@@ -337,15 +338,15 @@ module dc_sys #(
         end
         if (pg_pend && mwr_ready[0]) pg_pend <= 1'b0;
         if (er_busy && mwr_ready[0]) begin
-            if (er_a == er_end) begin er_busy <= 1'b0; er_chip <= 1'b0; end
-            else er_a <= (er_chip && er_a == 14'h33FF) ? 14'h3800 : er_a + 14'd1;
+            if (fa == er_end) begin er_busy <= 1'b0; er_chip <= 1'b0; end
+            else fa <= (er_chip && fa == 14'h33FF) ? 14'h3800 : fa + 14'd1;
         end
         // the read that gets the identity ends the mode
         if (fl == FL_ID && ext_rd_req && rd_flash && f_idle) fl <= FL_N;      // (ext_rd_ready is xs == X_IDLE here: the identity read is answered at once)
         if (rst) begin fl <= FL_N; er_busy <= 1'b0; er_chip <= 1'b0; pg_pend <= 1'b0; fl_v <= 1'b0; end
     end
     wire         m0_wr_req = pg_pend || er_busy;
-    wire  [20:0] m0_wr_addr = {2'b00, 1'b1, 4'b0, er_busy ? er_a : pg_a};
+    wire  [20:0] m0_wr_addr = {2'b00, 1'b1, 4'b0, fa};
     wire  [63:0] m0_wr_data = er_busy ? 64'hFFFF_FFFF_FFFF_FFFF : {8{pg_b}};
     wire  [7:0]  m0_wr_be   = er_busy ? 8'hFF : 8'd1 << pg_l;
     // the blocks on the peripheral bus (32-bit, zero wait): Maple 0x005F6C00-0x005F6CFF
