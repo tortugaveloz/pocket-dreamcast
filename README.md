@@ -1,5 +1,7 @@
 # pocket-dreamcast
 
+**Games for the Pocket core:** the converter page turns a Dreamcast `.chd` into the files the core loads, in your browser, nothing uploaded: https://tortugaveloz.github.io/pocket-dreamcast/ (source in `web/`, notes in [docs/web.md](docs/web.md)).
+
 A Sega Dreamcast for the Analogue Pocket's Cyclone V (5CEBA4F23C8: 18,480 ALMs, 66 DSP blocks, about 3.1 Mbit of
 M10K), written in SystemVerilog: so far the CPU (an SH-4, SH7091 class) and the GPU (the PowerVR2 of the Holly chip),
 both on **one 100 MHz clock**, with **no double-precision hardware** (the FPU computes PR=1 operations in single
