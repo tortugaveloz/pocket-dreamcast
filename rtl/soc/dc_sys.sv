@@ -492,7 +492,7 @@ module dc_sys #(
         mrd_req[3] = lr_req; mrd_main[3] = lr_main; mrd_addr[63 +: 21] = lr_addr; mrd_burst[3] = 1'b0;
         mwr_req[3] = ld_req; mwr_main[3] = ld_main; mwr_addr[63 +: 21] = ld_addr; mwr_data[192 +: 64] = ld_data; mwr_be[24 +: 8] = ld_be;
     end
-    dc_bmux #(.N(NM)) u_bmux (.clk, .rst,
+    dc_bmux #(.N(NM), .DUP(5'b01011)) u_bmux (.clk, .rst,
         .m_rd_req(mrd_req), .m_rd_main(mrd_main), .m_rd_addr(mrd_addr), .m_rd_burst(mrd_burst), .m_rd_ready(mrd_ready),
         .m_rd_valid(mrd_valid), .m_rd_data(bm_rd_data), .m_rd_last(bm_rd_last),
         .m_wr_req(mwr_req), .m_wr_main(mwr_main), .m_wr_addr(mwr_addr), .m_wr_data(mwr_data), .m_wr_be(mwr_be), .m_wr_ready(mwr_ready),

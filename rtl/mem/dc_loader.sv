@@ -70,25 +70,24 @@ module dc_loader (
         if (rst) ld_req <= 1'b0;
     end
     assign idle = empty && !ld_req;
-    // reads: the strobe crosses as a toggle (the address `ra` is set before it and stays until the next strobe, so the system clock reads it as it is: the
-    // two clock groups are asynchronous), the word is held in `lr_q`, which the bridge's side reads as it is (nothing changes it until the next request, a
-    // strobe later: the bridge samples a word before the strobe that follows it)
+    // reads: the strobe crosses as a toggle; the system clock then reads the address from the bridge's own bus (bridge_addr holds its value until the
+    // next access, a strobe later at the earliest, and the answer is due before that: a word that arrives later is wrong anyway; the two clock groups are
+    // asynchronous), and the word is held in `lr_q`, which the bridge's side reads as it is (nothing changes it until the next request)
     logic        prev_rd, rt = 1'b0, lr_wait;
-    logic [22:0] ra;                            // {main, word address 23:2}
     logic [2:0]  rt_s;
     logic [31:0] lr_q;
     always_ff @(posedge clk_74a) begin
         prev_rd <= bridge_rd;
-        if (bridge_rd && !prev_rd && bridge_addr[31:25] == 7'd0) begin ra <= {bridge_addr[24], bridge_addr[23:2]}; rt <= !rt; end
+        if (bridge_rd && !prev_rd && bridge_addr[31:25] == 7'd0) rt <= !rt;
     end
     assign bridge_rd_data = lr_q;
-    assign lr_main = ra[22];
-    assign lr_addr = ra[21:1];
+    assign lr_main = bridge_addr[24];
+    assign lr_addr = bridge_addr[23:3];
     always_ff @(posedge clk) begin
         rt_s <= {rt_s[1:0], rt};
         if (rt_s[2] != rt_s[1]) lr_req <= 1'b1;
         if (lr_req && lr_ready) begin lr_req <= 1'b0; lr_wait <= 1'b1; end
-        if (lr_wait && lr_valid) begin lr_wait <= 1'b0; lr_q <= ra[0] ? lr_data[63:32] : lr_data[31:0]; end
+        if (lr_wait && lr_valid) begin lr_wait <= 1'b0; lr_q <= bridge_addr[2] ? lr_data[63:32] : lr_data[31:0]; end
         if (rst) begin lr_req <= 1'b0; lr_wait <= 1'b0; end
     end
 endmodule

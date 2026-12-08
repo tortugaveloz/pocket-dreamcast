@@ -158,6 +158,14 @@ int main(int argc, char **argv)
             bool known = (a < 0x00220000) || ((a >> 8) == 0x5F6C) || ((a >> 23) == 0x3F);
             if (!known) rd_zero[a]++;
         }
+        if (getenv("MAPLE_REGS") && R->ext_rd_req && R->ext_rd_ready) {     // MAPLE_REGS=1: the CPU's reads of Maple's registers (0x005F6C00-0x5F6CFF)
+            uint32_t a = (uint32_t)R->ext_rd_addr << 3 | (R->ext_rd_a2 ? 4 : 0);
+            if ((a >> 8) == 0x5F6C) printf("%11llu MAPLE-REG read %08x pc %08x\n", (unsigned long long)cyc, a, pc);
+        }
+        if (getenv("MAPLE_REGS") && R->ext_wr_req && R->ext_wr_ready) {
+            uint32_t a = (uint32_t)R->ext_wr_addr << 3;
+            if ((a >> 8) == 0x5F6C) printf("%11llu MAPLE-REG write %08x %016llx be %02x pc %08x\n", (unsigned long long)cyc, a, (unsigned long long)R->ext_wr_data, R->ext_wr_be, pc);
+        }
         if (bustrace && R->ext_wr_req && R->ext_wr_ready && ntr < 3000) { uint32_t a = (uint32_t)R->ext_wr_addr << 3; if (!(a >= 0x200000 && a < 0x220000)) { ntr++; printf("%9llu W %08x %016llx be %02x pc %08x\n", (unsigned long long)cyc, a, (unsigned long long)R->ext_wr_data, R->ext_wr_be, pc); } }
         if (bustrace && R->ext_rd_req && R->ext_rd_ready) { rd_pend_addr = (uint32_t)R->ext_rd_addr << 3 | (R->ext_rd_a2 ? 4 : 0); rd_pend = rd_pend_addr >= 0x00220000 && ntr < 3000; }
         if (bustrace && rd_pend && R->ext_rd_valid) { ntr++; printf("%9llu R %08x %016llx pc %08x\n", (unsigned long long)cyc, rd_pend_addr, (unsigned long long)R->ext_rd_data, pc); rd_pend = false; }

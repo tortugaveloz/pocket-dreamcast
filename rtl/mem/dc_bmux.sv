@@ -5,7 +5,7 @@
 //           alone); the next read is taken after that (the DMA engines, master 4, may have two reads in flight).
 //   Writes  beat by beat (every beat has its own address), the lowest index first; no data comes back.
 `default_nettype none
-module dc_bmux #(parameter int N = 4) (
+module dc_bmux #(parameter int N = 4, parameter logic [N-1:0] DUP = '0) (       // DUP: the masters whose write data has the same word in both halves (the high half is then the low half's)
     input  wire              clk,
     input  wire              rst,
     input  wire  [N-1:0]     m_rd_req,
@@ -71,15 +71,19 @@ module dc_bmux #(parameter int N = 4) (
     end
     // ---- writes
     logic [N-1:0] wsel;
+    logic [31:0]  w_hi;
     always_comb begin
         wsel = '0;
         for (int i = N - 1; i >= 0; i--) if (m_wr_req[i]) begin wsel = '0; wsel[i] = 1'b1; end
     end
     always_comb begin
         b_wr_req = |m_wr_req; b_wr_main = 1'b0; b_wr_addr = '0; b_wr_data = '0; b_wr_be = '0;
+        w_hi = '0;
         for (int i = 0; i < N; i++) if (wsel[i]) begin
-            b_wr_main = m_wr_main[i]; b_wr_addr = m_wr_addr[i*21 +: 21]; b_wr_data = m_wr_data[i*64 +: 64]; b_wr_be = m_wr_be[i*8 +: 8];
+            b_wr_main = m_wr_main[i]; b_wr_addr = m_wr_addr[i*21 +: 21]; b_wr_data[31:0] = m_wr_data[i*64 +: 32]; b_wr_be = m_wr_be[i*8 +: 8];
+            if (!DUP[i]) w_hi = m_wr_data[i*64 + 32 +: 32];
         end
+        b_wr_data[63:32] = |(wsel & ~DUP) ? w_hi : b_wr_data[31:0];
         m_wr_ready = wsel & {N{b_wr_ready}};
     end
 endmodule

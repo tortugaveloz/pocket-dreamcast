@@ -588,8 +588,12 @@ int main(int argc, char **argv) {
     uint64_t disc_due = 0; uint32_t disc_f = 0, disc_c = 0;
     // the images come in through the loader port (dc_sys ld_*), beat by beat, the non-zero ones; the CPU is held in reset until done
     std::vector<std::tuple<bool, uint32_t, uint64_t>> ldq;           // main?, byte address, beat
-    for (uint32_t a = 0; a < (2u << 20); a += 8) { uint64_t d; memcpy(&d, &rom[a], 8); if (d) ldq.push_back({false, a, d}); }
-    for (uint32_t a = 0; a < (16u << 20); a += 8) { uint64_t d; memcpy(&d, &ram[a], 8); if (d) ldq.push_back({true, a, d}); }
+    // (as dc_loader does: a word at a time, in both halves of the beat, with the byte enables of its own half)
+    auto ldpush = [&](bool mn, uint32_t a, uint64_t d) {
+        uint32_t lo = (uint32_t)d, hi = (uint32_t)(d >> 32);
+        if (lo) ldq.push_back({mn, a, (uint64_t)lo << 32 | lo}); if (hi) ldq.push_back({mn, a | 4, (uint64_t)hi << 32 | hi}); };
+    for (uint32_t a = 0; a < (2u << 20); a += 8) { uint64_t d; memcpy(&d, &rom[a], 8); ldpush(false, a, d); }
+    for (uint32_t a = 0; a < (16u << 20); a += 8) { uint64_t d; memcpy(&d, &ram[a], 8); ldpush(true, a, d); }
     size_t ldi = 0; bool ld_acc = false; m->run = 0; uint64_t run_cyc = 0;
     std::vector<uint16_t> snd(1 << 20, 0);
     long chip_err = 0;
@@ -645,7 +649,7 @@ int main(int argc, char **argv) {
 #ifdef SYS
         if (ld_acc) { m->ld_req = 0; ldi++; ld_acc = false; }
         if (ldi < ldq.size()) {                             // one beat at a time, random gaps
-            if (!m->ld_req && I(0, 2) != 0) { auto &e = ldq[ldi]; m->ld_req = 1; m->ld_main = std::get<0>(e); m->ld_addr = std::get<1>(e) >> 3; m->ld_data = std::get<2>(e); m->ld_be = 0xFF; }
+            if (!m->ld_req && I(0, 2) != 0) { auto &e = ldq[ldi]; m->ld_req = 1; m->ld_main = std::get<0>(e); m->ld_addr = std::get<1>(e) >> 3; m->ld_data = std::get<2>(e); m->ld_be = (std::get<1>(e) & 4) ? 0xF0 : 0x0F; }
         } else { m->ld_req = 0; if (!m->run) run_cyc = cyc; m->run = 1; }
         if (m->disc_req) { disc_f = m->disc_fad; disc_c = m->disc_cnt; disc_due = cyc + 300; }     // the bridge fetches sectors
         m->disc_done = disc_due && cyc == disc_due;
