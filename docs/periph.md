@@ -77,7 +77,7 @@ host learns the card is there (the reference emulator does the same).
   free but the directory's chain 253 -> 241 and blocks 254 / 255, the root with the mark, colours, a date and the layout). The user blocks
   are not touched. A card loaded from the Pocket's save is therefore kept as it is. `tools/vmu_blank.py` writes the same image as a file;
   its blocks 241-255 are byte-identical to the empty card of the reference emulator.
-* **The Pocket**: data slot "Memory card" (id 17, `data.json`, nonvolatile, extension `vmu`, address 0x00220000, 128 KiB, a file named after the Game slot's;
+* **The Pocket**: data slot "Memory card" (id 21, `data.json`, nonvolatile, extension `vmu`, address 0x00220000, 128 KiB, a file named after the Game slot's;
   docs/vmu.md): the Pocket loads the card's save into the aux space before the core starts, and reads it back through the bridge when the core is quit
   (`dc_loader`'s read port, docs/apf.md; the size goes into the data table, `core_top`).
 

@@ -192,6 +192,11 @@ int main(int argc, char **argv)
             static int fh = -1; int h = R->f240_hold; if (h != fh) { fh = h; printf("%11llu FORCE240 hold %d\n", (unsigned long long)cyc, h); }
 #endif
         }
+        if (getenv("MAPLE_LOG")) {                    // MAPLE_LOG=1: each request the Maple host evaluates (command, recipient, sender) and whether the card's format ran
+            static int pst = 0; static long nml = 0; int st = R->u_maple__DOT__st;
+            if (st == 8 && pst != 8 && nml < 400) { nml++; printf("%11llu MAPLE cmd %02x to %02x from %02x (card formatted %d) pc %08x\n", (unsigned long long)cyc, (unsigned)(R->u_maple__DOT__hdr & 0xFF), (unsigned)((R->u_maple__DOT__hdr >> 8) & 0xFF), (unsigned)((R->u_maple__DOT__hdr >> 16) & 0xFF), (int)R->u_maple__DOT__fmt_ok, pc); }
+            pst = st;
+        }
         if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
         if (m->ret_n && pc == 0x8c00c104 && excn < 3) {          // the general exception vector: who raised it
             excn++;

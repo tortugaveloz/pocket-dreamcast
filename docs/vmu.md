@@ -7,8 +7,8 @@ format, area) is in docs/periph.md 1.2; the loader's read port is in docs/apf.md
 
 | What | Where it lives while the core runs | Data slot (data.json) | File on the SD card |
 |---|---|---|---|
-| the console's flash (settings, language, the flash chip's user blocks), 128 KiB | SDRAM aux space 0x200000 (the image the CPU reads and the chip model writes: dc_sys, docs/mem.md 3) | "Flash save", id 18, nonvolatile, address 0x00200000 | `/Saves/dreamcast/tortuga.Dreamcast/<Game slot file name>.fls` |
-| the memory card (VMU, port A slot 1), 128 KiB | SDRAM aux space 0x220000 (dc_maple) | "Memory card", id 17, nonvolatile, address 0x00220000 | `/Saves/dreamcast/tortuga.Dreamcast/<Game slot file name>.vmu` |
+| the console's flash (settings, language, the flash chip's user blocks), 128 KiB | SDRAM aux space 0x200000 (the image the CPU reads and the chip model writes: dc_sys, docs/mem.md 3) | "Flash save", id 22, nonvolatile, address 0x00200000 | `/Saves/dreamcast/tortuga.Dreamcast/<Game slot file name>.fls` |
+| the memory card (VMU, port A slot 1), 128 KiB | SDRAM aux space 0x220000 (dc_maple) | "Memory card", id 21, nonvolatile, address 0x00220000 | `/Saves/dreamcast/tortuga.Dreamcast/<Game slot file name>.vmu` |
 
 `<Game slot file name>` is the instance JSON picked in the Game slot (for example `Sonic Adventure (USA).json` gives `Sonic Adventure (USA).vmu`): APF names
 a nonvolatile slot's file from slot 0's with the slot's first extension (parameters bit 2) in the core's own folder (bit 1). So the card and the
@@ -18,7 +18,7 @@ core formats it at the first command: an empty, valid card for the BIOS and for 
 address because the slots load in the order of data.json). The first time the core is quit (menu Quit, power off, sleep: the Pocket
 writes nonvolatile slots on every core shutdown) the two files are created.
 
-Slot ids: tracks keep 2..16, Boot ROM 0, Flash 1, Game 63; the card is 17, the flash save 18 (the order in data.json matters: Flash save sits right after
+Slot ids: tracks keep 2..16, Boot ROM 0, Flash 1, Game 63, id 20 is the disc's track table (240p branch); the card is 21, the flash save 22 (the order in data.json matters: Flash save sits right after
 Flash so that it loads over it; the Memory card is the last).
 
 ## How the Pocket gets the bytes back

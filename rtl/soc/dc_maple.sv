@@ -28,7 +28,7 @@
 //   12 (block write): storage -> 128 bytes (one of four phases) at block * 512 + phase * 128; screen, clock -> acknowledged, nothing kept;
 //   the location word (as the CPU reads it): partition 7:0, phase 15:8, block number high byte 23:16 and low byte 31:24 (only the low byte is used: 256 blocks).
 // The card's 128 KiB are in the SDRAM's aux space at VMU_BASE (the Pocket loads them from the card's save file and reads them back when the core is
-// quit: data slot "Memory card", id 17, docs/vmu.md). Before the first command to the card is answered the root block is checked: without its format mark (16 bytes
+// quit: data slot "Memory card", id 21, docs/vmu.md). Before the first command to the card is answered the root block is checked: without its format mark (16 bytes
 // of 0x55) the system blocks of an empty card are written (root, FAT, directory: blocks 241-255; the 200 user blocks are left as they are).
 `default_nettype none
 module dc_maple #(
@@ -177,7 +177,7 @@ module dc_maple #(
     logic        portz, last;
     logic [23:0] hdr;                           // the request's command, recipient, sender
     logic [3:0]  fn;                            // the first parameter, the function: {clock, screen, storage, controller} (one of them, or none)
-    logic [31:0] par1;                          // the second parameter (a block's location)
+    logic [31:0] par1;                          // the second parameter (a block's location): only the block's low byte (31:24) and the phase (9:8) are kept
     logic [7:0]  r_code, r_len;                 // the answer's header
     logic [2:0]  r_kind;                        // 0 nothing (all ones), 1 header only, 2 device info, 3 condition, 5 ROM words after the function, 6 memory information, 7 block read
     logic [7:0]  wi;                            // the answer's word
@@ -296,7 +296,7 @@ module dc_maple #(
                 else st <= M_EVAL;
             end
             M_P1: if (rv) begin
-                rv <= 1'b0; par1 <= rword;
+                rv <= 1'b0; par1 <= {rword[31:24], 14'd0, rword[9:8], 8'd0};     // (the partition and the block's high byte are zero on a card of 256 blocks: the location echoed has only the block's low byte and the phase)
                 if (!fmt_ok) begin st <= M_FCHK; raddr <= c_rd; r_aux <= 1'b1; rq <= 1'b1; end
                 else st <= M_EVAL;
             end

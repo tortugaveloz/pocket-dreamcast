@@ -36,10 +36,10 @@ module dc_loader (
     input  wire  [31:0] gen_data,
     // the bridge's reads (clk_74a) and the loader's read port (clk)
     input  wire         bridge_rd,
-    output logic [31:0] bridge_rd_data,
+    output wire  [31:0] bridge_rd_data,
     output logic        lr_req,
-    output logic        lr_main,
-    output logic [23:3] lr_addr,
+    output wire         lr_main,
+    output wire  [23:3] lr_addr,
     input  wire         lr_ready,
     input  wire         lr_valid,
     input  wire  [63:0] lr_data
@@ -70,23 +70,25 @@ module dc_loader (
         if (rst) ld_req <= 1'b0;
     end
     assign idle = empty && !ld_req;
-    // reads: the address crosses with a toggle (it is stable until the next one), the word comes back the same way
-    logic        prev_rd, rt = 1'b0, at_74 = 1'b0;
+    // reads: the strobe crosses as a toggle (the address `ra` is set before it and stays until the next strobe, so the system clock reads it as it is: the
+    // two clock groups are asynchronous), the word is held in `lr_q`, which the bridge's side reads as it is (nothing changes it until the next request, a
+    // strobe later: the bridge samples a word before the strobe that follows it)
+    logic        prev_rd, rt = 1'b0, lr_wait;
     logic [22:0] ra;                            // {main, word address 23:2}
-    logic [2:0]  rt_s, at_s;
-    logic        at = 1'b0, lr_wait, lr_hi;
+    logic [2:0]  rt_s;
     logic [31:0] lr_q;
     always_ff @(posedge clk_74a) begin
         prev_rd <= bridge_rd;
         if (bridge_rd && !prev_rd && bridge_addr[31:25] == 7'd0) begin ra <= {bridge_addr[24], bridge_addr[23:2]}; rt <= !rt; end
-        at_s <= {at_s[1:0], at};
-        if (at_s[2] != at_s[1]) bridge_rd_data <= lr_q;
     end
+    assign bridge_rd_data = lr_q;
+    assign lr_main = ra[22];
+    assign lr_addr = ra[21:1];
     always_ff @(posedge clk) begin
         rt_s <= {rt_s[1:0], rt};
-        if (rt_s[2] != rt_s[1]) begin lr_req <= 1'b1; lr_main <= ra[22]; lr_addr <= ra[21:1]; lr_hi <= ra[0]; end
+        if (rt_s[2] != rt_s[1]) lr_req <= 1'b1;
         if (lr_req && lr_ready) begin lr_req <= 1'b0; lr_wait <= 1'b1; end
-        if (lr_wait && lr_valid) begin lr_wait <= 1'b0; lr_q <= lr_hi ? lr_data[63:32] : lr_data[31:0]; at <= !at; end
+        if (lr_wait && lr_valid) begin lr_wait <= 1'b0; lr_q <= ra[0] ? lr_data[63:32] : lr_data[31:0]; end
         if (rst) begin lr_req <= 1'b0; lr_wait <= 1'b0; end
     end
 endmodule
