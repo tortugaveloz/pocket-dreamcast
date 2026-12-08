@@ -67,6 +67,7 @@ module dc_pocket #(
     output wire  [63:0] dbg_s,
     output wire  [191:0] dbg_h,
     output wire  [31:0] dbg_d,                  // {the drive's packets, the disc supply}
+    output wire  [95:0] dbg_e,                  // the bridge's writes outside the loader's window (dc_discfeed dbg2)
     output wire  [15:0] dbg_vm,
     output wire         ready
 );
@@ -134,7 +135,7 @@ module dc_pocket #(
     dc_discfeed u_disc (.clk, .rst(!rst_n), .clk_74a, .disc_req, .disc_fad, .disc_cnt, .disc_done, .disc_present, .ld_idle, .info_tgl,
         .t_read, .t_id, .t_off, .t_addr, .t_len, .t_done, .t_err, .br_wr(bridge_wr), .br_addr(bridge_addr), .br_data(bridge_wr_data),
         .gen_wr, .gen_word, .gen_data,
-        .pt_on, .pt_word, .pt_old, .pt_new, .dbg(dbg_feed));
+        .pt_on, .pt_word, .pt_old, .pt_new, .dbg(dbg_feed), .dbg2(dbg_e));
     assign dbg_d = {dbg_g1, dbg_feed};
     logic [1:0] done_s;
     always_ff @(posedge clk) done_s <= {done_s[0], slots_done};

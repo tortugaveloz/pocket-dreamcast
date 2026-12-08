@@ -525,7 +525,7 @@ module core_top (
   wire [31:0] dbg_y;
   wire [15:0] dbg_vm;
   wire [63:0] dbg_s;
-  wire [31:0] dbg_d;
+  wire [31:0] dbg_d;  wire [95:0] dbg_e;
   wire [191:0] dbg_h;
   wire        dbg_run;
   wire [21:0] dbg_istnrm;
@@ -583,7 +583,7 @@ module core_top (
       .vid_ce(vid_ce), .vid_hs(vid_hs), .vid_vs(vid_vs), .vid_de(vid_de), .vid_rgb(vid_rgb), .vid_field(vid_field), .vid_il(vid_il),
       .aud_valid(aud_valid), .aud_l(aud_l), .aud_r(aud_r),
       .dbg_au(dbg_au),
-      .dbg_pc(dbg_pc), .dbg_ret(dbg_ret), .dbg_run(dbg_run), .dbg_x(dbg_x), .dbg_st(dbg_st), .dbg_y(dbg_y), .dbg_s(dbg_s), .dbg_d(dbg_d), .dbg_h(dbg_h), .dbg_vm(dbg_vm), .dbg_istnrm(dbg_istnrm), .ready(dc_ready));
+      .dbg_pc(dbg_pc), .dbg_ret(dbg_ret), .dbg_run(dbg_run), .dbg_x(dbg_x), .dbg_st(dbg_st), .dbg_y(dbg_y), .dbg_s(dbg_s), .dbg_d(dbg_d), .dbg_e(dbg_e), .dbg_h(dbg_h), .dbg_vm(dbg_vm), .dbg_istnrm(dbg_istnrm), .ready(dc_ready));
 
   synch_3 s_rdy (dc_ready, core_ready_74, clk_74a);
 
@@ -598,8 +598,8 @@ module core_top (
   // (debug build, DBG_FEED) the disc supply's state (dc_pocket dbg_d) as one row of 32 squares at the top left of the picture, white = 1, the first at the left:
   //   16 the drive's packets (dc_g1), then {disc present, job state (3), command state (3), the last command failed, the commands issued (7, up to 127), 1 spare}
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  dc_overlay #(.N(32), .H(8), .W(32)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
-                    .data(dbg_d), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+  dc_overlay #(.N(128), .H(32), .W(32)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
+                    .data({dbg_d, dbg_e}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
 `elsif DBG_AUD

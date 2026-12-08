@@ -7,6 +7,8 @@ layout as memory writes the Pocket makes when the instance is loaded (rtl/soc/dc
                           (0xFFFFFFFF in the TOCs' track entries, words 0-98 and 128-226; 0 elsewhere): about 13 words for 3 tracks
   0x05000800 + 4k         the LBA of track k's file's first sector (not written for track 0 when it is 0: the table's reset value)
   0x05000FFC              {"DC", the number of tracks}
+  The Pocket hands the words of memory_writes to the core with their bytes reversed (measured 2026-12-08 with the DBG_FEED overlay: "data":
+  "0x44430003" arrived as 0x03004344), so the JSON carries each word byte-swapped; the addresses are not changed.
 
 On the SD card:
   /Assets/dreamcast/tortuga.Dreamcast/<game>.json          this file (the core's Game slot lists the JSON files of that folder)
@@ -19,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from make_disc_image import parse_cue, layout, info_block, SEC
 
 TKB = 0x05000000
+bswap32 = lambda v: int.from_bytes(v.to_bytes(4, 'little'), 'big')      # (what the Pocket does to the data of a memory write)
 MAXT = 10
 MAXW = 16          # the APF documents 32 memory writes; a Pocket hung on 17 (measured 2026-12-07: 16 load)
 
@@ -48,7 +51,7 @@ def main():
         "magic": "APF_VER_1",
         "data_path": game + "/",
         "data_slots": [{"id": 2 + k, "filename": os.path.basename(t['file'])} for k, t in enumerate(tracks)],
-        "memory_writes": [{"address": "0x%08X" % a, "data": "0x%08X" % v} for a, v in w]}}
+        "memory_writes": [{"address": "0x%08X" % a, "data": "0x%08X" % bswap32(v)} for a, v in w]}}
     with open(out, 'w') as f: json.dump(inst, f, indent=4)
     if '--writes' in opt:
         with open(opt['--writes'], 'wb') as f:

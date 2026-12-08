@@ -58,7 +58,8 @@ module dc_discfeed #(
     output wire  [23:2] pt_word,
     output wire  [31:0] pt_old,
     output wire  [31:0] pt_new,
-    output wire  [15:0] dbg                     // observation: {disc present, job state, command state, last failed, commands issued (up to 127)}
+    output wire  [15:0] dbg,                    // observation: {disc present, job state, command state, last failed, commands issued (up to 127)}
+    output wire  [95:0] dbg2                    // observation (DBG_FEED): {the table flags and write counts (32), the last write outside the loader's window: address (32), data (32)}
 );
     // ------------------------------------------------------------------------------------------ clk_74a: the command
     logic        fin, fin_err;
@@ -79,6 +80,13 @@ module dc_discfeed #(
     (* ramstyle = "M10K, no_rw_check" *) logic [31:0] ib [512];
     initial for (int i = 0; i < 512; i++) ib[i] = (i < 99 || (i >= 128 && i < 227)) ? 32'hFFFF_FFFF : 32'd0;
     (* ramstyle = "M10K, no_rw_check" *) logic [19:0] tst [16];       // the tracks' files' first LBAs (the system clock reads them)
+    // what the bridge really writes outside the loader's window (the Pocket's memory writes of the instance JSON): counts, the last address and data
+    logic [7:0] w_tkb = 8'd0, w_out = 8'd0;  logic [31:0] la = 32'd0, ld = 32'd0;
+    always_ff @(posedge clk_74a) begin
+        if (br_wr && !br_p && br_addr[31:25] != 7'd0) begin w_out <= (w_out == 8'hFF) ? w_out : w_out + 8'd1; la <= br_addr; ld <= br_data; end
+        if (br_wr && !br_p && br_addr[31:12] == TKB[31:12]) w_tkb <= (w_tkb == 8'hFF) ? w_tkb : w_tkb + 8'd1;
+    end
+    assign dbg2 = {tk74, ntk74, w_tkb, w_out, 11'd0, la, ld};      // row 1 (32): tk74, ntk74 (4), writes in the table window (8), outside the loader's (8), 0; then the last address and the last data written outside the loader's window
     always_ff @(posedge clk_74a) begin
         br_p <= br_wr;
         if (br_wr && !br_p && br_addr[31:12] == TKB[31:12]) begin
