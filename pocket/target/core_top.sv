@@ -361,9 +361,12 @@ module core_top (
   wire [31:0] target_buffer_param_struct = target_dataslot_bridgeaddr;
   wire [31:0] target_buffer_resp_struct = target_dataslot_bridgeaddr;
 
-  // the memory card's save (data slot 3, the fourth of data.json: the table is indexed by the slot's place) is always its 128 KiB: the size is
-  // written into the data table once the slots are loaded, so that the Pocket reads it back on quit even when there was no file to load
-  reg dt_done = 0;
+  // The two nonvolatile slots (data.json: "Flash save" and "Memory card", 128 KiB each; docs/vmu.md): the data table is indexed by the slot's place
+  // in data.json (Game 0, Boot ROM 1, Flash 2, Flash save 3, Tracks 4..18, Memory card 19: tools/check_slots.py compares these numbers with the file).
+  // The host writes the size of a file it loaded; a slot without a file has size 0 and would never be written back, so once the slots are loaded
+  // the core writes both sizes (0x20000) into the table: the Pocket reads the two images back through the bridge when the core is quit.
+  localparam [4:0] SLOT_FLASH_SAVE = 5'd3, SLOT_VMU = 5'd19;
+  reg dt_done = 0, dt_second = 0;
   reg [9:0] datatable_addr = 10'h0;
   reg datatable_wren = 1'b0;
   reg [31:0] datatable_data = 32'h0;
@@ -457,11 +460,15 @@ module core_top (
     if (dataslot_requestwrite) begin slots_done <= 0; if (dataslot_requestwrite_id == 16'h0) slot0_seen <= 1; end
     else if (dataslot_allcomplete && slot0_seen) slots_done <= 1;      // (an "all complete" before the boot ROM was asked for is not the load)
   end
-  // (the memory card's size into the data table: see datatable_addr)
+  // (the two sizes into the data table: see datatable_addr)
   always @(posedge clk_74a) begin
     datatable_wren <= 1'b0;
-    if (dataslot_requestwrite) dt_done <= 1'b0;
-    else if (slots_done && !dt_done) begin dt_done <= 1'b1; datatable_addr <= 10'd3 * 10'd2 + 10'd1; datatable_data <= 32'h0002_0000; datatable_wren <= 1'b1; end
+    if (dataslot_requestwrite) begin dt_done <= 1'b0; dt_second <= 1'b0; end
+    else if (slots_done && !dt_done) begin
+      datatable_wren <= 1'b1; datatable_data <= 32'h0002_0000;
+      datatable_addr <= {4'd0, dt_second ? SLOT_VMU : SLOT_FLASH_SAVE, 1'b1};
+      dt_second <= 1'b1; if (dt_second) dt_done <= 1'b1;
+    end
   end
   // the disc image (a slot the Pocket does not load): its information block is read once the cores starts and again when the slot is reloaded
   reg info_tgl = 0, slots_done_q = 0;

@@ -65,9 +65,67 @@ int main(int argc, char **argv)
         }
         t->eval();
     }
+    // the bridge's reads (the Pocket reads a nonvolatile slot back): the word at an address is read from the memory the beats went to (the model of
+    // dc_sys's second client: a beat of 64 bits after 4..39 clocks, random ready) and the next strobe finds it on bridge_rd_data. A strobe is a
+    // pulse of 1-2 clk_74a; GAP clk_74a clocks between two strobes (the spec: the core has until the next strobe).
+    long nrd = 0, rd_bad = 0, lat_max = 0;
+    {
+        const int GAP = argc > 2 ? atoi(argv[2]) : 64;
+        uint32_t ra[3] = {0, 0, 0}; int rn = 0;
+        std::vector<uint32_t> addrs;
+        for (int k = 0; k < 6000; k++) {
+            uint32_t b = R(2) ? 0x200000 : 0x220000;                          // the flash image, the memory card's, in runs
+            if (R(3) == 0) b = (R(2) << 24) | (R(1 << 20) << 2) & 0xFFFFFC;
+            int run = 1 + R(40); for (int i = 0; i < run && k < 6000; i++, k++) addrs.push_back(b + 4 * i);
+        }
+        bool wait = false; int due = 0; long lat = 0; uint64_t beat = 0;
+        size_t idx = 0; int gapc = 0, hold2 = 0; uint32_t exp_prev = 0; bool have_prev = false; long guard = 0;
+        t->bridge_wr = 0; t->lr_valid = 0; t->lr_ready = 0; t->lr_data = 0;
+        while ((idx < addrs.size() || gapc > 0) && guard++ < 40000000) {
+            long next_sys = t_sys + 5000, next_br = t_br + 6734;
+            if (next_sys <= next_br) {
+                t_sys = next_sys; clk = !clk; t->clk = clk;
+                if (clk) {
+                    t->lr_valid = 0;
+                    if (wait && --due <= 0) {
+                        wait = false; t->lr_valid = 1; t->lr_data = beat; if (lat > lat_max) lat_max = lat;
+                    }
+                    lat++;
+                    if (t->lr_req && t->lr_ready) {                          // taken: the answer comes later
+                        auto &m = t->lr_main ? got_main : got_aux;
+                        uint32_t ba = (uint32_t)t->lr_addr << 3; beat = 0;
+                        for (int i = 0; i < 8; i++) beat |= (uint64_t)m[ba + i] << (8 * i);
+                        wait = true; due = 4 + R(36); lat = 0;
+                    }
+                } else t->lr_ready = !wait && R(2);
+            } else {
+                t_br = next_br; c74 = !c74; t->clk_74a = c74;
+                if (c74) {
+                    if (hold2 > 0) { if (--hold2 == 0) t->bridge_rd = 0; }
+                    else if (gapc > 0) gapc--;
+                    else if (idx < addrs.size()) {
+                        // this strobe: what bridge_rd_data holds now must be the word of the previous address
+                        if (have_prev) { nrd++; if (t->bridge_rd_data != exp_prev) { if (rd_bad++ < 5) printf("read %zu: got %08x want %08x\n", idx, t->bridge_rd_data, exp_prev); } }
+                        uint32_t a2 = addrs[idx++]; t->bridge_addr = a2; t->bridge_rd = 1; hold2 = 1 + R(2);
+                        auto &m = (a2 >> 24) & 1 ? got_main : got_aux;
+                        exp_prev = 0; for (int i = 0; i < 4; i++) exp_prev |= (uint32_t)m[(a2 & 0xFFFFFC) + i] << (8 * i);
+                        have_prev = true; gapc = GAP + R(8);
+                        if (idx == addrs.size()) gapc = GAP * 2;
+                    }
+                    if (idx == addrs.size() && gapc == 0 && hold2 == 0) {            // the last word: read after the end of the run
+                        if (have_prev) { nrd++; if (t->bridge_rd_data != exp_prev) { if (rd_bad++ < 5) printf("last read: got %08x want %08x\n", t->bridge_rd_data, exp_prev); } }
+                        break;
+                    }
+                }
+            }
+            t->eval();
+        }
+        (void)ra; (void)rn;
+        errors += rd_bad;
+    }
     if (want_aux != got_aux) { errors++; printf("aux space differs\n"); }
     if (want_main != got_main) { errors++; printf("main RAM differs\n"); }
     if (!t->idle) { errors++; printf("not idle at the end\n"); }
-    printf("seed %llu: %ld words sent, %ld in the window (%ld patched), %ld beats; errors %ld\n%s\n", (unsigned long long)seed, sent, nw, npt, nb, errors, errors ? "FAIL" : "PASS");
+    printf("seed %llu: %ld words sent, %ld in the window (%ld patched), %ld beats; %ld bridge reads (the longest answer %ld clocks), errors %ld\n%s\n", (unsigned long long)seed, sent, nw, npt, nb, nrd, lat_max, errors, errors ? "FAIL" : "PASS");
     return errors ? 1 : 0;
 }
