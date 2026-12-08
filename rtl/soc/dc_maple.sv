@@ -167,10 +167,10 @@ module dc_maple #(
     (* romstyle = "M10K" *) logic [31:0] rom [0:127];
     initial for (int i = 0; i < 128; i++) rom[i] = rom_word(i);
     always_ff @(posedge clk) rq_rom <= rom[ra];
-    // the ROM word of word f of the format (blocks 241-255, 128 words each)
-    function automatic logic [6:0] fmt_ra(input logic [10:0] f);
-        if (f[10:7] == 4'd14) return f[6:0] < 7'd22 ? 7'd64 + f[6:0] : 7'd86;
-        if (f[10:7] == 4'd13) return f[6:0] >= 7'd120 ? f[6:0] : 7'd63;
+    // the ROM word of the card's word c while the format is written (blocks 241-253 zero, 254 the FAT, 255 the root)
+    function automatic logic [6:0] fmt_ra(input logic [14:0] c);
+        if (c[14:7] == 8'd255) return c[6:0] < 7'd22 ? 7'd64 + c[6:0] : 7'd86;
+        if (c[14:7] == 8'd254) return c[6:0] >= 7'd120 ? c[6:0] : 7'd63;
         return 7'd86;
     endfunction
 
@@ -178,7 +178,6 @@ module dc_maple #(
     typedef enum logic [3:0] { M_IDLE, M_D0, M_D1, M_H, M_P0, M_P1, M_FCHK, M_FMT, M_EVAL, M_WR, M_WR2, M_BW, M_BWW, M_NEXT, M_WW } mst_t;
     mst_t        st, wret;                      // wret: where M_WW goes once the write is taken
     logic [23:2] ptr;                           // the descriptor's first word (main RAM)
-    logic [23:2] recv;
     logic [7:0]  plen;
     logic        portz, last;
     logic [23:0] hdr;                           // the request's command, recipient, sender
@@ -187,11 +186,8 @@ module dc_maple #(
     logic [7:0]  r_code, r_len;                 // the answer's header
     logic [2:0]  r_kind;                        // 0 nothing (all ones), 1 header only, 2 device info, 3 condition, 5 ROM words after the function, 6 memory information, 7 block read
     logic [7:0]  wi;                            // the answer's word
-    logic [6:0]  rbase;                         // the ROM word of answer word 0 (word wi: rbase + wi)
-    logic [14:0] cbase;                         // the card's word of answer word 0 (a copy: word wi is the card's cbase + wi)
+    logic [14:0] ca;                            // the card's word being read / written (one counter for every use: format, memory information, block read, block write)
     logic        fmt_ok;                        // the card's root block was seen formatted (or written) since the reset
-    logic [10:0] fb;                            // the word of the format being written
-    logic [14:0] bw_a;                          // the block write's word in the card's image
     logic [5:0]  bw_k;
     // the read of a word (main RAM, or the card's image in the aux space): rq asks, rv says it is in rword (cleared by the state that takes it)
     logic        rq, rw_wait, rv, r_aux;
@@ -199,7 +195,8 @@ module dc_maple #(
     logic [31:0] rword;
     assign m_rd_req  = rq;
     assign m_rd_aux  = r_aux;
-    assign m_rd_addr = raddr[23:3];
+    wire  [23:2] ra_w = r_aux ? card_word(ca) : raddr;          // the word being read: the card's (ca) or main RAM's
+    assign m_rd_addr = ra_w[23:3];
     // the write of a word: the address and the source are registered; the word is chosen from the sources (held until taken)
     typedef enum logic [2:0] { W_HDR, W_FN, W_ROM, W_COND1, W_COND2, W_LOC, W_RD } wsrc_t;
     wsrc_t       wsrc;
@@ -217,7 +214,8 @@ module dc_maple #(
             default: wd = rword;                                // W_RD
         endcase
     end
-    assign m_wr_req = wq; assign m_wr_aux = w_aux; assign m_wr_addr = w_a[23:3]; assign m_wr_data = {wd, wd}; assign m_wr_be = w_a[2] ? 8'hF0 : 8'h0F;
+    wire [23:2] wa_w = w_aux ? card_word(ca) : w_a;                                 // the word being written
+    assign m_wr_req = wq; assign m_wr_aux = w_aux; assign m_wr_addr = wa_w[23:3]; assign m_wr_data = {wd, wd}; assign m_wr_be = wa_w[2] ? 8'hF0 : 8'h0F;
     // the card's image: VMU_BASE is 128 KiB aligned, so a word of the image is put next to its high bits
     function automatic logic [23:2] card_word(input logic [14:0] w);
         return {VMU_BASE[23:17], w};
@@ -230,20 +228,9 @@ module dc_maple #(
     wire [7:0]  blk     = par1[31:24];
     wire [1:0]  phase   = par1[9:8];
     wire        f_ctl   = fn[0], f_st = fn[1], f_lcd = fn[2], f_clk = fn[3];
-    // the next main-RAM word to read: the descriptor's word 1-4, the block write's words (5 on), the next descriptor (3 + the frame's words);
-    // one adder, its offset chosen by the state. The card's words: the root block's first, or answer word wi of a copy
-    logic [8:0] p_off;
-    always_comb case (st)
-        M_D0:    p_off = 9'd1;
-        M_D1:    p_off = 9'd2;
-        M_H:     p_off = 9'd3;
-        M_P0:    p_off = 9'd4;
-        M_BW:    p_off = 9'd5 + {3'd0, bw_k};
-        default: p_off = 9'd3 + {1'd0, plen};                   // M_NEXT
-    endcase
-    wire [23:2] p_next = ptr + {13'd0, p_off};
-    wire [23:2] c_rd   = card_word(st == M_WR ? cbase + {7'd0, wi} : 15'h7F80);
-    wire [23:2] c_wr   = card_word(st == M_FMT ? {8'd241 + {4'd0, fb[10:7]}, fb[6:0]} : bw_a);
+    // the next main-RAM word to read: the descriptor's words are consecutive (raddr + 1: the descriptor, the result address, the header, the parameters, a
+    // block write's words), the next descriptor is 3 + the frame's words on (the one adder)
+    wire [23:2] p_next = ptr + {14'd0, plen} + 22'd3;
     // the answer, decided from a few decoded bits of the request: code, words after the header, kind, its ROM / card base, a block write first
     wire c1 = cmd == 8'd1, c34 = cmd == 8'd3 || cmd == 8'd4, c9 = cmd == 8'd9, c10 = cmd == 8'd10, c11 = cmd == 8'd11, c12 = cmd == 8'd12,
          c1314 = cmd == 8'd13 || cmd == 8'd14;
@@ -275,9 +262,9 @@ module dc_maple #(
                          wi == 8'd1 ? W_FN : r_kind == 3'd3 ? (wi == 8'd2 ? W_COND1 : W_COND2) : r_kind == 3'd7 ? W_LOC : W_ROM;
     always_ff @(posedge clk) begin
         irq_done <= 1'b0;
-        if (wq && m_wr_ready) wq <= 1'b0;
+        if (wq && m_wr_ready) begin wq <= 1'b0; if (w_aux) ca <= ca + 15'd1; else w_a <= w_a + 22'd1; end
         if (rq && m_rd_ready) begin rq <= 1'b0; rw_wait <= 1'b1; end
-        if (rw_wait && m_rd_valid) begin rw_wait <= 1'b0; rword <= raddr[2] ? m_rd_data[63:32] : m_rd_data[31:0]; rv <= 1'b1; end
+        if (rw_wait && m_rd_valid) begin rw_wait <= 1'b0; rword <= ra_w[2] ? m_rd_data[63:32] : m_rd_data[31:0]; rv <= 1'b1; if (r_aux) ca <= ca + 15'd1; end
         case (st)
             M_IDLE: if (start) begin st <= M_D0; ptr <= dma_addr[23:2]; busy <= 1'b1; raddr <= dma_addr[23:2]; r_aux <= 1'b0; rq <= 1'b1; end
             M_D0: if (rv) begin
@@ -285,67 +272,65 @@ module dc_maple #(
                 plen <= rword[7:0]; portz <= rword[17:16] == 2'd0; last <= rword[31];
                 if (rword[9]) begin
                     st <= M_NEXT; last <= 1'b1;
-                end else begin st <= M_D1; raddr <= p_next; rq <= 1'b1; end
+                end else begin st <= M_D1; raddr <= raddr + 22'd1; rq <= 1'b1; end
             end
-            M_D1: if (rv) begin rv <= 1'b0; recv <= rword[23:2]; st <= M_H; raddr <= p_next; rq <= 1'b1; end
+            M_D1: if (rv) begin rv <= 1'b0; w_a <= rword[23:2]; st <= M_H; raddr <= raddr + 22'd1; rq <= 1'b1; end
             M_H: if (rv) begin
                 rv <= 1'b0;
                 hdr <= rword[23:0]; fn <= 4'd0; par1 <= 32'd0;
-                if (plen != 8'd0) begin st <= M_P0; raddr <= p_next; rq <= 1'b1; end
+                if (plen != 8'd0) begin st <= M_P0; raddr <= raddr + 22'd1; rq <= 1'b1; end
                 else st <= M_EVAL;
             end
             M_P0: if (rv) begin
                 rv <= 1'b0;
                 fn <= {rword == 32'h08000000, rword == 32'h04000000, rword == 32'h02000000, rword == 32'h01000000};
-                if (plen > 8'd1 && card) begin st <= M_P1; raddr <= p_next; rq <= 1'b1; end
-                else if (card && !fmt_ok) begin st <= M_FCHK; raddr <= c_rd; r_aux <= 1'b1; rq <= 1'b1; end
+                if (plen > 8'd1 && card) begin st <= M_P1; raddr <= raddr + 22'd1; rq <= 1'b1; end
+                else if (card && !fmt_ok) begin st <= M_FCHK; ca <= 15'h7F80; r_aux <= 1'b1; rq <= 1'b1; end
                 else st <= M_EVAL;
             end
             M_P1: if (rv) begin
                 rv <= 1'b0; par1 <= {rword[31:24], 14'd0, rword[9:8], 8'd0};     // (the partition and the block's high byte are zero on a card of 256 blocks: the location echoed has only the block's low byte and the phase)
-                if (!fmt_ok) begin st <= M_FCHK; raddr <= c_rd; r_aux <= 1'b1; rq <= 1'b1; end
+                if (!fmt_ok) begin st <= M_FCHK; ca <= 15'h7F80; r_aux <= 1'b1; rq <= 1'b1; end
                 else st <= M_EVAL;
             end
             // the card's format mark (the root block's first word), then (missing) the system blocks of an empty card: blocks 241-255, 1920 words
             M_FCHK: if (rv) begin
-                rv <= 1'b0; r_aux <= 1'b0; fb <= 11'd0; ra <= 7'd86;
+                rv <= 1'b0; r_aux <= 1'b0; ca <= 15'h7880; ra <= 7'd86;                      // (the format starts at block 241: word 241 * 128)
                 if (rword == 32'h55555555) begin fmt_ok <= 1'b1; st <= M_EVAL; end
                 else st <= M_FMT;
             end
             M_FMT: begin                                                            // (the ROM's word was asked when the previous write was taken: M_WW)
-                wq <= 1'b1; w_aux <= 1'b1; w_a <= c_wr; wsrc <= W_ROM;
-                fb <= fb + 11'd1;
-                st <= M_WW; wret <= fb == 11'd1919 ? M_EVAL : M_FMT;
-                if (fb == 11'd1919) fmt_ok <= 1'b1;
+                wq <= 1'b1; w_aux <= 1'b1; wsrc <= W_ROM;
+                st <= M_WW; wret <= ca == 15'h7FFF ? M_EVAL : M_FMT;
+                if (ca == 15'h7FFF) fmt_ok <= 1'b1;
             end
             M_EVAL: begin
-                r_len <= a_len; r_code <= a_code; r_kind <= a_kind; rbase <= a_rb; wi <= 8'd0;
-                cbase <= a_kind == 3'd7 ? {blk, 7'd0} - 15'd3 : 15'h7F8E;           // (a block read: word 3 on; memory information: root + 0x40, word 2 on)
-                bw_k <= 6'd0; bw_a <= {blk, phase, 5'd0};
+                r_len <= a_len; r_code <= a_code; r_kind <= a_kind; ra <= a_rb; wi <= 8'd0;
+                ca <= a_kind == 3'd7 ? {blk, 7'd0} : a_kind == 3'd6 ? 15'h7F90 : {blk, phase, 5'd0};   // (a block read: the block, from answer word 3; memory information: root block + 0x40, from word 2; a block write: its phase)
+                bw_k <= 6'd0;
                 st <= a_bw ? M_BW : M_WR;
             end
             // the answer, a word at a time: the ROM's word asked (or the card's word read), then written
             M_WR: begin
-                ra <= rbase + wi[6:0];
-                if (w_card) begin raddr <= c_rd; r_aux <= 1'b1; rq <= 1'b1; end
+                if (w_card) begin r_aux <= 1'b1; rq <= 1'b1; end                  // (otherwise this clock is the ROM's: ra was set when the word before was taken, M_WW)
                 st <= M_WR2;
             end
             M_WR2: if (rv || !w_card) begin
                 rv <= 1'b0; r_aux <= 1'b0;
-                wq <= 1'b1; w_aux <= 1'b0; w_a <= recv + {14'd0, wi}; wsrc <= w_src;
+                wq <= 1'b1; w_aux <= 1'b0; wsrc <= w_src;
                 wi <= wi + 8'd1;
                 st <= M_WW; wret <= wi == r_len || r_kind == 3'd0 ? M_NEXT : M_WR;
             end
             // a block write: each parameter word (main RAM) into the card
-            M_BW: begin raddr <= p_next; r_aux <= 1'b0; rq <= 1'b1; st <= M_BWW; end
+            M_BW: begin raddr <= raddr + 22'd1; r_aux <= 1'b0; rq <= 1'b1; st <= M_BWW; end
             M_BWW: if (rv) begin
                 rv <= 1'b0;
-                wq <= 1'b1; w_aux <= 1'b1; w_a <= c_wr; wsrc <= W_RD;
-                bw_a <= bw_a + 15'd1; bw_k <= bw_k + 6'd1;
+                wq <= 1'b1; w_aux <= 1'b1; wsrc <= W_RD;
+                bw_k <= bw_k + 6'd1;
                 st <= M_WW;
                 wret <= (bw_k == 6'd31 || {2'd0, bw_k} + 8'd3 >= plen) ? M_WR : M_BW;      // (then the acknowledge: kind 1)
             end
-            M_WW: if (!wq || m_wr_ready) begin st <= wret; if (wret == M_FMT) ra <= fmt_ra(fb); end    // (the ROM changes only once the write is taken)
+            M_WW: if (!wq || m_wr_ready) begin st <= wret; ra <= wret == M_FMT ? fmt_ra(ca + 15'd1) : ra + 7'd1; end    // (the ROM changes only once the write is taken)
             M_NEXT: begin
                 r_aux <= 1'b0;
                 if (last) begin st <= M_IDLE; busy <= 1'b0; irq_done <= 1'b1; end

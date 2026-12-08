@@ -24,6 +24,7 @@ input   wire            bridge_endian_little,
 input   wire    [31:0]  bridge_addr,
 input   wire            bridge_rd,
 output  reg     [31:0]  bridge_rd_data,
+input   wire    [31:0]  ld_rd_data,        // (Pocket Dreamcast) the loader's window: the word of the last read of the SDRAM image (dc_loader), raw (not swapped)
 input   wire            bridge_wr,
 input   wire    [31:0]  bridge_wr_data,
 
@@ -107,7 +108,7 @@ output  wire    [31:0]  datatable_q
 synch_3 s01(bridge_endian_little, endian_little_s, clk);
 
 always @(*) begin
-    bridge_rd_data <= endian_little_s ? {
+    bridge_rd_data <= bridge_addr[31:25] == 7'd0 ? ld_rd_data : endian_little_s ? {
         bridge_rd_data_out[7:0],
         bridge_rd_data_out[15:8],
         bridge_rd_data_out[23:16],

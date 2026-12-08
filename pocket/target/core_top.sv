@@ -288,13 +288,8 @@ module core_top (
   wire [31:0] ld_rd_data;
   wire core_ready_74;                 // dc_pocket.ready, seen from clk_74a
 
-  always @(*) begin
-    casex (bridge_addr)
-      32'hF8XX_XXXX: bridge_rd_data = cmd_bridge_rd_data;
-      32'h0XXX_XXXX: bridge_rd_data = ld_rd_data;          // the loader's window: the memory card's image read back (dc_loader: the last word read)
-      default:       bridge_rd_data = 32'h0;
-    endcase
-  end
+  // (the loader's window and the command space share the output multiplexer of core_bridge_cmd: ld_rd_data)
+  always @(*) bridge_rd_data = cmd_bridge_rd_data;
 
   wire status_boot_done = pll_locked_s74;
   wire status_setup_done = pll_locked_s74;
@@ -381,6 +376,7 @@ module core_top (
       .bridge_addr         (bridge_addr),
       .bridge_rd           (bridge_rd),
       .bridge_rd_data      (cmd_bridge_rd_data),
+      .ld_rd_data          (ld_rd_data),
       .bridge_wr           (bridge_wr),
       .bridge_wr_data      (bridge_wr_data),
 
