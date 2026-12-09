@@ -317,11 +317,13 @@ module tsp_tcache #(
     // the data RAM as they pass. The textures of a picture are read about once each and the lines of a block mostly all (SF3 3rd Strike:
     // 9774 line fills of 7996 lines in 2229 blocks), so most fills become copies. Cleared with the cache (inval).
 `ifdef TCB4
-    localparam int BBL = 2;                     // TCB4: four blocks in the buffer (the area switch; default eight)
+    localparam int BBN = 4;                     // TCB4: four blocks in the buffer (the area switch; default eight)
+`elsif TCB_N
+    localparam int BBN = `TCB_N;                // TCB_N=6: six blocks
 `else
-    localparam int BBL = 3;
+    localparam int BBN = 8;
 `endif
-    localparam int BBN = 1 << BBL;
+    localparam int BBL = $clog2(BBN);
     logic [15:0] bb_tag [BBN];
     logic [BBN-1:0] bb_v;
     logic [BBL-1:0] bb_rr, bb_e;
@@ -465,7 +467,7 @@ module tsp_tcache #(
 `else
                 if (lbeat[3:2] == {ml[fk][1], ml[fk][0] ^ ml[fk][6]}) begin dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], lbeat[1:0]}; dt_wd <= vm_data; end
 `endif
-                if (vm_last) begin bb_tag[bb_e] <= ml[fk][17:2]; bb_v[bb_e] <= 1'b1; bb_rr <= bb_rr + 1'b1; end
+                if (vm_last) begin bb_tag[bb_e] <= ml[fk][17:2]; bb_v[bb_e] <= 1'b1; bb_rr <= (bb_rr == BBL'(BBN - 1)) ? '0 : bb_rr + 1'b1; end
 `else
                 dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], beat}; dt_wd <= vm_data;
 `endif
