@@ -141,3 +141,39 @@ The fit launches of the last round (the data-cache copies, 6 seeds of the "ring 
 `sh4_core` 1,920, `gpu_ta` 1,577, `isp_tile` 1,234, `tsp_front` 963 + `tsp_tcache` 860 + `tsp_texel` 414 + `tsp_shade` 487, the FPU 2,279 (`sh4_fpu` 721, FMA 804, divider 308, misc 250, compare 98, trig 98),
 `dc_sdram` 590, `dc_g1` 530, `sh4_dcache` 494, `arm7_core` 410 (audio), `gpu_top` own 571, `gpu_olw` 358, `sh4_alu` 336, `gpu_fbread` 303, `dc_dma` 272, `dc_onchip` 265, `sh4_decode` 258, `aica_chan` about 600 more with the
 sound block. Registers: 22,560 of which 2,508 ALMs hold only registers; the design is not register bound, the table of docs/gpu-area.md holds.
+
+## 10. Round 2 (2026-12-10): release + DMA ring only, `TC_BLK` kept: the area diet
+
+The user's target: the release + full audio + the DMA ring (+ the second read in flight) only, `TC_BLK` kept, no `SDR_SB` / DIV4 / PREF / FP overlap (`NODIV4 NOPREF NOFPUOV`), `dc_vmem` as before (`VMEM_OLD`).
+The coordinator's 8 fits of exactly that (seeds 9101 - 9108, 18,314 - 18,361 ALMs) all stopped on the LAB limit: 1,852 - 1,862 LABs needed of 1,848. Every change below is a macro (default = what it was),
+and none removes a feature. Synthesis counts (`tools/blk_map.sh`; the fit's numbers are what count, and the fitter packs a RAM's output register into the M10K, so the registers of `RING_LEAN` are
+overstated by the 64 of the ring's output register):
+
+| macro | what | ALUTs | registers |
+|---|---|---|---|
+| `RING_LEAN` | the ring RAM's own output register (`OREG`) is the port register (no `od`: 64 registers), the G2 DMA's beat goes through slot 0 of the same RAM (no `dbuf`: 64), `m_rd_addr` is the PVR read pointer (no `rsrc`: 21), the end of the transfer is the last beat of the last unit with nothing left to ask for (no `wu`: 20 + a 20-bit decrement). A beat every third clock (12 clocks a unit; the reads' own floor is 16) | `dc_dma` 542 -> 539 | `dc_dma` 574 -> 471 (-169 and +64 packed into the M10K at the fit) |
+| `TCB_SHWD` | `tsp_tcache`: the block buffer's write data is the data RAM's write register (`dt_wd`, loaded with every beat of a block read), not a register of its own | -24 | -64 |
+| `TCB_N=6` / `TCB4` | six / four blocks in `TC_BLK`'s buffer (eight in the release): the tag compare, the tags, the entry number | -40 / -67 | -34 / -72 |
+
+Whole-build synthesis, full audio, `VMEM_OLD NODIV4 NOPREF NOFPUOV`: registers 23,977 (the target as it is) -> 23,874 (`RING_LEAN`) -> 23,776 (+ `TCB_SHWD` and `TCB_N=6`) or 23,738 (`TCB4`); the ALUT count of a whole build moves +-80 between
+runs (27,492 / 27,435 / 27,516 / 27,458 / 27,416), so the saving in logic is read from the blocks (above), and what it is in LABs only a fit says. Most of the registers saved were register-only ALMs (a register fed by a RAM or a
+bus, with an enable): two to the ALM, so the estimate is -100 .. -130 ALMs, 10 - 13 LABs, with the coordinator's range of 1,852 - 1,862 becoming about 1,842 - 1,850; the FPU as an area netlist is -12 LABs more (section 5).
+
+**Speed** (`tools/jsr_bench.sh`, `NO_AUDIO=1`, `NODIV4 NOPREF NOFPUOV VMEM_OLD`, 17 pictures): the ring as it is: 10.61 pictures/s, build phase 88.0 ms; `RING_LEAN`: **10.61, 87.9 ms** (no cost; the first picture of snapshot 9
+is 95 clocks longer in 10.96 M). `TC_BLK` is a render-time feature, JSR does not see it; the cost is in render-bound scenes (the render time of Street Fighter III's arcade fight snapshot / its menu snapshot, clocks of 10 ns):
+
+| `TC_BLK` buffer | SF3 arcade fight (render) | SF3 menu |
+|---|---|---|
+| without `TC_BLK` | 19.3 ms | - |
+| 4 blocks (`TCB4`) | 17.5 ms | 15.2 ms |
+| 6 blocks (`TCB_N=6`) | **15.5 ms** | 14.3 ms |
+| 8 blocks (the release) | 14.6 ms | 12.9 ms |
+
+Six blocks keep 83 % of what `TC_BLK` gives and stay under the 16.7 ms of a 60 Hz picture; four do not (the 60 fps ceiling of that scene is lost again).
+
+**Verification**: `make sys` smoke seeds 1 - 8 PASS with `RING_LEAN` (the G2 DMA's data is compared: a mutation that sends the low word twice fails it; one that asserts the sound request a clock early is not caught by that bench, the design waits the two clocks
+the output register needs); JSR snapshot 9, the TA's beats identical (176,077 beats and 39,780 store-queue writes) between the ring and `RING_LEAN`; the SF3 menu snapshot after 30 M clocks: **the 8 MB of video memory identical byte for byte**
+between the release's `TC_BLK` and `RING_LEAN + TCB_SHWD + TCB_N=6` (and `TCB4 + TCB_SHWD`).
+
+**The fits** (the coordinator launches them): `tools/area_ring_fits.sh <D|A|B|C> <seeds>`, which is `AUDIO=1 MACROS_ADD="VMEM_OLD RING_LEAN TCB_SHWD [TCB_N=6|TCB4]" VQM_REUSE=<the `ra` netlist> tools/prof_fit.sh ring<cfg> "NODIV4 NOPREF NOFPUOV" <seeds>`:
+D = `RING_LEAN + TCB_SHWD` (`TC_BLK` exactly as the release), A = D + `TCB_N=6` (best candidate), B = D + `TCB4` (fallback), C = A with the FPU as an area netlist (`/tmp/dc-area-vqm-fa/sh4_cpu.vqm`; -12 LABs, FPU paths close less often).
