@@ -125,6 +125,9 @@ level to use**, and its 650 ALMs are the ones to spend (they come back with the 
 same five snapshots: **9.70 pictures a second, build phase 94.3 ms** against 9.50 and 95.1 ms: -0.8 ms, -0.9 % of the CPU's time. The sound RAM's requests
 (DBG_PROF's `sound_ram_req`, section 6) show the cost on the Pocket's own memory.
 
+The BIOS run was repeated on the final tree (probe, `DMA_BURST` ports, default configuration): 250 M clocks, every counter equal to the first run (110,249 samples, 33,749,956 pixel enables,
+5,012,562 video-memory reads, 2,205,541 writes, last pc `8c09ed16`).
+
 ## 3. Cycle accounting of one picture (measured, RTL simulation, 16 pictures of the five snapshots, mean)
 
 One picture = 10.53 M clocks (105.3 ms; 6.31 V-blanks of 1.668 M clocks). `tools/jsr_acct.py` over the logs of `tools/jsr_bench.sh`.
