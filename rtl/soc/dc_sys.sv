@@ -85,7 +85,7 @@ module dc_sys #(
     output logic [31:0] dbg_pc,
     output logic [35:0] dbg_st,
     output logic [31:0] dbg_y,                  // {the glue's state, the SDRAM controller's}
-    output logic [63:0] dbg_s,                  // the picture's reads (dc_top)
+    output logic [127:0] dbg_s,                  // the picture's reads (dc_top)
     output logic [15:0] dbg_g1,                 // the drive's packets (dc_g1)
     output logic [191:0] dbg_h,                 // the drive's packet history (dc_g1)
     output logic [21:0] dbg_istnrm,

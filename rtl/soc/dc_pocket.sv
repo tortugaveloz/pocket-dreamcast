@@ -64,7 +64,7 @@ module dc_pocket #(
     output wire  [31:0] dbg_x,
     output wire  [35:0] dbg_st,
     output wire  [31:0] dbg_y,
-    output wire  [63:0] dbg_s,
+    output wire  [127:0] dbg_s,
     output wire  [191:0] dbg_h,
     output wire  [31:0] dbg_d,                  // {the drive's packets, the disc supply}
     output wire  [95:0] dbg_e,                  // the bridge's writes outside the loader's window (dc_discfeed dbg2)
@@ -75,6 +75,8 @@ module dc_pocket #(
     localparam bit OBS_P = 1'b1;                    // the CPU's program counter is observed (the overlay of the picture)
 `elsif DBG_PC
     localparam bit OBS_P = 1'b1;
+`elsif DBG_PROF
+    localparam bit OBS_P = 1'b1;                    // the CPU's retirements are counted (dc_top's DBG_PROF)
 `elsif DBG_AUDPC
     localparam bit OBS_P = 1'b1;                    // the CPU's program counter is observed (the overlay of the picture)
 `else

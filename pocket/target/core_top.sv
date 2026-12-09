@@ -524,7 +524,7 @@ module core_top (
   wire [35:0] dbg_st;
   wire [31:0] dbg_y;
   wire [15:0] dbg_vm;
-  wire [63:0] dbg_s;
+  wire [127:0] dbg_s;
   wire [31:0] dbg_d;  wire [95:0] dbg_e;
   wire [191:0] dbg_h;
   wire        dbg_run;
@@ -600,6 +600,14 @@ module core_top (
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
   dc_overlay #(.N(128), .H(32), .W(32)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
                     .data({dbg_d, dbg_e}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+  wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
+  wire [23:0] v_rgb = o_rgb_w;
+`elsif DBG_PROF
+  // where the time goes (dc_top macro DBG_PROF, docs/profile-jsr.md): four rows of 32 squares of 8 x 8 pixels at the top left, white = 1, most significant
+  // bit first, 16 fields of 8 bits (dc_top's dbg_s, tools/profread.py decodes a capture)
+  wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
+  dc_overlay #(.N(128), .H(32)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
+                    .data(dbg_s), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
 `elsif DBG_AUD
@@ -781,8 +789,13 @@ module core_top (
   ////////////////////////////////////////////////////////////////////////////////////////
   // Sound: 44.1 kHz samples to 48 kHz
 
+`ifdef NO_AUDIO
+  // (NO_AUDIO, docs/profile-jsr.md: the sound output is not built: the 48 kHz stream is silence)
+  assign rs_valid = 1'b0; assign rs_l = 16'd0; assign rs_r = 16'd0;
+`else
   dc_resamp u_resamp (.clk(clk), .rst(!rst_n), .in_valid(aud_valid), .in_l(aud_l), .in_r(aud_r),
                       .out_valid(rs_valid), .out_l(rs_l), .out_r(rs_r));
+`endif
 `ifdef DBG_PCAUD
   // (profiling build, DBG_PCAUD: no sound out; each 48 kHz sample carries the last retiring pc of the CPU (CPU_PCOUT netlist):
   //  left = pc[16:1], right = {pc[23:17], 1, left[7:0] ^ left[15:8]}; tools/pc_audio.py makes a profile from a capture of the HDMI audio)

@@ -149,7 +149,7 @@ module dc_top #(
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
     output logic [35:0] dbg_st,
-    output logic [63:0] dbg_s,                  // observation: the picture's reads: {window stats, state when a read waited longest}
+    output logic [127:0] dbg_s,                  // observation: the picture's reads: {window stats, state when a read waited longest}
     output logic [15:0] dbg_q,                  // the glue's state: {read state, its target, write queue, head type, the RAM read channel, the CPU's read channel}
     output logic [21:0] dbg_istnrm,
     output logic [73:0] dbg_ic,
@@ -466,7 +466,72 @@ module dc_top #(
         end
         if (rst) begin ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0; ob_dwait <= 1'b0; end
     end
-`ifdef DBG_PERF
+`ifdef DBG_PROF
+    // where the time goes on the Pocket (macro DBG_PROF, docs/profile-jsr.md), over windows of 2^27 clocks (1.342 s), the last window's figures, 8 bits each, 16 fields
+    // (dbg_s[127:0], field 0 first = the most significant). "x/256": the fraction of the window's clocks (sampled every 256 clocks), saturating at 255; "count": a plain count
+    // that saturates at 255. The fractions are of the CPU's memory port / the GPU's, not of the instructions.
+    //   0  window number (wraps)                          8  data-side line fills outstanding (x/256)
+    //   1  V-blanks (count)                               9  data-side single reads outstanding, uncached (x/256)
+    //   2  renders ended (count)                          10 instructions retired (x/256 of one a clock)
+    //   3  renders started (count)                        11 CPU bus write beats (x/256 of the clocks)
+    //   4  render busy (x/256)                            12 video memory read outstanding (x/256)
+    //   5  TA unable to take a word (x/256)               13 video memory write queue full (x/256)
+    //   6  TA words taken, in 256s (the picture's TA data)   14 sound RAM requests (x/256)
+    //   7  instruction fills outstanding (x/256)          15 taken branches of the vertex loop: 0 (spare)
+`ifdef PROF_WBITS
+    localparam int PW = `PROF_WBITS;                                // (a shorter window for the simulation)
+`else
+    localparam int PW = 27;
+`endif
+    logic [PW-1:0] pp_t;
+    logic [PW-9:0] pp_ren, pp_ta, pp_if, pp_df, pp_us, pp_wr, pp_rd, pp_wq, pp_snd;
+    logic [PW:0]   pp_ins;
+    logic [23:0] pp_tw;
+    logic [7:0]  pp_win, pp_vb, pp_rdn, pp_rst, pp_o [1:14];
+    logic        pp_busy_q, pp_i_out, pp_d_out, pp_u_out, pp_rd_out;
+    wire         pp_acc = rd_req && rd_ready;
+    always_ff @(posedge clk) begin
+        pp_t <= pp_t + 1'b1;
+        pp_busy_q <= rend_busy;
+        if (irq_vblank_in && pp_vb != 8'hFF) pp_vb <= pp_vb + 8'd1;
+        if (irq_render_done && pp_rdn != 8'hFF) pp_rdn <= pp_rdn + 8'd1;
+        if (rend_busy && !pp_busy_q && pp_rst != 8'hFF) pp_rst <= pp_rst + 8'd1;
+        if (ta_valid && ta_ready) pp_tw <= pp_tw + 24'd1;
+        // the CPU's memory port: an accepted request is outstanding until its last beat comes back
+        if (pp_acc) begin
+            if (!rd_pick_d) pp_i_out <= 1'b1; else if (rd_burst) pp_d_out <= 1'b1; else pp_u_out <= 1'b1;
+        end
+        if (rd_valid && rd_last) begin pp_i_out <= 1'b0; pp_d_out <= 1'b0; end
+        if (rd_valid) pp_u_out <= 1'b0;
+        if (vram_rd_req && vram_rd_ready) pp_rd_out <= 1'b1; else if (vram_rd_valid && vram_rd_last) pp_rd_out <= 1'b0;
+        if (pp_t[7:0] == 8'd0) begin
+            if (rend_busy) pp_ren <= pp_ren + 1'b1;
+            if (!ta_ready) pp_ta <= pp_ta + 1'b1;
+            if (pp_i_out) pp_if <= pp_if + 1'b1;
+            if (pp_d_out) pp_df <= pp_df + 1'b1;
+            if (pp_u_out) pp_us <= pp_us + 1'b1;
+            if (wr_req && wr_ready) pp_wr <= pp_wr + 1'b1;
+            if (pp_rd_out) pp_rd <= pp_rd + 1'b1;
+            if (arb_dbg[7:6] == 2'd2) pp_wq <= pp_wq + 1'b1;
+            if (snd_req) pp_snd <= pp_snd + 1'b1;
+        end
+        pp_ins <= pp_ins + (PW+1)'(ret_n);
+        if (&pp_t) begin
+            pp_win <= pp_win + 8'd1;
+            pp_o[1] <= pp_vb; pp_o[2] <= pp_rdn; pp_o[3] <= pp_rst;
+            pp_o[4] <= pp_ren[PW-9 -: 8]; pp_o[5] <= pp_ta[PW-9 -: 8]; pp_o[6] <= pp_tw[23:16];
+            pp_o[7] <= pp_if[PW-9 -: 8]; pp_o[8] <= pp_df[PW-9 -: 8]; pp_o[9] <= pp_us[PW-9 -: 8];
+            pp_o[10] <= pp_ins[PW-1 -: 8]; pp_o[11] <= pp_wr[PW-9 -: 8]; pp_o[12] <= pp_rd[PW-9 -: 8]; pp_o[13] <= pp_wq[PW-9 -: 8]; pp_o[14] <= pp_snd[PW-9 -: 8];
+            pp_vb <= '0; pp_rdn <= '0; pp_rst <= '0; pp_tw <= '0;
+            pp_ren <= '0; pp_ta <= '0; pp_if <= '0; pp_df <= '0; pp_us <= '0; pp_wr <= '0; pp_rd <= '0; pp_wq <= '0; pp_snd <= '0; pp_ins <= '0;
+        end
+        if (rst) begin
+            pp_win <= '0; pp_vb <= '0; pp_rdn <= '0; pp_rst <= '0; pp_tw <= '0; pp_ren <= '0; pp_ta <= '0; pp_if <= '0; pp_df <= '0; pp_us <= '0; pp_wr <= '0;
+            pp_rd <= '0; pp_wq <= '0; pp_snd <= '0; pp_ins <= '0; pp_i_out <= 1'b0; pp_d_out <= 1'b0; pp_u_out <= 1'b0; pp_rd_out <= 1'b0;
+        end
+    end
+    assign dbg_s = {pp_win, pp_o[1], pp_o[2], pp_o[3], pp_o[4], pp_o[5], pp_o[6], pp_o[7], pp_o[8], pp_o[9], pp_o[10], pp_o[11], pp_o[12], pp_o[13], pp_o[14], 8'd0};
+`elsif DBG_PERF
     // where the time goes, over windows of 2^27 clocks (1.3 s), the last window's figures: {renders ended (count), the render busy (x/256 of the time),
     // the SH-4 instructions retired (millions), the TA unable to take a word (x/256), the video memory's read outstanding (x/256), the arbiter's
     // write queue full (x/256)}. The conditions are sampled every 256 clocks (every 16 for the instructions): small counters (area)

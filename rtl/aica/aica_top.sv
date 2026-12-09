@@ -8,6 +8,16 @@
 //   * after reset, the copies of the registers that the blocks keep in their own RAMs (the channels' registers, the
 //     effect levels, the DSP's program) are written with 0 through the bus, as the registers block clears its own.
 // docs/aica.md 8.
+// NO_AUDIO (docs/profile-jsr.md): for performance work, the sound output is taken out in two levels (the sound is put back at the end).
+//   NO_AUDIO=1: the channel engine, the DSP and the mixer are not built (the AICA_STUBCH stub below: every voice reads as ended, the output is 0);
+//               the sound RAM, the registers with their timers and the ARM7 stay, so the game's sound driver uploads its program and handshakes as before.
+//   NO_AUDIO=2 (macros NO_AUDIO and NO_AUDIO_ARM): also the ARM7 is not built (it never runs: no fetches of the sound RAM either); the registers and the sound RAM stay.
+`ifdef NO_AUDIO
+`define AICA_STUBCH_ON
+`endif
+`ifdef AICA_STUBCH
+`define AICA_STUBCH_ON
+`endif
 module aica_top #(
     parameter FX = 1                            // 0: no effects DSP and no output mixer for it (docs/audio-cuts.md): the channels' sends go nowhere, the CD is not mixed
 ) (
@@ -79,13 +89,23 @@ module aica_top #(
         if (ch_req) dbg_f[7] <= 1'b1;
         if (rst) begin dbg_f <= '0; dbg_n <= '0; end
     end
+`ifdef NO_AUDIO
+  `ifdef NO_AUDIO_ARM
+    // (NO_AUDIO=2) no sound CPU: it never asks for the bus
+    assign m_req = 1'b0; assign m_we = 1'b0; assign m_byte = 1'b0; assign m_fetch = 1'b0; assign m_addr = '0; assign m_wdata = '0;
+  `else
     arm7_core u_arm (.clk, .rst(rst || arm_rst), .fiq, .irq(1'b0), .cyc, .m_req, .m_we, .m_byte, .m_fetch, .m_addr,
                      .m_wdata, .m_ack, .m_rdata(c_rdata));
+  `endif
+`else
+    arm7_core u_arm (.clk, .rst(rst || arm_rst), .fiq, .irq(1'b0), .cyc, .m_req, .m_we, .m_byte, .m_fetch, .m_addr,
+                     .m_wdata, .m_ack, .m_rdata(c_rdata));
+`endif
     aica_reg u_reg (.clk, .rst, .req(r_req), .rtc(c_rtc), .we(r_we), .be(r_be), .addr(r_addr), .wdata(w16), .ack(r_ack),
                     .rdata(r_rdata), .ch_we, .fx_we, .dsp_we, .cyc, .tick, .mvol, .mono, .mon_ch, .mon_clr, .mon_lp,
                     .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca, .rbl, .rbp, .arm_rst, .fiq, .sh4_irq, .rtc_set,
                     .rtc_val);
-`ifdef AICA_STUBCH
+`ifdef AICA_STUBCH_ON
     // (experiment, macro AICA_STUBCH: no channel engine) the sound CPU, its timers and the sound RAM are kept, so the game's sound driver
     // runs and answers the main CPU as before; the 64 channels are not built: every channel reads as finished (the loop-end flag set, the
     // release state, the envelope at full attenuation), so the driver takes every voice as ended at once (the cutscenes do not wait for

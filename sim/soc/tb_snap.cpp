@@ -112,8 +112,12 @@ int main(int argc, char **argv)
     auto *U = R->snap_top; auto *S = U->u_sys; auto *T = S->u_top;
     uint64_t bk[12] = {0}; uint64_t rb[8] = {0}; static std::map<uint32_t, uint64_t> uops; uint64_t fh[5] = {0}, xop[32] = {0}; static std::map<uint32_t, uint64_t> fstall; uint64_t tah[16] = {0}, tab_[8] = {0}, tadr = 0; int nintev = 0; uint64_t gs[8] = {0}; uint64_t pb[12] = {0}, p_ret = 0, p_idle = 0, p_taacc = 0, p_ren = 0, p_start = 0; int npic = 0; uint64_t vc[24] = {0}; bool rdout = false; int rdown = 0; bool rdlong = false; uint64_t w_sq = 0, w_dwf = 0, w_hzm = 0, w_hzfp = 0, w_hzld = 0, w_idlecyc = 0, w_busycyc = 0, w_wqf = 0; uint64_t n_ret = 0, n_idle = 0, w_ret = 0, w_idle = 0, w_ren = 0, w_tastall = 0, w_taacc = 0, w_cyc = 0, w_rd = 0, w_wr = 0;
     uint32_t pc = 0; int pr = 0, pv = 0, pvo = 0, ple = 0; bool pbusy = false; uint64_t t_start = 0, t_lastrd = 0, n_rd = 0, n_start = 0, ren_sum = 0;
-    std::map<uint32_t, uint64_t> pcs; std::string profp = sarg(argc, argv, "+prof=", ""); uint64_t proffrom = arg(argc, argv, "+proffrom=", 0); std::map<uint32_t, std::array<uint64_t,10>> prf; std::map<uint32_t, std::array<uint64_t,15>> prf2; uint64_t isb[15] = {0}; std::vector<uint32_t> lastpc; uint32_t vbr = (uint32_t)arg(argc, argv, "+vbr=", 0); int nexc = 0;
-    auto is_idle = [&](uint32_t p) { return (p >> 8) == 0x8c6420 || (p >> 8) == 0x8c0517 || (p >> 8) == 0x8c6416; };
+    std::map<uint32_t, uint64_t> pcs; std::string profp = sarg(argc, argv, "+prof=", ""); uint64_t proffrom = arg(argc, argv, "+proffrom=", 0); std::vector<std::array<uint64_t,10>> prf(1 << 19); std::vector<std::array<uint64_t,15>> prf2(1 << 19); uint64_t isb[15] = {0}; std::vector<uint32_t> lastpc; uint32_t vbr = (uint32_t)arg(argc, argv, "+vbr=", 0); int nexc = 0;
+    // +idle=8c6420,8c0517,...: the 256-byte blocks (address >> 8, hex) of the game's frame-wait loops; the default is Sonic Adventure's. Jet Set Radio has none (it never waits in a loop of its own)
+    std::vector<uint32_t> idle_blk; { std::string il = sarg(argc, argv, "+idle=", "8c6420,8c0517,8c6416"); size_t q = 0; while (q < il.size()) { size_t e = il.find(',', q); if (e == std::string::npos) e = il.size(); if (e > q) idle_blk.push_back((uint32_t)strtoul(il.substr(q, e - q).c_str(), 0, 16)); q = e + 1; } }
+    auto is_idle = [&](uint32_t p) { for (uint32_t b : idle_blk) if ((p >> 8) == b) return true; return false; };
+    // counters of the memory side of the CPU, per picture (PIC2 line): I-cache fills and the clocks one is outstanding, operand-cache line fills and single (uncached) reads likewise, bus writes, store-queue bursts
+    uint64_t c2[16] = {0}; bool i_out = false, d_out_f = false, d_out_s = false;
     for (cyc = 0; cyc < maxcyc; cyc++) {
         sdram((long)cyc);
         if (!loaded && m->vm_ready && m->sdram_ready && cyc > 100) {
@@ -147,7 +151,9 @@ int main(int argc, char **argv)
         { static uint64_t spud = arg(argc, argv, "+spudma=", 0); if (spud && cyc == t_run + spud) { T->u_sb__DOT__istnrm |= 1u << 15; printf("%11llu the end of a sound-RAM DMA is raised (ISTNRM 15)\n", (unsigned long long)cyc); } }
         if (cyc == t_run + rdat) { T->u_sb__DOT__istnrm |= 7; printf("%11llu the end of the snapshot's render is raised (ISTNRM 7)\n", (unsigned long long)cyc); }
         // the CPU: retired instructions and their program counters
-        if (m->ret_n) { pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
+        if (m->ret_n) { { static FILE *ptf = nullptr; static uint64_t ptn = 0, ptmax = arg(argc, argv, "+pctracen=", 0); static std::string ptn_ = sarg(argc, argv, "+pctrace=", "");   // +pctrace=<file> +pctracen=N: the first N game pcs (>= 0x8c000000), 32-bit words
+            if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
+          pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
             lastpc.push_back(pc); if (lastpc.size() > 64) lastpc.erase(lastpc.begin());
             if (vbr && (pc == vbr + 0x100 || pc == vbr + 0x400 || pc == vbr + 0x600 || pc == 0xa0000000 + 0) && nexc < 12 && cyc > t_run + 1000) {
                 nexc++; printf("%11llu EXC pc %08x expevt %03x spc %08x ssr %08x tea %08x; last pcs:", (unsigned long long)cyc, pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__spc,
@@ -171,6 +177,15 @@ int main(int argc, char **argv)
         }
         if (busy) { if (T->u_gpu__DOT__w_busy) gs[0]++; if (!T->u_gpu__DOT__isp_idle) gs[1]++; if (!T->u_gpu__DOT__fe_idle) gs[2]++; if (!T->u_gpu__DOT__tsp_idle) gs[3]++; if (T->u_gpu__DOT__wb_busy[0] || T->u_gpu__DOT__wb_busy[1]) gs[4]++;
             if (T->u_gpu__DOT__w_busy || !T->u_gpu__DOT__isp_idle || !T->u_gpu__DOT__fe_idle || !T->u_gpu__DOT__tsp_idle || T->u_gpu__DOT__wb_busy[0] || T->u_gpu__DOT__wb_busy[1]) gs[5]++; }
+        { auto *C = T;
+          if (C->u_cpu__DOT__i_rd_req && C->u_cpu__DOT__i_rd_ready) { c2[0]++; i_out = true; }
+          if (i_out) { c2[1]++; if (C->u_cpu__DOT__i_rd_valid && C->u_cpu__DOT__i_rd_last) i_out = false; }
+          if (C->u_cpu__DOT__d_rd_req && C->u_cpu__DOT__d_rd_ready) { if (C->u_cpu__DOT__d_rd_burst) { c2[2]++; d_out_f = true; } else { c2[4]++; d_out_s = true; } }
+          if (d_out_f) { c2[3]++; if (C->u_cpu__DOT__d_rd_valid && C->u_cpu__DOT__d_rd_last) d_out_f = false; }
+          if (d_out_s) { c2[5]++; if (C->u_cpu__DOT__d_rd_valid) d_out_s = false; }
+          if (C->u_cpu__DOT__wr_req && C->u_cpu__DOT__wr_ready) { c2[6]++; if (C->u_cpu__DOT__wr_burst) c2[7]++; }
+          if (C->u_cpu__DOT__dw_req) c2[8]++;
+          if (C->u_cpu__DOT__dr_miss && C->u_cpu__DOT__dr_mv) c2[9]++; }
         w_cyc++; if (busy) { w_ren++; p_ren++; } if (T->ta_valid && T->ta_ready) p_taacc++; if (m->ret_n) p_ret += m->ret_n;
         { auto *A = T;                                                                // the video memory port: reads by kind, who waits
           if (A->u_arb__DOT__vram_rd_req && A->u_arb__DOT__vram_rd_ready) { rdout = true; rdown = A->u_gpu__DOT__rd_own; rdlong = A->u_arb__DOT__vram_rd_long;
@@ -196,7 +211,7 @@ int main(int argc, char **argv)
             else if (C->u_cpu__DOT__core__DOT__rp_wait || C->u_cpu__DOT__core__DOT__rp_v) r = 3; else if (C->u_cpu__DOT__core__DOT__fp_ser_act) r = 4; else if (C->u_cpu__DOT__core__DOT__x_busy) r = 5;
             else if (C->u_cpu__DOT__core__DOT__blk) r = 6; else if (C->u_cpu__DOT__core__DOT__hz_fp) r = 7; else if (C->u_cpu__DOT__core__DOT__hz_ld) r = 8; else if (C->u_cpu__DOT__core__DOT__hz_misc) r = 9;
             else if (C->u_cpu__DOT__core__DOT__hz_cr) r = 10; else if (C->u_cpu__DOT__core__DOT__hz_mac) r = 11; else if (C->u_cpu__DOT__core__DOT__need_ds) r = 12; else if (C->u_cpu__DOT__core__DOT__rr_e_v || C->u_cpu__DOT__core__DOT__rr_i_v) r = 13; else r = 14;
-            isb[r]++; if (!profp.empty() && cyc >= proffrom) prf2[pc >> 5][r]++; } if (!profp.empty() && cyc >= proffrom) prf[pc >> 5][k]++;
+            isb[r]++; if (!profp.empty() && cyc >= proffrom) prf2[(pc & 0xFFFFFF) >> 5][r]++; } if (!profp.empty() && cyc >= proffrom) prf[(pc & 0xFFFFFF) >> 5][k]++;
           { auto *G = T; int ms = G->u_gpu__DOT__u_ta__DOT__mst & 15; tah[ms]++; if (ms == 11) tab_[G->u_gpu__DOT__u_ta__DOT__bst & 7]++; if (!G->u_gpu__DOT__u_ta__DOT__drained) tadr++; }
           { static uint32_t lip = 0; auto *C = T;                                     // extra micro-ops: an issue at the same pc as the previous issue, by opcode
             if (C->u_cpu__DOT__core__DOT__iss) { uint32_t ip = C->u_cpu__DOT__core__DOT__dbg_pc; if (ip == lip) uops[C->u_cpu__DOT__core__DOT__dq_ir & 0xFFFF]++; lip = ip; } }
@@ -249,6 +264,9 @@ int main(int argc, char **argv)
             printf("%11llu XOPPIC %d by the exclusive op in flight: div %llu sqrt %llu ipr %llu trv %llu sca %llu others %llu\n", (unsigned long long)cyc, npic,
                    (unsigned long long)xop[4], (unsigned long long)xop[9], (unsigned long long)xop[11], (unsigned long long)xop[12], (unsigned long long)xop[27],
                    (unsigned long long)(fh[0] - xop[4] - xop[9] - xop[11] - xop[12] - xop[27]));
+            printf("%11llu PIC2 %d I-fills %llu (%llu clocks outstanding), D-line-fills %llu (%llu clocks), uncached reads %llu (%llu clocks), bus writes %llu (store-queue bursts %llu), core store requests %llu, load misses %llu\n", (unsigned long long)cyc, npic,
+                   (unsigned long long)c2[0], (unsigned long long)c2[1], (unsigned long long)c2[2], (unsigned long long)c2[3], (unsigned long long)c2[4], (unsigned long long)c2[5], (unsigned long long)c2[6], (unsigned long long)c2[7], (unsigned long long)c2[8], (unsigned long long)c2[9]);
+            memset(c2, 0, sizeof c2);
             memset(xop, 0, sizeof xop);
             memset(fh, 0, sizeof fh);
             memset(rb, 0, sizeof rb);
@@ -261,9 +279,13 @@ int main(int argc, char **argv)
         pbusy = busy;
         { static uint32_t pe = 0xFFFF; uint32_t e = T->u_cpu__DOT__core__DOT__reg_intevt; if (e != pe) { pe = e; if (nintev++ < 4000) printf("%11llu INTEVT %03x pc %08x istnrm %06x\n", (unsigned long long)cyc, e, pc, (unsigned)T->u_sb__DOT__istnrm); } }
         { static bool inv = false; bool nv = m->ret_n && vbr && (pc - (vbr + 0x600)) < 0x20; if (m->ret_n) { if (nv && !inv && nintev < 4000) { nintev++; printf("%11llu IRQ-TAKEN intevt %03x istnrm %06x ret=%llu pc %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__core__DOT__reg_intevt, (unsigned)T->u_sb__DOT__istnrm, (unsigned long long)n_ret, pc); } inv = nv; } }
+        if (T->u_gpu__DOT__reg_we && ((uint32_t)T->u_gpu__DOT__reg_addr << 2) == 0x144 && (T->u_gpu__DOT__reg_wdata >> 31)) ev("LISTINIT");
         if (T->irq_vblank_in) ev("VBI"); if (T->irq_vblank_out) ev("VBO");
         if (T->irq_list_end) ev("LISTEND", T->irq_list_end);
         if ((cyc - t_run) % every == every - 1) {
+#ifdef DBG_PROF_TB
+            { auto &w = T->dbg_s; printf("%11llu PROF %08x %08x %08x %08x\n", (unsigned long long)cyc, (unsigned)w[3], (unsigned)w[2], (unsigned)w[1], (unsigned)w[0]); }
+#endif
             printf("%11llu VM rd: long %llu v32b %llu v64b %llu single %llu; rd busy clocks %llu (front %llu walker %llu readout %llu, while rendering %llu); wr beats v32b %llu v64b %llu single %llu, wr stalled clocks %llu (TA %llu), TA writing during render %llu\n", (unsigned long long)cyc, (unsigned long long)vc[0], (unsigned long long)vc[1], (unsigned long long)vc[2], (unsigned long long)vc[3], (unsigned long long)vc[4], (unsigned long long)vc[6], (unsigned long long)vc[7], (unsigned long long)vc[8], (unsigned long long)vc[9], (unsigned long long)vc[11], (unsigned long long)vc[12], (unsigned long long)vc[13], (unsigned long long)vc[14], (unsigned long long)vc[15], (unsigned long long)vc[16]); memset(vc, 0, sizeof vc);
             printf("%11llu IRQ istnrm %06x istext %x iml2/4/6 %06x %06x %06x irl_req %d lvl %d; sr.bl %d imask %d md %d; ipra %04x iprb %04x iprc %04x icr %04x; tcr0 %04x tstr %x\n", (unsigned long long)cyc, T->u_sb__DOT__istnrm, T->u_sb__DOT__istext, (uint32_t)T->u_sb__DOT__m_nrm[0], (uint32_t)T->u_sb__DOT__m_nrm[1], (uint32_t)T->u_sb__DOT__m_nrm[2], (int)T->u_sb__DOT__irl_req, (int)T->u_sb__DOT__irl_lvl,
                    (int)T->u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__core__DOT__sr_imask, (int)T->u_cpu__DOT__core__DOT__sr_md, (unsigned)S->u_onchip__DOT__ipra, (unsigned)S->u_onchip__DOT__iprb, (unsigned)S->u_onchip__DOT__iprc, (unsigned)S->u_onchip__DOT__icr, (unsigned)S->u_onchip__DOT__tcr0, (unsigned)S->u_onchip__DOT__tstr);
@@ -282,7 +304,7 @@ int main(int argc, char **argv)
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : fstall) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== FPU stalls by pc:"); for (size_t i = 0; i < v.size() && i < 30; i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : uops) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== extra micro-ops by opcode:"); for (size_t i = 0; i < v.size() && i < 24; i++) printf(" %04x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
       printf("== hottest 16-byte blocks:"); for (int i = 0; i < 16 && i < (int)v.size(); i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
-    if (!profp.empty()) { FILE *pf = fopen(profp.c_str(), "w"); for (auto &e : prf) { fprintf(pf, "%08x", e.first << 5); for (int i = 0; i < 10; i++) fprintf(pf, " %llu", (unsigned long long)e.second[i]); fprintf(pf, "\n"); } fclose(pf); pf = fopen((profp + ".iss").c_str(), "w"); for (auto &e : prf2) { fprintf(pf, "%08x", e.first << 5); for (int i = 0; i < 15; i++) fprintf(pf, " %llu", (unsigned long long)e.second[i]); fprintf(pf, "\n"); } fclose(pf); }   // clocks by 32-byte block of the last retired pc, by bucket
+    if (!profp.empty()) { FILE *pf = fopen(profp.c_str(), "w"); for (size_t bi = 0; bi < prf.size(); bi++) { auto &e = prf[bi]; uint64_t sm = 0; for (int i = 0; i < 10; i++) sm += e[i]; if (!sm) continue; fprintf(pf, "%08x", (uint32_t)(0x8c000000 | (bi << 5))); for (int i = 0; i < 10; i++) fprintf(pf, " %llu", (unsigned long long)e[i]); fprintf(pf, "\n"); } fclose(pf); pf = fopen((profp + ".iss").c_str(), "w"); for (size_t bi = 0; bi < prf2.size(); bi++) { auto &e = prf2[bi]; uint64_t sm = 0; for (int i = 0; i < 15; i++) sm += e[i]; if (!sm) continue; fprintf(pf, "%08x", (uint32_t)(0x8c000000 | (bi << 5))); for (int i = 0; i < 15; i++) fprintf(pf, " %llu", (unsigned long long)e[i]); fprintf(pf, "\n"); } fclose(pf); }   // clocks by 32-byte block of the last retired pc, by bucket
     if (!dumpp.empty()) {                                    // the video memory as the chips hold it, in the console's 32-bit view
         std::vector<uint8_t> out(8 << 20);
         for (uint32_t p = 0; p < (1u << 21); p++) { uint32_t w = (uint32_t)U->chip0__DOT__mem[p] << 16 | U->chip1__DOT__mem[p]; out[4 * p] = w; out[4 * p + 1] = w >> 8; out[4 * p + 2] = w >> 16; out[4 * p + 3] = w >> 24; }

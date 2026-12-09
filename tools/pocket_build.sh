@@ -41,6 +41,9 @@ if [ -z "$AICA_NULL" ]; then
   [ "${CUT_MODVOL:-1}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NOMODVOL=1"' >> $D/project/dreamcast.qsf    # no modifier volumes
 fi
 # area / speed options of the merged CPU + GPU build (docs/perf-merge.md): MACROS="A=1 B=1" adds any of them, CUT_RCACHE=1 drops the walker's record cache
+# NO_AUDIO=1|2 (docs/profile-jsr.md): the sound output taken out for performance work: 1 = no channels / DSP / mixer / resampler (sound RAM, registers, ARM7 kept), 2 = also no ARM7
+[ -n "$NO_AUDIO" ] && echo 'set_global_assignment -name VERILOG_MACRO "NO_AUDIO=1"' >> $D/project/dreamcast.qsf
+[ "$NO_AUDIO" = 2 ] && echo 'set_global_assignment -name VERILOG_MACRO "NO_AUDIO_ARM=1"' >> $D/project/dreamcast.qsf
 [ -n "$AICA_STUBCH" ] && echo 'set_global_assignment -name VERILOG_MACRO "AICA_STUBCH=1"' >> $D/project/dreamcast.qsf   # (experiment) the sound CPU without the channel engine: every voice ends at once, no sound
 [ "${CUT_RCACHE:-0}" = 1 ] && echo 'set_global_assignment -name VERILOG_MACRO "GPU_NORCACHE=1"' >> $D/project/dreamcast.qsf
 for m in $MACROS; do echo "set_global_assignment -name VERILOG_MACRO \"$m\"" >> $D/project/dreamcast.qsf; done
@@ -57,6 +60,7 @@ for m in $MACROS; do echo "set_global_assignment -name VERILOG_MACRO \"$m\"" >> 
 [ -n "$DBG_OVERLAY" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_OVERLAY=1"' >> $D/project/dreamcast.qsf   # the CPU's PC and the interrupt status as squares over the picture
 [ -n "$DBG_RBK" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_RBK=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC) the RAM read-back probe of dc_g1
 [ -n "$DBG_VID" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_VID=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC) the video read-out observation (late pixels, waits) in place of the read-back figures
+[ -n "$DBG_PROF" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_PROF=1"' >> $D/project/dreamcast.qsf   # where the time goes on the Pocket (docs/profile-jsr.md): 16 fields of 8 bits as 4 rows of squares (tools/profread.py)
 [ -n "$DBG_PERF" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_PERF=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC DBG_VID) where the time goes: renders, render busy, instructions, TA stalls, video memory use
 [ -n "$NOCONCEAL" ] && echo 'set_global_assignment -name VERILOG_MACRO "NOCONCEAL=1"' >> $D/project/dreamcast.qsf   # (experiment) the read-out does not repeat the previous line when a line is late
 [ -n "$DBG_BW" ] && echo 'set_global_assignment -name VERILOG_MACRO "DBG_BW=1"' >> $D/project/dreamcast.qsf   # (with DBG_AUDPC DBG_VID) the video memory traffic by kind in place of the read-out observation
