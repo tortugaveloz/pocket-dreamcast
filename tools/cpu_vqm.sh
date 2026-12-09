@@ -16,13 +16,13 @@ if [ -n "$CPU_FPU_AREA" ]; then
   cat > sh4_fpu_v.sv <<'EOF2'
 module sh4_fpu_v (
   input  logic clk, rst, flush, go, input logic [4:0] g_fop, g_fn, g_fm, input logic [1:0] g_fvn, g_fvm, input logic [31:0] g_pc, input logic kill,
-  input  logic [1:0] g_cls, g_kind, g_fmaop, input logic g_ftrc, g_x, g_sf, g_sm, output logic pser_o, input logic kill_rp,
-  input  logic [2:0] i_cls, input logic i_rn, i_rm, i_r0, i_wn, i_ru, i_wu, input logic [2:0] i_ws, input logic [4:0] i_fn, i_fm, input logic i_iss,
+  input  logic [1:0] g_cls, g_kind, g_fmaop, input logic g_ftrc, g_x, g_sf, g_sm, g_ov, output logic pser_o, input logic kill_rp,
+  input  logic [2:0] i_cls, input logic i_rn, i_rm, i_r0, i_wn, i_ru, i_wu, input logic [2:0] i_ws, input logic i_ov, input logic [1:0] i_vx, i_fvn, i_fvm, input logic [4:0] i_fn, i_fm, input logic i_iss,
   output logic hz, input logic [19:0] i_ri, output logic [31:0] st_data, input logic ld_v, input logic [4:0] ld_fn, input logic [31:0] ld_data,
   input  logic fpul_wr, fpscr_wr, input logic [31:0] cw_data, output logic [31:0] fpul_o, fpscr_o,
   output logic busy, tpend, t_we, t_val, ser_needed, exc_v, output logic [31:0] exc_pc, input logic exc_ack);
   sh4_fpu #(.FIPR_SER(1'b1)) u (.clk, .rst, .flush, .go, .g_fop, .g_fn, .g_fm, .g_fvn, .g_fvm, .g_pc, .kill, .g_cls, .g_kind, .g_fmaop, .g_ftrc,
-    .g_x, .g_sf, .g_sm, .pser_o, .kill_rp, .i_cls, .i_rn, .i_rm, .i_r0, .i_wn, .i_ru, .i_wu, .i_ws, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
+    .g_x, .g_sf, .g_sm, .g_ov, .pser_o, .kill_rp, .i_cls, .i_rn, .i_rm, .i_r0, .i_wn, .i_ru, .i_wu, .i_ws, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
     .st_data, .ld_v, .ld_fn, .ld_data, .fpul_wr, .fpscr_wr, .cw_data, .fpul_o, .fpscr_o, .busy, .tpend, .t_we, .t_val, .ser_needed,
     .exc_v, .exc_pc, .exc_ack, .dbg_f(), .dbg_xf());
 endmodule
