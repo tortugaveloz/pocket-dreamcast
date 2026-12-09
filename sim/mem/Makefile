@@ -6,6 +6,10 @@ VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2
 sdram: build_sdram/Vdc_sdram
 build_sdram/Vdc_sdram: ../../rtl/mem/dc_sdram.sv tb_sdram.cpp sdram_chip.h
 	$(VERILATOR) $(VFLAGS) --top-module dc_sdram -GT_INIT=300 --Mdir build_sdram ../../rtl/mem/dc_sdram.sv tb_sdram.cpp
+# the SDRAM controller with its stream buffers (SDR_SB, docs/prof-soc.md 4): the same bench
+sdram_sb: build_sdram_sb/Vdc_sdram
+build_sdram_sb/Vdc_sdram: ../../rtl/mem/dc_sdram.sv tb_sdram.cpp sdram_chip.h
+	$(VERILATOR) $(VFLAGS) --top-module dc_sdram -GT_INIT=300 +define+SDR_SB --Mdir build_sdram_sb ../../rtl/mem/dc_sdram.sv tb_sdram.cpp
 clean:
 	rm -rf build_*
 

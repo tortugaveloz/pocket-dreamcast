@@ -45,6 +45,7 @@ module dc_top #(
     output logic        ram_rd_req,
     output logic [23:3] ram_rd_addr,
     output logic        ram_rd_burst,
+    output logic        ram_rd_kind,            // the read is the data cache's (1) or the instruction cache's (0): dc_sdram's stream buffers
     input  logic        ram_rd_ready,
     input  logic        ram_rd_valid,
     input  logic [63:0] ram_rd_data,
@@ -320,7 +321,7 @@ module dc_top #(
     wire         rt_ram = rt1[0], rt_ext = rt1[1], rt_vram = rt1[2], rt_pvr = rt1[3], rt_sb = rt1[4], rt_aica = rt1[5], rt_oth = rt1[6];
     tgt_t        rs_t;
     logic [28:3] rs_a;
-    logic        rs_burst, rs_v32, rs_a2;
+    logic        rs_burst, rs_v32, rs_a2, rs_kd;
     logic [1:0]  rs_cnt;
     logic        out_v, out_last;
     logic [63:0] out_d;
@@ -622,7 +623,7 @@ module dc_top #(
 
     // ============================================================================================ reads
     // read requests to the targets, from the read state's registers
-    assign ram_rd_req  = rq_ram;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst;
+    assign ram_rd_req  = rq_ram;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst; assign ram_rd_kind = rs_kd;
     assign ext_rd_req  = rq_ext;  assign ext_rd_addr = rs_a;       assign ext_rd_burst = rs_burst;
     assign ext_rd_a2   = rs_a2;
     logic [3:0]  rs_pc;
@@ -667,7 +668,7 @@ module dc_top #(
             rq_aica <= (rs == R_IDLE && rd_req && rd_ready && rdd.t == T_AICA) || (rq_aica && !a_done);
             case (rs)
                 R_IDLE: if (rd_req && rd_ready) begin
-                    rs <= R_REQ; rs_t <= rdd.t; rt1 <= rdd.o; rs_a <= rdd.a; rs_burst <= rdd.b;
+                    rs <= R_REQ; rs_t <= rdd.t; rt1 <= rdd.o; rs_a <= rdd.a; rs_burst <= rdd.b; rs_kd <= rd_pick_d;
                     rs_pc <= rdd.pc; rs_rom <= rdd.rom; rs_flash <= rdd.fl;
                     rs_v32 <= rdd.v32; rs_a2 <= rdd.a2; rs_cnt <= '0;
                 end

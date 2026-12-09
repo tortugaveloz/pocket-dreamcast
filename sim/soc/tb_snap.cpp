@@ -188,6 +188,12 @@ int main(int argc, char **argv)
           if (C->u_cpu__DOT__wr_req && C->u_cpu__DOT__wr_ready) { c2[6]++; if (C->u_cpu__DOT__wr_burst) c2[7]++; }
           if (C->u_cpu__DOT__dw_req) c2[8]++;
           if (C->u_cpu__DOT__dr_miss && C->u_cpu__DOT__dr_mv) c2[9]++; }
+#ifdef SDR_SB
+        if (fillacct) { auto *Q = S; static uint64_t n_hit = 0, n_pf = 0, n_blk = 0, n_miss = 0; static uint64_t last_print = 0;
+          if (Q->u_sdram__DOT__hit_go) n_hit++; if (Q->u_sdram__DOT__pf_launch) n_pf++; if (Q->u_sdram__DOT__blk_a) n_blk++;
+          if (Q->u_sdram__DOT__a_rd_req && Q->u_sdram__DOT__a_miss_ok && Q->u_sdram__DOT__a_rd_burst) n_miss++;
+          if (cyc == maxcyc - 1) printf("== SDR_SB hits %llu, demand misses %llu, prefetches %llu, clocks a demand waited for a prefetch on its way %llu\n", (unsigned long long)n_hit, (unsigned long long)n_miss, (unsigned long long)n_pf, (unsigned long long)n_blk); }
+#endif
         if (fillacct) { auto *Q = S;
           bool rq = T->rd_req, acc = T->rd_req && T->rd_ready, burst = T->rd_burst;
           if (rq && !fa_req && !fa_out) { fa_req = true; fa_t0 = cyc; }

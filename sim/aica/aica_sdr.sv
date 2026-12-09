@@ -40,7 +40,7 @@ module aica_sdr #(parameter FX = 1) (
     always_ff @(posedge clk) por <= {por[0], 1'b0};
     dc_sdram #(.T_INIT(300)) u_sdr (.clk, .rst(por[1]), .ready(sdr_ready),
         .snd_req(ram_req), .snd_we(ram_we), .snd_be(ram_be), .snd_addr(ram_addr), .snd_wdata(ram_wdata), .snd_ack(ram_ack), .snd_rdata(ram_rdata),
-        .a_rd_req(1'b0), .a_rd_addr(21'd0), .a_rd_burst(1'b0), .a_rd_ready(), .a_rd_valid(), .a_rd_data(), .a_rd_last(),
+        .a_rd_req(1'b0), .a_rd_addr(21'd0), .a_rd_burst(1'b0), .a_rd_kind(1'b0), .a_rd_ready(), .a_rd_valid(), .a_rd_data(), .a_rd_last(),
         .a_wr_req(1'b0), .a_wr_addr(21'd0), .a_wr_data(64'd0), .a_wr_be(8'd0), .a_wr_ready(),
         .b_rd_req(1'b0), .b_rd_main(1'b0), .b_rd_addr(21'd0), .b_rd_burst(1'b0), .b_rd_ready(), .b_rd_valid(), .b_rd_data(), .b_rd_last(),
         .b_wr_req(1'b0), .b_wr_main(1'b0), .b_wr_addr(21'd0), .b_wr_data(64'd0), .b_wr_be(8'd0), .b_wr_ready(),

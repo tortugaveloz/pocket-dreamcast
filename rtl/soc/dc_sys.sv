@@ -121,7 +121,7 @@ module dc_sys #(
     logic [11:0] oc_irq_code;
 
     // ---------------------------------------------------------------------------------------- the console
-    logic        ram_rd_req, ram_rd_burst, ram_rd_ready, ram_rd_valid, ram_rd_last;
+    logic        ram_rd_req, ram_rd_burst, ram_rd_kind, ram_rd_ready, ram_rd_valid, ram_rd_last;
     logic [23:3] ram_rd_addr;
     logic [63:0] ram_rd_data;
     logic        ram_wr_req, ram_wr_burst, ram_wr_last, ram_wr_ready;
@@ -170,7 +170,7 @@ module dc_sys #(
 `endif
              ) u_top (
         .clk, .rst_n(core_rst_n), .man_rst_n,
-        .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,
+        .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_kind, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,
         .ram_wr_req, .ram_wr_addr, .ram_wr_data, .ram_wr_be, .ram_wr_burst, .ram_wr_last, .ram_wr_ready,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_long, .vram_wr_ready,
@@ -502,7 +502,7 @@ module dc_sys #(
     // ---------------------------------------------------------------------------------------- the SDRAM
     dc_sdram #(.T_INIT(T_INIT)) u_sdram (.clk, .rst, .ready(sdram_ready), .dbg(dbg_sd),
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
-        .a_rd_req(ram_rd_req), .a_rd_addr(ram_rd_addr), .a_rd_burst(ram_rd_burst), .a_rd_ready(ram_rd_ready),
+        .a_rd_req(ram_rd_req), .a_rd_addr(ram_rd_addr), .a_rd_burst(ram_rd_burst), .a_rd_kind(ram_rd_kind), .a_rd_ready(ram_rd_ready),
         .a_rd_valid(ram_rd_valid), .a_rd_data(ram_rd_data), .a_rd_last(ram_rd_last),
         .a_wr_req(ram_wr_req), .a_wr_addr(ram_wr_addr), .a_wr_data(ram_wr_data), .a_wr_be(ram_wr_be), .a_wr_ready(ram_wr_ready),
         .b_rd_req, .b_rd_main, .b_rd_addr, .b_rd_burst, .b_rd_ready, .b_rd_valid, .b_rd_data, .b_rd_last,

@@ -362,7 +362,7 @@ module dc_bringup #(
     assign ld_ready = b_wr_ready && !run;
     dc_sdram #(.T_INIT(T_INIT)) u_sdram (.clk, .rst(!rst_n), .ready(sd_ready),
         .snd_req, .snd_we, .snd_be(2'b11), .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
-        .a_rd_req, .a_rd_addr, .a_rd_burst(1'b0), .a_rd_ready, .a_rd_valid, .a_rd_data, .a_rd_last,
+        .a_rd_req, .a_rd_addr, .a_rd_burst(1'b0), .a_rd_kind(1'b0), .a_rd_ready, .a_rd_valid, .a_rd_data, .a_rd_last,
         .a_wr_req, .a_wr_addr, .a_wr_data, .a_wr_be(8'hFF), .a_wr_ready,
         .b_rd_req, .b_rd_main(1'b0), .b_rd_addr, .b_rd_burst(1'b0), .b_rd_ready, .b_rd_valid, .b_rd_data, .b_rd_last,
         .b_wr_req, .b_wr_main, .b_wr_addr, .b_wr_data, .b_wr_be, .b_wr_ready,

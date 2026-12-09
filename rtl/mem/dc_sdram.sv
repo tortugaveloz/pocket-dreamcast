@@ -39,6 +39,7 @@ module dc_sdram #(
     input  wire         a_rd_req,
     input  wire  [23:3] a_rd_addr,
     input  wire         a_rd_burst,
+    input  wire         a_rd_kind,                  // SDR_SB: the read is the data cache's (1) or the instruction cache's (0)
     output logic        a_rd_ready,
     output logic        a_rd_valid,
     output logic [63:0] a_rd_data,
@@ -313,7 +314,37 @@ module dc_sdram #(
 
     wire         rd_free = ready && !q_run && !pf_v;
     wire         a_sel   = a_rd_req && (!b_rd_req || last_b);
+`ifdef SDR_SB
+    // ---------------------------------------------------------------------------------------- the stream buffers (SDR_SB)
+    // The CPU's line fills are mostly runs of consecutive lines (the next line after an instruction fill is the next fill 53 % of the time, after a
+    // data fill 30 %): after a fill of line L (or a hit on one) the controller reads line L + 1 into a buffer of its own (one for the instruction cache's fills, one for
+    // the data cache's, 4 beats each in a block RAM) whenever the memory is idle, and a fill of that line is then answered from the buffer in a few clocks. A write to the
+    // line (the CPU's or a DMA engine's) empties the buffer. A prefetch is an ordinary read of the lane, only without a client: nothing waits for it but the next demand (up to
+    // 25 clocks); a demand for the line that is on its way waits for it.
+    logic [18:0] sb_ln [2];                     // the line each buffer holds / is to hold (beat address [23:5])
+    logic [3:0]  sb_v  [2];                     // its beats that are in
+    logic [1:0]  sb_want, sb_go, sb_kill;       // to be fetched; fetched (beats on their way); a write touched the line on its way
+    logic        q_pf, pf_k;                    // the expander's operation is a prefetch; the buffer it fills
+    logic        pf_abort;
+    logic        pf_sel, pf_launch;             // the buffer to fetch, and a prefetch is loaded into the expander in this clock
+    logic        pf_ab;                         // a prefetch was cut short for a demand: waiting for its words to leave the pipeline
+    logic [1:0]  pb_n;                          // beats of it that are in
+    logic        h_run, h_k, hs1, hl1;          // a hit is being answered: the buffer, the beat it started with, stages
+    logic [1:0]  h_b, h_cnt;
+    (* ramstyle = "M10K, no_rw_check" *) logic [63:0] sbm [8];
+    logic [63:0] sbq;
+    wire  [18:0] a_ln = a_rd_addr[23:5];
+    wire  [1:0]  mt   = {sb_ln[1] == a_ln, sb_ln[0] == a_ln};
+    wire  [1:0]  full = {sb_v[1] == 4'hF, sb_v[0] == 4'hF};
+    wire         h_busy = h_run || hs1;
+    wire         hit_go = ready && a_rd_req && a_rd_burst && !h_busy && |(mt & full);
+    wire         hit_k  = !(mt[0] && full[0]);
+    wire         blk_a  = a_rd_req && a_rd_burst && |(mt & sb_go & ~full);      // the line is on its way: wait for it
+    wire         a_miss_ok = rd_free && a_sel && !blk_a && !hit_go;
+    assign a_rd_ready = a_miss_ok || hit_go;
+`else
     assign a_rd_ready = rd_free && a_sel;
+`endif
     assign b_rd_ready = rd_free && b_rd_req && !a_sel;
     assign a_wr_ready = !pf_v && ready;
     assign b_wr_ready = !pf_v && ready && !a_wr_req;
@@ -325,20 +356,34 @@ module dc_sdram #(
     logic [63:0] asm;
     // a tag: bit 6 valid, bit 5 lane M, bit 4 client B, bits 3:2 word, bit 1 last beat
     logic [6:0]  tg [RL];
+`ifdef SDR_SB
+    wire         SB_PF = q_pf;
+`else
+    wire         SB_PF = 1'b0;
+`endif
     wire  [6:0]  t_new = g_scas && !s_we ? 7'b1000000 :
-                         g_mcas && !m_we ? {1'b1, 1'b1, q_cl, q_h, q_nb == 2'd0, 1'b0} : 7'd0;
+                         g_mcas && !m_we ? {1'b1, 1'b1, q_cl, q_h, q_nb == 2'd0, SB_PF} : 7'd0;
     wire  [6:0]  t_out = tg[RL-1];
     always_ff @(posedge clk) begin
         dq_q <= pad_dq_i;
         tg[0] <= t_new;
         for (int i = 1; i < RL; i++) tg[i] <= tg[i-1];
         if (t_out[6] && t_out[5] && t_out[3:2] != 2'd3) asm[{t_out[3:2], 4'b0} +: 16] <= dq_q;
+`ifdef SDR_SB
+        a_rd_valid <= hs1 || (t_out[6] && t_out[5] && !t_out[4] && !t_out[0] && t_out[3:2] == 2'd3);
+        b_rd_valid <= t_out[6] && t_out[5] && t_out[4] && t_out[3:2] == 2'd3;
+        a_rd_last  <= hs1 ? hl1 : t_out[1];
+        b_rd_last  <= t_out[1];
+        a_rd_data  <= hs1 ? sbq : {dq_q, asm[47:0]};
+        b_rd_data  <= {dq_q, asm[47:0]};
+`else
         a_rd_valid <= t_out[6] && t_out[5] && !t_out[4] && t_out[3:2] == 2'd3;
         b_rd_valid <= t_out[6] && t_out[5] && t_out[4] && t_out[3:2] == 2'd3;
         a_rd_last  <= t_out[1];
         b_rd_last  <= t_out[1];
         a_rd_data  <= {dq_q, asm[47:0]};
         b_rd_data  <= {dq_q, asm[47:0]};
+`endif
         s_wack <= taken_s && s_we;
         if (taken_s) s_busy <= 1'b1;
         if (snd_ack) s_busy <= 1'b0;
@@ -378,11 +423,20 @@ module dc_sdram #(
         // the expander
         if (!q_run) begin
             if (pf_v) load_write();
+`ifdef SDR_SB
+            else if (a_rd_req && a_miss_ok) begin
+`else
             else if (a_rd_req && a_rd_ready) begin
+`endif
                 q_run <= 1'b1; q_we <= 1'b0; q_cl <= 1'b0; q_m <= map(1'b1, a_rd_addr); q_h <= 2'd0; q_nb <= a_rd_burst ? 2'd3 : 2'd0; last_b <= 1'b0;
             end else if (b_rd_req && b_rd_ready) begin
                 q_run <= 1'b1; q_we <= 1'b0; q_cl <= 1'b1; q_m <= map(b_rd_main, b_rd_addr); q_h <= 2'd0; q_nb <= b_rd_burst ? 2'd3 : 2'd0; last_b <= 1'b1;
             end
+`ifdef SDR_SB
+            else if (pf_launch) begin
+                q_run <= 1'b1; q_we <= 1'b0; q_cl <= 1'b0; q_m <= map(1'b1, {sb_ln[pf_sel], 2'b00}); q_h <= 2'd0; q_nb <= 2'd3;
+            end
+`endif
         end else if (taken_m) begin
             if (q_we) begin
                 if (q_more) q_h <= q_next;
@@ -396,7 +450,67 @@ module dc_sdram #(
                 end
             end
         end
+`ifdef SDR_SB
+        if (pf_abort) q_run <= 1'b0;
+`endif
         if (rst) begin q_run <= 1'b0; pf_v <= 1'b0; last_b <= 1'b0; end
     end
+`ifdef SDR_SB
+    // ---------------------------------------------------------------------------------------- the stream buffers' bookkeeping (SDR_SB)
+    assign       pf_sel    = !sb_want[0];                       // the buffer to fetch: 0 first
+    assign       pf_launch = !q_run && !pf_v && !(a_rd_req && a_miss_ok) && !(b_rd_req && b_rd_ready) && ready && |sb_want && sb_go == 2'd0 && !h_busy &&
+                             !a_rd_req && !b_rd_req && !a_wr_req && !b_wr_req;
+    wire         dm_miss   = a_rd_req && a_miss_ok && a_rd_burst;
+    // a prefetch on its way gives way to anything else that wants the memory (not to a demand for the line it brings: that one waits for it)
+    assign       pf_abort  = q_run && q_pf && !blk_a && (a_rd_req || b_rd_req || a_wr_req || b_wr_req || pf_v);
+    logic        pf_tags;                                       // a prefetched word is on its way back
+    always_comb begin
+        pf_tags = t_new[6] && t_new[5] && t_new[0];
+        for (int i = 0; i < RL; i++) pf_tags = pf_tags || (tg[i][6] && tg[i][5] && tg[i][0]);
+    end
+    wire         kk        = a_rd_kind;
+    wire         wr_acc    = a_wr_in || (b_wr_in && b_wr_main);
+    wire  [18:0] wr_ln     = a_wr_in ? a_wr_addr[23:5] : b_wr_addr[23:5];
+    wire         pb_w      = t_out[6] && t_out[5] && t_out[0] && t_out[3:2] == 2'd3;       // a prefetched beat is complete (in dq_q and asm)
+    always_ff @(posedge clk) begin
+        // the block RAM: a prefetched beat in, the hit's beat out
+        if (pb_w) sbm[{pf_k, pb_n}] <= {dq_q, asm[47:0]};
+        sbq <= sbm[{h_k, h_b + h_cnt}];
+        // a hit is answered
+        hs1 <= h_run; hl1 <= h_cnt == 2'd3;
+        if (h_run) begin h_cnt <= h_cnt + 2'd1; if (h_cnt == 2'd3) h_run <= 1'b0; end
+        if (hit_go) begin h_run <= 1'b1; h_k <= hit_k; h_b <= a_rd_addr[4:3]; h_cnt <= 2'd0; end
+        // a prefetch starts
+        if (!q_run && (pf_v || (a_rd_req && a_miss_ok) || (b_rd_req && b_rd_ready))) q_pf <= 1'b0;
+        if (pf_launch) begin q_pf <= 1'b1; pf_k <= pf_sel; sb_go[pf_sel] <= 1'b1; sb_want[pf_sel] <= 1'b0; sb_kill[pf_sel] <= 1'b0; sb_v[pf_sel] <= 4'd0; pb_n <= 2'd0; end
+        // a prefetch cut short: when its last word has left, the buffer is free to be asked again (the beats that came in stay in the RAM but are not valid as a line)
+        if (pf_abort) pf_ab <= 1'b1;
+        if (pf_ab && !pf_tags && !pf_abort) begin pf_ab <= 1'b0; sb_go[pf_k] <= 1'b0; sb_kill[pf_k] <= 1'b0; sb_want[pf_k] <= 1'b1; sb_v[pf_k] <= 4'd0; end
+        // its beats come in
+        if (pb_w) begin
+            pb_n <= pb_n + 2'd1;
+            if (!sb_kill[pf_k]) sb_v[pf_k][pb_n] <= 1'b1;
+            if (pb_n == 2'd3) begin sb_go[pf_k] <= 1'b0; sb_kill[pf_k] <= 1'b0; end
+        end
+        // a demand fill of line L asks for line L + 1 (the buffer of its kind), a hit does the same with the buffer it was served from
+        if (dm_miss) begin
+            if (sb_go[kk]) sb_kill[kk] <= 1'b1;
+            sb_ln[kk] <= a_ln + 19'd1; sb_v[kk] <= 4'd0; sb_want[kk] <= 1'b1;
+            if (mt[~kk]) begin sb_v[~kk] <= 4'd0; sb_want[~kk] <= 1'b0; end
+        end
+        if (hit_go) begin
+            sb_ln[hit_k] <= a_ln + 19'd1; sb_v[hit_k] <= 4'd0; sb_want[hit_k] <= 1'b1;
+            if (mt[~hit_k]) begin sb_v[~hit_k] <= 4'd0; sb_want[~hit_k] <= 1'b0; end
+        end
+        // a write to a line empties its buffer (and spoils what is on its way)
+        if (wr_acc) for (int k = 0; k < 2; k++) if (sb_ln[k] == wr_ln) begin
+            sb_v[k] <= 4'd0; if (sb_go[k]) sb_kill[k] <= 1'b1;
+        end
+        if (rst) begin
+            h_run <= 1'b0; hs1 <= 1'b0; q_pf <= 1'b0; pf_ab <= 1'b0; sb_go <= 2'd0; sb_want <= 2'd0; sb_kill <= 2'd0; sb_v[0] <= 4'd0; sb_v[1] <= 4'd0; pb_n <= 2'd0;
+            sb_ln[0] <= '0; sb_ln[1] <= '0;
+        end
+    end
+`endif
 endmodule
 `default_nettype wire
