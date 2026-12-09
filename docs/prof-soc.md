@@ -68,7 +68,7 @@ Tried (all with the TA bench `sim/gpu` `make ta tan`, 600 runs of 8 frames, rand
 (`docs/prof-soc-ta-binovl-emdly.patch` is the last two, against `rtl/gpu/gpu_ta.sv` of this tree.) What would pay is a **second job in flight in `dc_vmem`**: a second `wram` bank and a job queue on
 the chips' side, so that the command of job k + 1 is out when job k's last word has gone (the handshake of 10-15 clocks between two jobs, which the chips' own gap of 4 would hide). Estimated
 -15 clocks on the record, -8 on each list word: **-0.2 M clocks on the opaque list and about -0.1 M of the CPU's back-pressure**. Not done: it is a clock-crossing rework of the module every picture
-goes through.
+goes through. A deeper TA input FIFO does not hide the CPU's waiting (`GPU_TAF` 64 -> 512 beats, experiment: 10.84 pictures/s, build + lists 86.0 ms against 86.1): it is the TA's rate, not a burst.
 
 ## 4. G5: the CPU's line fills
 
