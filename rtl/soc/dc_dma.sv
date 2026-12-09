@@ -126,8 +126,12 @@ module dc_dma (
     logic        fpend;                         // a read of the ring is under way (RING_LEAN: the first clock of it)
     logic [63:0] fq;
     logic [1:0]  infl;                          // units being read (accepted, their last beat not yet back)
+`ifdef RING_LEAN
+    logic [19:0] ru;                            // units still to ask for (the port's address m_rd_addr is the next unit's, advanced when a request is taken; the end is the last beat of the last unit)
+`else
     logic [19:0] ru, wu;                        // units still to ask for / to write
     logic [23:3] rsrc;
+`endif
     logic        pe;                            // the PVR engine is running
     wire         take = pe && w_req && w_ready;
     wire         rpush = pe && m_rd_valid;
@@ -204,7 +208,12 @@ module dc_dma (
                 logic issue;
                 issue = !m_rd_req && ru != 20'd0 && res <= 4'd4;
                 if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
+`ifdef RING_LEAN
+                if (m_rd_req && m_rd_ready) m_rd_addr <= m_rd_addr + 21'd4;
+                if (issue) begin m_rd_req <= 1'b1; ru <= ru - 20'd1; end
+`else
                 if (issue) begin m_rd_req <= 1'b1; m_rd_addr <= rsrc; rsrc <= rsrc + 21'd4; ru <= ru - 20'd1; end
+`endif
                 res <= res + (issue ? 4'd4 : 4'd0) - (take ? 4'd1 : 4'd0);
                 if (rpush) rw <= rw + 3'd1;
 `ifdef RING_LEAN
@@ -219,9 +228,15 @@ module dc_dma (
                 if (take) begin
                     w_req <= 1'b0; wb <= wb + 2'd1; dst <= dst + 26'd1;
                     if (wb == 2'd3) begin
+`ifdef RING_LEAN
+                        tcr2s <= tcr2s - 24'd1;
+                        if (ru == 20'd0 && res == 4'd1) begin                           // (nothing left to ask for, and this is the only beat asked for that is not yet gone)
+                            pe <= 1'b0; d <= D_IDLE; pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'(m_rd_addr >> 2)};
+`else
                         tcr2s <= tcr2s - 24'd1; wu <= wu - 20'd1;
                         if (wu == 20'd1) begin
                             pe <= 1'b0; d <= D_IDLE; pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'(rsrc >> 2)};
+`endif
                         end
                     end
                 end
@@ -239,7 +254,11 @@ module dc_dma (
                     who <= 1'b0; dst <= pv_dst[28:3];
                     if (pv_len[24:0] == 25'd0) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'((sar2[23:3] + 21'd1) >> 2)}; end   // (nothing to send)
                     else begin
+`ifdef RING_LEAN
+                        d <= D_PV; pe <= 1'b1; ru <= pv_len[24:5]; m_rd_addr <= sar2[23:3]; wb <= 2'd0; rw <= 3'd0; rr <= 3'd0; fn <= 4'd0; res <= 4'd0; fpend <= 1'b0;
+`else
                         d <= D_PV; pe <= 1'b1; ru <= pv_len[24:5]; wu <= pv_len[24:5]; rsrc <= sar2[23:3]; wb <= 2'd0; rw <= 3'd0; rr <= 3'd0; fn <= 4'd0; res <= 4'd0; fpend <= 1'b0;
+`endif
                     end
                 end
                 else if (g2_ready) begin who <= 1'b1; src <= g_sh4[23:3]; wh <= 1'b0; gw <= g_g2a[20:2]; left <= g_sizel; d <= g_sizel == 25'd0 ? D_NEXT : D_RD; end

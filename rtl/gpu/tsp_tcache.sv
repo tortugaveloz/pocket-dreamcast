@@ -316,18 +316,28 @@ module tsp_tcache #(
     // one long read (two jobs of 16 words in dc_vmem instead of two of 4 a line) into the buffer's next entry, the line's own beats going to
     // the data RAM as they pass. The textures of a picture are read about once each and the lines of a block mostly all (SF3 3rd Strike:
     // 9774 line fills of 7996 lines in 2229 blocks), so most fills become copies. Cleared with the cache (inval).
-    logic [15:0] bb_tag [8];
-    logic [7:0]  bb_v;
-    logic [2:0]  bb_rr, bb_e;
+`ifdef TCB4
+    localparam int BBL = 2;                     // TCB4: four blocks in the buffer (the area switch; default eight)
+`else
+    localparam int BBL = 3;
+`endif
+    localparam int BBN = 1 << BBL;
+    logic [15:0] bb_tag [BBN];
+    logic [BBN-1:0] bb_v;
+    logic [BBL-1:0] bb_rr, bb_e;
     logic        bb_hit;
-    logic [63:0] bb_ram [128];
+    logic [63:0] bb_ram [BBN*16];
     logic        bb_we;
-    logic [6:0]  bb_wa, bb_ra;
+    logic [BBL+3:0] bb_wa, bb_ra;
     logic [63:0] bb_wd, bb_q;
     logic [3:0]  lbeat;                         // a block's beat (the long read)
     logic [2:0]  bc2;                           // the copy's step
     always_ff @(posedge clk) begin
+`ifdef TCB_SHWD
+        if (bb_we) bb_ram[bb_wa] <= dt_wd;       // TCB_SHWD: the data RAM's write register carries the block's beats too (it is loaded with every beat of a block read: no register of its own)
+`else
         if (bb_we) bb_ram[bb_wa] <= bb_wd;
+`endif
         bb_q <= bb_ram[bb_ra];
     end
     logic [7:0]  swc;
@@ -416,9 +426,9 @@ module tsp_tcache #(
                 else if (vm_ready) fs <= F_MDAT;
             end
             F_BCHK: begin
-                logic h; logic [2:0] he;
+                logic h; logic [BBL-1:0] he;
                 h = 1'b0; he = bb_rr;
-                for (int e = 0; e < 8; e++) if (bb_v[e] && bb_tag[e] == ml[fk][17:2]) begin h = 1'b1; he = 3'(e); end
+                for (int e = 0; e < BBN; e++) if (bb_v[e] && bb_tag[e] == ml[fk][17:2]) begin h = 1'b1; he = BBL'(e); end
                 bb_hit <= h; bb_e <= he; fs <= F_MREQ;
             end
             F_BCPY: begin
@@ -444,10 +454,18 @@ module tsp_tcache #(
             F_MDAT: if (vm_valid) begin
 `ifdef TC_BLK
                 // the block's 16 beats into the buffer's entry; the line's own four into the data RAM as they pass
+`ifdef TCB_SHWD
+                bb_we <= 1'b1; bb_wa <= {bb_e, lbeat}; dt_wd <= vm_data;
+`else
                 bb_we <= 1'b1; bb_wa <= {bb_e, lbeat}; bb_wd <= vm_data;
+`endif
                 lbeat <= lbeat + 4'd1;
+`ifdef TCB_SHWD
+                if (lbeat[3:2] == {ml[fk][1], ml[fk][0] ^ ml[fk][6]}) begin dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], lbeat[1:0]}; end
+`else
                 if (lbeat[3:2] == {ml[fk][1], ml[fk][0] ^ ml[fk][6]}) begin dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], lbeat[1:0]}; dt_wd <= vm_data; end
-                if (vm_last) begin bb_tag[bb_e] <= ml[fk][17:2]; bb_v[bb_e] <= 1'b1; bb_rr <= bb_rr + 3'd1; end
+`endif
+                if (vm_last) begin bb_tag[bb_e] <= ml[fk][17:2]; bb_v[bb_e] <= 1'b1; bb_rr <= bb_rr + 1'b1; end
 `else
                 dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], beat}; dt_wd <= vm_data;
 `endif
