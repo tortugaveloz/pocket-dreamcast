@@ -111,10 +111,10 @@ Every speed-up has a macro, so the hardware bisect is a rebuild with one macro c
 
 What it takes (the options for the user):
 
-1. **Release + ring + OVL, `TC_BLK` out** (the "ring + OVL" row): 18,2xx ALMs, fits, seeds -0.13 .. -1.7 ns: a closing seed is a matter of seeds (the release needed 20); expected speed 84.9 ms of build phase
-   (JSR bench 10.84 pictures/s = the merged tree's, the build phase +3 ms over it; prof 95.1 ms). The visible price is `TC_BLK` (SF3 render speed) and, in time, 10 - 20 more seeds
+1. **Release + ring + OVL, `TC_BLK` out** (the "ring + OVL" row): 18,2xx ALMs, fits, seeds -0.13 .. -1.7 ns: a closing seed is a matter of seeds (the release needed 20); expected build phase about 86 ms (82.0 + 1.1 + 1.8 + 1.5 from the single-removal runs of section 2, not run together; `prof` 95.1 ms): the bench's pictures/s
+   should stay 10.84 (every removal above kept all 17 pictures' V-blank counts), the mean over scenes falls by about the +5 % of build time. The visible price is `TC_BLK` (SF3 render speed) and, in time, 10 - 20 more seeds
    (about 20 minutes a batch of 6 on this machine).
-2. **Hardware-testable without the SoC suspects**: the "OVL + PREF, no ring" row (95.1 -> about 91 ms of build phase; 18,2xx ALMs, -0.50 ns in two seeds) with the same `TC_BLK` price; or DIV4 as well
+2. **Hardware-testable without the SoC suspects**: the "OVL + PREF, no ring" row (build phase about 92 - 94 ms, estimated from the single-removal runs; 18,2xx ALMs, -0.50 ns in two seeds) with the same `TC_BLK` price; or DIV4 as well
    with the FPU as an area netlist (-0.46 .. -0.80 ns).
 3. Keep `TC_BLK` and every speed-up: needs about -500 ALMs that this tree does not have: the sound block's cuts are the release's, and nothing else in the design is both large and invisible
    (the per-entity table of the fit is in section 9). A visible cut of the sound block (the ARM7 is 410 ALMs, the channels 600) is the user's call, not made here.
