@@ -21,30 +21,44 @@ module sh4_fpu_divsqrt
   // special operands: a result code {0 computed, 1 qNaN, 2 infinity, 3 zero} with the sign s_r, and flags
   logic [2:0] ka, kb;
   logic [1:0] sp_c; logic [5:0] sp_fl; logic s_r;
+`ifndef NODIV4
+  // (DIV4: the operands' classes are registered when the operation is taken and the special result is decided in the first clock of the run, from those registers: the
+  //  decision was a path from the FPU's operand register through the classification into the state and the special-result registers)
+  logic [2:0] ka_q, kb_q; logic cls_p; logic sq_c, sg_c;
+  wire  [2:0] ka_u = ka_q, kb_u = kb_q;
+  wire        sq_u = sq_c, a31_u = sg_c;
+`else
+  wire  [2:0] ka_u = ka, kb_u = kb;
+  wire        sq_u = in_sqrt, a31_u = in_a[31];
+`endif
   always_comb begin
     ka = kind(in_a, in_dn); kb = kind(in_b, in_dn);
     s_r = in_sqrt ? in_a[31] : (in_a[31] ^ in_b[31]);
     sp_c = 2'd0; sp_fl = 6'd0;
-    if (!in_sqrt) begin
-      if (ka == 3'd4 || kb == 3'd4) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
-      else if (ka == 3'd3 || kb == 3'd3) sp_c = 2'd1;
-      else if (ka == 3'd5 || kb == 3'd5) begin sp_c = 2'd3; sp_fl[FE] = 1'b1; end
-      else if ((ka == 3'd0 && kb == 3'd0) || (ka == 3'd2 && kb == 3'd2)) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
-      else if (ka == 3'd2) sp_c = 2'd2;
-      else if (kb == 3'd2) sp_c = 2'd3;
-      else if (kb == 3'd0) begin sp_c = 2'd2; sp_fl[FZ] = 1'b1; end
-      else if (ka == 3'd0) sp_c = 2'd3;
+    if (!sq_u) begin
+      if (ka_u == 3'd4 || kb_u == 3'd4) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
+      else if (ka_u == 3'd3 || kb_u == 3'd3) sp_c = 2'd1;
+      else if (ka_u == 3'd5 || kb_u == 3'd5) begin sp_c = 2'd3; sp_fl[FE] = 1'b1; end
+      else if ((ka_u == 3'd0 && kb_u == 3'd0) || (ka_u == 3'd2 && kb_u == 3'd2)) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
+      else if (ka_u == 3'd2) sp_c = 2'd2;
+      else if (kb_u == 3'd2) sp_c = 2'd3;
+      else if (kb_u == 3'd0) begin sp_c = 2'd2; sp_fl[FZ] = 1'b1; end
+      else if (ka_u == 3'd0) sp_c = 2'd3;
     end else begin
-      if (ka == 3'd4) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
-      else if (ka == 3'd3) sp_c = 2'd1;
-      else if (ka == 3'd5) begin sp_c = 2'd3; sp_fl[FE] = 1'b1; end
-      else if (ka == 3'd0) sp_c = 2'd3;                           // sqrt(+-0) = +-0
-      else if (in_a[31]) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
-      else if (ka == 3'd2) sp_c = 2'd2;                           // sqrt(+inf)
+      if (ka_u == 3'd4) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
+      else if (ka_u == 3'd3) sp_c = 2'd1;
+      else if (ka_u == 3'd5) begin sp_c = 2'd3; sp_fl[FE] = 1'b1; end
+      else if (ka_u == 3'd0) sp_c = 2'd3;                           // sqrt(+-0) = +-0
+      else if (a31_u) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
+      else if (ka_u == 3'd2) sp_c = 2'd2;                           // sqrt(+inf)
     end
   end
 
+`ifndef NODIV4
+  typedef enum logic [1:0] {IDLE, RUN, FIN0, FIN} st_t;       // FIN0: the remainder's zero test (a register's output, not the end of the iteration's subtractors)
+`else
   typedef enum logic [1:0] {IDLE, RUN, FIN} st_t;
+`endif
   st_t st;
   logic        sq, rm_r, s_q, rem_nz;
   logic [1:0]  spc; logic [5:0] spf;
@@ -66,7 +80,7 @@ module sh4_fpu_divsqrt
   // subtractors beside each other, the quotient digit is how many fit (what two restoring iterations make: bit-for-bit the same quotient and remainder), and
   // the new remainder is 2 * (X - digit * D).  FSQRT keeps the one-bit restoring iteration on the first subtractor (its borrow is the compare): the trial
   // root 4q + 1 is subtracted from the remainder with the next two radicand bits shifted in.
-  logic [27:0] ax, trial, s0, s1, s2, r3, rem_n; logic b0, b1, b2, ge, nz_n; logic [1:0] dq, sel;
+  logic [27:0] ax, trial, s0, s1, s2, r3, rem_n; logic b0, b1, b2, ge; logic [1:0] dq, sel;
   always_comb begin
     if (!sq) begin ax = {rem[26:0], 1'b0};           trial = {4'd0, dv}; end
     else     begin ax = {rem[25:0], rad[25:24]};     trial = {q[25:0], 2'b01}; end
@@ -78,7 +92,6 @@ module sh4_fpu_divsqrt
     sel   = sq ? {1'b0, ge} : dq;
     r3    = (sel == 2'd3) ? s2 : (sel == 2'd2) ? s1 : (sel == 2'd1) ? s0 : ax;
     rem_n = sq ? r3 : {r3[26:0], 1'b0};
-    nz_n  = (r3 != 28'd0);                             // the new remainder is not zero
   end
 `else
   // one 28-bit subtractor for both operations (its borrow is the compare): FDIV subtracts the divisor from the remainder, FSQRT the
@@ -118,8 +131,9 @@ module sh4_fpu_divsqrt
     if (rst) st <= IDLE;
     else case (st)
       IDLE: if (in_v) begin
-        sq <= in_sqrt; rm_r <= in_rm; s_q <= s_r; spc <= sp_c; spf <= sp_fl;
+        sq <= in_sqrt; rm_r <= in_rm; s_q <= s_r;
 `ifndef NODIV4
+        ka_q <= ka; kb_q <= kb; sq_c <= in_sqrt; sg_c <= in_a[31]; cls_p <= 1'b1;
         cnt <= in_sqrt ? 5'd26 : 5'd14;
         d3 <= {2'b00, 1'b1, in_b[22:0]} + {1'b0, 1'b1, in_b[22:0], 1'b0};
 `else
@@ -136,19 +150,34 @@ module sh4_fpu_divsqrt
         // sqrt: biased result exponent k + 127 = (ea + 127) >> 1 (E' = ea - 127 = 2k or 2k+1)
         if (in_sqrt) ex_r <= $signed({2'b00, ({1'b0, in_a[30:23]} + 9'd127) >> 1});
         else         ex_r <= $signed({2'b00, in_a[30:23]}) - $signed({2'b00, in_b[30:23]}) + 10'sd127;
+`ifndef NODIV4
+        st <= RUN;
+`else
+        spc <= sp_c; spf <= sp_fl;
         st <= (sp_c == 2'd0) ? RUN : FIN;
+`endif
       end
       RUN: begin
 `ifndef NODIV4
         rem <= rem_n; q <= sq ? {q[26:0], ge} : {q[25:0], dq}; rad <= {rad[23:0], 2'b00};
-        rem_nz <= nz_n;
 `else
         rem <= rem_n; q <= {q[25:0], ge}; rad <= {rad[23:0], 2'b00};
         rem_nz <= nz_n;
 `endif
         cnt <= cnt - 5'd1;
+`ifndef NODIV4
+        if (cnt == 5'd1) st <= FIN0;
+        if (cls_p) begin                          // the first clock: the special result (if any) is decided from the registered classes, and ends the run
+          cls_p <= 1'b0; spc <= sp_c; spf <= sp_fl;
+          if (sp_c != 2'd0) st <= FIN;
+        end
+`else
         if (cnt == 5'd1) st <= FIN;
+`endif
       end
+`ifndef NODIV4
+      FIN0: begin rem_nz <= (rem != 28'd0); st <= FIN; end
+`endif
       FIN: begin                        // round and pack (or the special result)
         out_v <= 1'b1; st <= IDLE;
         case (spc)

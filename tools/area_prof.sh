@@ -12,6 +12,7 @@ set -a; . tools/nightly.env; set +a
 [ -n "$UNSET" ] && unset $UNSET
 . tools/env.sh
 MACROS="$MACROS $MACROS_ADD $CPU_MACROS_ADD"
+m2=""; for m in $MACROS; do case " $MACROS_DROP " in *" $m "*) continue;; esac; m2="$m2 $m"; done; MACROS="$m2"      # MACROS_DROP="X Y": macros of nightly.env to leave out
 if [ -n "$AUDIO" ]; then unset NO_AUDIO; else export NO_AUDIO=1; fi
 export MACROS
 MAP_ONLY=1 tools/pocket_build.sh 1 am_$tag > $DC_SCRATCH/am_$tag.log 2>&1
