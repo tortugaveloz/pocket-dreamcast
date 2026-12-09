@@ -178,6 +178,7 @@ module dc_vmem (
                 if (vst == V_IDLE) begin
                     set_job(1'b1, vram_wr_burst, vram_wr_v32, vram_wr_addr);
                     j_sv <= 4'd0;
+                    if (!vram_wr_burst && vram_wr_v32) begin j_req <= 1'b1; j_fin <= 1'b0; jobs2 <= 1'b0; end        // (a single beat of the 32-bit view is one job, asked for now: the chips' side takes two clocks to see it and the second word is in wram long before it is pulled)
                     c_lw <= vram_wr_long;
                     if (vram_wr_long) begin                                     // the long write's one job goes now (see the header)
                         j_idx <= {vram_wr_addr[22:7], 5'b00000}; j_len <= 8'd32; j_sv <= 4'hF;
@@ -212,7 +213,7 @@ module dc_vmem (
         V_W2: begin
             w_we <= 1'b1; w_wa <= c_hia; w_wd <= c_hi;
             if (wr_launch) begin
-                if (!c_lw) begin j_req <= 1'b1; j_fin <= 1'b0; jobs2 <= !c_v32; end
+                if (!c_lw && !(!c_burst && c_v32)) begin j_req <= 1'b1; j_fin <= 1'b0; jobs2 <= !c_v32; end
                 vst <= V_RUN;
             end else vst <= V_COL;
         end
@@ -301,7 +302,7 @@ module dc_vmem (
     logic        p_we;
     logic [20:0] p_idx;
     logic [7:0]  p_len;
-    typedef enum logic [2:0] { C_IDLE, C_PRE, C_CMD, C_RUN, C_FIN } cst_t;
+    typedef enum logic [2:0] { C_IDLE, C_CMD, C_RUN, C_FIN } cst_t;
     cst_t        cst;
     assign dbg = {vst, j_req, j_done, cst, vram_wr_req, vram_rd_req, ready, 4'd0};
     logic [7:0]  k;                             // words pulled / brought
@@ -322,8 +323,7 @@ module dc_vmem (
     always_ff @(posedge clkp) begin
         if (b_rvalid) rram[rwa] <= b_rdata;
         case (cst)
-        C_IDLE: if (j_req && !j_done) begin p_we <= j_we; p_idx <= j_idx; p_len <= j_len; cst <= C_PRE; end
-        C_PRE: begin k <= 8'd0; kv <= 1'b1; b_valid <= 1'b1; cst <= C_CMD; end
+        C_IDLE: if (j_req && !j_done) begin p_we <= j_we; p_idx <= j_idx; p_len <= j_len; k <= 8'd0; kv <= 1'b1; b_valid <= 1'b1; cst <= C_CMD; end
         C_CMD: if (b_ready) begin b_valid <= 1'b0; cst <= C_RUN; end
         C_RUN: begin
             if (b_wnext) k <= k + 8'd1;

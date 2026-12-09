@@ -191,6 +191,8 @@ initial begin : main
         t = cyc; do_write(1, 1, 20'h00090, 0); do_write(1, 1, 20'h00094, 0); do_write(1, 1, 20'h00098, 0); do_write(1, 1, 20'h0009C, 0);
         $display("LAT four 4-beat writes: %0d clk to accept 16 beats", cyc - t);
         t = cyc; lg_wr = 1; do_write(1, 1, 20'h000A0, 0); lg_wr = 0; do_read(1, 1, 20'h000A0); $display("LAT long write then a read: %0d clk", cyc - t); end
+    begin integer t; t = cyc; for (int i = 0; i < 9; i++) do_write(1, 0, 20'h00200 + 20'(64 * i), 0); $display("LAT nine single-beat writes of the 32-bit view (different lines): %0d clk to accept the last, %0d a write", cyc - t, (cyc - t) / 8);
+        t = cyc; for (int i = 0; i < 5; i++) begin lg_wr = 1; do_write(1, 1, 20'h00400 + 20'(16 * i), 0); lg_wr = 0; end $display("LAT five long writes in a row: %0d clk to accept the last, %0d a write", cyc - t, (cyc - t) / 4); end
     for (int i = 0; i < 16; i += 4) begin do_read(1, 1, 20'h00080 + 20'(i)); do_read(0, 1, 20'h00080 + 20'(i)); do_read(1, 1, 20'h00090 + 20'(i)); end
     lg_req = 1; do_read(1, 1, 20'h00080); lg_req = 0;
     // ---- random: both views over the same few lines, so that one view reads what the other wrote
