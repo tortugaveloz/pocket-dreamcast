@@ -11,30 +11,29 @@ of the whole console, section 1; or the Pocket), **derived** (arithmetic on meas
 * **The simulation reproduces the Pocket.** The five Flycast snapshots of the flyover (guest seconds 55, 65, 75, 85, 95) replayed on the RTL of the release
   configuration give **9.50 pictures a second** (16 pictures; per snapshot 9.46 / 10.90 / 8.56 / 8.56 / 9.99) against the Pocket's **9.2** (+3 %).
   One command: `tools/jsr_bench.sh` (section 1.3).
-* **A picture of 105 ms (6.3 V-blanks of 16.68 ms) is three serial phases** (measured, one picture of snapshot 9, 7 V-blanks = 116.8 ms; the others have the
-  same shape): the CPU **builds** the picture, 8.5-9.0 M clocks (85-90 ms) for 3.7 M instructions (CPI **2.4**); it then sends the object lists to the TA
-  with the PVR DMA and **spins** in a wait loop (`0x8c227a30-0x8c227a80`) while the TA digests them, 1.8-2.0 M clocks (the DMA feeds the TA at **one 64-bit
-  beat in 16-23 clocks, 0.4-0.5 byte a clock**, because `dc_dma` reads main RAM one beat at a time; the TA itself is busy only about 1 M of it); and then it
-  waits for the next V-blank, 0.95 M clocks (the V-blank grid: a picture takes a whole number of V-blanks). The render (26-52 ms) runs behind the build of
-  the next picture and is **not** what limits the rate.
-* **What bounds the rate** is the CPU's build phase (73 % of the picture), then the DMA -> TA tail (17-19 %: spin loop 21-23 % of all clocks, of which
-  about half is the TA's own work and half the DMA's slow feed), then the V-blank grid (9 %). The GPU's render is 26-52 ms a picture, under the
-  picture time in every snapshot. TA, DMA and V-blank waits together are about 27 % of a picture, i.e. what a faster path to the TA could win back.
+* **A picture of 105 ms (6.3 V-blanks of 16.68 ms) is three serial phases** (measured: means of the 10 pictures of the five snapshots, and snapshot 9 in detail): the CPU **builds** the
+  picture, 7.8 M clocks on average (8.5 M in snapshot 9) for 3.7 M instructions (CPI **2.4**); it then sends the object lists to the TA with the PVR DMA and **spins** in a wait loop
+  (`0x8c227a30-0x8c227a80`) while the TA digests them, 1.8 M clocks (the DMA feeds the TA at **one 64-bit beat in 16 clocks, 0.5 byte a clock**, because `dc_dma` reads main RAM one beat
+  at a time; the TA itself is busy about 1 M of it); and then it waits for the next V-blank, 1.0 M clocks (a picture takes a whole number of V-blanks). The render (26-52 ms) runs behind the
+  build of the next picture and is **not** what limits the rate.
+* **What bounds the rate** is the CPU's build phase (73 % of the picture), then the DMA -> TA tail (17-19 %), then the V-blank grid (9 %); the wait loop that covers
+  the last two is 21-23 % of all clocks (0.70 M clocks while the TA is busy, 1.46 M while neither the TA nor the render is). The GPU's render is 26-52 ms a picture, under the
+  picture time in every snapshot: it never holds the CPU up. A faster path to the TA wins back part of the tail (below), the V-blank grid rounds whatever is left.
 * **Why CPI is 2.2 (whole picture) / 2.4 (build phase only)**, measured by the issue slot (section 3): an instruction issues in 49 % of the clocks (1.07
   issue slots an instruction: some take two micro-operations), and the rest are FPU hazards 20 % (the dependent latency of the FMA 8 %, FTRV / FIPR serial
   on the FMA unit 6 %, the rest), an empty instruction buffer 13 % (I-cache fills are only 3 %: the rest is fetch starvation after taken branches),
   operand-cache misses 8 % (43.8 K line fills a picture, 31 clocks each) and load-use 7 %. FP instructions are 34 % of what the game executes (22 % are
   `fmov` loads and stores of the vertex copy loops); Sonic Adventure is FP-heavier (CPI 3.5).
-* **20 pictures a second is 3 V-blanks, 50 ms.** After the TA's tail and the V-blank slack (about 0.5 M clocks) the build phase may take 4.2 M clocks for the
-  3.7 M instructions it executes: CPI 1.13. A single-issue core issues 1.07 slots an instruction, so even a CPU that **never stalls** would take 3.97 M
-  clocks: 20 a second is out of reach of any stall-removing work on this CPU; it needs a dual-issue CPU (the SH-4's own pairing, **estimated** -20 to -25 %
-  of the issue slots, which the device has no room for) **and** every stall removed, or 30 % fewer instructions. The reachable steps are **12 a second**
-  (5 V-blanks: build <= 7.6 M clocks, -16 % on the scenes now at 7 V-blanks) and perhaps **15** (4 V-blanks: build <= 6.1 M, -31 %).
-  Section 5 lists what each step is made of.
+* **20 pictures a second is 3 V-blanks, 50 ms**: the CPU + TA time (LISTINIT to the last list end) may be 4.8 M clocks, against 9.6 M now (10.6 M in the heavy scenes). The build alone
+  executes 3.7 M instructions; a single-issue core issues 1.07 slots an instruction, so a CPU that **never stalls** needs 3.97 M, the lists' tail at least 0.4 M more: 4.4 M of the 4.8 M, i.e.
+  CPI 1.1 with every stall gone. 20 a second is out of reach of any stall-removing work on this CPU: it needs a dual-issue CPU (the SH-4's own pairing, **estimated** -20 to -25 % of the
+  issue slots, for which the device has no room) **and** every stall removed, or 30 % fewer instructions. The steps in reach: **10 a second** (6 V-blanks: the 7-V-blank scenes, about
+  -10 %), **12** (5 V-blanks: -16 % on the mean, -24 % on the heavy scenes) and perhaps **15** (4 V-blanks: -32 % / -39 %). Section 5 lists what each step is made of; the sum of the
+  estimates (-1.8 to -2.7 M clocks) reaches about **11 - 12 a second**.
 * **The audio is not what slows Jet Set Radio**: with the sound CPU held in reset and no channel running, the same snapshots give 9.69 pictures a second
   (+2 %), the build phase -0.9 % (section 2). `NO_AUDIO=1` (no channels, DSP, mixer, resampler) frees **650 ALMs** and boots JSR, Sonic and the BIOS;
   `NO_AUDIO=2` (also no ARM7, 1,097 ALMs in all) does **not** boot JSR (its sound driver waits for the ARM7's answer in sound RAM).
-* **The biggest single finding is not on the CPU: `dc_dma` (PVR DMA channel 2)**. See 4.2 and 5.2: (measured experiment `DMA_BURST`: @@DMA@@).
+* **The biggest single finding is not on the CPU: `dc_dma` (PVR DMA channel 2)**. See 4.2 and 5.1: (measured experiment `DMA_BURST`: the lists' tail 1.80 -> 1.36 M clocks (-0.44 M, -25 %), 4 of the 10 pictures of the five snapshots drop one V-blank (7 -> 6), **9.37 -> 9.99 pictures a second (+6.6 %)** at +192 flip-flops and the identical TA beat stream).
 
 ## 1. The benchmark in simulation
 
@@ -51,7 +50,7 @@ timed PSRAM models), configured as the Pocket release (the macros of `tools/nigh
 VID_XSHN=4 SPG_ADAPT RSCALE TC_BLK TP16`, the cuts `ISP_L1 GPU_NOMODVOL GPU_NOYUV GPU_NO888P GPU_NORCACHE AICA_NOFILT AICA_NONOISE AUD_HOLD AICA_NOLFO`,
 `CABLE_RGB`). A picture is the interval between two STARTRENDER events; with `SPG_ADAPT` JSR is on the console's own frame (V-blank every 16.68 ms).
 
-Three things the first runs taught (each cost a long look; the log of how each was found is in the commit messages):
+Three things the first runs taught (each cost a long look):
 
 1. **The disc must be there** (`+disc=<flat image of tools/make_disc_image.py>`). Without it the drive reports "no disc", JSR's file layer sees that, closes
    every handle (a sweep of its 4,096-entry handle table for each open file: 6.6 M instructions in the first 30 M clocks) and never reaches a picture. This is
@@ -79,14 +78,14 @@ Flycast command line is in `tools/flycast_snap.sh` with `GP_DUMP_T` = the guest 
 (the TA's states), `PIC2` (new: the CPU's memory side: I-cache fills, line fills and uncached reads with the clocks they are outstanding, bus writes, store-queue
 bursts), and the events `LISTINIT`, `LISTEND n`, `STARTRENDER`, `RENDERDONE`, `VBI` (new `LISTINIT`). `+idle=8c227a,8c227b` marks 256-byte blocks of the game's
 wait loops (the clocks in them go to `wait-render` / `wait-TA` / `wait-other` by what the GPU is doing); `+prof=<file>` writes the clocks by 32-byte block of the
-retiring PC by cause (`tools/jsr_acct.py` / the `hot.py` view of 4.1); `+pctrace=<file> +pctracen=N` the first N retired game PCs. `tools/jsr_report.py` turns the
+retiring PC by cause (`tools/jsr_hot.py`, 4.1); `+pctrace=<file> +pctracen=N` the first N retired game PCs. `tools/jsr_report.py` turns the
 logs into the picture rate, `tools/jsr_acct.py` into the accounting of section 3.
 
 ### 1.3 The command
 
 ```
 tools/jsr_bench.sh            # about 15 minutes on an idle machine: builds sim/soc/build_jsr_base, runs the 5 snapshots in parallel for 50 M clocks
-SNAPS="9 12" CYCLES=30000000 DEFS="+define+DMA_BURST" TAG=dma tools/jsr_bench.sh      # a change under test; logs in /tmp/jsr_dma
+SNAPS="5 9 13" CYCLES=30000000 DEFS="+define+DMA_BURST" TAG=dma tools/jsr_bench.sh      # a change under test; logs in /tmp/jsr_dma
 ```
 
 prints one line: `JSR attract: 9.50 pictures/s (16 pictures, 105 ms each on average; ...; CPU build phase 95.1 ms + wait 9.7 ms ...)`. **For an A/B compare the build
@@ -196,7 +195,7 @@ no 256-byte region has more than 5.4 % of the clocks; 19 regions hold half of th
 
 ### 4.1 The wait loop is 21-23 % of the clocks, and it is not the CPU's
 
-`+prof` over snapshots 9 and 12 (90 M clocks) by 256-byte block of main RAM (`hot.py` of the scratchpad; clocks of the retiring PC by cause):
+`+prof` over snapshots 9 and 12 (90 M clocks) by 256-byte block of main RAM (`tools/jsr_hot.py`; clocks of the retiring PC by cause):
 
 | code | share of all clocks | executing | FPU | operand miss | front end | other | what it is |
 |---|---|---|---|---|---|---|---|
@@ -223,13 +222,17 @@ The wait loop's clocks go (`+idle=8c227a,8c227b`, snapshots 9 and 12, six pictur
 "is not worth the speed") and writes it to the TA as a beat of a burst. Measured in the windows of the spin: **31 K and 32 K beats in 0.5 M clocks = one beat in 16 clocks**,
 while the TA sits in `IN` (waiting for input) 95 % of those windows. The lists of a picture (0.97 MB: the build writes them into main RAM, then the DMA sends them) go out after the
 build, so this is on the critical path. Experiment `DMA_BURST` (new macro of `dc_dma`: the PVR DMA reads its 32-byte unit as one 4-beat burst into a four-beat buffer; the G2 DMA
-unchanged; +192 flip-flops): @@DMAEXP@@
+unchanged; +192 flip-flops): the first two pictures of each of the five snapshots (10 pictures, same windows, `tools/jsr_bench.sh` with `DEFS=+define+DMA_BURST`): **the lists' tail (first to last list end) 1.80 M -> 1.36 M clocks
+(-0.44 M, -25 %)**, build + tail 9.63 M -> 9.19 M, the picture period 10.68 M -> 10.01 M = **9.37 -> 9.99 pictures a second (+6.6 %)**: snapshots 5, 9 and 11 have a picture each that drops from 7 to 6 V-blanks
+(per snapshot, V-blanks of the two pictures: 5: 7, 6 -> 6, 6; 7: 6, 5 -> 6, 5; 9: 7, 7 -> 7, 6; 11: 7, 7 -> 6, 6; 13: 6, 6 -> 6, 6). Functionally: the TA receives the **identical stream of 134,940 beats** (area, last, data;
+`+talog`) over the first full picture of snapshot 9. Only a quarter of the tail goes: the other three quarters are the TA's own work (TWAIT / PWAIT / EWAIT on video-memory writes), the five list-end interrupts the
+game waits for one after the other, and the CPU's cost of serving them; the burst alone does not pull a 7-V-blank picture over the next step in every scene (the 6th V-blank of snapshot 9 is missed by 0.2 M clocks).
 
 ### 4.3 What the V-blank grid does
 
 A picture takes a whole number of V-blanks (16.68 ms): the build + lists end at some point and the game waits for the next V-blank before it writes STARTRENDER. Mean wait 0.97 M clocks
 (9.7 ms, 9 % of a picture); it is a pure rounding, **not** a cost that a faster path could remove: it moves with the speed. What counts is how many V-blank steps the CPU + TA phase
-fits in: 10.5 M clocks on average -> 7 V-blanks in two of five snapshots, 6 in two, 5 in the lightest (the build phase of those: 8.5 M, 7.3 M).
+fits in: CPU + TA time of 9.6 M on average (7.8 M of build + 1.8 M of tail; 10.6 M in the heavy scenes) -> 7 V-blanks in two of five snapshots, 6 in two, 5 in the lightest.
 
 ### 4.4 Why CPI is 2.2 and what the floor is
 
@@ -240,29 +243,31 @@ its instructions are FP-class and take 70 % of its cycles: docs/cpu-perf.md).
 
 ### 4.5 What 20 pictures a second would need
 
-| rate | V-blanks a picture | clocks a picture | CPU build phase allowed (after the lists' tail 0.3 - 0.5 M and 0.2 M of V-blank slack) | against 8.5 M now (7-V-blank scenes) / 7.3 M (5-6 V-blank scenes) |
-|---|---|---|---|---|
-| 8.6 / s | 7 | 11.68 M | 10.9 M | (the 75 s and 85 s scenes today) |
-| 10 / s | 6 | 10.01 M | 9.2 M | -8 % |
-| **12 / s** | 5 | 8.34 M | 7.6 M | **-12 %** (7 -> 5: -16 % with the DMA fix included) |
-| 15 / s | 4 | 6.67 M | 5.9 M | **-31 %** |
-| **20 / s** | 3 | 5.00 M | **4.2 M** | **-51 %**: CPI 1.13 for 3.7 M instructions; the issue-slot floor is 3.97 M |
+CPU + TA time = LISTINIT to the last list end (build 7.8 M + tail 1.8 M = 9.6 M on average over the 10 pictures; 10.6 M in the heavy scenes); the picture also has 0.2 M of V-blank slack.
+
+| rate | V-blanks a picture | clocks a picture | CPU + TA time allowed | cut against the mean 9.6 M | against the heavy scenes 10.6 M |
+|---|---|---|---|---|---|
+| 8.6 / s | 7 | 11.68 M | 11.5 M | (the 75 s and 85 s scenes today) | |
+| 10 / s | 6 | 10.01 M | 9.8 M | 0 % (reached by the 7 -> 6 scenes) | -8 % |
+| **12 / s** | 5 | 8.34 M | 8.1 M | **-16 %** | **-24 %** |
+| 15 / s | 4 | 6.67 M | 6.5 M | **-32 %** | -39 % |
+| **20 / s** | 3 | 5.00 M | **4.8 M** | **-50 %**: the build's issue-slot floor is 3.97 M, the tail 0.4 M: CPI 1.1 with every stall gone | -55 % |
 
 20 a second therefore needs a dual-issue CPU or 30 % fewer instructions (the game's code, not ours), **in addition to** removing nearly all stalls and the DMA tail; the render (26-52 ms) would
-also have to stay under 50 ms in every scene (the 95 s snapshot is at 52 ms: ISP at two pixels a clock). 12 and 15 a second are the realistic steps.
+also have to stay under 50 ms in every scene (the 95 s snapshot is at 52 ms: ISP at two pixels a clock). 10 and 12 a second are the realistic steps, 15 a stretch.
 
 ## 5. Prioritised opportunities
 
 Clocks are per picture (mean 10.53 M; the build phase 8.5 M), **measured** where it says so and **estimated** otherwise (an estimate is the share of a measured stall that a
 change of that kind has removed in earlier work: docs/cpu-perf.md, docs/perf-all.md, docs/gpu-perf.md). "ALMs" are estimates; the device is at 99 % (18,272 of 18,480 in the
-release fit): any change that needs area has to find it (the release's cuts, `NO_AUDIO` frees 650 but the sound returns). The steps of 4.5, for the heavy scenes
-(build 8.5 M + tail 2.0 M = 10.5 M of CPU + TA time now, 7 V-blanks): **12 a second needs -2.3 M clocks** (5 V-blanks = 8.34 M with 0.2 M of slack), 15 a second -4.4 M, 20 a second -5.8 M.
+release fit): any change that needs area has to find it (the release's cuts, `NO_AUDIO` frees 650 but the sound returns). The steps of 4.5: **12 a second needs -1.5 M clocks of CPU + TA time on average (-2.5 M in the heavy
+scenes, 10.6 M now)**, 15 a second -3.1 M (-4.1 M), 20 a second -4.8 M (-5.8 M).
 
-### 5.1 GPU / SoC side (the lists' path: DMA -> TA -> video memory; 17 % of a picture, 1.8 - 2.0 M clocks, 0.3 M of it already removable)
+### 5.1 GPU / SoC side (the lists' path: DMA -> TA -> video memory; 17 % of a picture, 1.8 M clocks, 0.44 M of it removed by G1)
 
 | # | change | clocks saved | ALMs | risk |
 |---|---|---|---|---|
-| G1 | **PVR DMA burst reads** (`DMA_BURST`: 32 bytes as one burst; or overlap the next read with the write of the previous beat) | @@G1@@ | +100 (192 flip-flops) | low: one master of `dc_bmux` (the burst read exists for the CPU); the TA's input path unchanged; regress: `tb_soc` / `tb_frame` TA streams, the BIOS |
+| G1 | **PVR DMA burst reads** (`DMA_BURST`: 32 bytes as one burst; overlapping the next read with the writes of the previous four beats would win more) | **measured -0.44 M** (-4 % of a picture; +6.6 % pictures / s) | +100 (192 flip-flops) | low: one master of `dc_bmux` (the burst read exists for the CPU); the TA's input path unchanged; regress: `tb_soc` / `tb_frame` TA streams, the BIOS |
 | G2 | **the TA's waits for video-memory writes** (TWAIT 0.39 M, PWAIT 0.26 M, EWAIT 0.10 M in a picture: after G1 the TA is the limit of the tail): longer record queue, the long write of `gpu_ta` (`docs/perf-all.md` 6) already in; list-entry write combining | est. 0.2 - 0.35 M | +50 - 150 | medium (`gpu_ta` micro-program) |
 | G3 | **the last list's tail**: the game waits for each of the 5 list-end interrupts in turn; an earlier list-end interrupt (raised when the last word is *accepted* by the TA, before the binning drains) | est. 0.1 - 0.2 M | +10 | medium: the game may read lists it expects complete |
 | G4 | **ISP at two pixels a clock** (`CUT_ISPL1=0`, +665 ALMs, does not fit without cuts): render 26 - 52 ms -> 21 - 42 ms | 0 now (the render is hidden behind the build); **needed at 4 V-blanks and under** for the 95 s scene (52 ms) | +665 | high (fit) |
@@ -282,9 +287,9 @@ release fit): any change that needs area has to find it (the release's cuts, `NO
 
 1. **G1** (measured above, cheap, low risk), then **G2 / G3**: the lists' tail 1.8 - 2.0 M -> about 1.0 M.
 2. **C1** and **C3** (front end, operand side): -0.8 to -1.2 M together, 300 - 500 ALMs; **C2 (b), (c)** for another -0.3 to -0.5 M. The CPU agent's list in this order.
-3. Together **about -2.0 to -2.8 M clocks** (-19 to -27 % of the CPU + TA time of the heavy scenes): the heavy scenes drop from 7 to 5 V-blanks: **about 12 pictures a second** (the lighter ones are at 5 - 6 already:
-   the mean of the attract would be 11.5 - 12). That is the target to give the next two agents: **12, not 20**.
-4. 15 a second needs the build phase at 5.9 M clocks (-31 %) as well: C2 (a) and ISP L2 / area for it: not without removing something else from the device.
+3. Together **about -1.8 to -2.7 M clocks** (-19 to -28 % of the CPU + TA time of 9.6 M; the sum of G1 0.44, G2 / G3 0.3 - 0.55, C1 0.5 - 0.7, C3 0.3 - 0.5, C2 (b) (c) 0.3 - 0.5): the 7-V-blank scenes
+   drop to 6 and the 6-V-blank ones towards 5: **about 11 - 12 pictures a second** over the attract (10 is reached by G1 and a little more). That is the target to give the next two agents: **12, not 20**.
+4. 15 a second needs the CPU + TA time at 6.5 M clocks (-32 %) as well: C2 (a) and ISP L2 / area for it: not without removing something else from the device.
 5. 20 a second: C4 (dual issue) **plus** all of the above, or 30 % fewer instructions: not reachable at 100 MHz with this device; the user should know before the next agents start.
 
 ## 6. The hardware probe `DBG_PROF` (what the Pocket can read)
@@ -319,7 +324,29 @@ What to expect from the simulation (the same probe built into `snap_top` with `+
 operand line fills outstanding 15-16 %, instruction fills 3-4 %, bus write beats 4-6 %, video-memory read 7 % and **sound-RAM requests 33 %** (the ARM7's polling of its RAM with the sound CPU
 kept: the number to compare between a kit with and without sound); in the window of the spin before the first STARTRENDER IPC 0.57 and the wait-loop field 0x75 = 0.46.
 
-@@KIT@@
+### 6.1 The fits, and what the coordinator does on the Pocket
+
+Whole-system fits of the release configuration (`tools/nightly.env`: the CPU as the netlist of `tools/cpu_vqm.sh` with `CPU_PCOUT=1`, the rest with the area technique, router effort as
+`tools/pocket_batch.sh`) + `NO_AUDIO=1` + `DBG_PROF=1` + the macro `CPU_PCOUT` (10 minutes a fit on this machine), seeds picked at random (a configuration gets 4 seeds):
+
+| tree | seed | ALMs | worst of the 16 analyses |
+|---|---|---|---|
+| probe v1 (no wait-loop field) | 5501 | 17,948 (97 %) | **-0.050 ns** |
+| | 5502 | 17,547 (95 %) | -0.349 |
+| | 5503, 5504 | stopped in synthesis (the probe changed) | |
+| probe v2 (the committed one) | 5601 | 18,013 (97 %) | -0.314 |
+| | 5602 | 17,964 (97 %) | -0.363 |
+| | 5603 | 18,014 (97 %) | -0.383 |
+| | 5604 | 18,018 (98 %) | -0.427 |
+
+**No seed closed timing, so there is no kit** (the rule: only timing-clean bitstreams go on the SD card; 5501's -0.050 ns must not be installed), and the campaign's fit budget (8) is spent. The
+design is at 97-98 % with the probe's counters and the netlist's observation ports; the release itself closed with one seed in a sweep (seed 841). What can be done: (a) 4 more seeds of the
+v1 probe (the nearest, -0.050) or of a lighter probe (fields 1-5, 10 and 15 only) when the budget allows; (b) keep the probe in simulation (it is verified there) and measure the
+Pocket's rate the way it was measured before (`tools/fps_from_capture.py --thr 1.0` on a 32 s capture of the 60 Hz output, the title with PRESS START left alone), which is what the owner's 9.2
+is. **When a kit exists**: `tools/pocket_kit.sh <build dir> ~/pocket-bitstreams/dreamcast-prof-<tag>`, install it as the other kits (backup the SD, the pair rule), boot Jet Set Radio (the kit has no
+sound: `NO_AUDIO=1` boots it), leave the title alone, and take a 1280 x 720 capture every 1.5 s for 20 s; `python3 tools/profread.py shots/*.png` prints the fields
+(`renders ended / 1.342 s` is the picture rate; field 15 / field 10 is the share of the retired instructions that are the wait loop; field 14 is the sound RAM's use, 0.33 in simulation with the sound
+CPU kept).
 
 ## 7. What was added (commits of branch `prof`)
 
