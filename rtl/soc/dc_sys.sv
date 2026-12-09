@@ -462,7 +462,12 @@ module dc_sys #(
     logic [31:0] dm_h_rdata, dm_c_rdata;
     logic        dm_h_hit, dm_c_hit;
     wire         pb_dmac = pbr_o && pbr_a[22:19] == 4'd4;                   // (a read's)
-    dc_dma u_dma (.clk, .rst, .h_sel(pbw_v && pbw_h), .h_we(1'b1), .h_addr(pbw_a[15:2]), .h_raddr(pbr_a[15:2]), .h_be(pb_be), .h_wdata(pb_wdata), .h_rdata(dm_h_rdata), .h_hit(dm_h_hit),
+`ifdef NODMARING
+  `define DC_DMA_MOD dc_dma_old                  // (bisect switch: the DMA engines without the 8-beat ring, docs/prof-area.md)
+`else
+  `define DC_DMA_MOD dc_dma
+`endif
+    `DC_DMA_MOD u_dma (.clk, .rst, .h_sel(pbw_v && pbw_h), .h_we(1'b1), .h_addr(pbw_a[15:2]), .h_raddr(pbr_a[15:2]), .h_be(pb_be), .h_wdata(pb_wdata), .h_rdata(dm_h_rdata), .h_hit(dm_h_hit),
         .c_sel(pbw_v && pbw_o && pbw_a[22:19] == 4'd4), .c_we(1'b1), .c_addr(pbw_a[7:2]), .c_raddr(pbr_a[7:2]), .c_be(pb_be), .c_wdata(pb_wdata), .c_rdata(dm_c_rdata), .c_hit(dm_c_hit), .dmte2,
         .pvr_end, .g2_end,
         .m_rd_req(dm_rd_req), .m_rd_addr(dm_rd_addr), .m_rd_burst(dm_rd_burst), .m_rd_ready(mrd_ready[4]), .m_rd_valid(mrd_valid[4]), .m_rd_data(bm_rd_data), .m_rd_last(bm_rd_last),

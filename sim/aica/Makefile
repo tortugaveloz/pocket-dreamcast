@@ -65,3 +65,10 @@ build_top_sdr/Vaica_sdr: $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp
 drv: build_drv/Vaica_top
 build_drv/Vaica_top: $(TOP) tb_drv.cpp
 	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -DAICA_NOFILT -DAICA_NOLFO -DAICA_NONOISE --top-module aica_top --Mdir build_drv $(TOP) tb_drv.cpp
+
+# top_sdr_cut with a main-RAM client on the same controller (aica_sdr.sv MTRAFFIC) and optionally the stream buffers (docs/prof-area.md):
+#   make top_sdr_mt MT=build_mt_plain MTDEF=-DMTRAFFIC;  make top_sdr_mt MT=build_mt_sb MTDEF="-DMTRAFFIC -DSDR_SB"     (run build_mt_*/Vaica_sdr <seed> <samples>)
+MT ?= build_mt_plain
+MTDEF ?= -DMTRAFFIC
+top_sdr_mt:
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -GFX=0 -DAICA_NOFILT -DAICA_NOLFO -DAICA_NONOISE $(MTDEF) -CFLAGS -DSDR -CFLAGS -DNOFX -CFLAGS -DNOFILT -CFLAGS -DNOLFO -CFLAGS -DNONOISE -CFLAGS -I$(CURDIR)/../mem --top-module aica_sdr --Mdir $(MT) $(TOP) aica_sdr.sv ../../rtl/mem/dc_sdram.sv tb_top.cpp
