@@ -55,7 +55,9 @@ module sh4_top #(
   logic        ccr_ice, ici_pulse;
 
   logic [1:0] c_ret_n; logic [31:0] c_dbg_pc, c_trc_pc; logic [35:0] c_dbg_st; logic c_trc_v;
-`ifdef ICACHE_DM32
+`ifdef ICACHE_DM64
+  localparam int HXL = 11;
+`elsif ICACHE_DM32
   localparam int HXL = 10;
 `elsif ICACHE_DM16
   localparam int HXL = 9;
@@ -99,7 +101,9 @@ module sh4_top #(
 `else
   localparam bit IHASH = 1'b0;
 `endif
-`ifdef ICACHE_DM32
+`ifdef ICACHE_DM64
+  sh4_icache #(.IWAYS(1), .ISETB(11), .IHASH(IHASH)) ic (               // (experiment) direct mapped, 2048 sets = 64 KiB
+`elsif ICACHE_DM32
   sh4_icache #(.IWAYS(1), .ISETB(10), .IHASH(IHASH)) ic (               // (experiment) direct mapped, 1024 sets = 32 KiB
 `elsif ICACHE_DM16
   sh4_icache #(.IWAYS(1), .ISETB(9), .IHASH(IHASH)) ic (                // (timing) direct mapped, 512 sets = 16 KiB: no way to choose between the tag compare and the fetch queue

@@ -26,6 +26,10 @@ e("clrmac")
 e("mov.l fpscr_v,r1"); e("lds r1,fpscr")
 e("mov.l fpdat,r2")
 for i in range(16): e(f"fmov.s @r2+,fr{i}")
+if "v" in mix:                    # XMTRX (the other bank) for FTRV
+    e("mov.l fpdat,r2"); e("frchg")
+    for i in range(16): e(f"fmov.s @r2+,fr{i}")
+    e("frchg")
 if "i" in mix:                    # interrupts open, a handler that does nothing: an interrupt at any clock must not change the final state
     e("mov.l vbr_lit,r1"); e("ldc r1,vbr"); e("mov.l sr_lit,r1"); e("ldc r1,sr")
 e("bra Lcode"); e("nop")
@@ -80,6 +84,30 @@ def ops_q():
     if c < 0.93: return ["fschg", f"fmov @r9,dr{R.randrange(8)*2}", f"fmov dr{R.randrange(8)*2},@r9", "fschg"]
     if c < 0.95: return [f"lds r{R.choice([0,1,2])},fpul", f"sts fpul,r{R.choice([3,4,5])}"]
     return [f"add #1,r{R.choice([0,1,2])}", f"mov.l r{R.choice([0,1,2])},@r8", f"mov.l @r8,r{R.choice([3,4,5])}"]
+def ops_v():                      # FIPR / FTRV with loads, FLDIs and every other kind of FP operation around them, registers drawn so that they often collide (diff_fp.sh: between two builds only)
+    def fv(): return f"fv{4 * R.randrange(4)}"
+    def one():
+        c = R.random()
+        if c < 0.30: return [f"fmov.s @r10+,{fr()}"]
+        if c < 0.45: return [R.choice(["fldi0", "fldi1"]) + f" {fr()}"]
+        if c < 0.52: return [f"fmov.s {fr()},@-r10"]
+        if c < 0.58: return [f"fmov {fr()},{fr()}"]
+        if c < 0.70: return [f"{R.choice(['fadd','fsub','fmul'])} {fr()},{fr()}"]
+        if c < 0.74: return [f"fmac fr0,{fr()},{fr()}"]
+        if c < 0.78: return [f"fdiv {fr()},{fr()}"]
+        if c < 0.82: return [f"fneg {fr()}"]
+        if c < 0.86: return [f"lds r{R.choice([0,1,2])},fpul", f"float fpul,{fr()}"]
+        if c < 0.90: return [f"ftrc {fr()},fpul", f"sts fpul,r{R.choice([3,4,5])}"]
+        if c < 0.94: return [f"fmov.s {fr()},@r9", f"fmov.s @r9,{fr()}"]
+        if c < 0.97: return ["fschg", f"fmov @r9,dr{R.randrange(8)*2}", f"fmov dr{R.randrange(8)*2},@r9", "fschg"]
+        return [f"add #1,r{R.choice([0,1,2])}", f"mov.l r{R.choice([0,1,2])},@r8"]
+    out = []
+    for _ in range(R.randrange(0, 4)): out += one()
+    out += [f"ftrv xmtrx,{fv()}"] if R.random() < 0.5 else [f"fipr {fv()},{fv()}"]
+    for _ in range(R.randrange(1, 7)): out += one()
+    if R.random() < 0.5: out += [f"ftrv xmtrx,{fv()}"] if R.random() < 0.5 else [f"fipr {fv()},{fv()}"]
+    if R.random() < 0.3: out += [f"fcmp/gt {fr()},{fr()}", "bt 3f", f"fadd {fr()},{fr()}", "3:"]
+    return out
 def setfp(v):                     # FPSCR = v through an inline literal (the pool at the top of the program is out of reach)
     return ["mov.l 1f,r1", "bra 2f", "nop", ".align 2", "1: .long 0x%08x" % v, "2: lds r1,fpscr"]
 def ops_p():                      # q plus PR = 1 (double) sections and FR bank switches: only meaningful between two builds of the RTL (diff_fp.sh)
@@ -93,7 +121,7 @@ def ops_p():                      # q plus PR = 1 (double) sections and FR bank 
         return setfp(fpscr | 0x200000) + [f"fadd {fr()},{fr()}", f"fmov.s @r10+,{fr()}"] + setfp(fpscr)
     return ops_q()
 for _ in range(nops):
-    for s in (ops_p() if "p" in mix else ops_q() if "q" in mix else ops()): (L.append(s) if s.endswith(":") or s.startswith((".align", "1:")) else e(s))
+    for s in (ops_v() if "v" in mix else ops_p() if "p" in mix else ops_q() if "q" in mix else ops()): (L.append(s) if s.endswith(":") or s.startswith((".align", "1:")) else e(s))
 # dump FR0-FR15 and FPUL, T, FPSCR flags
 e("mov.l fpbase2,r8")
 e("bra Ldump"); e("nop")

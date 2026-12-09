@@ -271,10 +271,13 @@ package sh4_pkg;
     logic [11:0] crm;       // control registers the micro-op reads (one-hot mask)
     logic        h_tt, h_shd, h_srr, h_maca, h_macb, h_mf, h_stm;   // parts of the issue hazards that depend on the micro-op alone, formed at decode
     logic        srw;       // the instruction (any of its micro-ops) changes SR / FPSCR: later decode waits for it to commit
+    logic        fsw;       // FSCHG (FPSCR.SZ toggles when it executes; the decode that follows it uses the toggled value at once: sh4_core sz_d)
     logic [2:0]  fc;        // FPU issue class (fp_class): 0 none, 1 quick, 2 pipelined, 3 exclusive, 4 drain
     logic        f_rn, f_rm, f_r0, f_wn, f_ru, f_wu;   // FPR / FPUL operands (fp_flags)
     logic [2:0]  f_ws;      // write slot of the FPR file: 0 none, 1 FP load (issue + 3), 2 quick result (issue + 2), 3 FMA (issue + 8), 4 FLOAT / FTRC (issue + 5)
     logic        f_mac;     // FMAC: FR0 on read port 0, FRn on port 2
+    logic        f_ov;      // FP load / FLDI0 / FLDI1: reads no FPR, writes one: may issue behind a FIPR / FTRV in flight (FPU_OV)
+    logic [1:0]  f_vx;      // FIPR / FTRV: {FTRV, either}
     logic [1:0]  agb;       // address generation: base 0 = register, 1 = GBR, 2 = zero
     logic [2:0]  agi;       // ... index 0 = zero, 1 = immediate, 2 = R0, 3 = minus size, 4 = plus size
     logic        ds;        // delay-slot instruction
@@ -312,6 +315,8 @@ package sh4_pkg;
     logic [1:0]  fmo;            // ... FMA operation 0 add, 1 sub, 2 mul, 3 mac
     logic        ftr;            // ... FTRC (else FLOAT)
     logic        fxq, fsf, fsm;  // registered selects for the FPU's E stage: exclusive FP micro-op (holds qr), pipelined FMA-unit op, pipelined FLOAT / FTRC op
+    logic        fov;            // ... FP load / FLDI0 / FLDI1 (ibe_t f_ov): its E stage leaves the FPU's captured micro-op alone
+    logic        fsw;            // ... FSCHG
     logic [31:0] vba;            // the ALU's copy of vb: the control register read at issue (STC/STS), minus the size (@-Rn)
     logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores
     logic [7:0]  sal, sbl;       // copies of sa / sb per byte lane of the ALU / compare operands (fan-out 8 each)
@@ -355,6 +360,7 @@ package sh4_pkg;
     logic        wpr;
     logic        rte, sets, clrs, sleep, ldtlb;
     logic        srw;
+    logic        fsw;          // FSCHG
   } mbun_t;
 
 

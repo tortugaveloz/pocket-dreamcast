@@ -344,7 +344,11 @@ module sh4_dcache (
   // a store or OCBI to the line being prefetched (by the index alone: one to another line of that index spoils the fill too, which only costs a refetch)
   assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || ocbi_commit) && (w_addr[IH:5] == ms_a[IH:5]);
   assign pf_bad_eff = pf_bad || pf_beat_lost || pf_same;
+`ifdef PF_NOVALID
+  assign pf_last_ok = !kind_pf && (!lf || !pf_bad_eff);       // (experiment: a prefetch never makes its line valid)
+`else
   assign pf_last_ok = !lf || !pf_bad_eff;
+`endif
   assign other_tag_w = (ocbi_commit && st_hit) || (st_commit && w_oaa);
   // A store or OCBI that reads the tags (in EX) before a prefetch's last beat and commits (in MEM) right after it, to that line, saw it invalid: it updated nothing, so the line is
   // invalidated again in that clock.
@@ -389,10 +393,18 @@ module sh4_dcache (
 `else
   localparam bit PF_EN = 1'b1;
 `endif
+  // The game's own PREF @Rn of a cacheable main-RAM address names the line as the prefetch candidate (the machinery of the next-line prefetch, which NOPF leaves off:
+  // the release has only this trigger; NOPREF takes it away too)
+
   assign trig_b = PF_EN && m_mv && serve && cacheable && tag_hit && pfb_q && (PF_ANY || ea_q[28:26] == 3'b011);
 
 
 `ifdef PF_DEBUG
+`ifdef PF_DEBUG_JSR
+  localparam logic [4:0] SHB = 5'd12;           // (a game's main RAM: 0x0C000000-0x0CFFFFFF)
+`else
+  localparam logic [4:0] SHB = 5'd0;
+`endif
   longint unsigned cyc_d = 0;
   logic [31:0] shw [1<<22]; logic shv [1<<22];
   always_ff @(posedge clk) begin
@@ -407,18 +419,18 @@ module sh4_dcache (
       if (tag_we) $display("%0d TAGW idx %h data %h", cyc_d, tag_wa, tag_wd);
       if (ocbi_commit) $display("%0d OCBI %h", cyc_d, w_addr);
       // shadow memory (words, low 16 MB), from stores and fills
-      if (st_commit && !w_p4 && w_addr[28:24] == 5'd0) begin
+      if (st_commit && !w_p4 && w_addr[28:24] == SHB) begin
         for (int b = 0; b < 4; b++) if (w_be[b] && shv[w_addr[23:2]]) shw[w_addr[23:2]][8*b +: 8] <= w_data[8*b +: 8];
         if (w_be == 4'hF) begin shv[w_addr[23:2]] <= 1'b1; shw[w_addr[23:2]] <= w_data; end
       end
-      if (fill_w && rd_valid && ms_a[28:24] == 5'd0) begin
+      if (fill_w && rd_valid && ms_a[28:24] == SHB) begin
         for (int h = 0; h < 2; h++) begin
           logic [31:0] wv; logic [21:0] a2; wv = h ? rd_data[63:32] : rd_data[31:0]; a2 = {ms_a[23:5], beat, 1'(h)};
           if (shv[a2]) begin if (shw[a2] !== wv) $display("%0d *** FILL STALE: line %h beat %0d word %0d: memory %h shadow %h (pf=%0d)", cyc_d, ms_a[28:5], beat, h, wv, shw[a2], kind_pf); end
           else begin shv[a2] <= 1'b1; shw[a2] <= wv; end
         end
       end
-      if (m_mv && serve && cacheable && !conflict && ea_q[28:24] == 5'd0 && shv[ea_q[23:2]] && (({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q)) !== shw[ea_q[23:2]])
+      if (m_mv && serve && cacheable && !conflict && ea_q[28:24] == SHB && shv[ea_q[23:2]] && (({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q)) !== shw[ea_q[23:2]])
         $display("%0d *** LOAD WRONG %h: cache %h shadow %h", cyc_d, ea_q, (({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q)), shw[ea_q[23:2]]);
     end
   end
@@ -531,8 +543,12 @@ module sh4_dcache (
       bin_q <= bin; fhv_end <= fill_w && rd_valid && rd_last;
       if (fill_w && rd_valid && !pw_v) bin[beat] <= 1'b1;
       if (fhv_end || (lf && st != S_IDLE && (pf_same || pf_beat_lost))) fhv <= 1'b0;
-      if (m_miss && cacheable && !tag_hit && !conflict && kind_pf && st != S_IDLE && !dm_v) begin dm_v <= 1'b1; dm_a <= ea_q[28:0]; end
+      if (!dm_v) dm_a <= ea_q[28:0];                                                       // (the address follows the load in MEM until one is queued: no tag compare in its enable; dm_a is looked at only while dm_v is set)
+      if (m_miss && cacheable && !tag_hit && !conflict && kind_pf && st != S_IDLE && !dm_v) dm_v <= 1'b1;
       if (trig_b) begin pf_v <= 1'b1; pf_a <= ea_q[28:5] + 24'd1; pf_rdy <= 1'b0; end                      // (the first use of a prefetched line)
+`ifndef NOPREF
+      if (pref_commit && !w_sq && !w_p4 && w_cacheable && (PF_ANY || w_addr[28:26] == 3'b011)) begin pf_v <= 1'b1; pf_a <= w_addr[28:5]; pf_rdy <= 1'b0; end   // (the game's PREF of a cacheable line)
+`endif
       // miss machine
       case (st)
         S_IDLE: begin
@@ -541,7 +557,7 @@ module sh4_dcache (
           else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ms_a <= ea_q[28:0]; ub_slot <= ub_rp; end
           else if (dm_v) begin
             dm_v <= 1'b0;
-            if (!dm_drop) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= dm_a; end      // (the line that the prefetch brought needs no fetch)
+            if (!dm_drop) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= dm_a; pf_bad <= 1'b0; pf_invd <= 1'b0; end      // (the line that the prefetch brought needs no fetch; this fill starts clean: with the previous prefetch's pf_invd still set its victim was never invalidated and the beats of the line went under the old line's valid tag)
           end
           else if (pf_v && pf_rdy && !oci_pend && wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req && (PF_ANY || pf_a[28:26] == 3'b011)) begin
             st <= S_RD; kind_fill <= 1'b1; kind_pf <= 1'b1; ms_a <= {pf_a, 5'd0}; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0;

@@ -102,7 +102,11 @@ module sh4_core
   endfunction
   function automatic logic srw_of(input uop_t u);
     srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
+`ifdef FSCHG_SPEC
+           | (u.crw && u.cr == CR_FPSCR) | (u.fp && u.fop == F_RCHG);       // (FSCHG does not hold the decode: sz_d, below)
+`else
            | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG || u.fop == F_SCHG));
+`endif
   endfunction
   function automatic logic [2:0] mk_frf(input uop_t uu, input logic pr);
     logic dbl;
@@ -216,6 +220,7 @@ module sh4_core
 
   // FPU interface
   logic        fpu_busy, fpu_tpend, fpu_ser, fp_ser_act, fp_sz, fpu_hz, fpu_pser;  logic [3:0] fpu_dbg_hz;
+  logic        fp_sz_d, sz_ok;                   // the FPSCR.SZ the decode uses (a copy that an FSCHG toggles as it is decoded) and whether it can be trusted
   logic [31:0] fpul_o, fpscr_o;
 
   // =====================================================================================
@@ -244,7 +249,7 @@ module sh4_core
     endcase
   endfunction
   logic        d_seq, d_last;
-  assign d_seq  = seq_of(d_ir, fp_sz);
+  assign d_seq  = seq_of(d_ir, fp_sz_d);
   // index of the last micro-op of a sequence, flat from the opcode (for an illegal opcode the value does not matter: it faults)
   function automatic logic [2:0] seq_lastidx(input logic [15:0] x);
     case (x[15:12])
@@ -270,6 +275,9 @@ module sh4_core
     r.h_mf   = uu.mulk != MU_NONE || (uu.fp && !uu.fpl && !uu.fps && !uu.crr && !uu.crw);   // irreversible starts (FP loads / stores / FPUL transfers are plain memory / control-register micro-ops)
     r.fc     = fp_class(uu);
     {r.f_rn, r.f_rm, r.f_r0, r.f_wn, r.f_ru, r.f_wu, r.f_ws, r.f_mac} = fp_flags(uu);
+    r.fsw    = uu.fp & (uu.fop == F_SCHG);
+    r.f_ov   = uu.fp & (uu.fop == F_LD || uu.fop == F_LDI0 || uu.fop == F_LDI1);
+    r.f_vx   = {uu.fp & (uu.fop == F_TRV), uu.fp & (uu.fop == F_IPR || uu.fop == F_TRV)};
     r.h_stm  = uu.is_st | (uu.mop != MO_NONE);
     r.u = uu;
     // (@Rm+: the decoder sets ALU ADD with the size as immediate: the pointer update; the address adder computes the address)
@@ -298,12 +306,12 @@ module sh4_core
     d_ent.crm = crm_of(d_ir, dstep);           // flat from the opcode (= cr_rmask of the micro-op)
     d_ent.h_shd = (d_ir[15:12] == 4'h4) && (d_ir[3:1] == 3'b110) && (dstep != '0);   // SHAD / SHLD, flat from the opcode (= the micro-op's test, which is the second micro-op's only: the first is A_SHPRE): one level, not the decoder's output
     // read addresses straight from the opcode (sh4_pkg::ra_of / rb_of; equal to the decoder's where the operand is used)
-    d_ent.pa = phys(ra_of(d_ir, dstep, fp_sz), bk); d_ent.pb = phys(rb_of(d_ir, dstep, fp_sz), bk);
-    d_ent.pw0 = phys(wd0_of(d_ir, dstep, fp_sz), bk);     // the same for write port 0's destination (where wr0 is set)
+    d_ent.pa = phys(ra_of(d_ir, dstep, fp_sz_d), bk); d_ent.pb = phys(rb_of(d_ir, dstep, fp_sz_d), bk);
+    d_ent.pw0 = phys(wd0_of(d_ir, dstep, fp_sz_d), bk);     // the same for write port 0's destination (where wr0 is set)
   end
 `ifdef VERILATOR
   always_ff @(posedge clk) if (dq_v && !dp.ill && d_ent.h_shd != (d_seq ? d_ents.h_shd : d_entp.h_shd)) $error("h_shd disagrees with the decoder: %h", d_ir);
-  always_ff @(posedge clk) if (dq_v && d_seq != (dp.seq | (dp.fmov2 & fp_sz))) $error("seq_of disagrees with the decoder: %h", d_ir);
+  always_ff @(posedge clk) if (dq_v && d_seq != (dp.seq | (dp.fmov2 & fp_sz_d))) $error("seq_of disagrees with the decoder: %h", d_ir);
   always_ff @(posedge clk) if (dq_v && d_seq && !dp.ill && d_last != dsl) $error("seq_lastidx disagrees with the decoder: %h %d", d_ir, dstep);
 `endif
 
@@ -368,6 +376,7 @@ module sh4_core
   // (an issue in the cycle an exception starts is harmless: EX is cleared and ib0 is discarded when the exception fires)
   assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~(ib0.ds & rr_keep & ~rp_v)) & ~rp_wait;
   logic pop;  assign pop = iss;
+  logic [4:0] dbg_ifop;  assign dbg_ifop = ib0.u.fop;
   logic dbg_ib0_v;  assign dbg_ib0_v = ib0.v;   // (observation: the simulation's issue-slot accounting)
 
   // ---- register file read (bypass from the write-back stage), forwarding selects (registered)
@@ -443,6 +452,8 @@ module sh4_core
     e_n.fmo = (u.fop == F_ADD) ? 2'd0 : (u.fop == F_SUB) ? 2'd1 : (u.fop == F_MUL) ? 2'd2 : 2'd3;
     e_n.ftr = (u.fop == F_FTRC);
     e_n.fxq = iss & u.fp & ~((ib0.fc == 3'd1) | ((ib0.fc == 3'd2) & ~fpu_pser));
+    e_n.fov = ib0.f_ov;
+    e_n.fsw = ib0.fsw;
     e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC);
     e_n.fsm = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FLOAT || u.fop == F_FTRC);
     // address generation operands are arranged here so that the load / store unit adds two registered-select values:
@@ -620,6 +631,10 @@ module sh4_core
     br_fall = e_pcd;
   end
   assign br_redir = br_v & ((br_jump & ~e.pred) | (br_cond & (br_taken != e.pred)));
+  // (observation, simulation statistics: the branch in EX and what the front end predicted)
+  logic [11:0] dbg_br;
+  assign dbg_br = {br_v & (e.u.bk == B_RTS), br_v & (e.u.bk == B_JMP || e.u.bk == B_JSR), br_v & (e.u.bk == B_BRAF || e.u.bk == B_BSRF || e.u.bk == B_BSR || e.u.bk == B_BRA), br_v & br_cond, e.u.dly, br_taken,
+                   e.pred, e.va < e.pc, br_redir, 3'd0};
 `ifdef BHT1
   logic       bht_wv, bht_wt;  logic [5:0] bht_wa;
   always_ff @(posedge clk) begin
@@ -657,8 +672,8 @@ module sh4_core
 `ifdef FPU_VQM
     // (the FPU as a mapped netlist synthesized on its own, tools/cpu_vqm.sh with CPU_FPU_AREA: the area technique for it, the balanced one for the rest of the CPU)
     sh4_fpu_v fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .pser_o(fpu_pser),
-               .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(fpu_pser),
+               .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
@@ -667,8 +682,8 @@ module sh4_core
     assign fpu_dbg_hz = '0; assign fpu_dbg = '0; assign fpu_xf = '0;
 `else
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .pser_o(fpu_pser),
-               .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(fpu_pser),
+               .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
@@ -729,6 +744,7 @@ module sh4_core
     m_n.wpr = e.u.wpr;
     m_n.rte = e.u.br & (e.u.bk == B_RTE); m_n.sets = e.u.sets; m_n.clrs = e.u.clrs; m_n.sleep = e.u.sleep; m_n.ldtlb = e.u.ldtlb;
     m_n.srw = srw_of(e.u);
+    m_n.fsw = e.fsw;
   end
 
   // =====================================================================================
@@ -1027,7 +1043,7 @@ module sh4_core
   endcase
   assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
   assign pzw       = pz_pend | pz_seq;
-  assign dec_take  = dq_v & (~ib0.v | iss) & ~srw_pend & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_fe & ~rp_v;
+  assign dec_take  = dq_v & (~ib0.v | iss) & ~srw_pend & sz_ok & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_fe & ~rp_v;
   logic dq_load;
   logic byp;
   assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
@@ -1035,12 +1051,36 @@ module sh4_core
   // dec_take / dq_load without the exception's start, for the DEC and fetch registers whose x_start branch comes first (x_start is late: from
   // MEM; dstep -> irq_hold -> x_start -> dec_take -> dq_load -> fpc was a worst path of the area-technique fits): equal where they are used
   logic dec_take_nx, dq_load_nx;
-  assign dec_take_nx = dq_v & (~ib0.v | iss) & ~srw_pend & ~(fe_redir & ~dq_keep) & ~x_busy & ~rp_fe & ~rp_v;
+  assign dec_take_nx = dq_v & (~ib0.v | iss) & ~srw_pend & sz_ok & ~(fe_redir & ~dq_keep) & ~x_busy & ~rp_fe & ~rp_v;
   assign dq_load_nx  = ((qc != '0) | byp) & (~dq_v | (dec_take_nx & d_last)) & ~fe_redir;
   // the queue count for both values of the (late) response flag, selected last
   // ... and for both values of 'iss' (where no redirect or exception start is acting: the branch that updates qc)
+`ifdef FSCHG_SPEC
+  // FSCHG_SPEC (off: measured -0.1 ms of the build phase, not worth the decode-path risk, docs/prof-cpu.md): FSCHG without holding the decode: the instructions after it are decoded with the SZ it makes, from a copy (sz_d) that is toggled as an FSCHG goes into the
+  // issue register; the FPU's own SZ follows when the FSCHG executes. After anything that can have thrown a decoded FSCHG away (a redirect, an exception, a replay) or that
+  // changes FPSCR in a way the copy does not follow (every SR / FPSCR writer), the copy is not trusted (sz_ok = 0: the decode waits) until no FSCHG / SR / FPSCR writer is in
+  // the issue register, EX or MEM, and it is loaded from the FPU's SZ again; that takes a clock or two, less than the refill after the redirect that caused it.
+  logic sz_d, fsw_pend;
+  assign fp_sz_d  = sz_d;
+  assign fsw_pend = (ib0.v & ib0.fsw) | (e.v & e.fsw) | (m.v & m.fsw);
+  always_ff @(posedge clk) begin
+    if (rst_any) begin sz_d <= 1'b0; sz_ok <= 1'b0; end
+    else if (x_start | rp_v | fe_redir) sz_ok <= 1'b0;
+    else if (dec_take_nx && d_ent.srw) sz_ok <= 1'b0;
+    else if (dec_take_nx && d_ir == 16'hF3FD) sz_d <= ~sz_d;                                  // FSCHG
+    else if (!sz_ok && !srw_pend && !fsw_pend) begin sz_d <= fp_sz; sz_ok <= 1'b1; end
+  end
+`ifdef VERILATOR
+  // the copy equals the FPU's SZ with the FSCHGs still on their way applied (checked where the decode uses it)
+  always_ff @(posedge clk) if (!rst_any && sz_ok && dq_v && dec_take_nx && !x_start && !rp_v && !fe_redir &&
+                               (sz_d != (fp_sz ^ (ib0.v & ib0.fsw) ^ (e.v & e.fsw & ~e_kill) ^ (m.v & m.fsw))))
+    $error("sz_d disagrees with the FPU's SZ: %b %b ib0 %b e %b m %b", sz_d, fp_sz, ib0.v & ib0.fsw, e.v & e.fsw & ~e_kill, m.v & m.fsw);
+`endif
+`else
+  assign fp_sz_d = fp_sz; assign sz_ok = 1'b1;
+`endif
   logic dt_base, dc_i0, dc_i1;  logic [QB:0] qc_00, qc_01, qc_10, qc_11;      // qc_<response><iss>
-  assign dt_base = dq_v & ~srw_pend & ~x_busy & ~rp_fe & ~rp_v;
+  assign dt_base = dq_v & ~srw_pend & sz_ok & ~x_busy & ~rp_fe & ~rp_v;
   assign dc_i0 = ~dq_v | (dt_base & ~ib0.v & d_last);
   assign dc_i1 = ~dq_v | (dt_base & d_last);
   // (the count with and without the instruction leaving DQ, formed apart: dc_i0 / dc_i1 are late - the decode of the micro-op's last step -
