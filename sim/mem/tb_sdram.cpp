@@ -132,7 +132,7 @@ int main(int argc, char **argv)
                 if (c.wr_busy && ready) {
                     std::vector<uint8_t> &m = c.main ? ref_main : ref_aux, &ok = c.main ? ref_main_ok : ref_aux_ok;
                     for (int i = 0; i < 8; i++) if (c.be >> i & 1) { m[c.wr_addr + i] = (c.wd >> (8 * i)) & 0xff; ok[c.wr_addr + i] = 1; }
-                    c.wr_busy = false; writes++;
+                    c.wr_busy = false; writes++; if (&c == &A) c.cool = 2;       // (dc_top's write queue: a read comes two clocks after a write was taken at the earliest; the stream buffers rely on it)
                 }
             };
             check_wr(A, t->a_wr_ready); check_wr(B, t->b_wr_ready);

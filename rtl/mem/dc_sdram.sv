@@ -319,13 +319,16 @@ module dc_sdram #(
     // The CPU's line fills are mostly runs of consecutive lines (the next line after an instruction fill is the next fill 53 % of the time, after a
     // data fill 30 %): after a fill of line L (or a hit on one) the controller reads line L + 1 into a buffer of its own (one for the instruction cache's fills, one for
     // the data cache's, 4 beats each in a block RAM) whenever the memory is idle, and a fill of that line is then answered from the buffer in a few clocks. A write to the
-    // line (the CPU's or a DMA engine's) empties the buffer. A prefetch is an ordinary read of the lane, only without a client: nothing waits for it but the next demand (up to
+    // line (the CPU's or a DMA engine's) empties the buffer, a clock after the write was accepted: client A must not ask for a read within two clocks of a write it has had
+    // taken (dc_top's read waits for its write queue to be empty, which is a clock after the write is taken, and its request is registered another clock). A prefetch is an ordinary read of the lane, only without a client: nothing waits for it but the next demand (up to
     // 25 clocks); a demand for the line that is on its way waits for it.
     logic [18:0] sb_ln [2];                     // the line each buffer holds / is to hold (beat address [23:5])
     logic [3:0]  sb_v  [2];                     // its beats that are in
     logic [1:0]  sb_want, sb_go, sb_kill;       // to be fetched; fetched (beats on their way); a write touched the line on its way
     logic        q_pf, pf_k;                    // the expander's operation is a prefetch; the buffer it fills
     logic        pf_abort;
+    logic        wr_acc_q;                      // a write to main RAM was accepted in the last clock, to line wr_ln_q
+    logic [18:0] wr_ln_q;
     logic        pf_sel, pf_launch;             // the buffer to fetch, and a prefetch is loaded into the expander in this clock
     logic        pf_ab;                         // a prefetch was cut short for a demand: waiting for its words to leave the pipeline
     logic [1:0]  pb_n;                          // beats of it that are in
@@ -502,12 +505,14 @@ module dc_sdram #(
             sb_ln[hit_k] <= a_ln + 19'd1; sb_v[hit_k] <= 4'd0; sb_want[hit_k] <= 1'b1;
             if (mt[~hit_k]) begin sb_v[~hit_k] <= 4'd0; sb_want[~hit_k] <= 1'b0; end
         end
-        // a write to a line empties its buffer (and spoils what is on its way)
-        if (wr_acc) for (int k = 0; k < 2; k++) if (sb_ln[k] == wr_ln) begin
+        // a write to a line empties its buffer (and spoils what is on its way): a clock after it was accepted (the CPU's next read of the line is not asked for before
+        // dc_top's write queue has emptied, which is a clock after the write was taken: it finds the buffer empty; registered, the write queue's head does not reach the buffers)
+        wr_acc_q <= wr_acc; wr_ln_q <= wr_ln;
+        if (wr_acc_q) for (int k = 0; k < 2; k++) if (sb_ln[k] == wr_ln_q) begin
             sb_v[k] <= 4'd0; if (sb_go[k]) sb_kill[k] <= 1'b1;
         end
         if (rst) begin
-            h_run <= 1'b0; hs1 <= 1'b0; q_pf <= 1'b0; pf_ab <= 1'b0; sb_go <= 2'd0; sb_want <= 2'd0; sb_kill <= 2'd0; sb_v[0] <= 4'd0; sb_v[1] <= 4'd0; pb_n <= 2'd0;
+            h_run <= 1'b0; hs1 <= 1'b0; q_pf <= 1'b0; pf_ab <= 1'b0; wr_acc_q <= 1'b0; sb_go <= 2'd0; sb_want <= 2'd0; sb_kill <= 2'd0; sb_v[0] <= 4'd0; sb_v[1] <= 4'd0; pb_n <= 2'd0;
             sb_ln[0] <= '0; sb_ln[1] <= '0;
         end
     end
