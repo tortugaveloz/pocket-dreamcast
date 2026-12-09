@@ -406,9 +406,9 @@ module sh4_fpu #(
   wire vc_m = xv_trv ? (i_phm[3:2] == xv_gn) : (i_phm[3:0] == {xv_gn, 2'b11});
   // (not in the clock the FIPR / FTRV itself is in E, xv_age = 0: it holds qr, and the divide's operands would not be taken)
   wire ov_pass_d = i_isb & xv & (xv_age != 5'd0) & ~ser_q & ~vc_n & ~(i_rm & vc_m);
-  assign ov_pass = ov_pass_q | ov_pass_d;
+  assign ov_pass = (FIPR_SER != 0) & (ov_pass_q | ov_pass_d);
 `else
-  assign ov_pass = ov_pass_q;
+  assign ov_pass = (FIPR_SER != 0) & ov_pass_q;                       // (with the dot-product unit the first write comes at the 12th clock: not measured, not used)
 `endif
   always_ff @(posedge clk) begin
     if (rst) begin xv <= 1'b0; xv_age <= 5'd0; end
