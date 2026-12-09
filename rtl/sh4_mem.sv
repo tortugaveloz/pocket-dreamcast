@@ -543,7 +543,8 @@ module sh4_dcache (
       bin_q <= bin; fhv_end <= fill_w && rd_valid && rd_last;
       if (fill_w && rd_valid && !pw_v) bin[beat] <= 1'b1;
       if (fhv_end || (lf && st != S_IDLE && (pf_same || pf_beat_lost))) fhv <= 1'b0;
-      if (m_miss && cacheable && !tag_hit && !conflict && kind_pf && st != S_IDLE && !dm_v) begin dm_v <= 1'b1; dm_a <= ea_q[28:0]; end
+      if (!dm_v) dm_a <= ea_q[28:0];                                                       // (the address follows the load in MEM until one is queued: no tag compare in its enable; dm_a is looked at only while dm_v is set)
+      if (m_miss && cacheable && !tag_hit && !conflict && kind_pf && st != S_IDLE && !dm_v) dm_v <= 1'b1;
       if (trig_b) begin pf_v <= 1'b1; pf_a <= ea_q[28:5] + 24'd1; pf_rdy <= 1'b0; end                      // (the first use of a prefetched line)
 `ifdef PREF_PF
       if (pref_commit && !w_sq && !w_p4 && w_cacheable && (PF_ANY || w_addr[28:26] == 3'b011)) begin pf_v <= 1'b1; pf_a <= w_addr[28:5]; pf_rdy <= 1'b0; end   // (the game's PREF of a cacheable line)

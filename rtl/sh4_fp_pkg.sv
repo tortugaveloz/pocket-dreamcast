@@ -128,7 +128,11 @@ package sh4_fp_pkg;
   function automatic logic [19:0] fp_ri(input logic is_st, input logic is_dbl, input logic is_vec, input logic is_mac,
                                         input logic [4:0] fn, input logic [4:0] fm, input logic [1:0] fvn);
     logic [4:0] r0, r1, r2, r3;
+`ifdef FPU_OV2
+    r0 = fn; r1 = fm; r2 = fn; r3 = fm;                   // the FMA unit takes a, b, c from ports 0, 1, 2: FMAC reads FR0, FRm, FRn; the divider's operands (FRn, FRm) are also on ports 2, 3 (a FIPR / FTRV reads ports 0, 1 meanwhile)
+`else
     r0 = fn; r1 = fm; r2 = fn; r3 = 5'd0;                 // the FMA unit takes a, b, c from ports 0, 1, 2: FMAC reads FR0, FRm, FRn
+`endif
     if (is_mac) r0 = 5'd0;
     if (is_st) r0 = fm;                                    // store data
     if (is_dbl) begin r0 = {fn[4:1], 1'b0}; r1 = {fn[4:1], 1'b1}; r2 = {fm[4:1], 1'b0}; r3 = {fm[4:1], 1'b1}; end
