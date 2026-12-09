@@ -1,0 +1,177 @@
+diff --git a/rtl/gpu/gpu_ta.sv b/rtl/gpu/gpu_ta.sv
+index dbab9dc..501346a 100644
+--- a/rtl/gpu/gpu_ta.sv
++++ b/rtl/gpu/gpu_ta.sv
+@@ -87,7 +87,16 @@ module gpu_ta import gpu_ta_pkg::*; #(
+     // A strip's next vertex parameter may come in while the triangle before it is entered in the tiles' lists (ovl: binning does
+     // not read the scratch RAM nor the state a vertex parameter sets; the strip's bookkeeping was done when the record ended).
+     logic        ovl;
++    logic        bin_run;                       // (TA_BINOVL: the binning engine runs on its own; 0 otherwise)
++    // TA_BINOVL: a triangle's entries in the tiles' lists are made by an engine of its own (bin_run) while the sequencer goes on with the next
++    // vertex's programs and triangle (the datapath is not used by binning); what binning reads (the box, the tile table, eblk, the clip) is not
++    // changed by anything that runs meanwhile: a global parameter, a list's start or end and the next record wait for it (below).
++`ifdef TA_BINOVL
++    wire         in_ok = (mst == M_IN && (!bin_run || bcnt != 3'd0 || ta_data[31:29] == 3'd7)) ||
++                         (ovl && (mst == M_BIN || mst == M_NEXT) && (bcnt != 3'd0 || ta_data[31:29] == 3'd7));
++`else
+     wire         in_ok = mst == M_IN || (ovl && (mst == M_BIN || mst == M_NEXT) && (bcnt != 3'd0 || ta_data[31:29] == 3'd7));
++`endif
+     assign ta_ready = in_ok && !hi_pend && !pk_done && drained && !seq_vdone && !seq_reset && !list_init && !list_cont;
+     wire         beat = ta_valid && ta_ready;
+     wire         first = beat && bcnt == 3'd0;
+@@ -254,6 +263,26 @@ module gpu_ta import gpu_ta_pkg::*; #(
+         drained = !running && !rq_v && !c[1].em && !eb_v;      // a record's beat is done two stages in
+         for (int k = 1; k <= 8; k++) if (c[k].wr) drained = 1'b0;
+     end
++    wire         emit_done = !c[1].em && !eb_v;
++`ifdef TA_EMDLY
++    // TA_EMDLY=n: the record's program starts n clocks after the triangle's program has ended, not when everything it wrote has been written: the record's first
++    // beats read what the vertex programs and the first operations of the triangle wrote long before, the ones it reads late (A1 ... C2, the mip constant) are
++    // ready by the time its slots 5 ... 8 come (the testbench compares every byte of the records)
++    logic [3:0]  em_age;
++    always_ff @(posedge clk) if (mst != M_EMIT) em_age <= 4'd0; else if (em_age != 4'd15) em_age <= em_age + 4'd1;
++    wire         emit_ok = drained || (em_age >= 4'(`TA_EMDLY) && !running && !rq_v && emit_done);
++`else
++    wire         emit_ok = drained;
++`endif
++`ifdef VERILATOR
++    // the invariant behind TA_EMDLY: no operand of a record's operation is the destination of a write still on its way (address 0 is "no operand": the fields
++    // the beat does not use are 0); inside a program the microprogram's own spacing (TA_DEP) keeps it, between programs the sequencer's waits
++    always_ff @(posedge clk) if (!rst && em0) begin
++        for (int k = 1; k <= 8; k++) if (c[k].wr && (c[k].post == 3'(PO_NORM) || c[k].post == 3'(PO_FIX) || c[k].post == 3'(PO_CREG) || c[k].post == 3'(PO_DIV)) &&
++            ((u0.a != 7'd0 && phys(u0.a) == c[k].w) || (u0.ben && u0.b != 7'd0 && phys(u0.b) == c[k].w) || (u0.c != 7'd0 && phys(u0.c) == c[k].w) || (u0.den && u0.d != 7'd0 && phys(u0.d) == c[k].w)))
++            $error("gpu_ta: a record's operand is read while its write is on its way (stage %0d, fx %0d)", k, u0.fx);
++    end
++`endif
+     // a triangle starts once no vertex x / y is on its way to the scratch RAM (the rest that a vertex's programs write is read
+     // DEP slots or more into the triangle's program, or by its record)
+     logic        tri_go;
+@@ -718,20 +747,60 @@ module gpu_ta import gpu_ta_pkg::*; #(
+         // of them reads what another one of the same parameter writes)
+         if ((mst == M_PROG || (mst == M_PWAIT && pg_done)) && todo != 0) begin pg_start = 1'b1; pg_entry = pg_of(todo_i); end
+         if (mst == M_TRI && tri_go) begin pg_start = 1'b1; tri_init = 1'b1; end
+-        if (mst == M_EMIT && drained && f_cnt <= 6'd16) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end
++        if (mst == M_EMIT && emit_ok && f_cnt <= 6'd16 && !bin_run) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end
+     end
+-    assign s_req  = (mst == M_BIN && (bst == B_LINK || bst == B_ENT)) || (mst == M_CLOSE && bst == B_ENT);
++    assign s_req  = ((mst == M_BIN || bin_run) && (bst == B_LINK || bst == B_ENT)) || (mst == M_CLOSE && bst == B_ENT);
+     assign s_ptr  = cp;
+     assign s_word = mst == M_CLOSE ? 32'hC0000000 : bst == B_LINK ? {1'b1, 8'b0, nb, 2'b0} :
+                     ent_void ? {13'b0, i_cmp[1:0], 1'b1, 16'b0} : {16'b0, eblk};
+     wire         tile_last = tx == ix1 && ty == iy1;
++`ifdef TA_BINOVL
++    logic [5:0]  ox0, ox1;                      // the box of the triangle being entered in the lists (bx0.. belong to the next triangle's program by then)
++    logic [3:0]  oy0, oy1;
++    wire         own_tile = !bin_void && tx >= ox0 && tx <= ox1 && ty >= oy0 && ty <= oy1 && !uc_in;
++`else
+     wire         own_tile = !bin_void && tx >= bx0[5:0] && tx <= bx1[5:0] && ty >= by0[3:0] && ty <= by1[3:0] && !uc_in;
++`endif
+     wire         sweep_last = tx == r_clip_x && ty == r_clip_y;
+     always_ff @(posedge clk) begin
+         seq_vdone <= 1'b0; seq_reset <= 1'b0; irq_list_end <= '0; t_we <= 1'b0;
++        // ---- the binning engine: a triangle's entries in the tiles' lists (the state M_BIN, or bin_run: the sequencer has gone on, TA_BINOVL)
++        if (mst == M_BIN || bin_run) begin
++            case (bst)
++                B_START: if (emit_done) begin tx <= ix0; ty <= iy0; bst <= B_ADDR; end    // (the record's bursts drain meanwhile: the list words go between them)
++                B_ADDR: bst <= B_RD;
++                B_RD: begin cp <= t_q[26:6]; cl <= t_q[5:0]; ent_void <= !own_tile; bst <= (own_tile || bin_last) ? (t_q[5:0] != 6'd1 ? B_ENT : B_CHK) : B_ADV; end
++                B_CHK: begin
++                    if (cl != 6'd1) bst <= B_ENT;
++                    else if (!nb_ok) bst <= B_ADV;
++                    else bst <= B_LINK;
++                end
++                B_LINK: if (sf_ready) begin cp <= nb; cl <= opb_n; next_opb <= r_alloc_down ? nb_dn : next_opb + {15'b0, opb_n}; bst <= B_ENT; end
++                B_ENT: if (sf_ready) begin                                   // (and on to the next tile)
++                    t_we <= 1'b1; t_wd <= {cp + 21'd1, cl - 6'd1};
++                    if (tile_last) begin if (mst == M_BIN) mst <= M_NEXT; bin_run <= 1'b0; end
++                    else begin
++                        bst <= B_ADDR;
++                        if (tx == ix1) begin tx <= ix0; ty <= ty + 4'd1; end else tx <= tx + 6'd1;
++                    end
++                end
++                default: begin
++                    if (tile_last) begin if (mst == M_BIN) mst <= M_NEXT; bin_run <= 1'b0; end
++                    else begin
++                        bst <= B_ADDR;
++                        if (tx == ix1) begin tx <= ix0; ty <= ty + 4'd1; end else tx <= tx + 6'd1;
++                    end
++                end
++            endcase
++        end
+         case (mst)
+             M_IN: if (pk_done) mst <= M_GO;
++`ifdef TA_BINOVL
++            M_GO: if (bin_run && (c_pt == 3'd0 || (c_gok && !list_open))) begin end         // (a list's end or start uses the tile table and the sweep registers)
++            else begin
++`else
+             M_GO: begin
++`endif
+                 todo <= todo_n; vdone_pend <= 1'b0;
+                 if (c_pt == 3'd0) begin mst <= list_open ? M_CLOSE : M_IN; bst <= B_START; end
+                 else if (c_gok) begin
+@@ -786,38 +855,22 @@ module gpu_ta import gpu_ta_pkg::*; #(
+             end
+             M_EMIT: if (pg_start) begin mst <= M_EWAIT; eblk <= itp[15:0]; itp <= itp + 17'd1; end
+             M_EWAIT: if (pg_done) begin
+-                mst <= M_BIN; bst <= B_START; bin_void <= 1'b0; bin_last <= mv_last;
++`ifdef TA_BINOVL
++                if (mv_list) begin mst <= M_BIN; bst <= B_START; end                                            // (a volume's entries: one after the other, as before)
++                else begin mst <= M_NEXT; bin_run <= 1'b1; bst <= B_START; end
++`else
++                mst <= M_BIN; bst <= B_START;
++`endif
++                bin_void <= 1'b0; bin_last <= mv_last;
+                 if (strip_v) begin ovl <= 1'b1; seq_vdone <= vdone_pend; vdone_pend <= 1'b0; end      // (the next vertex may come in)
+                 ix0 <= bx0[5:0]; ix1 <= bx1[5:0]; iy0 <= by0[3:0]; iy1 <= by1[3:0];
++`ifdef TA_BINOVL
++                ox0 <= bx0[5:0]; ox1 <= bx1[5:0]; oy0 <= by0[3:0]; oy1 <= by1[3:0];
++`endif
+                 if (mv_last) begin ix0 <= wx0; ix1 <= wx1; iy0 <= wy0; iy1 <= wy1; v_any <= 1'b0; end
+                 else if (mv_list) begin vx0 <= wx0; vx1 <= wx1; vy0 <= wy0; vy1 <= wy1; v_any <= 1'b1; end
+             end
+-            M_BIN: case (bst)
+-                B_START: if (drained) begin tx <= ix0; ty <= iy0; bst <= B_ADDR; end    // (the record's bursts drain meanwhile: the list words go between them)
+-                B_ADDR: bst <= B_RD;
+-                B_RD: begin cp <= t_q[26:6]; cl <= t_q[5:0]; ent_void <= !own_tile; bst <= (own_tile || bin_last) ? (t_q[5:0] != 6'd1 ? B_ENT : B_CHK) : B_ADV; end
+-                B_CHK: begin
+-                    if (cl != 6'd1) bst <= B_ENT;
+-                    else if (!nb_ok) bst <= B_ADV;
+-                    else bst <= B_LINK;
+-                end
+-                B_LINK: if (sf_ready) begin cp <= nb; cl <= opb_n; next_opb <= r_alloc_down ? nb_dn : next_opb + {15'b0, opb_n}; bst <= B_ENT; end
+-                B_ENT: if (sf_ready) begin                                   // (and on to the next tile)
+-                    t_we <= 1'b1; t_wd <= {cp + 21'd1, cl - 6'd1};
+-                    if (tile_last) mst <= M_NEXT;
+-                    else begin
+-                        bst <= B_ADDR;
+-                        if (tx == ix1) begin tx <= ix0; ty <= ty + 4'd1; end else tx <= tx + 6'd1;
+-                    end
+-                end
+-                default: begin
+-                    if (tile_last) mst <= M_NEXT;
+-                    else begin
+-                        bst <= B_ADDR;
+-                        if (tx == ix1) begin tx <= ix0; ty <= ty + 4'd1; end else tx <= tx + 6'd1;
+-                    end
+-                end
+-            endcase
++            M_BIN: ;                            // (the entries are made by the engine above)
+             M_NEXT: begin
+                 if (is_sprite && !spr_t2) begin spr_t2 <= 1'b1; rs0 <= 2'd0; rs1 <= 2'd2; rs2 <= 2'd3; mst <= M_TRI; end
+                 else begin mst <= M_IN; seq_vdone <= vdone_pend; ovl <= 1'b0; end
+@@ -842,7 +895,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
+             default: mst <= M_IN;
+         endcase
+         if (list_init) begin next_opb <= r_next_opb_init; itp <= 17'((24'(r_isp_base) + 24'd127) >> 7); end
+-        if (rst || list_init || list_cont) begin mst <= M_IN; list_open <= 1'b0; t_we <= 1'b0; bst <= B_START; spr_t2 <= 1'b0; ent_void <= 1'b0; ovl <= 1'b0; end
++        if (rst || list_init || list_cont) begin bin_run <= 1'b0; mst <= M_IN; list_open <= 1'b0; t_we <= 1'b0; bst <= B_START; spr_t2 <= 1'b0; ent_void <= 1'b0; ovl <= 1'b0; end
+         if (rst) begin next_opb <= '0; itp <= '0; list <= '0; irq_list_end <= '0; end
+     end
+ `ifdef TA_TRACE
+@@ -856,5 +909,5 @@ module gpu_ta import gpu_ta_pkg::*; #(
+         if (pg_done && pg_abort) $display("KILL dz %0d kb %0d", dzero, kill_box);
+     end
+ `endif
+-    assign busy = mst != M_IN || hi_pend || pk_done || !drained || wburst || f_cnt != 0 || !sf_empty;
++    assign busy = mst != M_IN || bin_run || hi_pend || pk_done || !drained || wburst || f_cnt != 0 || !sf_empty;
+ endmodule
