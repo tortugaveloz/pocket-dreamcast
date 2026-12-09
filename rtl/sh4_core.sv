@@ -102,7 +102,7 @@ module sh4_core
   endfunction
   function automatic logic srw_of(input uop_t u);
     srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
-`ifndef NOFSCHG
+`ifdef FSCHG_SPEC
            | (u.crw && u.cr == CR_FPSCR) | (u.fp && u.fop == F_RCHG);       // (FSCHG does not hold the decode: sz_d, below)
 `else
            | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG || u.fop == F_SCHG));
@@ -1055,8 +1055,8 @@ module sh4_core
   assign dq_load_nx  = ((qc != '0) | byp) & (~dq_v | (dec_take_nx & d_last)) & ~fe_redir;
   // the queue count for both values of the (late) response flag, selected last
   // ... and for both values of 'iss' (where no redirect or exception start is acting: the branch that updates qc)
-`ifndef NOFSCHG
-  // FSCHG without holding the decode (docs/prof-cpu.md): the instructions after it are decoded with the SZ it makes, from a copy (sz_d) that is toggled as an FSCHG goes into the
+`ifdef FSCHG_SPEC
+  // FSCHG_SPEC (off: measured -0.1 ms of the build phase, not worth the decode-path risk, docs/prof-cpu.md): FSCHG without holding the decode: the instructions after it are decoded with the SZ it makes, from a copy (sz_d) that is toggled as an FSCHG goes into the
   // issue register; the FPU's own SZ follows when the FSCHG executes. After anything that can have thrown a decoded FSCHG away (a redirect, an exception, a replay) or that
   // changes FPSCR in a way the copy does not follow (every SR / FPSCR writer), the copy is not trusted (sz_ok = 0: the decode waits) until no FSCHG / SR / FPSCR writer is in
   // the issue register, EX or MEM, and it is loaded from the FPU's SZ again; that takes a clock or two, less than the refill after the redirect that caused it.
