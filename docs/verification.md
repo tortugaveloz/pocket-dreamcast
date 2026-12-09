@@ -146,6 +146,13 @@ SB_ISTEXT bit 1; the testbench's sound RAM waits 0-3 clocks and checks the proto
 * `sim/tb_replay.cpp` with `tools/replay_stub.py`, `replay_run.sh`: a snapshot of a real program (Sonic Adventure, from Flycast) runs on `sh4_top` and the retired PCs are compared with Flycast's trace: the RTL follows it
   for up to 1.2 million instructions per window (until an interrupt or an HLE BIOS call); this found the on-chip-register compare bug above and checks every change that is only supposed to change timing.
 
+## The FDIV two bits an iteration, the FIPR / FTRV overlap and the PREF prefetch (branch `prof-cpu`, docs/prof-cpu.md)
+
+* `tools/test_fpu.py divsqrt`: 80,000 vectors, bit for bit and flags, with the new divider (FDIV 16 clocks).
+* `tools/gen_fp.py` mix `v` (FIPR / FTRV among FP loads, FLDIs, divides, every other FP operation, registers drawn so that they collide): `tools/diff_fp.sh` against the tree before the change (plain,
+  `+dwait +ilat`, `+cache`) and `tools/irq_fp.sh` (`FPMIX=vi`): identical. The overlap asserts in the RTL that a load landing behind a FIPR / FTRV never shares a clock with its result.
+* `tests/asm/cachepf1.S`: a demand miss queued behind a running prefetch, with stores that spoil its fill (`exit = 21` on the build without the `pf_invd` fix).
+
 ## Not verified
 
 * No test on a real Dreamcast program or on hardware; no comparison with a real SH7750/SH7091.
