@@ -381,13 +381,24 @@ module sh4_fpu #(
   // divide) wait for it for nothing: they read no register, and their write lands in the first clocks (issue + 2 / 3) while the sequencer writes its results only
   // from the 21st clock on (measured: xv_age 21 for a FIPR, 21 - 24 for a FTRV; xv_age counts the clocks since the vector operation issued; OVW keeps the write well before that). They must not write a register the
   // vector operation still reads or will write (its FVn, for FIPR also FVm; the other bank is the matrix) and the FPU must not be in the exceptions-enabled mode.
-`ifdef OVW14
+`ifdef FPU_OV2
+  localparam int OVW = 14;
+`elsif OVW14
   localparam int OVW = 14;
 `else
   localparam int OVW = 8;
 `endif
+`ifdef FPU_OV2
+  // (FPU_OV2: a FIPR reads element k of FVn and FVm at its (4k + 1)th clock, so a load / FLDI that lands after that may write it; FR[4n + 3], its result, never; a FTRV's FVn is its result too)
+  wire [1:0] ov_k = i_phn[1:0];
+  wire       ov_rd = (xv_age >= {1'b0, ov_k, 2'b11});
+  wire       ov_gn = (i_phn[3:2] == xv_gn), ov_gm = (i_phn[3:2] == xv_gm);
+  wire       ov_cf = (i_phn[4] ^ fr) | (xv_trv ? ov_gn : ((i_phn[3:0] == {xv_gn, 2'b11}) | ((ov_gn | ov_gm) & ~ov_rd)));
+  wire ov_pass_q = i_ov & xv & ~ser_q & (xv_age <= 5'(OVW)) & ~ov_cf;
+`else
   wire ov_pass_q = i_ov & xv & ~ser_q & (xv_age <= 5'(OVW)) &
                    ~((i_phn[4] ^ fr) | (i_phn[3:2] == xv_gn) | (~xv_trv & (i_phn[3:2] == xv_gm)));
+`endif
 `ifdef FPU_OV2
   // FPU_OV2: a background divide / square root passes too: its operands come on ports 2 / 3 (the sequencer reads 0 and 1), its result is 16 clocks away (after the sequencer's last
   // read, and it takes the write port in a clock that is free: bg_col), so only the registers need care: it must not read or write what the FIPR / FTRV writes (all of FVn / FR[4n + 3])
