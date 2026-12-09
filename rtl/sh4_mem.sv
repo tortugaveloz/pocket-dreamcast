@@ -99,6 +99,11 @@ module sh4_dcache (
   // ---------------------------------------------------------------- EX -> MEM address
   logic [31:0] ea_q; logic req_q, st_q;
   always_ff @(posedge clk) begin ea_q <= e_addr; req_q <= e_req; st_q <= e_st; end
+  // copies of the MEM-stage address for the loads' decisions (the fits' worst paths of this module were ea_q -> the miss machine's state and ms_a: ea_q fed the tag compare, the
+  // address class, three compares of the hazard check, the uncached words' compare, the early fill's compare and the three miss-address registers)
+  (* preserve *) logic [28:0] ea_c;                 // the hazard / uncached-word / early-fill compares
+  (* preserve *) logic [28:0] ea_m;                 // the miss-address registers' source
+  always_ff @(posedge clk) begin ea_c <= e_addr[28:0]; ea_m <= e_addr[28:0]; end
 
   // region of the access in MEM, decided from the EX address when it is registered
   // The on-chip peripherals' registers (BSC, DMAC, CPG, RTC, INTC, TMU, SCI, SCIF, UBC: 0xFF800000-0xFFFFFFFF) are not
@@ -267,7 +272,7 @@ module sh4_dcache (
   end
   logic        conflict;
   always_ff @(posedge clk) oaa_q <= st_commit && w_oaa;
-  assign conflict = oaa_q || (lst_v && (lst_line ? (lst_a[28:5] == ea_q[28:5]) : (lst_a[28:2] == ea_q[28:2]))) || (pw2_v && pw2_a == ea_q[28:2]);
+  assign conflict = oaa_q || (lst_v && (lst_line ? (lst_a[28:5] == ea_c[28:5]) : (lst_a[28:2] == ea_c[28:2]))) || (pw2_v && pw2_a == ea_c[28:2]);
 
   // ---------------------------------------------------------------- loads
   // uncached words fetched for a load that is being replayed: two entries (an instruction can load twice), forgotten when
@@ -277,7 +282,7 @@ module sh4_dcache (
   logic [1:0]  ub_v; logic [26:0] ub_a0, ub_a1; logic [31:0] ub_d0, ub_d1; logic ub_rp, ub_slot, ub_used;
   logic        ub_hit, busy, serve, is_p4_ld;
   logic [31:0] ub_rd;
-  assign ub_hit  = ub_rp ? (ub_v[1] && ub_a1 == ea_q[28:2]) : (ub_v[0] && ub_a0 == ea_q[28:2]);
+  assign ub_hit  = ub_rp ? (ub_v[1] && ub_a1 == ea_c[28:2]) : (ub_v[0] && ub_a0 == ea_c[28:2]);
   assign ub_rd   = ub_rp ? ub_d1 : ub_d0;
   assign wb_empty = (wf_n == 4'd0) && (sq_st == SQ_IDLE) && !o_v && !w_req;
   assign busy    = (st != S_IDLE) || oci_pend;
@@ -314,7 +319,7 @@ module sh4_dcache (
   logic [3:0] bin, bin_q;                     // the beats of the early fill written (bin_q: as the load in MEM read the data RAM, in EX)
   logic fhv, fhv_end;                         // the early fill's beats may be read (not spoiled; until a clock after its end)
   logic fill_hit;
-  assign fill_hit = fhv && (ms_a[28:5] == ea_q[28:5]) && bin_q[ea_q[4:3]];
+  assign fill_hit = fhv && (ms_a[28:5] == ea_c[28:5]) && bin_q[ea_c[4:3]];
   logic er;
   assign er   = (st == S_DATA) && kind_fill && !kind_pf && (ef ? bin[ms_a[4:3]] : (beat == 2'd3));
   logic dm_drop;                               // the prefetch that ended brought the line the waiting load wants: nothing to fetch
@@ -543,7 +548,7 @@ module sh4_dcache (
       bin_q <= bin; fhv_end <= fill_w && rd_valid && rd_last;
       if (fill_w && rd_valid && !pw_v) bin[beat] <= 1'b1;
       if (fhv_end || (lf && st != S_IDLE && (pf_same || pf_beat_lost))) fhv <= 1'b0;
-      if (!dm_v) dm_a <= ea_q[28:0];                                                       // (the address follows the load in MEM until one is queued: no tag compare in its enable; dm_a is looked at only while dm_v is set)
+      if (!dm_v) dm_a <= ea_m;                                                       // (the address follows the load in MEM until one is queued: no tag compare in its enable; dm_a is looked at only while dm_v is set)
       if (m_miss && cacheable && !tag_hit && !conflict && kind_pf && st != S_IDLE && !dm_v) dm_v <= 1'b1;
       if (trig_b) begin pf_v <= 1'b1; pf_a <= ea_q[28:5] + 24'd1; pf_rdy <= 1'b0; end                      // (the first use of a prefetched line)
 `ifndef NOPREF
@@ -553,8 +558,8 @@ module sh4_dcache (
       case (st)
         S_IDLE: begin
           if (oci_pend && !(creg_we && creg_addr == 32'hFF00001C)) begin st <= S_INV; ms_a[IH:5] <= '0; oci_pend <= 1'b0; end
-          else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; ms_a <= ea_q[28:0]; pf_bad <= 1'b0; pf_invd <= 1'b0; end
-          else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ms_a <= ea_q[28:0]; ub_slot <= ub_rp; end
+          else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; ms_a <= ea_m; pf_bad <= 1'b0; pf_invd <= 1'b0; end
+          else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ms_a <= ea_m; ub_slot <= ub_rp; end
           else if (dm_v) begin
             dm_v <= 1'b0;
             if (!dm_drop) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= dm_a; pf_bad <= 1'b0; pf_invd <= 1'b0; end      // (the line that the prefetch brought needs no fetch; this fill starts clean: with the previous prefetch's pf_invd still set its victim was never invalidated and the beats of the line went under the old line's valid tag)
