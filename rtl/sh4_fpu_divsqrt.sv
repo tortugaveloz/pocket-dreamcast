@@ -1,4 +1,5 @@
 // FDIV and FSQRT (single precision): one bit-serial restoring engine, 27 (26) iterations, then one cycle of rounding.
+// DIV4: FDIV takes two quotient bits an iteration (the remainder compared with D, 2D and 3D at once): 14 iterations, bit-for-bit the same quotient and remainder.
 // Not pipelined: 'busy' is high from the cycle after in_v until the result. Special cases as in the manual (0/0,
 // inf/inf, x/0 -> Z, sqrt of a negative ...).
 module sh4_fpu_divsqrt
@@ -49,7 +50,12 @@ module sh4_fpu_divsqrt
   logic [1:0]  spc; logic [5:0] spf;
   logic [4:0]  cnt;
   logic [27:0] rem;
+`ifdef DIV4
+  logic [27:0] q;                    // quotient (FDIV, 28 bits: the last one is only a sticky) or root (FSQRT, bits 25:0)
+  logic [25:0] d3;                   // 3 * the divisor
+`else
   logic [26:0] q;                    // quotient (FDIV) or root (FSQRT, bits 25:0)
+`endif
   logic [23:0] dv;
   logic [25:0] rad;                  // the radicand bits not consumed yet (two per iteration)
   logic signed [9:0] ex_r;
@@ -69,12 +75,33 @@ module sh4_fpu_divsqrt
     nz_n  = (pre != 28'd0);                            // the new remainder is not zero
   end
 
+`ifdef DIV4
+  // FDIV, two bits an iteration: X = 2R is compared with D, 2D and 3D (three subtractors beside each other); the quotient digit is how many fit, and the new
+  // remainder is 2 * (X - digit * D) = what two restoring iterations make
+  logic [28:0] xx, s0, s1, s2; logic b0, b1, b2; logic [1:0] dq; logic [27:0] r3, r_n4; logic nz4;
+  always_comb begin
+    xx = {rem, 1'b0};
+    {b0, s0[27:0]} = {1'b0, xx[27:0]} - {5'd0, dv};  s0[28] = 1'b0;
+    // (X is below 4D < 2^26: 28 bits hold X, the sums and the differences)
+    {b1, s1[27:0]} = {1'b0, xx[27:0]} - {3'd0, dv, 1'b0}; s1[28] = 1'b0;
+    {b2, s2[27:0]} = {1'b0, xx[27:0]} - {2'd0, d3};        s2[28] = 1'b0;
+    dq   = ~b2 ? 2'd3 : ~b1 ? 2'd2 : ~b0 ? 2'd1 : 2'd0;
+    r3   = ~b2 ? s2[27:0] : ~b1 ? s1[27:0] : ~b0 ? s0[27:0] : xx[27:0];
+    r_n4 = {r3[26:0], 1'b0};
+    nz4  = (r3 != 28'd0);
+  end
+`endif
   logic [37:0] rp;
   logic        guard, sticky; logic [23:0] m24; logic signed [9:0] ex_f;
   always_comb begin
     if (!sq) begin
+`ifdef DIV4
+      if (q[27]) begin m24 = q[27:4]; guard = q[3]; sticky = |q[2:0] | rem_nz; ex_f = ex_r; end
+      else       begin m24 = q[26:3]; guard = q[2]; sticky = |q[1:0] | rem_nz; ex_f = ex_r - 10'sd1; end
+`else
       if (q[26]) begin m24 = q[26:3]; guard = q[2]; sticky = |q[1:0] | rem_nz; ex_f = ex_r; end
       else       begin m24 = q[25:2]; guard = q[1]; sticky = q[0]    | rem_nz; ex_f = ex_r - 10'sd1; end
+`endif
     end else begin
       m24 = q[25:2]; guard = q[1]; sticky = q[0] | rem_nz; ex_f = ex_r;
     end
@@ -87,9 +114,18 @@ module sh4_fpu_divsqrt
     else case (st)
       IDLE: if (in_v) begin
         sq <= in_sqrt; rm_r <= in_rm; s_q <= s_r; spc <= sp_c; spf <= sp_fl;
+`ifdef DIV4
+        cnt <= in_sqrt ? 5'd26 : 5'd14;
+        d3 <= {2'b00, 1'b1, in_b[22:0]} + {1'b0, 1'b1, in_b[22:0], 1'b0};
+`else
         cnt <= in_sqrt ? 5'd26 : 5'd27;
+`endif
         rem <= in_sqrt ? 28'd0 : {4'd0, 1'b1, in_a[22:0]};
+`ifdef DIV4
+        q <= 28'd0;
+`else
         q <= 27'd0;
+`endif
         dv <= {1'b1, in_b[22:0]};
         rad <= in_a[23] ? {2'b01, in_a[22:0], 1'b0} : {1'b1, in_a[22:0], 2'b00};
         // sqrt: biased result exponent k + 127 = (ea + 127) >> 1 (E' = ea - 127 = 2k or 2k+1)
@@ -98,8 +134,14 @@ module sh4_fpu_divsqrt
         st <= (sp_c == 2'd0) ? RUN : FIN;
       end
       RUN: begin
+`ifdef DIV4
+        if (!sq) begin rem <= r_n4; q <= {q[25:0], dq}; rem_nz <= nz4; end
+        else begin rem <= rem_n; q <= {q[26:0], ge}; rem_nz <= nz_n; end
+        rad <= {rad[23:0], 2'b00};
+`else
         rem <= rem_n; q <= {q[25:0], ge}; rad <= {rad[23:0], 2'b00};
         rem_nz <= nz_n;
+`endif
         cnt <= cnt - 5'd1;
         if (cnt == 5'd1) st <= FIN;
       end
