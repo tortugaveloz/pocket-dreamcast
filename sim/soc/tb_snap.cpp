@@ -118,6 +118,8 @@ int main(int argc, char **argv)
     auto is_idle = [&](uint32_t p) { for (uint32_t b : idle_blk) if ((p >> 8) == b) return true; return false; };
     // counters of the memory side of the CPU, per picture (PIC2 line): I-cache fills and the clocks one is outstanding, operand-cache line fills and single (uncached) reads likewise, bus writes, store-queue bursts
     uint64_t c2[16] = {0}; bool i_out = false, d_out_f = false, d_out_s = false;
+    // +fillacct: where the clocks of a CPU line fill (a burst read of the main RAM through dc_top) go; dc_sdram's state per clock
+    bool fillacct = arg(argc, argv, "+fillacct=", 0) != 0; uint64_t fa[40] = {0}; bool fa_out = false, fa_ram = false, fa_first = false, fa_req = false; uint64_t fa_t0 = 0, fa_tacc = 0, fa_tfirst = 0, fa_rdcmd = 0; int fa_hit = 0;
     for (cyc = 0; cyc < maxcyc; cyc++) {
         sdram((long)cyc);
         if (!loaded && m->vm_ready && m->sdram_ready && cyc > 100) {
@@ -186,6 +188,34 @@ int main(int argc, char **argv)
           if (C->u_cpu__DOT__wr_req && C->u_cpu__DOT__wr_ready) { c2[6]++; if (C->u_cpu__DOT__wr_burst) c2[7]++; }
           if (C->u_cpu__DOT__dw_req) c2[8]++;
           if (C->u_cpu__DOT__dr_miss && C->u_cpu__DOT__dr_mv) c2[9]++; }
+        if (fillacct) { auto *Q = S;
+          bool rq = T->rd_req, acc = T->rd_req && T->rd_ready, burst = T->rd_burst;
+          if (rq && !fa_req && !fa_out) { fa_req = true; fa_t0 = cyc; }
+          if (acc && burst && ((T->rd_addr >> 26) & 7) == 3) { uint32_t ln = (T->rd_addr >> 5) & 0xFFFFFF; int kd = T->rd_pick_d ? 1 : 0; static uint32_t lastk[2] = {0xFFFFFFFF, 0xFFFFFFFF}, lasta = 0xFFFFFFFF, hist[4] = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF};
+              fa[20 + kd]++; if (ln == lastk[kd] + 1) fa[22 + kd]++; if (ln == lasta + 1) fa[24]++; if (ln == lastk[kd]) fa[25 + kd]++; if (ln + 1 == lastk[kd]) fa[27 + kd]++;
+              if (ln == hist[0] + 1 || ln == hist[1] + 1 || ln == hist[2] + 1 || ln == hist[3] + 1) fa[29]++;
+              lastk[kd] = ln; lasta = ln; for (int i = 3; i > 0; i--) hist[i] = hist[i - 1]; hist[0] = ln; }
+          if (acc && burst) { fa_out = true; fa_ram = false; fa_first = false; fa_tacc = cyc; fa_rdcmd = 0; fa[0]++; fa[1] += cyc - fa_t0; fa_hit = -1; }
+          if (acc) fa_req = false;
+          if (fa_out) {
+            if (Q->ram_rd_req) fa_ram = true;
+            int k;
+            if (!fa_ram) k = 0;                                                  // dc_top: the request is not at dc_sdram yet
+            else if (Q->ram_rd_req && !Q->ram_rd_ready) k = 1;                   // dc_sdram not free (the expander busy with another operation / write beat)
+            else if (Q->u_sdram__DOT__q_run && !Q->u_sdram__DOT__q_we) {
+                if (Q->u_sdram__DOT__g_mcas) { k = 2; fa_rdcmd++; }               // a READ command goes out
+                else if (Q->u_sdram__DOT__g_scas || Q->u_sdram__DOT__g_sprep) k = 3;     // the sound lane has the command bus
+                else if (Q->u_sdram__DOT__g_mprep) k = 4;                        // PRECHARGE / ACTIVATE of this lane
+                else if (Q->u_sdram__DOT__ref_due || Q->u_sdram__DOT__g_rpre || Q->u_sdram__DOT__g_rref) k = 5;   // refresh
+                else k = 6;                                                      // waiting for a timer (tRCD, tRP, tRAS ... or the data bus turn)
+            } else if (fa_rdcmd == 0) k = 7;                                     // accepted, the operation not yet loaded (one clock) or a write beat in front
+            else k = 8;                                                          // all commands out: the data on its way (RL)
+            fa[2 + k]++;
+            if (fa_ram && fa_hit < 0 && Q->u_sdram__DOT__q_run && !Q->u_sdram__DOT__q_we) fa_hit = (Q->u_sdram__DOT__m_hit ? 1 : (Q->u_sdram__DOT__open >> Q->u_sdram__DOT__m_bank & 1) ? 2 : 3);   // 1 row open, 2 another row open, 3 bank closed
+            if (T->rd_valid && !fa_first) { fa_first = true; fa[12] += cyc - fa_tacc; }
+            if (T->rd_valid && T->rd_last) { fa_out = false; fa[13] += cyc - fa_tacc; if (fa_ram) { fa[14]++; if (fa_hit > 0) fa[14 + fa_hit]++; } }
+          }
+        }
         w_cyc++; if (busy) { w_ren++; p_ren++; } if (T->ta_valid && T->ta_ready) p_taacc++; if (m->ret_n) p_ret += m->ret_n;
         { auto *A = T;                                                                // the video memory port: reads by kind, who waits
           if (A->u_arb__DOT__vram_rd_req && A->u_arb__DOT__vram_rd_ready) { rdout = true; rdown = A->u_gpu__DOT__rd_own; rdlong = A->u_arb__DOT__vram_rd_long;
@@ -282,6 +312,7 @@ int main(int argc, char **argv)
         if (T->u_gpu__DOT__reg_we && ((uint32_t)T->u_gpu__DOT__reg_addr << 2) == 0x144 && (T->u_gpu__DOT__reg_wdata >> 31)) ev("LISTINIT");
         if (T->irq_vblank_in) ev("VBI"); if (T->irq_vblank_out) ev("VBO");
         if (T->irq_list_end) ev("LISTEND", T->irq_list_end);
+        { static bool pg = false; bool g = S->u_dma__DOT__pv_busy; if (g && !pg) printf("%11llu EV DMASTART len %llu dst %08x\n", (unsigned long long)cyc, (unsigned long long)(S->u_dma__DOT__pv_lens << 5), (unsigned)(S->u_dma__DOT__pv_dsts << 5)); if (!g && pg) printf("%11llu EV DMAEND\n", (unsigned long long)cyc); pg = g; }
         if ((cyc - t_run) % every == every - 1) {
 #ifdef DBG_PROF_TB
             { auto &w = T->dbg_s; printf("%11llu PROF %08x %08x %08x %08x\n", (unsigned long long)cyc, (unsigned)w[3], (unsigned)w[2], (unsigned)w[1], (unsigned)w[0]); }
@@ -310,6 +341,10 @@ int main(int argc, char **argv)
         for (uint32_t p = 0; p < (1u << 21); p++) { uint32_t w = (uint32_t)U->chip0__DOT__mem[p] << 16 | U->chip1__DOT__mem[p]; out[4 * p] = w; out[4 * p + 1] = w >> 8; out[4 * p + 2] = w >> 16; out[4 * p + 3] = w >> 24; }
         FILE *o = fopen((dumpp + ".vram").c_str(), "wb"); fwrite(out.data(), 1, out.size(), o); fclose(o);
     }
+    if (fillacct) { printf("== FILLACCT fills %llu (of them at the main RAM %llu), request->accept %llu, accept->first beat %llu, accept->last beat %llu clocks; row state at the first READ: open %llu, other row %llu, closed %llu\n", (unsigned long long)fa[0], (unsigned long long)fa[14], (unsigned long long)fa[1], (unsigned long long)fa[12], (unsigned long long)fa[13], (unsigned long long)fa[15], (unsigned long long)fa[16], (unsigned long long)fa[17]);
+      printf("== FILLSEQ main-RAM line fills: I %llu, D %llu; next line of the last fill of the same kind: I %llu D %llu; of the last fill of any kind %llu; of one of the last four %llu; same line again: I %llu D %llu; previous line: I %llu D %llu\n", (unsigned long long)fa[20], (unsigned long long)fa[21], (unsigned long long)fa[22], (unsigned long long)fa[23], (unsigned long long)fa[24], (unsigned long long)fa[29], (unsigned long long)fa[25], (unsigned long long)fa[26], (unsigned long long)fa[27], (unsigned long long)fa[28]);
+      const char *nm[9] = {"dc_top hand-over", "dc_sdram not free", "READ commands", "sound lane has the bus", "PRE/ACT of the lane", "refresh", "timer / data-bus turn wait", "loading / write beat in front", "data on its way (RL)"};
+      for (int i = 0; i < 9; i++) printf("== FILLACCT %-32s %llu clocks (%.2f a fill)\n", nm[i], (unsigned long long)fa[2 + i], fa[0] ? (double)fa[2 + i] / fa[0] : 0.0); }
     m->final(); delete m;
     return 0;
 }

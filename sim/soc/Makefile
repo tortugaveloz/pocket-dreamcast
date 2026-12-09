@@ -19,7 +19,8 @@ GPU = ../../rtl/gpu/gpu_spg.sv ../../rtl/gpu/gpu_fbread.sv ../../rtl/gpu/gpu_vid
 AICA = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_sdpram.sv ../../rtl/aica/arm7_core.sv ../../rtl/aica/aica_reg.sv \
        ../../rtl/aica/aica_chan.sv ../../rtl/aica/aica_dsp.sv ../../rtl/aica/aica_mix.sv ../../rtl/aica/aica_top.sv
 SOC = ../../rtl/soc/dc_sb.sv ../../rtl/soc/dc_vram_arb.sv ../../rtl/soc/dc_top.sv
-VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../gpu
+VEXTRA ?=
+VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../gpu $(VEXTRA)
 
 all: $(B)/Vdc_top
 $(B)/Vdc_top: $(CPU) $(GPU) $(AICA) $(SOC) tb_soc.cpp ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h
