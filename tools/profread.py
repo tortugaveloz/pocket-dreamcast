@@ -13,7 +13,7 @@ Each window is 2^27 clocks of 100 MHz = 1.342 s.  Fractions are x/256 of the win
 import os, sys
 from PIL import Image
 
-X0 = int(os.environ.get('PROF_X0', 160)); PX = float(os.environ.get('PROF_PX', 12)); PY = float(os.environ.get('PROF_PY', 12))
+X0 = int(os.environ.get('PROF_X0', 160)); PX = float(os.environ.get('PROF_PX', 24)); PY = float(os.environ.get('PROF_PY', 24))
 NAMES = ['win', 'vblanks', 'renders_ended', 'renders_started', 'render_busy', 'ta_stalled', 'ta_words_512KB', 'ifill_out', 'dfill_out', 'uncached_out',
          'ipc', 'bus_write_beats', 'vram_read_out', 'vram_wq_full', 'sound_ram_req', 'spare']
 FRAC = {'render_busy', 'ta_stalled', 'ifill_out', 'dfill_out', 'uncached_out', 'ipc', 'bus_write_beats', 'vram_read_out', 'vram_wq_full', 'sound_ram_req'}

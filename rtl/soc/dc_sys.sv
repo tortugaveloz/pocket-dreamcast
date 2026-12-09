@@ -109,7 +109,7 @@ module dc_sys #(
     wire  [95:0] dbg_rt;
     wire  [191:0] pv_x;
     wire  [191:0] g1_h, g1_x, g1_r, g1_q6, g1_ds; wire [23:0] g1_da; wire [63:0] g1_bs; wire [159:0] g1_rs;
-    logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req;
+    logic        dm_w_req, dm_w_burst, dm_w_last, dm_w_ready, dm_s_req, dm_s_ack, dm_rd_req, dm_rd_burst;
     logic [28:3] dm_w_addr;
     logic [63:0] dm_w_data;
     logic [1:0]  dm_s_sel;
@@ -465,7 +465,7 @@ module dc_sys #(
     dc_dma u_dma (.clk, .rst, .h_sel(pbw_v && pbw_h), .h_we(1'b1), .h_addr(pbw_a[15:2]), .h_raddr(pbr_a[15:2]), .h_be(pb_be), .h_wdata(pb_wdata), .h_rdata(dm_h_rdata), .h_hit(dm_h_hit),
         .c_sel(pbw_v && pbw_o && pbw_a[22:19] == 4'd4), .c_we(1'b1), .c_addr(pbw_a[7:2]), .c_raddr(pbr_a[7:2]), .c_be(pb_be), .c_wdata(pb_wdata), .c_rdata(dm_c_rdata), .c_hit(dm_c_hit), .dmte2,
         .pvr_end, .g2_end,
-        .m_rd_req(dm_rd_req), .m_rd_addr(dm_rd_addr), .m_rd_ready(mrd_ready[4]), .m_rd_valid(mrd_valid[4]), .m_rd_data(bm_rd_data),
+        .m_rd_req(dm_rd_req), .m_rd_addr(dm_rd_addr), .m_rd_burst(dm_rd_burst), .m_rd_ready(mrd_ready[4]), .m_rd_valid(mrd_valid[4]), .m_rd_data(bm_rd_data), .m_rd_last(bm_rd_last),
         .w_req(dm_w_req), .w_addr(dm_w_addr), .w_data(dm_w_data), .w_burst(dm_w_burst), .w_last(dm_w_last), .w_ready(dm_w_ready),
         .s_req(dm_s_req), .s_sel(dm_s_sel), .s_addr(dm_s_addr), .s_wdata(dm_s_wdata), .s_ack(dm_s_ack));
     dc_hstore u_hstore (.clk, .p_sel(pbw_v && pbw_h), .p_we(1'b1), .p_addr(pbw_a[15:2]), .p_raddr(pbr_a[15:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(hs_rdata));
@@ -487,7 +487,7 @@ module dc_sys #(
         mrd_req[2] = g1_rd_req; mrd_main[2] = g1_rd_main; mrd_addr[42 +: 21] = g1_rd_addr; mrd_burst[2] = 1'b0;
         mwr_req[2] = g1_wr_req; mwr_main[2] = 1'b1; mwr_addr[42 +: 21] = g1_wr_addr; mwr_data[128 +: 64] = g1_wr_data; mwr_be[16 +: 8] = 8'hFF;
         // 4: the DMA engines (PVR DMA, G2 DMA): bursts of main RAM
-        mrd_req[4] = dm_rd_req; mrd_main[4] = 1'b1; mrd_addr[84 +: 21] = dm_rd_addr; mrd_burst[4] = 1'b0;
+        mrd_req[4] = dm_rd_req; mrd_main[4] = 1'b1; mrd_addr[84 +: 21] = dm_rd_addr; mrd_burst[4] = dm_rd_burst;
         // 3: the loader
         mwr_req[3] = ld_req; mwr_main[3] = ld_main; mwr_addr[63 +: 21] = ld_addr; mwr_data[192 +: 64] = ld_data; mwr_be[24 +: 8] = ld_be;
     end

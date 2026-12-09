@@ -42,9 +42,11 @@ module dc_dma (
     // main RAM reads (bursts of four beats, dc_bmux master)
     output logic        m_rd_req,
     output logic [23:3] m_rd_addr,
+    output logic        m_rd_burst,             // DMA_BURST: the PVR DMA reads its 32-byte unit as one burst (four beats), not as four single reads
     input  logic        m_rd_ready,
     input  logic        m_rd_valid,
     input  logic [63:0] m_rd_data,
+    input  logic        m_rd_last,
     // writes to the destination (dc_top's second write source)
     output logic        w_req,
     output logic [28:3] w_addr,
@@ -106,6 +108,13 @@ module dc_dma (
     d_t          d;
     logic        who;                           // 0 PVR DMA, 1 G2 DMA
     logic [63:0] dbuf;                          // the beat in flight (one 64-bit beat at a time: the area of a 256-bit buffer is not worth the speed)
+`ifdef DMA_BURST
+    logic [63:0] bbuf [4];                      // DMA_BURST: the PVR DMA's 32-byte unit as it comes from the main RAM in one burst (the G2 DMA still reads beat by beat)
+    logic [1:0]  bn;
+    assign m_rd_burst = !who;
+`else
+    assign m_rd_burst = 1'b0;
+`endif
     logic [1:0]  bt;                            // the beat of the 32-byte unit
     logic        wh;                            // the G2 DMA's word of the beat
     logic [28:3] dst;
@@ -117,7 +126,11 @@ module dc_dma (
     wire pv_ready = pv_go && chcr2[0] && dmaor[0];
     wire g2_ready = g_go && g_en && !g_dir;
     assign w_addr  = dst;
+`ifdef DMA_BURST
+    assign w_data  = bbuf[bt];
+`else
     assign w_data  = dbuf;
+`endif
     assign w_burst = 1'b1;
     assign w_last  = bt == 2'd3;
     assign s_sel   = g_g2a[23] ? 2'd2 : 2'd0;
@@ -162,9 +175,19 @@ module dc_dma (
                 if (pv_ready) begin who <= 1'b0; src <= sar2[23:3]; bt <= 2'd0; dst <= pv_dst[28:3]; left <= pv_len[24:0]; d <= pv_len[24:0] == 25'd0 ? D_NEXT : D_RD; end
                 else if (g2_ready) begin who <= 1'b1; src <= g_sh4[23:3]; bt <= 2'd0; wh <= 1'b0; gw <= g_g2a[20:2]; left <= g_sizel; d <= g_sizel == 25'd0 ? D_NEXT : D_RD; end
             end
-            D_RD: begin m_rd_req <= 1'b1; m_rd_addr <= src; d <= D_RDW; end
+            D_RD: begin m_rd_req <= 1'b1; m_rd_addr <= src; d <= D_RDW;
+`ifdef DMA_BURST
+                bn <= 2'd0;
+`endif
+            end
             D_RDW: begin
                 if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
+`ifdef DMA_BURST
+                if (m_rd_valid && !who) begin
+                    bbuf[bn] <= m_rd_data; bn <= bn + 2'd1;
+                    if (m_rd_last) begin d <= D_WR; w_req <= 1'b1; end
+                end else
+`endif
                 if (m_rd_valid) begin
                     dbuf <= m_rd_data; wh <= 1'b0;
                     d <= who ? D_GW : D_WR; w_req <= !who; s_req <= who;
@@ -184,6 +207,9 @@ module dc_dma (
                     else begin g_go <= 1'b0; g_busy <= 1'b0; g2_end <= 1'b1; if (g_size[31]) g_en <= 1'b0; end
                 end else begin
                     left <= left - 32'd8; src <= src_n; dst <= dst + 26'd1;
+`ifdef DMA_BURST
+                    if (!who && bt != 2'd3) begin d <= D_WR; w_req <= 1'b1; end else
+`endif
                     d <= D_RD;
                 end
             end

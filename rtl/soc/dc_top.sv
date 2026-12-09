@@ -477,7 +477,8 @@ module dc_top #(
     //   4  render busy (x/256)                            12 video memory read outstanding (x/256)
     //   5  TA unable to take a word (x/256)               13 video memory write queue full (x/256)
     //   6  TA words taken, in 256s (the picture's TA data)   14 sound RAM requests (x/256)
-    //   7  instruction fills outstanding (x/256)          15 taken branches of the vertex loop: 0 (spare)
+    //   7  instruction fills outstanding (x/256)          15 instructions retired in the game's frame-wait code (x/256 of one a clock; the 256-byte block of
+    //                                                        main RAM at PROF_WAIT (default 0x0C227A00: Jet Set Radio's wait loop on its TA / render flag))
 `ifdef PROF_WBITS
     localparam int PW = `PROF_WBITS;                                // (a shorter window for the simulation)
 `else
@@ -485,9 +486,15 @@ module dc_top #(
 `endif
     logic [PW-1:0] pp_t;
     logic [PW-9:0] pp_ren, pp_ta, pp_if, pp_df, pp_us, pp_wr, pp_rd, pp_wq, pp_snd;
-    logic [PW:0]   pp_ins;
+    logic [PW:0]   pp_ins, pp_wl;
+`ifdef PROF_WAIT
+    localparam logic [20:0] PWB = 21'(`PROF_WAIT >> 8);
+`else
+    localparam logic [20:0] PWB = 21'(29'h0C227A00 >> 8);
+`endif
+    wire           pp_inwl = dbg_pc[28:8] == PWB;
     logic [23:0] pp_tw;
-    logic [7:0]  pp_win, pp_vb, pp_rdn, pp_rst, pp_o [1:14];
+    logic [7:0]  pp_win, pp_vb, pp_rdn, pp_rst, pp_o [1:15];
     logic        pp_busy_q, pp_i_out, pp_d_out, pp_u_out, pp_rd_out;
     wire         pp_acc = rd_req && rd_ready;
     always_ff @(posedge clk) begin
@@ -516,6 +523,7 @@ module dc_top #(
             if (snd_req) pp_snd <= pp_snd + 1'b1;
         end
         pp_ins <= pp_ins + (PW+1)'(ret_n);
+        if (pp_inwl) pp_wl <= pp_wl + (PW+1)'(ret_n);
         if (&pp_t) begin
             pp_win <= pp_win + 8'd1;
             pp_o[1] <= pp_vb; pp_o[2] <= pp_rdn; pp_o[3] <= pp_rst;
@@ -523,14 +531,15 @@ module dc_top #(
             pp_o[7] <= pp_if[PW-9 -: 8]; pp_o[8] <= pp_df[PW-9 -: 8]; pp_o[9] <= pp_us[PW-9 -: 8];
             pp_o[10] <= pp_ins[PW-1 -: 8]; pp_o[11] <= pp_wr[PW-9 -: 8]; pp_o[12] <= pp_rd[PW-9 -: 8]; pp_o[13] <= pp_wq[PW-9 -: 8]; pp_o[14] <= pp_snd[PW-9 -: 8];
             pp_vb <= '0; pp_rdn <= '0; pp_rst <= '0; pp_tw <= '0;
-            pp_ren <= '0; pp_ta <= '0; pp_if <= '0; pp_df <= '0; pp_us <= '0; pp_wr <= '0; pp_rd <= '0; pp_wq <= '0; pp_snd <= '0; pp_ins <= '0;
+            pp_ren <= '0; pp_ta <= '0; pp_if <= '0; pp_df <= '0; pp_us <= '0; pp_wr <= '0; pp_rd <= '0; pp_wq <= '0; pp_snd <= '0; pp_ins <= '0; pp_wl <= '0;
+            pp_o[15] <= pp_wl[PW-1 -: 8];
         end
         if (rst) begin
             pp_win <= '0; pp_vb <= '0; pp_rdn <= '0; pp_rst <= '0; pp_tw <= '0; pp_ren <= '0; pp_ta <= '0; pp_if <= '0; pp_df <= '0; pp_us <= '0; pp_wr <= '0;
-            pp_rd <= '0; pp_wq <= '0; pp_snd <= '0; pp_ins <= '0; pp_i_out <= 1'b0; pp_d_out <= 1'b0; pp_u_out <= 1'b0; pp_rd_out <= 1'b0;
+            pp_rd <= '0; pp_wq <= '0; pp_snd <= '0; pp_ins <= '0; pp_wl <= '0; pp_i_out <= 1'b0; pp_d_out <= 1'b0; pp_u_out <= 1'b0; pp_rd_out <= 1'b0;
         end
     end
-    assign dbg_s = {pp_win, pp_o[1], pp_o[2], pp_o[3], pp_o[4], pp_o[5], pp_o[6], pp_o[7], pp_o[8], pp_o[9], pp_o[10], pp_o[11], pp_o[12], pp_o[13], pp_o[14], 8'd0};
+    assign dbg_s = {pp_win, pp_o[1], pp_o[2], pp_o[3], pp_o[4], pp_o[5], pp_o[6], pp_o[7], pp_o[8], pp_o[9], pp_o[10], pp_o[11], pp_o[12], pp_o[13], pp_o[14], pp_o[15]};
 `elsif DBG_PERF
     // where the time goes, over windows of 2^27 clocks (1.3 s), the last window's figures: {renders ended (count), the render busy (x/256 of the time),
     // the SH-4 instructions retired (millions), the TA unable to take a word (x/256), the video memory's read outstanding (x/256), the arbiter's

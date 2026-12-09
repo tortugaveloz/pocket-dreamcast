@@ -47,10 +47,9 @@ def main(fns):
               ' '.join('%.2f' % (p / VBL) for p in per), 1e8 * n / t, '; render %s ms' % ' '.join('%.0f' % (x / 1e5) for x in rt[:n]) if rt else ''))
         tot_t += t; tot_n += n; rates.append(1e8 * n / t)
     if tot_n:
-        print('JSR attract: %.2f pictures/s (%d pictures, %.0f ms each on average; mean of the %d runs\' rates %.2f)' % (1e8 * tot_n / tot_t, tot_n, tot_t / tot_n / 1e5, len(rates), sum(rates) / len(rates)))
-        if agg['n']:
-            print('  per picture: CPU build phase (TA_LIST_INIT -> last list end) %.1f ms, wait for the next STARTRENDER %.1f ms (%d pictures with all events)' %
-                  (agg['build'] / agg['n'] / 1e5, agg['wait'] / agg['n'] / 1e5, agg['n']))
+        extra = ''
+        if agg['n']: extra = '; CPU build phase %.1f ms + wait %.1f ms (the build phase is the continuous figure to compare in an A/B)' % (agg['build'] / agg['n'] / 1e5, agg['wait'] / agg['n'] / 1e5)
+        print('JSR attract: %.2f pictures/s (%d pictures, %.0f ms each on average; mean of the %d runs\' rates %.2f%s)' % (1e8 * tot_n / tot_t, tot_n, tot_t / tot_n / 1e5, len(rates), sum(rates) / len(rates), extra))
 
 
 if __name__ == '__main__':
