@@ -177,3 +177,6 @@ between the release's `TC_BLK` and `RING_LEAN + TCB_SHWD + TCB_N=6` (and `TCB4 +
 
 **The fits** (the coordinator launches them): `tools/area_ring_fits.sh <D|A|B|C> <seeds>`, which is `AUDIO=1 MACROS_ADD="VMEM_OLD RING_LEAN TCB_SHWD [TCB_N=6|TCB4]" VQM_REUSE=<the `ra` netlist> tools/prof_fit.sh ring<cfg> "NODIV4 NOPREF NOFPUOV" <seeds>`:
 D = `RING_LEAN + TCB_SHWD` (`TC_BLK` exactly as the release), A = D + `TCB_N=6` (best candidate), B = D + `TCB4` (fallback), C = A with the FPU as an area netlist (`/tmp/dc-area-vqm-fa/sh4_cpu.vqm`; -12 LABs, FPU paths close less often).
+
+BIOS boot, 100 M clocks, the release macros + `NODIV4 NOPREF NOFPUOV VMEM_OLD`: the ring as it is and `RING_LEAN + TCB_SHWD + TCB_N=6` give the same result in every counter (last pc `8c0db2a0`, 44,099 audio samples,
+13,499,956 pixel enables, 951,860 sound-CPU fetches, 1,372,033 video-memory writes, 0 chip errors), the same as with all the speed-ups off (section 7).
