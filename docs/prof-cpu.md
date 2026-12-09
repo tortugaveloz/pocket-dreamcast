@@ -95,8 +95,9 @@ most of the failing paths).
   the overlap, or its read-time check (`FPU_OV2`), is caught (`diff_fp` DIFFERENT); the overlap's window is asserted in the RTL (a load landing in a clock of the sequencer's write stops the run).
 * Random programs with `+cache` on the release's cache (`DCACHE32`, `DCACHE_EF`, `NOPF`): 250 integer + 60 FP seeds; the directed cache tests pass.
 * **TA beat stream** (`+talog`) of the first two pictures of snapshots 5, 9 and 13, `prof` against `prof-cpu`: identical beat by beat (snapshot 9: 273,432 beats; 13: 250,544 beats).
-* **BIOS boot** (`sim/soc` `make bios`, the release macros, 100 M clocks): both boot to the same place with 0 SDRAM chip errors and the same counters that depend on the clock only (44,099 audio
-  samples, 13,499,956 pixel enables, 60 V-syncs, 526,553 main-CPU accesses to the sound block, the same 6 zero reads and 53 dropped writes); BIOS_NOTE
+* **BIOS boot** (`sim/soc` `make bios`, the release macros, 100 M clocks, `FIPR_SER=1`): `prof` and `prof-cpu` give **the same result in every counter**: last pc `8c0db2a0` (the disc-wait loop), 44,099 audio samples,
+  13,499,956 pixel enables (9,211,540 with DE), 60 V-syncs, 526,553 main-CPU accesses to the sound block, 951,860 sound-CPU fetches, 1,354,730 video-memory writes, 0 SDRAM chip errors, the same 6 zero reads
+  and 53 dropped writes (the BIOS's code up to there has no FDIV, FIPR / FTRV or PREF of cacheable data, so the pure-timing changes leave it cycle for cycle the same).
 * `PF_DEBUG` (shadow memory) found the bug of section 4; `+define+FPSTAT` and the tb statistics are simulation only.
 
 ## 8. What to test on the Pocket
