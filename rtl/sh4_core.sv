@@ -368,6 +368,7 @@ module sh4_core
   // (an issue in the cycle an exception starts is harmless: EX is cleared and ib0 is discarded when the exception fires)
   assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~(ib0.ds & rr_keep & ~rp_v)) & ~rp_wait;
   logic pop;  assign pop = iss;
+  logic [4:0] dbg_ifop;  assign dbg_ifop = ib0.u.fop;
   logic dbg_ib0_v;  assign dbg_ib0_v = ib0.v;   // (observation: the simulation's issue-slot accounting)
 
   // ---- register file read (bypass from the write-back stage), forwarding selects (registered)
@@ -620,6 +621,10 @@ module sh4_core
     br_fall = e_pcd;
   end
   assign br_redir = br_v & ((br_jump & ~e.pred) | (br_cond & (br_taken != e.pred)));
+  // (observation, simulation statistics: the branch in EX and what the front end predicted)
+  logic [11:0] dbg_br;
+  assign dbg_br = {br_v & (e.u.bk == B_RTS), br_v & (e.u.bk == B_JMP || e.u.bk == B_JSR), br_v & (e.u.bk == B_BRAF || e.u.bk == B_BSRF || e.u.bk == B_BSR || e.u.bk == B_BRA), br_v & br_cond, e.u.dly, br_taken,
+                   e.pred, e.va < e.pc, br_redir, 3'd0};
 `ifdef BHT1
   logic       bht_wv, bht_wt;  logic [5:0] bht_wa;
   always_ff @(posedge clk) begin

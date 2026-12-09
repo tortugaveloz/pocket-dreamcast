@@ -391,6 +391,22 @@ module sh4_fpu #(
   wire   bg_wr = st_ds & bg_v & (ds_ov | ds_hold) & ~bg_col;                     // = (st == S_DS) & bg_v & du_v (only in a clock without another write: bg_col)
   assign pw_v = ldw_v | qw_v | p_wr | bg_wr;
   assign pw_i = ldw_v ? ldw_i : qw_v ? qw_i : bg_wr ? bg_wi : p_wi;
+`ifdef FPSTAT
+  // (simulation statistics only: the kind of the operation that will write each FPR, and the one a stalled issue waits for)
+  logic [2:0] pk [32];
+  always_ff @(posedge clk) if (i_tag & i_wn) pk[i_phn] <= i_ws;
+  logic [3:0] hz_pk;
+  always_comb begin
+    hz_pk = 4'd0;
+    if (xb) hz_pk = 4'd8;
+    else if ((i_rn | i_wn) & pend[i_phn]) hz_pk = {1'b0, pk[i_phn]};
+    else if (i_rm & pend[i_phm]) hz_pk = {1'b0, pk[i_phm]};
+    else if (i_r0 & pend[i_ph0]) hz_pk = {1'b0, pk[i_ph0]};
+    else if ((i_ru | i_wu) & pend_u) hz_pk = 4'd7;
+    else if (hz_c & (i_isq | i_isp)) hz_pk = 4'd9;
+    else hz_pk = 4'd10;
+  end
+`endif
   assign busy = xb | (|pend) | pend_u | go | go_r | (st != S_IDLE) | ldw_v | qw_v | lds_v;
 `ifdef VERILATOR
   // the calendar must have promised every write that happens, and nothing else may write in the same clock
