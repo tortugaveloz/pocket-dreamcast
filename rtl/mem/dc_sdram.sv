@@ -327,6 +327,9 @@ module dc_sdram #(
     logic [1:0]  sb_want, sb_go, sb_kill;       // to be fetched; fetched (beats on their way); a write touched the line on its way
     logic        q_pf, pf_k;                    // the expander's operation is a prefetch; the buffer it fills
     logic        pf_abort;
+    logic        dmq, hgq, kkq, hkq;            // a demand fill / a hit was taken in the last clock, its kind / buffer, its line and what it matched
+    logic [18:0] a_ln_q;
+    logic [1:0]  mt_q;
     logic        wr_acc_q;                      // a write to main RAM was accepted in the last clock, to line wr_ln_q
     logic [18:0] wr_ln_q;
     logic        pf_sel, pf_launch;             // the buffer to fetch, and a prefetch is loaded into the expander in this clock
@@ -495,15 +498,17 @@ module dc_sdram #(
             if (!sb_kill[pf_k]) sb_v[pf_k][pb_n] <= 1'b1;
             if (pb_n == 2'd3) begin sb_go[pf_k] <= 1'b0; sb_kill[pf_k] <= 1'b0; end
         end
-        // a demand fill of line L asks for line L + 1 (the buffer of its kind), a hit does the same with the buffer it was served from
-        if (dm_miss) begin
-            if (sb_go[kk]) sb_kill[kk] <= 1'b1;
-            sb_ln[kk] <= a_ln + 19'd1; sb_v[kk] <= 4'd0; sb_want[kk] <= 1'b1;
-            if (mt[~kk]) begin sb_v[~kk] <= 4'd0; sb_want[~kk] <= 1'b0; end
+        // a demand fill of line L asks for line L + 1 (the buffer of its kind), a hit does the same with the buffer it was served from: a clock after the
+        // request was taken (the compare of the line and the decision are registered first: they were the longest path of the controller; the next request is two clocks away)
+        dmq <= dm_miss; hgq <= hit_go; kkq <= kk; hkq <= hit_k; a_ln_q <= a_ln; mt_q <= mt;
+        if (dmq) begin
+            if (sb_go[kkq]) sb_kill[kkq] <= 1'b1;
+            sb_ln[kkq] <= a_ln_q + 19'd1; sb_v[kkq] <= 4'd0; sb_want[kkq] <= 1'b1;
+            if (mt_q[~kkq]) begin sb_v[~kkq] <= 4'd0; sb_want[~kkq] <= 1'b0; end
         end
-        if (hit_go) begin
-            sb_ln[hit_k] <= a_ln + 19'd1; sb_v[hit_k] <= 4'd0; sb_want[hit_k] <= 1'b1;
-            if (mt[~hit_k]) begin sb_v[~hit_k] <= 4'd0; sb_want[~hit_k] <= 1'b0; end
+        if (hgq) begin
+            sb_ln[hkq] <= a_ln_q + 19'd1; sb_v[hkq] <= 4'd0; sb_want[hkq] <= 1'b1;
+            if (mt_q[~hkq]) begin sb_v[~hkq] <= 4'd0; sb_want[~hkq] <= 1'b0; end
         end
         // a write to a line empties its buffer (and spoils what is on its way): a clock after it was accepted (the CPU's next read of the line is not asked for before
         // dc_top's write queue has emptied, which is a clock after the write was taken: it finds the buffer empty; registered, the write queue's head does not reach the buffers)
@@ -512,7 +517,7 @@ module dc_sdram #(
             sb_v[k] <= 4'd0; if (sb_go[k]) sb_kill[k] <= 1'b1;
         end
         if (rst) begin
-            h_run <= 1'b0; hs1 <= 1'b0; q_pf <= 1'b0; pf_ab <= 1'b0; wr_acc_q <= 1'b0; sb_go <= 2'd0; sb_want <= 2'd0; sb_kill <= 2'd0; sb_v[0] <= 4'd0; sb_v[1] <= 4'd0; pb_n <= 2'd0;
+            h_run <= 1'b0; hs1 <= 1'b0; q_pf <= 1'b0; pf_ab <= 1'b0; wr_acc_q <= 1'b0; dmq <= 1'b0; hgq <= 1'b0; sb_go <= 2'd0; sb_want <= 2'd0; sb_kill <= 2'd0; sb_v[0] <= 4'd0; sb_v[1] <= 4'd0; pb_n <= 2'd0;
             sb_ln[0] <= '0; sb_ln[1] <= '0;
         end
     end
