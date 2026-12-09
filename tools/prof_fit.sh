@@ -9,6 +9,7 @@ tag=$1; extra=$2; shift 2
 export DC_SCRATCH=${DC_SCRATCH:-/tmp/dc-profcpu-fit-$tag}
 set -a; . tools/nightly.env; set +a
 [ -n "$UNSET" ] && unset $UNSET
+[ -n "$MACROS_ADD" ] && MACROS="$MACROS $MACROS_ADD"      # whole-system macros besides nightly.env's (e.g. MACROS_ADD="SDR_SB=1")
 . tools/env.sh
 cm=""; for m in $CPU_MACROS $extra; do case " $CPU_DROP " in *" $m "*) continue;; esac; cm="$cm $m"; done
 export CPU_MACROS="$cm" NO_AUDIO=1
