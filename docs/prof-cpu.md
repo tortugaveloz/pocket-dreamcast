@@ -71,9 +71,9 @@ had never reached it.
 
 ## 5. Area
 
-CPU alone (`tools/cpu_vqm.sh`, synthesis estimate): 5,907 ALMs before; DIV4 +115, FPU overlap +16, the PREF trigger about +50: **about +180 ALMs, +63 ALUTs in the whole
-design** (26,645 -> 26,708 combinational ALUTs, the same recipe, `MAP_ONLY`). Whole system with the release recipe, `NO_AUDIO=1`: **17,414 - 17,522 ALMs (94 - 95 %)** in the fits of
-section 6, M10K 270 of 308 (88 %). The budget of +300 ALMs is not used up; the +33 M10K of the 64 KiB I-cache is what was refused.
+CPU alone (`tools/cpu_vqm.sh`, synthesis estimate): **5,907 -> 6,087 ALMs (+180), 8,045 -> 8,261 ALUTs (+216)**: DIV4 +115, FPU overlap +16, the PREF trigger about +50. The whole design
+(`MAP_ONLY`, the release recipe + `NO_AUDIO=1`) went 26,645 -> 26,708 combinational ALUTs (the synthesis of the rest moves a little between runs). Whole system in the fits of section 6:
+**17,414 - 17,522 ALMs (94 - 95 %)**, M10K 270 of 308 (88 %). The budget of +300 ALMs is not used up; the +33 M10K of the 64 KiB I-cache is what was refused.
 
 ## 6. Fits (`tools/prof_fit.sh`: `tools/nightly.env` + `NO_AUDIO=1`, the CPU as the netlist of `tools/cpu_vqm.sh`, `pocket_batch.sh`, router effort as the release)
 
