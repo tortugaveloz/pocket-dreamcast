@@ -99,12 +99,9 @@ module tsp_front #(
     output logic        out_shd,                // in a volume, and the polygon takes the shadow
     output logic        idle
 );
-`ifdef TP8
-    localparam int NS = 8;                      // (experiment, step 5 of docs/night-2026-12-10.md: the cache of the release before TP16)
-`else
-    localparam int NS = 16;                     // parameter-cache slots (the 240p build: SF3's 725 records a picture over 4166 triangle-tile pairs miss
-                                                // 2391 times with 8, 1250 with 16; the beats' RAMs are MLABs, 32 deep anyway)
-`endif
+    localparam int NS = 8;                      // parameter-cache slots (TP16's 16 are out, step 5 of docs/night-2026-12-10.md: JSR does not see the difference (its render is hidden behind
+                                                // the CPU's build phase), SF3's 725 records a picture over 4166 triangle-tile pairs miss 2391 times with 8 instead of 1250;
+                                                // the beats' RAMs are MLABs, 32 deep anyway)
     localparam int SW = $clog2(NS);
     localparam int PW = 114;                    // payload through the texel cache
 
