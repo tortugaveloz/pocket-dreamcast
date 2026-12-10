@@ -46,9 +46,9 @@ PowerVR's / the CPU's registers). Snapshots 5 s apart from guest second 30 to 20
 from about 54 s and the camera flies over the city until about 140 s (then the demo changes and Flycast's own rate halves). The flyover snapshots used:
 `snap5 snap7 snap9 snap11 snap13` = guest 55, 65, 75, 85, 95 s. `tools/snap_stub.py` makes the boot code of one snapshot, `sim/soc` `make snap` the bench
 (`tb_snap.cpp`, Verilator `--timing`, the whole console: SH-4 with caches, TA, GPU, sound block, SDRAM controller with its chip model, video memory as the
-timed PSRAM models), configured as the Pocket release (the macros of `tools/nightly.env`: `ICACHE_DM32 ICACHE_HASH DCACHE_EF DCACHE32 NOPF BHT1 GPU_TAF
+timed PSRAM models), configured as the Pocket release (since 2026-12-10 that is the build with no macro, docs/macros.md; the reports below name the macros it had then: `ICACHE_DM32 ICACHE_HASH DCACHE_EF DCACHE32 NOPF BHT1 GPU_TAF
 VID_XSHN=4 SPG_ADAPT RSCALE TC_BLK TP16`, the cuts `ISP_L1 GPU_NOMODVOL GPU_NOYUV GPU_NO888P GPU_NORCACHE AICA_NOFILT AICA_NONOISE AUD_HOLD AICA_NOLFO`,
-`CABLE_RGB`). A picture is the interval between two STARTRENDER events; with `SPG_ADAPT` JSR is on the console's own frame (V-blank every 16.68 ms).
+`CABLE_RGB`; `TC_BLK` is a macro of docs/macros.md, off by default). A picture is the interval between two STARTRENDER events; with `SPG_ADAPT` JSR is on the console's own frame (V-blank every 16.68 ms).
 
 Three things the first runs taught (each cost a long look):
 
@@ -85,7 +85,7 @@ logs into the picture rate, `tools/jsr_acct.py` into the accounting of section 3
 
 ```
 tools/jsr_bench.sh            # about 15 minutes on an idle machine: builds sim/soc/build_jsr_base, runs the 5 snapshots in parallel for 50 M clocks
-SNAPS="5 9 13" CYCLES=30000000 DEFS="+define+DMA_BURST" TAG=dma tools/jsr_bench.sh      # a change under test; logs in /tmp/jsr_dma
+SNAPS="5 9 13" CYCLES=30000000 DEFS="+define+TC_BLK" TAG=tcb tools/jsr_bench.sh      # a change under test (a macro of docs/macros.md); logs in /tmp/jsr_tcb
 ```
 
 prints one line: `JSR attract: 9.50 pictures/s (16 pictures, 105 ms each on average; ...; CPU build phase 95.1 ms + wait 9.7 ms ...)`. **For an A/B compare the build
@@ -107,8 +107,8 @@ The two are within 3 %; the snapshots at 75 and 85 s sit at 7 V-blanks, which on
 
 ## 2. NO_AUDIO: the sound taken out in layers
 
-Macro `NO_AUDIO` (pocket build: `NO_AUDIO=1` or `NO_AUDIO=2` in the environment of `tools/pocket_build.sh`; simulation: `+define+NO_AUDIO=1`, and for level 2 also
-`+define+NO_AUDIO_ARM=1`). The sound is put back by building without it.
+Macro `NO_AUDIO` (pocket build: `NO_AUDIO=1` in the environment of `tools/pocket_build.sh`; simulation: `+define+NO_AUDIO=1`). The sound is put back by building without it.
+(Level 2 of the measurements below, without the ARM7, was a macro `NO_AUDIO_ARM` that is no longer in the code.)
 
 | level | what is not built | area (synthesis of the release configuration, `MAP_ONLY`, area technique) | boots |
 |---|---|---|---|
@@ -295,11 +295,11 @@ scenes, 10.6 M now)**, 15 a second -3.1 M (-4.1 M), 20 a second -4.8 M (-5.8 M).
 4. 15 a second needs the CPU + TA time at 6.5 M clocks (-32 %) as well: C2 (a) and ISP L2 / area for it: not without removing something else from the device.
 5. 20 a second: C4 (dual issue) **plus** all of the above, or 30 % fewer instructions: not reachable at 100 MHz with this device; the user should know before the next agents start.
 
-## 6. The hardware probe `DBG_PROF` (what the Pocket can read)
+## 6. The hardware probe `DBG_OVERLAY=2` (what the Pocket can read)
 
-`DBG_PROF=1` in the environment of `tools/pocket_build.sh` (macro `DBG_PROF` of `dc_top`, `core_top` draws it) puts 128 squares of 8 x 8 pixels at the top left of the picture, four
+`DBG_OVERLAY=2` in the environment of `tools/pocket_build.sh` (macro `DBG_OVERLAY` of `dc_top`, `core_top` draws it; it was `DBG_PROF` before 2026-12-10) puts 128 squares of 8 x 8 pixels at the top left of the picture, four
 rows of 32, white = 1, most significant bit first: **16 fields of 8 bits**, each over a window of 2^27 clocks (1.342 s), the last window's figures shown. The probe needs the
-CPU's retirement counts: build the CPU netlist with `CPU_PCOUT=1 tools/cpu_vqm.sh` and the macro `CPU_PCOUT` (`dc_pocket` observes the CPU with `DBG_PROF`). Cost: about 60 registers
+CPU's retirement counts: build the CPU netlist with `CPU_PCOUT=1 tools/cpu_vqm.sh` (`tools/prof_fit.sh` does it with `DBG_OVERLAY` set; `dc_pocket` observes the CPU with the overlay). Cost: about 60 registers
 and 150 ALUTs (the counters are 17 bits, sampled every 256 clocks). `tools/profread.py <capture>...` decodes 1280 x 720 captures (a square is 24 x 24 pixels at x = 160 + 24 c,
 y = 24 r in the 240p core; `PROF_PX=12 PROF_PY=12` for a 480p one) and prints the fields as rates, fractions and CPI; give it several captures a second apart and it averages the
 distinct windows (the window number is field 0).
@@ -330,7 +330,7 @@ kept: the number to compare between a kit with and without sound); in the window
 ### 6.1 The fits, and what the coordinator does on the Pocket
 
 Whole-system fits of the release configuration (`tools/nightly.env`: the CPU as the netlist of `tools/cpu_vqm.sh` with `CPU_PCOUT=1`, the rest with the area technique, router effort as
-`tools/pocket_batch.sh`) + `NO_AUDIO=1` + `DBG_PROF=1` + the macro `CPU_PCOUT` (10 minutes a fit on this machine), seeds picked at random (a configuration gets 4 seeds):
+`tools/pocket_batch.sh`) + `NO_AUDIO=1` + `DBG_OVERLAY=2` (10 minutes a fit on this machine), seeds picked at random (a configuration gets 4 seeds):
 
 | tree | seed | ALMs | worst of the 16 analyses |
 |---|---|---|---|
@@ -353,7 +353,7 @@ CPU kept).
 
 ## 7. What was added (commits of branch `prof`)
 
-* `rtl/aica/aica_top.sv`, `rtl/soc/dc_sys.sv`'s `NO_AUDIO` (the resampler, in `pocket/target/core_top.sv`), `tools/pocket_build.sh` (`NO_AUDIO=1|2`, `DBG_PROF=1`).
+* `rtl/aica/aica_top.sv`, `rtl/soc/dc_sys.sv`'s `NO_AUDIO` (the resampler, in `pocket/target/core_top.sv`), `tools/pocket_build.sh` (`NO_AUDIO=1`, `DBG_OVERLAY=2`).
 * `rtl/soc/dc_top.sv`, `rtl/soc/dc_pocket.sv`, `pocket/target/core_top.sv`, `tools/profread.py`: the hardware probe (the `dbg_s` bus is 128 bits).
 * `sim/soc/tb_snap.cpp` (+ `Makefile` `SNAPCF`): `LISTINIT` event, `PIC2` line, `+idle=`, `+pctrace=`, a dense `+prof=` (the map made it 10 times slower), the probe's value in
   `DBG_PROF_TB` builds. `tools/snap_stub.py` `SKIP_ADST=1`.

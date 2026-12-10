@@ -18,6 +18,7 @@ set -a; . tools/nightly.env; set +a
 cm=""; for m in $CPU_MACROS $extra; do case " $CPU_DROP " in *" $m "*) continue;; esac; cm="$cm $m"; done
 export CPU_MACROS="$cm"
 check_macros "$MACROS $CPU_MACROS" || exit 2
+[ -n "$DBG_OVERLAY" ] && export CPU_PCOUT=1      # the overlays need the CPU netlist with the retiring pc
 echo "prof_fit $tag: CPU macros:$CPU_MACROS; macros:$MACROS; no audio=${NO_AUDIO:-0}; seeds $*"
 mkdir -p $DC_SCRATCH/vqm
 if [ -n "$VQM_REUSE" ]; then

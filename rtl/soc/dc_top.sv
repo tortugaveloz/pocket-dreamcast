@@ -187,8 +187,14 @@ module dc_top #(
         .irq_req(irq_req), .irq_lvl(irq_lvl), .irq_code(irq_code), .nmi_req(nmi_q), .irq_ack(irq_ack), .irq_ack_nmi(irq_ack_nmi), .sleeping(sleeping),
         .rd_req(rd_req), .rd_addr(rd_addr), .rd_addr_d(rd_addr_d), .rd_addr_i(rd_addr_i), .rd_burst_d(rd_burst_d), .rd_burst_i(rd_burst_i), .rd_pick_d(rd_pick_d),
         .rd_burst(rd_burst), .rd_ready(rd_ready), .rd_valid(rd_valid), .rd_data(rd_data), .rd_last(rd_last),
+`ifdef DBG_OVERLAY
+        .wr_req(wr_req), .wr_addr(wr_addr), .wr_data(wr_data), .wr_be(wr_be), .wr_burst(wr_burst), .wr_last(wr_last), .wr_ready(wr_ready),
+        .ret_n(ret_n), .dbg_pc(dbg_pc));
+    assign dbg_st = '0; assign trc_v = 1'b0; assign trc_pc = '0;      // (DBG_OVERLAY: the netlist is made by tools/cpu_vqm.sh with CPU_PCOUT=1, which gives the retiring pc)
+`else
         .wr_req(wr_req), .wr_addr(wr_addr), .wr_data(wr_data), .wr_be(wr_be), .wr_burst(wr_burst), .wr_last(wr_last), .wr_ready(wr_ready));
     assign ret_n = '0; assign dbg_pc = '0; assign dbg_st = '0; assign trc_v = 1'b0; assign trc_pc = '0;
+`endif
 `else
     sh4_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_cpu (
         .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0), .oc_inv(sb_nrm_in[14]),
