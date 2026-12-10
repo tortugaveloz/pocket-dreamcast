@@ -21,7 +21,7 @@ module sh4_fpu_divsqrt
   // special operands: a result code {0 computed, 1 qNaN, 2 infinity, 3 zero} with the sign s_r, and flags
   logic [2:0] ka, kb;
   logic [1:0] sp_c; logic [5:0] sp_fl; logic s_r;
-`ifndef NODIV4
+`ifdef DIV4
   // (DIV4: the operands' classes are registered when the operation is taken and the special result is decided in the first clock of the run, from those registers: the
   //  decision was a path from the FPU's operand register through the classification into the state and the special-result registers)
   logic [2:0] ka_q, kb_q; logic cls_p; logic sq_c, sg_c;
@@ -54,7 +54,7 @@ module sh4_fpu_divsqrt
     end
   end
 
-`ifndef NODIV4
+`ifdef DIV4
   typedef enum logic [1:0] {IDLE, RUN, FIN0, FIN} st_t;       // FIN0: the remainder's zero test (a register's output, not the end of the iteration's subtractors)
 `else
   typedef enum logic [1:0] {IDLE, RUN, FIN} st_t;
@@ -64,7 +64,7 @@ module sh4_fpu_divsqrt
   logic [1:0]  spc; logic [5:0] spf;
   logic [4:0]  cnt;
   logic [27:0] rem;
-`ifndef NODIV4
+`ifdef DIV4
   logic [27:0] q;                    // quotient (FDIV, 28 bits: the last one is only a sticky) or root (FSQRT, bits 25:0)
   logic [25:0] d3;                   // 3 * the divisor
 `else
@@ -75,7 +75,7 @@ module sh4_fpu_divsqrt
   logic signed [9:0] ex_r;
   assign busy = (st != IDLE);
 
-`ifndef NODIV4
+`ifdef DIV4
   // FDIV two quotient bits an iteration (14 iterations, 16 clocks with the load and the rounding; it was 29): X = 2R is compared with D, 2D and 3D by three
   // subtractors beside each other, the quotient digit is how many fit (what two restoring iterations make: bit-for-bit the same quotient and remainder), and
   // the new remainder is 2 * (X - digit * D).  FSQRT keeps the one-bit restoring iteration on the first subtractor (its borrow is the compare): the trial
@@ -113,7 +113,7 @@ module sh4_fpu_divsqrt
   logic        guard, sticky; logic [23:0] m24; logic signed [9:0] ex_f;
   always_comb begin
     if (!sq) begin
-`ifndef NODIV4
+`ifdef DIV4
       if (q[27]) begin m24 = q[27:4]; guard = q[3]; sticky = |q[2:0] | rem_nz; ex_f = ex_r; end
       else       begin m24 = q[26:3]; guard = q[2]; sticky = |q[1:0] | rem_nz; ex_f = ex_r - 10'sd1; end
 `else
@@ -132,7 +132,7 @@ module sh4_fpu_divsqrt
     else case (st)
       IDLE: if (in_v) begin
         sq <= in_sqrt; rm_r <= in_rm; s_q <= s_r;
-`ifndef NODIV4
+`ifdef DIV4
         ka_q <= ka; kb_q <= kb; sq_c <= in_sqrt; sg_c <= in_a[31]; cls_p <= 1'b1;
         cnt <= in_sqrt ? 5'd26 : 5'd14;
         d3 <= {2'b00, 1'b1, in_b[22:0]} + {1'b0, 1'b1, in_b[22:0], 1'b0};
@@ -140,7 +140,7 @@ module sh4_fpu_divsqrt
         cnt <= in_sqrt ? 5'd26 : 5'd27;
 `endif
         rem <= in_sqrt ? 28'd0 : {4'd0, 1'b1, in_a[22:0]};
-`ifndef NODIV4
+`ifdef DIV4
         q <= 28'd0;
 `else
         q <= 27'd0;
@@ -150,7 +150,7 @@ module sh4_fpu_divsqrt
         // sqrt: biased result exponent k + 127 = (ea + 127) >> 1 (E' = ea - 127 = 2k or 2k+1)
         if (in_sqrt) ex_r <= $signed({2'b00, ({1'b0, in_a[30:23]} + 9'd127) >> 1});
         else         ex_r <= $signed({2'b00, in_a[30:23]}) - $signed({2'b00, in_b[30:23]}) + 10'sd127;
-`ifndef NODIV4
+`ifdef DIV4
         st <= RUN;
 `else
         spc <= sp_c; spf <= sp_fl;
@@ -158,14 +158,14 @@ module sh4_fpu_divsqrt
 `endif
       end
       RUN: begin
-`ifndef NODIV4
+`ifdef DIV4
         rem <= rem_n; q <= sq ? {q[26:0], ge} : {q[25:0], dq}; rad <= {rad[23:0], 2'b00};
 `else
         rem <= rem_n; q <= {q[25:0], ge}; rad <= {rad[23:0], 2'b00};
         rem_nz <= nz_n;
 `endif
         cnt <= cnt - 5'd1;
-`ifndef NODIV4
+`ifdef DIV4
         if (cnt == 5'd1) st <= FIN0;
         if (cls_p) begin                          // the first clock: the special result (if any) is decided from the registered classes, and ends the run
           cls_p <= 1'b0; spc <= sp_c; spf <= sp_fl;
@@ -175,7 +175,7 @@ module sh4_fpu_divsqrt
         if (cnt == 5'd1) st <= FIN;
 `endif
       end
-`ifndef NODIV4
+`ifdef DIV4
       FIN0: begin rem_nz <= (rem != 28'd0); st <= FIN; end
 `endif
       FIN: begin                        // round and pack (or the special result)

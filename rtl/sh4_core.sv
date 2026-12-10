@@ -102,11 +102,7 @@ module sh4_core
   endfunction
   function automatic logic srw_of(input uop_t u);
     srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
-`ifdef FSCHG_SPEC
-           | (u.crw && u.cr == CR_FPSCR) | (u.fp && u.fop == F_RCHG);       // (FSCHG does not hold the decode: sz_d, below)
-`else
            | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG || u.fop == F_SCHG));
-`endif
   endfunction
   function automatic logic [2:0] mk_frf(input uop_t uu, input logic pr);
     logic dbl;
@@ -190,31 +186,14 @@ module sh4_core
   // a halfword that comes into DQ behind a branch that DEC predicts now or whose DEC prediction waits is on the wrong path: not predicted in DQ
   // (the DQ prediction acts before DEC's: a younger branch's would win; with BHT a forward BT / BF right after a BT / BF from a response)
   logic        dq_after_dp;
-`ifdef BHT1
   // (BHT1: one bit an entry, the last outcome, in two MLAB copies read without a clock (DQ's and DEC's reads): no counters to read back, no reset;
   // the 2-bit form's 64 x 2 registers and two 64-to-1 selections were about 220 LUTs)
   (* ramstyle = "MLAB, no_rw_check" *) logic bht_a [64];
   (* ramstyle = "MLAB, no_rw_check" *) logic bht_b [64];
-`ifdef BHT_RAND
-  // (simulation test, BHT_RAND: random predictions from an LFSR, to exercise every misprediction recovery)
-  logic [15:0] bht_lfsr = 16'hACE1;
-  always_ff @(posedge clk) bht_lfsr <= {bht_lfsr[14:0], bht_lfsr[15] ^ bht_lfsr[13] ^ bht_lfsr[12] ^ bht_lfsr[10]};
-  assign bht_q = bht_lfsr[0];
-  assign bht_d = dq_qp | bht_lfsr[7];
-`else
   assign bht_q = bht_a[fpc[6:1]];
   assign bht_d = dq_qp | bht_b[dq_pc[6:1]];
-`endif
 `ifndef SYNTHESIS
   initial for (int i = 0; i < 64; i++) begin bht_a[i] = 1'b0; bht_b[i] = 1'b0; end
-`endif
-`elsif BHT
-  logic [1:0]  bht [64];
-  assign bht_q = bht[fpc[6:1]][1];
-  assign bht_d = dq_qp | bht[dq_pc[6:1]][1];
-`else
-  assign bht_q = 1'b0;
-  assign bht_d = 1'b0;
 `endif
   logic [31:0] rr_e_tgt, rr_id_tgt, rp_pc, rp_ipc;    // rr_id_tgt: target of the DEC redirect
   logic [2:0]  rp_step;  logic rp_arm;
@@ -640,21 +619,11 @@ module sh4_core
   logic [11:0] dbg_br;
   assign dbg_br = {br_v & (e.u.bk == B_RTS), br_v & (e.u.bk == B_JMP || e.u.bk == B_JSR), br_v & (e.u.bk == B_BRAF || e.u.bk == B_BSRF || e.u.bk == B_BSR || e.u.bk == B_BRA), br_v & br_cond, e.u.dly, br_taken,
                    e.pred, e.va < e.pc, br_redir, 3'd0};
-`ifdef BHT1
   logic       bht_wv, bht_wt;  logic [5:0] bht_wa;
   always_ff @(posedge clk) begin
     bht_wv <= br_v & br_cond & ~rst_any; bht_wt <= br_taken; bht_wa <= e.pc[6:1];
     if (bht_wv) begin bht_a[bht_wa] <= bht_wt; bht_b[bht_wa] <= bht_wt; end
   end
-`elsif BHT
-  // the table's counters: a conditional branch's outcome in EX (registered first: the write is off the branch's path)
-  logic       bht_wv, bht_wt;  logic [5:0] bht_wa;
-  always_ff @(posedge clk) begin
-    bht_wv <= br_v & br_cond & ~rst_any; bht_wt <= br_taken; bht_wa <= e.pc[6:1];
-    if (bht_wv) bht[bht_wa] <= bht_wt ? (bht[bht_wa] == 2'd3 ? 2'd3 : bht[bht_wa] + 2'd1) : (bht[bht_wa] == 2'd0 ? 2'd0 : bht[bht_wa] - 2'd1);
-    if (rst_any) for (int i = 0; i < 64; i++) bht[i] <= 2'd1;
-  end
-`endif
   assign re_tgt   = br_taken ? br_tgt_act : br_fall;
 
   // multiplier
@@ -674,18 +643,6 @@ module sh4_core
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
   logic [87:0] fpu_xf;
   generate if (FPU) begin : g_fpu
-`ifdef FPU_VQM
-    // (the FPU as a mapped netlist synthesized on its own, tools/cpu_vqm.sh with CPU_FPU_AREA: the area technique for it, the balanced one for the rest of the CPU)
-    sh4_fpu_v fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(fpu_pser),
-               .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
-               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
-               .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
-               .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
-               .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
-               .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack));
-    assign fpu_dbg_hz = '0; assign fpu_dbg = '0; assign fpu_xf = '0;
-`else
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
                .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(fpu_pser),
                .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
@@ -694,7 +651,6 @@ module sh4_core
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
                .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
-`endif
   end else begin : g_nofpu
     assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0; assign fpu_hz = 1'b0; assign fpu_pser = 1'b0; assign fpu_dbg_hz = 4'd0;
     assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
@@ -847,89 +803,7 @@ module sh4_core
   assign trc_pc = m.pc;
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
   logic [10:0] fpu_dbg;
-`ifdef REPLAY_OBS
-  // simulation-only observation of the issue stage for tb_replay (stall-cause accounting); not part of any build
-  logic o_ibv, o_ibds, o_ibsq, o_dqv, o_iss, o_stall, o_blk, o_hzld, o_hzcr, o_hzmac, o_hzfp, o_hzmf, o_hzstm, o_hzsrr, o_hzshd, o_needds, o_rrany, o_rpwait, o_xbusy, o_slp, o_fpser, o_irqh;
-  logic [2:0] o_sqstep; logic [15:0] o_ibir; logic [31:0] o_ibpc;
-  logic o_rre, o_rri, o_rrd, o_rrq, o_rpv, o_qne, o_srwp, o_fpbusy, o_efl, o_mfl, o_efp; logic [3:0] o_fhz;
-  logic o_brr, o_brtk, o_brpred, o_brjmp; logic [3:0] o_brbk; logic [31:0] o_brpc; logic [15:0] o_prchk;
-  always_comb begin
-    o_ibv = ib0.v; o_ibds = ib0.ds; o_ibsq = ib0.sq; o_sqstep = ib0.sqstep; o_ibir = ib0.ir; o_ibpc = ib0.pc; o_dqv = dq_v;
-    o_iss = iss; o_stall = stall; o_blk = blk; o_hzld = hz_ld; o_hzcr = hz_cr; o_hzmac = hz_mac; o_hzfp = hz_fp;
-    o_hzmf = ib0.h_mf & e_ld; o_hzstm = ib0.h_stm & dw_full;
-    o_hzsrr = ib0.h_srr & ((e.v & (e.u.wr_t | e.u.wr_mq)) | (m.v & (m.t_we | m.mq_we)));
-    o_hzshd = ib0.h_shd & ((m_p1.en & shd_a_q) | shd_b_q);
-    o_needds = need_ds & ~dqds; o_rrany = rr_any; o_rpwait = rp_wait; o_xbusy = x_busy; o_slp = sleep_q; o_fpser = fp_ser_act; o_irqh = irq_hold;
-    o_rre = rr_e_v; o_rri = rr_i_v; o_rrd = rr_d_v; o_rrq = rr_q_v; o_rpv = rp_v; o_qne = (qc != '0); o_srwp = srw_pend; o_fpbusy = fpu_busy;
-    o_efl = e_fplong; o_mfl = m_fplong; o_efp = e_fp; o_fhz = fpu_dbg_hz;
-    o_brr = br_redir; o_brtk = br_taken; o_brpred = e.pred; o_brjmp = br_jump; o_brbk = e.u.bk; o_brpc = e.pc;
-  end
-`endif
-`ifdef DBG_AUDPC
-  // The probe of the last general exception, in turn (a 4-bit tag on top says which, 0.17 s each): EXPEVT, SPC, TEA, SSR (the registers keep the last exception's values)
-  logic [26:0] ph_c = 27'd0; always_ff @(posedge clk) ph_c <= ph_c + 27'd1;
-`ifdef PRSP
-  // The probe of Sonic Adventure's PRS decompressor (1ST_READ.BIN 0x8c04c5e0..0x8c04c676: r4 = the stream, r5 = where it goes): what the LAST call did.
-  //   A = the bytes it loaded from the stream (every load but the copy loop's at 0x8c04c63c): their sum (16 bits) and their count; B = the bytes the copy loop (0x8c04c63c)
-  //   loaded from the output: sum (16 bits); end = the address of the last store (0x8c04c5f6 literals, 0x8c04c640 copies). Each in turn with EXPEVT, 0.17 s apiece
-  //   (a 4-bit tag on top says which)
-  logic [24:0] cp_end = 25'd0; logic [15:0] cp_as = 16'd0, cp_bs = 16'd0; logic [20:0] cp_an = 21'd0;
-  wire  cp_ok = ok & ~miss & m.v;
-  wire  cp_in = m.pc[31:12] == 20'h8c04c;
-  // (the loaded byte and what it is are registered first, the sums use them a clock later: the load data comes out of a long mux)
-  logic [7:0] cq_b = 8'd0; logic [1:0] cq_k = 2'd0;       // 0 nothing, 1 the first stream byte, 2 a stream byte, 3 a copy-source byte
-  always_ff @(posedge clk) begin
-    cq_b <= ld_val[7:0]; cq_k <= 2'd0;
-    if (cp_ok && m.ld) begin
-      if (m.pc == 32'h8c04c5e8) cq_k <= 2'd1;
-      else if (cp_in && m.pc[11:0] == 12'h63c) cq_k <= 2'd3;
-      else if (cp_in && m.pc[11:0] >= 12'h5f4 && m.pc[11:0] <= 12'h66c) cq_k <= 2'd2;
-    end
-    case (cq_k)
-      2'd1: begin cp_as <= {8'd0, cq_b}; cp_an <= 21'd1; cp_bs <= 16'd0; end
-      2'd2: begin cp_as <= cp_as + {8'd0, cq_b}; cp_an <= cp_an + 21'd1; end
-      2'd3: cp_bs <= cp_bs + {8'd0, cq_b};
-      default: ;
-    endcase
-    if (cp_ok && m.st && cp_in && (m.pc[11:0] == 12'h5f6 || m.pc[11:0] == 12'h640)) cp_end <= m.ea[24:0];
-  end
-`ifdef PRSK
-  // PRSK: the figures of the call that writes 0x0C920000 (the level stream of Sonic Adventure: 1.16 MB to 2.1 MB) are kept (ck_*) when the next call starts, as well as the last call's
-  logic [24:0] cp_dst = 25'd0, ck_end = 25'd0; logic [15:0] ck_as = 16'd0, ck_bs = 16'd0; logic [20:0] ck_an = 21'd0; logic cp_arm = 1'b0;
-  always_ff @(posedge clk) begin
-    if (cp_ok && m.ld && m.pc == 32'h8c04c5e8) begin
-      cp_arm <= 1'b1;
-      if (cp_dst == 25'h0920000) begin ck_end <= cp_end; ck_as <= cp_as; ck_bs <= cp_bs; ck_an <= cp_an; end
-    end
-    if (cp_ok && m.st && cp_in && (m.pc[11:0] == 12'h5f6 || m.pc[11:0] == 12'h640) && cp_arm) begin cp_dst <= m.ea[24:0]; cp_arm <= 1'b0; end
-  end
-  // in turn, 0.17 s each: 0..3 the kept call (end, stream sum, count, copy sum), 4 EXPEVT, 5..7 the last call (end, stream sum, count)
-  always_comb case (ph_c[26:24])
-    3'd0:    dbg_st = {4'd0, 7'd0, ck_end};
-    3'd1:    dbg_st = {4'd1, 16'd0, ck_as};
-    3'd2:    dbg_st = {4'd2, 11'd0, ck_an};
-    3'd3:    dbg_st = {4'd3, 16'd0, ck_bs};
-    3'd4:    dbg_st = {4'd5, 20'd0, reg_expevt};
-    3'd5:    dbg_st = {4'd8, 7'd0, cp_end};
-    3'd6:    dbg_st = {4'd9, 16'd0, cp_as};
-    default: dbg_st = {4'd10, 11'd0, cp_an};
-  endcase
-`else
-  // in turn, 0.17 s each, a 4-bit tag on top: 0 last store address, 1 stream sum, 2 stream count, 3 copy-source sum, 5 EXPEVT
-  always_comb case (ph_c[26:24])
-    3'd0:       dbg_st = {4'd0, 7'd0, cp_end};
-    3'd1:       dbg_st = {4'd1, 16'd0, cp_as};
-    3'd2:       dbg_st = {4'd2, 11'd0, cp_an};
-    3'd3, 3'd4: dbg_st = {4'd3, 16'd0, cp_bs};
-    default:    dbg_st = {4'd5, 20'd0, reg_expevt};
-  endcase
-`endif
-`else
-  always_comb dbg_st = {4'd5, 20'd0, reg_expevt};     // (the PRS probe is built with PRSP=1)
-`endif
-`else
   assign dbg_st = {fpu_dbg, fpu_busy, hz_fp, ib0.v, dq_v, e_fp, m_fplong, pipe_empty, hz_ld, hz_cr, hz_mac, hz_misc, blk, sleeping, 8'd0};
-`endif
 
   // =====================================================================================
   //  exceptions, interrupts, reset sequence
@@ -978,11 +852,7 @@ module sh4_core
   always_ff @(posedge clk) rh_r <= replay_hold;
   // The replayed instruction is fetched and decoded again at once (the redirect of rp_v) and waits in the issue register until the memory side
   // lets go (rp_wait holds only the issue): Chaos 0 snapshots -1 % of the CPU's clocks. Macro RP_LATE: the re-fetch starts when replay_hold drops
-`ifdef RP_LATE
-  localparam bit RPE = 1'b0;
-`else
   localparam bit RPE = 1'b1;
-`endif
   wire         rp_fe = rp_wait & ~RPE;    // the front end waits for the replay
   logic        fe_redir, tgt_fault, credit, iaerr_seq, pz_seq, resp_ok, pzw, dec_take;
   logic [31:0] tgt_f;
@@ -1070,30 +940,7 @@ module sh4_core
   assign dq_load_nx  = ~fe_redir & (dql0 | (dql1 & ~irq_hold & ~stall));
   // the queue count for both values of the (late) response flag, selected last
   // ... and for both values of 'iss' (where no redirect or exception start is acting: the branch that updates qc)
-`ifdef FSCHG_SPEC
-  // FSCHG_SPEC (off: measured -0.1 ms of the build phase, not worth the decode-path risk, docs/prof-cpu.md): FSCHG without holding the decode: the instructions after it are decoded with the SZ it makes, from a copy (sz_d) that is toggled as an FSCHG goes into the
-  // issue register; the FPU's own SZ follows when the FSCHG executes. After anything that can have thrown a decoded FSCHG away (a redirect, an exception, a replay) or that
-  // changes FPSCR in a way the copy does not follow (every SR / FPSCR writer), the copy is not trusted (sz_ok = 0: the decode waits) until no FSCHG / SR / FPSCR writer is in
-  // the issue register, EX or MEM, and it is loaded from the FPU's SZ again; that takes a clock or two, less than the refill after the redirect that caused it.
-  logic sz_d, fsw_pend;
-  assign fp_sz_d  = sz_d;
-  assign fsw_pend = (ib0.v & ib0.fsw) | (e.v & e.fsw) | (m.v & m.fsw);
-  always_ff @(posedge clk) begin
-    if (rst_any) begin sz_d <= 1'b0; sz_ok <= 1'b0; end
-    else if (x_start | rp_v | fe_redir) sz_ok <= 1'b0;
-    else if (dec_take_nx && d_ent.srw) sz_ok <= 1'b0;
-    else if (dec_take_nx && d_ir == 16'hF3FD) sz_d <= ~sz_d;                                  // FSCHG
-    else if (!sz_ok && !srw_pend && !fsw_pend) begin sz_d <= fp_sz; sz_ok <= 1'b1; end
-  end
-`ifdef VERILATOR
-  // the copy equals the FPU's SZ with the FSCHGs still on their way applied (checked where the decode uses it)
-  always_ff @(posedge clk) if (!rst_any && sz_ok && dq_v && dec_take_nx && !x_start && !rp_v && !fe_redir &&
-                               (sz_d != (fp_sz ^ (ib0.v & ib0.fsw) ^ (e.v & e.fsw & ~e_kill) ^ (m.v & m.fsw))))
-    $error("sz_d disagrees with the FPU's SZ: %b %b ib0 %b e %b m %b", sz_d, fp_sz, ib0.v & ib0.fsw, e.v & e.fsw & ~e_kill, m.v & m.fsw);
-`endif
-`else
   assign fp_sz_d = fp_sz; assign sz_ok = 1'b1;
-`endif
   logic dt_base, dc_i0, dc_i1;  logic [QB:0] qc_00, qc_01, qc_10, qc_11;      // qc_<response><iss>
   assign dt_base = dq_v & ~srw_pend & sz_ok & ~x_busy & ~rp_fe & ~rp_v;
   assign dc_i0 = ~dq_v | (dt_base & ~ib0.v & d_last);
@@ -1123,13 +970,7 @@ module sh4_core
   assign ld_pz = byp ? 1'b0 : q_pz[qh];
   assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
   // (from the queue only: a halfword that comes straight from a response is predicted in DEC)
-`ifdef BHT1
   assign dq_after_dp = (dec_take & d_ent.pred & ~dec_ds & ~dq_qp) | rr_d_v;
-`elsif BHT
-  assign dq_after_dp = (dec_take & d_ent.pred & ~dec_ds & ~dq_qp) | rr_d_v;
-`else
-  assign dq_after_dp = 1'b0;
-`endif
   assign pq = BP & (qc != '0) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start & ~q_pz[qh] & ~ld_ds &
               ((q_h[qh][15:8] == 8'h89) | (q_h[qh][15:8] == 8'h8B)) & ((q_h[qh][7] & ~(&q_h[qh][6:1])) | bht_q) & ~dq_after_dp;
   always_comb begin
@@ -1270,9 +1111,6 @@ module sh4_core
           2'd0, 2'd1: begin
             spc <= x_spcv; ssr_r <= {sr_md, sr_rb, sr_bl, sr_fd, sr_m, sr_q, sr_imask, sr_s, sr_t}; sgr <= bvr;
             if (x_kind == 2'd0) reg_expevt <= x_code; else reg_intevt <= x_code;
-`ifdef DBG_AUDPC
-            if (x_kind == 2'd0) begin end   // (the probe's last-exception registers are gone: the cause is known)
-`endif
             sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1;
           end
           default: begin

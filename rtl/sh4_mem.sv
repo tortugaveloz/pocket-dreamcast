@@ -86,11 +86,7 @@ module sh4_dcache (
   // ---------------------------------------------------------------- control registers
   logic [31:0] ccr; logic [4:2] qacr0, qacr1;       // (QACR0/1: only the AREA field, bits 4:2, is kept; the reserved bits read 0)
   logic        ccr_oce;
-`ifdef NOOC
-  assign ccr_oce = 1'b0;                       // (experiment) the operand cache never caches
-`else
   assign ccr_oce = ccr[0];
-`endif
   logic        ccr_ora, ccr_oix;
   assign ccr_ora = ccr[5];
   assign ccr_oix = ccr[7];
@@ -137,11 +133,7 @@ module sh4_dcache (
   logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
                                             // CCR.OCI sweep (no miss then) bits 13:5 count the lines
   // DCACHE32: 32 KiB, direct mapped (1024 lines: the index is address bits 14:5; the tag keeps bits 28:14, bit 14 being then the index's own)
-`ifdef DCACHE32
   localparam int IW = 10;
-`else
-  localparam int IW = 9;
-`endif
   localparam int IH = IW + 4;                 // the index's top address bit
   logic [IW-1:0] fill_idx; logic [14:0] fill_tag; logic [1:0] beat;
   assign fill_idx = ms_a[IH:5]; assign fill_tag = ms_a[28:14];
@@ -304,11 +296,7 @@ module sh4_dcache (
   // prefetch (its victim invalidated first, made valid at the end only if no store / OCBI touched the line and no beat was lost to a store that wanted
   // the data port) and releases the core as soon as that beat is written: the replayed load is served from the beats already in (fill_hit), hits to
   // other lines are served meanwhile.
-`ifdef DCACHE_EF
   localparam bit EF_EN = 1'b1;
-`else
-  localparam bit EF_EN = 1'b0;
-`endif
   logic ef, lf;
 `ifdef PF_ALL
   assign ef = EF_EN && kind_fill && !kind_pf;                                  // (simulation: the tests' memory is not at 0x0C000000)
@@ -349,11 +337,7 @@ module sh4_dcache (
   // a store or OCBI to the line being prefetched (by the index alone: one to another line of that index spoils the fill too, which only costs a refetch)
   assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || ocbi_commit) && (w_addr[IH:5] == ms_a[IH:5]);
   assign pf_bad_eff = pf_bad || pf_beat_lost || pf_same;
-`ifdef PF_NOVALID
-  assign pf_last_ok = !kind_pf && (!lf || !pf_bad_eff);       // (experiment: a prefetch never makes its line valid)
-`else
   assign pf_last_ok = !lf || !pf_bad_eff;
-`endif
   assign other_tag_w = (ocbi_commit && st_hit) || (st_commit && w_oaa);
   // A store or OCBI that reads the tags (in EX) before a prefetch's last beat and commits (in MEM) right after it, to that line, saw it invalid: it updated nothing, so the line is
   // invalidated again in that clock.
@@ -393,56 +377,13 @@ module sh4_dcache (
 `else
   localparam bit PF_ANY = 1'b0;
 `endif
-`ifdef NOPF
   localparam bit PF_EN = 1'b0;                  // no next-line prefetch (area: docs/cpu-perf.md, merge section)
-`else
-  localparam bit PF_EN = 1'b1;
-`endif
   // The game's own PREF @Rn of a cacheable main-RAM address names the line as the prefetch candidate (the machinery of the next-line prefetch, which NOPF leaves off:
   // the release has only this trigger; NOPREF takes it away too)
 
   assign trig_b = PF_EN && m_mv && serve && cacheable && tag_hit && pfb_q && (PF_ANY || ea_q[28:26] == 3'b011);
 
 
-`ifdef PF_DEBUG
-`ifdef PF_DEBUG_JSR
-  localparam logic [4:0] SHB = 5'd12;           // (a game's main RAM: 0x0C000000-0x0CFFFFFF)
-`else
-  localparam logic [4:0] SHB = 5'd0;
-`endif
-  longint unsigned cyc_d = 0;
-  logic [31:0] shw [1<<22]; logic shv [1<<22];
-  always_ff @(posedge clk) begin
-    cyc_d <= cyc_d + 1;
-    if (!rst) begin
-      if (st == S_RD && kind_pf && pf_inval) $display("%0d PF inval idx %h line %h", cyc_d, ms_a[13:5], ms_a[28:5]);
-      if (st == S_IDLE && pf_v && pf_rdy && !oci_pend && wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req) $display("%0d PF start line %h", cyc_d, pf_a);
-      if (fill_w && rd_valid) $display("%0d FILL beat %0d line %h pf=%0d rd_last=%0d lost=%0d data %h", cyc_d, beat, ms_a[28:5], kind_pf, rd_last, pf_beat_lost, rd_data);
-      if (st_commit) $display("%0d STORE %h data %h be %h hit %0d", cyc_d, w_addr, w_data, w_be, st_hit);
-      if (m_mv && serve && cacheable) $display("%0d LOADHIT %h data %h tag_hit %0d pfb %0d", cyc_d, ea_q, m_rdata, tag_hit, pfb_q);
-      if (m_miss && cacheable) $display("%0d LOADMISS %h busy %0d st %0d", cyc_d, ea_q, busy, st);
-      if (tag_we) $display("%0d TAGW idx %h data %h", cyc_d, tag_wa, tag_wd);
-      if (ocbi_commit) $display("%0d OCBI %h", cyc_d, w_addr);
-      // shadow memory (words, low 16 MB), from stores and fills
-      if (st_commit && !w_p4 && w_addr[28:24] == SHB) begin
-        for (int b = 0; b < 4; b++) if (w_be[b] && shv[w_addr[23:2]]) shw[w_addr[23:2]][8*b +: 8] <= w_data[8*b +: 8];
-        if (w_be == 4'hF) begin shv[w_addr[23:2]] <= 1'b1; shw[w_addr[23:2]] <= w_data; end
-      end
-      if (fill_w && rd_valid && ms_a[28:24] == SHB) begin
-        for (int h = 0; h < 2; h++) begin
-          logic [31:0] wv; logic [21:0] a2; wv = h ? rd_data[63:32] : rd_data[31:0]; a2 = {ms_a[23:5], beat, 1'(h)};
-          if (shv[a2]) begin if (shw[a2] !== wv) $display("%0d *** FILL STALE: line %h beat %0d word %0d: memory %h shadow %h (pf=%0d)", cyc_d, ms_a[28:5], beat, h, wv, shw[a2], kind_pf); end
-          else begin shv[a2] <= 1'b1; shw[a2] <= wv; end
-        end
-      end
-      if (m_mv && serve && cacheable && !conflict && ea_q[28:24] == SHB && shv[ea_q[23:2]] && (({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q)) !== shw[ea_q[23:2]])
-        $display("%0d *** LOAD WRONG %h: cache %h shadow %h", cyc_d, ea_q, (({32{sel_ev}} & ev_q) | ({32{sel_od}} & od_q)), shw[ea_q[23:2]]);
-    end
-  end
-`endif
-`ifdef OAA_TRACE
-  always_ff @(posedge clk) if (!rst && st_commit && w_oaa) $display("OAA store %h data %h", w_addr, w_data);
-`endif
   // ---------------------------------------------------------------- bus
   logic [1:0] sq_k;
   always_comb
@@ -551,7 +492,7 @@ module sh4_dcache (
       if (!dm_v) dm_a <= ea_m;                                                       // (the address follows the load in MEM until one is queued: no tag compare in its enable; dm_a is looked at only while dm_v is set)
       if (m_miss && cacheable && !tag_hit && !conflict && kind_pf && st != S_IDLE && !dm_v) dm_v <= 1'b1;
       if (trig_b) begin pf_v <= 1'b1; pf_a <= ea_q[28:5] + 24'd1; pf_rdy <= 1'b0; end                      // (the first use of a prefetched line)
-`ifndef NOPREF
+`ifdef PREF
       if (pref_commit && !w_sq && !w_p4 && w_cacheable && (PF_ANY || w_addr[28:26] == 3'b011)) begin pf_v <= 1'b1; pf_a <= w_addr[28:5]; pf_rdy <= 1'b0; end   // (the game's PREF of a cacheable line)
 `endif
       // miss machine
