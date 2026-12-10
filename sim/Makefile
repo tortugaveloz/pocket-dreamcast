@@ -4,7 +4,8 @@ VERILATOR ?= $(HOME)/local/usr/bin/verilator
 export VERILATOR_ROOT ?= $(HOME)/local/usr/share/verilator
 RTLT = ../rtl/sh4_mem.sv ../rtl/sh4_top.sv
 RTL = ../rtl/sh4_pkg.sv ../rtl/sh4_fp_pkg.sv ../rtl/sh4_decode.sv ../rtl/sh4_alu.sv ../rtl/sh4_mul.sv ../rtl/sh4_regfile.sv ../rtl/sh4_fwd.sv ../rtl/sh4_fpu_fma.sv ../rtl/sh4_fpu_divsqrt.sv ../rtl/sh4_fpu_misc.sv ../rtl/sh4_fpu_dot.sv ../rtl/sh4_fpu_trigrom.sv ../rtl/sh4_fpu_trig.sv ../rtl/sh4_fpu.sv ../rtl/sh4_core.sv
-VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2
+VEXTRA ?=                                 # extra defines, e.g. +define+DIV4 +define+PREF +define+FPUOV (docs/macros.md)
+VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 $(VEXTRA)
 
 all: build_s/Vsh4_core build_t/Vsh4_top
 
