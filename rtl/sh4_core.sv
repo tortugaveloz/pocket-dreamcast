@@ -434,12 +434,21 @@ module sh4_core
     e_n.fcl = (ib0.fc == 3'd2) ? (fpu_pser ? 2'd0 : 2'd2) : (ib0.fc == 3'd1) ? 2'd1 : 2'd0;
     e_n.fkd = (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC) ? 2'd1 : (u.fop == F_FLOAT || u.fop == F_FTRC) ? 2'd2 : 2'd0;
     e_n.fmo = (u.fop == F_ADD) ? 2'd0 : (u.fop == F_SUB) ? 2'd1 : (u.fop == F_MUL) ? 2'd2 : 2'd3;
+`ifdef FPUSHARE
+    e_n.ftr = (u.fop == F_FTRC) | (u.fop == F_FLOAT);        // (FLOAT runs on the FMA unit: for it the bit says FLOAT, the FPU's in_fl)
+`else
     e_n.ftr = (u.fop == F_FTRC);
+`endif
     e_n.fxq = iss & u.fp & ~((ib0.fc == 3'd1) | ((ib0.fc == 3'd2) & ~fpu_pser));
     e_n.fov = ib0.f_ov;
     e_n.fsw = ib0.fsw;
+`ifdef FPUSHARE
+    e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT);
+    e_n.fsm = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FTRC);
+`else
     e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC);
     e_n.fsm = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FLOAT || u.fop == F_FTRC);
+`endif
     // address generation operands are arranged here so that the load / store unit adds two registered-select values:
     // base = register / GBR / zero, index = R0 / displacement / minus size / zero, store data from R0 when asked
     e_n.va = (ib0.agb == 2'd1) ? gbr : (ib0.agb == 2'd2) ? 32'd0 : bva;

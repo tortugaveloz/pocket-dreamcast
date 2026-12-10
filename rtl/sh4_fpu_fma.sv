@@ -25,11 +25,25 @@ module sh4_fpu_fma
   input  logic [31:0] in_c,
   input  logic        in_rm,      // 0 nearest even, 1 toward zero
   input  logic        in_dn,
+`ifdef FPUSHARE
+  input  logic        in_fl,      // FLOAT (docs/fpushare.md): in_i, an integer, is converted; in_a / in_b / in_c are ignored (in_op = 3, in_chain = 0)
+  input  logic [31:0] in_i,
+`endif
   output logic        out_v,
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
   localparam int CHAIN_D = 4;     // cycles between two steps of one inner product (R3 of a step uses R7 of the previous)
+  // FLOAT through the datapath (FPUSHARE): the integer x is the exact sum of C = its unsigned 32-bit pattern (exponent 158: the pattern's bit 31 has
+  // the weight 2^31, no hidden bit, positioned at bits 47:16 of the 48-bit field) and the product P = -2^32 * 1.0 when x < 0 (zero otherwise).
+  // The adder is exact, the normaliser and the rounder are the datapath's: nothing of the integer-to-float conversion is built twice.
+`ifdef FPUSHARE
+  wire        fl = in_fl;
+  wire [31:0] ii = in_i;
+`else
+  wire        fl = 1'b0;
+  wire [31:0] ii = 32'd0;
+`endif
 
   // ---------------------------------------------------------------- R1: unpack, special operands
   logic [31:0] pa, pb, cc;
@@ -54,31 +68,33 @@ module sh4_fpu_fma
   logic        v1, rm1, sp1, sc1; logic [1:0] ch1;
   // the operands' special-value flags (exponent 0, exponent 255, fraction 0, fraction bit 22), each a shallow function of its operand: the kinds and
   // the summary (in2, pz2, cz2) are made from them in R2 (timing: in_op -> operand order -> kind -> summary was a long path into R1)
-  logic [3:0]  fa1, fb1, fc1; logic dn1, hc1;
-  logic [9:0]  ep1; logic [7:0] ec1; logic [23:0] ma1, mb1, mc1;
+  logic [3:0]  fa1, fb1, fc1; logic dn1, hc1, fl1;
+  logic [9:0]  ep1; logic [7:0] ec1; logic [23:0] ma1, mb1, mc1; logic [7:0] ml1;
   always_ff @(posedge clk) begin
     v1 <= in_v & ~rst; ch1 <= in_chain; rm1 <= in_rm;
-    sp1 <= pa[31] ^ pb[31]; sc1 <= cc[31];
-    fa1 <= {pa[30:23] == 8'h00, pa[30:23] == 8'hFF, pa[22:0] == 23'd0, pa[22]};
-    fb1 <= {pb[30:23] == 8'h00, pb[30:23] == 8'hFF, pb[22:0] == 23'd0, pb[22]};
-    fc1 <= {cc[30:23] == 8'h00, cc[30:23] == 8'hFF, cc[22:0] == 23'd0, cc[22]};
-    dn1 <= in_dn; hc1 <= has_c;
+    sp1 <= fl ? ii[31] : pa[31] ^ pb[31]; sc1 <= ~fl & cc[31];                 // (FLOAT: P is negative for a negative integer, C is the positive pattern)
+    fa1 <= fl ? (ii[31] ? 4'b0000 : 4'b1010) : {pa[30:23] == 8'h00, pa[30:23] == 8'hFF, pa[22:0] == 23'd0, pa[22]};   // (FLOAT: P normal / zero, C normal)
+    fb1 <= fl ? 4'b0000 : {pb[30:23] == 8'h00, pb[30:23] == 8'hFF, pb[22:0] == 23'd0, pb[22]};
+    fc1 <= fl ? 4'b0000 : {cc[30:23] == 8'h00, cc[30:23] == 8'hFF, cc[22:0] == 23'd0, cc[22]};
+    dn1 <= in_dn; hc1 <= has_c | fl; fl1 <= fl;
     ep1 <= {2'b00, pa[30:23]} + {2'b00, pb[30:23]} - 10'd127;
     ec1 <= cc[30:23];
     // zero operands have zero mantissas: a zero product or a missing addend then adds nothing in the datapath
-    ma1 <= (pa[30:23] == 8'd0) ? 24'd0 : {1'b1, pa[22:0]}; mb1 <= (pb[30:23] == 8'd0) ? 24'd0 : {1'b1, pb[22:0]};   // (a denormal: zero, or an E error)
-    mc1 <= (~has_c || cc[30:23] == 8'd0) ? 24'd0 : {1'b1, cc[22:0]};
+    ma1 <= fl ? {ii[31], 23'd0} : (pa[30:23] == 8'd0) ? 24'd0 : {1'b1, pa[22:0]};   // (a denormal: zero, or an E error)
+    mb1 <= fl ? 24'h800000 : (pb[30:23] == 8'd0) ? 24'd0 : {1'b1, pb[22:0]};
+    mc1 <= fl ? ii[31:8] : (~has_c || cc[30:23] == 8'd0) ? 24'd0 : {1'b1, cc[22:0]};
+    ml1 <= fl ? ii[7:0] : 8'd0;
   end
 
   // ---------------------------------------------------------------- R2: product
   logic        v2, rm2, sp2, sc2, pz2, cz2; logic [1:0] ch2; logic [7:0] in2;
-  logic [9:0]  ep2; logic [7:0] ec2; logic [23:0] mc2; logic [47:0] pm2;
+  logic [9:0]  ep2; logic [7:0] ec2; logic [23:0] mc2; logic [7:0] ml2; logic [47:0] pm2;
   always_ff @(posedge clk) begin
     v2 <= v1 & ~rst; ch2 <= ch1; rm2 <= rm1; sp2 <= sp1; sc2 <= sc1;
     pz2 <= (ka2 == 3'd0) || (kb2 == 3'd0);
     cz2 <= ~hc1 || (kc2 == 3'd0);
     in2 <= info_merge(term_info(ka2, kb2, sp1), hc1 ? term_info(kc2, 3'd1, sc1) : INFO_NONE);
-    ep2 <= ep1; ec2 <= ec1; mc2 <= mc1;
+    ep2 <= fl1 ? 10'd159 : ep1; ec2 <= fl1 ? 8'd158 : ec1; mc2 <= mc1; ml2 <= ml1;
     pm2 <= ma1 * mb1;
   end
 
@@ -90,7 +106,7 @@ module sh4_fpu_fma
     pn  = pm2[47] ? pm2 : {pm2[46:0], 1'b0};
     epn = $signed(ep2) + $signed({9'd0, pm2[47]});
     if (ch2[1]) begin cn = acc_m; ecn = acc_e; scn = acc_s; czn = acc_z; inn = info_merge(in2, acc_i); end
-    else        begin cn = {mc2, 24'd0}; ecn = $signed({2'b00, ec2}); scn = sc2; czn = cz2; inn = in2; end
+    else        begin cn = {mc2, ml2, 16'd0}; ecn = $signed({2'b00, ec2}); scn = sc2; czn = cz2; inn = in2; end
     // both exponent differences for both cases of the product normalisation, selected afterwards
     e0 = ecn - $signed(ep2); e1 = ecn - $signed(ep2) - 10'sd1;   // C - P
     f0 = $signed(ep2) - ecn; f1 = $signed(ep2) + 10'sd1 - ecn;   // P - C

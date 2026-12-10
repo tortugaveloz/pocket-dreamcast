@@ -458,7 +458,11 @@ package sh4_pkg;
       case (u.fop)
         F_ADD, F_SUB, F_MUL: begin rn = 1'b1; rm = 1'b1; wn = 1'b1; ws = 3'd3; end
         F_MAC:   begin rn = 1'b1; rm = 1'b1; r0 = 1'b1; wn = 1'b1; ws = 3'd3; mac = 1'b1; end
+`ifdef FPUSHARE
+        F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 3'd3; end      // (on the FMA unit: the write slot of FADD)
+`else
         F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 3'd4; end
+`endif
         F_CMPEQ, F_CMPGT: begin rn = 1'b1; rm = 1'b1; end
         F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 3'd4; end
         F_DIV:   begin rn = 1'b1; rm = 1'b1; wn = 1'b1; end      // (no write slot: a background result takes the port when it is free)

@@ -3,6 +3,59 @@
 //   R2  FLOAT: leading-zero count and normalising shift; FTRC: the right shift (truncation) and the sign
 //   R3  FLOAT: rounding and packing; FTRC: saturation; result select
 // FTRC: out of range / infinity / NaN saturate with V (manual 10.46); denormal inputs convert by value (to 0).
+`ifdef FPUSHARE
+// FPUSHARE: FLOAT runs on the FMA unit (sh4_fpu_fma, in_fl: docs/fpushare.md); this unit is FTRC alone (in_op is ignored).
+module sh4_fpu_misc
+  import sh4_fp_pkg::*;
+(
+  input  logic        clk,
+  input  logic        rst,
+  input  logic        in_v,
+  input  logic        in_op,     // (unused: FTRC only)
+  input  logic [31:0] in_a,
+  input  logic        in_rm,     // (unused: FTRC truncates)
+  output logic        out_v,
+  output logic [31:0] out_res,
+  output logic [5:0]  out_flags
+);
+  // ---------------------------------------------------------------- R1: classification, mantissa and shift amount
+  logic        v1, fs1; logic [31:0] m1; logic [4:0] sa1; logic [2:0] cls1;
+  logic [30:0] mg;
+  always_comb mg = in_a[30:0];
+  always_ff @(posedge clk) begin
+    v1 <= in_v & ~rst; fs1 <= in_a[31];
+    m1  <= {1'b1, in_a[22:0], 8'd0};
+    sa1 <= 5'(8'd158 - in_a[30:23]);
+    // class: 0 NaN, 1 too big (+inf), 2 too small (-inf, NaN), 3 below one, 4 in range
+    if (!in_a[31] && mg > 31'h7F800000)      cls1 <= 3'd0;
+    else if (!in_a[31] && mg > 31'h4EFFFFFF) cls1 <= 3'd1;
+    else if (in_a[31] && mg > 31'h4F000000)  cls1 <= 3'd2;
+    else if (in_a[30:23] < 8'd127)           cls1 <= 3'd3;
+    else                                     cls1 <= 3'd4;
+  end
+  // ---------------------------------------------------------------- R2: the right shift (truncation), then the sign
+  logic        va, fsa; logic [31:0] ta; logic [2:0] clsa;
+  always_ff @(posedge clk) begin
+    va <= v1 & ~rst; fsa <= fs1; clsa <= cls1; ta <= m1 >> sa1;
+  end
+  logic        v2; logic [31:0] r2; logic [2:0] cls2;
+  always_ff @(posedge clk) begin
+    v2 <= va & ~rst; cls2 <= clsa;
+    r2 <= fsa ? (~ta + 32'd1) : ta;
+  end
+  // ---------------------------------------------------------------- R3: saturation
+  always_ff @(posedge clk) begin
+    out_v <= v2 & ~rst;
+    out_flags <= 6'd0;
+    case (cls2)
+      3'd0, 3'd2: begin out_res <= 32'h80000000; out_flags[FV] <= 1'b1; end
+      3'd1:       begin out_res <= 32'h7FFFFFFF; out_flags[FV] <= 1'b1; end
+      3'd3:       out_res <= 32'd0;
+      default:    out_res <= r2;
+    endcase
+  end
+endmodule
+`else
 module sh4_fpu_misc
   import sh4_fp_pkg::*;
 (
@@ -69,6 +122,7 @@ module sh4_fpu_misc
     endcase
   end
 endmodule
+`endif
 
 // FCMP/EQ and FCMP/GT, combinational: singles (dbl = 0: a = {FRn, 32'd0}, b = {FRm, 32'd0}) or doubles (the 64-bit
 // patterns, exactly). NaN: unordered (T = 0), an sNaN sets V; +0 = -0; denormals compare by value.

@@ -104,7 +104,7 @@ module sh4_fpu #(
   logic        c_pr; logic [5:0] c_cf;                                         // PR at the start; conversion flags
   logic [2:0]  lo3;                                                            // low word of a widened result: {f[2:0], 29'd0}
   logic        go_r, kill_r, start;                                           // start: an exclusive operation starts (the others: start_p, start_q)
-  logic        c_imm, c_mac, c_ftrc; logic [1:0] c_fmaop; logic [31:0] imm_wd;   // decoded in E (registered selects)
+  logic        c_imm, c_mac, c_ftrc, c_fl; logic [1:0] c_fmaop; logic [31:0] imm_wd;   // decoded in E (registered selects)
   logic [1:0]  c_cls;                                                          // class in E: 0 exclusive, 1 quick, 2 pipelined
   logic [63:0] wide, wfpul;                                                   // widened results (s2d)
   logic [31:0] qr [4];                    // the operands the issue stage read: registered every clock, held in E and the start cycle of an exclusive operation; the sequencer's reads
@@ -122,7 +122,7 @@ module sh4_fpu #(
     go_r <= go & ~rst; kill_r <= kill;
     if (go) begin
       c_fop <= g_fop; c_fn <= g_fn; c_fvn <= g_fvn; c_fvm <= g_fvm; c_pc <= g_pc; c_cls <= g_cls;
-      c_mac <= (g_fop == F_MAC); c_ftrc <= (g_fop == F_FTRC);
+      c_mac <= (g_fop == F_MAC); c_ftrc <= (g_fop == F_FTRC); c_fl <= (g_fop == F_FLOAT);
       c_fmaop <= (g_fop == F_ADD) ? 2'd0 : (g_fop == F_SUB) ? 2'd1 : (g_fop == F_MUL) ? 2'd2 : 2'd3;
       c_imm <= (g_fop == F_CNVSD);
       if (g_fop == F_IPR || g_fop == F_TRV) begin v_trv <= (g_fop == F_TRV); v_fvn <= g_fvn; v_fvm <= g_fvm; end
@@ -155,7 +155,12 @@ module sh4_fpu #(
   always_comb begin
     op_fma = (c_fop == F_ADD || c_fop == F_SUB || c_fop == F_MUL || c_fop == F_MAC);
     op_ds  = (c_fop == F_DIV || c_fop == F_SQRT || c_fop == F_SRRA);
+`ifdef FPUSHARE
+    op_fma = op_fma | (c_fop == F_FLOAT);                                        // FLOAT is an operation of the FMA unit (sh4_fpu_fma in_fl)
+    op_ms  = (c_fop == F_FTRC);
+`else
     op_ms  = (c_fop == F_FLOAT || c_fop == F_FTRC);
+`endif
     op_cmp = (c_fop == F_CMPEQ || c_fop == F_CMPGT);
     op_trv = (c_fop == F_TRV);
     op_vec = (c_fop == F_IPR) || op_trv;
@@ -195,7 +200,11 @@ module sh4_fpu #(
   always_ff @(posedge clk) tr_on <= ~rst & ((start & c_fop == F_SCA) | (st == S_TRG & ~tr_done));
   sh4_fpu_fma fma (.clk, .rst, .in_v(fma_v | tr_v), .in_op(tr_on ? 2'd3 : g_sf ? g_fmaop : fma_op), .in_chain(tr_on ? 2'd0 : fma_ch),
                    .in_a(tr_on ? tr_a : qr[0]), .in_b(tr_on ? tr_b : qr[1]), .in_c(tr_on ? tr_c : qr[2]),
-                   .in_rm(rm[0] & ~tr_on), .in_dn(dn), .out_v(fma_ov), .out_res(fma_res), .out_flags(fma_fl));       // (FSCA rounds to nearest whatever FPSCR.RM says)
+                   .in_rm(rm[0] & ~tr_on), .in_dn(dn),
+`ifdef FPUSHARE
+                   .in_fl(~tr_on & (g_sf ? g_ftrc : c_fl)), .in_i(fpul),      // (g_ftrc of a pipelined FMA-unit op: FLOAT)
+`endif
+                   .out_v(fma_ov), .out_res(fma_res), .out_flags(fma_fl));       // (FSCA rounds to nearest whatever FPSCR.RM says)
   sh4_fpu_trig trg (.clk, .rst, .start(start & (c_fop == F_SCA)), .angle(fpul[15:0]), .fma_v(tr_v), .fma_a(tr_a), .fma_b(tr_b), .fma_c(tr_c),
                     .fma_ov(fma_ov & tr_on), .fma_res, .done(tr_done), .o_sin(tr_sin), .o_cos(tr_cos));
   logic        ds_ov; logic [31:0] ds_res; logic [5:0] ds_fl;
