@@ -14,6 +14,8 @@ is measured in: that is **not** one of the cuts below).
 
 ## 1. How the cuts are selected
 
+**Since 2026-12-10 the cuts are the default build:** the macros named in the table (`AICA_NOFILT`, `AICA_NOLFO`, `AICA_NONOISE`, `AUD_HOLD`, `GPU_NOYUV`, `GPU_NOMODVOL`, `ISP_L1`, `GPU_NO888P`, `GPU_NORCACHE`) and the `CUT_*` variables of `tools/pocket_build.sh` are gone; the single macro `NO_CUTS` (docs/macros.md) builds the full blocks (the benches `make chan`, `make top`, `make gput` ... build with it; `make chan_cut`, `make top_cut`, `make gputn` are the default).
+
 | Cut | Switch in the RTL | Pocket build (`tools/pocket_build.sh`, builds without `AICA_NULL`) | Benches build both ways |
 |---|---|---|---|
 | no effects DSP, no output mixer | `aica_top` parameter `FX` (`dc_top` parameter `AICA_FX`, default 0) | always (the default of `dc_top`) | `make top` (FX=1), `make top_nofx` (FX=0) |
