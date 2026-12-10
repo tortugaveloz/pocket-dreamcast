@@ -140,34 +140,16 @@ module dc_sys #(
     logic [1:0]  snd_be;
     logic [19:0] snd_addr;
     logic [15:0] snd_wdata, snd_rdata;
-    // (options of the Pocket build: the ISP takes two pixels a clock by default (ISP_L1: one, ISP_L4: four) and keeps the translucent and punch-through layers; ISP_NOSORT, an area experiment that is NOT for a build meant to show a game, drops them: the games' windows, logos and sprites are drawn with those layers)
+    // (the Pocket build: the ISP at one pixel a clock, no modifier volumes, no YUV conversion in the texel decoders; NO_CUTS: two pixels a clock, with the translucent and
+    //  punch-through layers, modifier volumes and YUV as the full GPU has them)
     dc_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS), .VID_LONG(VID_LONG)
-`ifdef ISP_L1
-             , .ISP_L(1)
-`elsif ISP_L4
-             , .ISP_L(4)
+`ifdef NO_CUTS
+             , .ISP_L(2)
 `else
-             , .ISP_L(2)                                    // the default of the Pocket build: two pixels a clock, with the translucent and punch-through layers (autosort)
+             , .ISP_L(1), .ISP_MODVOL(1'b0), .GPU_YUV(2)
 `endif
-`ifdef ISP_NOSORT
-             , .ISP_AUTOSORT(1'b0)
-`endif
-`ifdef GPU_NOMODVOL
-             , .ISP_MODVOL(1'b0)                 // docs/audio-cuts.md: no modifier volumes (no shadows)
-`endif
-`ifdef GPU_NOYUV
-             , .GPU_YUV(2)                       // docs/audio-cuts.md: no YUV conversion in the texel decoders
-`endif
-`ifdef VBL_NOX
-             , .VID_XSH(0)
-`elsif VID_XSHN
-             , .VID_XSH(`VID_XSHN)                         // (experiment: VID_XSHN=n, n = 4: 1/16 extra lines, 5: 1/32)
-`else
-             , .VID_XSH(3)                                  // the default: 1/8 of SPG_LOAD.vcount extra lines of vertical blanking (the CPU is slower than the original's; see gpu_spg)
-`endif
-`ifndef VID_FIFO_SMALL
+             , .VID_XSH(4)                                  // 1/16 of SPG_LOAD.vcount extra lines of vertical blanking (the CPU is slower than the original's; see gpu_spg)
              , .VID_FD(1024), .VID_URG(768)                 // the read-out's FIFO: six lines of a 640 pixel picture, urgent (first in line for the memory) below 4.8 of them: it ran dry under a heavy render (black lines)
-`endif
              ) u_top (
         .clk, .rst_n(core_rst_n), .man_rst_n,
         .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_kind, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,

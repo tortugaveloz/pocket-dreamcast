@@ -431,11 +431,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic signed [8:0] ed;
     // the divider: one quotient bit a clock, or two (TA_DIV4: a second subtract after the first; the triangle's program is then TRI4, whose
     // operations that use the reciprocal come 13 slots sooner)
-`ifdef TA_DIV4
-    localparam bit DIV4 = 1'b1;
-`else
     localparam bit DIV4 = 1'b0;
-`endif
     wire  [26:0] dtry = {drem, 1'b1};
     wire         dq1 = dtry >= {1'b0, dd};
     wire  [25:0] dr1 = dq1 ? 26'(dtry - {1'b0, dd}) : dtry[25:0];
@@ -861,16 +857,5 @@ module gpu_ta import gpu_ta_pkg::*; #(
         if (rst || list_init || list_cont) begin mst <= M_IN; list_open <= 1'b0; t_we <= 1'b0; bst <= B_START; spr_t2 <= 1'b0; ent_void <= 1'b0; ovl <= 1'b0; end
         if (rst) begin next_opb <= '0; itp <= '0; list <= '0; irq_list_end <= '0; end
     end
-`ifdef TA_TRACE
-    always_ff @(posedge clk) begin
-        if (sr_we) $display("W %0d %09x", sr_wa, sr_wd);
-        if (list_init || list_cont) $display("FRAME");
-        if (mst == M_GO) $display("PKT pt %0d list %0d open %0d", c_pt, list, list_open);
-        if (tri_init) $display("TRI rs %0d %0d %0d par %0d", rs0, rs1, rs2, par_t);
-        if (c[3].sp == 3'(SP_SWAP)) $display("SWAP %0d", acc[55]);
-        if (emit_start) $display("EMIT %0d ez %0d", itp, ez);
-        if (pg_done && pg_abort) $display("KILL dz %0d kb %0d", dzero, kill_box);
-    end
-`endif
     assign busy = mst != M_IN || hi_pend || pk_done || !drained || wburst || f_cnt != 0 || !sf_empty;
 endmodule

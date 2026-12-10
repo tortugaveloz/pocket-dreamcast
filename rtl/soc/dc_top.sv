@@ -225,18 +225,8 @@ module dc_top #(
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
     gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT), .MODVOL(ISP_MODVOL), .YUV(GPU_YUV), .VLONG(VID_LONG), .VXSH(VID_XSH), .VFD(VID_FD), .VURG(VID_URG)
-`ifdef GPU_TAF
              , .TAF(64)                                     // the TA's input FIFO (gpu_top TAF)
-`endif
-`ifdef SPG_L0W
-             , .L0W(`SPG_L0W)                               // line 0 seen by the next SPG_STATUS read within SPG_L0W lines (gpu_top L0W; with VBL_NOX)
-`endif
-`ifdef SPG_ADAPT
              , .AXSH(1'b1)                                  // the extra V-blank lines only after a frame that polls SPG_STATUS (gpu_top AXSH)
-`endif
-`ifdef SPG_L0M
-             , .L0M(1'b1)                                   // every SPG_STATUS read in lines 0 .. SPG_L0W-1 gives line 0
-`endif
              ) u_gpu (
         .clk, .rst, .dbg_g(gpu_dbg), .vid_uf, .vid_ufs,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,

@@ -26,7 +26,7 @@
 // 48 + 64 k and up, the other fields come from this block's registers.
 module gpu_olw #(
     parameter bit MODVOL = 1'b1,                // 0: the ISP drops the modifier volumes (gpu_top MODVOL): their list is not walked (no reads of it or of its records)
-`ifdef GPU_NORCACHE
+`ifndef NO_CUTS
     parameter bit RCACHE = 1'b0                 // (macro of the Pocket build, CUT_RCACHE=1: no record cache)
 `else
     parameter bit RCACHE = 1'b1                 // a cache of the ISP records (128 of them, two ways: docs/gpu-perf.md): a hit replays the four beats from block RAM

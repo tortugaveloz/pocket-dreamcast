@@ -316,13 +316,7 @@ module tsp_tcache #(
     // one long read (two jobs of 16 words in dc_vmem instead of two of 4 a line) into the buffer's next entry, the line's own beats going to
     // the data RAM as they pass. The textures of a picture are read about once each and the lines of a block mostly all (SF3 3rd Strike:
     // 9774 line fills of 7996 lines in 2229 blocks), so most fills become copies. Cleared with the cache (inval).
-`ifdef TCB4
-    localparam int BBN = 4;                     // TCB4: four blocks in the buffer (the area switch; default eight)
-`elsif TCB_N
-    localparam int BBN = `TCB_N;                // TCB_N=6: six blocks
-`else
     localparam int BBN = 8;
-`endif
     localparam int BBL = $clog2(BBN);
     logic [15:0] bb_tag [BBN];
     logic [BBN-1:0] bb_v;
@@ -331,15 +325,11 @@ module tsp_tcache #(
     logic [63:0] bb_ram [BBN*16];
     logic        bb_we;
     logic [BBL+3:0] bb_wa, bb_ra;
-    logic [63:0] bb_wd, bb_q;
+    logic [63:0] bb_q;
     logic [3:0]  lbeat;                         // a block's beat (the long read)
     logic [2:0]  bc2;                           // the copy's step
     always_ff @(posedge clk) begin
-`ifdef TCB_SHWD
         if (bb_we) bb_ram[bb_wa] <= dt_wd;       // TCB_SHWD: the data RAM's write register carries the block's beats too (it is loaded with every beat of a block read: no register of its own)
-`else
-        if (bb_we) bb_ram[bb_wa] <= bb_wd;
-`endif
         bb_q <= bb_ram[bb_ra];
     end
     logic [7:0]  swc;
@@ -410,9 +400,6 @@ module tsp_tcache #(
                 else if (sq2 && !v3 && !v4 && !v5) begin mq <= 1'b1; busy <= 1'b1; end
             end
             F_MREQ: begin
-`ifdef TC_LOG
-                if (vm_ready) $display("TCF %0t %05x", $time, {ml[fk][17:1], ml[fk][0] ^ ml[fk][6]});
-`endif
                 // the way: not the one another texel of the quad hits on; else an invalid one, else the round-robin bit's
                 // (av: another texel of the quad hits in this line's set, on way avw -- the last such texel's)
                 fway <= av_f ? !avw_f : !mw[fk][12] ? 1'b0 : !mw[fk][25] ? 1'b1 : mw[fk][26];
@@ -456,17 +443,9 @@ module tsp_tcache #(
             F_MDAT: if (vm_valid) begin
 `ifdef TC_BLK
                 // the block's 16 beats into the buffer's entry; the line's own four into the data RAM as they pass
-`ifdef TCB_SHWD
                 bb_we <= 1'b1; bb_wa <= {bb_e, lbeat}; dt_wd <= vm_data;
-`else
-                bb_we <= 1'b1; bb_wa <= {bb_e, lbeat}; bb_wd <= vm_data;
-`endif
                 lbeat <= lbeat + 4'd1;
-`ifdef TCB_SHWD
                 if (lbeat[3:2] == {ml[fk][1], ml[fk][0] ^ ml[fk][6]}) begin dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], lbeat[1:0]}; end
-`else
-                if (lbeat[3:2] == {ml[fk][1], ml[fk][0] ^ ml[fk][6]}) begin dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], lbeat[1:0]}; dt_wd <= vm_data; end
-`endif
                 if (vm_last) begin bb_tag[bb_e] <= ml[fk][17:2]; bb_v[bb_e] <= 1'b1; bb_rr <= (bb_rr == BBL'(BBN - 1)) ? '0 : bb_rr + 1'b1; end
 `else
                 dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], beat}; dt_wd <= vm_data;
@@ -520,9 +499,6 @@ module tsp_tcache #(
     end
     always_ff @(posedge clk) if (!rst && fs == F_MREQ && (av_o[fk] != av_f || (av_f && avw_o[fk] != avw_f)))
         $error("tsp_tcache: the fill's way differs from the registered form");
-`endif
-`ifdef TRACE
-    always_ff @(posedge clk) if (!rst && (v2 || v5 || fs != F_IDLE)) $display("%0t v1%b v2%b v5%b sq%b%b%b rd%0d wr%0d e2 %0d fs%0d mm%b cm%b a2 %06x tq %07x tq1 %07x hit %b%b%b%b", $time, v1, v2, v5, sq2, sq4, sq5, rd, wr, e2, fs, mm, cm, a2[0], tg_q[0], tg_q[1], hit2[0], hit2[1], hit2[2], hit2[3]);
 `endif
     assign idle = wr == fr && !busy && fs == F_IDLE && !{v1, v2, v3, v4, v5, v6, v7, v8};
 endmodule

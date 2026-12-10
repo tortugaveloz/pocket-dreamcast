@@ -123,7 +123,7 @@ module gpu_top #(
     // to 479) at half the height: the TA halves the vertices' x / y, the read-out shows the 320 x 240 corner (each pixel twice across: the Pocket
     // takes every other one). A smaller picture (a texture drawn into, a 240-line mode) keeps its size in that direction.
     logic        rs_x, rs_y;
-`ifdef RSCALE
+`ifndef VGA480
     always_ff @(posedge clk) begin rs_x <= r_xclip_max >= 11'd639; rs_y <= r_yclip_max >= 10'd479; end
 `else
     assign rs_x = 1'b0;
@@ -551,17 +551,6 @@ module gpu_top #(
         .wb_valid, .wb_buf(wbr_buf), .wb_pix, .wb_mode(r_fbw_ctrl[2:0] == 3'd4 ? 3'd5 : r_fbw_ctrl[2:0]),
         .wb_dither(r_fbw_ctrl[3]), .wb_athr(r_fbw_ctrl[23:16]), .wb_k(r_fbw_ctrl[15]), .wo_valid, .wo_pix, .wo_data,
         .ao_valid, .ao_pix, .ao_pass, .idle(tsp_idle));
-`ifdef TRACE
-    always_ff @(posedge clk) if (i_v && isp_ready) begin
-        $write("CMD op %0d tx %0d ty %0d", i_op, i_tx, i_ty);
-        if (i_op == 2'd1) $write(" tr %0d pt %0d fi %0d", i_w ? w_trans : cw[15], i_w && w_pt, i_w ? w_first : cw[16]);
-        if (i_op == 2'd3) $write(" tl %0d fl %0d", i_tl, i_fl);
-        if (i_op == 2'd2) $write(" tag %0d x0 %05x dzy %09x cmp %0d zwd %0d", i_w ? w_tag : cw[302:279], cw[67:48], cw[278:245], i_w ? w_cmp : cw[305:303], i_w ? w_zwd : cw[306]);
-        $display("");
-    end
-    always_ff @(posedge clk) if (f_valid) $display("TSP buf %0d pix %0d base %08x off %08x tex %0d inst %0d ita %0d ua %0d offs %0d fog %0d sf %0d df %0d fogf %02x fu %0d fv %0d t %08x %08x %08x %08x",
-        f_buf, f_pix, f_base, f_off, f_tex, f_inst, f_ita, f_ua, f_offs, f_fog, f_sf, f_df, f_fogf, f_fu, f_fv, f_t[0], f_t[1], f_t[2], f_t[3]);
-`endif
 
     // =====================================================================================================
     // Write-back: a finished tile, a pixel a clock, packed into 64-bit beats (four 16-bit or two 32-bit pixels, or eight
@@ -573,7 +562,7 @@ module gpu_top #(
     logic [5:0]  wb_tx;
     logic [4:0]  wb_ty;
     logic        wb_frame;
-`ifdef GPU_NO888P
+`ifndef NO_CUTS
     // (docs/audio-cuts.md cut 8, its write-back half: the 24-bit packed mode is written as 16-bit pixels, inside the tile's own bytes of
     //  the frame buffer; the read-out cannot show that mode either. -210 ALUTs)
     wire         wb24 = 1'b0;

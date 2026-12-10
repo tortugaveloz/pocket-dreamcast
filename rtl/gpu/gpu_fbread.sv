@@ -170,7 +170,7 @@ module gpu_fbread #(
     wire [15:0] p16 = sub ? wd[31:16] : wd[15:0];
     wire [23:0] c16 = r_depth[0] ? {p16[15:11], r_concat, p16[10:5], r_concat[1:0], p16[4:0], r_concat}
                                  : {p16[14:10], r_concat, p16[9:5], r_concat, p16[4:0], r_concat};
-`ifdef GPU_NO888P
+`ifndef NO_CUTS
     // (docs/audio-cuts.md: no 888 packed mode, four pixels in three words: a frame buffer set to it is shown as 0888)
     wire [23:0] c24 = wd[23:0];
     wire        wtake = !r_depth[1] ? sub : 1'b1;                                // the pixel is the word's last
@@ -194,11 +194,7 @@ module gpu_fbread #(
     wire         ls     = ce && win && !lact;   // the first pixel enable of a line's window
     wire         fits   = {1'b0, r_xs[9:1]} + 11'd10 <= 11'(FD - 40);      // a line (in beats, with the half beats at its ends) fits the FIFO with room to spare
     wire         worth  = r_xs[9:5] != 5'd0;                                  // (a line of 32 words or more: a shorter one is over before a repeat could matter)
-`ifdef NOCONCEAL
-    wire         clx    = 1'b0;                                              // (experiment) no concealment: a late line shows black or shifted
-`else
     wire         clx    = ls ? (fits && worth && !nl0 && (nlast == '0 || drain)) : cl;
-`endif
     wire         pdx_c  = ls ? 1'b0 : pdx;
     wire         pd_e   = r_pd || rs_x;
     wire         xi_step = ce && win && (!pd_e || pdx_c);
@@ -233,7 +229,7 @@ module gpu_fbread #(
             pv <= 1'b1; px <= r_depth[1] ? c24 : c16; p_last <= wtake && w_last; p_eof <= wtake && w_eof;
             if (wtake) wv <= 1'b0;
             sub  <= !sub && !(wtake && w_last);
-`ifdef GPU_NO888P
+`ifndef NO_CUTS
             ph   <= 2'd0;
 `else
             ph   <= (wtake && w_last) || r_depth != 2'd2 ? 2'd0 : ph + 1'b1;
