@@ -24,16 +24,16 @@ GPUDEP = $(GPU) tb_gpu.cpp isp_model.h tsp_model.h front_model.h ta_model.h vide
 # gpu: with the interim ISP commands (simulation only; the tile-centric tests). gput: as built for the chip (+walker=1, +ta=1)
 gpu: build_gpu/Vgpu_top
 build_gpu/Vgpu_top: $(GPUDEP)
-	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top +define+NO_CUTS -GINTERIM=1 --Mdir build_gpu $(GPU) tb_gpu.cpp
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top +define+NO_CUTS +define+VGA480 -GINTERIM=1 --Mdir build_gpu $(GPU) tb_gpu.cpp
 gput: build_gput/Vgpu_top
 build_gput/Vgpu_top: $(GPUDEP)
-	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top +define+NO_CUTS --Mdir build_gput $(GPU) tb_gpu.cpp
-# gput is the full GPU (NO_CUTS). gputn: gput as the Pocket builds it (the default: no 24-bit packed read-out or write-back; the bench draws no such mode), MODVOL = 0
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top +define+NO_CUTS +define+VGA480 --Mdir build_gput $(GPU) tb_gpu.cpp
+# the benches' model draws full-size pictures: VGA480 (no half-size drawing of the 240p build). gput is the full GPU (NO_CUTS). gputn: gput as the Pocket builds it (the default: no 24-bit packed read-out or write-back; the bench draws no such mode), MODVOL = 0
 #   (no modifier volumes: no shadow in the model; the walker skips the volume list). Seed 13 +walker=1 ends with a read-out underflow in this
 #   bench's memory model with MODVOL = 0, with or without the walker's skip (the rendered bytes are right)
 gputn: build_gputn/Vgpu_top
 build_gputn/Vgpu_top: $(GPUDEP)
-	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top -GMODVOL=0 -CFLAGS "-DNO888P -DNOMODVOL" --Mdir build_gputn $(GPU) tb_gpu.cpp
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top +define+VGA480 -GMODVOL=0 -CFLAGS "-DNO888P -DNOMODVOL" --Mdir build_gputn $(GPU) tb_gpu.cpp
 
 tex: build_texel/Vtsp_texel build_texdec/Vtsp_texdec
 build_texel/Vtsp_texel: ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
