@@ -8,16 +8,8 @@
 //   * after reset, the copies of the registers that the blocks keep in their own RAMs (the channels' registers, the
 //     effect levels, the DSP's program) are written with 0 through the bus, as the registers block clears its own.
 // docs/aica.md 8.
-// NO_AUDIO (docs/profile-jsr.md): for performance work, the sound output is taken out in two levels (the sound is put back at the end).
-//   NO_AUDIO=1: the channel engine, the DSP and the mixer are not built (the AICA_STUBCH stub below: every voice reads as ended, the output is 0);
-//               the sound RAM, the registers with their timers and the ARM7 stay, so the game's sound driver uploads its program and handshakes as before.
-//   NO_AUDIO=2 (macros NO_AUDIO and NO_AUDIO_ARM): also the ARM7 is not built (it never runs: no fetches of the sound RAM either); the registers and the sound RAM stay.
-`ifdef NO_AUDIO
-`define AICA_STUBCH_ON
-`endif
-`ifdef AICA_STUBCH
-`define AICA_STUBCH_ON
-`endif
+// NO_AUDIO (docs/macros.md; for performance work, the sound output taken out): the channel engine, the DSP and the mixer are not built (the stub below: every voice
+//   reads as ended, the output is 0); the sound RAM, the registers with their timers and the ARM7 stay, so the game's sound driver uploads its program and handshakes as before.
 module aica_top #(
     parameter FX = 1                            // 0: no effects DSP and no output mixer for it (docs/audio-cuts.md): the channels' sends go nowhere, the CD is not mixed
 ) (
@@ -89,24 +81,14 @@ module aica_top #(
         if (ch_req) dbg_f[7] <= 1'b1;
         if (rst) begin dbg_f <= '0; dbg_n <= '0; end
     end
-`ifdef NO_AUDIO
-  `ifdef NO_AUDIO_ARM
-    // (NO_AUDIO=2) no sound CPU: it never asks for the bus
-    assign m_req = 1'b0; assign m_we = 1'b0; assign m_byte = 1'b0; assign m_fetch = 1'b0; assign m_addr = '0; assign m_wdata = '0;
-  `else
     arm7_core u_arm (.clk, .rst(rst || arm_rst), .fiq, .irq(1'b0), .cyc, .m_req, .m_we, .m_byte, .m_fetch, .m_addr,
                      .m_wdata, .m_ack, .m_rdata(c_rdata));
-  `endif
-`else
-    arm7_core u_arm (.clk, .rst(rst || arm_rst), .fiq, .irq(1'b0), .cyc, .m_req, .m_we, .m_byte, .m_fetch, .m_addr,
-                     .m_wdata, .m_ack, .m_rdata(c_rdata));
-`endif
     aica_reg u_reg (.clk, .rst, .req(r_req), .rtc(c_rtc), .we(r_we), .be(r_be), .addr(r_addr), .wdata(w16), .ack(r_ack),
                     .rdata(r_rdata), .ch_we, .fx_we, .dsp_we, .cyc, .tick, .mvol, .mono, .mon_ch, .mon_clr, .mon_lp,
                     .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca, .rbl, .rbp, .arm_rst, .fiq, .sh4_irq, .rtc_set,
                     .rtc_val);
-`ifdef AICA_STUBCH_ON
-    // (experiment, macro AICA_STUBCH: no channel engine) the sound CPU, its timers and the sound RAM are kept, so the game's sound driver
+`ifdef NO_AUDIO
+    // (macro NO_AUDIO: no channel engine) the sound CPU, its timers and the sound RAM are kept, so the game's sound driver
     // runs and answers the main CPU as before; the 64 channels are not built: every channel reads as finished (the loop-end flag set, the
     // release state, the envelope at full attenuation), so the driver takes every voice as ended at once (the cutscenes do not wait for
     // the voices), and the output is silence at the sample rate. For performance and timing experiments only: there is no sound.
@@ -114,13 +96,7 @@ module aica_top #(
     // (the current address moves on one sample a sample period, as if every voice played at its own rate: a driver that follows the playing
     // position to refill a streamed voice sees it advance)
     logic [15:0] st_ca;
-`ifdef AICA_STUBCH_CA0
-    // (AICA_STUBCH_CA0: the current address stays at 0, as for a voice never keyed on: SF3 3rd Strike's driver waits at the Capcom logo for
-    // ever when it moves (Flycast with the same stub: a moving address hangs there, an address at 0 goes on to the title))
-    assign st_ca = '0;
-`else
     always_ff @(posedge clk) begin if (tick) st_ca <= st_ca + 16'd1; if (rst) st_ca <= '0; end
-`endif
     assign mon_lp = 1'b1; assign mon_sgc = 2'd3; assign mon_eg = 10'h3FF; assign mon_fs = 2'd0; assign mon_feg = 13'h1FFF; assign mon_ca = st_ca;
     assign mix_we = 1'b0; assign mix_sel = '0; assign mix_val = '0;
     always_ff @(posedge clk) begin smp_valid <= tick; out_l <= 16'd0; out_r <= 16'd0; end

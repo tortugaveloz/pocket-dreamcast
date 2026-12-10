@@ -388,13 +388,8 @@ module dc_top #(
         a_done <= s_ack && !g2_gnt && !rst;
         if (s_ack) a_q <= s_rdata;
     end
-`ifdef AICA_NULL
-    assign dbg_au = '0;
-    aica_null u_aica (.clk, .rst, .dbg_rt,
-`else
     assign dbg_rt = '0;
     aica_top #(.FX(AICA_FX)) u_aica (.clk, .rst, .dbg_f(dbg_au),
-`endif
         .s_req, .s_we(g2_gnt || !a_rd), .s_sel(g2_gnt ? g2_s_sel : {a_a[23], !a_a[23] && a_a[16]}),
         .s_be(g2_gnt ? 4'b1111 : a_rd ? 4'b1111 : h_hi ? h.be[7:4] : h.be[3:0]),
         .s_addr(g2_gnt ? g2_s_addr : {a_a[20:3], a_rd ? rs_a2 : h_hi}), .s_wdata(g2_gnt ? g2_s_wdata : h_word), .s_ack, .s_rdata, .sh4_irq(a_irq),
