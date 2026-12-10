@@ -81,7 +81,7 @@ module dc_maple (
     // ---------------------------------------------------------------------------------------- the device
     // device info, bytes 16 on (the first 16 are the function words)
     localparam logic [8*30-1:0] NAME = "Dreamcast Controller          ";
-    localparam logic [8*60-1:0] LIC  = "Produced By or Under License From SEGA ENTERPRISES,LTD.    ";
+    localparam logic [8*60-1:0] LIC  = "Produced By or Under License From SEGA ENTERPRISES,LTD.     ";   // (60 bytes: with four spaces the literal is 59 characters and Verilog pads it on the left with a NUL)
     function automatic logic [7:0] di_byte(input int k);                         // byte k of the 112
         if (k < 4)       return k == 3 ? 8'h01 : 8'h00;                          // func 0x01000000 (as a little-endian word)
         else if (k < 8)  return k == 4 ? 8'h00 : k == 5 ? 8'h0F : k == 6 ? 8'h06 : 8'hFE;     // 0xFE060F00
