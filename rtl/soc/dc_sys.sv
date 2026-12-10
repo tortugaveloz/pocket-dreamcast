@@ -104,6 +104,10 @@ module dc_sys #(
     logic [63:0] mp_wr_data;
     logic [7:0]  mp_wr_be;
     logic        g1_irq_cmd, g1_irq_dma, pvr_end, g2_end, dmte2;
+`ifdef CDDA
+    logic        g1_cd_tick, g1_cd_busy, g1_cd_go, g1_cd_val, g1_cd_odd;
+    logic [63:0] g1_cd_q;
+`endif
     wire  [73:0] dbg_ic;
     wire  [63:0] dbg_cn;
     wire  [95:0] dbg_rt;
@@ -164,7 +168,11 @@ module dc_sys #(
         .sb_nrm_in({2'd0, pvr_end, 3'd0, g2_end, g1_irq_dma, 1'b0, mp_irq, 12'd0}),       // bits 19: PVR DMA end, 15: G2 DMA end, 14: GD-DMA end, 12: Maple DMA end
         .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
-        .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r, .dbg_au,
+        .cd_l, .cd_r,
+`ifdef CDDA
+        .cd_tick(g1_cd_tick), .cd_busy(g1_cd_busy), .cd_go(g1_cd_go), .cd_val(g1_cd_val), .cd_odd(g1_cd_odd), .cd_q(g1_cd_q),
+`endif
+        .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r, .dbg_au,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il, .ret_n, .dbg_pc, .dbg_st, .dbg_q, .dbg_s, .dbg_istnrm, .dbg_ic, .dbg_cn, .dbg_rt, .dbg_pv(pv_x), .sleeping);
     logic [15:0] dbg_q, dbg_sd;
     assign dbg_y = {dbg_q, dbg_sd};
@@ -440,6 +448,9 @@ module dc_sys #(
         .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
         .m_rd_req(g1_rd_req), .m_rd_main(g1_rd_main), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
+`ifdef CDDA
+        .cd_tick(g1_cd_tick), .cd_busy(g1_cd_busy), .cd_go(g1_cd_go), .cd_val(g1_cd_val), .cd_odd(g1_cd_odd), .cd_q(g1_cd_q),
+`endif
         .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .dbg(dbg_g1), .dbg_h(g1_h), .dbg_x(g1_x), .dbg_r(g1_r), .dbg_q6(g1_q6), .dbg_ds(g1_ds), .dbg_da(g1_da), .dbg_bs(g1_bs), .dbg_rs(g1_rs));
     logic [31:0] dm_h_rdata, dm_c_rdata;
     logic        dm_h_hit, dm_c_hit;

@@ -15,7 +15,7 @@ meets the board's chips, and it is what a `core_top` would instantiate. This pag
 | `slots_done` | every data slot is loaded | the bridge's "all slots complete" (clk_74a); the CPU is held until then and until the loader is idle |
 | `rst_n`, `man_rst_n` | resets | `rst_n` also resets the controllers |
 | `pad_*` | the controller on port A | buttons in the console's order (1 = pressed: C B A Start Up Down Left Right Z Y X D and the second d-pad), triggers, sticks 0x80 centred. APF's `cont1_key` bits (A B X Y L1 R1 L2 R2 L3 R3 Select Start d-pad) and the sticks map to them in the top level |
-| `rtc_set`, `rtc_val`, `cd_l/r` | the clock, CD audio | the Pocket has a real-time clock via the bridge; tie to 0 otherwise |
+| `rtc_set`, `rtc_val`, `cd_l/r` | the clock, CD audio | the Pocket has a real-time clock via the bridge; tie to 0 otherwise. `cd_l/r` stay tied to 0: with the macro `CDDA` the disc's audio tracks are played by the drive itself (`dc_g1`, `aica_cdmix`; docs/cdda.md), not through these pins |
 
 | Output | What | Notes |
 |---|---|---|

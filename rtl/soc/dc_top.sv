@@ -132,6 +132,14 @@ module dc_top #(
     // ---- the CD's sample, the real-time clock set from outside, the sound output (a pulse a sample, 44.1 kHz)
     input  logic [15:0] cd_l,
     input  logic [15:0] cd_r,
+`ifdef CDDA
+    output logic        cd_tick,                // the drive's CD-DA (docs/cdda.md; aica_top's ports): the sample clock, a sample for the output mixer
+    output logic        cd_busy,
+    input  logic        cd_go,
+    input  logic        cd_val,
+    input  logic        cd_odd,
+    input  logic [63:0] cd_q,
+`endif
     input  logic        rtc_set,
     input  logic [31:0] rtc_val,
     output logic        aud_valid,
@@ -395,7 +403,17 @@ module dc_top #(
         .s_addr(g2_gnt ? g2_s_addr : {a_a[20:3], a_rd ? rs_a2 : h_hi}), .s_wdata(g2_gnt ? g2_s_wdata : h_word), .s_ack, .s_rdata, .sh4_irq(a_irq),
         .ram_req(snd_req), .ram_we(snd_we), .ram_be(snd_be), .ram_addr(snd_addr), .ram_wdata(snd_wdata),
         .ram_ack(snd_ack), .ram_rdata(snd_rdata), .cd_l, .cd_r, .rtc_set, .rtc_val,
+`ifdef CDDA
+  `ifndef AICA_NULL
+        .cd_tick, .cd_busy, .cd_go, .cd_val, .cd_odd, .cd_q,
+  `endif
+`endif
         .smp_valid(aud_valid), .out_l(aud_l), .out_r(aud_r));
+`ifdef CDDA
+  `ifdef AICA_NULL
+    assign cd_tick = 1'b0; assign cd_busy = 1'b0;
+  `endif
+`endif
     // (the head's target as flags: an AND-OR instead of a case on a 3-bit field)
     assign pop = (h.t1[T_RAM]  && ram_wr_req && ram_wr_ready) || (h.t1[T_EXT]  && ext_wr_req && ext_wr_ready) || (h.t1[T_TA]   && ta_valid && ta_ready) ||
                  (h.t1[T_PVR]  && reg_we)                     || (h.t1[T_VRAM] && c_wr_go)                   || (h.t1[T_AICA] && a_done && !a_rd) ||

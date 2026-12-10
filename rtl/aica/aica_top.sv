@@ -42,6 +42,16 @@ module aica_top #(
     output logic        smp_valid,
     output logic [15:0] out_l,
     output logic [15:0] out_r,
+`ifdef CDDA
+    // the drive's CD-DA (docs/cdda.md, FX = 0 only: aica_cdmix is the CD's part of the output mixer): the sample clock, and a sample (cd_go a pulse; cd_val: the sample
+    // in cd_q (two stereo samples, cd_odd picks the second) or, without it, silence; cd_q holds until cd_busy falls)
+    output logic        cd_tick,
+    output logic        cd_busy,
+    input  logic        cd_go,
+    input  logic        cd_val,
+    input  logic        cd_odd,
+    input  logic [63:0] cd_q,
+`endif
     // eight flags that stay set: sample valid, a sample not 0, the sound CPU's
     // reset released, 256 of its fetches, its fast interrupt, a write by it, a write by the main CPU to the sound RAM, a channel reading the RAM
     output logic [7:0]  dbg_f
@@ -50,6 +60,10 @@ module aica_top #(
     logic        m_req, m_we, m_byte, m_fetch, m_ack;
     logic [31:0] m_addr, m_wdata;
     logic        arm_rst, fiq, cyc, tick;
+`ifdef CDDA
+    assign cd_tick = tick;
+`endif
+
     logic        r_req, r_we, r_ack;
     logic [1:0]  r_be;
     logic [14:2] r_addr;
@@ -113,6 +127,9 @@ module aica_top #(
                         .mem_ack(dsp_ack), .mem_rdata(ram_rdata), .ef_addr, .ef_data, .run);
         aica_mix u_mix (.clk, .rst, .run, .fx_we, .be(r_be), .addr(r_addr[6:2]), .wdata(w16), .mono, .ef_addr, .ef_data,
                         .cd_l, .cd_r, .fx_l, .fx_r);
+`ifdef CDDA
+        assign cd_busy = 1'b0;                  // (with the effects DSP the CD goes through aica_mix, from cd_l / cd_r)
+`endif
     end else begin : g_nofx
         assign dsp_req = 1'b0;
         assign dsp_mwe = 1'b0;
@@ -121,8 +138,12 @@ module aica_top #(
         assign run = 1'b0;
         assign ef_data = '0;
         assign ef_addr = '0;
+`ifdef CDDA
+        aica_cdmix u_cdmix (.clk, .rst, .fx_we, .be(r_be), .addr(r_addr[6:2]), .wdata(w16), .mono, .go(cd_go), .val(cd_val), .odd(cd_odd), .q(cd_q), .busy(cd_busy), .fx_l, .fx_r);
+`else
         assign fx_l = '0;
         assign fx_r = '0;
+`endif
     end endgenerate
 
     // ------------------------------------------------------------------------------------------- the CPUs' bus

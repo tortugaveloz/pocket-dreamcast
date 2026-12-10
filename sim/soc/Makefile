@@ -17,7 +17,7 @@ GPU = ../../rtl/gpu/gpu_spg.sv ../../rtl/gpu/gpu_fbread.sv ../../rtl/gpu/gpu_vid
       ../../rtl/gpu/isp_tile.sv ../../rtl/gpu/tsp_shade.sv ../../rtl/gpu/tsp_texel.sv ../../rtl/gpu/tsp_tcache.sv \
       ../../rtl/gpu/tsp_front.sv ../../rtl/gpu/gpu_top.sv
 AICA = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_sdpram.sv ../../rtl/aica/arm7_core.sv ../../rtl/aica/aica_reg.sv \
-       ../../rtl/aica/aica_chan.sv ../../rtl/aica/aica_dsp.sv ../../rtl/aica/aica_mix.sv ../../rtl/aica/aica_top.sv
+       ../../rtl/aica/aica_chan.sv ../../rtl/aica/aica_dsp.sv ../../rtl/aica/aica_mix.sv ../../rtl/aica/aica_cdmix.sv ../../rtl/aica/aica_top.sv
 SOC = ../../rtl/soc/dc_sb.sv ../../rtl/soc/dc_vram_arb.sv ../../rtl/soc/dc_top.sv
 VEXTRA ?=
 VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../gpu $(VEXTRA)
@@ -74,3 +74,10 @@ BCM = build_cm$(if $(filter 1,$(FIPR_SER)),_s1,)
 cm: $(BCM)/Vdc_sys
 $(BCM)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cm.cpp ../mem/sdram_chip.h
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --public-flat-rw -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BCM) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cm.cpp
+
+# CD-DA through the whole console (docs/cdda.md): dc_sys with the macro CDDA, a program (tests/soc/cdda.S) that plays six sectors of the testbench's disc
+#   make cdsys [FIPR_SER=1];  build_cdsys/Vdc_sys <prog.bin> [+cycles=N]   (tools/cdda_sys.sh assembles and runs it)
+BCD = build_cdsys$(if $(filter 1,$(FIPR_SER)),_s1,)
+cdsys: $(BCD)/Vdc_sys
+$(BCD)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cdsys.cpp ../mem/sdram_chip.h
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --public-flat-rw -DCDDA -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BCD) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cdsys.cpp

@@ -1,0 +1,46 @@
+diff --git a/core/hw/gdrom/gdromv3.cpp b/core/hw/gdrom/gdromv3.cpp
+index cada497..6ed79b1 100644
+--- a/core/hw/gdrom/gdromv3.cpp
++++ b/core/hw/gdrom/gdromv3.cpp
+@@ -714,6 +714,10 @@ static void gd_process_spi_cmd()
+ 
+ 	printf_spi("Sense: %02x %02x %02x", sns_asc, sns_ascq, sns_key);
+ 
++	{ static const bool fct_gdlog = getenv("FCT_GDLOG") != nullptr;
++	  if (fct_gdlog) fprintf(stderr, "GDSPI t=%.3f cdda=%d st=%d : %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n", sh4_sched_now64() / 200e6, (int)cdda.status, (int)SecNumber.Status,
++		packet_cmd.data_8[0], packet_cmd.data_8[1], packet_cmd.data_8[2], packet_cmd.data_8[3], packet_cmd.data_8[4], packet_cmd.data_8[5],
++		packet_cmd.data_8[6], packet_cmd.data_8[7], packet_cmd.data_8[8], packet_cmd.data_8[9], packet_cmd.data_8[10], packet_cmd.data_8[11]); }
+ 	printf_spi("SPI command %02x;",packet_cmd.data_8[0]);
+ 	printf_spi("Params: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x",
+ 		packet_cmd.data_8[0], packet_cmd.data_8[1], packet_cmd.data_8[2], packet_cmd.data_8[3], packet_cmd.data_8[4], packet_cmd.data_8[5],
+@@ -845,6 +849,8 @@ static void gd_process_spi_cmd()
+ 			u32 elapsed;
+ 			u32 tracknum = libGDR_GetTrackNumber(curFad, elapsed);
+ 			u8 stat[10];
++			static const bool fct_stat0 = getenv("FCT_STAT0") != nullptr;	// (experiment) REQ_STAT without the track and the FAD
++			if (fct_stat0) { curFad = 0; tracknum = 0; }
+ 
+ 			//0  0   0   0   0   STATUS
+ 			stat[0] = SecNumber.Status;   //low nibble
+diff --git a/core/hw/aica/sgc_if.cpp b/core/hw/aica/sgc_if.cpp
+index f206767..ef2a925 100755
+--- a/core/hw/aica/sgc_if.cpp
++++ b/core/hw/aica/sgc_if.cpp
+@@ -25,6 +25,7 @@
+ #include "dsp.h"
+ #include "audio/audiostream.h"
+ #include "hw/gdrom/gdrom_if.h"
++#include "hw/sh4/sh4_sched.h"
+ #include "cfg/option.h"
+ #include "serialize.h"
+ 
+@@ -1573,6 +1584,9 @@ void AICA_Sample()
+ 	//Final MIX ..
+ 	//Add CDDA / DSP effect(s)
+ 
++	{ static const bool fct_gdlog = getenv("FCT_GDLOG") != nullptr; static u32 lv[2] = {0xFFFF, 0xFFFF};
++	  u32 c0 = (dsp_out_vol[16].EFSDL << 8) | dsp_out_vol[16].EFPAN, c1 = (dsp_out_vol[17].EFSDL << 8) | dsp_out_vol[17].EFPAN;
++	  if (fct_gdlog && (c0 != lv[0] || c1 != lv[1])) { lv[0] = c0; lv[1] = c1; fprintf(stderr, "CDVOL t=%.3f L=%04x R=%04x\n", sh4_sched_now64() / 200e6, c0, c1); } }
+ 	//CDDA
+ 	VolumePan(EXTS0L, dsp_out_vol[16].EFSDL, dsp_out_vol[16].EFPAN, mixl, mixr);
+ 	VolumePan(EXTS0R, dsp_out_vol[17].EFSDL, dsp_out_vol[17].EFPAN, mixl, mixr);
