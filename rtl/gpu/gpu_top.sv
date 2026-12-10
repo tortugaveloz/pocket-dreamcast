@@ -123,11 +123,14 @@ module gpu_top #(
     // to 479) at half the height: the TA halves the vertices' x / y, the read-out shows the 320 x 240 corner (each pixel twice across: the Pocket
     // takes every other one). A smaller picture (a texture drawn into, a 240-line mode) keeps its size in that direction.
     logic        rs_x, rs_y;
-`if !defined(VGA480) && !defined(RGB480I)
-    always_ff @(posedge clk) begin rs_x <= r_xclip_max >= 11'd639; rs_y <= r_yclip_max >= 10'd479; end
-`else
+`ifdef VGA480
     assign rs_x = 1'b0;
     assign rs_y = 1'b0;
+`elsif RGB480I
+    assign rs_x = 1'b0;
+    assign rs_y = 1'b0;
+`else
+    always_ff @(posedge clk) begin rs_x <= r_xclip_max >= 11'd639; rs_y <= r_yclip_max >= 10'd479; end
 `endif
     logic        r_wfield2;
     logic [4:0]  r_txctl;
