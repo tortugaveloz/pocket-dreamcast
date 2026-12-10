@@ -47,7 +47,7 @@ untouched: FLOAT and FTRC use the slot code of FADD that already existed.
 | FLOAT, FTRC exclusive (PR = 1 or exceptions enabled) | S_MS, 4 stages | S_FMA, 7 stages: +3 clocks |
 | throughput | one a clock | one a clock |
 
-`tools/bench_fp.sh` (dependent `float fpul,fr2; ftrc fr2,fpul` loop): **12 -> 18 cycles per iteration** (FADD / FMUL / FMAC unchanged, 9). An independent FLOAT / FTRC costs nothing more; the
+`tools/bench_fp.sh` (dependent `float fpul,fr2; ftrc fr2,fpul` loop): **12 -> 18 cycles per iteration** (FLOAT alone: 15) (FADD / FMUL / FMAC unchanged, 9). An independent FLOAT / FTRC costs nothing more; the
 cost is for what waits for the result: the FP instruction that reads the FLOAT's FRn (`fmul` after `float`), the `sts fpul,Rn` after an FTRC (the integer pipe waits on `pend_u`).
 Frequency (docs/cpu-perf.md, Flycast trace of a JSR picture): float / ftrc are 1.7 % of the instructions and take 1.2 clocks each in the unit's own time (+1.5 waiting for the
 `lds r,fpul` before a FLOAT); the real effect is for `tools/jsr_bench.sh` (`DEFS="+define+FPUSHARE"`, or `FPUSHARE_FLOAT` for FLOAT alone).
@@ -69,7 +69,7 @@ Frequency (docs/cpu-perf.md, Flycast trace of a JSR picture): float / ftrc are 1
   400,000 + 300,000 + 200,000 (random floats, denormals, NaN, inf, +-2^31 and its neighbours, fractions just below an integer), FMA 200,000 + 300,000, chain (FIPR / FTRV steps) 20,000: 0 mismatches
   against `tools/fpu_model.py`.
 * `FIPR_SER=1 VEXTRA="+define+FPUSHARE" tools/regress.sh quick`: **REGRESSION PASS** (system tests with and without caches, random integer programs, random FP programs against qemu: plain, with waits, with
-  caches, `check_regidx`, `test_fp_dir.py` single and double precision, FIPR / FTRV, FLOAT / FTRC / FCNV / FCMP). The same run with `FPUSHARE_FLOAT` alone passed. The full `tools/regress.sh`: see the end of this file.
+  caches, `check_regidx`, `test_fp_dir.py` single and double precision, FIPR / FTRV, FLOAT / FTRC / FCNV / FCMP). The same run with `FPUSHARE_FLOAT` alone and with no macro passed (the simulator is rebuilt for each: `rm -rf sim/build_s1 sim/build_t1`, make does not see a changed `VEXTRA`), and the **full** `tools/regress.sh` with `FPUSHARE` passed (150 integer seeds x 3 variants, FP seeds 1-100 / 501-550 / 801-850); `test_fsca.py` (FSCA / FSRRA, the FMA's other user): 182 values, 0 wrong.
 * Mutations (a broken FLOAT sign handling in the FMA; the FTRC truncation mask one bit short): both caught by `tools/run_fp.sh 1 30 60` on the core.
 * The simulator's own checks of the write calendar (`a write landed in a clock the calendar did not reserve`, two writes in a clock, a write during an exclusive operation) are on in the
   Verilator build and did not fire.
