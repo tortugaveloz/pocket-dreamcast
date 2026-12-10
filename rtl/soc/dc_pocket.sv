@@ -72,13 +72,7 @@ module dc_pocket #(
     output wire         ready
 );
 `ifdef DBG_OVERLAY
-    localparam bit OBS_P = 1'b1;                    // the CPU's program counter is observed (the overlay of the picture)
-`elsif DBG_PC
-    localparam bit OBS_P = 1'b1;
-`elsif DBG_PROF
-    localparam bit OBS_P = 1'b1;                    // the CPU's retirements are counted (dc_top's DBG_PROF)
-`elsif DBG_AUDPC
-    localparam bit OBS_P = 1'b1;                    // the CPU's program counter is observed (the overlay of the picture)
+    localparam bit OBS_P = (`DBG_OVERLAY == 2);     // the CPU's retirements are counted (dc_top's profile, DBG_OVERLAY=2)
 `else
     localparam bit OBS_P = 1'b0;
 `endif

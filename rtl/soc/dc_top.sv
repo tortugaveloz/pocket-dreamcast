@@ -187,14 +187,8 @@ module dc_top #(
         .irq_req(irq_req), .irq_lvl(irq_lvl), .irq_code(irq_code), .nmi_req(nmi_q), .irq_ack(irq_ack), .irq_ack_nmi(irq_ack_nmi), .sleeping(sleeping),
         .rd_req(rd_req), .rd_addr(rd_addr), .rd_addr_d(rd_addr_d), .rd_addr_i(rd_addr_i), .rd_burst_d(rd_burst_d), .rd_burst_i(rd_burst_i), .rd_pick_d(rd_pick_d),
         .rd_burst(rd_burst), .rd_ready(rd_ready), .rd_valid(rd_valid), .rd_data(rd_data), .rd_last(rd_last),
-`ifdef CPU_PCOUT
-        .wr_req(wr_req), .wr_addr(wr_addr), .wr_data(wr_data), .wr_be(wr_be), .wr_burst(wr_burst), .wr_last(wr_last), .wr_ready(wr_ready),
-        .ret_n(ret_n), .dbg_pc(dbg_pc));
-    assign dbg_st = '0; assign trc_v = 1'b0; assign trc_pc = '0;      // (CPU_PCOUT: a netlist made by tools/cpu_vqm.sh with CPU_PCOUT=1 gives the retiring pc)
-`else
         .wr_req(wr_req), .wr_addr(wr_addr), .wr_data(wr_data), .wr_be(wr_be), .wr_burst(wr_burst), .wr_last(wr_last), .wr_ready(wr_ready));
     assign ret_n = '0; assign dbg_pc = '0; assign dbg_st = '0; assign trc_v = 1'b0; assign trc_pc = '0;
-`endif
 `else
     sh4_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_cpu (
         .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0), .oc_inv(sb_nrm_in[14]),
@@ -452,7 +446,7 @@ module dc_top #(
         end
         if (rst) begin ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0; ob_dwait <= 1'b0; end
     end
-`ifdef DBG_PROF
+`ifdef DBG_OVERLAY
     // where the time goes on the Pocket (macro DBG_PROF, docs/profile-jsr.md), over windows of 2^27 clocks (1.342 s), the last window's figures, 8 bits each, 16 fields
     // (dbg_s[127:0], field 0 first = the most significant). "x/256": the fraction of the window's clocks (sampled every 256 clocks), saturating at 255; "count": a plain count
     // that saturates at 255. The fractions are of the CPU's memory port / the GPU's, not of the instructions.
@@ -465,19 +459,11 @@ module dc_top #(
     //   6  TA words taken, in 256s (the picture's TA data)   14 sound RAM requests (x/256)
     //   7  instruction fills outstanding (x/256)          15 instructions retired in the game's frame-wait code (x/256 of one a clock; the 256-byte block of
     //                                                        main RAM at PROF_WAIT (default 0x0C227A00: Jet Set Radio's wait loop on its TA / render flag))
-`ifdef PROF_WBITS
-    localparam int PW = `PROF_WBITS;                                // (a shorter window for the simulation)
-`else
     localparam int PW = 27;
-`endif
     logic [PW-1:0] pp_t;
     logic [PW-9:0] pp_ren, pp_ta, pp_if, pp_df, pp_us, pp_wr, pp_rd, pp_wq, pp_snd;
     logic [PW:0]   pp_ins, pp_wl;
-`ifdef PROF_WAIT
-    localparam logic [20:0] PWB = 21'(`PROF_WAIT >> 8);
-`else
     localparam logic [20:0] PWB = 21'(29'h0C227A00 >> 8);
-`endif
     wire           pp_inwl = dbg_pc[28:8] == PWB;
     logic [23:0] pp_tw;
     logic [7:0]  pp_win, pp_vb, pp_rdn, pp_rst, pp_o [1:15];
@@ -526,68 +512,6 @@ module dc_top #(
         end
     end
     assign dbg_s = {pp_win, pp_o[1], pp_o[2], pp_o[3], pp_o[4], pp_o[5], pp_o[6], pp_o[7], pp_o[8], pp_o[9], pp_o[10], pp_o[11], pp_o[12], pp_o[13], pp_o[14], pp_o[15]};
-`elsif DBG_PERF
-    // where the time goes, over windows of 2^27 clocks (1.3 s), the last window's figures: {renders ended (count), the render busy (x/256 of the time),
-    // the SH-4 instructions retired (millions), the TA unable to take a word (x/256), the video memory's read outstanding (x/256), the arbiter's
-    // write queue full (x/256)}. The conditions are sampled every 256 clocks (every 16 for the instructions): small counters (area)
-    logic [26:0] pf_t;
-    logic [18:0] pf_ren, pf_ta, pf_rd, pf_wq;
-    logic [23:0] pf_ins;
-    logic [7:0]  pf_n, pf_no;
-    logic [7:0]  pf_o [5];
-    logic        pf_busy;
-    always_ff @(posedge clk) begin
-        pf_t <= pf_t + 27'd1;
-        if (vram_rd_req && vram_rd_ready) pf_busy <= 1'b1; else if (vram_rd_valid && vram_rd_last) pf_busy <= 1'b0;
-        if (irq_render_done && pf_n != 8'hFF) pf_n <= pf_n + 8'd1;
-        if (pf_t[7:0] == 8'd0) begin
-            if (rend_busy) pf_ren <= pf_ren + 19'd1;
-            if (!ta_ready) pf_ta <= pf_ta + 19'd1;
-            if (pf_busy) pf_rd <= pf_rd + 19'd1;
-            if (arb_dbg[7:6] == 2'd2) pf_wq <= pf_wq + 19'd1;
-        end
-        if (pf_t[3:0] == 4'd0) pf_ins <= pf_ins + 24'(ret_n);
-        if (&pf_t) begin
-            pf_no <= pf_n; pf_o[0] <= pf_ren[18:11]; pf_o[1] <= pf_ins[23:16]; pf_o[2] <= pf_ta[18:11]; pf_o[3] <= pf_rd[18:11]; pf_o[4] <= pf_wq[18:11];
-            pf_n <= '0; pf_ren <= '0; pf_ta <= '0; pf_rd <= '0; pf_wq <= '0; pf_ins <= '0;
-        end
-        if (rst) begin pf_n <= '0; pf_ren <= '0; pf_ta <= '0; pf_rd <= '0; pf_wq <= '0; pf_ins <= '0; pf_busy <= 1'b0; end
-    end
-    assign dbg_s = {pf_no, pf_o[0], pf_o[1], pf_o[2], pf_o[3], pf_o[4], 16'd0};
-`elsif DBG_BW
-    // the video memory's traffic over windows of 2^27 clocks (1.3 s), as the last window's figures, each count in units of 512 events (saturating at 255):
-    //   {long reads (the read-out), v32 bursts, v64 bursts, single reads, v32 write bursts, v64 write bursts, single write beats, clocks with a read outstanding in units of 2^19}
-    logic [26:0] bw_t;
-    logic [8:0]  bw_s [7];
-    logic [7:0]  bw_c [8];
-    logic [7:0]  bw_o [8];
-    logic        bw_busy;
-    wire         bw_ra = vram_rd_req && vram_rd_ready;
-    wire         bw_wa = vram_wr_req && vram_wr_ready;
-    wire [6:0]   bw_ev = {bw_wa && !vram_wr_burst,
-                          bw_wa && vram_wr_burst && vram_wr_last && !vram_wr_v32,
-                          bw_wa && vram_wr_burst && vram_wr_last && vram_wr_v32,
-                          bw_ra && !vram_rd_burst,
-                          bw_ra && vram_rd_burst && !vram_rd_v32,
-                          bw_ra && !vram_rd_long && vram_rd_burst && vram_rd_v32,
-                          bw_ra && vram_rd_long};
-    always_ff @(posedge clk) begin
-        bw_t <= bw_t + 27'd1;
-        if (bw_ra) bw_busy <= 1'b1; else if (vram_rd_valid && vram_rd_last) bw_busy <= 1'b0;
-        for (int i = 0; i < 7; i++) if (bw_ev[i]) begin
-            bw_s[i] <= bw_s[i] + 9'd1;
-            if (bw_s[i] == 9'd511 && bw_c[i] != 8'hFF) bw_c[i] <= bw_c[i] + 8'd1;
-        end
-        if (bw_busy && bw_t[18:0] == 19'd0 && bw_c[7] != 8'hFF) bw_c[7] <= bw_c[7] + 8'd1;
-        if (&bw_t) for (int i = 0; i < 8; i++) begin bw_o[i] <= bw_c[i]; bw_c[i] <= '0; if (i < 7) bw_s[i] <= '0; end
-        if (rst) begin for (int i = 0; i < 8; i++) begin bw_c[i] <= '0; bw_o[i] <= '0; if (i < 7) bw_s[i] <= '0; end bw_busy <= 1'b0; end
-    end
-    assign dbg_s = {bw_o[0], bw_o[1], bw_o[2], bw_o[3], bw_o[4], bw_o[5], bw_o[6], bw_o[7]};
-`elsif DBG_VID
-    // the arbiters' state at the first late pixel of a run: {gpu_top's read channel (rd_own, requests, urgent, ...), dc_vram_arb's (write queue, read pending, busy, lock)}
-    logic [23:0] late_snap;
-    always_ff @(posedge clk) if (vid_uf && ob_ug > 16'd1500) late_snap <= {gpu_dbg, arb_dbg};
-    assign dbg_s = {late_snap, vid_ufs[11:0], ob_uo, ob_po, 12'd0};   // (and the read-out's own state, the runs and the late pixels in 256s)
 `else
     assign dbg_s = {ob_go, ob_do, ob_uo, ob_po, ob_so};
 `endif
