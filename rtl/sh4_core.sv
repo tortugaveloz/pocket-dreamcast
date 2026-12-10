@@ -1,3 +1,17 @@
+// FPUSHARE = FPUSHARE_FLOAT + FPUSHARE_FTRC (docs/fpushare.md); FPUSHARE_FTRC implies FPUSHARE_FLOAT
+`ifdef FPUSHARE
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+ `ifndef FPUSHARE_FTRC
+  `define FPUSHARE_FTRC
+ `endif
+`endif
+`ifdef FPUSHARE_FTRC
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+`endif
 // SH-4 integer core + FPU control, single issue, built for 100 MHz on a Cyclone V -C8.
 //
 //   F    fetch queue of 64-bit windows (registered request, in-order responses)
@@ -432,17 +446,27 @@ module sh4_core
     e_n.ef = {u.fop == F_CMPEQ || u.fop == F_CMPGT, u.fp, u.fe | u.fpl, u.wr1, u.is_ld, u.mulk != MU_NONE, u.br && u.bk == B_RTE, srw_of(u)};
     e_n.ef[7:4] = e_n.ef[7:4] & {4{~ib0_ex}};
     e_n.fcl = (ib0.fc == 3'd2) ? (fpu_pser ? 2'd0 : 2'd2) : (ib0.fc == 3'd1) ? 2'd1 : 2'd0;
+`ifdef FPUSHARE_FLOAT
+    // (FPUSHARE: fkd = {FTRC, FLOAT} of a pipelined op: they run on the FMA unit, docs/fpushare.md)
+`ifdef FPUSHARE_FTRC
+    e_n.fkd = {u.fop == F_FTRC, u.fop == F_FLOAT};
+    e_n.fmo = (u.fop == F_ADD || u.fop == F_FTRC) ? 2'd0 : (u.fop == F_SUB) ? 2'd1 : (u.fop == F_MUL) ? 2'd2 : 2'd3;
+`else
+    e_n.fkd = {1'b0, u.fop == F_FLOAT};
+    e_n.fmo = (u.fop == F_ADD) ? 2'd0 : (u.fop == F_SUB) ? 2'd1 : (u.fop == F_MUL) ? 2'd2 : 2'd3;
+`endif
+`else
     e_n.fkd = (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC) ? 2'd1 : (u.fop == F_FLOAT || u.fop == F_FTRC) ? 2'd2 : 2'd0;
     e_n.fmo = (u.fop == F_ADD) ? 2'd0 : (u.fop == F_SUB) ? 2'd1 : (u.fop == F_MUL) ? 2'd2 : 2'd3;
-`ifdef FPUSHARE
-    e_n.ftr = (u.fop == F_FTRC) | (u.fop == F_FLOAT);        // (FLOAT runs on the FMA unit: for it the bit says FLOAT, the FPU's in_fl)
-`else
-    e_n.ftr = (u.fop == F_FTRC);
 `endif
+    e_n.ftr = (u.fop == F_FTRC);
     e_n.fxq = iss & u.fp & ~((ib0.fc == 3'd1) | ((ib0.fc == 3'd2) & ~fpu_pser));
     e_n.fov = ib0.f_ov;
     e_n.fsw = ib0.fsw;
-`ifdef FPUSHARE
+`ifdef FPUSHARE_FTRC
+    e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT || u.fop == F_FTRC);
+    e_n.fsm = 1'b0;
+`elsif FPUSHARE_FLOAT
     e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT);
     e_n.fsm = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FTRC);
 `else

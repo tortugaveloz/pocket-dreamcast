@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """test_fpu.py unit [N] [seed] : random + corner vectors through a Verilated FPU unit and the Python model.
-units: fma, divsqrt, misc (FLOAT, FTRC; with FPUSHARE=1 in the environment FTRC alone), float (FLOAT on the FMA unit: FPUSHARE, build with make -C sim/fpu FPUSHARE=1 build_float/VTOP), cmp (FCMP, single and double), dot (sh4_fpu_dot vs its algorithm and the manual's error bound),
+units: fma, divsqrt, misc (FLOAT, FTRC; with FPUSHARE=1 in the environment FTRC alone), float (FLOAT on the FMA unit: FPUSHARE, make -C sim/fpu FPUSHARE=1 build_float/VTOP), ftrc (FTRC on the FMA unit: FPUSHARE_FTRC, make FPUSHARE=2 build_ftrc/VTOP), cmp (FCMP, single and double), dot (sh4_fpu_dot vs its algorithm and the manual's error bound),
        chain (sh4_fpu_fma in inner-product mode, FIPR_SER = 1, vs its algorithm and the manual's error bound)"""
 import sys, os, random, struct, subprocess, tempfile
 sys.path.insert(0, os.path.dirname(__file__))
@@ -26,6 +26,7 @@ vec = []
 for i in range(N):
     op = R.randrange(2) if unit in ('divsqrt', 'misc') else R.randrange(4)
     if unit == 'float': op = 0
+    if unit == 'ftrc': op = 1
     if unit == 'misc' and os.environ.get('FPUSHARE'): op = 1                 # FPUSHARE: the unit is FTRC alone, FLOAT is unit 'float' (the FMA)
     rm = R.getrandbits(1); dn = 1 if R.random() < 0.85 else 0
     a, b, c = rnd_float(), rnd_float(), rnd_float()
@@ -35,6 +36,9 @@ for i in range(N):
         elif k < 0.75: a = R.getrandbits(R.randint(1, 32)) if R.random() < 0.5 else (-R.getrandbits(R.randint(1, 32))) & 0xFFFFFFFF
         elif k < 0.9:  a = ((R.getrandbits(1) << 31) | (R.getrandbits(24) << R.randint(0, 7))) & 0xFFFFFFFF     # about 2^24..2^31: the rounding
         else:          a = (R.choice([1 << R.randint(0, 31), (1 << R.randint(1, 31)) - 1, (1 << R.randint(0, 31)) + 1]) * R.choice([1, -1])) & 0xFFFFFFFF
+    if unit in ('misc', 'ftrc') and op == 1 and R.random() < 0.3:             # FTRC: the range corners (+- 2^31, one, the fractions just below an integer)
+        a = R.choice([0x4EFFFFFF, 0x4F000000, 0xCF000000, 0xCF000001, 0x4F000001, 0x7F800000, 0xFF800000, 0x3F800000, 0xBF800000, 0x3F7FFFFF, 0xBF7FFFFF,
+                      0x7F800001, 0xFFC00000, 0x4EFFFFFE, 0xCEFFFFFF, 0xCEFFFFFE, 0x3FFFFFFF, 0xBFFFFFFF, 0x4B7FFFFF, 0x4B000000]) ^ (R.getrandbits(2) if R.random() < 0.3 else 0)
     if R.random() < 0.15: b = near(a) if op < 2 else b
     if op == 3 and R.random() < 0.2:                     # fma: addend about the size of the product
         c = near(M.addsub(0, 0, 0, 0, 1)[1]) if False else c
@@ -123,13 +127,13 @@ if unit == 'cmp':
     print(f'cmp: {N} vectors, {bad} mismatches'); sys.exit(1 if bad else 0)
 d = tempfile.mkdtemp(dir=os.environ.get('WORK', '/tmp'))
 open(d + '/v.txt', 'w').write('\n'.join('%x %x %x %08x %08x %08x' % v for v in vec) + '\n')
-exe = {'fma': 'build_fma', 'divsqrt': 'build_divsqrt', 'misc': 'build_misc', 'float': 'build_float'}[unit]
+exe = {'fma': 'build_fma', 'divsqrt': 'build_divsqrt', 'misc': 'build_misc', 'float': 'build_float', 'ftrc': 'build_ftrc'}[unit]
 subprocess.run([f'{SIMT}/sim/fpu/{exe}/VTOP', d + '/v.txt', d + '/r.txt'], check=True)
 res = [tuple(int(x, 16) for x in l.split()) for l in open(d + '/r.txt')]
 bad = 0
 for (op, rm, dn, a, b, c), rr in zip(vec, res):
     rb, rf = rr[0], rr[1]
-    if unit in ('misc', 'float'):
+    if unit in ('misc', 'float', 'ftrc'):
         m = M.float_(a, rm) if op == 0 else M.ftrc(a, dn)
     elif unit == 'divsqrt':
         m = M.fsqrt(a, rm, dn) if op else M.fdiv(a, b, rm, dn)

@@ -1,3 +1,17 @@
+// FPUSHARE = FPUSHARE_FLOAT + FPUSHARE_FTRC (docs/fpushare.md); FPUSHARE_FTRC implies FPUSHARE_FLOAT
+`ifdef FPUSHARE
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+ `ifndef FPUSHARE_FTRC
+  `define FPUSHARE_FTRC
+ `endif
+`endif
+`ifdef FPUSHARE_FTRC
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+`endif
 // SH-4 FPU controller: 32 single-precision registers in two banks (FPR file in MLAB), FPSCR, FPUL, and the
 // sequencing of the arithmetic units (sh4_fpu_fma / _divsqrt / _misc / _dot, sh4_fpu_cmp).
 //
@@ -123,7 +137,11 @@ module sh4_fpu #(
     if (go) begin
       c_fop <= g_fop; c_fn <= g_fn; c_fvn <= g_fvn; c_fvm <= g_fvm; c_pc <= g_pc; c_cls <= g_cls;
       c_mac <= (g_fop == F_MAC); c_ftrc <= (g_fop == F_FTRC); c_fl <= (g_fop == F_FLOAT);
+`ifdef FPUSHARE_FTRC
+      c_fmaop <= (g_fop == F_ADD || g_fop == F_FTRC) ? 2'd0 : (g_fop == F_SUB) ? 2'd1 : (g_fop == F_MUL) ? 2'd2 : 2'd3;   // (FTRC: x * 1.0 + 2^31)
+`else
       c_fmaop <= (g_fop == F_ADD) ? 2'd0 : (g_fop == F_SUB) ? 2'd1 : (g_fop == F_MUL) ? 2'd2 : 2'd3;
+`endif
       c_imm <= (g_fop == F_CNVSD);
       if (g_fop == F_IPR || g_fop == F_TRV) begin v_trv <= (g_fop == F_TRV); v_fvn <= g_fvn; v_fvm <= g_fvm; end
       imm_wd <= wfpul[63:32];                                                  // FCNVSD FPUL,DRn: high word
@@ -151,17 +169,25 @@ module sh4_fpu #(
   always_comb for (int i = 0; i < 4; i++) ra[i] = phys(sq_sel ? sq_ri[5*i +: 5] : i_ri[5*i +: 5], fr);
 
   // ------------------------------------------------------------ operation classes
-  logic op_fma, op_ds, op_ms, op_cmp, op_vec, op_trv, dbl;
+  logic op_fma, op_ds, op_ms, op_cmp, op_vec, op_trv, dbl, op_fmu;             // op_fmu: runs on the FMA unit
   always_comb begin
     op_fma = (c_fop == F_ADD || c_fop == F_SUB || c_fop == F_MUL || c_fop == F_MAC);
     op_ds  = (c_fop == F_DIV || c_fop == F_SQRT || c_fop == F_SRRA);
-`ifdef FPUSHARE
+`ifdef FPUSHARE_FLOAT
     op_fma = op_fma | (c_fop == F_FLOAT);                                        // FLOAT is an operation of the FMA unit (sh4_fpu_fma in_fl)
+`ifdef FPUSHARE_FTRC
+    op_ms  = 1'b0;                                                               // ... and so is FTRC (in_ft; it writes FPUL, not an FPR: op_fma stays the FPR-writing operations)
+`else
     op_ms  = (c_fop == F_FTRC);
+`endif
 `else
     op_ms  = (c_fop == F_FLOAT || c_fop == F_FTRC);
 `endif
     op_cmp = (c_fop == F_CMPEQ || c_fop == F_CMPGT);
+    op_fmu = op_fma;
+`ifdef FPUSHARE_FTRC
+    op_fmu = op_fma | (c_fop == F_FTRC);
+`endif
     op_trv = (c_fop == F_TRV);
     op_vec = (c_fop == F_IPR) || op_trv;
     dbl    = pr && (c_fop == F_ADD || c_fop == F_SUB || c_fop == F_MUL || c_fop == F_DIV || c_fop == F_SQRT ||
@@ -201,8 +227,11 @@ module sh4_fpu #(
   sh4_fpu_fma fma (.clk, .rst, .in_v(fma_v | tr_v), .in_op(tr_on ? 2'd3 : g_sf ? g_fmaop : fma_op), .in_chain(tr_on ? 2'd0 : fma_ch),
                    .in_a(tr_on ? tr_a : qr[0]), .in_b(tr_on ? tr_b : qr[1]), .in_c(tr_on ? tr_c : qr[2]),
                    .in_rm(rm[0] & ~tr_on), .in_dn(dn),
-`ifdef FPUSHARE
-                   .in_fl(~tr_on & (g_sf ? g_ftrc : c_fl)), .in_i(fpul),      // (g_ftrc of a pipelined FMA-unit op: FLOAT)
+`ifdef FPUSHARE_FLOAT
+                   .in_fl(~tr_on & (g_sf ? g_kind[0] : c_fl)), .in_i(fpul),      // (g_kind: FLOAT, FTRC of a pipelined FMA-unit op)
+`ifdef FPUSHARE_FTRC
+                   .in_ft(~tr_on & (g_sf ? g_kind[1] : c_ftrc)),
+`endif
 `endif
                    .out_v(fma_ov), .out_res(fma_res), .out_flags(fma_fl));       // (FSCA rounds to nearest whatever FPSCR.RM says)
   sh4_fpu_trig trg (.clk, .rst, .start(start & (c_fop == F_SCA)), .angle(fpul[15:0]), .fma_v(tr_v), .fma_a(tr_a), .fma_b(tr_b), .fma_c(tr_c),
@@ -217,8 +246,12 @@ module sh4_fpu #(
                        .in_a(rs1_q ? 32'h3F800000 : qr[0]), .in_b(rs1_q ? ds_res : qr[1]), .in_rm(rm[0]), .in_dn(dn),
                        .busy(), .out_v(ds_ov), .out_res(ds_res), .out_flags(ds_fl));
   logic        ms_ov; logic [31:0] ms_res; logic [5:0] ms_fl;
+`ifdef FPUSHARE_FTRC
+  assign ms_ov = 1'b0;  assign ms_res = 32'd0;  assign ms_fl = 6'd0;           // (no FLOAT / FTRC unit: both on the FMA unit)
+`else
   sh4_fpu_misc msc (.clk, .rst, .in_v((lau & op_ms) | go_pm), .in_op(g_sm ? g_ftrc : c_ftrc), .in_a((g_sm ? g_ftrc : c_ftrc) ? qr[1] : fpul),
                     .in_rm(rm[0]), .out_v(ms_ov), .out_res(ms_res), .out_flags(ms_fl));
+`endif
   logic        cmp_t, cmp_v, cmp_tr, cmp_vr;                                   // FCMP, evaluated in E (qr holds the operands)
   sh4_fpu_cmp cmpu (.dbl(pr), .a({qr[0], pr ? qr[1] : 32'd0}), .b(pr ? {qr[2], qr[3]} : {qr[1], 32'd0}), .gt(g_fop == F_CMPGT),
                     .t(cmp_t), .v(cmp_v));
@@ -252,7 +285,7 @@ module sh4_fpu #(
     vchain = (p < CD) ? 2'd1 : (p >= 3 * CD) ? 2'd3 : 2'd2;
   endfunction
   generate if (FIPR_SER) begin : g_ser
-    assign fma_v  = (lau & op_fma) | lv | go_pf;
+    assign fma_v  = (lau & op_fmu) | lv | go_pf;
     assign fma_ch = lchq;
     assign vres_v = (st == S_VEC) & fma_ov; assign vres = fma_res; assign vfl = fma_fl;
   end else begin : g_par
@@ -261,7 +294,7 @@ module sh4_fpu #(
     always_ff @(posedge clk) if (start) for (int i = 0; i < 4; i++) ys[i] <= qr[i];
     sh4_fpu_dot #(.PAR(4)) dot (.clk, .rst, .in_v(lv), .in_x({qr[3], qr[2], qr[1], qr[0]}), .in_y({ys[3], ys[2], ys[1], ys[0]}),
                      .in_rm(rm[0]), .in_dn(dn), .ready(), .out_v(dt_ov), .out_res(dt_res), .out_flags(dt_fl));
-    assign fma_v  = (lau & op_fma) | go_pf;
+    assign fma_v  = (lau & op_fmu) | go_pf;
     assign fma_ch = 2'd0;
     assign vres_v = (st == S_VEC) & dt_ov; assign vres = dt_res; assign vfl = dt_fl;
   end endgenerate
@@ -397,6 +430,13 @@ module sh4_fpu #(
   end
   // pipelined operations: the tag (destination, FTRC) runs beside the operation through the unit (7 stages FMA, 4 stages FLOAT / FTRC)
   logic [6:0] ft_v;  logic [4:0] ft_i [7];
+`ifdef FPUSHARE_FTRC
+  logic [6:0] ft_f;                                                             // FTRC on the FMA unit: the result goes to FPUL
+  always_ff @(posedge clk) begin
+    ft_f[0] <= g_ftrc;
+    for (int k = 1; k < 7; k++) ft_f[k] <= ft_f[k-1];
+  end
+`endif
   logic [3:0] mt_v, mt_f;  logic [4:0] mt_i [4];
   always_ff @(posedge clk) begin
     ft_v[0] <= go_pf & ~rst;  ft_i[0] <= phys(g_fn, fr);
@@ -410,7 +450,13 @@ module sh4_fpu #(
   logic        pw_v; logic [4:0] pw_i;                                          // the writes that can end a scoreboard entry (loads, quick results, pipelined results: not the exclusive operations', which never set one): shallow, no state decode
   assign p_fv = fma_ov & ft_v[6];
   assign p_mv = ms_ov & mt_v[3];
+`ifdef FPUSHARE_FTRC
+  logic p_fu;                                                                   // an FTRC result lands (FPUL, no FPR)
+  assign p_fu = p_fv & ft_f[6];
+  assign p_wr = p_fv & ~ft_f[6];
+`else
   assign p_wr = p_fv | (p_mv & ~mt_f[3]);
+`endif
   assign p_wi = p_fv ? ft_i[6] : mt_i[3];
   assign p_wd = p_fv ? fma_res : ms_res;
   assign p_fl = p_fv ? fma_fl : ms_fl;
@@ -458,14 +504,14 @@ module sh4_fpu #(
       S_IDLE: if (start) begin
         if (c_fop == F_CNVSD)           st_n = S_WR2;
         else if (dbl)                   st_n = S_CVA;
-        else if (op_fma)                st_n = S_FMA;
+        else if (op_fmu)                st_n = S_FMA;
         else if (op_ds)                 st_n = S_DS;
         else if (op_ms)                 st_n = S_MS;
         else if (op_vec)                st_n = S_VEC;
         else if (c_fop == F_SCA)        st_n = S_TRG;
       end
       S_CVA: st_n = S_CVT;
-      S_CVT: st_n = op_fma ? S_FMA : op_ds ? S_DS : op_ms ? S_MS : S_IDLE;
+      S_CVT: st_n = op_fmu ? S_FMA : op_ds ? S_DS : op_ms ? S_MS : S_IDLE;
       S_FMA, S_DS, S_MS: if (du_v) st_n = (!du_ex && c_pr && res_fpr) ? S_WR2 : S_IDLE;
       S_WR2: st_n = S_IDLE;
       S_TRG: if (tr_done) st_n = S_TW0;
@@ -507,13 +553,21 @@ module sh4_fpu #(
       pend <= p_hold | ({32{i_fire}} & p_set);
       // (the issued entry: a same-clock clear of its own register cannot happen, its write lands 2 clocks or more later; clr_k takes only older ones)
       pend_nz <= (|pend) | (i_tag & i_wn);
+`ifdef FPUSHARE_FTRC
+      pend_u <= (pend_u | (i_tag & i_wu)) & ~(fpul_wr | lds_v | p_fu | clr_ku);
+`else
       pend_u <= (pend_u | (i_tag & i_wu)) & ~(fpul_wr | lds_v | (p_mv & mt_f[3]) | clr_ku);
+`endif
       cal <= {1'b0, cal[8:1]} | (i_tag & (i_ws == 3'd1) ? 9'd4 : 9'd0) | (i_tag & (i_ws == 3'd2) ? 9'd2 : 9'd0) | (i_tag & (i_ws == 3'd3) ? 9'd128 : 9'd0) | (i_tag & (i_ws == 3'd4) ? 9'd16 : 9'd0);
       // ---- control register writes
       // FPUL: the selects are formed from registered state with as few terms as possible (start: one AND of registers)
       if (fpul_wr)  fpul <= cw_data;
       if (lds_v)    fpul <= qw_d;                                 // FLDS FRm,FPUL (issue + 2; the quick result register holds FRm)
+`ifdef FPUSHARE_FTRC
+      if (p_fu) fpul <= fma_res;                                  // FTRC through the pipelined path (FMA unit)
+`else
       if (p_mv & mt_f[3]) fpul <= ms_res;                         // FTRC through the pipelined path
+`endif
       if (start & (c_fop == F_CNVDS) & ~dbl) fpul <= qr[1];
       if (du_v & ~du_ex & (c_fop == F_FTRC) & ~bg_wr) fpul <= du_res;          // (bg_wr: the result is a background divide's, c_fop a younger operation's)
       if ((st == S_CVT) & (c_fop == F_CNVDS) & ~(c_cf[FE] | (|(c_cf[4:0] & enable)))) fpul <= qr[1];

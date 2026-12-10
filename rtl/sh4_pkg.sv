@@ -1,3 +1,17 @@
+// FPUSHARE = FPUSHARE_FLOAT + FPUSHARE_FTRC (docs/fpushare.md); FPUSHARE_FTRC implies FPUSHARE_FLOAT
+`ifdef FPUSHARE
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+ `ifndef FPUSHARE_FTRC
+  `define FPUSHARE_FTRC
+ `endif
+`endif
+`ifdef FPUSHARE_FTRC
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+`endif
 // SH-4 (SH7091-class) CPU: shared definitions.
 // Clean-room design from the Hitachi SH7750 Programming Manual (ADE-602-156B).
 package sh4_pkg;
@@ -458,13 +472,17 @@ package sh4_pkg;
       case (u.fop)
         F_ADD, F_SUB, F_MUL: begin rn = 1'b1; rm = 1'b1; wn = 1'b1; ws = 3'd3; end
         F_MAC:   begin rn = 1'b1; rm = 1'b1; r0 = 1'b1; wn = 1'b1; ws = 3'd3; mac = 1'b1; end
-`ifdef FPUSHARE
+`ifdef FPUSHARE_FLOAT
         F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 3'd3; end      // (on the FMA unit: the write slot of FADD)
 `else
         F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 3'd4; end
 `endif
         F_CMPEQ, F_CMPGT: begin rn = 1'b1; rm = 1'b1; end
+`ifdef FPUSHARE_FTRC
+        F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 3'd3; end      // (on the FMA unit: the write slot of FADD)
+`else
         F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 3'd4; end
+`endif
         F_DIV:   begin rn = 1'b1; rm = 1'b1; wn = 1'b1; end      // (no write slot: a background result takes the port when it is free)
         F_SQRT:  begin rn = 1'b1; wn = 1'b1; end
         F_LD:    begin wn = 1'b1; ws = 3'd1; end

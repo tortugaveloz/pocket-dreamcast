@@ -1,8 +1,11 @@
 VERILATOR ?= $(HOME)/local/usr/bin/verilator
 export VERILATOR_ROOT ?= $(HOME)/local/usr/share/verilator
 VF = -Wno-fatal -Wno-WIDTH --cc --exe --build -O2 -CFLAGS -O2
-ifdef FPUSHARE            # make FPUSHARE=1 : the builds with FLOAT on the FMA unit (docs/fpushare.md)
-VF += +define+FPUSHARE -CFLAGS -DFPUSHARE
+ifdef FPUSHARE            # make FPUSHARE=1 : FLOAT on the FMA unit (FPUSHARE_FLOAT, docs/fpushare.md); FPUSHARE=2 : FTRC too (FPUSHARE)
+VF += +define+FPUSHARE_FLOAT -CFLAGS -DFPUSHARE_FLOAT
+endif
+ifeq ($(FPUSHARE),2)
+VF += +define+FPUSHARE_FTRC -CFLAGS -DFPUSHARE_FTRC
 endif
 PKG = ../../rtl/sh4_fp_pkg.sv
 all: build_fma/VTOP build_divsqrt/VTOP build_misc/VTOP build_dot/VTOP build_chain/VTOP build_cmp/VTOP
@@ -19,6 +22,9 @@ build_dot/VTOP: $(PKG) ../../rtl/sh4_fpu_dot.sv tb_dot.cpp
 # FLOAT on the FMA unit: make FPUSHARE=1 build_float/VTOP
 build_float/VTOP: $(PKG) ../../rtl/sh4_fpu_fma.sv tb_fpu.cpp
 	$(VERILATOR) $(VF) -CFLAGS -DFLOATFMA --top-module sh4_fpu_fma --prefix VTOP --Mdir build_float $(PKG) ../../rtl/sh4_fpu_fma.sv tb_fpu.cpp -o VTOP
+# FTRC on the FMA unit: make FPUSHARE=2 build_ftrc/VTOP
+build_ftrc/VTOP: $(PKG) ../../rtl/sh4_fpu_fma.sv tb_fpu.cpp
+	$(VERILATOR) $(VF) -CFLAGS -DFTRCFMA --top-module sh4_fpu_fma --prefix VTOP --Mdir build_ftrc $(PKG) ../../rtl/sh4_fpu_fma.sv tb_fpu.cpp -o VTOP
 build_cmp/VTOP: ../../rtl/sh4_fpu_misc.sv tb_cmp.cpp
 	$(VERILATOR) $(VF) --top-module sh4_fpu_cmp --prefix VTOP --Mdir build_cmp $(PKG) ../../rtl/sh4_fpu_misc.sv tb_cmp.cpp -o VTOP
 

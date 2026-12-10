@@ -1,9 +1,23 @@
+// FPUSHARE = FPUSHARE_FLOAT + FPUSHARE_FTRC (docs/fpushare.md); FPUSHARE_FTRC implies FPUSHARE_FLOAT
+`ifdef FPUSHARE
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+ `ifndef FPUSHARE_FTRC
+  `define FPUSHARE_FTRC
+ `endif
+`endif
+`ifdef FPUSHARE_FTRC
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+`endif
 // FLOAT and FTRC (single precision). Four register stages (R2 is split in two):
 //   R1  FLOAT: magnitude of the integer; FTRC: classification, mantissa and shift amount
 //   R2  FLOAT: leading-zero count and normalising shift; FTRC: the right shift (truncation) and the sign
 //   R3  FLOAT: rounding and packing; FTRC: saturation; result select
 // FTRC: out of range / infinity / NaN saturate with V (manual 10.46); denormal inputs convert by value (to 0).
-`ifdef FPUSHARE
+`ifdef FPUSHARE_FLOAT
 // FPUSHARE: FLOAT runs on the FMA unit (sh4_fpu_fma, in_fl: docs/fpushare.md); this unit is FTRC alone (in_op is ignored).
 module sh4_fpu_misc
   import sh4_fp_pkg::*;

@@ -1,3 +1,17 @@
+// FPUSHARE = FPUSHARE_FLOAT + FPUSHARE_FTRC (docs/fpushare.md); FPUSHARE_FTRC implies FPUSHARE_FLOAT
+`ifdef FPUSHARE
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+ `ifndef FPUSHARE_FTRC
+  `define FPUSHARE_FTRC
+ `endif
+`endif
+`ifdef FPUSHARE_FTRC
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+`endif
 // Single-precision fused multiply-add pipeline for FADD, FSUB, FMUL and FMAC (one rounding), and the steps of a serial
 // inner product (FIPR / FTRV with FIPR_SER = 1).
 //   FADD/FSUB: P = FRm * 1.0 (sign flipped for FSUB), C = FRn;  FMUL: P = FRn * FRm, no C;  FMAC: P = FR0 * FRm, C = FRn.
@@ -25,9 +39,12 @@ module sh4_fpu_fma
   input  logic [31:0] in_c,
   input  logic        in_rm,      // 0 nearest even, 1 toward zero
   input  logic        in_dn,
-`ifdef FPUSHARE
+`ifdef FPUSHARE_FLOAT
   input  logic        in_fl,      // FLOAT (docs/fpushare.md): in_i, an integer, is converted; in_a / in_b / in_c are ignored (in_op = 3, in_chain = 0)
   input  logic [31:0] in_i,
+`ifdef FPUSHARE_FTRC
+  input  logic        in_ft,      // FTRC: in_b, a float, is converted (in_op = 0, in_chain = 0); out_res is the integer, out_flags only V
+`endif
 `endif
   output logic        out_v,
   output logic [31:0] out_res,
@@ -37,12 +54,19 @@ module sh4_fpu_fma
   // FLOAT through the datapath (FPUSHARE): the integer x is the exact sum of C = its unsigned 32-bit pattern (exponent 158: the pattern's bit 31 has
   // the weight 2^31, no hidden bit, positioned at bits 47:16 of the 48-bit field) and the product P = -2^32 * 1.0 when x < 0 (zero otherwise).
   // The adder is exact, the normaliser and the rounder are the datapath's: nothing of the integer-to-float conversion is built twice.
-`ifdef FPUSHARE
+  // FTRC through the datapath (FPUSHARE_FTRC): x * 1.0 + 2^31 with the product truncated to an integer before the addition: the sum is the integer in offset
+  // binary (bit 31 inverted), bits 51:20 of the adder's output; the saturating cases are decided from the operand's exponent beside the datapath.
+`ifdef FPUSHARE_FLOAT
   wire        fl = in_fl;
   wire [31:0] ii = in_i;
 `else
   wire        fl = 1'b0;
   wire [31:0] ii = 32'd0;
+`endif
+`ifdef FPUSHARE_FTRC
+  wire        ft = in_ft;
+`else
+  wire        ft = 1'b0;
 `endif
 
   // ---------------------------------------------------------------- R1: unpack, special operands
@@ -68,21 +92,23 @@ module sh4_fpu_fma
   logic        v1, rm1, sp1, sc1; logic [1:0] ch1;
   // the operands' special-value flags (exponent 0, exponent 255, fraction 0, fraction bit 22), each a shallow function of its operand: the kinds and
   // the summary (in2, pz2, cz2) are made from them in R2 (timing: in_op -> operand order -> kind -> summary was a long path into R1)
-  logic [3:0]  fa1, fb1, fc1; logic dn1, hc1, fl1;
+  logic [3:0]  fa1, fb1, fc1; logic dn1, hc1, fl1, ft1, xe1, xf1;
   logic [9:0]  ep1; logic [7:0] ec1; logic [23:0] ma1, mb1, mc1; logic [7:0] ml1;
   always_ff @(posedge clk) begin
     v1 <= in_v & ~rst; ch1 <= in_chain; rm1 <= in_rm;
-    sp1 <= fl ? ii[31] : pa[31] ^ pb[31]; sc1 <= ~fl & cc[31];                 // (FLOAT: P is negative for a negative integer, C is the positive pattern)
-    fa1 <= fl ? (ii[31] ? 4'b0000 : 4'b1010) : {pa[30:23] == 8'h00, pa[30:23] == 8'hFF, pa[22:0] == 23'd0, pa[22]};   // (FLOAT: P normal / zero, C normal)
+    sp1 <= fl ? ii[31] : pa[31] ^ pb[31]; sc1 <= ~fl & ~ft & cc[31];                 // (FLOAT: P is negative for a negative integer, C is the positive pattern)
+    fa1 <= fl ? (ii[31] ? 4'b0000 : 4'b1010) : ft ? {pa[30:23] == 8'h00, 1'b0, pa[30:23] == 8'h00, 1'b0} :
+                  {pa[30:23] == 8'h00, pa[30:23] == 8'hFF, pa[22:0] == 23'd0, pa[22]};   // (FLOAT: P normal / zero, C normal; FTRC: P zero or normal, its class beside: xe1, xf1)
+    xe1 <= pa[30:23] == 8'hFF; xf1 <= pa[22:0] == 23'd0;
     fb1 <= fl ? 4'b0000 : {pb[30:23] == 8'h00, pb[30:23] == 8'hFF, pb[22:0] == 23'd0, pb[22]};
-    fc1 <= fl ? 4'b0000 : {cc[30:23] == 8'h00, cc[30:23] == 8'hFF, cc[22:0] == 23'd0, cc[22]};
-    dn1 <= in_dn; hc1 <= has_c | fl; fl1 <= fl;
+    fc1 <= (fl | ft) ? 4'b0000 : {cc[30:23] == 8'h00, cc[30:23] == 8'hFF, cc[22:0] == 23'd0, cc[22]};
+    dn1 <= in_dn; hc1 <= has_c | fl | ft; fl1 <= fl; ft1 <= ft;
     ep1 <= {2'b00, pa[30:23]} + {2'b00, pb[30:23]} - 10'd127;
     ec1 <= cc[30:23];
     // zero operands have zero mantissas: a zero product or a missing addend then adds nothing in the datapath
     ma1 <= fl ? {ii[31], 23'd0} : (pa[30:23] == 8'd0) ? 24'd0 : {1'b1, pa[22:0]};   // (a denormal: zero, or an E error)
     mb1 <= fl ? 24'h800000 : (pb[30:23] == 8'd0) ? 24'd0 : {1'b1, pb[22:0]};
-    mc1 <= fl ? ii[31:8] : (~has_c || cc[30:23] == 8'd0) ? 24'd0 : {1'b1, cc[22:0]};
+    mc1 <= ft ? 24'h800000 : fl ? ii[31:8] : (~has_c || cc[30:23] == 8'd0) ? 24'd0 : {1'b1, cc[22:0]};
     ml1 <= fl ? ii[7:0] : 8'd0;
   end
 
@@ -94,9 +120,22 @@ module sh4_fpu_fma
     pz2 <= (ka2 == 3'd0) || (kb2 == 3'd0);
     cz2 <= ~hc1 || (kc2 == 3'd0);
     in2 <= info_merge(term_info(ka2, kb2, sp1), hc1 ? term_info(kc2, 3'd1, sc1) : INFO_NONE);
-    ep2 <= fl1 ? 10'd159 : ep1; ec2 <= fl1 ? 8'd158 : ec1; mc2 <= mc1; ml2 <= ml1;
+    ep2 <= fl1 ? 10'd159 : ep1; ec2 <= (fl1 | ft1) ? 8'd158 : ec1; mc2 <= mc1; ml2 <= ml1;
     pm2 <= ma1 * mb1;
   end
+
+`ifdef FPUSHARE_FTRC
+  // FTRC's class (from R1's registers: the exponent of the operand is ep1 = e): 0 in range, 1 too big (0x7FFFFFFF, V), 2 NaN / too small (0x80000000, V), 3 below one (0)
+  logic ft2; logic [1:0] ct2;
+  always_ff @(posedge clk) begin
+    ft2 <= ft1;
+    if (xe1 & ~xf1)                                  ct2 <= 2'd2;                      // NaN
+    else if (ep1[7:0] >= 8'd158 && (xe1 || !sp1 || ep1[7:0] != 8'd158 || !xf1))   // (-2^31 is in range)
+                                                     ct2 <= sp1 ? 2'd2 : 2'd1;
+    else if (ep1[7:0] < 8'd127)                      ct2 <= 2'd3;
+    else                                             ct2 <= 2'd0;
+  end
+`endif
 
   // ---------------------------------------------------------------- R3: normalise the product, order, exponent difference
   // the chained sum of the previous step (R7 registers, below)
@@ -127,6 +166,10 @@ module sh4_fpu_fma
     d3  <= (dd > 10'sd63) ? 6'd63 : dd[5:0];
   end
 
+`ifdef FPUSHARE_FTRC
+  logic ft3; logic [1:0] ct3;
+  always_ff @(posedge clk) begin ft3 <= ft2; ct3 <= ct2; end
+`endif
   // ---------------------------------------------------------------- R4: align the smaller operand
   logic [47:0] lo, so; logic [51:0] s52, ssh; logic stk;
   always_comb begin
@@ -143,8 +186,16 @@ module sh4_fpu_fma
     sl4 <= sw3 ? sc3 : sp3; eff4 <= sp3 ^ sc3;
     el4 <= sw3 ? ec3 : ep3;
     ll4 <= {1'b0, lo, 4'd0};
+`ifdef FPUSHARE_FTRC
+    ss4 <= {1'b0, ssh[51:1], ssh[0] | stk} & ~(ft3 ? 53'hFFFFF : 53'd0);      // (FTRC: the product's integer part only: truncation)
+`else
     ss4 <= {1'b0, ssh[51:1], ssh[0] | stk};
+`endif
   end
+`ifdef FPUSHARE_FTRC
+  logic ft4; logic [1:0] ct4;
+  always_ff @(posedge clk) begin ft4 <= ft3; ct4 <= ct3; end
+`endif
 
   // ---------------------------------------------------------------- R5: add / subtract (the larger operand first: no sign
   // change), leading zeros
@@ -161,6 +212,10 @@ module sh4_fpu_fma
     sm6 <= sm5; lz6 <= lz; z6 <= eff4 ? (ll4 == ss4) : ((ll4 | ss4) == 53'd0);   // zero, beside the adder
   end
 
+`ifdef FPUSHARE_FTRC
+  logic ft6; logic [1:0] ct6;
+  always_ff @(posedge clk) begin ft6 <= ft4; ct6 <= ct4; end         // (R5 takes the clock of the adder: the tags wait one stage)
+`endif
   // ---------------------------------------------------------------- R7: normalise (leading one at bit 52)
   logic        v7, rm7, sl7, z7; logic [1:0] ch7; logic [7:0] in7;
   logic [52:0] nm7; logic signed [9:0] ex7;
@@ -169,6 +224,10 @@ module sh4_fpu_fma
     nm7 <= sm6 << lz6;
     ex7 <= el6 + 10'sd1 - $signed({4'd0, lz6});      // bit 51 of the field has the weight of the larger operand's leading one
   end
+`ifdef FPUSHARE_FTRC
+  logic ft7; logic [1:0] ct7; logic [31:0] iv7;
+  always_ff @(posedge clk) begin ft7 <= ft6; ct7 <= ct6; iv7 <= {~sm6[51], sm6[50:20]}; end     // FTRC: the integer, bit 31 back (the sum was in offset binary)
+`endif
   assign acc_m = nm7[52:5]; assign acc_e = ex7; assign acc_s = sl7; assign acc_z = z7; assign acc_i = in7;
 
   // ---------------------------------------------------------------- R8: round and pack, special results
@@ -180,6 +239,15 @@ module sh4_fpu_fma
   end
   always_ff @(posedge clk) begin
     out_v <= v7 & ~rst & (ch7 == 2'd0 || ch7 == 2'd3);
+`ifdef FPUSHARE_FTRC
+    if (ft7) case (ct7)
+      2'd0:    begin out_res <= iv7;        out_flags <= 6'd0; end
+      2'd1:    begin out_res <= 32'h7FFFFFFF; out_flags <= 6'b010000; end
+      2'd2:    begin out_res <= 32'h80000000; out_flags <= 6'b010000; end
+      default: begin out_res <= 32'd0;      out_flags <= 6'd0; end
+    endcase
+    else
+`endif
     if (sr[38])   begin out_res <= sr[31:0]; out_flags <= sr[37:32]; end
     else if (z7)  begin out_res <= 32'd0;    out_flags <= {5'd0, chn}; end            // exact cancellation: +0
     else          begin out_res <= rp[31:0]; out_flags <= rp[37:32] | {5'd0, chn}; end
