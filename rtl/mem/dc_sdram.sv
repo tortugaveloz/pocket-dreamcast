@@ -131,9 +131,9 @@ module dc_sdram #(
     wire         s_act = run_ok && !ref_due && s_v && !open[3] && e_rp[3] && e_rrd;
     // (the open row of the bank asked, by a case: indexed by a variable Quartus made a RAM of the four registers, and its read
     //  was a path of the pads)
-    logic [12:0] m_orow;
-    always_comb case (m_bank) 2'd0: m_orow = row[0]; 2'd1: m_orow = row[1]; 2'd2: m_orow = row[2]; default: m_orow = row[3]; endcase
-    wire         m_hit = open[m_bank] && m_orow == m_row;
+    // (the compare against each bank's row in parallel, the bank's pick after it: the row mux was in front of the 13-bit compare in the chain m_hit -> m_cas -> taken_m -> the beat's registers)
+    wire  [3:0]  m_roweq = {row[3] == m_row, row[2] == m_row, row[1] == m_row, row[0] == m_row};
+    wire         m_hit = open[m_bank] && m_roweq[m_bank];
     wire         m_cas = run_ok && !ref_due && m_v && m_hit && e_rcd[m_bank] && (!m_we || e_r2w);
     wire         m_pre = run_ok && !ref_due && m_v && open[m_bank] && !m_hit && e_ras[m_bank] && e_wrp[m_bank];
     wire         m_act = run_ok && !ref_due && m_v && !open[m_bank] && e_rp[m_bank] && e_rrd;

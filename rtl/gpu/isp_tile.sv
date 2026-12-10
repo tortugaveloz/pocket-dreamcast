@@ -390,7 +390,10 @@ module isp_tile #(
     wire w_rowend = SKIP ? re_q : w_rowend_c;
     wire w_rdone = w_rowend || skip_row;
     wire w_last = w_rdone && (SKIP ? yl_q : (w_y == w_y1));
-    assign ro_take = ro_v && (!w_v || (w_adv && w_last));
+    // (w_adv && w_last, with skip_row -- which comes from the live edge values, the late signal -- only in the last OR: w_adv = w_v && (!hazard || skip_row), w_last = (w_rowend || skip_row) && lastrow;
+    //  it is the enable of ~240 registers, and the chain skip_row -> w_adv -> w_last -> ro_take was the fits' worst path of the module)
+    wire w_lastrow = SKIP ? yl_q : (w_y == w_y1);
+    assign ro_take = ro_v && (!w_v || ((skip_row || (!hazard && w_rowend)) && w_lastrow));
 
     // The next clock's hazard. The walker's next address is one of four: a new box's first ({ro_by0, ro_seg0}), the next row's first ({w_y + 1,
     // w_seg0}: SKIP walks every row left to right), the next segment ({w_y, w_seg + 1}), or this one (no advance). The stages then hold: S1 this

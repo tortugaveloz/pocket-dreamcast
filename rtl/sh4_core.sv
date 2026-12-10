@@ -165,6 +165,7 @@ module sh4_core
   // output register of the queue: the instruction being decoded
   logic        dq_v, dq_pz;  logic [15:0] dq_ir;  logic [31:0] dq_pc;
   logic        dec_ds;                    // the next decoded instruction is a delay slot
+  logic        dqds;                      // = dq_v & dec_ds, a register of its own (stall / d_go / boundary / kd start from it: one LUT less in the issue cone)
 
   // exception sequencing
   logic        x_start, x_fire, x_busy;
@@ -371,10 +372,14 @@ module sh4_core
   logic rr_any;  assign rr_any = rr_e_v | rr_i_v | rp_v;
   logic irq_hold;
   assign blk = srw_e | srw_m | (ib0.ds & rte_in_flight);
-  assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~(dq_v & dec_ds));
+  assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~dqds);
   // after a redirect request only the pending delay slot may still issue
   // (an issue in the cycle an exception starts is harmless: EX is cleared and ib0 is discarded when the exception fires)
-  assign iss = ib0.v & ~x_busy & ~irq_hold & ~sleep_q & ~fp_ser_act & ~stall & ~(rr_any & ~(ib0.ds & rr_keep & ~rp_v)) & ~rp_wait;
+  // (iss_b: the issue condition without its late terms - the stall and the interrupt's hold, each three LUT levels from registers; the terms that
+  //  follow iss - dec_take, dq_load - are formed apart from the registered part and the late ones (the redirect, the hold, the stall) come last)
+  logic iss_b;
+  assign iss_b = ib0.v & ~x_busy & ~sleep_q & ~fp_ser_act & ~(rr_any & ~(ib0.ds & rr_keep & ~rp_v)) & ~rp_wait;
+  assign iss = iss_b & ~irq_hold & ~stall;
   logic pop;  assign pop = iss;
   logic [4:0] dbg_ifop;  assign dbg_ifop = ib0.u.fop;
   logic dbg_ib0_v;  assign dbg_ib0_v = ib0.v;   // (observation: the simulation's issue-slot accounting)
@@ -736,9 +741,10 @@ module sh4_core
     endcase
     m_n.fpl = is_memop(e.u) & e.u.fpl; m_n.fn5 = e.u.fn;
     m_n.t_we = e.u.wr_t;
-    m_n.t_val = (e.ts[0] & a_tc) | (e.ts[1] & ~a_tc) | (e.ts[2] & a_tv) | (e.ts[3] & a_tdt) | (e.ts[4] & a_td1) | (e.ts[5] & alu_toth) |
-                (e.ts[6] & c_eq) | ((e.ts[7] | e.ts[8] | e.ts[9] | e.ts[10]) & c_ge) |
-                (e.ts[11] & c_pz) | (e.ts[12] & c_pl) | (e.ts[13] & c_str) | (e.ts[14] & c_tst) | e.ts[15];
+    // (two groups, ORed last: the ALU's flags, and the comparisons, which come from the forwarded operands through the compare unit)
+    m_n.t_val = ((e.ts[0] & a_tc) | (e.ts[1] & ~a_tc) | (e.ts[2] & a_tv) | (e.ts[3] & a_tdt) | (e.ts[4] & a_td1) | (e.ts[5] & alu_toth) | e.ts[15]) |
+                ((e.ts[6] & c_eq) | ((e.ts[7] | e.ts[8] | e.ts[9] | e.ts[10]) & c_ge) |
+                 (e.ts[11] & c_pz) | (e.ts[12] & c_pl) | (e.ts[13] & c_str) | (e.ts[14] & c_tst));
     m_n.mq_we = e.u.wr_mq; m_n.m_val = alu_m; m_n.q_val = alu_q;
     m_n.cw = e.u.crw; m_n.cr = e.u.cr;
     m_n.wpr = e.u.wpr;
@@ -853,7 +859,7 @@ module sh4_core
     o_hzmf = ib0.h_mf & e_ld; o_hzstm = ib0.h_stm & dw_full;
     o_hzsrr = ib0.h_srr & ((e.v & (e.u.wr_t | e.u.wr_mq)) | (m.v & (m.t_we | m.mq_we)));
     o_hzshd = ib0.h_shd & ((m_p1.en & shd_a_q) | shd_b_q);
-    o_needds = need_ds & ~(dq_v & dec_ds); o_rrany = rr_any; o_rpwait = rp_wait; o_xbusy = x_busy; o_slp = sleep_q; o_fpser = fp_ser_act; o_irqh = irq_hold;
+    o_needds = need_ds & ~dqds; o_rrany = rr_any; o_rpwait = rp_wait; o_xbusy = x_busy; o_slp = sleep_q; o_fpser = fp_ser_act; o_irqh = irq_hold;
     o_rre = rr_e_v; o_rri = rr_i_v; o_rrd = rr_d_v; o_rrq = rr_q_v; o_rpv = rp_v; o_qne = (qc != '0); o_srwp = srw_pend; o_fpbusy = fpu_busy;
     o_efl = e_fplong; o_mfl = m_fplong; o_efp = e_fp; o_fhz = fpu_dbg_hz;
     o_brr = br_redir; o_brtk = br_taken; o_brpred = e.pred; o_brjmp = br_jump; o_brbk = e.u.bk; o_brpc = e.pc;
@@ -948,7 +954,7 @@ module sh4_core
   assign nmi_in = nmi_req_r & ~irq_ack & ~ack_d1 & ~ack_d2;
   assign lvl_ok = irq_in & (irq_lvl_r > sr_imask);
   assign irq_ok = sleep_q ? (nmi_in | lvl_ok) : ((nmi_in & (~sr_bl | nmi_bl_en_r)) | (lvl_ok & ~sr_bl));
-  assign boundary = ~(ib0.v & ib0.ds) & ~(~ib0.v & dq_v & dec_ds) & ~(ib0.v ? (ib0.sq & (ib0.sqstep != 3'd0)) : (dq_v & (dstep != 3'd0))) & ~rr_any & ~rp_wait;
+  assign boundary = ~(ib0.v & ib0.ds) & ~(~ib0.v & dqds) & ~(ib0.v ? (ib0.sq & (ib0.sqstep != 3'd0)) : (dq_v & (dstep != 3'd0))) & ~rr_any & ~rp_wait;
   logic irq_ok_r;                                           // the acceptance condition one cycle old (the pipe is drained before it is acted on)
   always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any;
   assign irq_hold = irq_ok_r & boundary & ~x_busy;
@@ -1006,7 +1012,7 @@ module sh4_core
     else if (d_go)                   tgt_hx = hx(rr_id_tgt);
     else                             tgt_hx = 5'd0;
   end
-  assign d_go     = rr_d_v & (~rr_d_dly | (dq_v & dec_ds));
+  assign d_go     = rr_d_v & (~rr_d_dly | dqds);
   assign fe_qg    = rr_q_v & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_fe & ~rh_r);  // the DQ prediction acts now
   assign fe_dg    = d_go & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_fe & ~rh_r) & ~rr_q_v;   // the DEC prediction acts now
   assign ib_flush = fe_redir & ~fe_dg & ~fe_qg;                                       // (they keep the issue register)
@@ -1043,16 +1049,25 @@ module sh4_core
   endcase
   assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
   assign pzw       = pz_pend | pz_seq;
-  assign dec_take  = dq_v & (~ib0.v | iss) & ~srw_pend & sz_ok & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_fe & ~rp_v;
+  // dec_take = dq_v & (~ib0.v | iss) & ~srw_pend & sz_ok & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_fe & ~rp_v, as two terms apart (dtn0: the
+  // issue register is empty; dtn1: it issues unless held or stalled) and the late terms (the redirect, the hold, the stall) at the end: one LUT behind them
+  wire dtb  = dq_v & ~srw_pend & sz_ok & ~x_busy & ~rp_fe & ~rp_v;
+  wire dtn0 = dtb & ~ib0.v;
+  wire dtn1 = dtb & iss_b;
+  wire dt_r = fe_redir & ~dq_keep;
+  assign dec_take  = ~dt_r & ~x_start & (dtn0 | (dtn1 & ~irq_hold & ~stall));
   logic dq_load;
   logic byp;
   assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
-  assign dq_load   = ((qc != '0) | byp) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start;
+  wire  dq_pb = ((qc != '0) | byp);
+  wire dql0 = dq_pb & (~dq_v | (dtn0 & d_last));         // (dq_load without the late terms: nothing leaves DQ unless the issue register is empty)
+  wire dql1 = dq_pb & dtn1 & d_last;                     // (... and what the issue adds when neither the hold nor the stall is there)
+  assign dq_load   = ~fe_redir & ~x_start & (dql0 | (dql1 & ~irq_hold & ~stall));
   // dec_take / dq_load without the exception's start, for the DEC and fetch registers whose x_start branch comes first (x_start is late: from
   // MEM; dstep -> irq_hold -> x_start -> dec_take -> dq_load -> fpc was a worst path of the area-technique fits): equal where they are used
   logic dec_take_nx, dq_load_nx;
-  assign dec_take_nx = dq_v & (~ib0.v | iss) & ~srw_pend & sz_ok & ~(fe_redir & ~dq_keep) & ~x_busy & ~rp_fe & ~rp_v;
-  assign dq_load_nx  = ((qc != '0) | byp) & (~dq_v | (dec_take_nx & d_last)) & ~fe_redir;
+  assign dec_take_nx = ~dt_r & (dtn0 | (dtn1 & ~irq_hold & ~stall));
+  assign dq_load_nx  = ~fe_redir & (dql0 | (dql1 & ~irq_hold & ~stall));
   // the queue count for both values of the (late) response flag, selected last
   // ... and for both values of 'iss' (where no redirect or exception start is acting: the branch that updates qc)
 `ifdef FSCHG_SPEC
@@ -1129,7 +1144,7 @@ module sh4_core
   // the delay slot of a redirecting delayed branch is kept, all of its micro-ops: the one in ib0 and the rest still in DQ
   logic k0, kd;
   assign k0 = ib0.v & ib0.ds & rr_keep & ~x_fire & ~rp_v;
-  assign kd = dq_v & dec_ds & rr_keep & ~x_fire & ~rp_v & (~ib0.v | k0);
+  assign kd = dqds & rr_keep & ~x_fire & ~rp_v & (~ib0.v | k0);
   // the data is loaded (clock enable dec_take) or held; an entry that leaves without a successor keeps its data, invalid
   logic ib0_vn;
   assign ib0_vn = dec_take ? 1'b1 : ib_flush ? (k0 & ~iss & ib0.v) : (ib0.v & ~iss);
@@ -1141,7 +1156,7 @@ module sh4_core
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 12'h20 : 12'h0;
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
-      qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dq_v <= 1'b0;
+      qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dqds <= 1'b0; dq_v <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
       rr_e_v <= 1'b0; rr_i_v <= 1'b0; rr_keep <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
     end else begin
@@ -1277,6 +1292,14 @@ module sh4_core
       // DEC state
       if (x_start || (fe_redir && !dq_keep)) dec_ds <= 1'b0;
       else if (dec_take_nx && d_last) dec_ds <= dp.dly;
+      // dqds = dq_v & dec_ds, formed from the same terms: cleared; a load (a new instruction in DQ) takes the delay-slot flag as the leaving one leaves it;
+      // the last micro-op leaving empties DQ
+      if (x_start || (fe_redir && !dq_keep)) dqds <= 1'b0;
+      else if (dq_load_nx) dqds <= (dec_take_nx && d_last) ? dp.dly : dec_ds;
+      else if (dec_take_nx && d_last) dqds <= 1'b0;
+`ifdef VERILATOR
+      if (!rst_any && dqds != (dq_v & dec_ds)) $error("dqds disagrees with dq_v & dec_ds");
+`endif
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
       else if (dq_load_nx) begin
         dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;

@@ -498,12 +498,17 @@ module core_top (
   end
   wire [1:0] set_stk, set_dpd;
   synch_3 #(.WIDTH(4)) u_pset ({dpd74, stk74}, {set_dpd, set_stk}, clk);
-  wire [3:0] pm_dpad;
-  wire [7:0] pm_jx, pm_jy;
+  wire [3:0] pm_dpad_c;
+  wire [7:0] pm_jx_c, pm_jy_c;
+  // (the mapped pad is a register of its own: the setting bits come from a shift-register RAM the fitter shares with the TA's, and the mapping
+  //  -> the write data of the video memory's controller was a worst path of the whole-system fits; the pad lags the keys by one clock)
+  reg  [3:0] pm_dpad = 4'd0;
+  reg  [7:0] pm_jx = 8'h80, pm_jy = 8'h80;
+  always @(posedge clk) begin pm_dpad <= pm_dpad_c; pm_jx <= pm_jx_c; pm_jy <= pm_jy_c; end
 `ifdef DBG_FEED
-  assign pm_dpad = {k1_b[0], k1_b[1], k1_b[2], k1_b[3]}; assign pm_jx = 8'h80; assign pm_jy = 8'h80;      // (the debug build: no pad mapping, the area goes to the overlay)
+  assign pm_dpad_c = {k1_b[0], k1_b[1], k1_b[2], k1_b[3]}; assign pm_jx_c = 8'h80; assign pm_jy_c = 8'h80;      // (the debug build: no pad mapping, the area goes to the overlay)
 `else
-  dc_padmap u_padmap (.clk(clk), .key(k1_b), .joy(j1_b), .stk(set_stk), .dpd(set_dpd), .dpad(pm_dpad), .jx(pm_jx), .jy(pm_jy));
+  dc_padmap u_padmap (.clk(clk), .key(k1_b), .joy(j1_b), .stk(set_stk), .dpd(set_dpd), .dpad(pm_dpad_c), .jx(pm_jx_c), .jy(pm_jy_c));
 `endif
   wire dc_up = pm_dpad[3], dc_down = pm_dpad[2], dc_left = pm_dpad[1], dc_right = pm_dpad[0];
   wire [15:0] pad_btn_dc = {4'b0000, dc_d, dc_x, dc_y, dc_z, dc_right, dc_left, dc_down, dc_up, dc_start, dc_a, dc_b, dc_c};
