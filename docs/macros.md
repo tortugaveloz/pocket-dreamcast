@@ -5,7 +5,7 @@ The default build (no macro) is the Pocket core as released: 320 x 240 output ov
 Everything that was an option of that build is now the code; what is left is a short list of trade-offs we may want to revisit, each of them OFF unless the table says otherwise.
 
 A macro is given as `+define+NAME` (Verilator) or `set_global_assignment -name VERILOG_MACRO "NAME"` (Quartus); `tools/pocket_build.sh` takes `MACROS="A B"` in the environment
-and `tools/prof_fit.sh` / `tools/cpu_vqm.sh` the CPU's (`DIV4 PREF FPUOV`) as an argument / `CPU_MACROS`. `tools/macros.sh` lists the macros and stops a build that is given
+and `tools/prof_fit.sh` / `tools/cpu_vqm.sh` the CPU's (`DIV4 PREF FPUOV FPUSHARE`) as an argument / `CPU_MACROS`. `tools/macros.sh` lists the macros and stops a build that is given
 another name (a macro that was removed is an error, not a silent no-op).
 
 ## The macros that are left
@@ -13,6 +13,7 @@ another name (a macro that was removed is an error, not a silent no-op).
 | macro | what it switches | default (macro not given) | where | price / why we keep it |
 |---|---|---|---|---|
 | `SDR_SB` | the SDRAM controller's stream buffers: after a line fill the next line is read into a buffer of its own | off: no buffers | `rtl/mem/dc_sdram.sv` | +167 ALMs, -1.1 ms of the JSR build phase; audio-safe, but a suspect of the 2026-12 hardware freeze (docs/prof-area.md) |
+| `FPUSHARE` | the FPU's FLOAT (integer to float) and FTRC (float to integer) run on the FMA unit instead of `sh4_fpu_misc` (= `FPUSHARE_FLOAT` + `FPUSHARE_FTRC`; `FPUSHARE_FLOAT` alone: FLOAT only, FTRC stays in `sh4_fpu_misc`) | off: the 4-stage FLOAT / FTRC unit | `rtl/sh4_fpu_fma.sv`, `sh4_fpu_misc.sv`, `sh4_fpu.sv`, `sh4_core.sv`, `sh4_pkg.sv` | -359 ALUTs / -133 registers of `sh4_fpu` (-400 / -128 of `sh4_top`) at map level, results bit for bit the same; FLOAT and FTRC take 3 clocks more (7 stages, the FMA's write slot); docs/fpushare.md |
 | `DIV4` | FDIV / FSQRT with the operands' classes registered when the operation is taken (the divider of the 2-bit-per-iteration build) | off: the bit-serial divider | `rtl/sh4_fpu_divsqrt.sv` | +135 ALMs, -1.8 ms of the JSR build phase |
 | `PREF` | a game's `PREF @Rn` of a cacheable main-RAM line prefetches it into the operand cache | off | `rtl/sh4_mem.sv` | +103 ALMs, -1.5 ms |
 | `FPUOV` | FP loads / FLDI pass a FIPR / FTRV in the FPU (the next vertex's loads overlap the vector operation) | off | `rtl/sh4_fpu.sv` | +15 ALMs, -0.7 ms |

@@ -149,7 +149,7 @@ Area-for-speed trades found and **not** applied (map-level figures on the final 
 address adder, the branch and the multiplier then share the select's fan-out with the ALU): -27 ALUTs; no `(* preserve *)` on the EX bundle
 (the per-byte select copies merge): -44 ALUTs, -17 registers; the FMA's C > P as one comparator after the product's normalisation mux
 instead of four in parallel (an estimate, about -35 ALMs; one LUT level on pm2 -> sw3, the path that fails in some seeds); FLOAT through the FMA instead of
-its own normaliser and rounder in sh4_fpu_misc (an estimate, about -100 ALMs; FLOAT takes 3 cycles more); DBR (32 flip-flops and a read-mux input; no game
+its own normaliser and rounder in sh4_fpu_misc (an estimate, about -100 ALMs; FLOAT takes 3 cycles more) (done later as the macro FPUSHARE: docs/fpushare.md, -359 ALUTs of sh4_fpu with FTRC too); DBR (32 flip-flops and a read-mux input; no game
 touches it, but it is architectural). The paths that fail in the seeds that do not close are in the FPU and the fetch redirect (pm2 -> sw3,
 tr_on -> fma in1, rr_e_v -> fe_redir -> fpc), not in anything changed here.
 
