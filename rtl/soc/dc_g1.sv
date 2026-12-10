@@ -68,15 +68,8 @@ module dc_g1 (
     logic [31:0] dma_len;                       // as written (the unit never changes it)
     logic [24:3] gd_lend;                       // GDLEND (0x5F74F8): bytes done (in 8-byte beats: what the registers show is bits 24:5); the bytes left are dma_len - gd_lend, GDSTARD (0x5F74F4) is the start address + gd_lend
     logic        dma_dir, dma_en, dma_go, dma_busy;
-`ifdef DBG_RBK
-    logic [1:0] rb_s = 2'd0; logic rb_ab = 1'b0; logic [20:0] rb_a; logic [17:0] rb_n_l; logic [31:0] rb_sum, rb_ds;
-`endif
     logic [31:0] ds_sum; logic ds_irq_q;
-`ifdef DBG_RBK
-    assign m_rd_main = rb_s == 2'd1 || rb_s == 2'd2;
-`else
     assign m_rd_main = 1'b0;
-`endif
     // what the progress registers show: whole 32-byte units, and while the transfer runs one sector behind the writes (a reader that follows them never meets a
     // half-written cache line or a word still on its way to the RAM); the exact count once it is over
     wire  [24:3] gd_beh   = (gd_lend > 22'd256) ? gd_lend - 22'd256 : 22'd0;
@@ -230,20 +223,6 @@ module dc_g1 (
         if (br_go) begin m_rd_req <= 1'b1; m_rd_addr <= br_a; br_busy <= 1'b1; end
         if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
         if (br_busy && m_rd_valid) begin br_q <= m_rd_data; br_v <= 1'b1; br_busy <= 1'b0; end
-`ifdef DBG_RBK
-        // ---- probe: after a transfer of 500+ sectors, the RAM it wrote is read back (while the unit is idle) and summed: to compare with what was written
-        if (ds_irq_q && dma_len[21:11] >= 11'd500 && (rb_s == 2'd0 || rb_s == 2'd3)) begin
-            rb_a <= {dma_a[23:5], 2'b00}; rb_n_l <= dma_len[20:3]; rb_sum <= '0; rb_ds <= ds_sum; rb_ab <= 1'b0; rb_s <= 2'd1;
-        end
-        if (rb_s == 2'd1 && g == G_IDLE && !br_busy && !m_rd_req) begin m_rd_req <= 1'b1; m_rd_addr <= rb_a; rb_s <= 2'd2; end
-        if (rb_s == 2'd2) begin
-            if (g != G_IDLE) begin rb_ab <= 1'b1; rb_s <= 2'd3; end
-            else if (m_rd_valid) begin
-                rb_sum <= rb_sum + m_rd_data[31:0] + m_rd_data[63:32]; rb_a <= rb_a + 21'd1; rb_n_l <= rb_n_l - 18'd1;
-                rb_s <= (rb_n_l == 18'd1) ? 2'd3 : 2'd1;
-            end
-        end
-`endif
         pres_q <= disc_present;
         dfin <= dma_len[31:25] == 7'd0 && {gd_lend, 3'd0} >= dma_len[24:0];     // (a transfer is never 32 MiB: the RAM is 16)
         // ---- register writes
@@ -405,9 +384,6 @@ module dc_g1 (
         endcase
         if (rst) begin
             m_rd_req <= 1'b0; br_busy <= 1'b0;
-`ifdef DBG_RBK
-            rb_s <= 2'd0; rb_ab <= 1'b0;
-`endif
             dwt <= 1'b0; nw <= 1'b0; g <= G_IDLE; status <= 8'h00; error <= 8'd0; ireason <= 8'd0; secnum <= 8'h06; feat <= 8'd0; drvsel <= 8'd0; cyl <= 16'd0;
             nien <= 1'b0; intrq <= 1'b0; dma_en <= 1'b0; dma_go <= 1'b0; dma_busy <= 1'b0; dma_a <= '0; dma_len <= '0; gd_lend <= '0; dma_dir <= 1'b0;
             win_lo <= '0; win_n <= '0; dtype <= 8'd0; ntoc <= 8'd0; nsess <= 8'd0; pres_q <= 1'b0; m_wr_req <= 1'b0; dma_wa <= '0;
@@ -479,11 +455,7 @@ module dc_g1 (
         if (rst) begin ds_sum <= '0; ds_h <= '0; bn <= '0; bs0 <= '0; bs1 <= '0; end
     end
     assign dbg_ds = ds_h;
-`ifdef DBG_RBK
-    assign dbg_rs = {rb_sum, rb_ds, rb_ab, rb_s, 11'd0, rb_n_l, 64'd0};   // the read-back probe: {sum read back, sum written, {aborted, state, beats left}}
-`else
     assign dbg_rs = 160'd0;
-`endif
     assign dbg_da = {dma_a[23:12], bn};
     assign dbg_bs = {bs1, bs0};
     // observation (macro EV_GD): {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,

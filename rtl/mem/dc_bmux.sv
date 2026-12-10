@@ -52,11 +52,7 @@ module dc_bmux #(parameter int N = 4) (
     wire               rd_acc = b_rd_req && b_rd_ready;
     wire               rd_dn  = b_rd_valid && b_rd_last;
     localparam int     PM = N > 4 ? 4 : 0;      // the master that may pipeline its reads
-`ifdef NOBMUX2
-    wire               piped  = 1'b0;           // (bisect switch: one read at a time for every master, as before)
-`else
     wire               piped  = N > 4 && ocnt == 2'd1 && rid[PM] && rsel[PM] && !rd_dn;
-`endif
     wire               can_rd = ocnt == 2'd0 || piped;
     always_comb begin
         b_rd_req = 1'b0; b_rd_main = 1'b0; b_rd_addr = '0; b_rd_burst = 1'b0;

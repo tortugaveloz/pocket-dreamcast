@@ -107,18 +107,12 @@ module dc_dma (
     typedef enum logic [2:0] { D_IDLE, D_RD, D_RDW, D_GW, D_NEXT, D_PV, D_GA, D_GB } d_t;   // D_PV: the PVR DMA (the ring's logic); the others are the G2 DMA's
     d_t          d;
     logic        who;                           // 0 PVR DMA, 1 G2 DMA
-`ifndef RING_LEAN
-    logic [63:0] dbuf;                          // the G2 DMA's beat in flight (one 64-bit beat at a time: the area of a 256-bit buffer is not worth the speed)
-`endif
     assign m_rd_burst = !who;                   // the PVR DMA reads 32-byte units as bursts of four beats, the G2 DMA a beat at a time
     // The PVR DMA's reads and writes overlap: the main RAM's 32-byte units come into an 8-beat ring (a block RAM; the beats of the next unit are asked
     // for while the beats of this one go out, and dc_bmux takes a second read while the first one's data is on its way), the writer takes a beat from it
     // every second clock (an output register in front of the port, as the TA's input FIFO has it). `res` beats are reserved for requests made or in the
     // ring or at the port, so a request is made only when 4 are free. (Before, a unit was read one beat at a time: 16 clocks a beat, the TA's input
     // starved at 0.5 byte a clock, docs/profile-jsr.md 4.2; then as one burst but not overlapped with its writes: docs/prof-soc.md.)
-`ifndef RING_LEAN
-    logic [63:0] od;                            // the beat at the port (w_req says it is valid)
-`endif
     logic [1:0]  wb;                            // its place in the unit
     logic [2:0]  rw, rr;                        // the ring's pointers
     logic [3:0]  fn;                            // the beats in the ring
@@ -126,25 +120,15 @@ module dc_dma (
     logic        fpend;                         // a read of the ring is under way (RING_LEAN: the first clock of it)
     logic [63:0] fq;
     logic [1:0]  infl;                          // units being read (accepted, their last beat not yet back)
-`ifdef RING_LEAN
     logic [19:0] ru;                            // units still to ask for (the port's address m_rd_addr is the next unit's, advanced when a request is taken; the end is the last beat of the last unit)
-`else
-    logic [19:0] ru, wu;                        // units still to ask for / to write
-    logic [23:3] rsrc;
-`endif
     logic        pe;                            // the PVR engine is running
     wire         take = pe && w_req && w_ready;
     wire         rpush = pe && m_rd_valid;
-`ifdef RING_LEAN
     // RING_LEAN (a bisect / area switch): the ring RAM's own output register is the port register (no `od`: 64 registers less), at a beat every third clock (12 clocks a unit,
     // the reads' own floor is 16) and the G2 DMA's beat goes through slot 0 of the same RAM (no `dbuf`: 64 registers less); the engines never run together.
     wire         rrd  = 1'b0;
     wire         g2push = (d == D_RDW) && m_rd_valid;
     gpu_sdpram #(.W(64), .D(8), .OREG(1'b1)) u_ring (.clk, .we(rpush || g2push), .wa(pe ? rw : 3'd0), .wd(m_rd_data), .ra(pe ? rr : 3'd0), .q(fq));
-`else
-    wire         rrd  = fn != 4'd0 && !fpend && (!w_req || take);
-    gpu_sdpram #(.W(64), .D(8)) u_ring (.clk, .we(rpush), .wa(rw), .wd(m_rd_data), .ra(rr), .q(fq));
-`endif
     logic        wh;                            // the G2 DMA's word of the beat
     logic [28:3] dst;
     logic [24:0] left;
@@ -154,20 +138,12 @@ module dc_dma (
     wire pv_ready = pv_go && chcr2[0] && dmaor[0];
     wire g2_ready = g_go && g_en && !g_dir;
     assign w_addr  = dst;
-`ifdef RING_LEAN
     assign w_data  = fq;
-`else
-    assign w_data  = od;
-`endif
     assign w_burst = 1'b1;
     assign w_last  = wb == 2'd3;
     assign s_sel   = g_g2a[23] ? 2'd2 : 2'd0;
     assign s_addr  = gw;
-`ifdef RING_LEAN
     assign s_wdata = wh ? fq[63:32] : fq[31:0];
-`else
-    assign s_wdata = wh ? dbuf[63:32] : dbuf[31:0];
-`endif
     wire [31:0] chcr_n = merge(chcr2, c_wdata, c_be);
     always_ff @(posedge clk) begin
         pvr_end <= 1'b0; g2_end <= 1'b0;
@@ -208,43 +184,23 @@ module dc_dma (
                 logic issue;
                 issue = !m_rd_req && ru != 20'd0 && res <= 4'd4;
                 if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
-`ifdef RING_LEAN
                 if (m_rd_req && m_rd_ready) m_rd_addr <= m_rd_addr + 21'd4;
                 if (issue) begin m_rd_req <= 1'b1; ru <= ru - 20'd1; end
-`else
-                if (issue) begin m_rd_req <= 1'b1; m_rd_addr <= rsrc; rsrc <= rsrc + 21'd4; ru <= ru - 20'd1; end
-`endif
                 res <= res + (issue ? 4'd4 : 4'd0) - (take ? 4'd1 : 4'd0);
                 if (rpush) rw <= rw + 3'd1;
-`ifdef RING_LEAN
                 fn <= fn + (rpush ? 4'd1 : 4'd0) - (take ? 4'd1 : 4'd0);
                 if (take) rr <= rr + 3'd1;
                 fpend <= fn != 4'd0 && !w_req && !fpend;             // the ring's output is at the head's address from the clock before this one, the beat is in the output register two clocks later
-`else
-                fn <= fn + (rpush ? 4'd1 : 4'd0) - (rrd ? 4'd1 : 4'd0);
-                if (rrd) rr <= rr + 3'd1;
-                fpend <= rrd;
-`endif
                 if (take) begin
                     w_req <= 1'b0; wb <= wb + 2'd1; dst <= dst + 26'd1;
                     if (wb == 2'd3) begin
-`ifdef RING_LEAN
                         tcr2s <= tcr2s - 24'd1;
                         if (ru == 20'd0 && res == 4'd1) begin                           // (nothing left to ask for, and this is the only beat asked for that is not yet gone)
                             pe <= 1'b0; d <= D_IDLE; pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'(m_rd_addr >> 2)};
-`else
-                        tcr2s <= tcr2s - 24'd1; wu <= wu - 20'd1;
-                        if (wu == 20'd1) begin
-                            pe <= 1'b0; d <= D_IDLE; pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'(rsrc >> 2)};
-`endif
                         end
                     end
                 end
-`ifdef RING_LEAN
                 if (fpend) w_req <= 1'b1;
-`else
-                if (fpend) begin w_req <= 1'b1; od <= fq; end
-`endif
             end
         end
         // ---- the transfer
@@ -254,11 +210,7 @@ module dc_dma (
                     who <= 1'b0; dst <= pv_dst[28:3];
                     if (pv_len[24:0] == 25'd0) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'((sar2[23:3] + 21'd1) >> 2)}; end   // (nothing to send)
                     else begin
-`ifdef RING_LEAN
                         d <= D_PV; pe <= 1'b1; ru <= pv_len[24:5]; m_rd_addr <= sar2[23:3]; wb <= 2'd0; rw <= 3'd0; rr <= 3'd0; fn <= 4'd0; res <= 4'd0; fpend <= 1'b0;
-`else
-                        d <= D_PV; pe <= 1'b1; ru <= pv_len[24:5]; wu <= pv_len[24:5]; rsrc <= sar2[23:3]; wb <= 2'd0; rw <= 3'd0; rr <= 3'd0; fn <= 4'd0; res <= 4'd0; fpend <= 1'b0;
-`endif
                     end
                 end
                 else if (g2_ready) begin who <= 1'b1; src <= g_sh4[23:3]; wh <= 1'b0; gw <= g_g2a[20:2]; left <= g_sizel; d <= g_sizel == 25'd0 ? D_NEXT : D_RD; end
@@ -266,16 +218,10 @@ module dc_dma (
             D_RD: begin m_rd_req <= 1'b1; m_rd_addr <= src; d <= D_RDW; end
             D_RDW: begin
                 if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
-`ifdef RING_LEAN
                 if (m_rd_valid) begin wh <= 1'b0; d <= D_GA; end          // (the beat is written to slot 0; it is in the output register three clocks after)
-`else
-                if (m_rd_valid) begin dbuf <= m_rd_data; wh <= 1'b0; d <= D_GW; s_req <= 1'b1; end
-`endif
             end
-`ifdef RING_LEAN
             D_GA: d <= D_GB;
             D_GB: begin s_req <= 1'b1; d <= D_GW; end
-`endif
             D_GW: if (s_req && s_ack) begin
                 wh <= 1'b1; gw <= gw + 19'd1;
                 if (wh) begin s_req <= 1'b0; d <= D_NEXT; end
