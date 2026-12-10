@@ -616,18 +616,31 @@ module core_top (
   wire [27:0] vf_q;
   wire        vf_empty;
   wire [4:0]  vf_level_w;
-`ifndef VGA480
+`ifdef RGB480I
+  // RGB480I (the RGB cable's 15 kHz modes at full size, video.json 640 x 480, the Pocket's scaler weaves the fields; docs/night-2026-12-10.md): the pixel clock is the
+  // console's 13.5 MHz (dc_pll). During VS the picture's features go out on the blue bits 3:1 (the scaler reads them there: [1] interlaced, [2] odd field,
+  // [3] last field); EVERY field is flagged the last one (measured: with the flag on one field of two the Pocket puts both fields on the same lines). A progressive
+  // picture (a game's 240p) is sent as fields too, the odd flag alternating with each picture: each one is then shown on both line parities.
+  reg         vf_vsq = 1'b0, vf_pt = 1'b0;
+  always @(posedge clk) if (v_ce) begin vf_vsq <= v_vs; if (v_vs && !vf_vsq) vf_pt <= !vf_pt; end
+  wire        vf_odd = vid_il ? vid_field : vf_pt;
+  wire [23:0] v_rgbf = (v_vs && !v_de) ? {16'd0, 4'd0, 1'b1, vf_odd, 1'b1, 1'b0} : v_rgb;
+  wire        vf_we = v_ce && vf_level_w < 5'd14;
+`elsif VGA480
+  wire        vf_we = v_ce && vf_level_w < 5'd14;
+`else
   // The 240p build: the console runs its 15 kHz modes (an RGB cable, dc_onchip) with the 13.5 MHz pixel clock; the Pocket takes every
   // other pixel (6.75 MHz, dc_pll): 320 of the picture's 640 columns, 240 lines a field (480i shows each field as a picture), video.json 320 x 240
   // (5 x 6 on the Pocket's 1600 x 1440 screen). The phase restarts with every line's sync, so the kept columns are the same on every line.
   reg         vf_ph = 1'b0, vf_hs_q = 1'b0;
   always @(posedge clk) if (v_ce) begin vf_hs_q <= v_hs; vf_ph <= (v_hs && !vf_hs_q) ? 1'b1 : !vf_ph; end
   wire        vf_we = v_ce && !vf_ph && vf_level_w < 5'd14;
-`else
-  wire        vf_we = v_ce && vf_level_w < 5'd14;
+`endif
+`ifndef RGB480I
+  wire [23:0] v_rgbf = v_rgb;
 `endif
   afifo #(.W(28), .AW(4)) u_vfifo (
-      .wclk(clk), .wrst(!rst_n), .w_en(vf_we), .w_data({v_rgb[23:16] , v_rgb[15:8], v_rgb[7:0], v_hs, v_vs, v_de, vid_field}),
+      .wclk(clk), .wrst(!rst_n), .w_en(vf_we), .w_data({v_rgbf[23:16] , v_rgbf[15:8], v_rgbf[7:0], v_hs, v_vs, v_de, vid_field}),
       .w_level(vf_level_w),
       .rclk(clk_vid), .rrst(!rst_n_vid), .r_en(vf_rd), .r_data(vf_q), .r_empty(vf_empty));
 

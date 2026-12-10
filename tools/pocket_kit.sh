@@ -12,7 +12,7 @@ mkdir -p $k/Assets/dreamcast/common
 [ -n "$bios" ] && cp "$bios" $k/Assets/dreamcast/common/dc_boot.bin
 find $k -name .gitkeep -delete
 # the package's video.json is the 320 x 240 output of the default build; the build with the macro VGA480 (docs/macros.md) is 640 x 480: VGA480=1 tools/pocket_kit.sh ...
-[ -n "$VGA480" ] && sed -i 's/"width": 320,/"width": 640,/; s/"height": 240,/"height": 480,/' $k/Cores/tortuga.Dreamcast/video.json
+[ -n "$VGA480$RGB480I" ] && sed -i 's/"width": 320,/"width": 640,/; s/"height": 240,/"height": 480,/' $k/Cores/tortuga.Dreamcast/video.json
 # the install check: the worst setup / hold slack of every analysis
 python3 - $k/dreamcast.sta.log <<'PY'
 import re, sys

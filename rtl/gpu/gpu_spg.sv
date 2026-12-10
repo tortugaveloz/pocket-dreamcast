@@ -49,6 +49,7 @@ module gpu_spg #(
     output logic        o_vs,
     output logic        o_hbl,
     output logic        o_vbl,
+    output logic        o_vblp,                 // RGB480I: the vertical blanking ending one line (a field line) earlier: the black line before each picture (the Pocket drops an interlaced field's first line)
     output logic        o_field,
     output logic        o_il,
     output logic [31:0] status,
@@ -112,6 +113,11 @@ module gpu_spg #(
     wire vstep = f_hmax || (r_il && f_half);
     wire hbl_n = f_hbs ? 1'b1 : f_hbe ? 1'b0 : hbl;
     wire vbl_n = f_vbs ? 1'b1 : f_vbe ? 1'b0 : vbl;
+    // the same blanking one line earlier (a line is two half-line steps of vc when interlaced): its end is the black line the Pocket's weave drops
+    logic f_vbep, vblp;
+    wire [9:0] vbep = r_vbe - (r_il ? 10'd2 : 10'd1);
+    always_ff @(posedge clk) f_vbep <= vc == vbep;
+    wire vblp_n = f_vbs ? 1'b1 : f_vbep ? 1'b0 : vblp;
     assign ev_line  = f_hmax;
     assign ev_field = vstep && f_vmax;
     assign field_nx = r_il && !field;
@@ -122,7 +128,7 @@ module gpu_spg #(
     always_ff @(posedge clk) begin
         b_vin <= 1'b0; b_vout <= 1'b0; b_hbl <= 1'b0;
         if (rst) begin
-            hc <= '0; vc <= '0; lc <= '0; field <= 1'b0; vnew <= 1'b0; hbl <= 1'b0; vbl <= 1'b0; cnt <= '0;
+            hc <= '0; vc <= '0; lc <= '0; field <= 1'b0; vnew <= 1'b0; hbl <= 1'b0; vbl <= 1'b0; vblp <= 1'b0; o_vblp <= 1'b0; cnt <= '0;
             o_hs <= 1'b0; o_vs <= 1'b0; o_hbl <= 1'b0; o_vbl <= 1'b0; o_field <= 1'b0; o_il <= 1'b0; b_status <= '0;
         end else if (ce) begin
             hc <= f_hmax ? 10'd0 : hc + 1'b1;
@@ -130,7 +136,7 @@ module gpu_spg #(
             vnew <= vstep;
             if (ev_field) begin field <= field_nx; lc <= '0; end
             else if (f_hmax) lc <= lc + 1'b1;
-            hbl <= hbl_n; vbl <= vbl_n;
+            hbl <= hbl_n; vbl <= vbl_n; vblp <= vblp_n; o_vblp <= vblp_n;
             if (ev_field || (f_hbi && f_c1)) cnt <= r_lcv;
             else if (f_hbi) cnt <= cnt - 1'b1;
             b_vin <= vnew && f_vin; b_vout <= vnew && f_vout; b_hbl <= hfire;
