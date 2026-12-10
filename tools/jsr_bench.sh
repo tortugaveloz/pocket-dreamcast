@@ -8,7 +8,6 @@
 #                 TAG=base              the build directory sim/soc/build_jsr_<TAG> and the logs in $OUT
 #                 OUT=/tmp/jsr_<TAG>    logs (<OUT>/snap<N>.log)
 #                 IDLE=8c227a,8c227b,8c225b   256-byte blocks of the game's wait loops (their clocks are left out of the issue-slot / front-end accounting)
-#                 DROP="NOPF"   release macros to leave out (here: the next-line prefetch of the operand cache on)
 #                 PROF="+prof=/path"    per-block clock profile (10 times slower: only for one snapshot at a time)
 #   Runs: one process a snapshot, all at once (about 60 K clocks a second each when the machine is idle: 50 M clocks = 15 minutes).
 #   Needs the capture directory $JSR (default ~/dc-capture/jsr: stubs t<N>.rom/.flash made by tools/snap_stub.py with SKIP_ADST=1 from the Flycast snapshots of
@@ -17,9 +16,8 @@ cd "$(dirname "$0")/../sim/soc" || exit 1
 . ../../tools/env.sh
 JSR=${JSR:-$HOME/dc-capture/jsr}; SNAPS=${SNAPS:-"5 7 9 11 13"}; CYCLES=${CYCLES:-50000000}; TAG=${TAG:-base}; OUT=${OUT:-/tmp/jsr_$TAG}
 SNAPDIR=${SNAPDIR:-$HOME/dc-capture/gfly/jsr1}
-# the Pocket's release configuration (tools/nightly.env: MACROS, CUT_*)
-REL="ICACHE_DM32 ICACHE_HASH DCACHE_EF DCACHE32 NOPF BHT1 GPU_TAF VID_XSHN=4 SPG_ADAPT RSCALE TC_BLK TP16 ISP_L1 GPU_NOMODVOL GPU_NOYUV GPU_NO888P GPU_NORCACHE AICA_NOFILT AICA_NONOISE AUD_HOLD AICA_NOLFO CABLE_RGB"
-D=""; for m in $REL; do case " $DROP " in *" $m "*) continue;; esac; D="$D +define+$m"; done
+# the Pocket core as released (no macro: docs/macros.md); DEFS adds some
+D=""
 B=build_jsr_$TAG
 make snap SB=$B SNAPDEF="$D $DEFS" > /tmp/jsr_build_$TAG.log 2>&1 || { tail -5 /tmp/jsr_build_$TAG.log; exit 1; }
 mkdir -p $OUT

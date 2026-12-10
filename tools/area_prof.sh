@@ -1,8 +1,8 @@
 #!/bin/bash
-# area_prof.sh <tag> : synthesis alone (MAP_ONLY) of the whole Pocket build with the release recipe (tools/nightly.env, as tools/prof_fit.sh) and the per-entity ALUTs / registers
+# area_prof.sh <tag> : synthesis alone (MAP_ONLY) of the whole Pocket build as released (no macro, docs/macros.md; tools/nightly.env) and the per-entity ALUTs / registers
 #   into $DC_SCRATCH/area_<tag>.txt (the lines of tools/area_map.sh: whole totals first, then own ALUTs, tree ALUTs, own registers, instance for every entity with 60 own ALUTs or more).
-#   AUDIO=1: the sound block (default: NO_AUDIO=1); MACROS_ADD="SDR_SB=1 ..." whole-system macros; CPU_VQM=<netlist>: the CPU as that netlist (default: from the sources, which
-#   shows its entities); UNSET="X": variables of nightly.env to unset; CPU_MACROS_ADD="X": more macros.
+#   NO_AUDIO=1: without the sound block; MACROS_ADD="SDR_SB DIV4 ..." whole-system macros (the CPU's too: from the sources it takes the same list); CPU_VQM=<netlist>: the CPU as that netlist
+#   (default: from the sources, which shows its entities); UNSET="X": variables of nightly.env to unset.
 #   Compare two runs with: tools/area_map.sh diff <tagA> <tagB>
 cd "$(dirname "$0")/.." || exit 1
 tag=$1
@@ -11,9 +11,8 @@ mkdir -p $DC_SCRATCH
 set -a; . tools/nightly.env; set +a
 [ -n "$UNSET" ] && unset $UNSET
 . tools/env.sh
-MACROS="$MACROS $MACROS_ADD $CPU_MACROS_ADD"
+MACROS="$MACROS $CPU_MACROS $MACROS_ADD"
 m2=""; for m in $MACROS; do case " $MACROS_DROP " in *" $m "*) continue;; esac; m2="$m2 $m"; done; MACROS="$m2"      # MACROS_DROP="X Y": macros of nightly.env to leave out
-if [ -n "$AUDIO" ]; then unset NO_AUDIO; else export NO_AUDIO=1; fi
 export MACROS
 MAP_ONLY=1 tools/pocket_build.sh 1 am_$tag > $DC_SCRATCH/am_$tag.log 2>&1
 r=$DC_SCRATCH/pocket_am_${tag}_s1/project/output_files/dreamcast.map.rpt

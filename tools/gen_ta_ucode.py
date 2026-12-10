@@ -147,7 +147,7 @@ def tri(name, dv):
         p.op(a=T['B1'], c=R(1, f), d=R(0, f), cm='W25')
         p.op(a=T['B2'], c=R(2, f), d=R(0, f), cm='W25', acc='ADD', post='LOG')
     p.op(post='KFIN'); p.end()
-# the divider gives two bits a clock with TA_DIV4 (gpu_ta): its result is there 13 clocks sooner
+# (TRI4: the program for a divider with two bits a clock, 13 clocks sooner: the divider has one, so it is not entered)
 tri('TRI', 29); tri('TRI4', 16)
 
 # ---- the record's beats (fx = the beat)

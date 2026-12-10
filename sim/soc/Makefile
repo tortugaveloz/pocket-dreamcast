@@ -53,7 +53,7 @@ build_varb/Vdc_vram_arb: ../../rtl/soc/dc_vram_arb.sv tb_varb.cpp
 SNAP = ../../rtl/mem/dc_vmem.sv ../../rtl/mem/psram.sv ../mem/cram_model.sv snap_top.sv
 SB ?= build_snap
 SNAP_FSER ?= 1                            # FIPR_SER of the snapshot build (1: as on the Pocket)
-SNAPDEF ?=                                # e.g. +define+ISP_L1 +define+GPU_NOMODVOL +define+GPU_NOYUV: the Pocket build's GPU cuts (dc_sys.sv)
+SNAPDEF ?=                                # extra defines of docs/macros.md, e.g. +define+TC_BLK +define+SDR_SB (the default is the Pocket build's configuration)
 snap: $(SB)/Vsnap_top
 $(SB)/Vsnap_top: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) $(SNAP) tb_snap.cpp ../mem/sdram_chip.h
 	$(VERILATOR) --cc --exe --build -j 24 --timing -O2 -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-TIMESCALEMOD -Wno-lint -Wno-style -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \

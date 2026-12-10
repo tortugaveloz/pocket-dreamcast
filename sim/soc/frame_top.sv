@@ -7,7 +7,7 @@ module frame_top #(
     parameter real D_IN    = 2.0,
     parameter real D_FLY   = 0.5,
     parameter real T_ACLK  = 9.0,
-    parameter int  ISP_L   = 2,            // the Pocket build has 1 (tools/pocket_build.sh: CUT_ISPL1)
+    parameter int  ISP_L   = 2,            // the Pocket build has 1 (dc_sys.sv; NO_CUTS: 2)
     parameter bit  MODVOL  = 1'b1,
     parameter int  YUV     = 3
 ) (

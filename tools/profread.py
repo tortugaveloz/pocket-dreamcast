@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""profread.py <capture.png|.jpg> [...] : reads the DBG_PROF probe's squares (rtl/soc/dc_top.sv, docs/profile-jsr.md) from a capture of the Pocket's HDMI
+"""profread.py <capture.png|.jpg> [...] : reads the DBG_OVERLAY=2 probe's squares (rtl/soc/dc_top.sv, docs/profile-jsr.md) from a capture of the Pocket's HDMI
 output (1280x720; any size is scaled) and prints the last window's 16 fields.
 
 The probe draws 128 squares of 8 x 8 pixels of the core's 320 x 240 (or 640 x 480) picture at its top left, four rows of 32, white = 1, most significant bit
 first. In the 1280 x 720 capture of the 240p core a square is 12 x 12 pixels at x = 160 + 12 c, y = 12 r (the picture is centred, scale 1.5): the geometry
-below is that of tools/hwread.py of the earlier DBG_HW probe; PROF_X0 / PROF_PX / PROF_PY override it (a core built for 640 x 480 has 8-pixel squares at x0 = 0).
+below is that of tools/hwread.py of the earlier probe; PROF_X0 / PROF_PX / PROF_PY override it (a core built for 640 x 480 has 8-pixel squares at x0 = 0).
 Several captures: the fields are printed one line per capture, then the mean of the windows that differ (a window lasts 1.342 s: take one capture a
 second or two apart; a repeated window number is the same window).
 

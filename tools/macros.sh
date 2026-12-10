@@ -1,0 +1,10 @@
+# macros.sh : the macros the core still has (docs/macros.md). Source it and call  check_macros "<list>"  : fails (and says which) for a name that is
+#   not one of them, so that a macro that was removed is never taken silently. A name may carry a value (NAME=1).
+KEPT_MACROS="SDR_SB DIV4 PREF FPUOV TC_BLK VGA480 NO_AUDIO FORCE240 DBG_OVERLAY NO_CUTS CPU_VQM"
+check_macros() {
+  local m n
+  for m in $1; do
+    n=${m%%=*}
+    case " $KEPT_MACROS " in *" $n "*) ;; *) echo "macros: $n is not a macro of the core (any more): see docs/macros.md" >&2; return 1;; esac
+  done
+}
