@@ -59,7 +59,7 @@ module dc_discfeed #(
     output wire  [31:0] pt_old,
     output wire  [31:0] pt_new,
     output wire  [15:0] dbg,                    // observation: {disc present, job state, command state, last failed, commands issued (up to 127)}
-    output wire  [95:0] dbg2                    // observation (DBG_FEED): {the table flags and write counts (32), the last write outside the loader's window: address (32), data (32)}
+    output wire  [95:0] dbg2                    // observation (DBG_OVERLAY=1): {the table flags and write counts (32), the last write outside the loader's window: address (32), data (32)}
 );
     // ------------------------------------------------------------------------------------------ clk_74a: the command
     logic        fin, fin_err;

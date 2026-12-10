@@ -119,7 +119,7 @@ module gpu_top #(
     logic [24:0] r_fbw_sof2;
     logic [10:0] r_xclip_min, r_xclip_max;
     logic [9:0]  r_yclip_min, r_yclip_max;
-    // RSCALE (the 240p build): a picture drawn for a 640-pixel width (FB_X_CLIP up to 639) is drawn at half the width, one for 480 lines (FB_Y_CLIP up
+    // (the 240p build, not VGA480): a picture drawn for a 640-pixel width (FB_X_CLIP up to 639) is drawn at half the width, one for 480 lines (FB_Y_CLIP up
     // to 479) at half the height: the TA halves the vertices' x / y, the read-out shows the 320 x 240 corner (each pixel twice across: the Pocket
     // takes every other one). A smaller picture (a texture drawn into, a 240-line mode) keeps its size in that direction.
     logic        rs_x, rs_y;
@@ -234,7 +234,7 @@ module gpu_top #(
             ax_n <= '0;
             if (ax_n[8]) ax_cnt <= 8'd255; else if (ax_cnt != 8'd0) ax_cnt <= ax_cnt - 8'd1;
         end
-        if (rst) begin ax_n <= '0; ax_cnt <= 8'd0; end                      // (off at reset: the boot runs with the console's frame, as the VBL_NOX builds did up to the movie)
+        if (rst) begin ax_n <= '0; ax_cnt <= 8'd0; end                      // (off at reset: the boot runs with the console's frame)
     end
     assign xs_on = !AXSH || ax_cnt != 8'd0;
     logic        l0_seen;

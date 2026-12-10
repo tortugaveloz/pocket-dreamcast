@@ -156,7 +156,7 @@ module dc_top #(
     output logic [73:0] dbg_ic,
     output logic [63:0] dbg_cn,
     output logic [95:0] dbg_rt,
-    output logic [191:0] dbg_pv,                // observation (macro EV_PVR): the last value written to FB_R_CTRL, FB_R_SIZE, FB_R_SOF1, SPG_CONTROL, VO_CONTROL, SPG_LOAD
+    output logic [191:0] dbg_pv,                // observation: the last value written to FB_R_CTRL, FB_R_SIZE, FB_R_SOF1, SPG_CONTROL, VO_CONTROL, SPG_LOAD
     output logic        sleeping
 );
     // ============================================================================================ reset
@@ -447,7 +447,7 @@ module dc_top #(
         if (rst) begin ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0; ob_dwait <= 1'b0; end
     end
 `ifdef DBG_OVERLAY
-    // where the time goes on the Pocket (macro DBG_PROF, docs/profile-jsr.md), over windows of 2^27 clocks (1.342 s), the last window's figures, 8 bits each, 16 fields
+    // where the time goes on the Pocket (macro DBG_OVERLAY=2, docs/profile-jsr.md), over windows of 2^27 clocks (1.342 s), the last window's figures, 8 bits each, 16 fields
     // (dbg_s[127:0], field 0 first = the most significant). "x/256": the fraction of the window's clocks (sampled every 256 clocks), saturating at 255; "count": a plain count
     // that saturates at 255. The fractions are of the CPU's memory port / the GPU's, not of the instructions.
     //   0  window number (wraps)                          8  data-side line fills outstanding (x/256)
@@ -458,7 +458,7 @@ module dc_top #(
     //   5  TA unable to take a word (x/256)               13 video memory write queue full (x/256)
     //   6  TA words taken, in 256s (the picture's TA data)   14 sound RAM requests (x/256)
     //   7  instruction fills outstanding (x/256)          15 instructions retired in the game's frame-wait code (x/256 of one a clock; the 256-byte block of
-    //                                                        main RAM at PROF_WAIT (default 0x0C227A00: Jet Set Radio's wait loop on its TA / render flag))
+    //                                                        main RAM at 0x0C227A00 ( Jet Set Radio's wait loop on its TA / render flag))
     localparam int PW = 27;
     logic [PW-1:0] pp_t;
     logic [PW-9:0] pp_ren, pp_ta, pp_if, pp_df, pp_us, pp_wr, pp_rd, pp_wq, pp_snd;

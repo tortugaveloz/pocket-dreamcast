@@ -26,7 +26,7 @@ module dc_pll (
         .operation_mode("normal"),
         .number_of_clocks(2),
 `ifndef VGA480
-        // the 240p build: 320 pixels a line, every other one of the console's 13.5 MHz pixel clock (core_top VID240)
+        // the 240p build: 320 pixels a line, every other one of the console's 13.5 MHz pixel clock (core_top, not VGA480)
         .output_clock_frequency0("6.750000 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50),
         .output_clock_frequency1("6.750000 MHz"), .phase_shift1("37037 ps"), .duty_cycle1(50),
 `else

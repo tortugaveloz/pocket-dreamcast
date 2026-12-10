@@ -99,7 +99,7 @@ module tsp_front #(
     output logic        out_shd,                // in a volume, and the polygon takes the shadow
     output logic        idle
 );
-    localparam int NS = 16;                     // parameter-cache slots (TP16, the 240p build: SF3's 725 records a picture over 4166 triangle-tile pairs miss
+    localparam int NS = 16;                     // parameter-cache slots (the 240p build: SF3's 725 records a picture over 4166 triangle-tile pairs miss
                                                 // 2391 times with 8, 1250 with 16; the beats' RAMs are MLABs, 32 deep anyway)
     localparam int SW = $clog2(NS);
     localparam int PW = 114;                    // payload through the texel cache

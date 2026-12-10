@@ -617,7 +617,7 @@ module core_top (
   wire        vf_empty;
   wire [4:0]  vf_level_w;
 `ifndef VGA480
-  // The 240p build: the console runs its 15 kHz modes (an RGB cable, dc_onchip CABLE_RGB) with the 13.5 MHz pixel clock; the Pocket takes every
+  // The 240p build: the console runs its 15 kHz modes (an RGB cable, dc_onchip) with the 13.5 MHz pixel clock; the Pocket takes every
   // other pixel (6.75 MHz, dc_pll): 320 of the picture's 640 columns, 240 lines a field (480i shows each field as a picture), video.json 320 x 240
   // (5 x 6 on the Pocket's 1600 x 1440 screen). The phase restarts with every line's sync, so the kept columns are the same on every line.
   reg         vf_ph = 1'b0, vf_hs_q = 1'b0;

@@ -329,7 +329,7 @@ module tsp_tcache #(
     logic [3:0]  lbeat;                         // a block's beat (the long read)
     logic [2:0]  bc2;                           // the copy's step
     always_ff @(posedge clk) begin
-        if (bb_we) bb_ram[bb_wa] <= dt_wd;       // TCB_SHWD: the data RAM's write register carries the block's beats too (it is loaded with every beat of a block read: no register of its own)
+        if (bb_we) bb_ram[bb_wa] <= dt_wd;       // the data RAM's write register carries the block's beats too (it is loaded with every beat of a block read: no register of its own)
         bb_q <= bb_ram[bb_ra];
     end
     logic [7:0]  swc;

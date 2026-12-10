@@ -258,9 +258,6 @@ int main(int argc, char **argv)
             if (r == 1 || r == 2) { auto *Q = T; int c;                          // FEPIC: the clocks the issue register is empty, by what the front end is doing
               if (Q->u_cpu__DOT__ic__DOT__st != 0) c = 0; else if (!Q->u_cpu__DOT__core__DOT__dq_v && Q->u_cpu__DOT__core__DOT__qc == 0) c = 1 + lrk; else if (Q->u_cpu__DOT__core__DOT__dq_v) { c = Q->u_cpu__DOT__core__DOT__srw_pend ? 8 : (Q->u_cpu__DOT__core__DOT__x_busy ? 10 : (Q->u_cpu__DOT__core__DOT__rp_fe || Q->u_cpu__DOT__core__DOT__rp_v) ? 11 : Q->u_cpu__DOT__core__DOT__fe_redir ? 12 : 13); } else c = 9;
               feb[c]++; }
-#ifdef FPSTAT
-            if (r == 7) { auto *Q = T; fpm[Q->u_cpu__DOT__core__DOT__dbg_ifop & 31][Q->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__hz_pk & 15]++; }
-#endif
             isb[r]++; if (!profp.empty() && cyc >= proffrom) prf2[(pc & 0xFFFFFF) >> 5][r]++; } if (!profp.empty() && cyc >= proffrom) prf[(pc & 0xFFFFFF) >> 5][k]++;
           { auto *G = T; int ms = G->u_gpu__DOT__u_ta__DOT__mst & 15; tah[ms]++; if (ms == 11) tab_[G->u_gpu__DOT__u_ta__DOT__bst & 7]++; if (!G->u_gpu__DOT__u_ta__DOT__drained) tadr++; }
           { static uint32_t lip = 0; auto *C = T;                                     // extra micro-ops: an issue at the same pc as the previous issue, by opcode
@@ -358,9 +355,6 @@ int main(int argc, char **argv)
     { std::vector<std::pair<uint64_t, uint32_t>> v; for (auto &e : pcs) v.push_back({e.second, e.first << 4}); std::sort(v.rbegin(), v.rend());
     printf("== SR/FPSCR writers issued: FSCHG %llu FRCHG %llu other %llu\n", (unsigned long long)srwc[0], (unsigned long long)srwc[1], (unsigned long long)srwc[2]);
     { printf("== BRSTAT (cond: dly bwd taken pred -> executed, redirected; 16 RTS, 17 JMP/JSR, 18 BRA/BSR/BRAF/BSRF):"); for (int k = 0; k < 19; k++) if (brm[k][0] + brm[k][1]) printf("\nBRSTAT %2d dly%d bwd%d taken%d pred%d: %llu %llu", k, k < 16 ? (k >> 3) & 1 : 0, k < 16 ? (k >> 2) & 1 : 0, k < 16 ? (k >> 1) & 1 : 0, k < 16 ? k & 1 : 0, (unsigned long long)brm[k][0], (unsigned long long)brm[k][1]); printf("\n"); }
-#ifdef FPSTAT
-    { printf("== FPSTAT consumer-fop x producer-kind(0 none,1 load,2 quick,3 FMA,4 FLOAT/FTRC,7 FPUL,8 exclusive in flight,9 write slot,10 other):"); for (int f = 0; f < 32; f++) { uint64_t t = 0; for (int k = 0; k < 11; k++) t += fpm[f][k]; if (!t) continue; printf("\nFPSTAT fop %d:", f); for (int k = 0; k < 11; k++) printf(" %llu", (unsigned long long)fpm[f][k]); } printf("\n"); }
-#endif
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : fstall) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== FPU stalls by pc:"); for (size_t i = 0; i < v.size() && i < 30; i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : uops) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== extra micro-ops by opcode:"); for (size_t i = 0; i < v.size() && i < 24; i++) printf(" %04x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
       printf("== hottest 16-byte blocks:"); for (int i = 0; i < 16 && i < (int)v.size(); i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }

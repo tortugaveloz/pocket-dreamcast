@@ -29,7 +29,7 @@ module gpu_fbread #(
     input  logic        reg_we,
     input  logic [8:0]  reg_addr,
     input  logic [31:0] reg_wdata,
-    input  logic        rs_x,                   // RSCALE (the 240p build, gpu_top): the picture was drawn at half its width: half of each line's words are
+    input  logic        rs_x,                   // (the 240p build, gpu_top): the picture was drawn at half its width: half of each line's words are
     input  logic        rs_y,                   // read, each pixel shown twice; at half its height: the lines follow each other at half the step, both fields from FB_R_SOF1
     // ---- from gpu_spg
     input  logic        ce,

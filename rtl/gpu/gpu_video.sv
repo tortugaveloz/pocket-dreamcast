@@ -13,7 +13,7 @@ module gpu_video #(
     input  logic [8:0]  reg_addr,
     input  logic [31:0] reg_wdata,
     input  logic        xs_on,                  // the CPU-facing generator's extra lines this frame (XSH)
-    input  logic        rs_x,                   // RSCALE: the picture drawn at half width / height (gpu_fbread)
+    input  logic        rs_x,                   // the picture drawn at half width / height (gpu_fbread)
     input  logic        rs_y,
     output logic [31:0] status,                 // SPG_STATUS
     // ---- read channel

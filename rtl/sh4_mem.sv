@@ -132,7 +132,7 @@ module sh4_dcache (
   logic        oci_pend;                    // a CCR write with OCI waits for the cache to be idle (the sweep starts then; a miss that starts in the same clock or is running must not drop it)
   logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
                                             // CCR.OCI sweep (no miss then) bits 13:5 count the lines
-  // DCACHE32: 32 KiB, direct mapped (1024 lines: the index is address bits 14:5; the tag keeps bits 28:14, bit 14 being then the index's own)
+  // 32 KiB, direct mapped (1024 lines: the index is address bits 14:5; the tag keeps bits 28:14, bit 14 being then the index's own)
   localparam int IW = 10;
   localparam int IH = IW + 4;                 // the index's top address bit
   logic [IW-1:0] fill_idx; logic [14:0] fill_tag; logic [1:0] beat;
@@ -152,7 +152,7 @@ module sh4_dcache (
   logic [15:0] tag_q;
   logic        tag_hit;
   // A store that hits writes the data RAM a clock later, from registers (pw_*): the tags' read -> hit -> the data RAM's write enable, address and
-  // data in one clock was the worst path of most fits with DCACHE32 (a RAM to a RAM, 3 levels and the routing). A load that reads the word in the
+  // data in one clock was the worst path of most fits with the 32 KiB cache (a RAM to a RAM, 3 levels and the routing). A load that reads the word in the
   // store's clock or the next is replayed (conflict: lst, pw2); an early fill's beat that arrives in the clock of the write is lost (the line is not
   // made valid), as it was when the store's write took the port in its own clock.
   logic        pw_v, pw2_v;
@@ -160,7 +160,7 @@ module sh4_dcache (
   logic [31:0] pw_d;
   logic [3:0]  pw_be;
   logic        tag_we; logic [IW-1:0] tag_wa; logic [15:0] tag_wd;
-  // DCACHE32: the tags in two banks of 512 (address bit 14 picks the bank): a store to the address array (entries 0-511, as software sees a
+  // the tags in two banks of 512 (address bit 14 picks the bank): a store to the address array (entries 0-511, as software sees a
   // 16 KiB cache) writes the line of its tag's bit 14 and invalidates the other line of the pair in the same clock, so a loop that
   // invalidates the array by its entries reaches all 1024 lines
   generate if (IW == 10) begin : g_tb
@@ -292,7 +292,7 @@ module sh4_dcache (
   end
   // Early release of a line fill: when three of the four beats are in, the replayed load is fetched again while the last one arrives (the load needs 8 clocks from
   // here to MEM and the beat 4 clocks; if the line were still busy the load misses again and is replayed once more).
-  // Early fill (macro DCACHE_EF): a demand fill of main RAM asks for the missing beat first (the SDRAM controller wraps the line's beats), runs like a
+  // Early fill: a demand fill of main RAM asks for the missing beat first (the SDRAM controller wraps the line's beats), runs like a
   // prefetch (its victim invalidated first, made valid at the end only if no store / OCBI touched the line and no beat was lost to a store that wanted
   // the data port) and releases the core as soon as that beat is written: the replayed load is served from the beats already in (fill_hit), hits to
   // other lines are served meanwhile.
@@ -378,8 +378,8 @@ module sh4_dcache (
   localparam bit PF_ANY = 1'b0;
 `endif
   localparam bit PF_EN = 1'b0;                  // no next-line prefetch (area: docs/cpu-perf.md, merge section)
-  // The game's own PREF @Rn of a cacheable main-RAM address names the line as the prefetch candidate (the machinery of the next-line prefetch, which NOPF leaves off:
-  // the release has only this trigger; NOPREF takes it away too)
+  // The game's own PREF @Rn of a cacheable main-RAM address names the line as the prefetch candidate (the machinery of the next-line prefetch, which the release leaves off:
+  // the release has only this trigger; without the macro PREF it is gone too)
 
   assign trig_b = PF_EN && m_mv && serve && cacheable && tag_hit && pfb_q && (PF_ANY || ea_q[28:26] == 3'b011);
 

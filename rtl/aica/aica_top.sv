@@ -42,7 +42,7 @@ module aica_top #(
     output logic        smp_valid,
     output logic [15:0] out_l,
     output logic [15:0] out_r,
-    // eight flags that stay set (a look inside for the Pocket build, macro DBG_AUD in core_top): sample valid, a sample not 0, the sound CPU's
+    // eight flags that stay set: sample valid, a sample not 0, the sound CPU's
     // reset released, 256 of its fetches, its fast interrupt, a write by it, a write by the main CPU to the sound RAM, a channel reading the RAM
     output logic [7:0]  dbg_f
 );

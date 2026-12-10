@@ -36,7 +36,7 @@ module gpu_olw #(
     input  logic        rst,
     input  logic        start,
     input  logic [22:0] region_base,            // byte address
-    input  logic        rs_x,                   // RSCALE (gpu_top): the picture is drawn at half its width / height: a region entry of a tile beyond
+    input  logic        rs_x,                   // (the 240p build, gpu_top): the picture is drawn at half its width / height: a region entry of a tile beyond
     input  logic        rs_y,                   // column 9 / row 7 is passed over (no commands, no write-back), unless it is the last
     input  logic        type2,
     input  logic        presort,                // ISP_FEED_CFG bit 0: the translucent lists are pre-sorted (type 1)

@@ -34,7 +34,7 @@ module dc_g1 (
     output logic        irq_dma,                // ISTNRM bit 14 (a pulse)
     // the aux space (reads) and the main RAM (DMA writes), through dc_bmux masters
     output logic        m_rd_req,
-    output logic        m_rd_main,                   // the read goes to the main RAM (macro DBG_AUDPC: the read-back probe); else the disc ring (aux)
+    output logic        m_rd_main,                   // the read goes to the main RAM (the read-back probe, tied to 0); else the disc ring (aux)
     output logic [23:3] m_rd_addr,
     input  logic        m_rd_ready,
     input  logic        m_rd_valid,
@@ -45,13 +45,13 @@ module dc_g1 (
     input  logic        m_wr_ready,
     // the disc service
     input  logic        disc_present,
-    output logic [23:0]  dbg_da,                // observation (macro DBG_AUDPC): {bits 23:12 of the RAM address the DMA was started at, the beats written (12 bits)} of the last transfer
-    output logic [159:0] dbg_rs,                // observation (macro DBG_AUDPC): {the beats, the sum of the 32-bit words} the GD DMA wrote to RAM 0x0CD00000..0x0CE1FFFF since the last transfer that started at 0x0CD00000
-    output logic [63:0]  dbg_bs,                // observation (macro DBG_AUDPC): the sums of the words of the last transfer in two blocks of 128 beats (the second takes the rest), block 0 in the low word
-    output logic [191:0] dbg_ds,                // observation (macro EV_GS): the sum of the 32-bit words the last six GD-DMA transfers wrote to main RAM, the newest in the low word
-    output logic [191:0] dbg_q6,                // observation (macro EV_GQ): the last six disc requests {FAD (24), 0, count (7)}, the newest in the low word
-    output logic [191:0] dbg_r,                 // observation (macro EV_GR): the last six different register reads {address (10), 0, hit, the word's low 16 bits}
-    output logic [191:0] dbg_x,                 // observation (macro EV_GD): the last CD_READ, the counts, the state and the last packet
+    output logic [23:0]  dbg_da,                // observation: {bits 23:12 of the RAM address the DMA was started at, the beats written (12 bits)} of the last transfer
+    output logic [159:0] dbg_rs,                // observation: {the beats, the sum of the 32-bit words} the GD DMA wrote to RAM 0x0CD00000..0x0CE1FFFF since the last transfer that started at 0x0CD00000
+    output logic [63:0]  dbg_bs,                // observation: the sums of the words of the last transfer in two blocks of 128 beats (the second takes the rest), block 0 in the low word
+    output logic [191:0] dbg_ds,                // observation: the sum of the 32-bit words the last six GD-DMA transfers wrote to main RAM, the newest in the low word
+    output logic [191:0] dbg_q6,                // observation: the last six disc requests {FAD (24), 0, count (7)}, the newest in the low word
+    output logic [191:0] dbg_r,                 // observation: the last six different register reads {address (10), 0, hit, the word's low 16 bits}
+    output logic [191:0] dbg_x,                 // observation: the last CD_READ, the counts, the state and the last packet
     output logic [191:0] dbg_h,                 // observation: the first 12 packets' opcodes, the first 3 CD_READs' {FAD, count (low byte)}
     output logic [15:0] dbg,                    // observation: {the last packet's opcode, packets taken (mod 16), CD_READs taken (mod 16)}
     output logic        disc_req,               // a pulse: sectors disc_fad ... + disc_cnt - 1 are wanted in the ring
@@ -425,7 +425,7 @@ module dc_g1 (
         if (rst) begin h_rd <= '0; h_op <= '0; h_rn <= '0; end
     end
     assign dbg_h = {h_rd, h_op};
-    // observation (macro EV_GR): the last six reads of this block's registers that differ from the one before them: {the read's address (10 bits), 6'd0, the low 16 bits of the word}
+    // observation: the last six reads of this block's registers that differ from the one before them: {the read's address (10 bits), 6'd0, the low 16 bits of the word}
     logic [191:0] r_h; logic [25:0] r_last, r_q; logic r_v;
     always_ff @(posedge clk) begin
         r_q <= {p_raddr, p_rdata[15:0]}; r_v <= p_rdone;                  // registered first: the word comes out of a long mux
@@ -458,7 +458,7 @@ module dc_g1 (
     assign dbg_rs = 160'd0;
     assign dbg_da = {dma_a[23:12], bn};
     assign dbg_bs = {bs1, bs0};
-    // observation (macro EV_GD): {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,
+    // observation: {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,
     // interrupt reason} {the DMA flags, GDLEND} {the last packet's bytes 0..3} {0, the DMA length}
     logic [23:0] x_fad; logic [6:0] x_cnt; logic [15:0] x_nr, x_np; logic x_dec;
     always_ff @(posedge clk) begin

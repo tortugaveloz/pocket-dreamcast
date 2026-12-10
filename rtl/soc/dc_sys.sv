@@ -491,28 +491,6 @@ module dc_sys #(
         .b_wr_req, .b_wr_main, .b_wr_addr, .b_wr_data, .b_wr_be, .b_wr_ready,
         .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i);
 
-    // ---- observation (the overlay of the Pocket): the frame events after the first drive DMA, which the BIOS waits for (docs/remaining.md 4).
-    //  dbg_h = {8 saturating counts of the rising edges of ISTNRM bits 0, 1, 2, 3, 4, 5, 14, 19 (8 bits each), the retirements of the PC that sets the
-    //  BIOS's wait flag (0x8c09b918) and of the one that clears it (0x8c09aeb2) (12 bits each), ISTNRM (24), {ISTEXT, the level the CPU sees} (8),
-    //  the three masks (24 each: level 2, 4, 6)}; the counts start at the first end of a GD DMA
-    logic        ev_armed;
-    logic [21:0] ev_ist_q;
-    logic [7:0]  ev_c [8];
-    logic [11:0] ev_set, ev_clr;
-    localparam int EV_BIT [8] = '{0, 1, 2, 3, 4, 5, 14, 19};
-    always_ff @(posedge clk) begin
-        ev_ist_q <= dbg_istnrm;
-        if (g1_irq_dma) ev_armed <= 1'b1;
-        if (ev_armed) begin
-            for (int i = 0; i < 8; i++) if (dbg_istnrm[EV_BIT[i]] && !ev_ist_q[EV_BIT[i]] && ev_c[i] != 8'hFF) ev_c[i] <= ev_c[i] + 8'd1;
-            if (ret_n && dbg_pc == 32'h8c09b918 && ev_set != 12'hFFF) ev_set <= ev_set + 12'd1;
-            if (ret_n && dbg_pc == 32'h8c09aeb2 && ev_clr != 12'hFFF) ev_clr <= ev_clr + 12'd1;
-        end
-        if (!core_rst_n) begin ev_armed <= 1'b0; ev_set <= '0; ev_clr <= '0; for (int i = 0; i < 8; i++) ev_c[i] <= '0; end
-    end
-
-    // ---- observation, macro EV_IML4: the history of Holly's level 4 normal mask (IML4NRM): the last six values it took, each with bits 11:2 of the PC
-    //  retired when it changed ({value (22), pc[11:2] (10)}, the newest in the low word); else the drive's (dc_g1)
     assign dbg_h = g1_h;
 endmodule
 `default_nettype wire

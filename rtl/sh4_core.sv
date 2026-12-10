@@ -178,15 +178,15 @@ module sh4_core
   // ... and earlier still for a backward BT / BF without delay slot: predicted from the raw halfword as it is loaded into DQ
   // (a few gates and an adder), acting in the next cycle while the branch is in DQ (it stays; the fall-through is dropped)
   logic        rr_q_v, pq, fe_qg, dq_qp;  logic [31:0] rr_q_tgt;  logic [15:0] ld_ir;  logic ld_pz, ld_ds;
-  // BHT (macro; the 240p build): the forward BT / BF (not BT/S, BF/S: a delay slot replayed from its branch broke a random program) are predicted from a table of 64 two-bit counters (PC bits 6:1), set by the
+  // BHT: the forward BT / BF (not BT/S, BF/S: a delay slot replayed from its branch broke a random program) are predicted from a table of 64 two-bit counters (PC bits 6:1), set by the
   // branches' outcomes in EX; a backward one stays predicted taken. (Street Fighter III's integer code: forward conditional branches taken most of the
   // time cost an EX redirect each: 9 % of its cycles in the replay.) An instruction predicted in DQ keeps its prediction in DEC (dq_qp), so that EX
   // checks the prediction the fetch followed.
   logic        bht_q, bht_d;
   // a halfword that comes into DQ behind a branch that DEC predicts now or whose DEC prediction waits is on the wrong path: not predicted in DQ
-  // (the DQ prediction acts before DEC's: a younger branch's would win; with BHT a forward BT / BF right after a BT / BF from a response)
+  // (the DQ prediction acts before DEC's: a younger branch's would win; with the BHT a forward BT / BF right after a BT / BF from a response)
   logic        dq_after_dp;
-  // (BHT1: one bit an entry, the last outcome, in two MLAB copies read without a clock (DQ's and DEC's reads): no counters to read back, no reset;
+  // (one bit an entry, the last outcome, in two MLAB copies read without a clock (DQ's and DEC's reads): no counters to read back, no reset;
   // the 2-bit form's 64 x 2 registers and two 64-to-1 selections were about 220 LUTs)
   (* ramstyle = "MLAB, no_rw_check" *) logic bht_a [64];
   (* ramstyle = "MLAB, no_rw_check" *) logic bht_b [64];
@@ -851,7 +851,7 @@ module sh4_core
   logic        rh_r;                      // replay_hold, registered
   always_ff @(posedge clk) rh_r <= replay_hold;
   // The replayed instruction is fetched and decoded again at once (the redirect of rp_v) and waits in the issue register until the memory side
-  // lets go (rp_wait holds only the issue): Chaos 0 snapshots -1 % of the CPU's clocks. Macro RP_LATE: the re-fetch starts when replay_hold drops
+  // lets go (rp_wait holds only the issue): Chaos 0 snapshots -1 % of the CPU's clocks.
   localparam bit RPE = 1'b1;
   wire         rp_fe = rp_wait & ~RPE;    // the front end waits for the replay
   logic        fe_redir, tgt_fault, credit, iaerr_seq, pz_seq, resp_ok, pzw, dec_take;

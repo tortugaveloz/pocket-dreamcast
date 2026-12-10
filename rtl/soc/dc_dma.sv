@@ -117,14 +117,14 @@ module dc_dma (
     logic [2:0]  rw, rr;                        // the ring's pointers
     logic [3:0]  fn;                            // the beats in the ring
     logic [3:0]  res;                           // beats asked for, in the ring or at the port
-    logic        fpend;                         // a read of the ring is under way (RING_LEAN: the first clock of it)
+    logic        fpend;                         // a read of the ring is under way (the first clock of it)
     logic [63:0] fq;
     logic [1:0]  infl;                          // units being read (accepted, their last beat not yet back)
     logic [19:0] ru;                            // units still to ask for (the port's address m_rd_addr is the next unit's, advanced when a request is taken; the end is the last beat of the last unit)
     logic        pe;                            // the PVR engine is running
     wire         take = pe && w_req && w_ready;
     wire         rpush = pe && m_rd_valid;
-    // RING_LEAN (a bisect / area switch): the ring RAM's own output register is the port register (no `od`: 64 registers less), at a beat every third clock (12 clocks a unit,
+    // The ring RAM's own output register is the port register (no `od`: 64 registers less), at a beat every third clock (12 clocks a unit,
     // the reads' own floor is 16) and the G2 DMA's beat goes through slot 0 of the same RAM (no `dbuf`: 64 registers less); the engines never run together.
     wire         rrd  = 1'b0;
     wire         g2push = (d == D_RDW) && m_rd_valid;

@@ -26,7 +26,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     input  logic [3:0]  r_clip_y,
     input  logic [9:0]  r_alloc,                // TA_ALLOC_CTRL: two bits a list (0 none, 1 8 words, 2 16, 3 32)
     input  logic        r_alloc_down,           // TA_ALLOC_CTRL bit 20: new blocks downwards
-    input  logic        rs_x,                   // RSCALE (the 240p build): the picture is drawn at half its width / height (gpu_top): the vertices' x / y
+    input  logic        rs_x,                   // (the 240p build): the picture is drawn at half its width / height (gpu_top): the vertices' x / y
     input  logic        rs_y,                   // are halved as they come in (and the user clip's tiles), the rest follows from them
     input  logic        list_init,              // a write of bit 31 to TA_LIST_INIT
     input  logic        list_cont,              // TA_LIST_CONT
@@ -230,7 +230,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire         ram_we = sr_we || in_we;
     wire  [6:0]  ram_wa = sr_we ? sr_wa : in_wa;
     // an input word carries, in bits 33:32, "the exponent is zero" of its low half and of the word as floats
-    // a vertex parameter's x / y (words 1 / 2; a sprite's or a volume's triangle 1, 4, 7, 10 / 2, 5, 8, 11) halved with RSCALE: the exponent - 1
+    // a vertex parameter's x / y (words 1 / 2; a sprite's or a volume's triangle 1, 4, 7, 10 / 2, 5, 8, 11) halved in the 240p build: the exponent - 1
     // (0 for a zero or a tiny number)
     wire         is_xw = c_vtx && (c_sv ? (widx == 4'd1 || widx == 4'd4 || widx == 4'd7 || widx == 4'd10) : widx == 4'd1);
     wire         is_yw = c_vtx && (c_sv ? (widx == 4'd2 || widx == 4'd5 || widx == 4'd8 || widx == 4'd11) : widx == 4'd2);
@@ -429,15 +429,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic [25:0] drem, dd, dq;
     logic [4:0]  dcnt;
     logic signed [8:0] ed;
-    // the divider: one quotient bit a clock, or two (TA_DIV4: a second subtract after the first; the triangle's program is then TRI4, whose
-    // operations that use the reciprocal come 13 slots sooner)
-    localparam bit DIV4 = 1'b0;
+    // the divider: one quotient bit a clock
     wire  [26:0] dtry = {drem, 1'b1};
     wire         dq1 = dtry >= {1'b0, dd};
     wire  [25:0] dr1 = dq1 ? 26'(dtry - {1'b0, dd}) : dtry[25:0];
-    wire  [26:0] dtry2 = {dr1, 1'b1};
-    wire         dq2 = dtry2 >= {1'b0, dd};
-    wire  [25:0] dr2 = dq2 ? 26'(dtry2 - {1'b0, dd}) : dtry2[25:0];
     always_ff @(posedge clk) begin
         r7 <= (t6 + 57'sd1) >>> 1;
         nm7 <= nm6; ne7 <= ne6; vz7 <= vz6; vs7 <= vs6; shneg7 <= shneg6;
@@ -445,11 +440,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
         l7v <= nm6[25] != nm6[26];
         if (dcnt != 0) begin
             dcnt <= dcnt - 5'd1;
-            if (DIV4) begin drem <= dr2; dq <= {dq[23:0], dq1, dq2}; end
-            else      begin drem <= dr1; dq <= {dq[24:0], dq1}; end
+            drem <= dr1; dq <= {dq[24:0], dq1};
         end
         if (c[6].sp == 3'(SP_SWAP)) begin
-            drem <= 26'h1FFFFFF; dd <= nm6[25:0]; dq <= '0; dcnt <= DIV4 ? 5'd13 : 5'd26; ed <= ne6[8:0]; dzero <= vz6;
+            drem <= 26'h1FFFFFF; dd <= nm6[25:0]; dq <= '0; dcnt <= 5'd26; ed <= ne6[8:0]; dzero <= vz6;
         end
         if (rst) dcnt <= '0;
     end
@@ -725,7 +719,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
         end
     end
     always_comb begin
-        pg_start = 1'b0; pg_entry = DIV4 ? PG_TRI4 : PG_TRI; tri_init = 1'b0; emit_start = 1'b0;
+        pg_start = 1'b0; pg_entry = PG_TRI; tri_init = 1'b0; emit_start = 1'b0;
         // (a vertex's next program starts as the one before issues its last operation: the pipeline is in order, and none
         // of them reads what another one of the same parameter writes)
         if ((mst == M_PROG || (mst == M_PWAIT && pg_done)) && todo != 0) begin pg_start = 1'b1; pg_entry = pg_of(todo_i); end

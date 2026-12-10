@@ -1,5 +1,5 @@
 // FDIV and FSQRT (single precision): one bit-serial restoring engine, 27 (26) iterations, then one cycle of rounding.
-// (NODIV4: the original bit-serial FDIV, 27 iterations.)
+// (without DIV4: the original bit-serial FDIV, 27 iterations.)
 // Not pipelined: 'busy' is high from the cycle after in_v until the result. Special cases as in the manual (0/0,
 // inf/inf, x/0 -> Z, sqrt of a negative ...).
 module sh4_fpu_divsqrt

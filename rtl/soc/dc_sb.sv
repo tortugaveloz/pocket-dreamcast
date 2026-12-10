@@ -32,7 +32,7 @@ module dc_sb (
     output logic [1:0]  lmmode,
     output logic [21:0] dbg_istnrm,             // the normal interrupt status (a debug overlay's)
     output logic [73:0] dbg_ic,                 // {the three normal masks (level 2, 4, 6), the external status, the level the CPU sees}
-    output logic [63:0] dbg_cn                  // macro DBG_AUDPC: 16-bit counts: V-blank-in events, writes clearing its bit, H-blank events, writes to ISTNRM
+    output logic [63:0] dbg_cn                  // 16-bit counts: V-blank-in events, writes clearing its bit, H-blank events, writes to ISTNRM
 );
     assign dbg_istnrm = istnrm;
     assign dbg_cn = '0;

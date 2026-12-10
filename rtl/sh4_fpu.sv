@@ -71,7 +71,7 @@ module sh4_fpu #(
   output logic [31:0] exc_pc,
   input  logic        exc_ack,
   output logic [10:0] dbg_f,             // observation: {state, op, second pass of FSRRA, a load pending}
-  output logic [87:0] dbg_xf             // observation (macro DBG_AUDPC): at the first FPU exception {DN, cause, enable, flags, op}, the FMA unit's operands A, B and its op
+  output logic [87:0] dbg_xf             // observation (tied to 0): at the first FPU exception {DN, cause, enable, flags, op}, the FMA unit's operands A, B and its op
 );
   import sh4_pkg::*;
   import sh4_fp_pkg::*;
@@ -131,7 +131,7 @@ module sh4_fpu #(
   end
   logic g_isx, g_isp, g_isq, g_fmaop_v, g_msop_v, g_bdv;
   assign g_isx = (g_cls == 2'd0);  assign g_isp = (g_cls == 2'd2);  assign g_isq = (g_cls == 2'd1);
-  assign g_bdv = (g_fop == F_DIV || g_fop == F_SQRT) & ~pser;                  // (FPU_OV2) a background divide / square root in E
+  assign g_bdv = (g_fop == F_DIV || g_fop == F_SQRT) & ~pser;                  // a background divide / square root in E
   assign g_fmaop_v = (g_kind == 2'd1);
   assign g_msop_v  = (g_kind == 2'd2);
   logic c_x, c_p, c_q;
