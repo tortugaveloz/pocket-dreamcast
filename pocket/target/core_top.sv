@@ -671,7 +671,11 @@ module core_top (
   end
   assign video_rgb_clock    = clk_vid;
   assign video_rgb_clock_90 = clk_vid_90;
+`ifdef RGB480I
+  assign video_rgb  = o_de ? o_rgb : o_vs ? {16'd0, o_rgb[7:0]} : 24'h0;      // (during VS the blue byte carries the picture's features)
+`else
   assign video_rgb  = o_de ? o_rgb : 24'h0;
+`endif
   assign video_de   = o_de;
   assign video_skip = 1'b0;
   assign video_vs   = o_vs;
