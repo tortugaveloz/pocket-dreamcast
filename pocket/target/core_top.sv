@@ -507,14 +507,14 @@ module core_top (
   always @(posedge clk) begin pm_dpad <= pm_dpad_c; pm_jx <= pm_jx_c; pm_jy <= pm_jy_c; end
 `ifdef DBG_OVERLAY
   localparam int DBGO = `DBG_OVERLAY;      // (macro DBG_OVERLAY=1: the disc supply's state over the picture; =2: where the time goes; docs/macros.md)
-`else
-  localparam int DBGO = 0;
-`endif
   generate if (DBGO == 1) begin : g_nopm
     assign pm_dpad_c = {k1_b[0], k1_b[1], k1_b[2], k1_b[3]}; assign pm_jx_c = 8'h80; assign pm_jy_c = 8'h80;      // (the disc supply's overlay: no pad mapping, the area goes to the overlay)
   end else begin : g_pm
     dc_padmap u_padmap (.clk(clk), .key(k1_b), .joy(j1_b), .stk(set_stk), .dpd(set_dpd), .dpad(pm_dpad_c), .jx(pm_jx_c), .jy(pm_jy_c));
   end endgenerate
+`else
+  dc_padmap u_padmap (.clk(clk), .key(k1_b), .joy(j1_b), .stk(set_stk), .dpd(set_dpd), .dpad(pm_dpad_c), .jx(pm_jx_c), .jy(pm_jy_c));
+`endif
   wire dc_up = pm_dpad[3], dc_down = pm_dpad[2], dc_left = pm_dpad[1], dc_right = pm_dpad[0];
   wire [15:0] pad_btn_dc = {4'b0000, dc_d, dc_x, dc_y, dc_z, dc_right, dc_left, dc_down, dc_up, dc_start, dc_a, dc_b, dc_c};
   wire [7:0] pad_lt = k1_b[8] ? 8'hFF : t1_b[7:0];            // L1 or the analog trigger
