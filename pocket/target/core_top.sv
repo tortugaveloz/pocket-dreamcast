@@ -512,8 +512,8 @@ module core_top (
 `endif
   wire dc_up = pm_dpad[3], dc_down = pm_dpad[2], dc_left = pm_dpad[1], dc_right = pm_dpad[0];
   wire [15:0] pad_btn_dc = {4'b0000, dc_d, dc_x, dc_y, dc_z, dc_right, dc_left, dc_down, dc_up, dc_start, dc_a, dc_b, dc_c};
-  wire [7:0] pad_lt = k1_b[8] ? 8'hFF : 8'h00;                // the L1 key only: a pad's trigger bytes are not used (a pad that rests at 0xFF there made Marvel vs. Capcom 1 ignore the D-pad)
-  wire [7:0] pad_rt = k1_b[9] ? 8'hFF : 8'h00;                // the R1 key only
+  wire [7:0] pad_lt = k1_b[8] ? 8'hFF : t1_b[7:0];            // L1 or the analog trigger
+  wire [7:0] pad_rt = k1_b[9] ? 8'hFF : t1_b[15:8];
 
   ////////////////////////////////////////////////////////////////////////////////////////
   // The console
