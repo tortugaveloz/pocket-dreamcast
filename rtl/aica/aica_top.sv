@@ -93,10 +93,11 @@ module aica_top #(
     // release state, the envelope at full attenuation), so the driver takes every voice as ended at once (the cutscenes do not wait for
     // the voices), and the output is silence at the sample rate. For performance and timing experiments only: there is no sound.
     assign ch_req = 1'b0; assign ch_addr = '0;
-    // (the current address moves on one sample a sample period, as if every voice played at its own rate: a driver that follows the playing
-    // position to refill a streamed voice sees it advance)
+    // the current address stays at 0, as for a voice never keyed on: with an address that moves one sample a sample period Jet Set Radio's picture
+    // froze at the start of its title (its driver follows the position of its streamed voices; Flycast with the same stub shows it, so does the Pocket),
+    // and SF3 3rd Strike's driver waits at the Capcom logo for ever
     logic [15:0] st_ca;
-    always_ff @(posedge clk) begin if (tick) st_ca <= st_ca + 16'd1; if (rst) st_ca <= '0; end
+    assign st_ca = '0;
     assign mon_lp = 1'b1; assign mon_sgc = 2'd3; assign mon_eg = 10'h3FF; assign mon_fs = 2'd0; assign mon_feg = 13'h1FFF; assign mon_ca = st_ca;
     assign mix_we = 1'b0; assign mix_sel = '0; assign mix_val = '0;
     always_ff @(posedge clk) begin smp_valid <= tick; out_l <= 16'd0; out_r <= 16'd0; end
