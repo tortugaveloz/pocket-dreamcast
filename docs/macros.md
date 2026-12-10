@@ -1,0 +1,59 @@
+# Macros
+
+The default build (no macro) is the Pocket core as released: 320 x 240 output over the RGB cable's 15 kHz modes, the sound block with its area cuts, the caches
+(instruction cache 32 KiB direct mapped with the hashed index, operand cache 32 KiB direct mapped with early fill, no next-line prefetch), the one-bit BHT, the DMA ring with the second read in flight, the bit-serial FDIV.
+Everything that was an option of that build is now the code; what is left is a short list of trade-offs we may want to revisit, each of them OFF unless the table says otherwise.
+
+A macro is given as `+define+NAME` (Verilator) or `set_global_assignment -name VERILOG_MACRO "NAME"` (Quartus); `tools/pocket_build.sh` takes `MACROS="A B"` in the environment
+and `tools/prof_fit.sh` / `tools/cpu_vqm.sh` the CPU's (`DIV4 PREF FPUOV`) as an argument / `CPU_MACROS`. `tools/macros.sh` lists the macros and stops a build that is given
+another name (a macro that was removed is an error, not a silent no-op).
+
+## The macros that are left
+
+| macro | what it switches | default (macro not given) | where | price / why we keep it |
+|---|---|---|---|---|
+| `SDR_SB` | the SDRAM controller's stream buffers: after a line fill the next line is read into a buffer of its own | off: no buffers | `rtl/mem/dc_sdram.sv` | +167 ALMs, -1.1 ms of the JSR build phase; audio-safe, but a suspect of the 2026-12 hardware freeze (docs/prof-area.md) |
+| `DIV4` | FDIV / FSQRT with the operands' classes registered when the operation is taken (the divider of the 2-bit-per-iteration build) | off: the bit-serial divider | `rtl/sh4_fpu_divsqrt.sv` | +135 ALMs, -1.8 ms of the JSR build phase |
+| `PREF` | a game's `PREF @Rn` of a cacheable main-RAM line prefetches it into the operand cache | off | `rtl/sh4_mem.sv` | +103 ALMs, -1.5 ms |
+| `FPUOV` | FP loads / FLDI pass a FIPR / FTRV in the FPU (the next vertex's loads overlap the vector operation) | off | `rtl/sh4_fpu.sv` | +15 ALMs, -0.7 ms |
+| `TC_BLK` | the texture cache's block buffer: a miss reads the texture's 128-byte block (16 beats) into a buffer of eight blocks and the three other lines of it are served from there | off | `rtl/gpu/tsp_tcache.sv`, `tsp_front.sv`, `rtl/mem/dc_vmem.sv` | +132 ALMs; 0 for JSR, -25 % of the render time in a render-bound scene (SF3's arcade fight: 19.3 -> 14.6 ms) |
+| `VGA480` | the VGA cable's output (31 kHz, 480p, 640 x 480 pictures) instead of the RGB cable's 15 kHz modes (480i and the games' 240p), with the pictures drawn at half size and the Pocket taking every other pixel. Use `VGA480=1 tools/pocket_kit.sh ...` for the 640 x 480 `video.json` | off: the 240p build | `dc_onchip.sv`, `gpu_top.sv`, `core_top.sv`, `dc_pll.v` | the RGB-cable 240p build is the release; this is the full-resolution one (the half-size drawing is -77 ALUTs, docs/prof-area.md) |
+| `NO_AUDIO` | the sound output taken out for performance work: no channels / DSP / mixer / resampler (a stub: every voice reads as ended), the sound CPU, its timers and the sound RAM stay | off: full sound | `rtl/aica/aica_top.sv`, `pocket/target/core_top.sv` | frees 650 ALMs; boots JSR, Sonic, the BIOS (docs/profile-jsr.md) |
+| `FORCE240` | the pad answers L held and Start pressed / released every 0.17 s from reset until the game sets a progressive mode after an interlaced one (or 90 s): the 240p of a game that looks for Start + L (SF3 3rd Strike) | off | `rtl/soc/dc_sys.sv` | a hack of the pad for one kind of game; the real console needs the buttons held |
+| `DBG_OVERLAY=1` / `=2` | squares over the picture (a value is required): 1 the disc supply's state (the Pocket has no pad mapping then), 2 where the time goes (`tools/profread.py` decodes a capture of it, docs/profile-jsr.md 6) | off | `core_top.sv`, `dc_top.sv`, `dc_pocket.sv` | for the hardware; the overlay's area is the price |
+| `NO_CUTS` | every area cut of the release off: the sound block with its low-pass filter, the pitch / amplitude LFOs, the noise voices and the interpolating 44.1 -> 48 kHz resampler (`aica_chan.sv`, `dc_resamp.sv`); the GPU with two ISP pixels a clock, modifier volumes, the YUV conversion in the texel decoders, the 888 packed read-out / write-back and the ISP record cache (`dc_sys.sv`, `gpu_top.sv`, `gpu_fbread.sv`, `gpu_olw.sv`) | off: the cuts (docs/audio-cuts.md) | | the full blocks do not fit the 5CEBA4F23C8 together (docs/audio-cuts.md, docs/area.md); the benches of the full blocks build with it (`sim/aica`, `sim/gpu`) |
+
+## Build-flow macros (set by the tools, not by hand)
+
+| macro | what | set by |
+|---|---|---|
+| `CPU_VQM` | the CPU is a mapped netlist (`sh4_cpu`, the module of `tools/cpu_vqm.sh`) instead of `sh4_top` | `tools/pocket_build.sh` with `CPU_VQM=<netlist>`, `tools/nightly.sh`, `tools/prof_fit.sh` |
+| `VERILATOR`, `SYNTHESIS`, `ALTERA_RESERVED_QIS` | the tool's own; the first guards simulation checks (`$error` of the registered flags, the BRAM read-during-write), `SYNTHESIS` guards initial blocks and assertions | the tools |
+
+## Test-bench macros (the simulators only)
+
+| macro | what | where |
+|---|---|---|
+| `PF_ALL` | the tests' memory is not at 0x0C000000: the operand cache's early fill and prefetch machinery work at any address (`-DPF_ALL` of `sim/Makefile`'s `build_t`) | `rtl/sh4_mem.sv` |
+| `EQ_IWAYS` / `EQ_ISETB` | the instruction cache's ways / index bits in `sim/eq/eq_top.sv` (`tools/eq_check.sh`, `EQ_DEFS`) | `sim/eq` |
+| `MTRAFFIC` | a CPU-like main-RAM client beside the sound lane (`sim/aica/aica_sdr.sv`, `make top_sdr_mt`; with `-DSDR_SB` for the stream buffers) | `sim/aica` |
+
+## What was removed (2026-12-10)
+
+Made the code (the macro is gone, the shipped choice is the only code): `ICACHE_DM32 ICACHE_HASH DCACHE_EF DCACHE32 NOPF BHT1 GPU_TAF SPG_ADAPT TP16 VID_XSHN=4 VMEM_OLD RING_LEAN TCB_SHWD`
+and the inverted ones `NODMARING NOBMUX2` (the ring and the second read in flight; `dc_dma_old.sv` is deleted), `VMEM_OLD`'s alternative (the clkp state of `dc_vmem`),
+`NODIV4 NOPREF NOFPUOV` (now `DIV4 PREF FPUOV`, same code, the macro enables it).
+The cuts `AICA_NOFILT AICA_NONOISE AICA_NOLFO AUD_HOLD GPU_NO888P GPU_NORCACHE ISP_L1 GPU_NOMODVOL GPU_NOYUV` are folded into `NO_CUTS` (inverted: the cuts are the default);
+`RSCALE VID240 CABLE_RGB` into `VGA480` (inverted). `CUT_*` of `tools/pocket_build.sh` are gone with them.
+Deleted (experiments, dead options and probes): `ICACHE_DM64 ICACHE_DM16 ICACHE16 BHT BHT_RAND FPU_OV2 OVW14 FPSTAT FSCHG_SPEC RP_LATE NOOC NOPIPE PF_NOVALID PF_DEBUG PF_DEBUG_JSR
+OAA_TRACE REPLAY_OBS PRSP PRSK DBG_AUDPC DBG_AUD DBG_PC DBG_VID DBG_PERF DBG_BW DBG_PCAUD DBG_RBK DBG_FEED DBG_PROF (these two are now `DBG_OVERLAY=1|2`) EV_* DMA_BURST TA_DIV4 TA_TRACE
+TC_LOG TP_LOG TRACE TP32 TCB4 TCB_N TC_VQM FPU_VQM CPU_PCOUT FPS_MARK NOCONCEAL GPU_NOSKIP ISP_L4 ISP_NOSORT VBL_NOX SPG_L0W SPG_L0M VID_FIFO_SMALL VID_TEST VID240_DOT
+PROF_WAIT PROF_WBITS AICA_NULL AICA_STUBCH AICA_STUBCH_CA0 NO_AUDIO_ARM BRINGUP`, with `dc_bringup.sv`, `aica_null.sv`, the replay bench (`sim/tb_replay.cpp`, `tools/replay_*`),
+`tools/blk_vqm.sh`, `tools/area_ring_fits.sh`, `tools/pc_audio.py`. The earlier reports (docs/prof-*.md, docs/timing.md ...) name them as they were then.
+
+## The commands
+
+* The release fit (what `tools/nightly.sh` builds): `tools/prof_fit.sh <tag> "" <seed>...` (the CPU netlist, then `tools/pocket_batch.sh`; at most 4 seeds at once), or `tools/nightly.sh`.
+* Synthesis alone, per entity: `tools/area_prof.sh <tag>` (`$DC_SCRATCH/area_<tag>.txt`).
+* A build with a macro: `MACROS="TC_BLK" tools/prof_fit.sh <tag> "" <seed>...` (whole-system macros), `tools/prof_fit.sh <tag> "DIV4 PREF" <seed>...` (the CPU's).
+* The simulators take the same names: `make -C sim/soc snap SNAPDEF="+define+TC_BLK"`, `DEFS="+define+SDR_SB" tools/jsr_bench.sh`.
