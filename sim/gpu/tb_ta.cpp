@@ -139,6 +139,13 @@ int main(int argc, char **argv) {
             else { m.next_opb_init = end; m.ol_limit = end + room; }
             m.isp_base = 0x200000 + (rng() % 4 ? 0 : rng() % 512);
             m.isp_limit = m.isp_base + (rng() % 4 == 0 ? (rng() % 300) * 128 + rng() % 128 : 0x300000);
+            if (down && rng() % 3 != 0) {              // the layout of the Katana library: the records' area, 256 bytes, the grown blocks (down), the lists' first blocks
+                m.isp_base = 0x200000 + (rng() % 4 ? 0 : rng() % 512);
+                m.isp_limit = m.isp_base + (rng() % 2 ? (rng() % 300) * 128 : 0x20000 + (rng() % 600) * 128);
+                m.ol_limit = m.isp_limit + 0x100;
+                int pr = rng() % 4; uint32_t pool_room = pr == 0 ? (rng() % 4000) * 4 : pr == 1 ? (rng() % 600) * 4 : 0x20000 + (rng() % 3000) * 4;
+                m.next_opb_init = m.ol_limit + pool_room; m.ol_base = m.next_opb_init;
+            }
             if (perf) { m.glob_clip = 19 | 14 << 16; m.alloc = 0x11111; m.ol_base = 0x100000; m.next_opb_init = 0x108000; m.ol_limit = 0x180000; m.isp_base = 0x200000; m.isp_limit = 0x7FFF80; }
             m.list_init();
         } else m.list_cont();

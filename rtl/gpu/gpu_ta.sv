@@ -512,6 +512,19 @@ module gpu_ta import gpu_ta_pkg::*; #(
         if (rst) sr_we <= 1'b0;
     end
 
+    // ---------------------------------------------------------------- the shared parameter pool (docs/chuchu.md)
+    // The game sizes the two areas of a frame for the original's records (a vertex, a strip's shared words: 50 to 70 bytes a triangle); this design's
+    // record is 128 bytes, so a busy picture (ChuChu Rocket's 6,500 triangles in 718,592 bytes: 5,614 records) ran out of TA_ISP_LIMIT while the object
+    // lists, which grow down from TA_OL_BASE, used 25 KB of their 133 KB. With the layout every game of the library uses (the grown blocks of the
+    // object lists start TA_OL_BASE and grow down to TA_OL_LIMIT = TA_ISP_LIMIT + 256, "down" mode) the two meet in the middle: a record is
+    // kept while it ends below the lowest block of the lists, a block is taken while it lies above the last record. Any other layout keeps the
+    // two limits as the game wrote them.
+    logic        pool;
+    wire  [15:0] pgap = r_ol_limit[20:5] - r_isp_limit[15:0];
+    always_ff @(posedge clk) pool <= r_alloc_down && pgap <= 16'd2;
+    wire  [16:0] lim_i = pool ? {1'b0, next_opb[20:5]} : r_isp_limit;
+    wire  [20:0] lim_o = pool ? {itp[15:0], 5'b0} : r_ol_limit;
+
     // ---------------------------------------------------------------- the triangle's box in tiles, and whether to keep it
     logic        par_t;
     logic signed [16:0] px0, px1, py0, py1;
@@ -536,7 +549,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
         bx0 <= nx0; bx1 <= nx1; by0 <= ny0; by1 <= ny1;
         bempty <= px0 > px1 || py0 > py1 || lempty || tx0 > lx1 || lx0 > tx1 || ty0 > ly1 || ly0 > ty1;
         kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1)
-                    || ({1'b0, itp} >= {1'b0, r_isp_limit}) || itp[16];
+                    || ({1'b0, itp} >= {1'b0, lim_i}) || itp[16];
     end
     wire         d_neg_eff = dneg != par_t;
     assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box;
@@ -685,7 +698,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic        nb_ok;
     always_ff @(posedge clk) begin
         nb_dn <= next_opb - {15'b0, opb_n};
-        nb_ok <= r_alloc_down ? next_opb >= {15'b0, opb_n} + r_ol_limit : next_opb + {15'b0, opb_n} <= r_ol_limit;
+        nb_ok <= r_alloc_down ? next_opb >= {15'b0, opb_n} + lim_o : next_opb + {15'b0, opb_n} <= r_ol_limit;
     end
     wire  [20:0] nb = r_alloc_down ? nb_dn : next_opb;
     wire         uc_in = g_uc == 2'd3 && tx >= ucx0 && tx <= ucx1 && ty >= ucy0 && ty <= ucy1;

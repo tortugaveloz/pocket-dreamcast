@@ -83,6 +83,9 @@ int main(int argc, char **argv)
         m->ta_valid = 0; t_ta1 = cyc;
         int idle = 0; while (idle < 50) { tick(); { int st = R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__mst; tsh[st & 15]++; if (st == 7 && pst != 7) ntri++; pst = st; } if (R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__busy || !R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__drained) idle = 0; else idle++; }
         t_taidle = cyc - 50;
+        { auto rdr = [&](uint32_t off) { m->reg_re = 1; m->reg_addr = off >> 2; tick(); tick(); uint32_t v = m->reg_rdata; m->reg_re = 0; tick(); return v; };
+          uint32_t nopb = rdr(0x134), itpc = rdr(0x138);
+          printf("TA pointers after the stream: TA_NEXT_OPB %06x TA_ITP_CURRENT %06x\n", nopb, itpc); }
         printf("TA: %zu beats in %llu clocks (the last accepted after %llu), idle %llu clocks after it; %.1f clocks a 32-byte parameter\n", nta, (unsigned long long)(t_ta1 - t_ta0), (unsigned long long)(t_ta1 - t_ta0), (unsigned long long)(t_taidle - t_ta1), (double)(t_taidle - t_ta0) / (nta / 4.0));
     }
     if (mode & 1) { const char *nm[14] = {"IN","GO","OPEN0","OPEN1","OPEN2","PROG","PWAIT","TRI","TWAIT","EMIT","EWAIT","BIN","NEXT","CLOSE"};

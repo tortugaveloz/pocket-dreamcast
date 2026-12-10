@@ -139,6 +139,9 @@ struct TA {
     void w32(uint32_t a, uint32_t v) { for (int b = 0; b < 4; b++) (*mem)[(a + b) & 0x7FFFFF] = (uint8_t)(v >> (8 * b)); }
     int tw() const { return (glob_clip & 63) + 1; }
     int th() const { return ((glob_clip >> 16) & 15) + 1; }
+    // the shared pool (gpu_ta, docs/chuchu.md): grown blocks going down and TA_OL_LIMIT = TA_ISP_LIMIT + 256 (+ up to two blocks of 128 bytes of rounding): the records and the
+    // object lists' blocks meet in the middle instead of stopping at the game's two limits
+    bool pool() const { return ((alloc >> 20) & 1) && (uint16_t)((ol_limit >> 7) - (isp_limit >> 7)) <= 2; }
     bool nomv = false;                          // the TA built with MODVOL = 0: the volume lists are taken as lists of no blocks
     int opbn_raw(int l) const { int c = (alloc >> (4 * l)) & 3; return c ? 4 << c : 0; }      // the layout of the lists' first blocks (as software sets it)
     int opbn(int l) const { return (nomv && (l == 1 || l == 3)) ? 0 : opbn_raw(l); }
@@ -160,7 +163,7 @@ struct TA {
         int n = opbn(list);
         if (left[tile] == 1) {
             uint32_t nb;                        // the new block: upwards from TA_NEXT_OPB_INIT, or downwards (TA_ALLOC_CTRL bit 20)
-            if ((alloc >> 20) & 1) { if (next_opb < n + (ol_limit >> 2)) { dropped++; return; } nb = next_opb - n; next_opb = nb; }
+            if ((alloc >> 20) & 1) { if (next_opb < n + (pool() ? (itp & 0xFFFF) << 5 : ol_limit >> 2)) { dropped++; return; } nb = next_opb - n; next_opb = nb; }
             else { if ((next_opb + n) * 4 > ol_limit) { dropped++; return; } nb = next_opb; next_opb += n; }
             w32(ptr[tile] * 4, 0x80000000u | (nb << 2)); ptr[tile] = nb; left[tile] = n;
         }
@@ -230,7 +233,8 @@ struct TA {
         x0 = std::max(s.tx0, 0); x1 = std::min(s.tx1, tw() - 1); y0 = std::max(s.ty0, 0); y1 = std::min(s.ty1, th() - 1);
         if (uc == 2) { x0 = std::max(x0, ucx0); x1 = std::min(x1, ucx1); y0 = std::max(y0, ucy0); y1 = std::min(y1, ucy1); }
         if (x0 > x1 || y0 > y1) return false;
-        if ((itp + 1) * 128 > isp_limit || itp > 0xFFFF) { dropped++; return false; }
+        if (pool() ? itp >= ((next_opb >> 5) & 0xFFFF) : (itp + 1) * 128 > isp_limit) { dropped++; return false; }
+        if (itp > 0xFFFF) { dropped++; return false; }
         blk = itp; uint32_t a = blk * 128;
         bool any = false;
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
