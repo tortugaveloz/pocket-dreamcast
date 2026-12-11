@@ -68,25 +68,43 @@ int main(int argc, char **argv)
                     if (R->frame_top__DOT__u_gpu__DOT__rd_own == 1) gs[5]++; else if (R->frame_top__DOT__u_gpu__DOT__rd_own == 2) gs[6]++; else if (R->frame_top__DOT__u_gpu__DOT__rd_own == 3) gs[7]++; }
     };
     uint64_t t_ta0 = 0, t_ta1 = 0, t_taidle = 0, t_r0 = 0, t_r1 = 0, ta_stall = 0;
-    uint64_t tsh[16] = {0}, ntri = 0; int pst = 0;
+    uint64_t tsh[16] = {0}, ntri = 0, nrec = 0, nlimk = 0, nnb = 0, nsoft = 0, hist[8] = {0}, lstc[8] = {0}; static uint64_t edh[64][8];  int pst = 0, pbst = 0;
+    auto tacnt = [&]() { int st = R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__mst; int bs = R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__bst;
+        tsh[st & 15]++; if (st == 7 && pst != 7) ntri++; if (st == 8 && pst != 8 && R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__soft_kill) nsoft++;
+        if (st == 9 && pst != 9) { nrec++; auto *U = R; int w = U->frame_top__DOT__u_gpu__DOT__u_ta__DOT__px1 - U->frame_top__DOT__u_gpu__DOT__u_ta__DOT__px0 + 1, h = U->frame_top__DOT__u_gpu__DOT__u_ta__DOT__py1 - U->frame_top__DOT__u_gpu__DOT__u_ta__DOT__py0 + 1; int a = w * h; hist[a <= 1 ? 0 : a <= 2 ? 1 : a <= 4 ? 2 : a <= 8 ? 3 : a <= 16 ? 4 : a <= 64 ? 5 : a <= 256 ? 6 : 7]++; lstc[U->frame_top__DOT__u_gpu__DOT__u_ta__DOT__list & 7]++; { int e = (int)(((int)(U->frame_top__DOT__u_gpu__DOT__u_ta__DOT__ed) & 0x1ff) << 23) >> 23; int ei = e + 32; if (ei < 0) ei = 0; if (ei > 63) ei = 63; edh[ei][a <= 1 ? 0 : a <= 2 ? 1 : a <= 4 ? 2 : a <= 8 ? 3 : a <= 16 ? 4 : a <= 64 ? 5 : a <= 256 ? 6 : 7]++; } }
+        if (st == 8 && R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__pg_done && R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__pg_abort && (R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__itp >= R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__lim_i)) nlimk++;
+        if (st == 11 && bs == 4 && pbst != 4 && !R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__nb_ok && R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__cl == 1) nnb++;
+        pst = st; pbst = bs; };
     if (mode & 1) {
+        int npass = getenv("PASSES") ? atoi(getenv("PASSES")) : 1; int plvl = getenv("LVL") ? atoi(getenv("LVL")) : -1;
+        for (int pass = 0; pass < npass; pass++) {
+        ntri = nrec = nlimk = nnb = 0; memset(hist, 0, sizeof hist); memset(lstc, 0, sizeof lstc); nsoft = 0; ta_stall = 0;
         regw(0x144, 0x80000000u); for (int i = 0; i < 20; i++) tick();
+        if (pass == 0 && plvl >= 0) R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__ov_lvl = plvl;
+        printf("pass %d: ov_lvl %d at the list init\n", pass, (int)R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__ov_lvl);
         t_ta0 = cyc; size_t k = 0;
         while (k < nta) {
             m->ta_valid = 1; m->ta_area = ta[2 * k] >> 1; m->ta_last = ta[2 * k] & 1; m->ta_data = ta[2 * k + 1];
             half(0, (cyc & 1) ? 1 : 0); bool rdy = m->ta_ready;
             half(1, (cyc & 1) ? 0 : 1); cyc++;
             if (rdy) k++; else ta_stall++;
-            { int st = R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__mst; tsh[st & 15]++; if (st == 7 && pst != 7) ntri++; pst = st; }
+            tacnt();
             if (cyc - t_ta0 > 400000000) { printf("TA stream did not finish\n"); break; }
         }
         m->ta_valid = 0; t_ta1 = cyc;
-        int idle = 0; while (idle < 50) { tick(); { int st = R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__mst; tsh[st & 15]++; if (st == 7 && pst != 7) ntri++; pst = st; } if (R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__busy || !R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__drained) idle = 0; else idle++; }
+        int idle = 0; while (idle < 50) { tick(); tacnt(); if (R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__busy || !R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__drained) idle = 0; else idle++; }
         t_taidle = cyc - 50;
         { auto rdr = [&](uint32_t off) { m->reg_re = 1; m->reg_addr = off >> 2; tick(); tick(); uint32_t v = m->reg_rdata; m->reg_re = 0; tick(); return v; };
           uint32_t nopb = rdr(0x134), itpc = rdr(0x138);
-          printf("TA pointers after the stream: TA_NEXT_OPB %06x TA_ITP_CURRENT %06x\n", nopb, itpc); }
+          printf("TA pointers after the stream: TA_NEXT_OPB %06x TA_ITP_CURRENT %06x\n", nopb, itpc);
+          uint32_t isb = 0, isl = 0, oll = 0, opi = 0, olb = 0; for (size_t i = 0; i < nreg; i++) { uint32_t o = rg[2*i], v = rg[2*i+1]; if (o == 0x124) olb = v; if (o == 0x12c) oll = v; if (o == 0x130) isl = v; if (o == 0x128) isb = v; if (o == 0x164) opi = v; }
+          printf("CNT regs ISP_LIMIT %06x OL_LIMIT %06x NEXT_OPB_INIT %06x OL_BASE %06x ISP_BASE %06x\n", isl, oll, opi, olb, isb);
+          printf("CNT triangles %llu records %llu limit_killed %llu nb_fail %llu soft_zone_seen %llu ov_lvl_now %d\n", (unsigned long long)ntri, (unsigned long long)nrec, (unsigned long long)nlimk, (unsigned long long)nnb, (unsigned long long)nsoft, (int)R->frame_top__DOT__u_gpu__DOT__u_ta__DOT__ov_lvl);
+          printf("CNT pixel-box area of the records: 1:%llu 2:%llu 3-4:%llu 5-8:%llu 9-16:%llu 17-64:%llu 65-256:%llu >256:%llu\n", (unsigned long long)hist[0], (unsigned long long)hist[1], (unsigned long long)hist[2], (unsigned long long)hist[3], (unsigned long long)hist[4], (unsigned long long)hist[5], (unsigned long long)hist[6], (unsigned long long)hist[7]);
+          if (getenv("EDH")) for (int i = 0; i < 64; i++) { uint64_t t = 0; for (int j = 0; j < 8; j++) t += edh[i][j]; if (t) { printf("ED %d:", i - 32); for (int j = 0; j < 8; j++) printf(" %llu", (unsigned long long)edh[i][j]); printf("\n"); } }
+          printf("CNT records by list: opaque %llu opaque-mod %llu translucent %llu trans-mod %llu punch-through %llu\n", (unsigned long long)lstc[0], (unsigned long long)lstc[1], (unsigned long long)lstc[2], (unsigned long long)lstc[3], (unsigned long long)lstc[4]); }
         printf("TA: %zu beats in %llu clocks (the last accepted after %llu), idle %llu clocks after it; %.1f clocks a 32-byte parameter\n", nta, (unsigned long long)(t_ta1 - t_ta0), (unsigned long long)(t_ta1 - t_ta0), (unsigned long long)(t_taidle - t_ta1), (double)(t_taidle - t_ta0) / (nta / 4.0));
+        }
     }
     if (mode & 1) { const char *nm[14] = {"IN","GO","OPEN0","OPEN1","OPEN2","PROG","PWAIT","TRI","TWAIT","EMIT","EWAIT","BIN","NEXT","CLOSE"};
         printf("TA states (%llu triangles):", (unsigned long long)ntri); for (int i = 0; i < 14; i++) printf(" %s %llu", nm[i], (unsigned long long)tsh[i]); printf("\n"); }

@@ -11,6 +11,7 @@
 // determinant. A micro-program (tools/gen_ta_ucode.py -> gpu_ta_pkg.sv) issues one operation a clock; a result is
 // readable TA_DEP clocks after its operation.
 module gpu_ta import gpu_ta_pkg::*; #(
+    parameter bit OV_SOFT = 1'b1,               // the graceful overflow of docs/chuchu.md section 8 (the unit-test bench of the model builds it with 0)
     parameter bit MODVOL = 1'b1                 // 0: no modifier volumes (gpu_top MODVOL): their lists are taken as lists of no blocks (TA_ALLOC_CTRL 0): the
                                                 // parameters are read and dropped, nothing is written, the list's end interrupt is raised
 ) (
@@ -551,8 +552,24 @@ module gpu_ta import gpu_ta_pkg::*; #(
         kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1)
                     || ({1'b0, itp} >= {1'b0, lim_i}) || itp[16];
     end
+    // ---------------------------------------------------------------- a full pool degrades, it does not lose the end of the picture (docs/chuchu.md, section 8)
+    // Pictures that need more records than the pool holds (ChuChu Rocket's "Lots of mice": 7,900 records for 6,500 of room) lost whatever the lists
+    // ended with: the translucent layer, the cursor, the last row of mice. A picture that hits the limit (ov_hit) makes the next ones start
+    // dropping the smallest triangles (ov_lvl 1 .. 3; the determinant's exponent ed: a triangle of a pixel or two) in the last 256 / 512 / 1024
+    // records of the pool (the zone), so that the whole of the picture is drawn, thinner at its end. A picture that stays out of the zone
+    // brings the level down, one that has the zone drop something keeps it. Level 0 (every picture that fits) changes nothing.
+    logic [1:0]  ov_lvl;
+    logic        ov_hit, ov_soft;
+    logic        zone_r, hard_r;
+    wire  [8:0]  ov_k = ov_lvl == 2'd1 ? 9'd1 : ov_lvl == 2'd2 ? 9'd2 : 9'd4;
+    wire  signed [8:0] ov_e = ov_lvl == 2'd1 ? -9'sd17 : ov_lvl == 2'd2 ? -9'sd16 : -9'sd15;
+    always_ff @(posedge clk) begin
+        zone_r <= pool && ov_lvl != 2'd0 && (itp[16:8] + ov_k >= {1'b0, next_opb[20:13]});
+        hard_r <= pool && ({1'b0, itp} >= {1'b0, lim_i} || itp[16]);
+    end
+    wire         soft_kill = OV_SOFT && zone_r && !(list[0] && !list[2]) && ed <= ov_e;
     wire         d_neg_eff = dneg != par_t;
-    assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box;
+    assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box || soft_kill;
 
     // ---------------------------------------------------------------- the record's beats (E1 of an EMIT)
     function automatic logic [10:0] pixc(input logic [19:0] x);
@@ -793,6 +810,8 @@ module gpu_ta import gpu_ta_pkg::*; #(
             M_TWAIT: if (pg_done) begin
                 if (!pg_abort) mst <= M_EMIT;
                 else begin                      // not kept: a volume's end goes to the volume's tiles all the same
+                    if (hard_r) ov_hit <= 1'b1;
+                    if (soft_kill) ov_soft <= 1'b1;
                     mst <= M_NEXT;
                     if (mv_last) begin
                         v_any <= 1'b0;
@@ -860,9 +879,14 @@ module gpu_ta import gpu_ta_pkg::*; #(
             endcase
             default: mst <= M_IN;
         endcase
-        if (list_init) begin next_opb <= r_next_opb_init; itp <= 17'((24'(r_isp_base) + 24'd127) >> 7); end
+        if (list_init) begin
+            next_opb <= r_next_opb_init; itp <= 17'((24'(r_isp_base) + 24'd127) >> 7);
+            ov_hit <= 1'b0; ov_soft <= 1'b0;
+            if (ov_hit) ov_lvl <= ov_lvl == 2'd3 ? 2'd3 : ov_lvl + 2'd1;
+            else if (!ov_soft) ov_lvl <= ov_lvl == 2'd0 ? 2'd0 : ov_lvl - 2'd1;
+        end
         if (rst || list_init || list_cont) begin mst <= M_IN; list_open <= 1'b0; t_we <= 1'b0; bst <= B_START; spr_t2 <= 1'b0; ent_void <= 1'b0; ovl <= 1'b0; end
-        if (rst) begin next_opb <= '0; itp <= '0; list <= '0; irq_list_end <= '0; end
+        if (rst) begin next_opb <= '0; itp <= '0; list <= '0; irq_list_end <= '0; ov_lvl <= '0; ov_hit <= 1'b0; ov_soft <= 1'b0; end
     end
     assign busy = mst != M_IN || hi_pend || pk_done || !drained || wburst || f_cnt != 0 || !sf_empty;
 endmodule
