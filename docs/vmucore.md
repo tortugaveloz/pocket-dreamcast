@@ -209,6 +209,34 @@ On a Pocket the core starts, shows the firmware's menu and runs; three things we
   the word at the rising `bridge_rd`, as the Dreamcast core's loader does (`rtl/mem/dc_loader.sv`, whose saves are valid on the Pocket); `tb_sys` reads the whole card back with that protocol.
 * Select Core (openFPGA > Console > Dreamcast > Change Core): the cursor starts on the first core (Dreamcast): press Down to pick DreamcastVMU. Both cores show the new bird icon.
 
+### 4.6 Load Game and the startup beep (branch `load-game-vmu`, 2026-12-11)
+
+**Load Game.** The Game slot (`data.json` id 63) keeps the name "Game" (the Pocket puts "Load " in front of the name of a reloadable slot: the entry reads "Load Game") and its parameters are
+`0x193` (bit 0, user-reloadable, and bits 7 and 8, restart and full reload, added to `0x12`), the value that works in the Dreamcast core (measured on a Pocket, 2026-12-11: the entry is in the in-core menu
+and picking another JSON restarts the core and boots the other game). With a full reload the FPGA is configured again and everything starts as at power-on, so no RTL is needed for it. As a backup for the
+parameters that do not reload the bitstream (`0x13`, `0x93`: variants in the kit), the core also starts over by itself when the Pocket loads the slots again: `vmu_sys` takes `slots_done` falling
+(core_top: the first data slot requested; `reset_n` low also drops it) as "a load starts":
+
+* `running` falls, so the CPU, the clock generator and the 8-bit core are held in reset (`cpu_rst_n`); the formatter (`vmu_fmt`) is reset too (a load while it was working);
+* the staging count of the `.vms` (`gw`) returns to 0 (a game staged for the last card must not be installed on the next one);
+* a sweep of 521 clocks writes zero to the three RAMs (`ram`, `xram`, `wram`: the LCD frame buffer included) and the 128-byte SFR file of `vmu_core` (`clr`), so nothing of the last game is left: the next start
+  is the FPGA's power-on state;
+* when `slots_done` rises again the card is checked / formatted / a game installed (once, `started`) and the CPU starts, the clock preset is written again.
+
+Verified with the real American v1.05 firmware (`tools/vmu_regress.sh`, whole-system bench `sim/tb_game.cpp` with `RELOAD_AT=30 GAME2_VMS=.. GAME2_CARD=..`: the slots are written again at VMU second 30
+while Tetris runs): (a) Tetris on a new card, then MineSweeper's card: the flash equals the card file, the program runs from flash and the **LCD at the end is identical to a fresh start of MineSweeper**
+(it was not identical with `running` not dropped: the RAM and the CPU state of the first game survived); (b) Tetris installed on a new card, then a new card with no game: the flash equals a freshly formatted
+card (with the staging count not reset, Tetris was installed on it: 901 words differ). `tb_vmu` (lockstep RTL against the model) and the other benches are unchanged (`clr` is 0 there).
+With `0x193` none of this is needed and nothing of it is in the way (the first start after a reload is a normal power-on start).
+
+**Startup beep.** The firmware beeps when it starts (measured with the model and the RTL: American v1.05 turns the buzzer's output on at machine cycle 1048 (t = 0.109 s of VMU time) and off at cycle 12000
+(2.11 s); Japanese v1.04 at 1136 and 12081; one tone, Timer 1's pulse on P1.7; no other sound until a game plays one). The core has a setting **Startup beep** (Core settings, `interact.json` id 4, address
+`0x1000010C`, Off / On, **default Off**) read by `vmu_settings` like the others (either end of the bridge word). With Off, `vmu_sys` keeps the buzzer silent from the reset until the first tone has ended
+(or for the first 4096 machine cycles if no tone starts, or for at most 24,576 cycles of a tone that never ends): `bp` counts machine cycles (`mc`) from the reset, so a key click, an alarm or a game's sound
+after that are never touched, and with On nothing is gated (the behaviour is exactly the earlier one). It applies at the next start (a restart by Load Game counts: the window starts at every reset of the CPU).
+Verified with both firmwares (`tools/vmu_regress.sh`, `tb_game` with `BEEP=0|1`, `BEEP_WIN=3`): in the first 3 s Off gives 0 non-zero audio samples of 9000, On gives about 6,000 (the first at 0.109 s);
+`tb_sys` (the clean-room test firmware) still hears its key-A tone after the window with the setting Off (the sound that follows is not gated).
+
 ## 5. The RTL
 
 ```

@@ -446,8 +446,8 @@ module core_top (
   always @(posedge clk_74a) btn <= {cont1_key[15], cont1_key[14], cont1_key[5], cont1_key[4], cont1_key[3:0]};
 
   // the settings (interact.json: the bridge writes 0x10000100, 4, 8): vmu_settings
-  wire [1:0] pal; wire rc_alt, clk_manual;
-  vmu_settings u_set (.clk(clk_74a), .bridge_wr(bridge_wr), .bridge_addr(bridge_addr), .bridge_wr_data(bridge_wr_data), .pal(pal), .rc_alt(rc_alt), .clk_manual(clk_manual));
+  wire [1:0] pal; wire rc_alt, clk_manual, beep_on;
+  vmu_settings u_set (.clk(clk_74a), .bridge_wr(bridge_wr), .bridge_addr(bridge_addr), .bridge_wr_data(bridge_wr_data), .pal(pal), .rc_alt(rc_alt), .clk_manual(clk_manual), .beep_on(beep_on));
 
   ////////////////////////////////////////////////////////////////////////////////////////
   // The VMU
@@ -461,7 +461,7 @@ module core_top (
   vmu_sys u_vmu (
       .clk(clk_74a), .rst_n(rst_n), .slots_done(slots_done && reset_n),
       .bridge_wr(bridge_wr), .bridge_addr(bridge_addr), .bridge_wr_data(bridge_wr_data), .bridge_rd(bridge_rd), .bridge_rd_data(ld_rd_data),
-      .btn(btn), .rc_alt(rc_alt), .inj_en(!clk_manual), .inj_ok(rtc_valid), .inj_date(rtc_date_bcd), .inj_time({8'd0, rtc_time_bcd[23:0]}), .clk_v(clk_vid), .vx_a(vx_a), .vx_q(vx_q), .lcd_on(lcd_on),
+      .btn(btn), .rc_alt(rc_alt), .beep_on(beep_on), .inj_en(!clk_manual), .inj_ok(rtc_valid), .inj_date(rtc_date_bcd), .inj_time({8'd0, rtc_time_bcd[23:0]}), .clk_v(clk_vid), .vx_a(vx_a), .vx_q(vx_q), .lcd_on(lcd_on),
       .aud_valid(aud_valid), .aud_sample(aud_sample), .running(vmu_running), .overrun(vmu_overrun), .formatted(vmu_formatted), .game_installed(vmu_game)
 `ifdef VMU_DBG
       , .dbg(vmu_dbg)

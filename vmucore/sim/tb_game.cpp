@@ -26,18 +26,40 @@ int main(int argc, char** argv) {
   double secs = atof(argv[4]);
   d->rst_n = 0; d->slots_done = 0; d->bridge_wr = 0; d->btn = 0; d->clk_v = 0;
   for (int i = 0; i < 20; i++) clk1(); d->rst_n = 1; for (int i = 0; i < 10; i++) clk1();
-  for (size_t i = 0; i < 16384; i++) bwrite(0x00300000 + 4 * i, word(bios, i));
-  for (size_t i = 0; i < 32768; i++) bwrite(0x00220000 + 4 * i, have_card ? word(card, i) : 0xFFFFFFFFu);
-  for (size_t i = 0; i < (vms.size() + 3) / 4; i++) bwrite(0x00240000 + 4 * i, word(vms, i));
-  d->slots_done = 1;
+  // BEEP=1: the setting "Startup beep" on (bridge word 0x1000010C, value 1 in the byte order the framework sends); default off.
+  if (getenv("BEEP") && atoi(getenv("BEEP"))) bwrite(0x1000010C, 0x01000000);
+  // what the Pocket does for a game: the firmware, the card, the .vms through their windows, then slots done
+  auto load = [&](const std::vector<uint8_t>& bios_, const std::vector<uint8_t>& vms_, bool have_card_, const std::vector<uint8_t>& card_) {
+    for (size_t i = 0; i < 16384; i++) bwrite(0x00300000 + 4 * i, word(bios_, i));
+    for (size_t i = 0; i < 32768; i++) bwrite(0x00220000 + 4 * i, have_card_ ? word(card_, i) : 0xFFFFFFFFu);
+    for (size_t i = 0; i < (vms_.size() + 3) / 4; i++) bwrite(0x00240000 + 4 * i, word(vms_, i));
+    d->slots_done = 1;
+  };
+  load(bios, vms, have_card, card);
+  // RELOAD_AT=<seconds>, GAME2_VMS=<vms|->, GAME2_CARD=<card|->: after that VMU time the slots are loaded again while the core runs (the Pocket's Load Game): slots_done falls, the files of the
+  // second game are written, slots_done rises; the key script starts over at that moment.  The checks at the end are of the second game.
+  double reload_at = getenv("RELOAD_AT") ? atof(getenv("RELOAD_AT")) : -1; bool reloaded = false; double t_load = 0;
   struct P { double t, dur; int mask; };
   std::vector<P> ps; for (int i = 0; i < 5; i++) ps.push_back({6.0 + 2 * i, 0.15, 0x10});
   ps.push_back({16, 0.15, 0x08}); ps.push_back({18, 0.15, 0x10}); ps.push_back({22, 0.15, 0x40}); ps.push_back({24, 0.15, 0x10});
+  if (getenv("KEYS_AFTER")) { double ka = atof(getenv("KEYS_AFTER")); for (int i = 0; i < 6; i++) ps.push_back({ka + 1.0 * i, 0.15, i & 1 ? 0x20 : 0x10}); }   // KEYS_AFTER=<s>: keys of the game after the script (A, B, A ...)
   uint64_t end = (uint64_t)(secs * CPS); uint64_t t0 = clks;
+  // audio: the non-zero samples (a sample is every 1546 clocks) in the windows [0, WIN) of each start and after it, in VMU seconds of that start
+  double win = getenv("BEEP_WIN") ? atof(getenv("BEEP_WIN")) : 3.0; long nz_in = 0, nz_after = 0, n_in = 0, nz_first = -1; double first_t = -1;
   while (clks - t0 < end) {
-    double t = (double)(clks - t0) / CPS; int b = 0; for (auto& p : ps) if (t >= p.t && t < p.t + p.dur) b |= p.mask;
-    d->btn = b; for (int k = 0; k < 64; k++) clk1();
+    double t = (double)(clks - t0) / CPS;
+    if (reload_at >= 0 && !reloaded && t >= reload_at) {
+      reloaded = true; d->slots_done = 0; for (int k = 0; k < 8; k++) clk1();
+      std::vector<uint8_t> v2; if (getenv("GAME2_VMS") && strcmp(getenv("GAME2_VMS"), "-")) v2 = readf(getenv("GAME2_VMS"));
+      bool hc2 = getenv("GAME2_CARD") && strcmp(getenv("GAME2_CARD"), "-"); std::vector<uint8_t> c2; if (hc2) c2 = readf(getenv("GAME2_CARD"));
+      load(bios, v2, hc2, c2); t_load = (double)(clks - t0) / CPS; nz_in = nz_after = n_in = 0; first_t = -1;
+      printf("reloaded at %.2f s: running %d\n", t, d->running);
+    }
+    double tl = t - t_load;
+    int b = 0; for (auto& p : ps) if (tl >= p.t && tl < p.t + p.dur) b |= p.mask;
+    d->btn = b; for (int k = 0; k < 64; k++) { clk1(); if (d->aud_valid) { if (tl < win) { n_in++; if (d->aud_sample) { nz_in++; if (first_t < 0) first_t = tl; } } else if (d->aud_sample) nz_after++; } }
   }
+  printf("audio: window [0, %.1f s) of the last start: %ld samples, %ld non-zero (first at %.3f s); after it: %ld non-zero\n", win, n_in, nz_in, first_t, nz_after);
   int fails = 0;
   printf("formatted by the core: %d, game installed by the core: %d, running: %d, overrun: %d\n", d->formatted, d->game_installed, d->running, d->overrun);
   printf("the program runs from %s (pc %04x)\n", R(ext_rom) ? "ROM" : "flash", R(pc));
