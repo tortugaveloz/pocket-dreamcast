@@ -261,7 +261,6 @@ module isp_tile #(
     logic [2:0]  m0_k, m1_k, m2_k;
     logic signed [42:0] m1_p1, m1_p2;
     logic signed [44:0] m2_s;
-    logic signed [44:0] zlo;                    // the depth's low-half sum, waiting for the high half
 
     logic signed [EW-1:0] ro_e [3], ro_z;
     logic signed [20:0] ro_ea [3], ro_eb [3];
@@ -322,13 +321,11 @@ module isp_tile #(
                 ro_seg0 <= bseg0; ro_seg1 <= bseg1; ro_by0 <= bby0; ro_by1 <= bby1; ro_meta <= p0_meta; ro_mv <= p0_mv;
             end
             if (m2_v) case (m2_k)
-                3'd3: zlo <= m2_s;
+                3'd3: ro_z <= EW'(m2_s >>> 4);      // the depth's low-half sum / 16 (its low four bits are never used), waiting in ro_z for the high half
                 3'd4: begin
                     // the depth at the box's first sample, modulo 2^35: exact for the covered pixels, whose depths
-                    // are within [0, 2^32]; the lanes' arithmetic is modulo 2^35 too
-                    logic signed [63:0] zs;
-                    zs = 64'(zlo) + (64'(m2_s) <<< 17);
-                    ro_z <= EW'(zs >>> 4);
+                    // are within [0, 2^32]; the lanes' arithmetic is modulo 2^35 too. (low + (high << 17)) >> 4 = low >> 4 + (high << 13)
+                    ro_z <= ro_z + (EW'(m2_s) <<< 13);
                     ro_v <= 1'b1;
                 end
                 default: begin
