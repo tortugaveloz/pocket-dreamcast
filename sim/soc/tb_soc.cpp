@@ -728,6 +728,18 @@ int main(int argc, char **argv) {
             if (a == 0x1FFF0000) { done = true; exit_code = (m->ext_wr_be & 0x0F) ? (uint32_t)m->ext_wr_data : (uint32_t)(m->ext_wr_data >> 32); }
         }
 #endif
+#if defined(SYS) && defined(PULLSYS)
+        {   // macro PADS_PULL: the answer of dc_padpull (the APF side): the word of port A's inputs after 6 clocks, ports B-D have no controller
+            static int plcnt = -1, plport = 0;
+            if (m->pl_start) { plcnt = 6; plport = m->pl_port; m->pl_valid = 0; }
+            else if (plcnt > 0) plcnt--;
+            else if (plcnt == 0) {
+                m->pl_valid = 1; plcnt = -1;
+                m->pl_dat = ((uint64_t)m->pad_btn << 48) | ((uint64_t)m->pad_lt << 40) | ((uint64_t)m->pad_rt << 32) | ((uint64_t)m->pad_jx << 24) | ((uint64_t)m->pad_jy << 16) | 0x8080;
+                m->pl_conn = plport == 0;
+            }
+        }
+#endif
         m->clk = 1; m->eval(); main_time += 2; cyc++;
     }
     for (int k = 0; k < 100; k++) tick();
