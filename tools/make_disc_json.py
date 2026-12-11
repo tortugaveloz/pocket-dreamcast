@@ -22,9 +22,11 @@ and writes the big-endian tracks again with the bytes in order, into `<out dir>/
 On the SD card:
   /Assets/dreamcast/tortuga.Dreamcast/<game>.json          this file (the core's Game slot lists the JSON files of that folder)
   /Assets/dreamcast/common/<game>/                          the folder this tool wrote (the .bin files and <game>.tbl)
+--vmu-game <file.vms> : the JSON also names a VMU game (data slot 23, ignored by the Dreamcast core, used by the VMU core: when the game's memory card does not exist yet, the VMU core
+installs this game on the new card; an existing card is loaded as it is). The file is copied into the game's folder (<out dir>/<game>/, which goes to /Assets/dreamcast/common/<game>/).
 --writes / --info write the memory writes (address, word pairs) and the information block for the bench (sim/mem/tb_discfeed.cpp).
 """
-import json, os, struct, sys
+import json, os, shutil, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from make_disc_image import parse_cue, layout, info_block, SEC
 
@@ -89,7 +91,7 @@ def main():
     mode = None
     for a, m in (('--memory-writes', 'writes'), ('--per-track', 'writes'), ('--merge', 'merge')):
         if a in args: args.remove(a); mode = m
-    for k in ('--writes', '--info', '--bios', '--flash', '--common', '--audio-order'):
+    for k in ('--writes', '--info', '--bios', '--flash', '--common', '--audio-order', '--vmu-game'):
         if k in args: i = args.index(k); opt[k] = args[i + 1]; del args[i:i + 2]
     region = '--region-bios' in args
     if region: args.remove('--region-bios')
@@ -157,7 +159,13 @@ def main():
         struct.pack_into('<I', tbl, 0xFFC, 0x4443 << 16 | len(lbas))
         with open(os.path.join(bindir, game + '.tbl'), 'wb') as f: f.write(tbl)
         slots.append({"id": TBL_SLOT, "filename": pre + game + '.tbl'}); mem = []
-    # the memory card (slot 21, nonvolatile, "parameters" 0x20 in data.json): named here so that the Pocket keeps it in Saves/dreamcast/common/<game>.vmu, the
+    if '--vmu-game' in opt:
+        vms = opt['--vmu-game']
+        bindir = os.path.join(os.path.dirname(os.path.abspath(out)), game); os.makedirs(bindir, exist_ok=True)
+        shutil.copyfile(vms, os.path.join(bindir, os.path.basename(vms)))
+        if os.path.getsize(vms) > 0x10000: print('warning: %s is larger than 64 KiB: the VMU core will not install it' % vms)
+        slots.append({"id": 23, "filename": pre + os.path.basename(vms)})
+    # the memory card (slot 21, nonvolatile, "parameters" 0x20 in both cores' data.json): named here so that the Pocket keeps it in Saves/dreamcast/common/<game>.vmu, the
     # same file for the Dreamcast core and the VMU core (without this line each core keeps its card in a folder of its own, named after the JSON)
     slots.append({"id": 21, "filename": game + ".vmu"})
     inst = {"instance": {"magic": "APF_VER_1", "data_path": "" if region else game + "/", "data_slots": slots, "memory_writes": mem}}
