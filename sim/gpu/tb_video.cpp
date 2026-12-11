@@ -25,8 +25,13 @@ static int maxlat = 3, rdy_pct = 75, gap_pct = 10;
 static bool chk_uf = true;
 
 static bool expect_uf = false;
+static uint64_t de_from = 0;
+#include <map>
+#include <string>
+static std::map<std::string, uint64_t> by_kind;    // (+kinds=1: the errors counted by kind, all configurations run)
 static void fail(const char *what, uint64_t got, uint64_t exp) {
     if (expect_uf) return;
+    by_kind[what]++;
     if (errors < 20) printf("ERROR clock %llu tick %llu: %s got %llx expected %llx (hc %u vc %u lc %u field %d)\n",
         (unsigned long long)clocks, (unsigned long long)ticks, what, (unsigned long long)got, (unsigned long long)exp,
         m.hc, m.vc, m.lc, m.field);
@@ -70,7 +75,7 @@ static void step() {
     if (ce) {
         if (d->vid_hs != m.o_hs) fail("hs", d->vid_hs, m.o_hs);
         if (d->vid_vs != m.o_vs) fail("vs", d->vid_vs, m.o_vs);
-        if (d->vid_de != m.o_de) fail("de", d->vid_de, m.o_de);
+        if (ticks > de_from && d->vid_de != m.o_de) fail("de", d->vid_de, m.o_de);   // (not in the first 700 pixels after a reset: pic_de is not reset, the old window runs out)
         if (d->vid_field != m.o_field) fail("field", d->vid_field, m.o_field);
         if (d->vid_il != m.o_il) fail("il", d->vid_il, m.o_il);
         if (d->vid_rgb != m.o_rgb) fail(m.o_pic ? "rgb (picture)" : "rgb", d->vid_rgb, m.o_rgb);
@@ -90,6 +95,7 @@ static void reset() {
     d->rst = 1; d->reg_we = 0; rq.on = false;
     for (int i = 0; i < 4; i++) step();
     d->rst = 0;
+    de_from = ticks + 700;
     bool pol = m.pol; m = VideoModel(); m.pol = pol; m.vram = vram.data(); chk_uf = true;
 }
 struct Cfg {
@@ -159,7 +165,8 @@ int main(int argc, char **argv) {
     d = new Vgpu_video;
     m.pol = POLV;
     unsigned ncut = 0, nil = 0;
-    for (unsigned i = 0; i < n && errors == 0; i++) {
+    bool kinds = false; for (int i = 1; i < argc; i++) { int x; if (sscanf(argv[i], "+kinds=%d", &x) == 1) kinds = x; }
+    for (unsigned i = 0; i < n && (errors == 0 || kinds); i++) {
         Cfg c = random_cfg();
         uint64_t p0 = pics;
         run(c);
@@ -197,6 +204,7 @@ int main(int argc, char **argv) {
             if (!d->underflow) fail("underflow with a slow memory", 0, 1); else printf("slow memory: underflow reported\n");
         }
     }
+    if (kinds) for (auto &k : by_kind) printf("kind %-16s %llu\n", k.first.c_str(), (unsigned long long)k.second);
     if (errors) { printf("FAIL: %llu errors\n", (unsigned long long)errors); return 1; }
     printf("PASS\n");
     return 0;

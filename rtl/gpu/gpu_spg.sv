@@ -43,12 +43,12 @@ module gpu_spg #(
     output logic        field_nx,               // the field after ev_field
     output logic        ev_line,                // the position is the last of its line
     output logic        ev_field,               // the position is the last of its field
-    output logic        blank_n,                // the position is blanked (what o_hbl | o_vbl will be)
+    output logic        blank_n,                // the position is blanked (what o_hbl | o_vbl will be: o_vbl is the picture's vertical blanking, a line at a time)
     // ---- registered outputs for the position taken (valid the clock after ce)
     output logic        o_hs,
     output logic        o_vs,
     output logic        o_hbl,
-    output logic        o_vbl,
+    output logic        o_vbl,                  // the vertical blanking of the picture: the same for the whole line (see vbl_o)
     output logic        o_vblp,                 // RGB480I: the vertical blanking ending one line (a field line) earlier: the black line before each picture (the Pocket drops an interlaced field's first line)
     output logic        o_field,
     output logic        o_il,
@@ -113,6 +113,17 @@ module gpu_spg #(
     wire vstep = f_hmax || (r_il && f_half);
     wire hbl_n = f_hbs ? 1'b1 : f_hbe ? 1'b0 : hbl;
     wire vbl_n = f_vbs ? 1'b1 : f_vbe ? 1'b0 : vbl;
+    // The picture's vertical blanking changes only between lines (docs/top-line.md). The status register and the interrupts follow vbl_n, the half-line steps of an interlaced
+    // frame, as the console's; but a field that starts in the middle of a line (an odd number of half lines a field) has its V-blank end and begin in the middle of a line, and
+    // the data enable of that line was then 375 pixels of 640 on the first picture line and 265 on the line after the last: the Pocket's scaler (one frame for each field, 240p)
+    // put the first line's pixels at its left (the right part of the picture's first row, cut) or, in the next field, started the line where the partial one ended (the first row
+    // 132 pixels to the right with a black bar on the left). A line is blanked, from its first pixel, if the V-blank is on at the end of it: the state after the half-line step
+    // (vc + 1), taken at the line's first pixel. Frames without interlace step only at the line's start: nothing changes there.
+    logic f_vbs1, f_vbe1, ls_q, vbl_l;
+    wire [9:0] vc_nx = f_vmax ? 10'd0 : vc + 10'd1;
+    always_ff @(posedge clk) begin f_vbs1 <= vc_nx == r_vbs; f_vbe1 <= vc_nx == r_vbe; end
+    wire vbl_m = r_il ? (f_vbs1 ? 1'b1 : f_vbe1 ? 1'b0 : vbl_n) : vbl_n;
+    wire vbl_o = ls_q ? vbl_m : vbl_l;
     // the same blanking one line earlier (a line is two half-line steps of vc when interlaced): its end is the black line the Pocket's weave drops
     logic f_vbep, vblp;
     wire [9:0] vbep = r_vbe - (r_il ? 10'd2 : 10'd1);
@@ -121,14 +132,14 @@ module gpu_spg #(
     assign ev_line  = f_hmax;
     assign ev_field = vstep && f_vmax;
     assign field_nx = r_il && !field;
-    assign blank_n  = hbl_n || vbl_n;
+    assign blank_n  = hbl_n || vbl_o;
     wire hfire = f_hbi && (r_hmode == 2'd2 || (r_hmode == 2'd0 && f_lcv) || (r_hmode == 2'd1 && f_c1));
     logic        b_vin, b_vout, b_hbl;
     logic [31:0] b_status;
     always_ff @(posedge clk) begin
         b_vin <= 1'b0; b_vout <= 1'b0; b_hbl <= 1'b0;
         if (rst) begin
-            hc <= '0; vc <= '0; lc <= '0; field <= 1'b0; vnew <= 1'b0; hbl <= 1'b0; vbl <= 1'b0; vblp <= 1'b0; o_vblp <= 1'b0; cnt <= '0;
+            hc <= '0; vc <= '0; lc <= '0; field <= 1'b0; vnew <= 1'b0; hbl <= 1'b0; vbl <= 1'b0; vblp <= 1'b0; o_vblp <= 1'b0; ls_q <= 1'b1; vbl_l <= 1'b0; cnt <= '0;
             o_hs <= 1'b0; o_vs <= 1'b0; o_hbl <= 1'b0; o_vbl <= 1'b0; o_field <= 1'b0; o_il <= 1'b0; b_status <= '0;
         end else if (ce) begin
             hc <= f_hmax ? 10'd0 : hc + 1'b1;
@@ -136,13 +147,13 @@ module gpu_spg #(
             vnew <= vstep;
             if (ev_field) begin field <= field_nx; lc <= '0; end
             else if (f_hmax) lc <= lc + 1'b1;
-            hbl <= hbl_n; vbl <= vbl_n; vblp <= vblp_n; o_vblp <= vblp_n;
+            hbl <= hbl_n; vbl <= vbl_n; vblp <= vblp_n; o_vblp <= vblp_n; ls_q <= f_hmax; vbl_l <= vbl_o;
             if (ev_field || (f_hbi && f_c1)) cnt <= r_lcv;
             else if (f_hbi) cnt <= cnt - 1'b1;
             b_vin <= vnew && f_vin; b_vout <= vnew && f_vout; b_hbl <= hfire;
             o_hs <= POL ? ~(f_hs ^ r_hpol) : f_hs;
             o_vs <= POL ? ~(f_vs ^ r_vpol) : f_vs;
-            o_hbl <= hbl_n; o_vbl <= vbl_n; o_field <= field; o_il <= r_il;
+            o_hbl <= hbl_n; o_vbl <= vbl_o; o_field <= field; o_il <= r_il;
             b_status <= {16'd0, f_vs, f_hs, vbl_n, hbl_n, hbl_n || vbl_n, field, vc};
         end
     end
