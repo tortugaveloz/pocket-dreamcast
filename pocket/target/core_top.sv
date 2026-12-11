@@ -537,11 +537,34 @@ module core_top (
   wire [15:0] pad_btn_dc = {4'b0000, dc_d, dc_x, dc_y, dc_z, dc_right, dc_left, dc_down, dc_up, dc_start, dc_a, dc_b, dc_c};
   wire [7:0] pad_lt = k1_b[8] ? 8'hFF : t1_b[7:0];            // L1 or the analog trigger
   wire [7:0] pad_rt = k1_b[9] ? 8'hFF : t1_b[15:8];
+  // what port A's controller is as dc_pocket takes it (macro PADS_A: from dc_padshare, with the other controllers; the chain above is then unused and goes away)
+  wire [15:0] pa_btn; wire [7:0] pa_lt, pa_rt, pa_jx, pa_jy;
   // ports B, C, D (macro PADS = 2, 3, 4; docs/ports.md): the docked controllers 2 .. 4 of the Pocket, one dc_padport each; without the macro nothing is built
   wire [191:0] px_dat;
   wire [2:0]   px_conn;
 `ifdef PADS
   localparam int NPADS = `PADS;
+`ifdef PADS_SHARE
+  // macro PADS_SHARE: one rotating synchroniser and one dc_padmap for all of them (rtl/soc/dc_padshare.sv); PADS_A: port A's controller as well; TRIG_BIN: one bit per trigger
+`ifdef PADS_A
+  localparam int PS_FIRST = 0;
+`else
+  localparam int PS_FIRST = 1;
+`endif
+`ifdef TRIG_BIN
+  localparam bit PS_TB = 1'b1;
+`else
+  localparam bit PS_TB = 1'b0;
+`endif
+  wire [255:0] ps_dat; wire [3:0] ps_conn;
+  dc_padshare #(.PORTS(NPADS), .FIRST(PS_FIRST), .TRIG_BIN(PS_TB)) u_ps (.clk74(clk_74a), .clk(clk),
+      .key({cont4_key, cont3_key, cont2_key, cont1_key}), .joy({cont4_joy, cont3_joy, cont2_joy, cont1_joy}),
+      .trig({cont4_trig, cont3_trig, cont2_trig, cont1_trig}), .stk(stk74), .dpd(dpd74), .dat(ps_dat), .conn(ps_conn));
+  assign px_dat = ps_dat[255:64]; assign px_conn = ps_conn[3:1];
+`ifdef PADS_A
+  assign pa_btn = ps_dat[63:48]; assign pa_lt = ps_dat[47:40]; assign pa_rt = ps_dat[39:32]; assign pa_jx = ps_dat[31:24]; assign pa_jy = ps_dat[23:16];
+`endif
+`else
   wire [95:0] px_key = {cont4_key, cont3_key, cont2_key};
   wire [95:0] px_joy = {cont4_joy, cont3_joy, cont2_joy};
   wire [47:0] px_trg = {cont4_trig, cont3_trig, cont2_trig};
@@ -554,8 +577,12 @@ module core_top (
       assign px_dat[64 * (gp - 1) +: 64] = 64'd0; assign px_conn[gp - 1] = 1'b0;
     end
   end endgenerate
+`endif
 `else
   assign px_dat = 192'd0; assign px_conn = 3'd0;
+`endif
+`ifndef PADS_A
+  assign pa_btn = pad_btn_dc; assign pa_lt = pad_lt; assign pa_rt = pad_rt; assign pa_jx = pm_jx; assign pa_jy = pm_jy;
 `endif
 
   ////////////////////////////////////////////////////////////////////////////////////////
@@ -617,8 +644,8 @@ module core_top (
       .bridge_wr(bridge_wr), .bridge_addr(bridge_addr), .bridge_wr_data(bridge_wr_data), .bridge_rd(bridge_rd), .bridge_rd_data(ld_rd_data),
       .info_tgl(info_tgl), .t_read(target_dataslot_request), .t_id(target_dataslot_id), .t_off(target_dataslot_slotoffset),
       .t_addr(target_dataslot_bridgeaddr), .t_len(target_dataslot_length), .t_done(target_dataslot_done), .t_err(target_dataslot_err),
-      .pad_btn(pad_btn_dc), .pad_lt(pad_lt), .pad_rt(pad_rt),
-      .pad_jx(pm_jx), .pad_jy(pm_jy), .pad_j2x(8'h80), .pad_j2y(8'h80), .px_dat(px_dat), .px_conn(px_conn),   // (the stick from dc_padmap: the stick bytes are believed only of a dock pad with analog -- the Pocket's own controls send none that decode, and the character wheel of Sonic Adventure spun by itself on them)
+      .pad_btn(pa_btn), .pad_lt(pa_lt), .pad_rt(pa_rt),
+      .pad_jx(pa_jx), .pad_jy(pa_jy), .pad_j2x(8'h80), .pad_j2y(8'h80), .px_dat(px_dat), .px_conn(px_conn),   // (the stick from dc_padmap: the stick bytes are believed only of a dock pad with analog -- the Pocket's own controls send none that decode, and the character wheel of Sonic Adventure spun by itself on them)
       // The Pocket's calendar is NOT loaded into the console's clock (rtc_set is held low): the flash image (dc_flash.bin) stores the date
       // 2001-01-01, the BIOS takes a clock earlier than that stored date, or later than it by about a year or more, as unset and asks for the date
       // at every start (measured with the reference emulator: -60 s fails, +30 days passes, +1 year fails), and the clock starts at that date.
