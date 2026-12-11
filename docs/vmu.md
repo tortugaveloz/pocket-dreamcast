@@ -112,3 +112,19 @@ Fits (nightly configuration, 8 at a time):
 | card + flash save after the redesign (round 1) | 2101-2108 | 18,368-18,452 | 1,858-1,867 | 0 |
 | fitter options on the same: `ALM_REGISTER_PACKING_EFFORT HIGH`, `FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION NEVER`, `PHYSICAL_SYNTHESIS_MAP_LOGIC_TO_MEMORY_FOR_AREA ON` | 2111-2112 each | 18,439-18,477 | not better | 0 |
 | flash save only (`VMU_OFF`), before dropping Maple's two registers | 2201-2208 | 18,279-18,376 | 1,850-1,860 | 0 |
+
+## On the cleaned tree (branch `night-vmu`, 2026-12-11)
+
+The 21 commits above were ported onto the macro-cleaned tree (`night`, a20133d: ChuChu TA fix, FPUSHARE, RGB480I, CDDA). `VMU_OFF` is one of the kept macros
+(docs/macros.md, `tools/macros.sh`): no macro = the card and the flash save (data slots 21 "Memory card", the last one, and 22 "Flash save", right after "Flash");
+`MACROS="VMU_OFF"` = the flash save only (`VMU_OFF=1 tools/pocket_kit.sh ...` drops the Memory card slot from the kit's data.json). The ids 2..16 (disc tracks),
+20 (track table) and 63 (Game) are untouched; the place of the Memory card in data.json is 20 (`SLOT_VMU`), the Flash save's 3 (`tools/check_slots.py`).
+`tools/sys_smoke.sh` part G (the card's device info, sender 0x21) fails in a `VMU_OFF` build, as it must (exit 62).
+
+Synthesis (`tools/area_prof.sh`, map only, the nightly configuration; the totals of the whole Pocket build):
+
+| build | ALUTs | registers |
+|---|---|---|
+| `night` a20133d | 27,279 | 23,498 |
+| + card + flash save (default of this branch) | 27,403 (+124) | 23,480 (-18) |
+| `VMU_OFF`: flash save only | 27,161 (-118) | 23,419 (-79) |
