@@ -268,7 +268,9 @@ module isp_tile #(
     // ---- the products
     logic signed [20:0] m0_a1, m0_a2;
     logic signed [21:0] m0_b1, m0_b2;
-    logic signed [37:0] m0_add, m1_add;         // edge: -bias; depth low half: z0 << 4
+    logic signed [37:0] m1_add;
+    // the third addend (P0 keeps the triangle until the walker has taken it): the edge's bias, the depth's z0 << 4 in the low half
+    always_comb m1_add = (m1_k == 3'd3) ? $signed({2'b0, mi_z0, 4'b0}) : (m1_k == 3'd4 || !p0_bias[m1_k[1:0]]) ? 38'sd0 : -38'sd1;         // edge: -bias; depth low half: z0 << 4
     logic        m0_v, m1_v, m2_v;
     logic [2:0]  m0_k, m1_k, m2_k;
     logic signed [42:0] m1_p1, m1_p2;
@@ -298,23 +300,20 @@ module isp_tile #(
                     3'd3: begin   // depth, low halves (unsigned 17 bits)
                         m0_a1 <= $signed({4'd0, mi_dzx[16:0]}); m0_b1 <= dx0;
                         m0_a2 <= $signed({4'd0, mi_dzy[16:0]}); m0_b2 <= dy0;
-                        m0_add <= $signed({2'b0, mi_z0, 4'b0});
                     end
                     3'd4: begin   // depth, high halves (signed 17 bits)
                         m0_a1 <= 21'($signed(mi_dzx[33:17])); m0_b1 <= dx0;
                         m0_a2 <= 21'($signed(mi_dzy[33:17])); m0_b2 <= dy0;
-                        m0_add <= '0;
                     end
                     default: begin
                         m0_a1 <= st_a[kk[1:0]];
                         m0_a2 <= st_b[kk[1:0]];
                         m0_b1 <= 22'($signed({1'b0, bsx})) - 22'(p0_x[kk[1:0]]);
                         m0_b2 <= 22'($signed({1'b0, bsy})) - 22'(p0_y[kk[1:0]]);
-                        m0_add <= p0_bias[kk[1:0]] ? -38'sd1 : 38'sd0;
                     end
                 endcase
             end
-            m1_v <= m0_v; m1_k <= m0_k; m1_add <= m0_add;
+            m1_v <= m0_v; m1_k <= m0_k;
             m1_p1 <= m0_a1 * m0_b1;
             m1_p2 <= m0_a2 * m0_b2;
             m2_v <= m1_v; m2_k <= m1_k;
