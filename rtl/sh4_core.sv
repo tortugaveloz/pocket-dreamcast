@@ -845,7 +845,9 @@ module sh4_core
   logic        x_is_nmi;
   logic        lvl_ok, irq_ok, irq_go, fpx_go;
   logic        boundary;
-  assign x_busy = (x_cnt != 2'd0);
+  // (x_busy / x_fire: registers of their own - the decodes of x_cnt, with fan-out 20 - 60 in the issue and fetch cones, were a LUT level and a long hop in front of them)
+  logic x_busy_q, x_fire_q;
+  assign x_busy = x_busy_q;
   // 'the pipeline is empty', conservatively and registered: true one cycle after it was empty and nothing was issued
   logic pe_r;
   always_ff @(posedge clk) pe_r <= ~rst_any & ~e.v & ~m.v & ~w_p0.en & ~w_p1.en & ~m_p0.en & ~m_p1.en & ~iss;
@@ -869,7 +871,7 @@ module sh4_core
   assign fpx_go   = fpu_exc_v & ~x_busy & pipe_empty & ~take;
   assign fpu_exc_ack = x_start & fpx_go;
   assign x_start  = ~x_busy & (take | fpx_go | irq_go);
-  assign x_fire   = (x_cnt == 2'd1);
+  assign x_fire   = x_fire_q;
   assign sleeping = sleep_q;
   logic [31:0] x_vec;
   assign x_vec = (x_kind == 2'd2) ? 32'hA000_0000 : (vbr + x_offv);
@@ -1010,6 +1012,7 @@ module sh4_core
   (* keep *) wire [QB:0] qc_nx_l1 = lv_l1 ? qc_nx_d : qc_nx_k;
   wire [QB:0] qc_nx = d_last ? qc_nx_l1 : qc_nx_l0;
 `ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && (x_busy_q != (x_cnt != 2'd0) || x_fire_q != (x_cnt == 2'd1))) $error("x_busy / x_fire registers disagree with x_cnt");
   logic x_start_q; always_ff @(posedge clk) x_start_q <= x_start | rp_v;
   always_ff @(posedge clk) if (!rst_any && !x_start_q && ib0.v && ib0.h_shd && (((m_p1.en & (m_p1.idx == ib0.pb)) | (ex_w0 & (e.pw0 == ib0.pb))) != ((m_p1.en & shd_a_q) | shd_b_q))) $error("shift-amount hazard registers disagree");
   always_ff @(posedge clk) if (!rst_any && !x_start_q && ib0.v && (e_ldw & ((u.use_a && ib0.pa == e_ldi) | (u.use_b && ib0.pb == e_ldi) | (u.use_r0 && ib0.pr == e_ldi))) != hz_ld_q) $error("load-use hazard register disagrees");
@@ -1054,7 +1057,7 @@ module sh4_core
       vbr <= 32'd0; reg_expevt <= rst_n ? 12'h20 : 12'h0;
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
       qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dqds <= 1'b0; dq_v <= 1'b0;
-      sleep_q <= 1'b0; x_cnt <= 2'd0; fp_ser_act <= 1'b0;
+      sleep_q <= 1'b0; x_cnt <= 2'd0; x_busy_q <= 1'b0; x_fire_q <= 1'b0; fp_ser_act <= 1'b0;
       rr_e_v <= 1'b0; rr_i_v <= 1'b0; rr_keep <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
@@ -1141,6 +1144,8 @@ module sh4_core
       // ---------------------------------------------------------------- exception sequence
       if (x_start) begin x_cnt <= 2'd2; sleep_q <= 1'b0; end
       else if (x_busy) x_cnt <= x_cnt - 2'd1;
+      x_busy_q <= x_start | (x_cnt == 2'd2);          // (x_cnt: 0 idle, 2 the start's clock after, 1 = x_fire)
+      x_fire_q <= (x_cnt == 2'd2);
       // (the sequence's registers load in every clock the sequence is idle, not only in the one that starts it: nothing reads them before
       //  x_fire, and the clock enable is then one term, not take / fpx_go / irq_go behind it)
       if (!x_busy) begin
