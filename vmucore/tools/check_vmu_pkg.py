@@ -46,7 +46,7 @@ for s in main:
             if s.get(k) != t.get(k): bad('Memory card: %s differs (%r / %r)' % (k, s.get(k), t.get(k)))
         if int(s['parameters'], 0) != int(t['parameters'], 0): bad('Memory card: parameters %s here, %s in the Dreamcast core: both must be 0x20 (bits 1 and 2 clear, the instance JSON names the file) for the cores to share Saves/dreamcast/common/<game>.vmu' % (t['parameters'], s['parameters']))
         else: print('Memory card: parameters %s in both cores (shared card, Saves/dreamcast/common/<name in the JSON>.vmu)' % t['parameters'])
-    elif s['name'] != 'Game' and s['id'] != 23 and not t.get('deferload'): bad('id %d (%s) is loaded by this core but unused' % (s['id'], s['name']))
+    elif s['id'] not in (63, 23) and not t.get('deferload'): bad('id %d (%s) is loaded by this core but unused' % (s['id'], s['name']))
 print('slots: %d, Memory card is place %d, VMU BIOS id %d at %s' % (len(mine), place, bios['id'], bios['address']))
 print('check_vmu_pkg: ' + ('OK' if ok else 'FAILED'))
 sys.exit(0 if ok else 1)
