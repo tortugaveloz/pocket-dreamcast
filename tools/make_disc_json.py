@@ -157,6 +157,9 @@ def main():
         struct.pack_into('<I', tbl, 0xFFC, 0x4443 << 16 | len(lbas))
         with open(os.path.join(bindir, game + '.tbl'), 'wb') as f: f.write(tbl)
         slots.append({"id": TBL_SLOT, "filename": pre + game + '.tbl'}); mem = []
+    # the memory card (slot 21, nonvolatile, "parameters" 0x20 in data.json): named here so that the Pocket keeps it in Saves/dreamcast/common/<game>.vmu, the
+    # same file for the Dreamcast core and the VMU core (without this line each core keeps its card in a folder of its own, named after the JSON)
+    slots.append({"id": 21, "filename": game + ".vmu"})
     inst = {"instance": {"magic": "APF_VER_1", "data_path": "" if region else game + "/", "data_slots": slots, "memory_writes": mem}}
     with open(out, 'w') as f: json.dump(inst, f, indent=4)
     if '--writes' in opt:

@@ -157,6 +157,8 @@ export function makeJson(disc, opts) {
     else areas(disc).forEach((a, k) => slots.push({ id: 2 + k, filename: pre + areaFile(game, k) }));
     slots.push({ id: TBL_SLOT, filename: pre + tableFile(game) });
   }
+  // the memory card (slot 21, nonvolatile, parameters 0x20 in data.json): named here, so that the Pocket keeps it in Saves/dreamcast/common/<game>.vmu for both cores
+  slots.push({ id: 21, filename: game + '.vmu' });
   const inst = { instance: { magic: 'APF_VER_1', data_path: opts.region ? '' : game + '/', data_slots: slots, memory_writes: mem } };
   return { json: JSON.stringify(inst, null, 4), note };
 }
