@@ -141,3 +141,24 @@ AUDIO=1 MACROS_DROP="TC_BLK" MACROS_ADD="VMEM_OLD RING_LEAN CDDA" VQM_REUSE=/tmp
 **What the user decides**: (1) the ~+190 ALMs: which of the trades above (or others), or no CDDA; (2) the repeat count (35 ALMs, but the music would end); (3) the stereo order, once heard on the Pocket
 (section 3); (4) whether the supply is fast enough on the SD (176 KB/s in 75 KB commands; a play that stutters needs a faster supply or a longer lead: the chunk is a constant, 32 sectors).
 
+
+## 8. The byte order of the audio files (ChuChu Rocket! on the Pocket, 2026-12-11)
+
+**Symptom** (kit f11-19023, built with `CDDA`): the music of ChuChu Rocket! plays as loud noise. **Cause: the audio track files were big-endian.** Red Book audio, and the Redump `.bin` files the
+core is written for, hold each 16-bit sample with its low byte first (little-endian, left sample first). A CHD stores audio **big-endian**, and the `.bin` files that `chdman extractcd` writes from
+a CHD keep that order: every sample's two bytes swapped, which is loud noise when played as little-endian. Measured on the files of `~/dc-games-chd` (all six discs, every audio track with sound in
+it: Bangai-O, ChuChu Rocket!, The Last Blade 2): the mean difference between neighbouring samples of ChuChu's track 5 is 21,471 read as little-endian (the signal's mean magnitude is 16,118: white
+noise) and 630 read as big-endian (music). The web page (`web/disc.js` `exportDisc`) wrote the CHD's frames as they are, so it made the same files.
+
+The RTL is not at fault: `sim/soc/tb_cdsys.cpp` with `+disc=<file>` now supplies the ring the way the Pocket does (the loader port, one 32-bit word of the file a beat, the file's bytes in order in each
+word -- `core_top` has `bridge_endian_little = 1` -- one word every 11 clocks, the answer after the last word) from a real file, and the whole console (SH-4 program, drive, sound block) puts out
+exactly the samples of the file read as little-endian: 3,528 samples of ChuChu's track 5 (little-endian copy) and of a synthetic 1 kHz / 440 Hz sine, 0 differences; the data path of the
+tracks' words is the one that boots the games. (Sector alignment was checked too: ChuChu's audio track files end in about 150 sectors of zeros, and the layout of `make_disc_image.py` puts the FADs the game plays, e.g. 354902-362830 for
+track 4, exactly on file sectors 0-7927. The supply's pace on the real SD was not measured: a late chunk gives silence, never noise, section 2.)
+
+**The fix is in the tools** (no RTL, no area): `tools/make_disc_json.py` looks at the samples of every audio track (`--audio-order auto`, the default; `le` leaves the files, `be` swaps them all) and
+writes the big-endian tracks again with their bytes in order (into `<out dir>/<game>/`, or swapped while joining an area with `--merge` / more than 15 tracks); `web/disc.js` swaps the bytes of
+audio frames on export. A disc that was set up with the old files needs its audio files made again (for a joined disc, the high-density area's `.bin`): run the tool again and copy the files it writes.
+
+Not checked on hardware: the stereo order. With ChuChu's pans (first input 0x0f, second 0x1f; Flycast's `VolumePan` rules, which `aica_cdmix` follows) the first (left) CD sample goes to the right
+output and the second to the left one. If the music is heard with its channels swapped once the byte order is right, the swap is the one line of section 3.

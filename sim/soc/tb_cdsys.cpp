@@ -4,6 +4,10 @@
 // The left CD input goes to the left output and the right one to the right, at full level, so the output pairs must be the disc's samples (the sector's bytes 4k..4k+3: left,
 // right, 16 bits little-endian) of the range FAD 2000 .. 2005 in order, 588 a sector, from the first non-zero pair on, with nothing before and zeros after.
 //   Vdc_sys <prog.bin> [+cycles=N] [+lat=N]   (N: the disc service's wait in clocks)
+// With +disc=<file> the supply is the Pocket's: the sectors of a real file (raw 2352-byte audio, little-endian, as Redump has it; sector +dsec=N of the file is FAD 2000, the
+// first one played) reach the ring through the loader port as dc_loader sends them: one 32-bit word of the bridge a beat ({w, w}, the byte enables of its half), the file's
+// bytes in order in each word (core_top: bridge_endian_little = 1), one word every +pace=N clocks (default 11: the bridge's 74.25 MHz against 100 MHz with its gaps);
+// the answer comes when the last word was taken. The expected samples are then the file's own (+swap=1 expects them byte-swapped: what a big-endian file gives).
 #include "Vdc_sys.h"
 #include "verilated.h"
 #include "sdram_chip.h"
@@ -11,15 +15,20 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <cstdlib>
 static uint8_t raw(uint32_t f, uint32_t i) { return (uint8_t)(f * 131 + i * 7 + (i >> 8) * 13 + (i >> 4) * 5); }
 int main(int argc, char **argv)
 {
     Verilated::commandArgs(argc, argv);
-    std::string img; uint64_t maxcyc = 40000000; uint64_t lat = 300;
+    std::string img, discf; uint64_t maxcyc = 40000000; uint64_t lat = 300; long dsec = 0; int pace = 11; int swp = 0;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a.rfind("+cycles=", 0) == 0) maxcyc = strtoull(a.c_str() + 8, 0, 10);
         else if (a.rfind("+lat=", 0) == 0) lat = strtoull(a.c_str() + 5, 0, 10);
+        else if (a.rfind("+disc=", 0) == 0) discf = a.substr(6);
+        else if (a.rfind("+dsec=", 0) == 0) dsec = atol(a.c_str() + 6);
+        else if (a.rfind("+pace=", 0) == 0) pace = atoi(a.c_str() + 6);
+        else if (a.rfind("+swap=", 0) == 0) swp = atoi(a.c_str() + 6);
         else if (a[0] != '+') img = a;
     }
     FILE *f = fopen(img.c_str(), "rb"); if (!f) { perror(img.c_str()); return 2; }
@@ -46,6 +55,10 @@ int main(int argc, char **argv)
     for (int i = 0; i < 8; i++) { m->clk = 0; m->eval(); m->clk = 1; m->eval(); }
     m->rst_n = 1;
     std::vector<std::pair<int16_t, int16_t>> out;
+    FILE *df = discf.empty() ? nullptr : fopen(discf.c_str(), "rb");
+    if (!discf.empty() && !df) { perror(discf.c_str()); return 2; }
+    std::vector<uint32_t> qw; std::vector<uint32_t> qa; size_t qi = 0; int qgap = 0; bool qacc = false, qdone = false;      // the loader's words (byte address, word)
+    long qwords = 0;
     long chip_err = 0; uint64_t disc_due = 0; uint32_t disc_f = 0, disc_c = 0; long nreq = 0; bool done = false; uint32_t code = 0; uint64_t cyc;
     for (cyc = 0; cyc < maxcyc; cyc++) {
         uint16_t dq = 0;
@@ -53,12 +66,28 @@ int main(int argc, char **argv)
                   [&](const char *e) { if (chip_err++ < 5) printf("cyc %llu: SDRAM chip: %s\n", (unsigned long long)cyc, e); });
         m->pad_dq_i = dq;
         if (m->disc_req) { disc_f = m->disc_fad; disc_c = m->disc_cnt; disc_due = cyc + lat; nreq++; }
+        if (df && m->disc_req) {                           // the bridge's words of the chunk, queued
+            disc_due = 0; qw.clear(); qa.clear(); qi = 0; qdone = false;
+            for (uint32_t s = 0; s < disc_c; s++) {
+                long fs = dsec + (long)(disc_f + s) - 2000; uint8_t buf[2352] = {0};
+                if (fs >= 0 && fseek(df, fs * 2352, SEEK_SET) == 0) { size_t r = fread(buf, 1, 2352, df); (void)r; }
+                for (uint32_t i = 0; i < 2352; i += 4) { qa.push_back(0x800000 + ((disc_f + s) & 1023) * 2352 + i); qw.push_back(buf[i] | buf[i + 1] << 8 | buf[i + 2] << 16 | (uint32_t)buf[i + 3] << 24); }
+            }
+        }
+        if (df) {
+            if (qacc) { m->ld_req = 0; qi++; qacc = false; qgap = pace - 1; if (qi == qw.size() && !qw.empty()) qdone = true; }
+            if (qgap > 0) qgap--;
+            if (qi < qw.size() && !m->ld_req && qgap == 0) { m->ld_req = 1; m->ld_main = 0; m->ld_addr = qa[qi] >> 3; m->ld_data = ((uint64_t)qw[qi] << 32) | qw[qi]; m->ld_be = (qa[qi] & 4) ? 0xF0 : 0x0F; qwords++; }
+            m->disc_done = qdone; if (qdone) { qdone = false; qw.clear(); qi = 0; }
+        } else
         m->disc_done = disc_due && cyc == disc_due;
-        if (m->disc_done) {
+        if (m->disc_done && !df) {
             for (uint32_t s = 0; s < disc_c; s++) for (uint32_t i = 0; i < 2352; i++) chip.wr8_aux(0x800000 + ((disc_f + s) & 1023) * 2352 + i, raw(disc_f + s, i));
             disc_due = 0;
         }
-        m->clk = 0; m->eval(); m->clk = 1; m->eval();
+        m->clk = 0; m->eval();
+        if (df && m->ld_req && m->ld_ready) qacc = true;
+        m->clk = 1; m->eval();
         if (m->aud_valid) out.push_back({(int16_t)m->aud_l, (int16_t)m->aud_r});
         if (m->exit_v && !done) { done = true; code = m->exit_code; maxcyc = cyc + 30000; }      // (the last samples are still on their way out)
     }
@@ -70,6 +99,12 @@ int main(int argc, char **argv)
     const uint32_t F0 = 2000, NS = 6; std::vector<std::pair<int16_t, int16_t>> want;
     for (uint32_t s = 0; s < NS; s++) for (uint32_t k = 0; k < 588; k++) {
         uint32_t f = F0 + s, i = 4 * k;
+        if (df) {
+            uint8_t b[4] = {0}; fseek(df, (dsec + s) * 2352L + i, SEEK_SET); size_t r = fread(b, 1, 4, df); (void)r;
+            if (swp) { std::swap(b[0], b[1]); std::swap(b[2], b[3]); }
+            want.push_back({(int16_t)(b[0] | b[1] << 8), (int16_t)(b[2] | b[3] << 8)});
+            continue;
+        }
         want.push_back({(int16_t)(raw(f, i) | raw(f, i + 1) << 8), (int16_t)(raw(f, i + 2) | raw(f, i + 3) << 8)});
     }
     size_t i0 = 0; while (i0 < out.size() && out[i0].first == 0 && out[i0].second == 0) i0++;
