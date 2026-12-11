@@ -76,7 +76,9 @@ module gpu_olw #(
     input  logic        done_more,
     // ---- a punch-through pass is over (shaded, the alpha test's answers back in the ISP): another layer is needed
     input  logic        pt_done,
-    input  logic        pt_more
+    input  logic        pt_more,
+    // ---- the ISP keeps a triangle's fields in the command buffer until it has taken it (isp_tile HOLD): the next record is not read before
+    input  logic        p0_idle
 );
     typedef enum logic [4:0] {W_IDLE, W_BREQ, W_BDAT, W_RREQ, W_RDAT, W_TILE, W_PASS, W_LREQ, W_LDAT, W_ENTRY, W_TREQ, W_TDAT, W_TRI,
                               W_END, W_WAIT, W_PTW, W_SWP, W_LK, W_LK2, W_H0, W_H1, W_H2, W_H3, W_H4, W_LRD} st_t;
@@ -146,7 +148,7 @@ module gpu_olw #(
         li_n = li;
         if (st == W_LREQ && vm_ready) li_n = lp[4:2];
         else if (st == W_TRI) li_n = li + 1'b1;
-        else if (st == W_ENTRY && MODVOL && lq_e[31:30] == 2'b00 && lq_e[16] && !cmd_v) li_n = li + 1'b1;
+        else if (st == W_ENTRY && MODVOL && lq_e[31:30] == 2'b00 && lq_e[16] && !cmd_v && p0_idle) li_n = li + 1'b1;
     end
     always_ff @(posedge clk) begin li <= li_n; li0_q <= li_n[0]; end
     assign vm_req   = st == W_BREQ || st == W_RREQ || st == W_LREQ || st == W_TREQ;                              // (no longer taken back: the entry waits for the buffer before it asks)
@@ -216,13 +218,13 @@ module gpu_olw #(
                     bsp <= e[19];                                           // (the entry's pool: bit 19 set = the spill pool; it is only used once blk is)
 `endif
                     if (MODVOL && e[31:30] == 2'b00 && e[16]) begin          // a volume's end without a triangle
-                        if (!cmd_v) begin
+                        if (!cmd_v && p0_idle) begin     // (cmd_cmp is held for the ISP's P0 until it has taken the triangle: isp_tile HOLDT)
                             cmd_v <= 1'b1; cmd_op <= 2'd2; cmd_mv <= 1'b1; cmd_void <= 1'b1; cmd_cmp <= {1'b0, e[18:17]};
                             lp <= lp + 1'b1;
                             if (li == 3'd7) st <= W_LREQ;
                         end
                     end
-                    else if (e[31:30] == 2'b00) begin if (!cmd_v) begin blk <= e[15:0]; bc <= '0; ct_ra <= e[5:0] ^ e[11:6]; st <= RCACHE ? W_LK : W_TREQ; end end     // (the buffer is free before the request goes out and its beats are written)
+                    else if (e[31:30] == 2'b00) begin if (!cmd_v && p0_idle) begin blk <= e[15:0]; bc <= '0; ct_ra <= e[5:0] ^ e[11:6]; st <= RCACHE ? W_LK : W_TREQ; end end     // (the buffer is free before the request goes out and its beats are written)
                     else if (e[31:30] == 2'b10) begin lp <= e[22:2]; st <= W_LREQ; end
                     else if (MODVOL && ph == 2'd0 && !mvl && !p_omv[31] && !cmd_kp) begin mvl <= 1'b1; lp <= p_omv[22:2]; st <= W_LREQ; end
                     else st <= W_END;

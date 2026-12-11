@@ -271,7 +271,15 @@ module gpu_top #(
     logic [2:0]  w_cmp;
     logic        w_vm_req, w_vm_burst, w_vm_ready, w_vm_valid;
     logic [23:3] w_vm_addr;
-    logic        done_valid, done_set, done_trans, done_pt, done_more, isp_idle;
+    logic        done_valid, done_set, done_trans, done_pt, done_more, isp_idle, isp_p0_idle;
+`ifdef ISP_HOLD
+    // the command buffer is the ISP's P0 (isp_tile HOLD): the next record is not read, nor an interim burst taken, before the ISP has taken the triangle (docs/isp-copies.md)
+    localparam bit HOLD_ON = 1'b1;
+    wire         p0_gate = isp_p0_idle;
+`else
+    localparam bit HOLD_ON = 1'b0;
+    wire         p0_gate = 1'b1;
+`endif
     logic        pt_done, pt_more;              // a punch-through pass is shaded and its answers are in: another layer
     // the background: what the walker read from the plane at STARTRENDER. The interim commands have no plane and no
     // STARTRENDER: until the first one (INTERIM only) ISP_BACKGND_T's low 24 bits are the colour, opaque
@@ -288,11 +296,11 @@ module gpu_top #(
         .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .rec_we(w_rec_we), .rec_k(w_rec_k), .rec_d(w_rec_d), .cmd_v(w_cmd_v), .cmd_take(!cmd_v && isp_ready),
         .cmd_op(w_op), .cmd_tx(w_tx), .cmd_ty(w_ty), .cmd_trans(w_trans), .cmd_pt(w_pt), .cmd_ps(w_ps), .cmd_first(w_first), .cmd_tl(w_tl), .cmd_fl(w_fl), .cmd_kp(w_kp), .cmd_nf(w_nf),
-        .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .cmd_mv(w_mv), .cmd_void(w_void), .done_valid, .done_more, .pt_done, .pt_more);
+        .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .cmd_mv(w_mv), .cmd_void(w_void), .p0_idle(p0_gate), .done_valid, .done_more, .pt_done, .pt_more);
     logic        tap_ready;                     // the tile accelerator takes the polygon area's beats
     logic        y_ready;                       // the YUV converter takes its area's
     logic        tf_ready;                      // the polygon area's input (the FIFO's, or the TA's)
-    assign ta_ready = ta_area == 2'd0 ? tf_ready : ta_area == 2'd1 ? y_ready : (!cmd_v && !w_busy);
+    assign ta_ready = ta_area == 2'd0 ? tf_ready : ta_area == 2'd1 ? y_ready : (!cmd_v && !w_busy && p0_gate);
     wire        i_v     = cmd_v || w_cmd_v;
     wire        i_w     = !cmd_v;               // the command comes from the walker
     wire [1:0]  i_op    = i_w ? w_op : cw[1:0];
@@ -334,7 +342,7 @@ module gpu_top #(
     logic        ao_valid, ao_pass;             // the TSP's answer for a pixel: written (the alpha test)
     logic [9:0]  ao_pix;
     logic        sh_v, sh_pt;
-    isp_tile #(.L(L), .AUTOSORT(AUTOSORT), .MODVOL(MODVOL)) u_isp (
+    isp_tile #(.L(L), .AUTOSORT(AUTOSORT), .MODVOL(MODVOL), .HOLD(HOLD_ON), .HOLDT(HOLD_ON && !INTERIM)) u_isp (
         .clk, .rst, .in_valid(i_v), .in_ready(isp_ready), .in_op(i_op), .in_tx(i_tx), .in_ty(i_ty),
         .in_bgz(i_w ? r_bg_z[30:0] : cw[47:17]), .in_trans(i_w ? w_trans : cw[15]), .in_pt(i_w && w_pt), .in_presort(i_w && w_ps), .in_keep(i_w && w_kp), .in_first(i_w ? w_first : cw[16]),
         .in_x0(cw[67:48]), .in_y0(cw[87:68]), .in_x1(cw[107:88]), .in_y1(cw[127:108]), .in_x2(cw[147:128]), .in_y2(cw[167:148]),
@@ -343,7 +351,7 @@ module gpu_top #(
         .in_mv(i_w && w_mv), .in_void(i_w && w_void),
         .done_valid, .done_set, .done_trans, .done_pt, .done_more,
         .cm_valid(ao_valid && ao_pass && sh_v && sh_pt), .cm_pix(ao_pix),
-        .tsp_set, .tsp_addr, .tsp_tag, .tsp_hit, .tsp_shd, .tsp_z, .tsp_release, .tsp_release_set, .idle(isp_idle));
+        .tsp_set, .tsp_addr, .tsp_tag, .tsp_hit, .tsp_shd, .tsp_z, .tsp_release, .tsp_release_set, .idle(isp_idle), .p0_idle(isp_p0_idle));
 
     // =====================================================================================================
     // Tile sequencer: each finished pass's tags and 1/w, L pixels a read, to the TSP one pixel a clock
