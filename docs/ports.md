@@ -1,4 +1,4 @@
-# Controllers on Maple ports B, C, D (macro `PADS`)
+# Controllers on Maple ports B, C, D (macros `PADS`, `PADS_SHARE`, `PADS_A`, `TRIG_BIN`)
 
 Question: what do players 2-4 cost in ALMs, and what else does the Pocket need? Today only port A has a unit; ports B-D answer 0xFFFFFFFF ("no response", docs/periph.md).
 Branch `ports` (from `night-final` 992a8ad), 2026-12-11. Nothing pushed.
@@ -21,9 +21,26 @@ Branch `ports` (from `night-final` 992a8ad), 2026-12-11. Nothing pushed.
 * `rtl/soc/dc_sys.sv`, `rtl/soc/dc_pocket.sv`: the two new ports. `tools/macros.sh`, `docs/macros.md`, `docs/periph.md`: the macro.
 * **Not built:** `VMU_OFF` with `PADS` (`dc_maple_ctl.sv` has port A alone; the macros do not combine). FORCE240 and the card stay on port A.
 
-Choice tried: **one `dc_padmap` per port** (this build). The alternative, one muxed `dc_padmap` fed through a 3:1 mux of the raw (synchronised) key / stick / trigger words by the port of the frame being answered, was
-**not built**; estimate from the numbers below: the mux of the 68 used input bits is about 68 ALUTs, the same as one `dc_padmap` (68), so it saves about 70 ALUTs at PADS=4 and nothing at PADS=2. The synchroniser
-registers (136 per port) are the same in both, and they are the larger part.
+Choice 1 (macro `PADS` alone): **one `dc_padport` (synchroniser + `dc_padmap` + registers) per port**. Choice 2 (second round, 2026-12-11, asked for by the user to save area):
+**`PADS_SHARE`, one `dc_padshare` for all of them**, see the next section. Both were built and measured.
+
+### The shared synchroniser (`PADS_SHARE`), `PADS_A`, `TRIG_BIN`
+
+* `rtl/soc/dc_padshare.sv`. In the clk_74a domain (where `cont?_key/_joy/_trig`, `stk74` and `dpd74` already live) a counter rotates over the controllers, each held 16 clocks (0.22 us); the selected
+  controller goes through **one** `dc_padmap` and the Pocket's button mapping, and the *mapped* word `{port 2, plugged-in 1, buttons 12, lt, rt, jx 8, jy 8}` (33 bits with `TRIG_BIN`, 47 without) is registered:
+  **one bus, one crossing** to 100 MHz (two flip-flops). In the clk domain a third register keeps the previous sample; **when the sample and the previous one are identical (value and port number) it is
+  written into its port's register** (45 / 31 bits per port: only the used bits are stored; the constants of the Maple word - upper button bits, the second stick - are added on the way out).
+  A bit that is caught one clock late while the bus changes (another port's word coming, or a new value) makes a sample that differs from the next, so a word mixed between ports or torn between two values is
+  never stored (the bench below attacks this). Latency: a change of a controller reaches its register within one rotation (4 x 16 clk_74a clocks = 0.86 us) plus about 4 clocks of 100 MHz (measured worst 0.73 us at 4 slots);
+  players read once a frame (16 ms), nothing notices. The padmap's settings are used in the clk_74a domain directly, so the settings' synchroniser is not needed by these controllers.
+* `PADS_A` (needs `PADS_SHARE`): **controller 1 (port A) goes through the same scheme** (4 slots) and its chain in `core_top.sv` (2-stage synchroniser of key / joy / trig, `dc_padmap`, registered mapping)
+  is not used any more, so Quartus removes it. Port A's behaviour is the same except for the latency above and `TRIG_BIN` if given. Without `PADS_A` port A is untouched (`dc_pocket`'s `pad_*` come
+  from the old chain through `pa_*` wires: the same netlist).
+* `TRIG_BIN` (needs `PADS_SHARE`): the triggers are **one bit each** (the 8-bit trigger's top bit `trig[7]` / `trig[15]`, or L1 / R1 `key[8]` / `key[9]`) and the Maple condition gets 0x00 / 0xFF. **What is lost:** the analog trigger pressure
+  of a USB pad in the dock (a half-pressed trigger below 0x80 reads as not pressed, above as fully pressed); on the Pocket's own buttons nothing (they are digital). Games that use the trigger as an analog value (racing games' throttle / brake on
+  L / R) lose the intermediate values on the controllers it applies to (2-4, and 1 with `PADS_A`; without `PADS_A` player 1 keeps its 8 bits).
+* Not built with the per-port choice: `TRIG_BIN` needs `PADS_SHARE`; `PADS_A` needs `PADS_SHARE`.
+* Default build (no macro): `pa_*` wires carry the old signals, `px_*` are tied to 0; map result identical to before (27,426 ALUTs / 23,482 registers, the same as the run of the first commit).
 
 ## Verification (simulation)
 
@@ -33,6 +50,11 @@ registers (136 per port) are the same in both, and they are the larger part.
   all "no response"; a pass with every controller unplugged (`px_conn` = 0): all "no response"; the ports >= PADS: "no response"; port A's condition and card still intact afterwards; a controller whose inputs change between frames.
   The ChuChu scan / probe lists of the earlier tests expect an answer from the ports below PADS and silence from the others.
   Result: seeds 1-4 PASS on PADS = 1, 2, 3, 4 (default build: the same 0 failures as before). A mutation (port C reading B's inputs) is caught.
+* `sim/pad/tb_padshare.cpp` + `padshare_top.sv` (`tools/padshare_check.sh` builds and runs everything of this page except the console): `dc_padshare` with **two unrelated clocks** (clk_74a 13.468 ns, clk 10 ns, the phase drifting),
+  four random controllers (types 0-4, sticks near the dead zone, triggers, buttons) whose inputs change every 2.1-6 us and settings that change now and then, and the crossing **attacked**: every clk a random set of the
+  bus's bits is caught one clock late (never twice running; build macro `PADSHARE_SKEW`). Checks at every clk edge, per controller: (1) the word in its register is the word of one of the values that controller's inputs
+  had during the last 3 us (no word mixed between ports, none torn within a port); (2) after 3 us without a change the register is the word of the current inputs. Configurations PORTS/FIRST/TRIG_BIN
+  = 4/1/0, 4/1/1, 4/0/1, 3/1/0, 2/1/1: PASS, 0.3-1.2 million comparisons each; **longest latency 0.73 us** with 4 slots (`PADS_A`), 0.52 us with 3 (PADS=4 without A), 0.30 us with 2, 0.06 us with 1. The same bench with the repeat check removed fails (172,000 mixed words).
 * `sim/pad/tb_padport.cpp` + `padport_top.sv`: `dc_padport` against port A's chain exactly as `core_top.sv` writes it, 300,000 random inputs (types, sticks, triggers, settings): identical words, `conn` follows the type. PASS.
 * `tools/maple_mutate.sh`: 15 of 15 mutations of `dc_maple.sv` still caught. `tools/sys_smoke.sh` seeds 1-3 (default) PASS; seeds 1-2 with `+define+PADS=4` PASS (the whole console builds and runs with the macro);
   `tools/regress.sh quick`: REGRESSION PASS (the CPU is untouched).
@@ -40,31 +62,53 @@ registers (136 per port) are the same in both, and they are the larger part.
 
 ## Area
 
-Map level (`tools/area_map.sh`, synthesis only of the whole Pocket build as released, `DC_SCRATCH=/tmp/pocket-dreamcast-ports`; the default build = `PADS` not given):
+### Map level (`tools/area_map.sh`: synthesis only of the whole Pocket build, the CPU as plain RTL; the default = no macro; 2026-12-11)
 
-| | combinational ALUTs | registers (entity tree) | registers ("Total registers" of the map summary) |
+| configuration | combinational ALUTs | registers, entity tree | registers, map summary | the controller block alone (entity: ALUTs / registers) |
+|---|---|---|---|---|
+| default (PADS not given; run twice: identical) | 27,426 | 23,482 | 24,013 | - |
+| `PADS=2` (dc_padport) | 27,531 (+105) | 23,661 (+179) | 24,258 (+245) | 87 / 177 |
+| `PADS=4` (3 x dc_padport) | 27,711 (+285) | 24,015 (+533) | 24,744 (+731) | 3 x (87 / 177) |
+| `PADS=2 PADS_SHARE` | 27,621 (+195) | 23,722 (+240) | 24,451 (+438) | 178 / 238 |
+| `PADS=2 PADS_SHARE TRIG_BIN` | 27,591 (+165) | 23,653 (+171) | 24,340 (+327) | 140 / 168 |
+| `PADS=4 PADS_SHARE` | 27,611 (+185) | 23,811 (+329) | 24,540 (+527) | 184 / 328 |
+| `PADS=4 PADS_SHARE TRIG_BIN` | 27,595 (+169) | 23,715 (+233) | 24,402 (+389) | 146 / 230 |
+| **`PADS=4 PADS_SHARE TRIG_BIN PADS_A`** | **27,508 (+82)** | **23,580 (+98)** | **24,253 (+240)** | 147 / 260 (and port A's chain, about 68 ALUTs / 156 registers, is gone) |
+
+The whole-design totals have a noise of about +-25 ALUTs (a changed neighbour moves unrelated entities, e.g. the FPU's FMA by -19); the last column is the entity's own number and is reliable. Reading:
+* The shared scheme pays from three controllers on: at PADS = 2 it is **more** than a `dc_padport` (178 against 87 ALUTs: the rotation, the 3-input mux and the repeat check are a fixed cost); at PADS = 4 it is 184 against 261 ALUTs and 328 against 531 registers.
+* `TRIG_BIN` takes 38 ALUTs and 70-98 registers off the shared block (the triggers, the 16-bit trigger words crossing and stored: 16 -> 2 bits).
+* `PADS_A` is the biggest single saving once the shared block exists: the shared block's marginal cost for port A is a slot register (31 registers) and no logic, and port A's own synchroniser + `dc_padmap` + mapping registers go away.
+* The map summary's "Total registers" is higher than the entity tree's in every configuration (by 531 in the default, 66-198 more with the macros); not looked into.
+
+### Whole-system fits, the release flow (`tools/nightly.env`: `OPTIMIZATION_TECHNIQUE AREA`, router options; CPU as the netlist with `FPUSHARE FPUOV` like the night's rounds; `tools/pocket_batch.sh`)
+
+| seed | default (PADS not given) | `PADS=4 PADS_SHARE TRIG_BIN PADS_A` | difference |
 |---|---|---|---|
-| default (PADS = 1) | 27,426 | 23,482 | 24,013 |
-| PADS = 2 | 27,531 (**+105**) | 23,661 (+179) | 24,258 (+245) |
-| PADS = 4 | 27,711 (**+285**) | 24,015 (+533) | 24,744 (+731) |
+| 31 | 18,089 ALMs (98 %), worst setup slack -0.308 | 18,199 ALMs (98 %), -0.597 | **+110 ALMs** |
+| 32 | 18,032 ALMs (98 %), -0.237 | 18,222 ALMs (99 %), -0.121 | **+190 ALMs** |
 
-Per added controller (`dc_padport`, same in every instance): **87 ALUTs** (68 of them `dc_padmap`, 19 the button / trigger wires) and **177 registers** (136 of the clk_74a -> clk synchroniser: 2 stages of the 68 key / stick / trigger bits that
-are used; 41 the mapped word). `dc_maple` itself grows by 1 (PADS = 2) / 8 (PADS = 4) ALUTs at map level (the mux has been absorbed into `dc_bmux`, whose attributed ALUTs move by +33 / +48; the sum is what counts). The map totals have a
-noise of about +-20 ALUTs in unrelated entities (the same RTL gives the same numbers; a changed neighbour moves the FPU's by a few), so the deltas are 105 = 87 + about 20 and 285 = 3 x 87 + about 25.
-The map summary's "Total registers" is 66 higher per port than the entity tree's (what the extra registers are was not looked at).
+So **PADS=4 with both reductions and port A in the shared scheme costs about +150 ALMs (+110 .. +190 over two seeds; the fitter's own spread between seeds is about +-50) and it fits the device** (about 18,200 of 18,480, 99 %, 280 ALMs free). Timing: none of the four fits closes
+(worst setup slack -0.12 to -0.60 ns; the default build's own seeds 31 / 32 do not close either, the night's seeds were lucky: 25001 closed at 18,103 ALMs); the macro does not move the picture in a way two seeds can resolve: the worse of the two seeds in slack is the one with the
+lower area penalty, i.e. it is the seed lottery of docs/area.md. Where the negative paths are was not looked at (the report in `/tmp/dc-profcpu-fit-pa4f/pocket_pa4f_s31/project/sta.log` only summarises). **A bitstream with PADS=4 must be seed-searched like the release before it goes on a card**; none was installed.
+The other configurations were not fitted in this flow (max two fits at a time, RAM): from the map-level table, `PADS=4` with three `dc_padport` is about +100 ALUTs / +200 registers worse than the shared + `TRIG_BIN` + `PADS_A` one, which is about +100 ALMs more.
 
-An ALM is two registers and two ALUTs at best: the controller is register-heavy (177 registers, 87 ALUTs), so **expect about 90-110 ALMs per controller** after the fit (about 90 if the synchroniser pairs pack two to an ALM, the ALUT side being 44):
-PADS = 2 about +100 ALMs, PADS = 4 about +300 ALMs. The core fits at 18,211 of 18,480 ALMs (269 free): PADS = 2 is within the free ALMs on paper, PADS = 4 is **not** without freeing about 40 ALMs elsewhere,
-and neither leaves the placer room (docs/area.md: timing closure is a seed lottery at 99 %).
+Fits of a first attempt in a flow **without** the night's CPU macros and netlist (the project's plain `pocket_build.sh`, and `prof_fit.sh` with no CPU macros) fail already without any macro: "Fitter requires 1853 LABs, the device has 1848" (default build, seeds 31 / 32); in that flow PADS = 2 with `dc_padport`
+needs 1862 LABs, PADS = 4 with all reductions 1863 .. 1870: +10 .. +17 LABs (+100 .. +170 ALMs) over its own default, which agrees with the table. Those are not release numbers and are only kept for the difference.
 
-FIT_RESULTS_PLACEHOLDER
+An ALM estimate from the entity numbers, to relate map and fit: per `dc_padport` 87 ALUTs and 177 registers (about 90-110 ALMs, the synchroniser registers pack two to an ALM); the shared block with port A (147 ALUTs, 260 registers) less port A's old chain (68 ALUTs, 156 registers) is about +60 ALMs on paper
+and +150 in the fit: the fitter's packing of the registers (many are alone in an ALM) and the seed's spread explain the rest.
 
 ### Ways to make a controller cheaper (not built; estimates)
 
 * One synchroniser stage instead of two for the stick / trigger bytes: -64 regs per port; the words change at most every ~0.9 ms and are only read when a frame is answered, so a torn word is a one-frame glitch, but a single stage can go metastable (the bridge domain is asynchronous): not recommended for the buttons.
 * No output register stage (`dat`): -41 regs per port, the mapping logic comes into the Maple answer path (`dc_maple` -> `dc_bmux` write data) which is a known worst path: check timing.
 * A smaller mapping for B-D (the D-pad keys and the left stick only, no Stick / D-pad settings): -60 ALUTs per port, but players 2-4 would not follow the settings.
-* The muxed single `dc_padmap` above: -70 ALUTs at PADS = 4.
+* (superseded by `PADS_SHARE`: the muxed single `dc_padmap`.)
+* **Pull instead of store** (not built): the controllers' words already sit in registers of the APF (`cont?_key/_joy/_trig`); `dc_padshare` stores a mapped copy per port (31 bits x 4 = 124 registers) and a 3-sample crossing (99 registers).
+  If `dc_maple` told the clk_74a side which port it is answering (2 bits, crossing once), the mux + padmap + bus register there would deliver the one word needed, with the crossing's two registers, and nothing would be stored per port:
+  about -170 registers (about -60 to -80 ALMs) for the price of a wait of a few clocks in `dc_maple` before it reads the condition (the frame has been read from main RAM by then, 30+ clocks) and a handshake or a stable-sample check; the
+  plugged-in bits (4) still need their own synchronisers. It would bring PADS = 4 close to the area of the default build.
 
 ## What else the Pocket side needs for players 2-4
 
@@ -83,5 +127,6 @@ FIT_RESULTS_PLACEHOLDER
   is what the bench sends, not something seen in a running game.
   A game that expects a VMU on player 2 gets "no card" (only A has one; adding one is a second 128 KiB image in the aux space, a data slot and the card's logic again (about +190 ALUTs, docs/vmu.md), so it is not part of this measurement).
 * **Pocket UI**: nothing in the core's menu says how many players there are; a build with `PADS=4` needs the release notes to say that the dock's pads 2-4 are players 2-4.
-* **Risks**: the area (above); timing: `dc_padport` outputs are registers, `px_dat` into the answer mux is a new input to the Maple write data (`dc_bmux`, a path that was critical in earlier fits); the 66 unexplained registers per port in the map summary; the type-0 test relies on the dock sending type 0 for an empty
+* **Risks**: the area (above: about +150 ALMs, 280 ALMs left; timing closure a seed lottery with or without the macro); `PADS_SHARE`'s clock crossing is a 33-bit bus sampled twice (not a handshake): safe against torn words in the bench's model
+  (a bit caught one clock late), not proven against metastability beyond the usual two flip-flops; the analog trigger of USB pads is lost with `TRIG_BIN` (documented above); timing: `dc_padport` outputs are registers, `px_dat` into the answer mux is a new input to the Maple write data (`dc_bmux`, a path that was critical in earlier fits); the 66 unexplained registers per port in the map summary; the type-0 test relies on the dock sending type 0 for an empty
   slot (the same assumption as the MIRLO64 core); no hardware test.
