@@ -961,7 +961,10 @@ module sh4_core
   assign dec_take  = ~dt_r & ~x_start & (dtn0 | (dtn1 & ~irq_hold & ~stall));
   logic dq_load;
   logic byp;
-  assign byp       = resp_ok & (qc == '0) & ~pzw;                       // the first halfword of a response goes straight to the output register
+  // (the first halfword of a response goes straight to the output register. Without x_start (late: the exception's start): every use is where x_start has
+  //  been dealt with - dq_load has it as its own term, dq_load_nx / ld_ir / ld_pz are used in the branches after it - so the start no longer reaches the
+  //  DQ registers' enables through byp: x_cnt -> dr_xflush -> byp -> dq_load_nx -> fpc was a worst path)
+  assign byp       = if_rvalid & (f_stale == 3'd0) & (qc == '0) & ~pzw;
   wire  dq_pb = ((qc != '0) | byp);
   wire dql0 = dq_pb & (~dq_v | (dtn0 & d_last));         // (dq_load without the late terms: nothing leaves DQ unless the issue register is empty)
   wire dql1 = dq_pb & dtn1 & d_last;                     // (... and what the issue adds when neither the hold nor the stall is there)
