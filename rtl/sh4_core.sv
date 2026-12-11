@@ -343,13 +343,13 @@ module sh4_core
   logic ex_w0;  assign ex_w0 = e.v & e.u.wr0 & ~e.exc;
   logic hz_ld, hz_cr, hz_mac, hz_fp, hz_misc, blk, need_ds, stall, iss;
   logic e_ldw;  logic [4:0] e_ldi;
-  logic hz_ld_q;
+  logic hz_ld_q, hz_cr_q;
   logic shd_a_q, shd_b_q;               // SHAD / SHLD's shift-amount hazard: the compares of its register against MEM's load port / EX's write port, made a clock ahead
   assign e_ldw = e.v & e.ef[4];
   assign e_ldi = e.pw1;
   always_comb begin
     hz_ld  = hz_ld_q;                    // (a register: the compare of the issue register's sources with EX's load destination, made a clock ahead)
-    hz_cr  = |(cr_r_u & (cr_w_e | cr_w_m));
+    hz_cr  = hz_cr_q;                    // (a register: the same AND-OR, made a clock ahead below)
     hz_mac = (ib0.h_maca & (mul_busy | mulk_in_e))
            | (ib0.h_macb & (cr_w_e[CR_MACH] | cr_w_e[CR_MACL] | cr_w_m[CR_MACH] | cr_w_m[CR_MACL]));
     hz_fp  = fpu_hz | (u.fp & u.fe & fpu_ser & ~pipe_empty)
@@ -1013,6 +1013,7 @@ module sh4_core
   wire [QB:0] qc_nx = d_last ? qc_nx_l1 : qc_nx_l0;
 `ifdef VERILATOR
   always_ff @(posedge clk) if (!rst_any && (x_busy_q != (x_cnt != 2'd0) || x_fire_q != (x_cnt == 2'd1))) $error("x_busy / x_fire registers disagree with x_cnt");
+  always_ff @(posedge clk) if (!rst_any && hz_cr_q != |(cr_r_u & (cr_w_e | cr_w_m))) $error("control-register hazard register disagrees");
   logic x_start_q; always_ff @(posedge clk) x_start_q <= x_start | rp_v;
   always_ff @(posedge clk) if (!rst_any && !x_start_q && ib0.v && ib0.h_shd && (((m_p1.en & (m_p1.idx == ib0.pb)) | (ex_w0 & (e.pw0 == ib0.pb))) != ((m_p1.en & shd_a_q) | shd_b_q))) $error("shift-amount hazard registers disagree");
   always_ff @(posedge clk) if (!rst_any && !x_start_q && ib0.v && (e_ldw & ((u.use_a && ib0.pa == e_ldi) | (u.use_b && ib0.pb == e_ldi) | (u.use_r0 && ib0.pr == e_ldi))) != hz_ld_q) $error("load-use hazard register disagrees");
@@ -1047,11 +1048,13 @@ module sh4_core
   assign kd = dqds & rr_keep & ~x_fire & ~rp_v & (~ib0.v | k0);
   // the data is loaded (clock enable dec_take) or held; an entry that leaves without a successor keeps its data, invalid
   logic ib0_vn;
+  wire ev_nx = iss & ~x_start & ~rp_v;                 // EX / MEM hold a valid bundle in the next clock
+  wire mv_nx = e.v & ~e_kill & ~x_start & ~rp_v;
   assign ib0_vn = dec_take ? 1'b1 : ib_flush ? (k0 & ~iss & ib0.v) : (ib0.v & ~iss);
 
   always_ff @(posedge clk) begin
     if (rst_any) begin
-      hz_ld_q <= 1'b0; shd_a_q <= 1'b0; shd_b_q <= 1'b0; e.v <= 1'b0; m.v <= 1'b0; m_p0.en <= 1'b0; m_p1.en <= 1'b0; w_p0.en <= 1'b0; w_p1.en <= 1'b0; ib0.v <= 1'b0; e_kill <= 1'b0;   // (valid bits only)
+      hz_ld_q <= 1'b0; hz_cr_q <= 1'b0; shd_a_q <= 1'b0; shd_b_q <= 1'b0; e.v <= 1'b0; m.v <= 1'b0; m_p0.en <= 1'b0; m_p1.en <= 1'b0; w_p0.en <= 1'b0; w_p1.en <= 1'b0; ib0.v <= 1'b0; e_kill <= 1'b0;   // (valid bits only)
       sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF;
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 12'h20 : 12'h0;
@@ -1068,6 +1071,10 @@ module sh4_core
                  ((d_ent.u.use_a && d_ent.pa == ib0.pw1) | (d_ent.u.use_b && d_ent.pb == ib0.pw1) | (d_ent.u.use_r0 && d_ent.pr == ib0.pw1));
       // the shift-amount hazard of the next clock: the register ib0 will hold (the one DEC hands over, or the one it holds), against the
       // port MEM will have (EX's now: mp1_n.idx) and against EX's next write (this clock's issue)
+      // the control-register hazard of the next clock: the register ib0 will hold (DEC's or its own) reads, against what EX will hold (this clock's issue)
+      // and what MEM will hold (EX's now); the late `iss` and `dec_take` only choose
+      hz_cr_q <= (dec_take ? (|(d_ent.crm & cr_wmask(u)) & ev_nx) | (|(d_ent.crm & e.cwm) & mv_nx)
+                           : (|(ib0.crm & cr_wmask(u)) & ev_nx) | (|(ib0.crm & e.cwm) & mv_nx));
       shd_a_q <= (mp1_n.idx == (dec_take ? d_ent.pb : ib0.pb));
       shd_b_q <= iss & ~x_start & ~rp_v & u.wr0 & ~ib0_ex & dec_take & (d_ent.pb == ib0.pw0);
       ib0.v <= ib0_vn;
