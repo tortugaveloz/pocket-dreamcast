@@ -12,8 +12,8 @@
 //   04 DMA address (the descriptors' start, physical, 32-byte aligned)
 //   10 trigger select (bit 0; only the software trigger is built)   14 enable (bit 0)   80 speed/timeout   8C DMA protection
 //   18 state: a write of 1 (with the bus enabled) starts the DMA, a write of 0 stops it; bit 0 reads 1 while it runs
-// A descriptor (words in main RAM, little endian): word 0 = frame words after the header (7:0), unit port (17:16), GUN (9,
-// a lone word: nothing is sent), last (31); word 1 = the result address; then the frame: header (command 7:0, recipient
+// A descriptor (words in main RAM, little endian): word 0 = frame words after the header (7:0), unit port (17:16), pattern (10:8: 0 = a frame;
+// any other value, such as the NOP 7 that games put between frames: a lone word, nothing is sent and the next descriptor is the next word), last (31); word 1 = the result address; then the frame: header (command 7:0, recipient
 // 15:8, sender 23:16, words 31:24) and its parameter words. The answer is written at the result address: a header
 // word (response code, recipient = the sender, sender = the unit, words) and the data; a port with no unit gets
 // 0xFFFFFFFF. When the last descriptor is done the state bit falls and ISTNRM bit 12 is raised (irq_done: a pulse).
@@ -169,7 +169,7 @@ module dc_maple #(
     mst_t        st, wret;                      // wret: where M_WW goes once the write is taken
     logic [23:2] ptr;                           // the descriptor's first word (main RAM)
     logic [7:0]  plen;
-    logic        portz, last;
+    logic        portz, last, lone;
     logic [23:0] hdr;                           // the request's command, recipient, sender
     logic [3:0]  fn;                            // the first parameter, the function: {clock, screen, storage, controller} (one of them, or none)
     logic [31:0] par1;                          // the second parameter (a block's location): only the block's low byte (31:24) and the phase (9:8) are kept
@@ -220,7 +220,7 @@ module dc_maple #(
     wire        f_ctl   = fn[0], f_st = fn[1], f_lcd = fn[2], f_clk = fn[3];
     // the next main-RAM word to read: the descriptor's words are consecutive (raddr + 1: the descriptor, the result address, the header, the parameters, a
     // block write's words), the next descriptor is 3 + the frame's words on (the one adder)
-    wire [23:2] p_next = ptr + {14'd0, plen} + 22'd3;
+    wire [23:2] p_next = ptr + (lone ? 22'd1 : {14'd0, plen} + 22'd3);
     // the answer, decided from a few decoded bits of the request: code, words after the header, kind, its ROM / card base, a block write first
     wire c1 = cmd == 8'd1, c34 = cmd == 8'd3 || cmd == 8'd4, c9 = cmd == 8'd9, c10 = cmd == 8'd10, c11 = cmd == 8'd11, c12 = cmd == 8'd12,
          c1314 = cmd == 8'd13 || cmd == 8'd14;
@@ -259,9 +259,9 @@ module dc_maple #(
             M_IDLE: if (start) begin st <= M_D0; ptr <= dma_addr[23:2]; busy <= 1'b1; raddr <= dma_addr[23:2]; r_aux <= 1'b0; rq <= 1'b1; end
             M_D0: if (rv) begin
                 rv <= 1'b0;
-                plen <= rword[7:0]; portz <= rword[17:16] == 2'd0; last <= rword[31];
-                if (rword[9]) begin
-                    st <= M_NEXT; last <= 1'b1;
+                plen <= rword[7:0]; portz <= rword[17:16] == 2'd0; last <= rword[31]; lone <= rword[10:8] != 3'd0;
+                if (rword[10:8] != 3'd0) begin                                  // a pattern other than 0 (NOP 7, the light gun's 2 and 4, reset 3): a lone word, nothing is sent; the list goes on unless it is the last
+                    st <= M_NEXT;
                 end else begin st <= M_D1; raddr <= raddr + 22'd1; rq <= 1'b1; end
             end
             M_D1: if (rv) begin rv <= 1'b0; w_a <= rword[23:2]; st <= M_H; raddr <= raddr + 22'd1; rq <= 1'b1; end

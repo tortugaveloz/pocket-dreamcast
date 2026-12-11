@@ -11,8 +11,8 @@
 //   04 DMA address (the descriptors' start, physical, 32-byte aligned)
 //   10 trigger select (bit 0; only the software trigger is built)   14 enable (bit 0)   80 speed/timeout   8C DMA protection
 //   18 state: a write of 1 (with the bus enabled) starts the DMA, a write of 0 stops it; bit 0 reads 1 while it runs
-// A descriptor (words in main RAM, little endian): word 0 = frame words after the header (7:0), unit port (17:16), GUN (9,
-// a lone word: nothing is sent), last (31); word 1 = the result address; then the frame: header (command 7:0, recipient
+// A descriptor (words in main RAM, little endian): word 0 = frame words after the header (7:0), unit port (17:16), pattern (10:8: 0 = a frame;
+// any other value, such as the NOP 7 that games put between frames: a lone word, nothing is sent and the next descriptor is the next word), last (31); word 1 = the result address; then the frame: header (command 7:0, recipient
 // 15:8, sender 23:16, words 31:24) and its parameter words. The answer is written at the result address: a header
 // word (response code, recipient = the sender, sender = the unit, words) and the data; a port with no unit gets
 // 0xFFFFFFFF. When the last descriptor is done the state bit falls and ISTNRM bit 12 is raised (irq_done: a pulse).
@@ -155,9 +155,9 @@ module dc_maple_ctl (
         case (st)
             M_IDLE: if (start) begin st <= M_D0; ptr <= dma_addr; busy <= 1'b1; raddr <= dma_addr; rds <= 1'b1; end
             M_D0: if (rdone) begin
-                plen <= rword[7:0]; port <= {6'd0, rword[17:16]}; gun <= rword[9]; last <= rword[31];
-                if (rword[9]) begin
-                    st <= M_NEXT; last <= 1'b1;
+                plen <= rword[7:0]; port <= {6'd0, rword[17:16]}; gun <= rword[10:8] != 3'd0; last <= rword[31];
+                if (rword[10:8] != 3'd0) begin                                  // a pattern other than 0 (NOP 7, ...): a lone word, nothing is sent
+                    st <= M_NEXT;
                 end else begin st <= M_D1; raddr <= ptr + 27'd1; rds <= 1'b1; end
             end
             M_D1: if (rdone) begin recv <= rword[28:2]; st <= M_H; raddr <= ptr + 27'd2; rds <= 1'b1; end
@@ -186,7 +186,7 @@ module dc_maple_ctl (
             M_NEXT: begin
                 if (last) begin st <= M_IDLE; busy <= 1'b0; irq_done <= 1'b1; end
                 else begin
-                    ptr <= ptr + 27'd3 + {19'd0, plen}; raddr <= ptr + 27'd3 + {19'd0, plen}; rds <= 1'b1; st <= M_D0;
+                    ptr <= ptr + (gun ? 27'd1 : 27'd3 + {19'd0, plen}); raddr <= ptr + (gun ? 27'd1 : 27'd3 + {19'd0, plen}); rds <= 1'b1; st <= M_D0;
                 end
             end
             default: st <= M_IDLE;

@@ -43,18 +43,21 @@ static uint32_t rd32(std::vector<uint64_t> &m, uint32_t a) { a &= 0xFFFFFF; uint
 static void wr32(std::vector<uint64_t> &m, uint32_t a, uint32_t v) { a &= 0xFFFFFF; uint64_t &b = m[a >> 3]; if (a & 4) b = (b & 0xFFFFFFFFull) | ((uint64_t)v << 32); else b = (b & ~0xFFFFFFFFull) | v; }
 static uint8_t rd8(std::vector<uint64_t> &m, uint32_t a) { a &= 0xFFFFFF; return (uint8_t)(m[a >> 3] >> 8 * (a & 7)); }
 // a command list: frames appended, each answered at its own result buffer
-struct Frame { uint32_t port, hdr; std::vector<uint32_t> par; uint32_t res; };
+struct Frame { uint32_t port, hdr; std::vector<uint32_t> par; uint32_t res = 0; int nops = 0; };   // nops: lone words (patterns 7, 2, 3, 4) before the frame, as games put between frames
+static bool tail_nop = false;                                      // the list ends with a lone word that carries the last bit
 static const uint32_t LIST = 0x0C100000, RES0 = 0x0C200000, VMU = 0x220000;
 static void run(std::vector<Frame> &fl) {
     uint32_t a = LIST, r = RES0;
     for (size_t i = 0; i < fl.size(); i++) {
         Frame &f = fl[i]; f.res = r; r += 0x400;
+        for (int k = 0; k < f.nops; k++) { static const uint32_t pat[4] = {0x700, 0x200, 0x300, 0x400}; wr32(mainm, a, pat[k & 3] | (k & 1 ? 0x00010000u : 0)); a += 4; }
         for (uint32_t k = 0; k < 140; k++) wr32(mainm, f.res + 4 * k, 0xDEADBEEF);
-        wr32(mainm, a, (i + 1 == fl.size() ? 0x80000000u : 0) | (f.port << 16) | (uint32_t)f.par.size()); wr32(mainm, a + 4, f.res);
+        wr32(mainm, a, (i + 1 == fl.size() && !tail_nop ? 0x80000000u : 0) | (f.port << 16) | (uint32_t)f.par.size()); wr32(mainm, a + 4, f.res);
         wr32(mainm, a + 8, f.hdr | ((uint32_t)f.par.size() << 24));
         for (size_t k = 0; k < f.par.size(); k++) wr32(mainm, a + 12 + 4 * k, f.par[k]);
         a += 12 + 4 * f.par.size();
     }
+    if (tail_nop) wr32(mainm, a, 0x80000700u);
     preg(0x04, LIST); preg(0x14, 1); preg(0x18, 1);
     uint64_t t0 = cyc; bool irq = false;
     while (cyc - t0 < 2000000) { tick(); if (T->irq_done) { irq = true; break; } }
@@ -149,6 +152,43 @@ int main(int argc, char **argv) {
         }
         int b5 = 0; for (uint32_t k = 241 * 512; k < 131072; k++) if (rd8(auxm, VMU + k) != blank[k]) b5++;
         CHECK(b5 == 0, "pass %d: the system blocks changed by the block writes (%d bytes)", pass, b5);
+    }
+    // a game's probe (the list ChuChu Rocket! sends, seen in the console emulator and in the snapshot: the controller's condition, five lone words,
+    // the card's device info, then ports B-C-D; the last frame closes the list), then the card's media information and a block read in a second list
+    // that ends with a lone word carrying the last bit. The card must answer although the lone words sit between the frames.
+    for (int pass = 0; pass < 2; pass++) {
+        T->rst = 1; tick(); tick(); T->rst = 0; tick();                                    // (a new reset: the card is checked again)
+        for (uint32_t b = 0; b < 16384; b++) auxm[(VMU >> 3) + b] = pass ? ~0ull : ((uint64_t)rnd() << 32) | rnd();        // noise, then a blank (0xFF) slot as the Pocket's loader leaves it
+        std::vector<Frame> gl;
+        gl.push_back({0, req(1, 0x20), {}});                                  // 0 the scan: the main unit
+        gl.push_back({1, req(1, 0x60), {}}); gl.push_back({2, req(1, 0xA0), {}}); gl.push_back({3, req(1, 0xE0), {}});
+        run(gl);
+        CHECK(rd32(mainm, gl[0].res) == hdrw(5, 0, 0x21, 28), "game scan: the main unit's header %08x (sender 0x21: a card in slot 1)", rd32(mainm, gl[0].res));
+        for (int p = 1; p < 4; p++) check_word(gl[p], 0, 0xFFFFFFFF, "game scan: empty port");
+        std::vector<Frame> hl;
+        { Frame f{0, req(9, 0x20), {0x01000000}}; hl.push_back(f); }
+        { Frame f{0, req(1, 0x01), {}}; f.nops = 5; hl.push_back(f); }       // 1 the card's device info after five lone words
+        { Frame f{0, req(1, 0x02), {}}; hl.push_back(f); }                   // 2 slot 2: nothing there
+        { Frame f{1, req(1, 0x60), {}}; f.nops = 1; hl.push_back(f); }
+        { Frame f{2, req(1, 0xA0), {}}; hl.push_back(f); }
+        { Frame f{3, req(1, 0xE0), {}}; hl.push_back(f); }
+        run(hl);
+        check_word(hl[0], 0, hdrw(8, 0, 0x21, 3), "game probe: condition");
+        check_word(hl[1], 0, hdrw(5, 0, 0x01, 28), "game probe: the card's device info (after lone words)"); check_word(hl[1], 1, 0x0E000000, "game probe: card functions");
+        check_word(hl[2], 0, 0xFFFFFFFF, "game probe: slot 2 empty");
+        for (int p = 3; p < 6; p++) check_word(hl[p], 0, 0xFFFFFFFF, "game probe: empty port");
+        tail_nop = true;
+        std::vector<Frame> il;
+        { Frame f{0, req(10, 0x01), {0x02000000, 0}}; f.nops = 2; il.push_back(f); }      // 0 media information (formats a blank or noisy card)
+        { Frame f{0, req(11, 0x01), {0x02000000, 0xC8u << 24}}; f.nops = 1; il.push_back(f); }   // 1 block read (user block 200: 0xFF or noise, the format leaves it)
+        { Frame f{0, req(1, 0x20), {}}; f.nops = 3; il.push_back(f); }
+        run(il);
+        tail_nop = false;
+        check_word(il[0], 0, hdrw(8, 0, 0x01, 7), "game probe: media information"); check_word(il[0], 1, 0x02000000, "game probe: media information function");
+        check_word(il[0], 2, 0x000000FF, "game probe: media information (last block 255)");
+        check_word(il[1], 0, hdrw(8, 0, 0x01, 130), "game probe: block read"); check_word(il[1], 1, 0x02000000, "game probe: block read function");
+        check_word(il[1], 2, 0xC8u << 24, "game probe: block read location");
+        check_word(il[2], 0, hdrw(5, 0, 0x21, 28), "game probe: main unit's device info");
     }
     printf("%s (%d failures, %llu clocks)\n", fails ? "MAPLE FAIL" : "MAPLE PASS", fails, (unsigned long long)cyc);
     delete T;

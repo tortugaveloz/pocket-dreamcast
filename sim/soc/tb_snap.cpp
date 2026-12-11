@@ -153,6 +153,20 @@ int main(int argc, char **argv)
         { static uint64_t spud = arg(argc, argv, "+spudma=", 0); if (spud && cyc == t_run + spud) { T->u_sb__DOT__istnrm |= 1u << 15; printf("%11llu the end of a sound-RAM DMA is raised (ISTNRM 15)\n", (unsigned long long)cyc); } }
         if (cyc == t_run + rdat) { T->u_sb__DOT__istnrm |= 7; printf("%11llu the end of the snapshot's render is raised (ISTNRM 7)\n", (unsigned long long)cyc); }
         // the CPU: retired instructions and their program counters
+        if (getenv("MAPLE_LOG")) {                    // MAPLE_LOG=1: each request the Maple host evaluates and the header word of its answer
+            static int pst = 0, pwq = 0; static long nml = 0; int st = S->u_maple__DOT__st;
+            if (st == 8 && pst != 8 && nml < 2000) { nml++; printf("%11llu MAPLE cmd %02x to %02x from %02x plen %u port0 %d fn %x par1 %08x fmt %d pc %08x\n", (unsigned long long)cyc, (unsigned)(S->u_maple__DOT__hdr & 0xFF), (unsigned)((S->u_maple__DOT__hdr >> 8) & 0xFF), (unsigned)((S->u_maple__DOT__hdr >> 16) & 0xFF), (unsigned)S->u_maple__DOT__plen, (int)S->u_maple__DOT__portz, (unsigned)S->u_maple__DOT__fn, (unsigned)S->u_maple__DOT__par1, (int)S->u_maple__DOT__fmt_ok, pc); }
+            int wq = S->u_maple__DOT__wq && !S->u_maple__DOT__w_aux && S->u_maple__DOT__wsrc == 0 && S->u_maple__DOT__wi == 1;
+            if (wq && !pwq && nml < 2000) printf("%11llu MAPLE answer header %08x kind %u len %u\n", (unsigned long long)cyc, (unsigned)S->u_maple__DOT__wd, (unsigned)S->u_maple__DOT__r_kind, (unsigned)S->u_maple__DOT__r_len);
+            pwq = wq; pst = st;
+            static int pstart = 0; int sv = S->u_maple__DOT__start;
+            if (sv && !pstart) {                          // the descriptors of the list that starts (main RAM, from the DMA address)
+                uint32_t a = ((uint32_t)S->u_maple__DOT__dma_addr << 2) & 0xFFFFFF; printf("%11llu MAPLE-DMA start at %06x:", (unsigned long long)cyc, a);
+                for (int i = 0; i < 40; i++) { uint32_t w = 0; for (int b = 3; b >= 0; b--) w = w << 8 | chip.rd8_main(a + 4 * i + b); printf(" %08x", w); }
+                printf("\n");
+            }
+            pstart = sv;
+        }
         if (m->ret_n) { { static FILE *ptf = nullptr; static uint64_t ptn = 0, ptmax = arg(argc, argv, "+pctracen=", 0); static std::string ptn_ = sarg(argc, argv, "+pctrace=", "");   // +pctrace=<file> +pctracen=N: the first N game pcs (>= 0x8c000000), 32-bit words
             if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
           pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }

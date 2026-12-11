@@ -128,3 +128,12 @@ Synthesis (`tools/area_prof.sh`, map only, the nightly configuration; the totals
 | `night` a20133d | 27,279 | 23,498 |
 | + card + flash save (default of this branch) | 27,403 (+124) | 23,480 (-18) |
 | `VMU_OFF`: flash save only | 27,161 (-118) | 23,419 (-79) |
+
+## ChuChu Rocket! "No VMU found" (2026-12-11, branch `vmu-debug`)
+
+Cause: the Maple host ended the command list at any descriptor word with bit 9 set. ChuChu's list (seen in the reference emulator and in a snapshot of the game
+on this RTL) is `[cmd 9 to 0x20] [5 words 0x00000700 (pattern 7, NOP)] [cmd 1 to 0x01] [cmd 1 to port B, C, D (last)]`: the host stopped at the first NOP, so
+the card (and ports B-D) never got the device request and the game found no memory card. Fix in `dc_maple.sv` and `dc_maple_ctl.sv`: a descriptor with pattern
+(10:8) other than 0 is one word, nothing is sent, the next descriptor is the next word, and the list ends only at bit 31. Verified: `make maple` seeds 1-10 (new
+"game probe" part: lone words between frames, a list ending in a lone word, noisy and blank 0xFF card); the same bench fails 12 checks on the old RTL; the ChuChu
+snapshot (`tb_snap` `MAPLE_LOG=1` now prints each request, its answer's header word and the descriptors of each list) answers `cmd 1 to 0x01` with `0x1c010005`.

@@ -26,8 +26,10 @@ Not built: 0x84, 0x88, 0xE8 (not in the sources read), the light gun, the V-blan
 is written as soon as the host side has read the frame), CRC, ports B-D and sub-peripherals (a frame to them gets
 0xFFFFFFFF, "no response"). The DMA end is ISTNRM bit 12 (`ASIC_EVT_MAPLE_DMA` 0x000C); bit 13 (error) is never raised.
 
-**Descriptor** (little-endian words): word 0 = parameter words (7:0), port (17:16), GUN (9: a lone word, nothing sent; bit
-position taken from KallistiOS's `0x200 | port << 16`), last (31); word 1 = result address; word 2 = frame header (command 7:0,
+**Descriptor** (little-endian words): word 0 = parameter words (7:0), port (17:16), pattern (10:8: 0 = a frame; any other
+value is a lone word, nothing sent, and the next descriptor is the next word: NOP 7 (games put five of them between frames: ChuChu Rocket!), the light gun's 2 and 3,
+reset 4; the list goes on unless bit 31 is set, as in the reference emulator; before 2026-12-11 a pattern with bit 9 set ended the list, so the frames after a NOP were
+never sent and a game's memory card probe never reached the card), last (31); word 1 = result address; word 2 = frame header (command 7:0,
 recipient 15:8, sender 23:16, parameter words 31:24); then the parameter words. The answer (recipient = the request's sender,
 sender = the unit's address): header word `{words, sender, recipient, code}` then data.
 
