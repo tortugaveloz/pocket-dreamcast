@@ -99,3 +99,94 @@ The CPU netlist is unchanged. From the worktree:
     AUDIO=1 MACROS_DROP="TC_BLK" MACROS_ADD="VMEM_OLD RING_LEAN" VQM_REUSE=/tmp/dc-ringdpad-timing-vqm/sh4_cpu.vqm tools/prof_fit.sh chuchu "NODIV4 NOPREF NOFPUOV" 841 842 843 844
 
 Timing risk to look at: `gpu_ta`'s `nb_ok` (adder + compare, one mux level more in front) and `kill_box` (17-bit compare, one mux level).
+
+## 8. A full pool degrades, it does not lose the end of the picture (2026-12-11, branch `chuchu2`)
+
+Report from the Pocket with the pool kit: the mice are back, but in the heavy pictures the cursor and the mouse at the bottom right blink. The
+pool of section 3 is 855,168 bytes whatever the game sized (6,681 records less the object lists' blocks), and **the heavy pictures need more**.
+
+### 8.1 The count (frame bench `tb_frame`, release configuration, TA stream only; `tools/pool_table.sh`)
+
+The stress test is Puzzle 1P, **stage 8 "Lots of mice"** (about 70 mice standing; Flycast snapshots `~/dc-capture/gfly/chu4`, stage 8 reached with
+`xdotool`: Start, VMU A1, Down x3 + A (Puzzle), Down Right Right + A (stage 8); `tb_snap +cap=` with `+cycles=6000000`: a picture of this size
+needs more than 2.7 M clocks to reach its STARTRENDER). Flycast's own per-picture count: 417,600 bytes of TA stream a picture (13,050 bursts)
+against 338,912 for stage 1.
+
+| picture | triangles | records stored before | dropped at the limit before | record bytes + object-list bytes | pool | margin |
+|---|---|---|---|---|---|---|
+| stage 1, snapshot 60 | 6,642 | 6,485 | 7 | 830,080 + 25,088 | 855,168 | 0 (full) |
+| stage 1, 70 | 6,649 | 6,484 | 4 | 829,952 + 25,216 | 855,168 | 0 |
+| stage 1, 75 | 6,648 | 6,483 | 5 | 829,824 + 25,344 | 855,168 | 0 |
+| stage 1, 80 | 6,653 | 6,482 | 4 | 829,696 + 25,472 | 855,168 | 0 |
+| stage 1, 88 (the worst) | 6,651 | 6,481 | 10 | 829,568 + 25,600 | 855,168 | 0 |
+| stage 1, 95 (mice running) | 5,686 | 5,472 | 0 | 700,416 + 22,016 | 855,168 | 132,736 |
+| **stage 8, 25 (standing)** | **8,136** | **6,465** | **1,479** | 827,520 + 27,648 | 855,168 | 0 |
+| **stage 8, 32 (standing)** | **8,146** | **6,464** | **1,529** | n/a | 855,168 | 0 |
+| 4P battle demo, 10 | 7,462 | 6,462 | 672 | 827,136 + 28,032 | 855,168 | 0 |
+| 4P battle demo, 13 | 7,691 | 6,460 | 972 | 826,880 + 28,288 | 855,168 | 0 |
+
+What a picture needs with no limit at all (`tools/ta_nolimit.py`: the records go to a hole of the capture's video memory, the pool is off): stage 1 (88)
+**6,491 records, 856,448 bytes with the lists' blocks** (1,280 bytes, 10 records, over the pool: the blink of the cursor, which is the last triangles of
+the translucent list, 496 records in this picture); stage 8 **7,889 records (7,241 opaque, 648 translucent), 1,041,792 bytes** (186,624 bytes, 22 %, over
+the pool: the whole translucent layer, the side panel, the cursor and about 1,200 opaque triangles are lost; the picture differs from the no-limit
+one in 12,599 of 76,800 pixels). The pictures of the game are fixed from the moment the board is shown (the ChuChu stream is 417 - 419 KB for the
+whole of the 70 s the mice stand and run), so the demand does not vary from frame to frame: the blink is the pool being exactly full and the last
+triangles being in or out as the mice animate (records 6,481 - 6,485 stored of the 6,491 wanted).
+
+### 8.2 What was not done, and why
+
+* **A smaller record.** The fields of a triangle are 64 bits of words, 3 x 54 bits of plane parameters (+ 30 bits of the sprite corners), 14 bits of
+  flags and 3 x 50 bits of texture planes, 64 bits of colours, 3 x 36 bits of colour differences and the ISP's 240 bits (`eb` in `gpu_ta.sv`): about 870 of
+  the 1,024 bits of the record. Packed perfectly the record is 15 beats (120 bytes: +6 %); 112 bytes (drop the two offset-colour beats, which would
+  make the record's size depend on the polygon: the walker's tag, the front's addresses and the 32-byte alignment of the bursts all assume a fixed 128)
+  gives 7,636 records, **less than stage 8's 7,889**; 96 bytes (8,908 records) would have to move plane arithmetic from the TA into the TSP front. None
+  of these is a change that the area budget of the fit (+10 ALUT) allows, and none alone makes stage 8 fit.
+* **More memory.** The game's two areas are the only memory the TA may use without trampling a texture: the 256-byte gap and the rounding of
+  `TA_ISP_BASE` are 2 records. In the captures video memory has holes (0x160000 - 0x200000, 0x560000 - 0x68ffff, the other buffer set's area while the
+  frame is rendered), but they are the game's free memory at that moment, not a layout rule.
+* **The ISP / TSP parameter overflow interrupt.** The core raises no error interrupt for a full pool (`sb_err_in` is tied to 0). The Holly ISTERR
+  bit of that event is not confirmed by a public source (`docs/soc.md`), and ChuChu does not use it; not added.
+* **A reserve for the translucent list** (stop the opaque list early to keep room for what follows): the translucent list is 496 - 648 records
+  here, so a reserve big enough to keep the cursor takes about as many opaque triangles as the 10 it saves.
+
+### 8.3 What was done: the graceful overflow (`ov_lvl`, `gpu_ta.sv`)
+
+The mice are about 20 x 20 pixels at 320 x 240 and 145 triangles: more than half of the stored triangles have a pixel box of 8 pixels or less (stage 8:
+box of 1 pixel 338, 2 pixels 1,028, 3 - 4 1,657, 5 - 8 1,906 of 7,889; the determinant's exponent `ed`, which the TA computes anyway, follows the box:
+`ed` <= -17 is a triangle of about 2 pixels, <= -16 of about 4, <= -15 of about 8). Dropping the smallest of them near the pool's end costs a few
+pixels, dropping the last mouse costs the mouse.
+
+* A picture that hits the pool's limit (`ov_hit`: a triangle is dropped at `lim_i`) raises the **level** (`ov_lvl`, 0 .. 3) of the next pictures at their
+  `TA_LIST_INIT`. A picture whose zone saw no drop lowers it, one whose zone dropped something keeps it. A picture that fits at level 0 never changes
+  anything (the whole logic is behind `zone_r`, which is 0 at level 0).
+* At level 1 / 2 / 3 the **zone** is the last 256 / 512 / 1,024 records of the pool (in 256-record steps below the lists' lowest block: `itp[16:8] + k >=
+  next_opb[20:13]`, k = 1, 2, 4) and the triangles with `ed` <= -17 / -16 / -15 are not stored in it (`soft_kill`, part of `kill`, as any culled
+  triangle). Modifier-volume lists and layouts that are not the Katana pool keep the game's own limits and are never touched.
+* Cost: `gpu_ta` +25 ALUT, +6 registers (`quartus_map`, `tools/blk_map.sh gpu_ta MODVOL=0`: 2,826 -> 2,851 ALUT, 1,751 -> 1,757 registers);
+  `gpu_top` (`L=1 MODVOL=0 YUV=2`): 11,139 -> 11,129 ALUT, 12,410 -> 12,416 registers (the map moved other logic by more than the change adds).
+
+Result (frame bench, 4 pictures one after the other from level 0: the level and the stored records of the last; `PASSES=4`):
+
+| picture | before: stored / dropped | after: stored / dropped | level | pixels that differ from the no-limit picture before -> after |
+|---|---|---|---|---|
+| stage 1, 88 (worst) | 6,481 / 10 | 6,368 / 0 | 1 | 363 -> 29 of 76,800 |
+| stage 1, 60 / 70 / 75 / 80 | 6,485 / 7 ... 6,482 / 4 | 6,368 ... 6,361 / 0 | 1 | |
+| **stage 8, 25** | 6,465 / 1,479 | 5,757 / 0 | 3 | **12,599 -> 221** |
+| stage 8, 32 | 6,464 / 1,529 | 5,771 / 0 | 3 | (no free hole for the reference: its frame buffer is at 0x600000) |
+| 4P battle demo, 10 / 13 | 6,462 / 672, 6,460 / 972 | 6,376 / 0, 5,890 / 0 | 2, 3 | |
+
+(Level 3 drops 2,132 of stage 8's 7,889 triangles, 27 %, and leaves 730 records of the pool unused; level 2 alone (512 records, `ed` <= -16) still drops
+767 at the limit and level 1 1,348, so the escalation to 3 is needed.) The first picture of a heavy scene still loses its end (the level goes up one
+picture at a time); stage 8 is at its level after 3 pictures, about 0.1 s.
+
+### 8.4 Verification
+
+* Stage 1 (88) and stage 8 (25) replayed on the frame bench against the picture with no limit (`tools/ta_nolimit.py`): **no object lost**, triangles
+  in 6,651 / 8,136, records stored 6,368 / 5,757 (the difference to 6,491 / 7,889 is the dropped small triangles, counted by `soft_zone_seen`), the
+  differing pixels above.
+* `make ta` / `tan` (the model has no soft zone: built with `OV_SOFT=0`): seeds 1 - 12 PASS; `make tas` (`OV_SOFT=1`, the chip's): seeds 1 - 24 PASS;
+  `gputn` `+ta=1 +walker=1` seeds 1 - 10 PASS.
+* Jet Set Radio, snapshot 13 (`~/dc-capture/jsr/cap13.pic1`, 114,736 TA beats): the whole of video memory after the picture is byte-identical to the tree
+  before.
+* Not run: the BIOS boot (nothing in it reaches a limit: level 0), the CPU regression (no CPU change), a Quartus fit.
+
