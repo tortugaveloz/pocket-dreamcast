@@ -10,7 +10,7 @@ fatter than the original's. Not a GPU cut.** Fix: the two areas of a frame share
 ## 1. How it was found
 
 * Flycast (`~/dc-capture/fcp`, the patched interpreter of `tools/flycast_snap.patch`, USA boot ROM and flash of `~/dc-capture/xdg`) played
-  with the keyboard to Puzzle / 1P / stage 1 (`/tmp/claude-1000/cc.sh`-style `xdotool`: Return = Start, x = A, d = Y, v = R trigger,
+  with the keyboard to Puzzle / 1P / stage 1 (`xdotool` key presses: Return = Start, x = A, d = Y, v = R trigger,
   c = B; a VMU in slot 1 is needed, the game asks for one first), `GP_DUMP_T` every 2 s of console time: `~/dc-capture/gfly/chu2/snapN`
   (N = 0..103; the board with the 40 mice standing: N 55 - 90, running: N 91 - 103).
 * The whole-system RTL simulation (`sim/soc` `make snap`, the release macros plus `VMEM_OLD RING_LEAN`, without `TC_BLK`; stubs by

@@ -22,3 +22,33 @@ After: `fres` is the OR of the operand terms (a & b, a | b, ... one per op) each
 the other group (`e.rs[1]`, `e.rs[2]`) enter the ALU and gate `res_shd` / `res_oth`, so `w0d = (rs0 & sum) | shd | oth`. `tools/alu_eq.sh` (new, `sim/alu/tb_alu.sv`): the ALU against the revision before with every output: 4 M vectors, a mutation of the fill mask and one of XTRCT / SWAPW are caught.
 Post-map, carry chains left out: worst path to `m_p0.data` 2.355 -> 3.069 (the slowest is now the fill path, 5 LUTs from the register), combinational ALUTs 7,635 -> 7,527 (-108).
 Two other forms of the shifter were tried and dropped (a logical shift with the sign fill ORed last through a thermometer mask, hand-written 4-way stages): the mapper's own `>>>` barrel is two LUT levels, the rewrites four.
+
+## 3. byp without x_start (cdb9617)
+
+Seen in the first fits of 1 + 2 (seed 626, -0.505): `x_cnt -> x_busy / x_start decode -> dr_xflush (fo 60) -> byp (fo 38) -> dq_load_nx -> fpc~6 -> fpc`. `byp` (the first halfword of a response goes
+straight to DQ) went through `resp_ok`, which includes `~x_start`. Every use of `byp` is where x_start is dealt with by its own term or an earlier branch (`dq_load` has `~x_start`; `dq_load_nx`, `ld_ir`, `ld_pz` are
+used in the branches after the `if (x_start)`), so `byp` is formed without it. Same values wherever they are used.
+
+## 4. x_busy and x_fire as registers (35711d0)
+
+`x_busy = (x_cnt != 0)` and `x_fire = (x_cnt == 1)` were decodes (fan-out 21 and 13 in the fits, first hop 1.4 - 1.7 ns) in front of `x_start`, the redirect priority (`tgt_f`, `fe_dg`, `fe_fast_a`) and the issue cone
+(`dt_r`, `k0`, `kd`). `x_busy_q <= x_start | (x_cnt == 2)`, `x_fire_q <= (x_cnt == 2)`: +2 registers; a VERILATOR check against `x_cnt`.
+
+## 5. hz_cr a clock ahead (a9d139a)
+
+`stall` contained `hz_cr = |(ib0.crm & (cr_w_e | cr_w_m))`, a 12-bit AND-OR (two LUT levels) behind registers. As `hz_ld_q` / `shd_a_q`: the same value is formed one clock ahead from what ib0, EX and MEM
+will hold (`dec_take ? d_ent.crm : ib0.crm` against `iss`-gated `cr_wmask(u)` and the MEM-bound `e.cwm`), the late `dec_take` / `iss` choose. +1 register, a VERILATOR check against the combinational value.
+
+Verification of 3 - 5 (each commit separately, `tools/regress.sh` full with `FIPR_SER=1` and `+define+FPUSHARE +define+FPUOV`): REGRESSION PASS; BIOS boot 8 M clocks: log byte-identical; JSR bench: build phase unchanged.
+
+## Fits
+
+The complete configuration of `tools/nightly.env` (CDDA, TA_SPILL, PADS=4 and its sharing macros; CPU with FPUSHARE FPUOV), seed 626:
+
+| revision | worst setup slack | ALMs |
+|---|---|---|
+| before the CPU timing commits (8fa9d1a) | -0.157 ns | |
+| 4b5b542 + 793cb93 (changes 1 + 2) | -0.505 ns (fpc via byp / x_cnt) | 18,024 |
+| + cdb9617, 35711d0, a9d139a (changes 3 - 5) | **+0.053 ns, clean in all 16 analyses** (cpu>cpu +0.174, cpu>rest +0.269) | 18,138 (98 %) |
+
+That is the fit of `tools/nightly.env` (2026-12-11, Quartus Prime 25.1; Lite and Standard give identical fits). The ALM count falls by 100 - 500 against the baseline of the same seeds (the AND-OR ALU: -108 ALUTs at map level).

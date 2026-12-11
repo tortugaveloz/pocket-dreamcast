@@ -137,7 +137,7 @@ sample count over 10 s, DC and full-scale inputs (no overflow), mutations on the
 
 ## 6. The APF top level
 
-Files of a Pocket core (all but the SoC are the framework's and MIRLO64's, MIT, already in `/home/dcampora/projects/MIRLO64-clean`):
+Files of a Pocket core (all but the SoC are the framework's and MIRLO64's, MIT, already in the MIRLO64 repository):
 
 | File | Source | Dreamcast change |
 |---|---|---|
