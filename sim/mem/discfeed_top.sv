@@ -16,15 +16,13 @@ module discfeed_top (
     output wire        gen_wr, output wire [23:2] gen_word, output wire [31:0] gen_data,
     output reg         c_valid,              // (clk_74a) a command was issued: its fields
     output reg  [31:0] nfail,
-    output reg  [15:0] c_id, output reg [31:0] c_off, output reg [31:0] c_addr, output reg [31:0] c_len,
-    output reg         c_pt_on, output reg [31:0] c_pt_addr, output reg [31:0] c_pt_new
+    output reg  [15:0] c_id, output reg [31:0] c_off, output reg [31:0] c_addr, output reg [31:0] c_len
 );
     wire        t_read; wire [15:0] t_id; wire [31:0] t_off, t_addr, t_len;
     reg         t_done = 1'b0; reg [2:0] t_err = 3'd0;
     reg         ld_idle = 1'b1;
     dc_discfeed u_f (.clk, .rst, .clk_74a, .disc_req, .disc_fad, .disc_cnt, .disc_done, .disc_present, .ld_idle, .info_tgl,
-                     .t_read, .t_id, .t_off, .t_addr, .t_len, .t_done, .t_err, .br_wr, .br_addr, .br_data, .gen_wr, .gen_word, .gen_data, .pt_on, .pt_word, .pt_old(), .pt_new, .dbg());
-    wire pt_on; wire [23:2] pt_word; wire [31:0] pt_new;
+                     .t_read, .t_id, .t_off, .t_addr, .t_len, .t_done, .t_err, .br_wr, .br_addr, .br_data, .gen_wr, .gen_word, .gen_data, .dbg());
     // the bridge model
     reg         rd1 = 1'b0, queued = 1'b0, busy = 1'b0;
     reg  [9:0]  cnt = '0;
@@ -35,7 +33,7 @@ module discfeed_top (
         if (t_read && !rd1) queued <= 1'b1;
         if (queued && !busy) begin
             queued <= 1'b0; busy <= 1'b1; cnt <= 10'd20 + {2'b0, rnd[7:0]}; will_err <= errs && rnd[12:8] == 5'd0;
-            c_valid <= 1'b1; c_pt_on <= pt_on; c_pt_addr <= {8'd0, pt_word, 2'b00}; c_pt_new <= pt_new; c_id <= t_id; c_off <= t_off; c_addr <= t_addr; c_len <= t_len;
+            c_valid <= 1'b1; c_id <= t_id; c_off <= t_off; c_addr <= t_addr; c_len <= t_len;
             t_done <= 1'b0; t_err <= 3'd0;
         end
         if (busy) begin

@@ -21,9 +21,6 @@ int main(int argc, char **argv)
     // time in ps: clk 10000, clk_74a 13468
     long t_sys = 0, t_br = 0; bool clk = 0, c74 = 0;
     t->rst = 1; t->bridge_wr = 0; t->ld_ready = 0;
-    // a runtime disc patch (dc_discfeed): aux word PW written with PO becomes PN; other values, the main RAM's word, other words stay
-    const uint32_t PW = 0x123450, PO = 0xDEADBEEF, PN = 0x0BADF00D; long npt = 0;
-    t->pt_on = 1; t->pt_word = PW >> 2; t->pt_old = PO; t->pt_new = PN;
     int pending = 0; uint32_t a = 0, d = 0;
     long total_words = 40000, sent = 0; int hold = 0;
     long end = 0;
@@ -52,11 +49,10 @@ int main(int argc, char **argv)
                     a = in_win ? ((R(2) << 24) | (R(1 << 22) << 2)) : (R(2) ? ((1 + R(15)) << 28 | R(1 << 20) << 2) : ((1 + R(7)) << 25 | R(1 << 20) << 2));
                     if (in_win && R(4) == 0) a = (a & ~0xFFFu) | (R(1024) << 2);          // a burst of neighbours
                     d = (uint32_t)rng();
-                    if (in_win && R(40) == 0) { a = (R(2) << 24) | PW; d = R(2) ? PO : PO ^ (1u << R(32)); }
                     t->bridge_addr = a; t->bridge_wr_data = d; t->bridge_wr = 1; hold = 1 + R(2); sent++;
                     if ((a >> 28) == 0 && ((a >> 25) & 7) == 0) {
                         auto &m = (a >> 24) & 1 ? want_main : want_aux;
-                        uint32_t dw = (!((a >> 24) & 1) && (a & 0xFFFFFC) == PW && d == PO) ? PN : d; if (dw != d) npt++;
+                        uint32_t dw = d;
                         for (int i = 0; i < 4; i++) m[(a & 0xFFFFFF & ~3u) + i] = (dw >> (8 * i)) & 0xff;
                         nw++;
                     }
@@ -126,6 +122,6 @@ int main(int argc, char **argv)
     if (want_aux != got_aux) { errors++; printf("aux space differs\n"); }
     if (want_main != got_main) { errors++; printf("main RAM differs\n"); }
     if (!t->idle) { errors++; printf("not idle at the end\n"); }
-    printf("seed %llu: %ld words sent, %ld in the window (%ld patched), %ld beats; %ld bridge reads (the longest answer %ld clocks), errors %ld\n%s\n", (unsigned long long)seed, sent, nw, npt, nb, nrd, lat_max, errors, errors ? "FAIL" : "PASS");
+    printf("seed %llu: %ld words sent, %ld in the window, %ld beats; %ld bridge reads (the longest answer %ld clocks), errors %ld\n%s\n", (unsigned long long)seed, sent, nw, nb, nrd, lat_max, errors, errors ? "FAIL" : "PASS");
     return errors ? 1 : 0;
 }

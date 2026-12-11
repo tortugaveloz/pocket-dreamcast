@@ -25,11 +25,6 @@ module dc_loader (
     output logic [7:0]  ld_be,
     input  wire         ld_ready,
     output wire         idle,
-    // a runtime disc patch (dc_discfeed, clk): the aux space's word pt_word, when it comes with the value pt_old, is written as pt_new
-    input  wire         pt_on,
-    input  wire  [23:2] pt_word,
-    input  wire  [31:0] pt_old,
-    input  wire  [31:0] pt_new,
     // words written for the bridge (dc_discfeed's information block made from a track table, clk_74a): an aux-space word, one a clock at most
     input  wire         gen_wr,
     input  wire  [23:2] gen_word,
@@ -52,10 +47,7 @@ module dc_loader (
     logic [54:0] q;
     logic        empty;
     wire         r_en = !empty && (!ld_req || ld_ready);
-    // the patch is applied on the bridge's side (74 MHz, a long clock): pt_* are the system clock's but hold still while a disc command's words come
-    wire         pmatch = pt_on && !bridge_addr[24] && bridge_addr[23:2] == pt_word && bridge_wr_data == pt_old;
-    wire  [31:0] w_word = pmatch ? pt_new : bridge_wr_data;
-    wire  [54:0] w_data = b_en ? {bridge_addr[24], bridge_addr[23:2], w_word} : {1'b0, gen_word, gen_data};
+    wire  [54:0] w_data = b_en ? {bridge_addr[24], bridge_addr[23:2], bridge_wr_data} : {1'b0, gen_word, gen_data};
     afifo #(.W(55), .AW(10)) u_fifo (.wclk(clk_74a), .wrst(1'b0), .w_en, .w_data, .w_level,
                                     .rclk(clk), .rrst(rst), .r_en, .r_data(q), .r_empty(empty));
     always_ff @(posedge clk) begin

@@ -19,7 +19,7 @@ Branch `ports` (from `night-final` 992a8ad), 2026-12-11. Nothing pushed.
 * `pocket/target/core_top.sv`: `ifdef PADS` instantiates `dc_padport` for cont2 .. cont(PADS) and passes `px_dat` / `px_conn` to `dc_pocket` -> `dc_sys` -> `dc_maple`; without the macro the new inputs are tied to 0
   (and disappear in synthesis). Port A's chain is untouched.
 * `rtl/soc/dc_sys.sv`, `rtl/soc/dc_pocket.sv`: the two new ports. `tools/macros.sh`, `docs/macros.md`, `docs/periph.md`: the macro.
-* **Not built:** `VMU_OFF` with `PADS` (`dc_maple_ctl.sv` has port A alone; the macros do not combine). FORCE240 and the card stay on port A.
+* **Not built:** `VMU_OFF` with `PADS` (`dc_maple_ctl.sv` has port A alone; the macros do not combine). The card stays on port A.
 
 Choice 1 (macro `PADS` alone): **one `dc_padport` (synchroniser + `dc_padmap` + registers) per port**. Choice 2 (second round, 2026-12-11, asked for by the user to save area):
 **`PADS_SHARE`, one `dc_padshare` for all of them**, see the next section. Both were built and measured.
@@ -96,7 +96,7 @@ The whole-design totals have a noise of about +-25 ALUTs (a changed neighbour mo
   A request while another is in flight waits for the acknowledge (the port register never moves while the clk_74a side may read it); `valid` falls at the start of a request and rises only for the word of the latest request: a stale acknowledge cannot validate a newer request.
   Latency (bench, with late bits): request -> valid at most **190 ns**; the Maple answer is decided about 30+ clocks after the request anyway.
 * Registers in clk_74a: 2 sync + 1 edge + the word (31 with `TRIG_BIN`) + the toggle; in clk: the 2 + 1 acknowledge flip-flops, the pending / issue flags, the port, the copy of the word (31): **78 registers and 122 ALUTs (57 of them `dc_padmap`)** in all, against 260 / 147 of `dc_padshare`.
-* Limits: with `PADS_A` the `FORCE240` hack (it ORs Start / L into port A's `pad_*` before `dc_maple`) does not reach port A; the second stick is fixed at 0x80 for pulled ports (the Pocket has none; `dc_padshare` is the same).
+* Limits: the second stick is fixed at 0x80 for pulled ports (the Pocket has none; `dc_padshare` is the same).
 
 Verification: `sim/pad/tb_padpull.cpp` (`tools/padshare_check.sh`): two unrelated clocks, random controllers that change their inputs every 20-420 ns, requests from back to back (10 ns) to 800 ns apart, a random set of the request toggle, acknowledge toggle and returned word's bits
 caught one clock late at every clock (never two in a row): 10,642 requests, 316,000 words checked, 0 failures (valid low the clock after a start; the word is that of the last request's port and of some value the inputs had since the request; every request answered within 400 ns). **Mutations that must fail, and do:**
@@ -170,5 +170,5 @@ and +150 in the fit: the fitter's packing of the registers (many are alone in an
 * A frame to a pulled port waits in `M_EVAL` for `pl_valid`; if the clk_74a side stopped (the APF clock is always running) the Maple DMA would hang. In the bench the answer always arrives before the frame needs it.
 * The handshake is proven in the bench's model (flip-flops that resolve a clock late, never twice running), by the three mutations above, and by construction (a toggle protocol: data is read only after its acknowledge has crossed, and does not move until the next request).
   It is not proven for metastability beyond the 2-flip-flop synchronisers (the same standard as the existing `synch_3`); the timing analyser does not time clk <-> clk_74a paths (`core_constraints.sdc` declares the clocks asynchronous).
-* `FORCE240` and `PADS_PULL` + `PADS_A`: port A's buttons come from the APF side; the hack's Start / L is not added. `sim/soc/tb_soc.cpp` with `-CFLAGS -DPULLSYS` stands in for `dc_padpull` in the whole-console smoke test (port A's condition goes through the stand-in: PASS).
+* `PADS_PULL` + `PADS_A`: port A's buttons come from the APF side. `sim/soc/tb_soc.cpp` with `-CFLAGS -DPULLSYS` stands in for `dc_padpull` in the whole-console smoke test (port A's condition goes through the stand-in: PASS).
 * Not tested on the Pocket.

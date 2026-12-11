@@ -196,9 +196,6 @@ int main(int argc, char **argv)
             static uint32_t pvq[6] = {0}; const char *nm[6] = {"VO_CONTROL/SPG_LOAD?", "", "", "", "", ""}; (void)nm;
             static const char *nmw[6] = {"SPG_LOAD", "VO_CONTROL", "SPG_CONTROL", "FB_R_SOF1", "FB_R_SIZE", "FB_R_CTRL"};
             for (int w = 0; w < 6; w++) { uint32_t v = m->dbg_h[w]; if (v != pvq[w]) { pvq[w] = v; if (w != 3) printf("%11llu PV %s %08x pc %08x\n", (unsigned long long)cyc, nmw[w], v, pc); } }
-#ifdef FORCE240
-            static int fh = -1; int h = R->f240_hold; if (h != fh) { fh = h; printf("%11llu FORCE240 hold %d\n", (unsigned long long)cyc, h); }
-#endif
         }
         if (getenv("MAPLE_LOG")) {                    // MAPLE_LOG=1: each request the Maple host evaluates (command, recipient, sender) and whether the card's format ran
             static int pst = 0; static long nml = 0; int st = R->u_maple__DOT__st;

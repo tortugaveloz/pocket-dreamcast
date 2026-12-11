@@ -53,11 +53,6 @@ module dc_discfeed #(
     output logic        gen_wr,
     output logic [23:2] gen_word,
     output logic [31:0] gen_data,
-    // runtime disc patches: while a command's sectors hold a patched word, its place in the ring and its old and new values (to dc_loader)
-    output logic        pt_on,
-    output wire  [23:2] pt_word,
-    output wire  [31:0] pt_old,
-    output wire  [31:0] pt_new,
     output wire  [15:0] dbg,                    // observation: {disc present, job state, command state, last failed, commands issued (up to 127)}
     output wire  [95:0] dbg2                    // observation (DBG_OVERLAY=1): {the table flags and write counts (32), the last write outside the loader's window: address (32), data (32)}
 );
@@ -125,28 +120,6 @@ module dc_discfeed #(
     logic        fin_sync, err_sync;
     synch_3 #(.WIDTH(2)) u_fin ({fin_err, fin}, {err_sync, fin_sync}, clk);
 
-    // ------------------------------------------------------------------------------------------ the patches
-    // A game that picks 240p only when buttons are held at boot gets it without them: one word of the disc's data, recognised by its
-    // sector (FAD), its place in the raw sector (bytes, a multiple of 4) and its old value (the file's bytes in order, little-endian: an
-    // image of another region or version, where the word differs, is left alone), is replaced as the sector reaches the ring.
-    //   Street Fighter III 3rd Strike (USA): the pad read at the Capcom logo (8cb2977a) takes the 240p mode (4) as if Start+L were held:
-    //   8cb29796 `mov.w @(disp,pc),r3` -> `bra 8cb297ba` (its delay slot, `tst r7,r3`, is harmless)
-    localparam int NP = 1;
-    localparam logic [23:0] P_FAD [NP] = '{24'd547835};
-    localparam logic [11:0] P_OFF [NP] = '{12'd1956};
-    localparam logic [31:0] P_OLD [NP] = '{32'h93192560};
-    localparam logic [31:0] P_NEW [NP] = '{32'hA0102560};
-
-    logic [$clog2(NP+1)-1:0] pidx;              // the patch in this command (its word's place, old and new values are constants of the table)
-    function automatic logic [23:2] pword(input int i);
-        logic [31:0] a;
-        a = RING + x2352({22'd0, P_FAD[i][9:0]}) + {20'd0, P_OFF[i]};
-        return a[23:2];
-    endfunction
-    assign pt_word = pword(int'(pidx) % NP);
-    assign pt_old = P_OLD[int'(pidx) % NP];
-    assign pt_new = P_NEW[int'(pidx) % NP];
-
     // ------------------------------------------------------------------------------------------ clk: the job
     typedef enum logic [3:0] { J_IDLE, J_SECT, J_MUL, J_RUN, J_WFALL, J_DRAIN, J_FIND, J_FCHK } jst_t;
     jst_t        jst;
@@ -177,7 +150,7 @@ module dc_discfeed #(
         case (jst)
             J_IDLE: begin
                 if (info_go) begin
-                    info_go <= 1'b0; disc_present <= 1'b0; is_info <= 1'b1; tries <= '0; pt_on <= 1'b0;
+                    info_go <= 1'b0; disc_present <= 1'b0; is_info <= 1'b1; tries <= '0;
                     j_gen_q <= 1'b1; go_q <= 1'b1; jst <= J_RUN;
                 end else if (disc_req) begin
                     if (disc_present && disc_cnt != 7'd0) begin fad <= disc_fad; left <= disc_cnt; is_info <= 1'b0; tries <= '0; jst <= J_SECT; end
@@ -208,11 +181,6 @@ module dc_discfeed #(
                 j_addr_q <= RING + x2352({22'd0, fad[9:0]});
                 j_len_q  <= x2352({25'd0, run});
                 go_q <= 1'b1; jst <= J_RUN;
-                pt_on <= 1'b0;
-                for (int i = 0; i < NP; i++)
-                    if (P_FAD[i] >= fad && P_FAD[i] - fad < 24'(run)) begin
-                        pt_on <= 1'b1; pidx <= i[$clog2(NP+1)-1:0];
-                    end
             end
             J_RUN: if (fin_sync) begin go_q <= 1'b0; bad <= err_sync; jst <= J_WFALL; end
             J_WFALL: if (!fin_sync) begin                                              // the 74 MHz side has seen `go` fall
@@ -229,7 +197,7 @@ module dc_discfeed #(
             end
             default: jst <= J_IDLE;
         endcase
-        if (rst) begin jst <= J_IDLE; go_q <= 1'b0; pt_on <= 1'b0; disc_present <= 1'b0; disc_done <= 1'b0; info_go <= 1'b0; end
+        if (rst) begin jst <= J_IDLE; go_q <= 1'b0; disc_present <= 1'b0; disc_done <= 1'b0; info_go <= 1'b0; end
     end
     logic [6:0] ncmd; logic go_p; logic bad_l;
     always_ff @(posedge clk) begin go_p <= go_q; if (go_q && !go_p && ncmd != 7'h7F) ncmd <= ncmd + 7'd1; if (fin_sync) bad_l <= err_sync; if (rst) begin ncmd <= '0; bad_l <= 1'b0; end end
