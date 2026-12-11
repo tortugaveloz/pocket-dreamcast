@@ -65,15 +65,16 @@ build_ta/tcache_sets: tcache_sets.cpp front_model.h
 TA = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_ta_pkg.sv ../../rtl/gpu/gpu_ta.sv
 ta: build_tart/Vgpu_ta
 build_tart/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
-	$(VERILATOR) $(VFLAGS) --top-module gpu_ta -GOV_SOFT=0 --Mdir build_tart $(TA) tb_ta.cpp
-# tas: the TA with the graceful overflow built in (OV_SOFT = 1, the chip's): the same bench passes on every stream that does not hit a limit (the model has no soft zone)
-tas: build_tas/Vgpu_ta
-build_tas/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
-	$(VERILATOR) $(VFLAGS) --top-module gpu_ta --Mdir build_tas $(TA) tb_ta.cpp
+	$(VERILATOR) $(VFLAGS) --top-module gpu_ta --Mdir build_tart $(TA) tb_ta.cpp
 # tan: the TA without modifier volumes (MODVOL = 0, as the Pocket builds it): the volume lists are lists of no blocks
 tan: build_tan/Vgpu_ta
 build_tan/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
-	$(VERILATOR) $(VFLAGS) --top-module gpu_ta -GOV_SOFT=0 -GMODVOL=0 -CFLAGS -DNOMODVOL --Mdir build_tan $(TA) tb_ta.cpp
+	$(VERILATOR) $(VFLAGS) --top-module gpu_ta -GMODVOL=0 -CFLAGS -DNOMODVOL --Mdir build_tan $(TA) tb_ta.cpp
+# tasp: the TA with the spill pool (TA_SPILL, docs/ta-spill.md; the pool of 2^SP bits records: 3 fills it in a short picture, 15 is the chip's) against the model with the same pool
+SP ?= 3
+tasp: build_tasp$(SP)/Vgpu_ta
+build_tasp$(SP)/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
+	$(VERILATOR) $(VFLAGS) +define+TA_SPILL --top-module gpu_ta -GSP_BITS=$(SP) -CFLAGS -DTA_SPILL -CFLAGS -DTA_SP_BITS=$(SP) --Mdir build_tasp$(SP) $(TA) tb_ta.cpp
 tatrace: $(TA) tb_ta.cpp ta_model.h
 	$(VERILATOR) $(VFLAGS) -DTA_TRACE --top-module gpu_ta --Mdir build_tatr $(TA) tb_ta.cpp
 

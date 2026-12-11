@@ -101,7 +101,12 @@ int main(int argc, char **argv) {
     int rdy = argc > 3 ? atoi(argv[3]) : 70, val = argc > 4 ? atoi(argv[4]) : 80;
     int perf = argc > 5 ? atoi(argv[5]) : 0;
     rng.seed(seed);
-    std::vector<uint8_t> mm(8 << 20), mr(8 << 20);
+#ifdef TA_SPILL
+    const uint32_t MEMSZ = 16u << 20;           // the spill pool is video memory addresses 0x800000 and up (docs/ta-spill.md)
+#else
+    const uint32_t MEMSZ = 8u << 20;
+#endif
+    std::vector<uint8_t> mm(MEMSZ), mr(MEMSZ);
     tam::TA m; m.mem = &mm;
 #ifdef NOMODVOL
     m.nomv = true;                              // (gpu_ta built with MODVOL = 0)
@@ -114,7 +119,7 @@ int main(int argc, char **argv) {
         d->eval();
         if (d->vm_req && d->vm_ready) {
             uint32_t a = (uint32_t)d->vm_addr << 3;
-            for (int b = 0; b < 8; b++) if ((d->vm_be >> b) & 1) mr[(a + b) & 0x7FFFFF] = (uint8_t)(d->vm_data >> (8 * b));
+            for (int b = 0; b < 8; b++) if ((d->vm_be >> b) & 1) mr[(a + b) & TA_MEM_MASK] = (uint8_t)(d->vm_data >> (8 * b));
         }
         for (int l = 0; l < 5; l++) if ((d->irq_list_end >> l) & 1) irq[l]++;
         if (d->busy) busy_clk++;
@@ -191,7 +196,7 @@ int main(int argc, char **argv) {
         if (guard >= 50000000) { printf("FAIL frame %d: the TA did not finish\n", f); fails++; }
         if (mm != mr) {
             fails++;
-            for (uint32_t a = 0; a < (8u << 20); a++) if (mm[a] != mr[a]) {
+            for (uint32_t a = 0; a < MEMSZ; a++) if (mm[a] != mr[a]) {
                 uint32_t w = a & ~7u; uint64_t x = 0, y = 0;
                 for (int b = 7; b >= 0; b--) { x = x << 8 | mm[w + b]; y = y << 8 | mr[w + b]; }
                 printf("FAIL frame %d: memory at %06x: model %016llx, RTL %016llx", f, w, (unsigned long long)x, (unsigned long long)y);
@@ -212,6 +217,9 @@ int main(int argc, char **argv) {
         (void)t0;
     }
     tris = (long)m.tris.size();
+#ifdef TA_SPILL
+    printf("tb_ta: %ld records went to the spill pool\n", m.spilled);
+#endif
     printf("tb_ta: %d frames, %ld triangles written, %ld dropped at a limit, %ld void entries (%ld of a triangle not kept), %ld clocks busy (%.1f a triangle): %s\n",
            frames, tris, m.dropped, m.voids, m.voids_nk, busy_clk, tris ? (double)busy_clk / tris : 0.0, fails ? "FAIL" : "PASS");
     delete d;

@@ -47,7 +47,7 @@ module gpu_olw #(
     output logic [6:0]  bg_bl,                  // use alpha, source factor, destination factor (TSP word 20, 31:29, 28:26)
     // ---- video memory read
     output logic        vm_req,
-    output logic [22:3] vm_addr,
+    output logic [23:3] vm_addr,
     output logic        vm_burst,
     input  logic        vm_ready,
     input  logic        vm_valid,
@@ -92,6 +92,13 @@ module gpu_olw #(
     logic [31:0] lw [8];                        // the list block
     logic [2:0]  li;
     logic [15:0] blk;
+`ifdef TA_SPILL
+    logic        bsp;                           // the record is in the spill pool, outside the game's video memory (entry bit 19; docs/ta-spill.md)
+    wire  [10:0] ctag_k = {bsp, blk[15:6]};     // the cache's tag: the record's block, whichever pool
+`else
+    wire  [9:0]  ctag_k = blk[15:6];
+`endif
+    localparam int CTW = $bits(ctag_k) + 1;
     logic [2:0]  pend;                          // ENDs whose pass has not ended in the ISP yet
     logic        more_r;
     logic [1:0]  bc;
@@ -122,14 +129,14 @@ module gpu_olw #(
     logic [8:0]  cd_ra;
     logic [63:0] cd_q;
     logic [5:0]  ct_ra;
-    logic [10:0] ct0_q, ct1_q;                          // {valid, block[15:6]}: the set is block[5:0] ^ block[11:6], so the low six bits follow from the set and the rest
+    logic [CTW-1:0] ct0_q, ct1_q;                       // {valid, block[15:6]}: the set is block[5:0] ^ block[11:6], so the low six bits follow from the set and the rest
     wire         cfill = RCACHE && st == W_TDAT && vm_valid;
     wire         ctag_w = RCACHE && st == W_TDAT && vm_valid && vm_last;
     wire         cswp = st == W_SWP;
     gpu_sdpram #(.W(64), .D(512)) u_cd (.clk, .we(cfill), .wa({cvic, cset, bc}), .wd(vm_data), .ra(cd_ra), .q(cd_q));
-    gpu_sdpram #(.W(11), .D(64)) u_ct0 (.clk, .we(cswp || (ctag_w && !cvic)), .wa(cswp ? csw : cset), .wd(cswp ? 11'd0 : {1'b1, cblk[15:6]}), .ra(ct_ra), .q(ct0_q));
-    gpu_sdpram #(.W(11), .D(64)) u_ct1 (.clk, .we(cswp || (ctag_w && cvic)), .wa(cswp ? csw : cset), .wd(cswp ? 11'd0 : {1'b1, cblk[15:6]}), .ra(ct_ra), .q(ct1_q));
-    wire         chit0 = ct0_q[10] && ct0_q[9:0] == cblk[15:6], chit1 = ct1_q[10] && ct1_q[9:0] == cblk[15:6];
+    gpu_sdpram #(.W(CTW), .D(64)) u_ct0 (.clk, .we(cswp || (ctag_w && !cvic)), .wa(cswp ? csw : cset), .wd(cswp ? '0 : {1'b1, ctag_k}), .ra(ct_ra), .q(ct0_q));
+    gpu_sdpram #(.W(CTW), .D(64)) u_ct1 (.clk, .we(cswp || (ctag_w && cvic)), .wa(cswp ? csw : cset), .wd(cswp ? '0 : {1'b1, ctag_k}), .ra(ct_ra), .q(ct1_q));
+    wire         chit0 = ct0_q[CTW-1] && ct0_q[CTW-2:0] == ctag_k, chit1 = ct1_q[CTW-1] && ct1_q[CTW-2:0] == ctag_k;
     assign vm_req   = st == W_BREQ || st == W_RREQ || st == W_LREQ || st == W_TREQ;                              // (no longer taken back: the entry waits for the buffer before it asks)
     assign vm_burst = st != W_RREQ && st != W_BREQ;
     always_comb begin
@@ -137,7 +144,11 @@ module gpu_olw #(
             W_BREQ:  vm_addr = lp[22:3];
             W_RREQ:  vm_addr = 20'({rp[22:3]} + 20'(rb));
             W_LREQ:  vm_addr = {lp[22:5], 2'b00};
+`ifdef TA_SPILL
+            default: vm_addr = {bsp, blk, 4'b0000};        // 128-byte block -> 8-byte units (bit 23: the spill pool)
+`else
             default: vm_addr = {blk, 4'b0000};             // 128-byte block -> 8-byte units
+`endif
         endcase
     end
     always_ff @(posedge clk) begin
@@ -189,6 +200,9 @@ module gpu_olw #(
                 end
                 W_ENTRY: begin
                     logic [31:0] e; e = lw[li];
+`ifdef TA_SPILL
+                    bsp <= e[19];                                           // (the entry's pool: bit 19 set = the spill pool; it is only used once blk is)
+`endif
                     if (MODVOL && e[31:30] == 2'b00 && e[16]) begin          // a volume's end without a triangle
                         if (!cmd_v) begin
                             cmd_v <= 1'b1; cmd_op <= 2'd2; cmd_mv <= 1'b1; cmd_void <= 1'b1; cmd_cmp <= {1'b0, e[18:17]};
@@ -220,7 +234,12 @@ module gpu_olw #(
                     if (vm_last) begin st <= W_TRI; if (RCACHE) crr[cset] <= !cvic; end
                 end
                 W_TRI: begin
-                    cmd_v <= 1'b1; cmd_op <= 2'd2; cmd_tag <= {6'd0, blk, 2'b01}; cmd_mv <= mvl; cmd_void <= 1'b0;
+                    cmd_v <= 1'b1; cmd_op <= 2'd2; cmd_mv <= mvl; cmd_void <= 1'b0;
+`ifdef TA_SPILL
+                    cmd_tag <= {5'd0, bsp, blk, 2'b01};
+`else
+                    cmd_tag <= {6'd0, blk, 2'b01};
+`endif
                     li <= li + 1'b1; lp <= lp + 1'b1;
                     st <= (li == 3'd7) ? W_LREQ : W_ENTRY;
                 end

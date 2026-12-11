@@ -34,7 +34,7 @@ module dc_sys #(
     input  logic [15:0] pad_dq_i,
     // ---- video memory port (dc_top's)
     output logic        vram_rd_req,
-    output logic [22:3] vram_rd_addr,
+    output logic [23:3] vram_rd_addr,
     output logic        vram_rd_burst,
     output logic        vram_rd_v32,
     output logic        vram_rd_long,
@@ -43,7 +43,7 @@ module dc_sys #(
     input  logic [63:0] vram_rd_data,
     input  logic        vram_rd_last,
     output logic        vram_wr_req,
-    output logic [22:3] vram_wr_addr,
+    output logic [23:3] vram_wr_addr,
     output logic [63:0] vram_wr_data,
     output logic [7:0]  vram_wr_be,
     output logic        vram_wr_burst,

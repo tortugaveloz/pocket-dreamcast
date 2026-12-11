@@ -102,6 +102,8 @@ Timing risk to look at: `gpu_ta`'s `nb_ok` (adder + compare, one mux level more 
 
 ## 8. A full pool degrades, it does not lose the end of the picture (2026-12-11, branch `chuchu2`)
 
+**Superseded (2026-12-11, branch `ta-spill`): the graceful overflow described here (`OV_SOFT`, `ov_lvl`, the zone) was removed when `TA_SPILL` came (docs/ta-spill.md): a full pool now spills into memory the game cannot see instead of dropping the smallest triangles. This section is the record of what it did.**
+
 Report from the Pocket with the pool kit: the mice are back, but in the heavy pictures the cursor and the mouse at the bottom right blink. The
 pool of section 3 is 855,168 bytes whatever the game sized (6,681 records less the object lists' blocks), and **the heavy pictures need more**.
 
