@@ -13,7 +13,7 @@ X, Y, Z, U, V, BASE, OFF, ZB = range(8)
 def R(role, f): return role * 8 + f            # by role (0 oldest .. 2 newest vertex of the triangle; 3: the incoming vertex)
 def P(i): return 32 + i                        # parameter word i
 def S(slot, f): return 96 + slot * 8 + f       # by vertex slot
-TN = ['DM', 'RR', 'N1', 'N2', 'NX', 'NY', 'Q1', 'Q2', 'A1', 'B1', 'A2', 'B2', 'C1', 'C2', 'DZX', 'DZY', 'I', 'FB', 'FO', 'SB', 'SO']
+TN = ['DM', 'RR', 'N1', 'N2', 'NX', 'NY', 'Q1', 'Q2', 'A1', 'B1', 'A2', 'B2', 'C1', 'C2', 'DZX', 'DZY', 'I', 'FB', 'FO', 'SB', 'SO', 'QX', 'QY']
 T = {n: 64 + i for i, n in enumerate(TN)}
 
 KIND = dict(NOP=0, OP=1, WAIT=2, EMIT=3, CHK=4)
@@ -131,6 +131,8 @@ def tri(name, dv):
     p.op(a=T['NX'], c=T['RR'], post='FIX', fx='DZ', w=T['DZX'])
     p.until(max(q + 3, 20 + DEP))                   # (NY: slot 20)
     p.op(a=T['NY'], c=T['RR'], post='FIX', fx='DZ', w=T['DZY'])
+    p.op(a=T['NX'], c=T['RR'], post='FIX', fx='AB', w=T['QX'])      # the gradient of 1/w in the scale of A, B (the level constant's other two vertices)
+    p.op(a=T['NY'], c=T['RR'], post='FIX', fx='AB', w=T['QY'])
     a0 = max(q + DEP, p.slot)
     p.until(a0)
     p.op(a=R(2, Y), b=R(0, Y), c=T['Q1'], post='FIX', fx='AB', w=T['A1'])
@@ -140,12 +142,17 @@ def tri(name, dv):
     p.op(a=T['N1'], c=T['Q1'], post='FIX', fx='C', w=T['C1'])
     p.op(a=T['N2'], c=T['Q2'], post='FIX', fx='C', w=T['C2'])
     p.op(post='KFIN', lastc=1)                      # without a texture this is all
-    p.until(a0 + DEP)                               # the mip level's constant (A1, A2, B1, B2 in the order they are read)
+    p.until(a0 + DEP)                               # the mip level's constants (A1, A2, B1, B2, QX, QY in the order they are read)
+    # The level's constant is the derivative of the texel coordinate at a vertex, scaled to the vertex's 1/w (docs/sa2-ground.md): at vertex 0
+    # it is A1 dU1 + A2 dU2 (and the same for B, V); at vertex i it is that less Q dU_i (Q the gradient of 1/w), which the accumulator
+    # gets by one more operation for vertex 1 and another for vertex 2. The three vertices' maxima are lm0 .. lm2 (the lane of the LOG), the
+    # level constant is the smallest of the three (KFIN).
     for f in (U, V):
-        p.op(a=T['A1'], c=R(1, f), d=R(0, f), cm='W25')
-        p.op(a=T['A2'], c=R(2, f), d=R(0, f), cm='W25', acc='ADD', post='LOG')
-        p.op(a=T['B1'], c=R(1, f), d=R(0, f), cm='W25')
-        p.op(a=T['B2'], c=R(2, f), d=R(0, f), cm='W25', acc='ADD', post='LOG')
+        for (a1, a2, qq) in ((T['A1'], T['A2'], T['QX']), (T['B1'], T['B2'], T['QY'])):
+            p.op(a=a1, c=R(1, f), d=R(0, f), cm='W25')
+            p.op(a=a2, c=R(2, f), d=R(0, f), cm='W25', acc='ADD', post='LOG', lane=0)
+            p.op(a=qq, c=R(1, f), d=R(0, f), cm='W25', acc='SUB', post='LOG', lane=1)
+            p.op(a=qq, c=R(1, f), d=R(2, f), cm='W25', acc='ADD', post='LOG', lane=2)
     p.op(post='KFIN'); p.end()
 # (TRI4: the program for a divider with two bits a clock, 13 clocks sooner: the divider has one, so it is not entered)
 tri('TRI', 29); tri('TRI4', 16)

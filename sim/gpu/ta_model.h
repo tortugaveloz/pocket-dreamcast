@@ -72,7 +72,8 @@ static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int
     for (int k = 0; k < 3; k++) Z[k] = e[k] ? fixsat((i64)((v[k].zf & 0x7FFFFF) | 0x800000) << 2, ez - e[k], 28) : 0;
     if (zb3 >= 0) Z[2] = zb3;
     int e0 = e[0]; uint32_t m0 = v[0].zf & 0x7FFFFF;
-    if (s.sw) { std::swap(v[1], v[2]); std::swap(Z[1], Z[2]); d = -d; }
+    int ee1 = e[1], ee2 = e[2]; uint32_t mm1 = v[1].zf & 0x7FFFFF, mm2 = v[2].zf & 0x7FFFFF;
+    if (s.sw) { std::swap(v[1], v[2]); std::swap(Z[1], Z[2]); d = -d; std::swap(ee1, ee2); std::swap(mm1, mm2); }
     i64 dx1 = v[1].x - v[0].x, dy1 = v[1].y - v[0].y, dx2 = v[2].x - v[0].x, dy2 = v[2].y - v[0].y;
     Rec &r = s.isp;
     for (int k = 0; k < 3; k++) {
@@ -99,9 +100,32 @@ static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int
     t.U0 = um < 0 ? v[0].u : (v[0].u & um); t.V0 = vm < 0 ? v[0].v : (v[0].v & vm);
     t.dU1 = sx(v[1].u - v[0].u, 25); t.dU2 = sx(v[2].u - v[0].u, 25);
     t.dV1 = sx(v[1].v - v[0].v, 25); t.dV2 = sx(v[2].v - v[0].v, 25);
-    int lm = std::max({log16(t.A[0] * t.dU1 + t.A[1] * t.dU2), log16(t.B[0] * t.dU1 + t.B[1] * t.dU2),
-                       log16(t.A[0] * t.dV1 + t.A[1] * t.dV2), log16(t.B[0] * t.dV1 + t.B[1] * t.dV2)});
-    int k = lm + 16 * (t.sp - 8) + 16 * (e0 - 127) + (int)(m0 >> 19) + 3;       // + 3: centres the two linear logs' error
+    // the level constant: the largest of the four partial derivatives at each of the three vertices (at vertex 0: A dU1 + A' dU2; at vertex i the same less
+    // Q dU_i, Q the gradient of 1/w in the scale of A and B), K = the smallest of the vertices' constants (gpu_ta.sv, docs/sa2-ground.md)
+    i64 qx = fixsat(nm[2] * rr, 48 + ed - en[2], 27), qy = fixsat(nm[3] * rr, 48 + ed - en[3], 27);
+    auto lmv = [&](i64 ga, i64 gb, i64 gc, i64 gd, i64 q_x, i64 q_y, i64 d_u, i64 d_v) {     // the four logs at one vertex
+        return std::max({log16(ga - q_x * d_u), log16(gb - q_y * d_u), log16(gc - q_x * d_v), log16(gd - q_y * d_v)});
+    };
+    i64 gx_u = t.A[0] * t.dU1 + t.A[1] * t.dU2, gy_u = t.B[0] * t.dU1 + t.B[1] * t.dU2;
+    i64 gx_v = t.A[0] * t.dV1 + t.A[1] * t.dV2, gy_v = t.B[0] * t.dV1 + t.B[1] * t.dV2;
+    // vertex 2's steps in the RTL: (T - q dU1) + q (U1 - U2), the difference taken modulo 2^25
+    i64 d21u = sx(v[1].u - v[2].u, 25), d21v = sx(v[1].v - v[2].v, 25);
+    int lmx[3];
+    lmx[0] = std::max({log16(gx_u), log16(gy_u), log16(gx_v), log16(gy_v)});
+    lmx[1] = lmv(gx_u, gy_u, gx_v, gy_v, qx, qy, t.dU1, t.dV1);
+    {
+        auto l2 = [&](i64 g, i64 q, i64 d1, i64 d21) { return log16(g - q * d1 + q * d21); };
+        lmx[2] = std::max({l2(gx_u, qx, t.dU1, d21u), l2(gy_u, qy, t.dU1, d21u), l2(gx_v, qx, t.dV1, d21v), l2(gy_v, qy, t.dV1, d21v)});
+    }
+    int kk[3]; bool kvld[3];
+    for (int i = 0; i < 3; i++) {
+        int ei = i == 0 ? e0 : i == 1 ? ee1 : ee2; uint32_t mi = i == 0 ? m0 : i == 1 ? mm1 : mm2;
+        kk[i] = lmx[i] + 16 * (t.sp - 8) + 16 * (ei - 127) + (int)(mi >> 19) + 3;     // + 3: centres the two linear logs' error
+        kvld[i] = ei != 0 && (i == 0 || zb3 < 0);          // a sprite's second triangle (zb3 >= 0) keeps vertex 0's
+    }
+    bool kany = kvld[0] || kvld[1] || kvld[2];
+    int k = 8191;
+    for (int i = 0; i < 3; i++) if (kvld[i] || (i == 0 && !kany)) k = std::min(k, kk[i]);
     t.k = std::max(-2048, std::min(2047, k));
     t.c0 = v[0].base; t.o0 = v[0].off;
     for (int j = 0; j < 4; j++) {
