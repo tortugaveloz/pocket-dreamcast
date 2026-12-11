@@ -228,6 +228,17 @@ one multiplier and one shifter used in turn, where the original has them side by
   up to 6 more. An ADPCM channel costs 12 clocks and a read for each sample its position advances.
 * KYONEX is latched and served at the start of the next sample; one written while a pass is running is kept for the
   one after.
+* **KYONB is state of the channel, not only a written bit** (2026-12-11). When a voice ends by itself (a sample without a loop
+  runs out, or the amplitude envelope reaches its end) the hardware clears the channel's KYONB, as the reference emulator does
+  (Flycast `SetAegState(EG_Release)`: `ccd->KYONB = 0`) and as the games' drivers rely on: Sonic Adventure's driver writes the
+  KYONB of a channel and, for another voice, a KYONEX that re-keys every channel whose KYONB is set; and to stop a voice it
+  reads the register back, sets KYONEX and writes it again. With the bit kept as written, every ended effect voice was keyed on
+  again by the next KYONEX of any other channel (the ring / menu sound repeating during the opening movies). KYONB is now a
+  bit a channel in two one-bit RAMs (`u_kb`: the engine's reading; `u_kb2`: the register bus's read-back of register 0, bit 14),
+  written by the bus (the data's bit 14, on a write of register 0's high byte) and cleared by the engine at the end of a voice
+  (`kb_end`: at E1 when `dead`, at CEND, with a second try at NX when the bus had the write port). The model clears bit 14 of its
+  register at the same events; `tb_chan` has a directed case (an ended voice is not keyed on again by another channel's KYONEX
+  nor by the read-back-and-write of the register).
 * The two sums of a sample (23 bits: 64 channels and the mixer's 18 terms of 16 bits cannot pass them) do not start
   from nothing but from the output mixer's sums of the effect outputs and the CD (section 6), taken in the clock in
   which the pass starts. The master volume and the stop at 16 bits come after, on the whole.

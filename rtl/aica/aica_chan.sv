@@ -34,6 +34,9 @@ module aica_chan (
     output logic        mix_we,
     output logic [3:0]  mix_sel,
     output logic [20:0] mix_val,
+    // the key-on bit (KYONB) of the channel kb_ch as the registers read it back (cleared when the channel ends by itself)
+    input  logic [5:0]  kb_ch,
+    output logic        kb_q,
     // the monitored channel's state as its last sample left it
     input  logic [5:0]  mon_ch,
     input  logic        mon_clr,                // the loop flag was read
@@ -63,7 +66,9 @@ module aica_chan (
             aica_ram4 u (.clk, .ra, .q({R[2 * j + 1], R[2 * j]}), .be, .wa(rw_ch), .d({rw_data, rw_data}));
         end
     endgenerate
-    wire        kyonb = R[0][14], loop = R[0][9];
+    wire        loop = R[0][9];
+    logic       kyonb, kcl_r;                                      // KYONB as the driver wrote it, until the voice ends (below, after `dead`)
+
 `ifndef NO_CUTS
     wire        noise = 1'b0;                                      // no noise voices (docs/audio-cuts.md): the noise bit is read as 0
 `else
@@ -244,6 +249,20 @@ module aica_chan (
     end
     always_ff @(posedge clk) begin eg_r <= eg_s; st_r <= st_s; end
     wire lp_n = wrapped || (lp_q && !(clr_pend && mon_me));
+
+    // KYONB: the bit as the driver wrote it, cleared by the channel itself when its voice ends (the sample ran out without a loop,
+    // or the amplitude envelope reached its end), as the original does: a driver that read it back (to key a voice off by writing the
+    // register back with KYONEX) or that writes KYONEX for another channel does not key an ended voice on again. Two copies of one bit a
+    // channel: one read by the engine, one by the register bus. The write of the bus has the port.
+    wire        kb_set = rw_we && rw_reg == 5'd0 && rw_be[1];
+    wire        kb_end = (st == E1 && dead) || st == CEND || (st == NX && kcl_r);       // the voice of channel ch has ended (a second try at NX)
+    wire        kb_we  = kb_set || kb_end;
+    wire  [5:0] kb_wa  = kb_set ? rw_ch : ch;
+    wire        kb_d   = kb_set && rw_data[14];
+    aica_ram #(1) u_kb  (.clk, .ra, .q(kyonb), .we(kb_we), .wa(kb_wa), .d(kb_d));
+    aica_ram #(1) u_kb2 (.clk, .ra(kb_ch), .q(kb_q), .we(kb_we), .wa(kb_wa), .d(kb_d));
+    always_ff @(posedge clk) kcl_r <= st == E1 ? dead : st == CEND ? 1'b1 : st == NX ? 1'b0 : kcl_r;
+
 
     // ---- the data path. The adder: res = x + yr or x - yr, x being t, 0, t saturated to 20 bits (ADPCM's pitch) or
     //      t's 9 top bits; its result goes to t, to the multiplier or to an accumulator. t is also loaded as it is

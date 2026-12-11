@@ -25,6 +25,8 @@ module aica_reg (
     output logic        ack,
     output logic [15:0] rdata,
     // a write, in the clock where it is taken (the address, the bytes and the data are the bus's)
+    output logic [5:0]  kb_ch,                  // the channel whose register 0 is read: the engine gives its KYONB (0 once the voice has ended)
+    input  logic        kb_q,
     output logic        ch_we,                  // a channel's register 0-17
     output logic        fx_we,                  // the effect outputs' levels (0x2000-0x207f)
     output logic        dsp_we,                 // the DSP's registers (0x3000-0x7fff)
@@ -77,6 +79,7 @@ module aica_reg (
     wire         com  = addr[14:11] == 4'b0101;                 // 0x2800-0x2fff
     wire  [8:0]  ci   = addr[10:2];
     wire  [15:0] q;
+    assign kb_ch  = addr[12:7];
     assign ch_we  = awr && chan && !(addr[6] && |addr[5:3]);
     assign fx_we  = awr && addr[14:7] == 8'b0100_0000;
     assign dsp_we = awr && (addr[14] || addr[13:12] == 2'b11);
@@ -198,7 +201,7 @@ module aica_reg (
         rv = f_hi ? 16'd0 : q;
         if (f_rtc) rv = f_a3 ? 16'd0 : f_a2 ? rt[15:0] : rt[31:16];
         else if (f_chan) begin
-            if (f_ch0) rv[15] = 1'b0;                           // KYONEX reads 0
+            if (f_ch0) begin rv[15] = 1'b0; rv[14] = kb_q; end   // KYONEX reads 0; KYONB as the engine has it (cleared when the voice ends)
         end else begin
             if (f_c0) rv = 16'h0010;                            // the version, and nothing of what was written
             if (f_c2) rv = 16'h0900;                            // MIDI: nothing received, nothing waiting to go

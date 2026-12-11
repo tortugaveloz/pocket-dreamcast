@@ -96,19 +96,25 @@ int main(int argc, char **argv) {
         // a KYONEX written while the channels are being stepped (its other bits as they were) is for the next sample
         int kx_at = rnd(6) ? -1 : rnd(3) ? 0 : (int)rnd(300);
         bool kx_late = false;
+        unsigned late_c = 0, late_pre = 0;
         while (!d->smp_valid) {
             if (clocks - c0 == 2) { d->fx_l = rng() & 0x1fffff; d->fx_r = rng() & 0x1fffff; }
             if (clocks - c0 - 1 == kx_at) {
                 unsigned c = rnd(nch);
                 d->rw_we = 1; d->rw_ch = c; d->rw_reg = 0; d->rw_be = 2; d->rw_data = m.reg[c][0] | 0x8000 | rnd(256); clk(); d->rw_we = 0;
-                kx_late = true;
+                kx_late = true; late_c = c; late_pre = m.reg[c][0];
                 continue;
             }
             clk(); if (clocks - c0 > 200000) { printf("seed %u: no sample after 200000 clocks at sample %u\n", seed, t); return 1; }
         }
         long long took = clocks - c0; if (took > worst) worst = took; total += took;
         m.sample();
-        if (kx_late) m.kyonex = true;
+        if (kx_late) {
+            m.kyonex = true;
+            // the late write brought the high byte as the model had it before the sample (KYONB included); a voice that ended in this sample cleared
+            // KYONB before or after that write, as the late write came: the bit is taken from the machine in that one case
+            if (m.reg[late_c][0] != late_pre) m.reg[late_c][0] = (late_pre & ~0x4000) | (d->rootp->aica_chan__DOT__u_kb__DOT__m[late_c] & 1) << 14;
+        }
         for (unsigned c = 0; c < 64; c++) active += m.ch[c].active;
         nonzero += m.out_l != 0 || m.out_r != 0;
         bool bad = (int16_t)d->out_l != m.out_l || (int16_t)d->out_r != m.out_r;
@@ -126,6 +132,38 @@ int main(int argc, char **argv) {
                              d->mon_fs, d->mon_feg, d->mon_ca, before.active, before.lp, before.eg_state, before.eg, before.feg_state, before.feg, before.pos);
             return 1;
         }
+    }
+    {   // The driver's pattern in Sonic Adventure (docs/aica.md, KYONB): a voice keyed on without a loop ends by itself; the hardware clears its KYONB, so that
+        // a KYONEX written for another channel does not key it on again, and the driver's read-modify-write of the register (key off: read, set KYONEX, write
+        // back) reads KYONB as 0 and does not key it on again either.
+        clk();                                         // (the last sample's smp_valid is over)
+        auto act = [&](unsigned ch) { return (d->rootp->aica_chan__DOT__u_e__DOT__m[ch] >> 13) & 1; };
+        unsigned c = 0, o = 0;                         // two channels that the random part left idle
+        for (unsigned ch = 0; ch < 64; ch++) if (!act(ch)) { if (!c) c = ch; else if (!o) o = ch; }
+        if (!c || !o) { printf("directed: no idle channels\n"); return 1; }
+        auto kb = [&](unsigned ch) { d->kb_ch = ch; clk(); clk(); return (unsigned)d->kb_q; };
+        auto sample = [&]() { d->tick = 1; clk(); d->tick = 0; long long c0 = clocks; while (!d->smp_valid) { clk(); if (clocks - c0 > 200000) { printf("directed: no sample\n"); exit(1); } } m.sample(); };
+        for (unsigned ch : {c, o}) {
+            for (unsigned r = 0; r < 18; r++) wr(ch, r, 0);
+            wr(ch, 3, 20); wr(ch, 4, 31); wr(ch, 9, 0x0f00); wr(ch, 1, 0x1000 * ch);
+        }
+        wr(c, 0, 0x4000 | 0x8000);                     // KYONB, KYONEX: a 16-bit PCM sample of 20 samples, no loop
+        sample();
+        bool bad = false;
+        if (!act(c) || !kb(c)) { printf("directed: channel %u not keyed on (act %u kyonb %u)\n", c, act(c), kb(c)); bad = true; }
+        for (int i = 0; i < 40; i++) sample();
+        if (act(c)) { printf("directed: the sample did not end\n"); bad = true; }
+        if (kb(c)) { printf("directed: KYONB still set after the voice ended\n"); bad = true; }
+        wr(o, 0, 0x4000 | 0x8000);                     // another channel keyed on: KYONEX for all
+        for (int i = 0; i < 4; i++) sample();
+        if (!act(o)) { printf("directed: the other channel is not playing\n"); bad = true; }
+        if (act(c)) { printf("directed: the ended voice was keyed on again by another channel's KYONEX\n"); bad = true; }
+        d->kb_ch = c; clk(); clk();                      // the driver's read-modify-write: the value read back has KYONB as the engine gives it
+        wr(c, 0, ((m.reg[c][0] & ~0x4000) | (d->kb_q << 14)) | 0x8000, 2);
+        for (int i = 0; i < 4; i++) sample();
+        if (act(c)) { printf("directed: the driver's write-back with KYONEX keyed the ended voice on again\n"); bad = true; }
+        if (bad) return 1;
+        printf("directed: an ended voice is not keyed on again\n");
     }
     printf("seed %u: %u samples equal; clocks a sample: worst %lld, mean %lld (2267 available); active channels a sample %.1f; %u samples not zero\n",
            seed, n, worst, total / n, (double)active / n, nonzero);

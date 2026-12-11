@@ -71,7 +71,8 @@ module aica_top #(
     logic        ch_we, fx_we, dsp_we;
     logic [3:0]  mvol;
     logic        mono, mon_clr, mon_lp;
-    logic [5:0]  mon_ch;
+    logic [5:0]  mon_ch, kb_ch;
+    logic        kb_q;
     logic [1:0]  mon_sgc, mon_fs, rbl;
     logic [9:0]  mon_eg, rbp;
     logic [12:0] mon_feg;
@@ -98,7 +99,7 @@ module aica_top #(
     arm7_core u_arm (.clk, .rst(rst || arm_rst), .fiq, .irq(1'b0), .cyc, .m_req, .m_we, .m_byte, .m_fetch, .m_addr,
                      .m_wdata, .m_ack, .m_rdata(c_rdata));
     aica_reg u_reg (.clk, .rst, .req(r_req), .rtc(c_rtc), .we(r_we), .be(r_be), .addr(r_addr), .wdata(w16), .ack(r_ack),
-                    .rdata(r_rdata), .ch_we, .fx_we, .dsp_we, .cyc, .tick, .mvol, .mono, .mon_ch, .mon_clr, .mon_lp,
+                    .rdata(r_rdata), .kb_ch, .kb_q, .ch_we, .fx_we, .dsp_we, .cyc, .tick, .mvol, .mono, .mon_ch, .mon_clr, .mon_lp,
                     .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca, .rbl, .rbp, .arm_rst, .fiq, .sh4_irq, .rtc_set,
                     .rtc_val);
 `ifdef NO_AUDIO
@@ -114,11 +115,12 @@ module aica_top #(
     assign st_ca = '0;
     assign mon_lp = 1'b1; assign mon_sgc = 2'd3; assign mon_eg = 10'h3FF; assign mon_fs = 2'd0; assign mon_feg = 13'h1FFF; assign mon_ca = st_ca;
     assign mix_we = 1'b0; assign mix_sel = '0; assign mix_val = '0;
+    aica_ram #(1) u_kbn (.clk, .ra(kb_ch), .q(kb_q), .we(ch_we && r_addr[6:2] == 5'd0 && r_be[1]), .wa(r_addr[12:7]), .d(w16[14]));   // KYONB as written
     always_ff @(posedge clk) begin smp_valid <= tick; out_l <= 16'd0; out_r <= 16'd0; end
 `else
     aica_chan u_chan (.clk, .rst, .tick, .rw_we(ch_we), .rw_ch(r_addr[12:7]), .rw_reg(r_addr[6:2]), .rw_be(r_be),
                       .rw_data(w16), .mvol, .mono, .fx_l, .fx_r, .mem_req(ch_req), .mem_addr(ch_addr),
-                      .mem_ack(ch_ack), .mem_data(ram_rdata), .smp_valid, .out_l, .out_r, .mix_we, .mix_sel, .mix_val,
+                      .mem_ack(ch_ack), .mem_data(ram_rdata), .kb_ch, .kb_q, .smp_valid, .out_l, .out_r, .mix_we, .mix_sel, .mix_val,
                       .mon_ch, .mon_clr, .mon_lp, .mon_act(), .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca);
 `endif
     generate if (FX != 0) begin : g_fx
