@@ -157,9 +157,13 @@ export function makeJson(disc, opts) {
     else areas(disc).forEach((a, k) => slots.push({ id: 2 + k, filename: pre + areaFile(game, k) }));
     slots.push({ id: TBL_SLOT, filename: pre + tableFile(game) });
   }
+  // the memory card (slot 21, nonvolatile, parameters 0x20 in data.json): named here, so that the Pocket keeps it in Saves/dreamcast/common/<game>.vmu for both cores
+  slots.push({ id: 21, filename: game + '.vmu' });
   const inst = { instance: { magic: 'APF_VER_1', data_path: opts.region ? '' : game + '/', data_slots: slots, memory_writes: mem } };
   return { json: JSON.stringify(inst, null, 4), note };
 }
+
+function swapBytes(b, at, n) { for (let i = at; i < at + n; i += 2) { const x = b[i]; b[i] = b[i + 1]; b[i + 1] = x; } }
 
 // the disc's files through sink.openFile(name) -> { write(Uint8Array), close() }: the tracks as they are (a .bin a track and a cue sheet) or each area's tracks joined into one file, and the track table
 export async function exportDisc(chd, disc, game, sink, progress = () => {}, mode = autoMode(disc)) {
@@ -174,6 +178,7 @@ export async function exportDisc(chd, disc, game, sink, progress = () => {}, mod
       for (let i = 0; i < t.sectors; i++) {
         const f = await chd.frame(t.chdStart + i);
         buf.set(f.subarray(0, SEC), k * SEC);
+        if (t.mode === 'AUDIO') swapBytes(buf, k * SEC, SEC);         // a CHD holds audio big-endian; the .bin (and the core) have Red Book's order, the left sample's low byte first
         if (++k === BATCH) { await out.write(buf.slice(0, k * SEC)); k = 0; }
         if (++done % 2000 === 0) progress(done / total, t);
       }

@@ -8,6 +8,8 @@
 //   * after reset, the copies of the registers that the blocks keep in their own RAMs (the channels' registers, the
 //     effect levels, the DSP's program) are written with 0 through the bus, as the registers block clears its own.
 // docs/aica.md 8.
+// NO_AUDIO (docs/macros.md; for performance work, the sound output taken out): the channel engine, the DSP and the mixer are not built (the stub below: every voice
+//   reads as ended, the output is 0); the sound RAM, the registers with their timers and the ARM7 stay, so the game's sound driver uploads its program and handshakes as before.
 module aica_top #(
     parameter FX = 1                            // 0: no effects DSP and no output mixer for it (docs/audio-cuts.md): the channels' sends go nowhere, the CD is not mixed
 ) (
@@ -40,7 +42,17 @@ module aica_top #(
     output logic        smp_valid,
     output logic [15:0] out_l,
     output logic [15:0] out_r,
-    // eight flags that stay set (a look inside for the Pocket build, macro DBG_AUD in core_top): sample valid, a sample not 0, the sound CPU's
+`ifdef CDDA
+    // the drive's CD-DA (docs/cdda.md, FX = 0 only: aica_cdmix is the CD's part of the output mixer): the sample clock, and a sample (cd_go a pulse; cd_val: the sample
+    // in cd_q (two stereo samples, cd_odd picks the second) or, without it, silence; cd_q holds until cd_busy falls)
+    output logic        cd_tick,
+    output logic        cd_busy,
+    input  logic        cd_go,
+    input  logic        cd_val,
+    input  logic        cd_odd,
+    input  logic [63:0] cd_q,
+`endif
+    // eight flags that stay set: sample valid, a sample not 0, the sound CPU's
     // reset released, 256 of its fetches, its fast interrupt, a write by it, a write by the main CPU to the sound RAM, a channel reading the RAM
     output logic [7:0]  dbg_f
 );
@@ -48,6 +60,10 @@ module aica_top #(
     logic        m_req, m_we, m_byte, m_fetch, m_ack;
     logic [31:0] m_addr, m_wdata;
     logic        arm_rst, fiq, cyc, tick;
+`ifdef CDDA
+    assign cd_tick = tick;
+`endif
+
     logic        r_req, r_we, r_ack;
     logic [1:0]  r_be;
     logic [14:2] r_addr;
@@ -55,7 +71,8 @@ module aica_top #(
     logic        ch_we, fx_we, dsp_we;
     logic [3:0]  mvol;
     logic        mono, mon_clr, mon_lp;
-    logic [5:0]  mon_ch;
+    logic [5:0]  mon_ch, kb_ch;
+    logic        kb_q;
     logic [1:0]  mon_sgc, mon_fs, rbl;
     logic [9:0]  mon_eg, rbp;
     logic [12:0] mon_feg;
@@ -82,32 +99,28 @@ module aica_top #(
     arm7_core u_arm (.clk, .rst(rst || arm_rst), .fiq, .irq(1'b0), .cyc, .m_req, .m_we, .m_byte, .m_fetch, .m_addr,
                      .m_wdata, .m_ack, .m_rdata(c_rdata));
     aica_reg u_reg (.clk, .rst, .req(r_req), .rtc(c_rtc), .we(r_we), .be(r_be), .addr(r_addr), .wdata(w16), .ack(r_ack),
-                    .rdata(r_rdata), .ch_we, .fx_we, .dsp_we, .cyc, .tick, .mvol, .mono, .mon_ch, .mon_clr, .mon_lp,
+                    .rdata(r_rdata), .kb_ch, .kb_q, .ch_we, .fx_we, .dsp_we, .cyc, .tick, .mvol, .mono, .mon_ch, .mon_clr, .mon_lp,
                     .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca, .rbl, .rbp, .arm_rst, .fiq, .sh4_irq, .rtc_set,
                     .rtc_val);
-`ifdef AICA_STUBCH
-    // (experiment, macro AICA_STUBCH: no channel engine) the sound CPU, its timers and the sound RAM are kept, so the game's sound driver
+`ifdef NO_AUDIO
+    // (macro NO_AUDIO: no channel engine) the sound CPU, its timers and the sound RAM are kept, so the game's sound driver
     // runs and answers the main CPU as before; the 64 channels are not built: every channel reads as finished (the loop-end flag set, the
     // release state, the envelope at full attenuation), so the driver takes every voice as ended at once (the cutscenes do not wait for
     // the voices), and the output is silence at the sample rate. For performance and timing experiments only: there is no sound.
     assign ch_req = 1'b0; assign ch_addr = '0;
-    // (the current address moves on one sample a sample period, as if every voice played at its own rate: a driver that follows the playing
-    // position to refill a streamed voice sees it advance)
+    // the current address stays at 0, as for a voice never keyed on: with an address that moves one sample a sample period Jet Set Radio's picture
+    // froze at the start of its title (its driver follows the position of its streamed voices; Flycast with the same stub shows it, so does the Pocket),
+    // and SF3 3rd Strike's driver waits at the Capcom logo for ever
     logic [15:0] st_ca;
-`ifdef AICA_STUBCH_CA0
-    // (AICA_STUBCH_CA0: the current address stays at 0, as for a voice never keyed on: SF3 3rd Strike's driver waits at the Capcom logo for
-    // ever when it moves (Flycast with the same stub: a moving address hangs there, an address at 0 goes on to the title))
     assign st_ca = '0;
-`else
-    always_ff @(posedge clk) begin if (tick) st_ca <= st_ca + 16'd1; if (rst) st_ca <= '0; end
-`endif
     assign mon_lp = 1'b1; assign mon_sgc = 2'd3; assign mon_eg = 10'h3FF; assign mon_fs = 2'd0; assign mon_feg = 13'h1FFF; assign mon_ca = st_ca;
     assign mix_we = 1'b0; assign mix_sel = '0; assign mix_val = '0;
+    aica_ram #(1) u_kbn (.clk, .ra(kb_ch), .q(kb_q), .we(ch_we && r_addr[6:2] == 5'd0 && r_be[1]), .wa(r_addr[12:7]), .d(w16[14]));   // KYONB as written
     always_ff @(posedge clk) begin smp_valid <= tick; out_l <= 16'd0; out_r <= 16'd0; end
 `else
     aica_chan u_chan (.clk, .rst, .tick, .rw_we(ch_we), .rw_ch(r_addr[12:7]), .rw_reg(r_addr[6:2]), .rw_be(r_be),
                       .rw_data(w16), .mvol, .mono, .fx_l, .fx_r, .mem_req(ch_req), .mem_addr(ch_addr),
-                      .mem_ack(ch_ack), .mem_data(ram_rdata), .smp_valid, .out_l, .out_r, .mix_we, .mix_sel, .mix_val,
+                      .mem_ack(ch_ack), .mem_data(ram_rdata), .kb_ch, .kb_q, .smp_valid, .out_l, .out_r, .mix_we, .mix_sel, .mix_val,
                       .mon_ch, .mon_clr, .mon_lp, .mon_act(), .mon_sgc, .mon_eg, .mon_fs, .mon_feg, .mon_ca);
 `endif
     generate if (FX != 0) begin : g_fx
@@ -116,6 +129,9 @@ module aica_top #(
                         .mem_ack(dsp_ack), .mem_rdata(ram_rdata), .ef_addr, .ef_data, .run);
         aica_mix u_mix (.clk, .rst, .run, .fx_we, .be(r_be), .addr(r_addr[6:2]), .wdata(w16), .mono, .ef_addr, .ef_data,
                         .cd_l, .cd_r, .fx_l, .fx_r);
+`ifdef CDDA
+        assign cd_busy = 1'b0;                  // (with the effects DSP the CD goes through aica_mix, from cd_l / cd_r)
+`endif
     end else begin : g_nofx
         assign dsp_req = 1'b0;
         assign dsp_mwe = 1'b0;
@@ -124,8 +140,12 @@ module aica_top #(
         assign run = 1'b0;
         assign ef_data = '0;
         assign ef_addr = '0;
+`ifdef CDDA
+        aica_cdmix u_cdmix (.clk, .rst, .fx_we, .be(r_be), .addr(r_addr[6:2]), .wdata(w16), .mono, .go(cd_go), .val(cd_val), .odd(cd_odd), .q(cd_q), .busy(cd_busy), .fx_l, .fx_r);
+`else
         assign fx_l = '0;
         assign fx_r = '0;
+`endif
     end endgenerate
 
     // ------------------------------------------------------------------------------------------- the CPUs' bus

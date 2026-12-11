@@ -26,7 +26,7 @@ module dc_resamp (
     logic [16:0] frac;
     logic signed [17:0] dd;
     logic signed [35:0] mp;
-`ifdef AUD_HOLD
+`ifndef NO_CUTS
     // (docs/audio-cuts.md) the newest input sample is held and given at every output tick: no interpolation, no multiplier
     always_ff @(posedge clk) begin
         out_valid <= 1'b0;

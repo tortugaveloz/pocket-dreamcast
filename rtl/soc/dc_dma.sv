@@ -42,9 +42,11 @@ module dc_dma (
     // main RAM reads (bursts of four beats, dc_bmux master)
     output logic        m_rd_req,
     output logic [23:3] m_rd_addr,
+    output logic        m_rd_burst,             // the PVR DMA reads its 32-byte unit as one burst (four beats), the G2 DMA a beat
     input  logic        m_rd_ready,
     input  logic        m_rd_valid,
     input  logic [63:0] m_rd_data,
+    input  logic        m_rd_last,
     // writes to the destination (dc_top's second write source)
     output logic        w_req,
     output logic [28:3] w_addr,
@@ -66,7 +68,7 @@ module dc_dma (
     // (the registers keep only the bits that do something: addresses are 32-byte aligned and below 2^29, lengths below 2^25, the control
     //  registers' defined bits; the rest read as zero. DAR2 is not used by the DMA to Holly: it reads back what is written, 32 bits wide.)
     logic [28:5] sar2s;
-    logic [31:0] dar2;
+    // (DAR2 and the G2 trigger select are accepted and not kept: nothing here uses them and the boot code and KallistiOS only write them; area)
     logic [23:0] tcr2s;
     logic [15:0] chcr2s, dmaors;
     logic [28:5] pv_dsts;
@@ -78,8 +80,7 @@ module dc_dma (
     logic        g_size31;
     logic [24:0] g_sizel;
     wire  [31:0] g_size = {g_size31, 6'd0, g_sizel};     // bit 31 (clear the enable at the end) and the length (the other bits are not kept)
-    logic [7:0]  g_trigs;
-    wire  [31:0] g_g2a = {3'd0, g_g2as, 5'd0}, g_sh4 = {3'd0, g_sh4s, 5'd0}, g_trig = {24'd0, g_trigs};
+    wire  [31:0] g_g2a = {3'd0, g_g2as, 5'd0}, g_sh4 = {3'd0, g_sh4s, 5'd0};
     logic        g_dir, g_en, g_go, g_busy;
     wire pv_hit = h_addr[15:2] == 14'h1A00 || h_addr[15:2] == 14'h1A01 || h_addr[15:2] == 14'h1A02;       // 0x5F6800 / 04 / 08 (the write's)
     wire g2_hit = h_addr[15:5] == 11'h3C0;                                                                // 0x5F7800 - 0x5F781F
@@ -91,38 +92,57 @@ module dc_dma (
         if (pv_rhit) case (h_raddr[3:2]) 2'd0: h_rdata = pv_dst; 2'd1: h_rdata = pv_len; default: h_rdata = {31'd0, pv_busy}; endcase
         else if (g2_rhit) case (h_raddr[4:2])
             3'd0: h_rdata = g_g2a; 3'd1: h_rdata = g_sh4; 3'd2: h_rdata = g_size; 3'd3: h_rdata = {31'd0, g_dir};
-            3'd4: h_rdata = g_trig; 3'd5: h_rdata = {31'd0, g_en}; 3'd6: h_rdata = {31'd0, g_busy}; default: h_rdata = 32'd0;
+            3'd5: h_rdata = {31'd0, g_en}; 3'd6: h_rdata = {31'd0, g_busy}; default: h_rdata = 32'd0;
         endcase
     end
     assign c_hit = c_raddr == 6'd8 || c_raddr == 6'd9 || c_raddr == 6'd10 || c_raddr == 6'd11 || c_raddr == 6'd16;
     always_comb begin
         c_rdata = 32'd0;
-        case (c_raddr) 6'd8: c_rdata = sar2; 6'd9: c_rdata = dar2; 6'd10: c_rdata = tcr2; 6'd11: c_rdata = chcr2; 6'd16: c_rdata = dmaor; default: ; endcase
+        case (c_raddr) 6'd8: c_rdata = sar2; 6'd10: c_rdata = tcr2; 6'd11: c_rdata = chcr2; 6'd16: c_rdata = dmaor; default: ; endcase
     end
     assign dmte2 = chcr2[1] && chcr2[2];
 
     // ---------------------------------------------------------------------------------------- the engine
-    typedef enum logic [2:0] { D_IDLE, D_RD, D_RDW, D_WR, D_GW, D_NEXT } d_t;
+    typedef enum logic [2:0] { D_IDLE, D_RD, D_RDW, D_GW, D_NEXT, D_PV, D_GA, D_GB } d_t;   // D_PV: the PVR DMA (the ring's logic); the others are the G2 DMA's
     d_t          d;
     logic        who;                           // 0 PVR DMA, 1 G2 DMA
-    logic [63:0] dbuf;                          // the beat in flight (one 64-bit beat at a time: the area of a 256-bit buffer is not worth the speed)
-    logic [1:0]  bt;                            // the beat of the 32-byte unit
+    assign m_rd_burst = !who;                   // the PVR DMA reads 32-byte units as bursts of four beats, the G2 DMA a beat at a time
+    // The PVR DMA's reads and writes overlap: the main RAM's 32-byte units come into an 8-beat ring (a block RAM; the beats of the next unit are asked
+    // for while the beats of this one go out, and dc_bmux takes a second read while the first one's data is on its way), the writer takes a beat from it
+    // every second clock (an output register in front of the port, as the TA's input FIFO has it). `res` beats are reserved for requests made or in the
+    // ring or at the port, so a request is made only when 4 are free. (Before, a unit was read one beat at a time: 16 clocks a beat, the TA's input
+    // starved at 0.5 byte a clock, docs/profile-jsr.md 4.2; then as one burst but not overlapped with its writes: docs/prof-soc.md.)
+    logic [1:0]  wb;                            // its place in the unit
+    logic [2:0]  rw, rr;                        // the ring's pointers
+    logic [3:0]  fn;                            // the beats in the ring
+    logic [3:0]  res;                           // beats asked for, in the ring or at the port
+    logic        fpend;                         // a read of the ring is under way (the first clock of it)
+    logic [63:0] fq;
+    logic [1:0]  infl;                          // units being read (accepted, their last beat not yet back)
+    logic [19:0] ru;                            // units still to ask for (the port's address m_rd_addr is the next unit's, advanced when a request is taken; the end is the last beat of the last unit)
+    logic        pe;                            // the PVR engine is running
+    wire         take = pe && w_req && w_ready;
+    wire         rpush = pe && m_rd_valid;
+    // The ring RAM's own output register is the port register (no `od`: 64 registers less), at a beat every third clock (12 clocks a unit,
+    // the reads' own floor is 16) and the G2 DMA's beat goes through slot 0 of the same RAM (no `dbuf`: 64 registers less); the engines never run together.
+    wire         rrd  = 1'b0;
+    wire         g2push = (d == D_RDW) && m_rd_valid;
+    gpu_sdpram #(.W(64), .D(8), .OREG(1'b1)) u_ring (.clk, .we(rpush || g2push), .wa(pe ? rw : 3'd0), .wd(m_rd_data), .ra(pe ? rr : 3'd0), .q(fq));
     logic        wh;                            // the G2 DMA's word of the beat
     logic [28:3] dst;
     logic [24:0] left;
-    logic [23:3] src;
-    wire  [23:3] src_n = src + 21'd1;
+    logic [23:3] src;                           // the G2 DMA's next beat of main RAM
     logic [20:2] gw;                            // the next sound-block word of the G2 DMA
     logic        te_set;
     wire pv_ready = pv_go && chcr2[0] && dmaor[0];
     wire g2_ready = g_go && g_en && !g_dir;
     assign w_addr  = dst;
-    assign w_data  = dbuf;
+    assign w_data  = fq;
     assign w_burst = 1'b1;
-    assign w_last  = bt == 2'd3;
+    assign w_last  = wb == 2'd3;
     assign s_sel   = g_g2a[23] ? 2'd2 : 2'd0;
     assign s_addr  = gw;
-    assign s_wdata = wh ? dbuf[63:32] : dbuf[31:0];
+    assign s_wdata = wh ? fq[63:32] : fq[31:0];
     wire [31:0] chcr_n = merge(chcr2, c_wdata, c_be);
     always_ff @(posedge clk) begin
         pvr_end <= 1'b0; g2_end <= 1'b0;
@@ -138,7 +158,6 @@ module dc_dma (
                 3'd1: g_sh4s <= merge(g_sh4, h_wdata, h_be) >> 5;
                 3'd2: begin g_size31 <= merge(g_size, h_wdata, h_be) >> 31; g_sizel <= merge(g_size, h_wdata, h_be); end
                 3'd3: if (h_be[0]) g_dir <= h_wdata[0];
-                3'd4: g_trigs <= merge(g_trig, h_wdata, h_be);
                 3'd5: if (h_be[0]) g_en <= h_wdata[0];
                 3'd6: if (h_be[0] && h_wdata[0]) begin g_go <= 1'b1; g_busy <= 1'b1; end
                 default: ;
@@ -147,51 +166,76 @@ module dc_dma (
         // ---- the DMAC's
         if (c_sel && c_we) case (c_addr)
             6'd8:  sar2s <= merge(sar2, c_wdata, c_be) >> 5;
-            6'd9:  dar2 <= merge(dar2, c_wdata, c_be);
             6'd10: tcr2s <= merge(tcr2, c_wdata, c_be);
             6'd11: begin
                 chcr2s <= {chcr_n[15:2], chcr_n[1] & chcr2[1], chcr_n[0]};                     // TE only falls (a 0 written)
-                if (c_be[0] && !c_wdata[0] && d != D_IDLE && !who) begin d <= D_IDLE; pv_busy <= 1'b0; pv_go <= 1'b0; m_rd_req <= 1'b0; w_req <= 1'b0; end    // DE cleared: stop
+                if (c_be[0] && !c_wdata[0] && d != D_IDLE && !who) begin d <= D_IDLE; pv_busy <= 1'b0; pv_go <= 1'b0; m_rd_req <= 1'b0; w_req <= 1'b0; pe <= 1'b0; end    // DE cleared: stop
             end
             6'd16: dmaors <= merge(dmaor, c_wdata, c_be);
             default: ;
         endcase
+        // ---- the PVR DMA: the ring (reader, ring, writer)
+        infl <= infl + ((pe && m_rd_req && m_rd_ready) ? 2'd1 : 2'd0) - ((m_rd_valid && m_rd_last) ? 2'd1 : 2'd0);
+        if (pe) begin
+            begin : ring_blk
+                logic issue;
+                issue = !m_rd_req && ru != 20'd0 && res <= 4'd4;
+                if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
+                if (m_rd_req && m_rd_ready) m_rd_addr <= m_rd_addr + 21'd4;
+                if (issue) begin m_rd_req <= 1'b1; ru <= ru - 20'd1; end
+                res <= res + (issue ? 4'd4 : 4'd0) - (take ? 4'd1 : 4'd0);
+                if (rpush) rw <= rw + 3'd1;
+                fn <= fn + (rpush ? 4'd1 : 4'd0) - (take ? 4'd1 : 4'd0);
+                if (take) rr <= rr + 3'd1;
+                fpend <= fn != 4'd0 && !w_req && !fpend;             // the ring's output is at the head's address from the clock before this one, the beat is in the output register two clocks later
+                if (take) begin
+                    w_req <= 1'b0; wb <= wb + 2'd1; dst <= dst + 26'd1;
+                    if (wb == 2'd3) begin
+                        tcr2s <= tcr2s - 24'd1;
+                        if (ru == 20'd0 && res == 4'd1) begin                           // (nothing left to ask for, and this is the only beat asked for that is not yet gone)
+                            pe <= 1'b0; d <= D_IDLE; pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'(m_rd_addr >> 2)};
+                        end
+                    end
+                end
+                if (fpend) w_req <= 1'b1;
+            end
+        end
         // ---- the transfer
         case (d)
             D_IDLE: begin
-                if (pv_ready) begin who <= 1'b0; src <= sar2[23:3]; bt <= 2'd0; dst <= pv_dst[28:3]; left <= pv_len[24:0]; d <= pv_len[24:0] == 25'd0 ? D_NEXT : D_RD; end
-                else if (g2_ready) begin who <= 1'b1; src <= g_sh4[23:3]; bt <= 2'd0; wh <= 1'b0; gw <= g_g2a[20:2]; left <= g_sizel; d <= g_sizel == 25'd0 ? D_NEXT : D_RD; end
+                if (pv_ready && infl == 2'd0) begin
+                    who <= 1'b0; dst <= pv_dst[28:3];
+                    if (pv_len[24:0] == 25'd0) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'((sar2[23:3] + 21'd1) >> 2)}; end   // (nothing to send)
+                    else begin
+                        d <= D_PV; pe <= 1'b1; ru <= pv_len[24:5]; m_rd_addr <= sar2[23:3]; wb <= 2'd0; rw <= 3'd0; rr <= 3'd0; fn <= 4'd0; res <= 4'd0; fpend <= 1'b0;
+                    end
+                end
+                else if (g2_ready) begin who <= 1'b1; src <= g_sh4[23:3]; wh <= 1'b0; gw <= g_g2a[20:2]; left <= g_sizel; d <= g_sizel == 25'd0 ? D_NEXT : D_RD; end
             end
             D_RD: begin m_rd_req <= 1'b1; m_rd_addr <= src; d <= D_RDW; end
             D_RDW: begin
                 if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
-                if (m_rd_valid) begin
-                    dbuf <= m_rd_data; wh <= 1'b0;
-                    d <= who ? D_GW : D_WR; w_req <= !who; s_req <= who;
-                end
+                if (m_rd_valid) begin wh <= 1'b0; d <= D_GA; end          // (the beat is written to slot 0; it is in the output register three clocks after)
             end
-            D_WR: if (w_req && w_ready) begin w_req <= 1'b0; d <= D_NEXT; end
+            D_GA: d <= D_GB;
+            D_GB: begin s_req <= 1'b1; d <= D_GW; end
             D_GW: if (s_req && s_ack) begin
                 wh <= 1'b1; gw <= gw + 19'd1;
                 if (wh) begin s_req <= 1'b0; d <= D_NEXT; end
             end
             D_NEXT: begin
-                bt <= bt + 2'd1;
-                if (bt == 2'd3 && !who) tcr2s <= tcr2s - 24'd1;
                 if (left <= 32'd8) begin
-                    d <= D_IDLE;
-                    if (!who) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'(src_n >> 2)}; end     // (SAR2 + the length: the beat after the last read; main RAM is 16 MiB)
-                    else begin g_go <= 1'b0; g_busy <= 1'b0; g2_end <= 1'b1; if (g_size[31]) g_en <= 1'b0; end
-                end else begin
-                    left <= left - 32'd8; src <= src_n; dst <= dst + 26'd1;
-                    d <= D_RD;
-                end
+                    d <= D_IDLE; g_go <= 1'b0; g_busy <= 1'b0; g2_end <= 1'b1; if (g_size[31]) g_en <= 1'b0;
+                end else begin left <= left - 32'd8; src <= src + 21'd1; d <= D_RD; end
             end
+            D_PV: ;                                     // (the ring's logic above runs the PVR transfer)
             default: d <= D_IDLE;
         endcase
         if (rst) begin
-            d <= D_IDLE; m_rd_req <= 1'b0; w_req <= 1'b0; s_req <= 1'b0; pv_go <= 1'b0; pv_busy <= 1'b0; g_go <= 1'b0; g_busy <= 1'b0; g_en <= 1'b0; g_dir <= 1'b0;
-            sar2s <= '0; dar2 <= '0; tcr2s <= '0; chcr2s <= '0; dmaors <= '0; pv_dsts <= '0; pv_lens <= '0; g_g2as <= '0; g_sh4s <= '0; g_size31 <= 1'b0; g_sizel <= '0; g_trigs <= '0;
+            d <= D_IDLE; m_rd_req <= 1'b0; w_req <= 1'b0; s_req <= 1'b0;
+            pe <= 1'b0; infl <= 2'd0; fpend <= 1'b0; fn <= 4'd0; res <= 4'd0;
+            pv_go <= 1'b0; pv_busy <= 1'b0; g_go <= 1'b0; g_busy <= 1'b0; g_en <= 1'b0; g_dir <= 1'b0;
+            sar2s <= '0; tcr2s <= '0; chcr2s <= '0; dmaors <= '0; pv_dsts <= '0; pv_lens <= '0; g_g2as <= '0; g_sh4s <= '0; g_size31 <= 1'b0; g_sizel <= '0;
         end
     end
 endmodule

@@ -43,7 +43,7 @@ module dc_vmem (
     output logic [15:0] dbg,                    // observation: {front end state, job requested, done, back end state, ps state, ready}
     // ---- the port
     input  wire         vram_rd_req,
-    input  wire  [22:3] vram_rd_addr,
+    input  wire  [23:3] vram_rd_addr,
     input  wire         vram_rd_burst,
     input  wire         vram_rd_v32,
     input  wire         vram_rd_long,
@@ -52,7 +52,7 @@ module dc_vmem (
     output logic [63:0] vram_rd_data,
     output logic        vram_rd_last,
     input  wire         vram_wr_req,
-    input  wire  [22:3] vram_wr_addr,
+    input  wire  [23:3] vram_wr_addr,
     input  wire  [63:0] vram_wr_data,
     input  wire  [7:0]  vram_wr_be,
     input  wire         vram_wr_burst,
@@ -79,7 +79,7 @@ module dc_vmem (
     logic        j_done;                        // (clkp) held until j_req falls
     logic        j_we;
     logic [1:0]  j_typ;
-    logic [20:0] j_idx;
+    logic [21:0] j_idx;
     logic [7:0]  j_len;
     logic [4:0]  j_dst;                         // a read job's first place in rram (1 for the second job of a single 32-bit beat; 16 for a 64-bit long read's)
     logic [3:0]  j_sv;                          // the slots of wram written (a slot is a beat of the line)
@@ -115,7 +115,7 @@ module dc_vmem (
     logic [4:0]  ib;                            // the 64-bit long read's hand-out: the beat whose words are read next, which of them, the reads in flight
     logic        iph, x1v, x1h, x2v, x2h;                          // a long read of the 64-bit view (TC_BLK: a texture block of 16 beats, 128-byte aligned): the low words' job,
                                                 // then the high words' (rram 0..15, 16..31); a beat goes out once its high word is in
-    logic [22:3] c_addr;
+    logic [23:3] c_addr;
     logic [1:0]  c_s;                           // a write beat's slot
     logic [35:0] c_hi;                          // the second word of the beat being written
     logic [4:0]  c_hia;
@@ -140,16 +140,16 @@ module dc_vmem (
     endfunction
 
     // the first job of the request in hand (a read taken now, or the burst's first beat)
-    task automatic set_job(input logic we, input logic burst, input logic v32, input logic [22:3] a);
+    task automatic set_job(input logic we, input logic burst, input logic v32, input logic [23:3] a);
         j_we <= we;
         j_dst <= 5'd0;
         if (v32) begin                                                   // the memory's own order: one job
             j_typ <= burst ? T_32B : T_32S;
-            j_idx <= burst ? {a[22:5], 3'b000} : {a[22:3], 1'b0};
+            j_idx <= burst ? {a[23:5], 3'b000} : {a[23:3], 1'b0};
             j_len <= burst ? 8'd8 : 8'd2;
         end else begin                                                   // two jobs, the low words of the beats and then the high words (2^20 on)
             j_typ <= burst ? T_64B : T_64S;
-            j_idx <= burst ? {1'b0, a[22:5], 2'b00} : {1'b0, a[22:3]};
+            j_idx <= burst ? {2'b00, a[22:5], 2'b00} : {2'b00, a[22:3]};
             j_len <= burst ? 8'd4 : 8'd1;
         end
     endtask
@@ -180,7 +180,7 @@ module dc_vmem (
                     j_sv <= 4'd0;
                     c_lw <= vram_wr_long;
                     if (vram_wr_long) begin                                     // the long write's one job goes now (see the header)
-                        j_idx <= {vram_wr_addr[22:7], 5'b00000}; j_len <= 8'd32; j_sv <= 4'hF;
+                        j_idx <= {vram_wr_addr[23:7], 5'b00000}; j_len <= 8'd32; j_sv <= 4'hF;
                         j_req <= 1'b1; j_fin <= 1'b0; jobs2 <= 1'b0;
                     end
                 end
@@ -197,11 +197,11 @@ module dc_vmem (
                 bi <= 5'd0; nb <= vram_rd_burst ? (vram_rd_long && vram_rd_v32 ? (vram_rd_addr[3] ? 5'd11 : 5'd31) : 5'd3) : 5'd0;
 `ifdef TC_BLK
                 if (vram_rd_long && vram_rd_burst && !vram_rd_v32) begin                     // a texture block: 16 beats from its 128-byte block's start
-                    j_idx <= {1'b0, vram_rd_addr[22:7], 4'b0000}; j_len <= 8'd16; nb <= 5'd15; c_lx <= 1'b1;
+                    j_idx <= {2'b00, vram_rd_addr[22:7], 4'b0000}; j_len <= 8'd16; nb <= 5'd15; c_lx <= 1'b1;
                 end
 `endif
                 if (vram_rd_long && vram_rd_burst && vram_rd_v32 && !vram_rd_addr[3]) begin
-                    j_idx <= {vram_rd_addr[22:8], 6'b000000}; j_len <= 8'd64;                // 32 beats: 64 words in a row
+                    j_idx <= {vram_rd_addr[23:8], 6'b000000}; j_len <= 8'd64;                // 32 beats: 64 words in a row
                     vst <= V_LW;
                 end else begin
                     if (vram_rd_long && vram_rd_burst && vram_rd_v32) j_len <= 8'd24;      // 12 beats from the line's start (long with bit 3 set: see the header)
@@ -224,7 +224,7 @@ module dc_vmem (
         V_NEXT: if (!j_done) begin
             if (jobs2) begin
                 // the 64-bit view's second job: the high words, 2^20 words on, their places after the low words'
-                j_idx <= j_idx | 21'h100000; j_dst <= c_lx ? 5'd16 : c_burst ? 5'd4 : 5'd1; jobs2 <= 1'b0; j_req <= 1'b1; j_fin <= 1'b0;
+                j_idx <= j_idx | 22'h100000; j_dst <= c_lx ? 5'd16 : c_burst ? 5'd4 : 5'd1; jobs2 <= 1'b0; j_req <= 1'b1; j_fin <= 1'b0;
                 vst <= c_lx ? V_LX : V_RUN; lx_arm <= 1'b0; ib <= '0; iph <= 1'b0; x1v <= 1'b0; x2v <= 1'b0;
             end else if (c_we || c_long || c_lx) vst <= V_IDLE;
             else begin vst <= V_RB0; r_ra <= {3'b000, pos(c_burst ? (c_v32 ? T_32B : T_64B) : (c_v32 ? T_32S : T_64S), 2'd0, 1'b0)}; end
@@ -287,7 +287,7 @@ module dc_vmem (
     logic [3:0]  o_bm_n, p_cfg;
     psram #(.SYNC(1)) u_ps (.clk(clkp), .rst(rstp), .wake(wakep),
         .x_valid(1'b0), .x_we(1'b0), .x_addr(23'd0), .x_wdata(32'd0), .x_be(4'hF), .x_ack(), .x_rdata(),
-        .b_valid, .b_we(p_we), .b_addr({2'b00, p_idx}), .b_len(p_len), .b_ready, .b_wnext, .b_wdata, .b_wbe, .b_rvalid, .b_rdata,
+        .b_valid, .b_we(p_we), .b_addr({1'b0, p_idx}), .b_len(p_len), .b_ready, .b_wnext, .b_wdata, .b_wbe, .b_rvalid, .b_rdata,
         .ready(p_ready), .cal_ok(p_cal), .cfg(p_cfg), .o_a, .o_dq, .o_dq_oe, .o_adv_n, .o_oe_n, .o_we_n, .o_cre,
         .o_ce_n, .o_bm_n, .o_clk_en, .i_dq);
     psram_phy u_phy (.clk(clkp), .clk2x(clk), .o_a, .o_dq, .o_dq_oe, .o_adv_n, .o_oe_n, .o_we_n, .o_cre, .o_ce_n, .o_bm_n,
@@ -299,9 +299,9 @@ module dc_vmem (
     // the job's fields as clkp sees them: copied when it starts (they are held while the job runs), so that the chips' side has no
     // path from the system side's registers into its logic (a hold check of a few ps, in a clock the placement was not kind to)
     logic        p_we;
-    logic [20:0] p_idx;
+    logic [21:0] p_idx;
     logic [7:0]  p_len;
-    typedef enum logic [2:0] { C_IDLE, C_PRE, C_CMD, C_RUN, C_FIN } cst_t;
+    typedef enum logic [2:0] { C_IDLE, C_PRE, C_CMD, C_RUN, C_FIN } cst_t;      // (bisect switch: the clkp state and the late job request of before docs/prof-area.md)
     cst_t        cst;
     assign dbg = {vst, j_req, j_done, cst, vram_wr_req, vram_rd_req, ready, 4'd0};
     logic [7:0]  k;                             // words pulled / brought

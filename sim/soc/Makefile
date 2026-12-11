@@ -17,9 +17,10 @@ GPU = ../../rtl/gpu/gpu_spg.sv ../../rtl/gpu/gpu_fbread.sv ../../rtl/gpu/gpu_vid
       ../../rtl/gpu/isp_tile.sv ../../rtl/gpu/tsp_shade.sv ../../rtl/gpu/tsp_texel.sv ../../rtl/gpu/tsp_tcache.sv \
       ../../rtl/gpu/tsp_front.sv ../../rtl/gpu/gpu_top.sv
 AICA = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_sdpram.sv ../../rtl/aica/arm7_core.sv ../../rtl/aica/aica_reg.sv \
-       ../../rtl/aica/aica_chan.sv ../../rtl/aica/aica_dsp.sv ../../rtl/aica/aica_mix.sv ../../rtl/aica/aica_top.sv
+       ../../rtl/aica/aica_chan.sv ../../rtl/aica/aica_dsp.sv ../../rtl/aica/aica_mix.sv ../../rtl/aica/aica_cdmix.sv ../../rtl/aica/aica_top.sv
 SOC = ../../rtl/soc/dc_sb.sv ../../rtl/soc/dc_vram_arb.sv ../../rtl/soc/dc_top.sv
-VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../gpu
+VEXTRA ?=
+VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../gpu $(VEXTRA)
 
 all: $(B)/Vdc_top
 $(B)/Vdc_top: $(CPU) $(GPU) $(AICA) $(SOC) tb_soc.cpp ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h
@@ -29,7 +30,7 @@ clean:
 
 # dc_sys: the same program through the SDRAM controller (rtl/mem) and the ext routing, a chip model behind the pads
 #   make sys [FIPR_SER=1]   build_sys/Vdc_sys, build_sys_s1/Vdc_sys
-MEM = ../../rtl/mem/dc_sdram.sv ../../rtl/mem/dc_bmux.sv ../../rtl/soc/dc_maple.sv ../../rtl/soc/dc_onchip.sv ../../rtl/soc/dc_g1.sv ../../rtl/soc/dc_hstore.sv ../../rtl/soc/dc_dma.sv ../../rtl/soc/dc_sys.sv
+MEM = ../../rtl/mem/dc_sdram.sv ../../rtl/mem/dc_bmux.sv ../../rtl/soc/dc_maple.sv ../../rtl/soc/dc_maple_ctl.sv ../../rtl/soc/dc_onchip.sv ../../rtl/soc/dc_g1.sv ../../rtl/soc/dc_hstore.sv ../../rtl/soc/dc_dma.sv ../../rtl/soc/dc_sys.sv
 BS = build_sys$(if $(filter 1,$(FIPR_SER)),_s1,)$(if $(filter 1,$(VID_LONG)),_vl,)
 sys: $(BS)/Vdc_sys
 $(BS)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_soc.cpp ../mem/sdram_chip.h ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h
@@ -52,11 +53,11 @@ build_varb/Vdc_vram_arb: ../../rtl/soc/dc_vram_arb.sv tb_varb.cpp
 SNAP = ../../rtl/mem/dc_vmem.sv ../../rtl/mem/psram.sv ../mem/cram_model.sv snap_top.sv
 SB ?= build_snap
 SNAP_FSER ?= 1                            # FIPR_SER of the snapshot build (1: as on the Pocket)
-SNAPDEF ?=                                # e.g. +define+ISP_L1 +define+GPU_NOMODVOL +define+GPU_NOYUV: the Pocket build's GPU cuts (dc_sys.sv)
+SNAPDEF ?=                                # extra defines of docs/macros.md, e.g. +define+TC_BLK +define+SDR_SB (the default is the Pocket build's configuration)
 snap: $(SB)/Vsnap_top
 $(SB)/Vsnap_top: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) $(SNAP) tb_snap.cpp ../mem/sdram_chip.h
 	$(VERILATOR) --cc --exe --build -j 24 --timing -O2 -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-TIMESCALEMOD -Wno-lint -Wno-style -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
-	    --x-assign fast --x-initial fast --public-flat-rw -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../mem --top-module snap_top $(SNAPDEF) -GFIPR_SER=$(SNAP_FSER) -GOBS=1 -GT_INIT=300 --Mdir $(SB) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) $(SNAP) tb_snap.cpp
+	    --x-assign fast --x-initial fast --public-flat-rw -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../mem $(SNAPCF) --top-module snap_top $(SNAPDEF) -GFIPR_SER=$(SNAP_FSER) -GOBS=1 -GT_INIT=300 --Mdir $(SB) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) $(SNAP) tb_snap.cpp
 
 # one captured picture on the GPU alone with the Pocket's video-memory timing (tb_snap +cap= makes the files):  make frame;  build_frame/Vframe_top <prefix> +mode=3
 FR = ../../rtl/soc/dc_vram_arb.sv ../../rtl/mem/dc_vmem.sv ../../rtl/mem/psram.sv ../mem/cram_model.sv frame_top.sv
@@ -73,3 +74,23 @@ BCM = build_cm$(if $(filter 1,$(FIPR_SER)),_s1,)
 cm: $(BCM)/Vdc_sys
 $(BCM)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cm.cpp ../mem/sdram_chip.h
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --public-flat-rw -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BCM) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cm.cpp
+
+# CD-DA through the whole console (docs/cdda.md): dc_sys with the macro CDDA, a program (tests/soc/cdda.S) that plays six sectors of the testbench's disc
+#   make cdsys [FIPR_SER=1];  build_cdsys/Vdc_sys <prog.bin> [+cycles=N]   (tools/cdda_sys.sh assembles and runs it)
+BCD = build_cdsys$(if $(filter 1,$(FIPR_SER)),_s1,)
+cdsys: $(BCD)/Vdc_sys
+$(BCD)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cdsys.cpp ../mem/sdram_chip.h
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --public-flat-rw -DCDDA -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BCD) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cdsys.cpp
+
+# dc_maple alone: the controller and the memory card against a memory model (make maple; build_maple/Vdc_maple <empty-card.bin> [+seed=N])
+maple: build_maple/Vdc_maple
+build_maple/Vdc_maple: ../../rtl/soc/dc_maple.sv tb_maple.cpp
+	$(VERILATOR) $(VFLAGS) --top-module dc_maple --Mdir build_maple ../../rtl/soc/dc_maple.sv tb_maple.cpp
+# the same with controllers on ports B .. (PADS = 2, 3, 4: docs/ports.md): make maple2 maple3 maple4 -> build_maple<n>/Vdc_maple
+maple2 maple3 maple4: maple%: build_maple%/Vdc_maple
+build_maple%/Vdc_maple: ../../rtl/soc/dc_maple.sv tb_maple.cpp
+	$(VERILATOR) $(VFLAGS) -CFLAGS -DPADN=$* -GPADS=$* --top-module dc_maple --Mdir build_maple$* ../../rtl/soc/dc_maple.sv tb_maple.cpp
+# the same with the controllers' words asked for (PADS_PULL, dc_padpull; docs/ports.md): make maplepull2 maplepull3 maplepull4 maplepull4a (4a: port A through it too)
+maplepull2 maplepull3 maplepull4 maplepull4a: maplepull%: build_maplepull%/Vmaple_pull_top
+build_maplepull%/Vmaple_pull_top: ../../rtl/soc/dc_maple.sv ../../rtl/soc/dc_padpull.sv ../../rtl/soc/dc_padmap.sv maple_pull_top.sv tb_maple.cpp
+	$(VERILATOR) $(VFLAGS) +define+PADPULL_TB -CFLAGS -DPULLTB $(if $(findstring a,$*),-CFLAGS -DPULLA,) -CFLAGS -DPADN=$(subst a,,$*) -GPADS=$(subst a,,$*) $(if $(findstring a,$*),-GFIRST=0,-GFIRST=1) --top-module maple_pull_top --Mdir build_maplepull$* ../../rtl/soc/dc_maple.sv ../../rtl/soc/dc_padpull.sv ../../rtl/soc/dc_padmap.sv maple_pull_top.sv tb_maple.cpp

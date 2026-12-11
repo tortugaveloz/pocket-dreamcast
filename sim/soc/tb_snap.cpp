@@ -112,8 +112,14 @@ int main(int argc, char **argv)
     auto *U = R->snap_top; auto *S = U->u_sys; auto *T = S->u_top;
     uint64_t bk[12] = {0}; uint64_t rb[8] = {0}; static std::map<uint32_t, uint64_t> uops; uint64_t fh[5] = {0}, xop[32] = {0}; static std::map<uint32_t, uint64_t> fstall; uint64_t tah[16] = {0}, tab_[8] = {0}, tadr = 0; int nintev = 0; uint64_t gs[8] = {0}; uint64_t pb[12] = {0}, p_ret = 0, p_idle = 0, p_taacc = 0, p_ren = 0, p_start = 0; int npic = 0; uint64_t vc[24] = {0}; bool rdout = false; int rdown = 0; bool rdlong = false; uint64_t w_sq = 0, w_dwf = 0, w_hzm = 0, w_hzfp = 0, w_hzld = 0, w_idlecyc = 0, w_busycyc = 0, w_wqf = 0; uint64_t n_ret = 0, n_idle = 0, w_ret = 0, w_idle = 0, w_ren = 0, w_tastall = 0, w_taacc = 0, w_cyc = 0, w_rd = 0, w_wr = 0;
     uint32_t pc = 0; int pr = 0, pv = 0, pvo = 0, ple = 0; bool pbusy = false; uint64_t t_start = 0, t_lastrd = 0, n_rd = 0, n_start = 0, ren_sum = 0;
-    std::map<uint32_t, uint64_t> pcs; std::string profp = sarg(argc, argv, "+prof=", ""); uint64_t proffrom = arg(argc, argv, "+proffrom=", 0); std::map<uint32_t, std::array<uint64_t,10>> prf; std::map<uint32_t, std::array<uint64_t,15>> prf2; uint64_t isb[15] = {0}; std::vector<uint32_t> lastpc; uint32_t vbr = (uint32_t)arg(argc, argv, "+vbr=", 0); int nexc = 0;
-    auto is_idle = [&](uint32_t p) { return (p >> 8) == 0x8c6420 || (p >> 8) == 0x8c0517 || (p >> 8) == 0x8c6416; };
+    std::map<uint32_t, uint64_t> pcs; std::string profp = sarg(argc, argv, "+prof=", ""); uint64_t proffrom = arg(argc, argv, "+proffrom=", 0); std::vector<std::array<uint64_t,10>> prf(1 << 19); std::vector<std::array<uint64_t,15>> prf2(1 << 19); uint64_t isb[15] = {0}; uint64_t feb[16] = {0}, frc[7] = {0}; int lrk = 6; static uint64_t fpm[32][11] = {{0}}; static uint64_t brm[32][2] = {{0}}; static uint64_t srwc[3] = {0}; std::vector<uint32_t> lastpc; uint32_t vbr = (uint32_t)arg(argc, argv, "+vbr=", 0); int nexc = 0;
+    // +idle=8c6420,8c0517,...: the 256-byte blocks (address >> 8, hex) of the game's frame-wait loops; the default is Sonic Adventure's. Jet Set Radio has none (it never waits in a loop of its own)
+    std::vector<uint32_t> idle_blk; { std::string il = sarg(argc, argv, "+idle=", "8c6420,8c0517,8c6416"); size_t q = 0; while (q < il.size()) { size_t e = il.find(',', q); if (e == std::string::npos) e = il.size(); if (e > q) idle_blk.push_back((uint32_t)strtoul(il.substr(q, e - q).c_str(), 0, 16)); q = e + 1; } }
+    auto is_idle = [&](uint32_t p) { for (uint32_t b : idle_blk) if ((p >> 8) == b) return true; return false; };
+    // counters of the memory side of the CPU, per picture (PIC2 line): I-cache fills and the clocks one is outstanding, operand-cache line fills and single (uncached) reads likewise, bus writes, store-queue bursts
+    uint64_t c2[16] = {0}; bool i_out = false, d_out_f = false, d_out_s = false;
+    // +fillacct: where the clocks of a CPU line fill (a burst read of the main RAM through dc_top) go; dc_sdram's state per clock
+    bool fillacct = arg(argc, argv, "+fillacct=", 0) != 0; uint64_t fa[40] = {0}; bool fa_out = false, fa_ram = false, fa_first = false, fa_req = false; uint64_t fa_t0 = 0, fa_tacc = 0, fa_tfirst = 0, fa_rdcmd = 0; int fa_hit = 0;
     for (cyc = 0; cyc < maxcyc; cyc++) {
         sdram((long)cyc);
         if (!loaded && m->vm_ready && m->sdram_ready && cyc > 100) {
@@ -147,9 +153,25 @@ int main(int argc, char **argv)
         { static uint64_t spud = arg(argc, argv, "+spudma=", 0); if (spud && cyc == t_run + spud) { T->u_sb__DOT__istnrm |= 1u << 15; printf("%11llu the end of a sound-RAM DMA is raised (ISTNRM 15)\n", (unsigned long long)cyc); } }
         if (cyc == t_run + rdat) { T->u_sb__DOT__istnrm |= 7; printf("%11llu the end of the snapshot's render is raised (ISTNRM 7)\n", (unsigned long long)cyc); }
         // the CPU: retired instructions and their program counters
-        if (m->ret_n) { pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
+        if (getenv("MAPLE_LOG")) {                    // MAPLE_LOG=1: each request the Maple host evaluates and the header word of its answer
+            static int pst = 0, pwq = 0; static long nml = 0; int st = S->u_maple__DOT__st;
+            if (st == 8 && pst != 8 && nml < 2000) { nml++; printf("%11llu MAPLE cmd %02x to %02x from %02x plen %u port0 %d fn %x par1 %08x fmt %d pc %08x\n", (unsigned long long)cyc, (unsigned)(S->u_maple__DOT__hdr & 0xFF), (unsigned)((S->u_maple__DOT__hdr >> 8) & 0xFF), (unsigned)((S->u_maple__DOT__hdr >> 16) & 0xFF), (unsigned)S->u_maple__DOT__plen, (int)S->u_maple__DOT__portz, (unsigned)S->u_maple__DOT__fn, (unsigned)S->u_maple__DOT__par1, (int)S->u_maple__DOT__fmt_ok, pc); }
+            int wq = S->u_maple__DOT__wq && !S->u_maple__DOT__w_aux && S->u_maple__DOT__wsrc == 0 && S->u_maple__DOT__wi == 1;
+            if (wq && !pwq && nml < 2000) printf("%11llu MAPLE answer header %08x kind %u len %u\n", (unsigned long long)cyc, (unsigned)S->u_maple__DOT__wd, (unsigned)S->u_maple__DOT__r_kind, (unsigned)S->u_maple__DOT__r_len);
+            pwq = wq; pst = st;
+            static int pstart = 0; int sv = S->u_maple__DOT__start;
+            if (sv && !pstart) {                          // the descriptors of the list that starts (main RAM, from the DMA address)
+                uint32_t a = ((uint32_t)S->u_maple__DOT__dma_addr << 2) & 0xFFFFFF; printf("%11llu MAPLE-DMA start at %06x:", (unsigned long long)cyc, a);
+                for (int i = 0; i < 40; i++) { uint32_t w = 0; for (int b = 3; b >= 0; b--) w = w << 8 | chip.rd8_main(a + 4 * i + b); printf(" %08x", w); }
+                printf("\n");
+            }
+            pstart = sv;
+        }
+        if (m->ret_n) { { static FILE *ptf = nullptr; static uint64_t ptn = 0, ptmax = arg(argc, argv, "+pctracen=", 0); static std::string ptn_ = sarg(argc, argv, "+pctrace=", "");   // +pctrace=<file> +pctracen=N: the first N game pcs (>= 0x8c000000), 32-bit words
+            if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
+          pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
             lastpc.push_back(pc); if (lastpc.size() > 64) lastpc.erase(lastpc.begin());
-            if (vbr && (pc == vbr + 0x100 || pc == vbr + 0x400 || pc == vbr + 0x600 || pc == 0xa0000000 + 0) && nexc < 12 && cyc > t_run + 1000) {
+            if (vbr && ((pc == vbr + 0x100 || pc == vbr + 0x400 || pc == 0xa0000000 + 0) || (pc == vbr + 0x600 && nexc < 4)) && nexc < 40 && cyc > t_run + 1000) {
                 nexc++; printf("%11llu EXC pc %08x expevt %03x spc %08x ssr %08x tea %08x; last pcs:", (unsigned long long)cyc, pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__spc,
                        (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea);
                 for (auto p : lastpc) printf(" %08x", p); printf("\n"); } }
@@ -171,6 +193,51 @@ int main(int argc, char **argv)
         }
         if (busy) { if (T->u_gpu__DOT__w_busy) gs[0]++; if (!T->u_gpu__DOT__isp_idle) gs[1]++; if (!T->u_gpu__DOT__fe_idle) gs[2]++; if (!T->u_gpu__DOT__tsp_idle) gs[3]++; if (T->u_gpu__DOT__wb_busy[0] || T->u_gpu__DOT__wb_busy[1]) gs[4]++;
             if (T->u_gpu__DOT__w_busy || !T->u_gpu__DOT__isp_idle || !T->u_gpu__DOT__fe_idle || !T->u_gpu__DOT__tsp_idle || T->u_gpu__DOT__wb_busy[0] || T->u_gpu__DOT__wb_busy[1]) gs[5]++; }
+        { auto *C = T;
+          if (C->u_cpu__DOT__i_rd_req && C->u_cpu__DOT__i_rd_ready) { c2[0]++; i_out = true; }
+          if (i_out) { c2[1]++; if (C->u_cpu__DOT__i_rd_valid && C->u_cpu__DOT__i_rd_last) i_out = false; }
+          if (C->u_cpu__DOT__d_rd_req && C->u_cpu__DOT__d_rd_ready) { if (C->u_cpu__DOT__d_rd_burst) { c2[2]++; d_out_f = true; } else { c2[4]++; d_out_s = true; } }
+          if (d_out_f) { c2[3]++; if (C->u_cpu__DOT__d_rd_valid && C->u_cpu__DOT__d_rd_last) d_out_f = false; }
+          if (d_out_s) { c2[5]++; if (C->u_cpu__DOT__d_rd_valid) d_out_s = false; }
+          if (C->u_cpu__DOT__wr_req && C->u_cpu__DOT__wr_ready) { c2[6]++; if (C->u_cpu__DOT__wr_burst) c2[7]++; }
+          if (C->u_cpu__DOT__dw_req) c2[8]++;
+          if (C->u_cpu__DOT__dr_miss && C->u_cpu__DOT__dr_mv) c2[9]++;
+          if (C->u_cpu__DOT__dc__DOT__pref_commit && !C->u_cpu__DOT__dc__DOT__w_sq) { c2[10]++; if (C->u_cpu__DOT__dc__DOT__w_cacheable) c2[11]++; if (C->u_cpu__DOT__dc__DOT__w_cacheable && C->u_cpu__DOT__dc__DOT__tag_hit) c2[12]++; }
+          if (C->u_cpu__DOT__dc__DOT__kind_pf && C->u_cpu__DOT__dc__DOT__rd_req && C->u_cpu__DOT__dc__DOT__rd_ready) c2[13]++; }
+#ifdef SDR_SB
+        if (fillacct) { auto *Q = S; static uint64_t n_hit = 0, n_pf = 0, n_blk = 0, n_miss = 0; static uint64_t last_print = 0;
+          if (Q->u_sdram__DOT__hit_go) n_hit++; if (Q->u_sdram__DOT__pf_launch) n_pf++; if (Q->u_sdram__DOT__blk_a) n_blk++;
+          if (Q->u_sdram__DOT__a_rd_req && Q->u_sdram__DOT__a_miss_ok && Q->u_sdram__DOT__a_rd_burst) n_miss++;
+          if (cyc == maxcyc - 1) printf("== SDR_SB hits %llu, demand misses %llu, prefetches %llu, clocks a demand waited for a prefetch on its way %llu\n", (unsigned long long)n_hit, (unsigned long long)n_miss, (unsigned long long)n_pf, (unsigned long long)n_blk); }
+#endif
+        if (fillacct) { auto *Q = S;
+          bool rq = T->rd_req, acc = T->rd_req && T->rd_ready, burst = T->rd_burst;
+          if (rq && !fa_req && !fa_out) { fa_req = true; fa_t0 = cyc; }
+          if (acc && burst && ((T->rd_addr >> 26) & 7) == 3) { uint32_t ln = (T->rd_addr >> 5) & 0xFFFFFF; int kd = T->rd_pick_d ? 1 : 0; static uint32_t lastk[2] = {0xFFFFFFFF, 0xFFFFFFFF}, lasta = 0xFFFFFFFF, hist[4] = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF};
+              fa[20 + kd]++; if (ln == lastk[kd] + 1) fa[22 + kd]++; if (ln == lasta + 1) fa[24]++; if (ln == lastk[kd]) fa[25 + kd]++; if (ln + 1 == lastk[kd]) fa[27 + kd]++;
+              if (ln == hist[0] + 1 || ln == hist[1] + 1 || ln == hist[2] + 1 || ln == hist[3] + 1) fa[29]++;
+              lastk[kd] = ln; lasta = ln; for (int i = 3; i > 0; i--) hist[i] = hist[i - 1]; hist[0] = ln; }
+          if (acc && burst) { fa_out = true; fa_ram = false; fa_first = false; fa_tacc = cyc; fa_rdcmd = 0; fa[0]++; fa[1] += cyc - fa_t0; fa_hit = -1; }
+          if (acc) fa_req = false;
+          if (fa_out) {
+            if (Q->ram_rd_req) fa_ram = true;
+            int k;
+            if (!fa_ram) k = 0;                                                  // dc_top: the request is not at dc_sdram yet
+            else if (Q->ram_rd_req && !Q->ram_rd_ready) k = 1;                   // dc_sdram not free (the expander busy with another operation / write beat)
+            else if (Q->u_sdram__DOT__q_run && !Q->u_sdram__DOT__q_we) {
+                if (Q->u_sdram__DOT__g_mcas) { k = 2; fa_rdcmd++; }               // a READ command goes out
+                else if (Q->u_sdram__DOT__g_scas || Q->u_sdram__DOT__g_sprep) k = 3;     // the sound lane has the command bus
+                else if (Q->u_sdram__DOT__g_mprep) k = 4;                        // PRECHARGE / ACTIVATE of this lane
+                else if (Q->u_sdram__DOT__ref_due || Q->u_sdram__DOT__g_rpre || Q->u_sdram__DOT__g_rref) k = 5;   // refresh
+                else k = 6;                                                      // waiting for a timer (tRCD, tRP, tRAS ... or the data bus turn)
+            } else if (fa_rdcmd == 0) k = 7;                                     // accepted, the operation not yet loaded (one clock) or a write beat in front
+            else k = 8;                                                          // all commands out: the data on its way (RL)
+            fa[2 + k]++;
+            if (fa_ram && fa_hit < 0 && Q->u_sdram__DOT__q_run && !Q->u_sdram__DOT__q_we) fa_hit = (Q->u_sdram__DOT__m_hit ? 1 : (Q->u_sdram__DOT__open >> Q->u_sdram__DOT__m_bank & 1) ? 2 : 3);   // 1 row open, 2 another row open, 3 bank closed
+            if (T->rd_valid && !fa_first) { fa_first = true; fa[12] += cyc - fa_tacc; }
+            if (T->rd_valid && T->rd_last) { fa_out = false; fa[13] += cyc - fa_tacc; if (fa_ram) { fa[14]++; if (fa_hit > 0) fa[14 + fa_hit]++; } }
+          }
+        }
         w_cyc++; if (busy) { w_ren++; p_ren++; } if (T->ta_valid && T->ta_ready) p_taacc++; if (m->ret_n) p_ret += m->ret_n;
         { auto *A = T;                                                                // the video memory port: reads by kind, who waits
           if (A->u_arb__DOT__vram_rd_req && A->u_arb__DOT__vram_rd_ready) { rdout = true; rdown = A->u_gpu__DOT__rd_own; rdlong = A->u_arb__DOT__vram_rd_long;
@@ -181,6 +248,12 @@ int main(int argc, char **argv)
           if (busy && T->u_gpu__DOT__wsel_ta && A->u_arb__DOT__vram_wr_req) vc[16]++; }
         if (T->u_cpu__DOT__dw_sqbusy) w_sq++; if (T->u_cpu__DOT__dw_full) w_dwf++; if (T->u_cpu__DOT__core__DOT__hz_misc) w_hzm++; if (T->u_cpu__DOT__core__DOT__hz_fp) w_hzfp++; if (T->u_cpu__DOT__core__DOT__hz_ld) w_hzld++;
         if (is_idle(pc)) w_idlecyc++; else w_busycyc++;
+        { auto *Q = T; unsigned b = Q->u_cpu__DOT__core__DOT__dbg_br; if ((b & 0xF00) && !is_idle(pc)) { int k; if (b & 0x100) k = ((b >> 7) & 1) * 8 + ((b >> 4) & 1) * 4 + ((b >> 6) & 1) * 2 + ((b >> 5) & 1);   // cond: dly, backward, taken, predicted
+              else if (b & 0x800) k = 16; else if (b & 0x400) k = 17; else k = 18; brm[k][(b >> 3) & 1]++; } }
+        { auto *Q = T; if (Q->u_cpu__DOT__core__DOT__iss && Q->u_cpu__DOT__core__DOT__ib0_srw && !is_idle(pc)) { int f = Q->u_cpu__DOT__core__DOT__dbg_ifop; srwc[f == 23 ? 0 : f == 22 ? 1 : 2]++; } }
+        if (getenv("ISST")) { static uint32_t ist_pc = strtoul(getenv("ISST"), 0, 16); static long ist_n = getenv("ISSN") ? atol(getenv("ISSN")) : 200; static uint64_t ist_c = getenv("ISSC") ? strtoull(getenv("ISSC"), 0, 10) : 0; static bool ist_on = false;
+          auto *Q = T; if (Q->u_cpu__DOT__core__DOT__iss) { uint32_t ip = Q->u_cpu__DOT__core__DOT__dbg_pc; if (!ist_on && ip == ist_pc && cyc > ist_c) ist_on = true; if (ist_on && ist_n > 0) { ist_n--; printf("ISS %llu %08x fop %d\n", (unsigned long long)cyc, ip, (int)Q->u_cpu__DOT__core__DOT__dbg_ifop); } } }
+        { auto *Q = T; int rk = -1; if (Q->u_cpu__DOT__core__DOT__x_fire) rk = 0; else if (Q->u_cpu__DOT__core__DOT__rp_v) rk = 1; else if (Q->u_cpu__DOT__core__DOT__rr_e_v) rk = 2; else if (Q->u_cpu__DOT__core__DOT__rr_i_v) rk = 3; else if (Q->u_cpu__DOT__core__DOT__fe_qg) rk = 4; else if (Q->u_cpu__DOT__core__DOT__fe_dg) rk = 5; if (rk >= 0) { lrk = rk; if (!is_idle(pc)) frc[rk]++; } }
         { bool idl = is_idle(pc), tab = T->u_gpu__DOT__u_ta__DOT__busy; int k;
           if (idl) k = busy ? 0 : (tab ? 1 : 2);                                     // waiting: render busy / TA busy / the rest (V-blank, flags)
           else if (m->ret_n) k = 3;                                                  // executing
@@ -196,7 +269,10 @@ int main(int argc, char **argv)
             else if (C->u_cpu__DOT__core__DOT__rp_wait || C->u_cpu__DOT__core__DOT__rp_v) r = 3; else if (C->u_cpu__DOT__core__DOT__fp_ser_act) r = 4; else if (C->u_cpu__DOT__core__DOT__x_busy) r = 5;
             else if (C->u_cpu__DOT__core__DOT__blk) r = 6; else if (C->u_cpu__DOT__core__DOT__hz_fp) r = 7; else if (C->u_cpu__DOT__core__DOT__hz_ld) r = 8; else if (C->u_cpu__DOT__core__DOT__hz_misc) r = 9;
             else if (C->u_cpu__DOT__core__DOT__hz_cr) r = 10; else if (C->u_cpu__DOT__core__DOT__hz_mac) r = 11; else if (C->u_cpu__DOT__core__DOT__need_ds) r = 12; else if (C->u_cpu__DOT__core__DOT__rr_e_v || C->u_cpu__DOT__core__DOT__rr_i_v) r = 13; else r = 14;
-            isb[r]++; if (!profp.empty() && cyc >= proffrom) prf2[pc >> 5][r]++; } if (!profp.empty() && cyc >= proffrom) prf[pc >> 5][k]++;
+            if (r == 1 || r == 2) { auto *Q = T; int c;                          // FEPIC: the clocks the issue register is empty, by what the front end is doing
+              if (Q->u_cpu__DOT__ic__DOT__st != 0) c = 0; else if (!Q->u_cpu__DOT__core__DOT__dq_v && Q->u_cpu__DOT__core__DOT__qc == 0) c = 1 + lrk; else if (Q->u_cpu__DOT__core__DOT__dq_v) { c = Q->u_cpu__DOT__core__DOT__srw_pend ? 8 : (Q->u_cpu__DOT__core__DOT__x_busy ? 10 : (Q->u_cpu__DOT__core__DOT__rp_fe || Q->u_cpu__DOT__core__DOT__rp_v) ? 11 : Q->u_cpu__DOT__core__DOT__fe_redir ? 12 : 13); } else c = 9;
+              feb[c]++; }
+            isb[r]++; if (!profp.empty() && cyc >= proffrom) prf2[(pc & 0xFFFFFF) >> 5][r]++; } if (!profp.empty() && cyc >= proffrom) prf[(pc & 0xFFFFFF) >> 5][k]++;
           { auto *G = T; int ms = G->u_gpu__DOT__u_ta__DOT__mst & 15; tah[ms]++; if (ms == 11) tab_[G->u_gpu__DOT__u_ta__DOT__bst & 7]++; if (!G->u_gpu__DOT__u_ta__DOT__drained) tadr++; }
           { static uint32_t lip = 0; auto *C = T;                                     // extra micro-ops: an issue at the same pc as the previous issue, by opcode
             if (C->u_cpu__DOT__core__DOT__iss) { uint32_t ip = C->u_cpu__DOT__core__DOT__dbg_pc; if (ip == lip) uops[C->u_cpu__DOT__core__DOT__dq_ir & 0xFFFF]++; lip = ip; } }
@@ -237,6 +313,10 @@ int main(int argc, char **argv)
                    (unsigned long long)pb[0], (unsigned long long)pb[1], (unsigned long long)pb[2], (unsigned long long)pb[3], (unsigned long long)pb[4], (unsigned long long)pb[5], (unsigned long long)pb[6], (unsigned long long)pb[7], (unsigned long long)pb[8], (unsigned long long)pb[9], (unsigned long long)p_ret, (unsigned long long)p_taacc, (unsigned long long)p_ren, (unsigned long long)gs[0], (unsigned long long)gs[1], (unsigned long long)gs[2], (unsigned long long)gs[3], (unsigned long long)gs[4], (unsigned long long)gs[5]);
             printf("%11llu ISSPIC %d issued %llu; no issue: buffer empty after a redirect %llu, buffer empty %llu, replay %llu, serial FIPR/FTRV %llu, sequence %llu, SR block %llu, FP %llu, load-use %llu, misc %llu, ctrl-reg %llu, mac %llu, delay slot %llu, redirect %llu, other %llu\n", (unsigned long long)cyc, npic,
                    (unsigned long long)isb[0], (unsigned long long)isb[1], (unsigned long long)isb[2], (unsigned long long)isb[3], (unsigned long long)isb[4], (unsigned long long)isb[5], (unsigned long long)isb[6], (unsigned long long)isb[7], (unsigned long long)isb[8], (unsigned long long)isb[9], (unsigned long long)isb[10], (unsigned long long)isb[11], (unsigned long long)isb[12], (unsigned long long)isb[13], (unsigned long long)isb[14]);
+            printf("%11llu FEPIC %d empty-clocks: I-fill %llu, after exception %llu, after replay %llu, after EX redirect %llu, after ISS redirect %llu, after DQ prediction %llu, after DEC prediction %llu, no redirect %llu, DQ held by SR/FPSCR writer %llu, queue-to-DQ %llu, DQ held by x_busy %llu, replay %llu, redirect %llu, other %llu; redirects: exception %llu replay %llu EX %llu ISS %llu DQ %llu DEC %llu\n", (unsigned long long)cyc, npic,
+                   (unsigned long long)feb[0], (unsigned long long)feb[1], (unsigned long long)feb[2], (unsigned long long)feb[3], (unsigned long long)feb[4], (unsigned long long)feb[5], (unsigned long long)feb[6], (unsigned long long)feb[7], (unsigned long long)feb[8], (unsigned long long)feb[9], (unsigned long long)feb[10], (unsigned long long)feb[11], (unsigned long long)feb[12], (unsigned long long)feb[13],
+                   (unsigned long long)frc[0], (unsigned long long)frc[1], (unsigned long long)frc[2], (unsigned long long)frc[3], (unsigned long long)frc[4], (unsigned long long)frc[5]);
+            memset(feb, 0, sizeof feb); memset(frc, 0, sizeof frc);
             for (auto &x : isb) x = 0;
             printf("%11llu RESTPIC %d load-use %llu misc %llu ctrl-reg %llu mac+other-hold %llu sr-block %llu delay-slot %llu no-hazard-no-issue %llu issued-not-retired %llu\n", (unsigned long long)cyc, npic,
                    (unsigned long long)rb[0], (unsigned long long)rb[1], (unsigned long long)rb[2], (unsigned long long)rb[3], (unsigned long long)rb[4], (unsigned long long)rb[5], (unsigned long long)rb[6], (unsigned long long)rb[7]);
@@ -249,6 +329,9 @@ int main(int argc, char **argv)
             printf("%11llu XOPPIC %d by the exclusive op in flight: div %llu sqrt %llu ipr %llu trv %llu sca %llu others %llu\n", (unsigned long long)cyc, npic,
                    (unsigned long long)xop[4], (unsigned long long)xop[9], (unsigned long long)xop[11], (unsigned long long)xop[12], (unsigned long long)xop[27],
                    (unsigned long long)(fh[0] - xop[4] - xop[9] - xop[11] - xop[12] - xop[27]));
+            printf("%11llu PIC2 %d I-fills %llu (%llu clocks outstanding), D-line-fills %llu (%llu clocks), uncached reads %llu (%llu clocks), bus writes %llu (store-queue bursts %llu), core store requests %llu, load misses %llu, PREFs (not SQ) %llu, cacheable %llu, hitting %llu, prefetch fills %llu\n", (unsigned long long)cyc, npic,
+                   (unsigned long long)c2[0], (unsigned long long)c2[1], (unsigned long long)c2[2], (unsigned long long)c2[3], (unsigned long long)c2[4], (unsigned long long)c2[5], (unsigned long long)c2[6], (unsigned long long)c2[7], (unsigned long long)c2[8], (unsigned long long)c2[9], (unsigned long long)c2[10], (unsigned long long)c2[11], (unsigned long long)c2[12], (unsigned long long)c2[13]);
+            memset(c2, 0, sizeof c2);
             memset(xop, 0, sizeof xop);
             memset(fh, 0, sizeof fh);
             memset(rb, 0, sizeof rb);
@@ -261,9 +344,14 @@ int main(int argc, char **argv)
         pbusy = busy;
         { static uint32_t pe = 0xFFFF; uint32_t e = T->u_cpu__DOT__core__DOT__reg_intevt; if (e != pe) { pe = e; if (nintev++ < 4000) printf("%11llu INTEVT %03x pc %08x istnrm %06x\n", (unsigned long long)cyc, e, pc, (unsigned)T->u_sb__DOT__istnrm); } }
         { static bool inv = false; bool nv = m->ret_n && vbr && (pc - (vbr + 0x600)) < 0x20; if (m->ret_n) { if (nv && !inv && nintev < 4000) { nintev++; printf("%11llu IRQ-TAKEN intevt %03x istnrm %06x ret=%llu pc %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__core__DOT__reg_intevt, (unsigned)T->u_sb__DOT__istnrm, (unsigned long long)n_ret, pc); } inv = nv; } }
+        if (T->u_gpu__DOT__reg_we && ((uint32_t)T->u_gpu__DOT__reg_addr << 2) == 0x144 && (T->u_gpu__DOT__reg_wdata >> 31)) ev("LISTINIT");
         if (T->irq_vblank_in) ev("VBI"); if (T->irq_vblank_out) ev("VBO");
         if (T->irq_list_end) ev("LISTEND", T->irq_list_end);
+        { static bool pg = false; bool g = S->u_dma__DOT__pv_busy; if (g && !pg) printf("%11llu EV DMASTART len %llu dst %08x\n", (unsigned long long)cyc, (unsigned long long)(S->u_dma__DOT__pv_lens << 5), (unsigned)(S->u_dma__DOT__pv_dsts << 5)); if (!g && pg) printf("%11llu EV DMAEND\n", (unsigned long long)cyc); pg = g; }
         if ((cyc - t_run) % every == every - 1) {
+#ifdef DBG_PROF_TB
+            { auto &w = T->dbg_s; printf("%11llu PROF %08x %08x %08x %08x\n", (unsigned long long)cyc, (unsigned)w[3], (unsigned)w[2], (unsigned)w[1], (unsigned)w[0]); }
+#endif
             printf("%11llu VM rd: long %llu v32b %llu v64b %llu single %llu; rd busy clocks %llu (front %llu walker %llu readout %llu, while rendering %llu); wr beats v32b %llu v64b %llu single %llu, wr stalled clocks %llu (TA %llu), TA writing during render %llu\n", (unsigned long long)cyc, (unsigned long long)vc[0], (unsigned long long)vc[1], (unsigned long long)vc[2], (unsigned long long)vc[3], (unsigned long long)vc[4], (unsigned long long)vc[6], (unsigned long long)vc[7], (unsigned long long)vc[8], (unsigned long long)vc[9], (unsigned long long)vc[11], (unsigned long long)vc[12], (unsigned long long)vc[13], (unsigned long long)vc[14], (unsigned long long)vc[15], (unsigned long long)vc[16]); memset(vc, 0, sizeof vc);
             printf("%11llu IRQ istnrm %06x istext %x iml2/4/6 %06x %06x %06x irl_req %d lvl %d; sr.bl %d imask %d md %d; ipra %04x iprb %04x iprc %04x icr %04x; tcr0 %04x tstr %x\n", (unsigned long long)cyc, T->u_sb__DOT__istnrm, T->u_sb__DOT__istext, (uint32_t)T->u_sb__DOT__m_nrm[0], (uint32_t)T->u_sb__DOT__m_nrm[1], (uint32_t)T->u_sb__DOT__m_nrm[2], (int)T->u_sb__DOT__irl_req, (int)T->u_sb__DOT__irl_lvl,
                    (int)T->u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__core__DOT__sr_imask, (int)T->u_cpu__DOT__core__DOT__sr_md, (unsigned)S->u_onchip__DOT__ipra, (unsigned)S->u_onchip__DOT__iprb, (unsigned)S->u_onchip__DOT__iprc, (unsigned)S->u_onchip__DOT__icr, (unsigned)S->u_onchip__DOT__tcr0, (unsigned)S->u_onchip__DOT__tstr);
@@ -279,15 +367,21 @@ int main(int argc, char **argv)
     printf("== vmem dbg %04x; chip0 ce %d%d clk %d; sdram_ready %d vm_ready %d\n", (unsigned)U->vm_dbg, (int)U->c0_ce0, (int)U->c0_ce1, (int)U->c0_clk, (int)m->sdram_ready, (int)m->vm_ready);
     printf("== %llu clocks, %llu retired (%llu in the idle loops), %llu renders started, %llu ended\n", (unsigned long long)cyc, (unsigned long long)n_ret, (unsigned long long)n_idle, (unsigned long long)n_start, (unsigned long long)n_rd);
     { std::vector<std::pair<uint64_t, uint32_t>> v; for (auto &e : pcs) v.push_back({e.second, e.first << 4}); std::sort(v.rbegin(), v.rend());
+    printf("== SR/FPSCR writers issued: FSCHG %llu FRCHG %llu other %llu\n", (unsigned long long)srwc[0], (unsigned long long)srwc[1], (unsigned long long)srwc[2]);
+    { printf("== BRSTAT (cond: dly bwd taken pred -> executed, redirected; 16 RTS, 17 JMP/JSR, 18 BRA/BSR/BRAF/BSRF):"); for (int k = 0; k < 19; k++) if (brm[k][0] + brm[k][1]) printf("\nBRSTAT %2d dly%d bwd%d taken%d pred%d: %llu %llu", k, k < 16 ? (k >> 3) & 1 : 0, k < 16 ? (k >> 2) & 1 : 0, k < 16 ? (k >> 1) & 1 : 0, k < 16 ? k & 1 : 0, (unsigned long long)brm[k][0], (unsigned long long)brm[k][1]); printf("\n"); }
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : fstall) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== FPU stalls by pc:"); for (size_t i = 0; i < v.size() && i < 30; i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : uops) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== extra micro-ops by opcode:"); for (size_t i = 0; i < v.size() && i < 24; i++) printf(" %04x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
       printf("== hottest 16-byte blocks:"); for (int i = 0; i < 16 && i < (int)v.size(); i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
-    if (!profp.empty()) { FILE *pf = fopen(profp.c_str(), "w"); for (auto &e : prf) { fprintf(pf, "%08x", e.first << 5); for (int i = 0; i < 10; i++) fprintf(pf, " %llu", (unsigned long long)e.second[i]); fprintf(pf, "\n"); } fclose(pf); pf = fopen((profp + ".iss").c_str(), "w"); for (auto &e : prf2) { fprintf(pf, "%08x", e.first << 5); for (int i = 0; i < 15; i++) fprintf(pf, " %llu", (unsigned long long)e.second[i]); fprintf(pf, "\n"); } fclose(pf); }   // clocks by 32-byte block of the last retired pc, by bucket
+    if (!profp.empty()) { FILE *pf = fopen(profp.c_str(), "w"); for (size_t bi = 0; bi < prf.size(); bi++) { auto &e = prf[bi]; uint64_t sm = 0; for (int i = 0; i < 10; i++) sm += e[i]; if (!sm) continue; fprintf(pf, "%08x", (uint32_t)(0x8c000000 | (bi << 5))); for (int i = 0; i < 10; i++) fprintf(pf, " %llu", (unsigned long long)e[i]); fprintf(pf, "\n"); } fclose(pf); pf = fopen((profp + ".iss").c_str(), "w"); for (size_t bi = 0; bi < prf2.size(); bi++) { auto &e = prf2[bi]; uint64_t sm = 0; for (int i = 0; i < 15; i++) sm += e[i]; if (!sm) continue; fprintf(pf, "%08x", (uint32_t)(0x8c000000 | (bi << 5))); for (int i = 0; i < 15; i++) fprintf(pf, " %llu", (unsigned long long)e[i]); fprintf(pf, "\n"); } fclose(pf); }   // clocks by 32-byte block of the last retired pc, by bucket
     if (!dumpp.empty()) {                                    // the video memory as the chips hold it, in the console's 32-bit view
         std::vector<uint8_t> out(8 << 20);
         for (uint32_t p = 0; p < (1u << 21); p++) { uint32_t w = (uint32_t)U->chip0__DOT__mem[p] << 16 | U->chip1__DOT__mem[p]; out[4 * p] = w; out[4 * p + 1] = w >> 8; out[4 * p + 2] = w >> 16; out[4 * p + 3] = w >> 24; }
         FILE *o = fopen((dumpp + ".vram").c_str(), "wb"); fwrite(out.data(), 1, out.size(), o); fclose(o);
     }
+    if (fillacct) { printf("== FILLACCT fills %llu (of them at the main RAM %llu), request->accept %llu, accept->first beat %llu, accept->last beat %llu clocks; row state at the first READ: open %llu, other row %llu, closed %llu\n", (unsigned long long)fa[0], (unsigned long long)fa[14], (unsigned long long)fa[1], (unsigned long long)fa[12], (unsigned long long)fa[13], (unsigned long long)fa[15], (unsigned long long)fa[16], (unsigned long long)fa[17]);
+      printf("== FILLSEQ main-RAM line fills: I %llu, D %llu; next line of the last fill of the same kind: I %llu D %llu; of the last fill of any kind %llu; of one of the last four %llu; same line again: I %llu D %llu; previous line: I %llu D %llu\n", (unsigned long long)fa[20], (unsigned long long)fa[21], (unsigned long long)fa[22], (unsigned long long)fa[23], (unsigned long long)fa[24], (unsigned long long)fa[29], (unsigned long long)fa[25], (unsigned long long)fa[26], (unsigned long long)fa[27], (unsigned long long)fa[28]);
+      const char *nm[9] = {"dc_top hand-over", "dc_sdram not free", "READ commands", "sound lane has the bus", "PRE/ACT of the lane", "refresh", "timer / data-bus turn wait", "loading / write beat in front", "data on its way (RL)"};
+      for (int i = 0; i < 9; i++) printf("== FILLACCT %-32s %llu clocks (%.2f a fill)\n", nm[i], (unsigned long long)fa[2 + i], fa[0] ? (double)fa[2 + i] / fa[0] : 0.0); }
     m->final(); delete m;
     return 0;
 }

@@ -75,7 +75,7 @@ module tsp_front #(
     output logic [31:0] pal_q,
     // ---- video memory, read
     output logic        vm_req,
-    output logic [22:3] vm_addr,
+    output logic [23:3] vm_addr,
     output logic        vm_burst,
     output logic        vm_v32,                 // the request is in the 32-bit view (a parameter record), else a texture
     output logic        vm_long,                // TC_BLK: a texture block (16 beats, dc_vmem's long read of the 64-bit view)
@@ -99,21 +99,21 @@ module tsp_front #(
     output logic        out_shd,                // in a volume, and the polygon takes the shadow
     output logic        idle
 );
-`ifdef TP32
-    localparam int NS = 32;                     // (TP32: 1047 misses in SF3's picture)
-`elsif TP16
-    localparam int NS = 16;                     // parameter-cache slots (TP16, the 240p build: SF3's 725 records a picture over 4166 triangle-tile pairs miss
-                                                // 2391 times with 8, 1250 with 16; the beats' RAMs are MLABs, 32 deep anyway)
-`else
-    localparam int NS = 8;                      // parameter-cache slots
-`endif
+    localparam int NS = 8;                      // parameter-cache slots (TP16's 16 are out, step 5 of docs/night-2026-12-10.md: JSR does not see the difference (its render is hidden behind
+                                                // the CPU's build phase), SF3's 725 records a picture over 4166 triangle-tile pairs miss 2391 times with 8 instead of 1250;
+                                                // the beats' RAMs are MLABs, 32 deep anyway)
     localparam int SW = $clog2(NS);
     localparam int PW = 114;                    // payload through the texel cache
 
     // =================================================================================================
     // Parameter cache: tags in registers, the beats in RAMs
     // =================================================================================================
-    logic [17:0] stag [NS];                     // the record's address (tag bits 17:0: what is read; the bits above do not change the record)
+`ifdef TA_SPILL
+    localparam int RW = 19;                     // the record's address in 32-byte units: bit 18 is the spill pool's (docs/ta-spill.md)
+`else
+    localparam int RW = 18;
+`endif
+    logic [RW-1:0] stag [NS];                   // the record's address (tag bits RW-1:0: what is read; the bits above do not change the record)
     logic [NS-1:0] sv;
     logic        bw_we;
     logic [3:0]  bw_beat;
@@ -163,7 +163,7 @@ module tsp_front #(
     logic        hit_in; logic [SW-1:0] slot_in;
     always_comb begin
         hit_in = 1'b0; slot_in = '0;
-        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == in_tag[17:0]) begin hit_in = 1'b1; slot_in = SW'(i); end
+        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == in_tag[RW-1:0]) begin hit_in = 1'b1; slot_in = SW'(i); end
     end
     wire adv1 = v1 && (bg1 || hit1);
     assign in_ready = (!v1 || adv1) && credit;
@@ -171,9 +171,6 @@ module tsp_front #(
         if (rst) v1 <= 1'b0;
         else if (in_valid && in_ready) v1 <= 1'b1;
         else if (adv1) v1 <= 1'b0;
-`ifdef TP_LOG
-        if (in_valid && in_ready && !in_bg && in_tag != tag1) $display("TPL %06x %0d", in_tag, hit_in);
-`endif
         if (in_valid && in_ready) begin
             tag1 <= in_tag; z1 <= in_z; pix1 <= in_pix; tx1 <= in_tx; ty1 <= in_ty; buf1 <= in_buf; bg1 <= in_bg; shd1 <= in_shd;
             hit1 <= hit_in; slot1 <= slot_in;
@@ -491,27 +488,12 @@ module tsp_front #(
     logic        tvm_req, tvm_burst, tvm_ready, tvm_valid, tvm_long;
     logic [22:3] tvm_addr;
     logic        tc_idle;
-`ifdef TC_VQM
-    // (the texel cache as a mapped netlist synthesized on its own with the balanced technique (tools/blk_vqm.sh tcache): its K2 squash loop, the tags ->
-    //  hit -> the issue pointer, kept fast while the rest of the design is synthesized for area; packed ports)
-    logic [127:0] out_t_p;
-    tsp_tcache_v u_tc (
-        .clk(clk), .rst(rst), .inval(inval), .in_valid(vs[15]), .in_ready(tc_ready), .in_addr_p({tx_a[3], tx_a[2], tx_a[1], tx_a[0]}),
-        .in_nib_p({tx_n[3], tx_n[2], tx_n[1], tx_n[0]}), .in_sub_p({tx_s[3], tx_s[2], tx_s[1], tx_s[0]}), .in_fmt(fmt15),
-        .in_vq(vq15), .in_cbase(cb15), .in_palsel(ps15), .in_none(bg15 || !fl15[12]), .in_pay(pay), .pal_fmt(pal_fmt),
-        .pal_we(pal_we), .pal_re(pal_re), .pal_a(pal_a), .pal_wd(pal_wd), .pal_q(pal_q),
-        .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
-        .vm_data(vm_data), .vm_last(vm_last), .out_valid(out_valid), .out_argb_p(out_t_p), .out_pay(opay), .idle(tc_idle));
-    assign out_t[0] = out_t_p[31:0]; assign out_t[1] = out_t_p[63:32]; assign out_t[2] = out_t_p[95:64]; assign out_t[3] = out_t_p[127:96];
-    assign tvm_long = 1'b0;
-`else
     tsp_tcache #(.PW(PW), .YUV(YUV), .SLACK(20)) u_tc (
         .clk, .rst, .inval, .in_valid(vs[15]), .in_ready(tc_ready), .in_addr(tx_a), .in_nib(tx_n), .in_sub(tx_s), .in_fmt(fmt15),
         .in_vq(vq15), .in_cbase(cb15), .in_palsel(ps15), .in_none(bg15 || !fl15[12]), .in_pay(pay), .pal_fmt,
         .pal_we, .pal_re, .pal_a, .pal_wd, .pal_q,
         .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_long(tvm_long), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
         .vm_data, .vm_last, .out_valid, .out_argb(out_t), .out_pay(opay), .idle(tc_idle));
-`endif
     assign credit = tc_ready;
     assign {out_pix, out_buf, out_fu, out_fv, out_base, out_off, out_fogf, out_tex, out_inst, out_ita, out_ua, out_offs,
             out_fog, out_fogv, out_sf, out_df, out_shd} = opay;
@@ -542,7 +524,7 @@ module tsp_front #(
     wire         grant_t = own == 2'd0 && !p_req && tvm_req;
     assign vm_req   = grant_p || grant_t;
     // the record's 12 beats in one request: address bit 3 set, and gpu_top makes it a long read (dc_vmem)
-    assign vm_addr  = grant_p ? {tag1[17:0], 2'b01} : tvm_addr;
+    assign vm_addr  = grant_p ? {tag1[RW-1:0], 2'b01} : tvm_addr;
     assign vm_burst = grant_p ? 1'b1 : tvm_burst;
     assign vm_v32   = grant_p;
     assign vm_long  = grant_t && tvm_long;
@@ -564,7 +546,7 @@ module tsp_front #(
                 P_DATA: if (pv_q) begin
                     bw_we <= 1'b1; bw_beat <= {pb, pcnt}; bw_slot <= victim; bw_d <= pd_q;
                     {pb, pcnt} <= {pb, pcnt} + 4'd1;
-                    if (pl_q) begin ps <= P_IDLE; stag[victim] <= tag1[17:0]; sv[victim] <= 1'b1; end
+                    if (pl_q) begin ps <= P_IDLE; stag[victim] <= tag1[RW-1:0]; sv[victim] <= 1'b1; end
                 end
                 default: ps <= P_IDLE;
             endcase
@@ -580,11 +562,4 @@ module tsp_front #(
     always_ff @(posedge clk) if (!rst && inuse_o[rr] != inuse_rr) $error("tsp_front: slot use differs from the vector form");
 `endif
     assign idle = !v1 && vs == '0 && tc_idle && ps == P_IDLE;
-`ifdef TRACE
-    always_ff @(posedge clk) begin
-        if (adv1) $display("FE1 tag %0d slot %0d bg %0d buf %0d pix %0d sv %b", tag1, slot1, bg1, buf1, pix1, sv);
-        if (fill_end) $display("FEFILL slot %0d tag %0d", victim, tag1);
-        if (inval) $display("FEINVAL");
-    end
-`endif
 endmodule

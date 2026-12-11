@@ -12,16 +12,16 @@ sys_loader_be @@ dc_sys.sv @@ mwr_be[24 +: 8] = ld_be; @@ mwr_be[24 +: 8] = 8'h0
 sys_bmux_data_index @@ ../mem/dc_bmux.sv @@ b_wr_data = m_wr_data[i*64 +: 64]; @@ b_wr_data = m_wr_data[0 +: 64];
 sys_run_gate @@ dc_sys.sv @@ wire core_rst_n = rs[1] && sdram_ready && run; @@ wire core_rst_n = rs[1] && sdram_ready;
 # dc_maple (rtl/soc/dc_maple.sv)
-maple_func_word @@ dc_maple.sv @@ return k == 3 ? 8'h01 : 8'h00; @@ return k == 3 ? 8'h02 : 8'h00;
+maple_func_word @@ dc_maple.sv @@ (v ? 8'h0E : 8'h01) @@ (v ? 8'h0E : 8'h02)
 maple_func_data @@ dc_maple.sv @@ k == 5 ? 8'h0F @@ k == 5 ? 8'h0E
-maple_name_offset @@ dc_maple.sv @@ NAME[8 * (29 - (k - 18)) +: 8] @@ NAME[8 * (28 - (k - 18)) +: 8]
-maple_buttons_polarity @@ dc_maple.sv @@ cond1 <= {pad_lt, pad_rt, ~pad_btn}; @@ cond1 <= {pad_lt, pad_rt, pad_btn};
-maple_trigger_order @@ dc_maple.sv @@ cond1 <= {pad_lt, pad_rt, ~pad_btn}; @@ cond1 <= {pad_rt, pad_lt, ~pad_btn};
-maple_next_descriptor @@ dc_maple.sv @@ ptr <= ptr + 27'd3 + {19'd0, plen}; @@ ptr <= ptr + 27'd2 + {19'd0, plen};
-maple_absent_port @@ dc_maple.sv @@ if (!present) r_kind <= 2'd0; @@ if (1'b0) r_kind <= 2'd0;
-maple_addresses_swapped @@ dc_maple.sv @@ r_dst <= hdr[23:16]; r_src <= hdr[15:8]; @@ r_dst <= hdr[15:8]; r_src <= hdr[23:16];
+maple_name_offset @@ dc_maple.sv @@ : NAME[8 * (29 - (k - 18)) +: 8] @@ : NAME[8 * (28 - (k - 18)) +: 8]
+maple_buttons_polarity @@ dc_maple.sv @@ pad_lt, pad_rt, ~pad_btn}; @@ pad_lt, pad_rt, pad_btn};
+maple_trigger_order @@ dc_maple.sv @@ pad_lt, pad_rt, ~pad_btn}; @@ pad_rt, pad_lt, ~pad_btn};
+maple_next_descriptor @@ dc_maple.sv @@ default: p_off = 9'd3 + {1'd0, plen}; @@ default: p_off = 9'd2 + {1'd0, plen};
+maple_absent_port @@ dc_maple.sv @@ if (!present && !card) a_kind = 3'd0; @@ if (1'b0) a_kind = 3'd0;
+maple_addresses_swapped @@ dc_maple.sv @@ {r_len, hdr[15:8] | {7'd0, present}, hdr[23:16], r_code} @@ {r_len, hdr[23:16], hdr[15:8] | {7'd0, present}, r_code}
 maple_no_interrupt @@ dc_maple.sv @@ busy <= 1'b0; irq_done <= 1'b1; end @@ busy <= 1'b0; irq_done <= 1'b0; end
-maple_result_address @@ dc_maple.sv @@ recv <= rword[28:2]; @@ recv <= rword[28:2] ^ 27'd2;
+maple_result_address @@ dc_maple.sv @@ recv <= rword[23:2]; @@ recv <= rword[23:2] ^ 22'd2;
 # dc_g1 (rtl/soc/dc_g1.sv), the drive: smoke part I
 g1_status_ready @@ dc_g1.sv @@ status <= e == 8'd0 ? 8'h50 : 8'h51; @@ status <= e == 8'd0 ? 8'h58 : 8'h51;
 g1_status_phase @@ dc_g1.sv @@ error <= e; ireason <= 8'd3; @@ error <= e; ireason <= 8'd1;
@@ -45,7 +45,7 @@ dma_pvr_interrupt @@ dc_dma.sv @@ pvr_end <= 1'b1; tcr2s @@ pvr_end <= 1'b0; tcr
 dma_g2_interrupt @@ dc_dma.sv @@ g2_end <= 1'b1; if @@ g2_end <= 1'b0; if
 dma_g2_enable_falls @@ dc_dma.sv @@ if (g_size[31]) g_en <= 1'b0; @@ if (1'b0) g_en <= 1'b0;
 dma_g2_word_address @@ dc_dma.sv @@ wh <= 1'b1; gw <= gw + 19'd1; @@ wh <= 1'b1; gw <= gw + 19'd0;
-dma_g2_word_order @@ dc_dma.sv @@ wh ? dbuf[63:32] : dbuf[31:0] @@ wh ? dbuf[31:0] : dbuf[63:32]
+dma_g2_word_order @@ dc_dma.sv @@ wh ? fq[63:32] : fq[31:0] @@ wh ? fq[31:0] : fq[63:32]
 g1_scd_len @@ dc_g1.sv @@ if (n == 9'd3) return f0 ? 8'd100 : 8'd14; @@ if (n == 9'd3) return f0 ? 8'd100 : 8'd13;
 g1_scd_q @@ dc_g1.sv @@ return n < 9'd84 ? 8'h3F : 8'h7F; @@ return n < 9'd84 ? 8'h3F : 8'h3F;
 g1_scd_args @@ dc_g1.sv @@ (pb[1] == 8'd1 && pb[4] == 8'd14) @@ (pb[1] == 8'd1)

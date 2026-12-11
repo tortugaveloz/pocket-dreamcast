@@ -37,6 +37,12 @@ module snap_top #(
     input  logic [63:0] ld_data,
     input  logic [7:0]  ld_be,
     output logic        ld_ready,
+    input  logic        lr_req,
+    input  logic        lr_main,
+    input  logic [23:3] lr_addr,
+    output logic        lr_ready,
+    output logic        lr_valid,
+    output logic [63:0] lr_data,
     // ---- the rest of the console's ports (dc_top's)
     input  logic        nmi_in,
     // the disc (docs/periph.md 3): the drive's information block and ring are in the aux space; the bridge fills them on request
@@ -48,6 +54,13 @@ module snap_top #(
     // the controller on port A (buttons in the console's order, 1 = pressed; sticks 0x80 centred)
     input  logic [15:0] pad_btn,
     input  logic [7:0]  pad_lt, pad_rt, pad_jx, pad_jy, pad_j2x, pad_j2y,
+    input  logic [191:0] px_dat,
+    input  logic [2:0]   px_conn,
+    output logic         pl_start,
+    output logic [1:0]   pl_port,
+    input  logic         pl_valid,
+    input  logic [63:0]  pl_dat,
+    input  logic         pl_conn,
     input  logic [15:0] cd_l,
     input  logic [15:0] cd_r,
     input  logic        rtc_set,
@@ -74,10 +87,10 @@ module snap_top #(
     output logic [31:0] exit_code
 );
     wire        vram_rd_req, vram_rd_burst, vram_rd_v32, vram_rd_long, vram_rd_ready, vram_rd_valid, vram_rd_last;
-    wire [22:3] vram_rd_addr;
+    wire [23:3] vram_rd_addr;
     wire [63:0] vram_rd_data;
     wire        vram_wr_req, vram_wr_burst, vram_wr_last, vram_wr_v32, vram_wr_long, vram_wr_ready;
-    wire [22:3] vram_wr_addr;
+    wire [23:3] vram_wr_addr;
     wire [63:0] vram_wr_data;
     wire [7:0]  vram_wr_be;
     wire [21:16] c0_a, c1_a;

@@ -22,6 +22,7 @@ struct SdramChip {
     static uint32_t k_aux(uint32_t byte) { return key(2, byte >> 11, (byte >> 1) & 0x3ff); }
     uint8_t  rd8_main(uint32_t a) const { uint16_t w = mem[k_main(a & ~1u)]; return (a & 1) ? w >> 8 : w & 0xff; }
     void     wr8_main(uint32_t a, uint8_t v) { uint16_t &w = mem[k_main(a & ~1u)]; w = (a & 1) ? (w & 0xff) | v << 8 : (w & 0xff00) | v; }
+    uint8_t  rd8_aux(uint32_t a) const { uint16_t w = mem[k_aux(a & ~1u)]; return (a & 1) ? w >> 8 : w & 0xff; }
     void     wr8_aux(uint32_t a, uint8_t v) { uint16_t &w = mem[k_aux(a & ~1u)]; w = (a & 1) ? (w & 0xff) | v << 8 : (w & 0xff00) | v; }
 
     template <class F> void step(long cyc, bool cke, int ras_n, int cas_n, int we_n, int ba, int a, int dqm, bool oe, uint16_t dq_o, uint16_t &dq_i, F err)

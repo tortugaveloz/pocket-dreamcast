@@ -158,7 +158,7 @@ struct AicaModel {
                     if (s.pos + 1 >= lea) {
                         s.lp = true; wrapped = true;
                         if (loop) { s.pos = lsa; s.cur = s.lcur; s.adstep = s.lstep; }
-                        else s.active = false;
+                        else { s.active = false; reg[c][0] &= ~0x4000; }     // KYONB is cleared when the voice ends by itself
                     } else {
                         s.pos++;
                         fetch(c, s, s.pos, false);
@@ -170,7 +170,7 @@ struct AicaModel {
                 if (p >= lea) {
                     s.lp = true; wrapped = true;
                     if (loop) { p = p - lea + lsa; if (p >= lea) p = lsa; }      // choice: one wrap, then the loop start
-                    else s.active = false;
+                    else { s.active = false; reg[c][0] &= ~0x4000; }
                 }
                 if (s.active) {
                     s.pos = p & 0xffff;
@@ -201,7 +201,7 @@ struct AicaModel {
             } else s.eg += st;
         }
         if (s.eg_state == 1 && s.eg >= ((R[5] >> 5) & 31) << 5) s.eg_state = 2;
-        if (s.eg > 0x3bf) { s.eg = 0x3ff; s.active = false; }
+        if (s.eg > 0x3bf) { s.eg = 0x3ff; s.active = false; reg[c][0] &= ~0x4000; }
 #ifndef NOFILT
         {
             unsigned frate = s.feg_state == 0 ? (R[16] >> 8) & 31 : s.feg_state == 1 ? R[16] & 31

@@ -1,4 +1,4 @@
-// dc_overlay.sv : two debug modules of a build that runs on the Pocket without a way to look inside (macro DBG_OVERLAY, docs/apf.md):
+// dc_overlay.sv : two debug modules of a build that runs on the Pocket without a way to look inside (macro DBG_OVERLAY, docs/macros.md):
 //   dc_vfall    a 640 x 480 raster of its own (858 x 525, the pixel enable 27/100 of clk) for when the console's video is not a 27 MHz
 //               one yet (after reset the PVR runs at 13.5 MHz, and a picture the Pocket's scaler does not accept leaves its old one)
 //   dc_overlay  192 squares of 8 x 8 pixels at the top left of any picture (six rows of 32): white = 1, most significant bit first

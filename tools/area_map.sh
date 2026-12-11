@@ -1,9 +1,9 @@
 #!/bin/bash
-# area_map.sh <tag> : synthesis alone (MAP_ONLY) of the whole Pocket build with the d32a configuration (the macros of kit d32a-s55), then
+# area_map.sh <tag> : synthesis alone (MAP_ONLY) of the whole Pocket build as released (no macro, docs/macros.md), then
 #   the combinational ALUTs and registers of the whole core and of every entity with 60 ALUTs or more of its own, into
 #   $DC_SCRATCH/area_<tag>.txt. Synthesis takes a few minutes; ALUTs are the measure of an area change in logic (the design is
 #   ALUT bound: docs/gpu-area.md). Compare two runs with: tools/area_map.sh diff <tagA> <tagB>
-#   MACROS_EXTRA="X=1 ...": macros on top of the d32a set.
+#   MACROS_EXTRA="X Y ...": macros of docs/macros.md on top.
 cd "$(dirname "$0")/.." || exit 1
 . tools/env.sh
 export DC_SCRATCH=${DC_SCRATCH:-/tmp/pocket-dreamcast}
@@ -14,7 +14,7 @@ if [ "$1" = diff ]; then
   exit 0
 fi
 tag=$1
-MAP_ONLY=1 CUT_RCACHE=1 NOPF=1 MACROS="ICACHE_DM32 GPU_TAF ICACHE_HASH VID_XSHN=4 DCACHE_EF DCACHE32 SPG_ADAPT $MACROS_EXTRA" \
+MAP_ONLY=1 MACROS="$MACROS_EXTRA" \
   tools/pocket_build.sh 1 am_$tag > $DC_SCRATCH/am_$tag.log 2>&1
 r=$DC_SCRATCH/pocket_am_${tag}_s1/project/output_files/dreamcast.map.rpt
 [ -e $r ] || { tail -5 $DC_SCRATCH/am_$tag.log; exit 1; }

@@ -15,6 +15,10 @@ of the disc's own region instead: the area symbols of its IP.BIN (offset 0x30: J
 the first of U, J, E whose file is in --common <the SD's /Assets/dreamcast/common, if given>, else U; with none of its regions' files there, whichever BIOS is), data_path is the common folder itself (the Pocket takes no relative
 paths: a shared file has to be inside it) and the disc's files are named with their folder (<game>/<file>.bin). --bios <file> / --flash <file> name them by hand.
 
+AUDIO TRACKS must hold Red Book samples (the left sample's low byte first: what Redump's .bin files have). The .bin files that chdman extractcd writes from a CHD hold the audio big-endian
+(every 16-bit sample's bytes swapped): played as they are they are loud noise. The tool looks at the samples of each audio track (--audio-order auto, the default; le: as they are; be: swap all)
+and writes the big-endian tracks again with the bytes in order, into `<out dir>/<game>/` (joined by area, swapped, with --merge or more than 15 tracks): copy those files, not the originals.
+
 On the SD card:
   /Assets/dreamcast/tortuga.Dreamcast/<game>.json          this file (the core's Game slot lists the JSON files of that folder)
   /Assets/dreamcast/common/<game>/                          the folder this tool wrote (the .bin files and <game>.tbl)
@@ -42,6 +46,35 @@ def writes(tracks, limit=None):
     if len(w) > (MAXW if limit is None else limit): raise SystemExit('%d memory writes: the Pocket hangs on more than %d' % (len(w), MAXW))
     return w
 
+def audio_order(path):
+    """the byte order of the 16-bit samples of an audio track's file: 'le' (Red Book, what Redump's .bin files have: the left sample's low byte first), 'be' (what chdman extractcd
+    writes: the CHD stores audio big-endian), or None (silence). The side whose neighbouring samples are closer together is the right one (music is smooth: swapped bytes make noise)."""
+    best = None
+    with open(path, 'rb') as f:
+        n = os.path.getsize(path) // SEC
+        for at in sorted(set(min(n - 1, max(0, k)) for k in (n // 2, n // 4, n * 3 // 4, 300, 1000))):
+            f.seek(at * SEC); b = f.read(SEC * 8)
+            if len(b) < SEC: continue
+            le = struct.unpack('<%dh' % (len(b) // 2), b); be = struct.unpack('>%dh' % (len(b) // 2), b)
+            rl = sum(abs(le[i] - le[i - 2]) for i in range(2, len(le))); rb = sum(abs(be[i] - be[i - 2]) for i in range(2, len(be)))
+            if rl + rb == 0: continue
+            best = 'le' if rl < rb else 'be'
+            if max(rl, rb) > 4 * min(rl, rb): return best
+    return best
+
+def swap16(b):
+    """the bytes of every 16-bit sample swapped"""
+    a = bytearray(b); a[0::2], a[1::2] = b[1::2], b[0::2]
+    return bytes(a)
+
+def copy_track(t, dst, swap):
+    """the track's file, written to dst (the bytes of the 16-bit samples swapped if the track's audio is big-endian), in blocks of 4 MB"""
+    with open(t['file'], 'rb') as f, open(dst, 'wb') as o:
+        while True:
+            blk = f.read(1 << 22)
+            if not blk: break
+            o.write(swap16(blk) if swap else blk)
+
 def disc_areas(tracks):
     """the area symbols of the disc's IP.BIN (offset 0x30, J / U / E): the first sector of a track whose user data starts with the signature"""
     for t in tracks:
@@ -56,7 +89,7 @@ def main():
     mode = None
     for a, m in (('--memory-writes', 'writes'), ('--per-track', 'writes'), ('--merge', 'merge')):
         if a in args: args.remove(a); mode = m
-    for k in ('--writes', '--info', '--bios', '--flash', '--common'):
+    for k in ('--writes', '--info', '--bios', '--flash', '--common', '--audio-order'):
         if k in args: i = args.index(k); opt[k] = args[i + 1]; del args[i:i + 2]
     region = '--region-bios' in args
     if region: args.remove('--region-bios')
@@ -67,6 +100,13 @@ def main():
     tracks = layout(parse_cue(cue))
     if mode is None: mode = 'tracks' if len(tracks) <= MAXF else 'merge'       # the disc's own files while the core's file table holds them, else joined by area
     per_track = mode == 'writes'
+    # The core plays Red Book audio: the left sample's low byte first (what Redump's .bin files hold). chdman extractcd writes the CHD's audio big-endian instead (every sample's bytes
+    # swapped: loud noise, a CD-DA track of ChuChu Rocket!). The tracks that are big-endian are written again with their bytes in order, next to the table (or joined that way).
+    # --audio-order le: the files are as they are; be: every audio track is swapped; the default looks at the samples.
+    order = opt.get('--audio-order', 'auto')
+    for t in tracks:
+        t['swap'] = t['mode'] == 'AUDIO' and (order == 'be' or (order == 'auto' and audio_order(t['file']) == 'be'))
+        if t['swap']: print('track %d: audio samples are big-endian (a chdman extract): its bytes are swapped in the output' % t['n'])
     w = writes(tracks) if per_track else []
     if region:
         areas = disc_areas(tracks)
@@ -79,12 +119,18 @@ def main():
         print('area symbols %r: BIOS %s, flash %s' % (areas, opt['--bios'], opt['--flash']))
     pre = game + '/' if region else ''
     if per_track:
+        if any(t['swap'] for t in tracks):
+            bindir = os.path.join(os.path.dirname(os.path.abspath(out)), game); os.makedirs(bindir, exist_ok=True)
+            for t in tracks:
+                if t['swap']: copy_track(t, os.path.join(bindir, os.path.basename(t['file'])), True)
         files = [(os.path.basename(t['file']), 2 + k) for k, t in enumerate(tracks)]
         slots = [{"id": i, "filename": opt[k]} for i, k in ((0, '--bios'), (1, '--flash')) if k in opt] + [{"id": sid, "filename": pre + fn} for fn, sid in files]
         mem = [{"address": "0x%08X" % a, "data": "0x%08X" % bswap32(v)} for a, v in w]
     elif mode == 'tracks':
         bindir = os.path.join(os.path.dirname(os.path.abspath(out)), game); os.makedirs(bindir, exist_ok=True)
         slots = [{"id": i, "filename": opt[k]} for i, k in ((0, '--bios'), (1, '--flash')) if k in opt] + [{"id": 2 + k, "filename": pre + os.path.basename(t['file'])} for k, t in enumerate(tracks)]
+        for t in tracks:
+            if t['swap']: copy_track(t, os.path.join(bindir, os.path.basename(t['file'])), True)
         tbl = bytearray(info_block(tracks)[:0x800]) + bytearray(0x800)
         for k, t in enumerate(tracks): struct.pack_into('<I', tbl, 0x800 + 4 * k, t['lba'])
         struct.pack_into('<I', tbl, 0xFFC, 0x4443 << 16 | len(tracks))
@@ -103,7 +149,7 @@ def main():
                         while True:
                             blk = f.read(1 << 22)
                             if not blk: break
-                            o.write(blk)
+                            o.write(swap16(blk) if t['swap'] else blk)
             lbas.append(area[0]['lba']); slots.append({"id": 2 + n, "filename": pre + name})
             print('area %d (%s): tracks %d-%d joined into %s, %d sectors from LBA %d' % (n + 1, 'high density' if area[0]['hd'] else 'single density', area[0]['n'], area[-1]['n'], name, sum(t['sectors'] for t in area), area[0]['lba']))
         tbl = bytearray(info_block(tracks)[:0x800]) + bytearray(0x800)
@@ -111,6 +157,9 @@ def main():
         struct.pack_into('<I', tbl, 0xFFC, 0x4443 << 16 | len(lbas))
         with open(os.path.join(bindir, game + '.tbl'), 'wb') as f: f.write(tbl)
         slots.append({"id": TBL_SLOT, "filename": pre + game + '.tbl'}); mem = []
+    # the memory card (slot 21, nonvolatile, "parameters" 0x20 in data.json): named here so that the Pocket keeps it in Saves/dreamcast/common/<game>.vmu, the
+    # same file for the Dreamcast core and the VMU core (without this line each core keeps its card in a folder of its own, named after the JSON)
+    slots.append({"id": 21, "filename": game + ".vmu"})
     inst = {"instance": {"magic": "APF_VER_1", "data_path": "" if region else game + "/", "data_slots": slots, "memory_writes": mem}}
     with open(out, 'w') as f: json.dump(inst, f, indent=4)
     if '--writes' in opt:
@@ -120,6 +169,12 @@ def main():
         with open(opt['--info'], 'wb') as f: f.write(info_block(tracks))
     for t in tracks:
         print('track %d %s%s: LBA %d, INDEX 01 at FAD %d, %d sectors' % (t['n'], t['mode'], ' HD' if t['hd'] else '', t['lba'], t['start'] + 150, t['sectors']))
-    print('%s: copy it to /Assets/dreamcast/tortuga.Dreamcast/%s' % (out, '' if per_track else (', %s/%s.tbl next to the disc\'s own .bin files in /Assets/dreamcast/common/%s/ (the .bin files stay as they are)' % (game, game, game)) if mode == 'tracks' else ', and the folder %s/ (the joined .bin files and the .tbl) to /Assets/dreamcast/common/' % game))
+    if any(t['swap'] for t in tracks) and mode != 'merge': print('the tracks above were written again (bytes in order) in %s: copy THOSE files to the SD, not the originals' % os.path.join(os.path.dirname(os.path.abspath(out)), game))
+    if per_track: where = ''
+    elif mode == 'tracks':
+        sw = any(t['swap'] for t in tracks)
+        where = ", %s/%s.tbl next to the disc's own .bin files in /Assets/dreamcast/common/%s/ (the .bin files stay as they are%s)" % (game, game, game, ', but the audio tracks written above' if sw else '')
+    else: where = ', and the folder %s/ (the joined .bin files and the .tbl) to /Assets/dreamcast/common/' % game
+    print('%s: copy it to /Assets/dreamcast/tortuga.Dreamcast/%s' % (out, where))
 
 if __name__ == '__main__': main()

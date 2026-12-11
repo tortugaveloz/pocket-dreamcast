@@ -289,7 +289,13 @@ int main(int argc, char **argv) {
         } else if (k < 78) {
             unsigned a = rn(2) ? rn(64) << 7 | rn(18) << 2 : rn(2) ? 0x2000 + 4 * rn(18) : rn(8) ? 0x3000 + 4 * rn(0x300) : 0x2808;
             unsigned e = a == 0x2808 ? 0x0900 : regw[a >> 2] & (a < 0x2000 && (a & 0x7f) == 0 ? 0x7fff : 0xffff);
-            CMP("a register read", sbus(false, 0, a, 3 | rn(4) << 2, 0), e); reads++;
+            unsigned got = sbus(false, 0, a, 3 | rn(4) << 2, 0);
+            if (a < 0x2000 && (a & 0x7f) == 0) {        // KYONB reads back as the channel has it: cleared when its voice ended by itself (the model clears it at the start of a sample, the machine
+                unsigned c = a >> 7, mb = cm->reg[c][0] & 0x4000;                  // when the channel's turn comes: while the two differ, either is right)
+                if (mb != (e & 0x4000)) { if ((got & 0x4000) == 0 || (got & 0x4000) == (e & 0x4000)) got = (got & ~0x4000u) | (e & 0x4000); }
+                else e = (e & ~0x4000u) | mb;
+            }
+            CMP("a register read", got, e); reads++;
         } else if (k < 96) {
             unsigned c = 1 + rn(nch), r = rn(18);
             if (rn(4)) cfg(c << 7 | r << 2, (regval(r) & (r ? 0xffff : 0x7fff)) | (r == 0 && rn(3) == 0 ? 0x8000 : 0), rn(4) ? 3 : 1 + rn(2));

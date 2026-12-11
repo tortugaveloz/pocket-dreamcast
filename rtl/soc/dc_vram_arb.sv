@@ -18,13 +18,13 @@ module dc_vram_arb (
     input  logic        rst,
     // CPU side
     input  logic        c_rd_req,
-    input  logic [22:3] c_rd_addr,
+    input  logic [23:3] c_rd_addr,
     input  logic        c_rd_burst,
     input  logic        c_rd_v32,
     output logic        c_rd_ready,
     output logic        c_rd_valid,
     input  logic        c_wr_req,
-    input  logic [22:3] c_wr_addr,
+    input  logic [23:3] c_wr_addr,
     input  logic [63:0] c_wr_data,
     input  logic [7:0]  c_wr_be,
     input  logic        c_wr_burst,
@@ -34,7 +34,7 @@ module dc_vram_arb (
     output logic        c_wr_ready,
     // GPU
     input  logic        g_rd_req,
-    input  logic [22:3] g_rd_addr,
+    input  logic [23:3] g_rd_addr,
     input  logic        g_rd_burst,
     input  logic        g_rd_v32,
     input  logic        g_rd_long,          // the GPU's read is 32 beats (the picture's read-out)
@@ -42,7 +42,7 @@ module dc_vram_arb (
     output logic        g_rd_ready,
     output logic        g_rd_valid,
     input  logic        g_wr_req,
-    input  logic [22:3] g_wr_addr,
+    input  logic [23:3] g_wr_addr,
     input  logic [63:0] g_wr_data,
     input  logic [7:0]  g_wr_be,
     input  logic        g_wr_burst,
@@ -56,7 +56,7 @@ module dc_vram_arb (
     // external video memory
     output logic [7:0]  dbg,                // observation: {write queue, read pending, read busy, burst lock, its owner, the read's owner}
     output logic        vram_rd_req,
-    output logic [22:3] vram_rd_addr,
+    output logic [23:3] vram_rd_addr,
     output logic        vram_rd_burst,
     output logic        vram_rd_v32,
     output logic        vram_rd_long,
@@ -65,7 +65,7 @@ module dc_vram_arb (
     input  logic [63:0] vram_rd_data,
     input  logic        vram_rd_last,
     output logic        vram_wr_req,
-    output logic [22:3] vram_wr_addr,
+    output logic [23:3] vram_wr_addr,
     output logic [63:0] vram_wr_data,
     output logic [7:0]  vram_wr_be,
     output logic        vram_wr_burst,
@@ -75,7 +75,7 @@ module dc_vram_arb (
     input  logic        vram_wr_ready
 );
     // ---------------------------------------------------------------- writes
-    localparam int WE = 2 + 20 + 64 + 8 + 2;
+    localparam int WE = 2 + 21 + 64 + 8 + 2;
     logic [WE-1:0] wq_h, wq_s;             // the head drives the external port; the second entry waits behind it
     logic [1:0]    wq_n;
     logic          wlock, wlock_g, wpref_g;

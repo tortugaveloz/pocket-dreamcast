@@ -61,7 +61,7 @@ module gpu_top #(
     input  logic        ta_last,
     // ---- video memory: read channel
     output logic        vm_rd_req,
-    output logic [22:3] vm_rd_addr,
+    output logic [23:3] vm_rd_addr,
     output logic        vm_rd_burst,
     output logic        vm_rd_urgent,
     output logic        vm_rd_long,             // the read-out's request is 32 beats (vm_rd_burst, vm_rd_v32); with address bit 3 set, 12 (the TSP's parameter record)           // the request is the read-out's, and its FIFO is running low
@@ -72,7 +72,7 @@ module gpu_top #(
     input  logic        vm_rd_last,
     // ---- video memory: write channel
     output logic        vm_wr_req,
-    output logic [22:3] vm_wr_addr,
+    output logic [23:3] vm_wr_addr,
     output logic [63:0] vm_wr_data,
     output logic [7:0]  vm_wr_be,
     output logic        vm_wr_burst,
@@ -119,15 +119,18 @@ module gpu_top #(
     logic [24:0] r_fbw_sof2;
     logic [10:0] r_xclip_min, r_xclip_max;
     logic [9:0]  r_yclip_min, r_yclip_max;
-    // RSCALE (the 240p build): a picture drawn for a 640-pixel width (FB_X_CLIP up to 639) is drawn at half the width, one for 480 lines (FB_Y_CLIP up
+    // (the 240p build, not VGA480): a picture drawn for a 640-pixel width (FB_X_CLIP up to 639) is drawn at half the width, one for 480 lines (FB_Y_CLIP up
     // to 479) at half the height: the TA halves the vertices' x / y, the read-out shows the 320 x 240 corner (each pixel twice across: the Pocket
     // takes every other one). A smaller picture (a texture drawn into, a 240-line mode) keeps its size in that direction.
     logic        rs_x, rs_y;
-`ifdef RSCALE
-    always_ff @(posedge clk) begin rs_x <= r_xclip_max >= 11'd639; rs_y <= r_yclip_max >= 10'd479; end
-`else
+`ifdef VGA480
     assign rs_x = 1'b0;
     assign rs_y = 1'b0;
+`elsif RGB480I
+    assign rs_x = 1'b0;
+    assign rs_y = 1'b0;
+`else
+    always_ff @(posedge clk) begin rs_x <= r_xclip_max >= 11'd639; rs_y <= r_yclip_max >= 10'd479; end
 `endif
     logic        r_wfield2;
     logic [4:0]  r_txctl;
@@ -234,7 +237,7 @@ module gpu_top #(
             ax_n <= '0;
             if (ax_n[8]) ax_cnt <= 8'd255; else if (ax_cnt != 8'd0) ax_cnt <= ax_cnt - 8'd1;
         end
-        if (rst) begin ax_n <= '0; ax_cnt <= 8'd0; end                      // (off at reset: the boot runs with the console's frame, as the VBL_NOX builds did up to the movie)
+        if (rst) begin ax_n <= '0; ax_cnt <= 8'd0; end                      // (off at reset: the boot runs with the console's frame)
     end
     assign xs_on = !AXSH || ax_cnt != 8'd0;
     logic        l0_seen;
@@ -267,8 +270,16 @@ module gpu_top #(
     logic [23:0] w_tag;
     logic [2:0]  w_cmp;
     logic        w_vm_req, w_vm_burst, w_vm_ready, w_vm_valid;
-    logic [22:3] w_vm_addr;
-    logic        done_valid, done_set, done_trans, done_pt, done_more, isp_idle;
+    logic [23:3] w_vm_addr;
+    logic        done_valid, done_set, done_trans, done_pt, done_more, isp_idle, isp_p0_idle;
+`ifdef ISP_HOLD
+    // the command buffer is the ISP's P0 (isp_tile HOLD): the next record is not read, nor an interim burst taken, before the ISP has taken the triangle (docs/isp-copies.md)
+    localparam bit HOLD_ON = 1'b1;
+    wire         p0_gate = isp_p0_idle;
+`else
+    localparam bit HOLD_ON = 1'b0;
+    wire         p0_gate = 1'b1;
+`endif
     logic        pt_done, pt_more;              // a punch-through pass is shaded and its answers are in: another layer
     // the background: what the walker read from the plane at STARTRENDER. The interim commands have no plane and no
     // STARTRENDER: until the first one (INTERIM only) ISP_BACKGND_T's low 24 bits are the colour, opaque
@@ -285,11 +296,11 @@ module gpu_top #(
         .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .rec_we(w_rec_we), .rec_k(w_rec_k), .rec_d(w_rec_d), .cmd_v(w_cmd_v), .cmd_take(!cmd_v && isp_ready),
         .cmd_op(w_op), .cmd_tx(w_tx), .cmd_ty(w_ty), .cmd_trans(w_trans), .cmd_pt(w_pt), .cmd_ps(w_ps), .cmd_first(w_first), .cmd_tl(w_tl), .cmd_fl(w_fl), .cmd_kp(w_kp), .cmd_nf(w_nf),
-        .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .cmd_mv(w_mv), .cmd_void(w_void), .done_valid, .done_more, .pt_done, .pt_more);
+        .cmd_tag(w_tag), .cmd_cmp(w_cmp), .cmd_zwd(w_zwd), .cmd_mv(w_mv), .cmd_void(w_void), .p0_idle(p0_gate), .done_valid, .done_more, .pt_done, .pt_more);
     logic        tap_ready;                     // the tile accelerator takes the polygon area's beats
     logic        y_ready;                       // the YUV converter takes its area's
     logic        tf_ready;                      // the polygon area's input (the FIFO's, or the TA's)
-    assign ta_ready = ta_area == 2'd0 ? tf_ready : ta_area == 2'd1 ? y_ready : (!cmd_v && !w_busy);
+    assign ta_ready = ta_area == 2'd0 ? tf_ready : ta_area == 2'd1 ? y_ready : (!cmd_v && !w_busy && p0_gate);
     wire        i_v     = cmd_v || w_cmd_v;
     wire        i_w     = !cmd_v;               // the command comes from the walker
     wire [1:0]  i_op    = i_w ? w_op : cw[1:0];
@@ -331,7 +342,7 @@ module gpu_top #(
     logic        ao_valid, ao_pass;             // the TSP's answer for a pixel: written (the alpha test)
     logic [9:0]  ao_pix;
     logic        sh_v, sh_pt;
-    isp_tile #(.L(L), .AUTOSORT(AUTOSORT), .MODVOL(MODVOL)) u_isp (
+    isp_tile #(.L(L), .AUTOSORT(AUTOSORT), .MODVOL(MODVOL), .HOLD(HOLD_ON), .HOLDT(HOLD_ON && !INTERIM)) u_isp (
         .clk, .rst, .in_valid(i_v), .in_ready(isp_ready), .in_op(i_op), .in_tx(i_tx), .in_ty(i_ty),
         .in_bgz(i_w ? r_bg_z[30:0] : cw[47:17]), .in_trans(i_w ? w_trans : cw[15]), .in_pt(i_w && w_pt), .in_presort(i_w && w_ps), .in_keep(i_w && w_kp), .in_first(i_w ? w_first : cw[16]),
         .in_x0(cw[67:48]), .in_y0(cw[87:68]), .in_x1(cw[107:88]), .in_y1(cw[127:108]), .in_x2(cw[147:128]), .in_y2(cw[167:148]),
@@ -340,7 +351,7 @@ module gpu_top #(
         .in_mv(i_w && w_mv), .in_void(i_w && w_void),
         .done_valid, .done_set, .done_trans, .done_pt, .done_more,
         .cm_valid(ao_valid && ao_pass && sh_v && sh_pt), .cm_pix(ao_pix),
-        .tsp_set, .tsp_addr, .tsp_tag, .tsp_hit, .tsp_shd, .tsp_z, .tsp_release, .tsp_release_set, .idle(isp_idle));
+        .tsp_set, .tsp_addr, .tsp_tag, .tsp_hit, .tsp_shd, .tsp_z, .tsp_release, .tsp_release_set, .idle(isp_idle), .p0_idle(isp_p0_idle));
 
     // =====================================================================================================
     // Tile sequencer: each finished pass's tags and 1/w, L pixels a read, to the TSP one pixel a clock
@@ -480,7 +491,7 @@ module gpu_top #(
     logic [2:0]  f_sf, f_df;
     logic        f_shd;
     logic        f_vm_req, f_vm_burst, f_vm_v32, f_vm_ready, f_vm_valid, f_vm_long;
-    logic [22:3] f_vm_addr;
+    logic [23:3] f_vm_addr;
     // the read channel: one request at a time, the TSP front end first; the beats go to the request's owner
     // the read-out goes first when its FIFO runs low, and last otherwise
     logic [1:0]  rd_own;                        // 0 none, 1 front end, 2 walker, 3 read-out
@@ -551,17 +562,6 @@ module gpu_top #(
         .wb_valid, .wb_buf(wbr_buf), .wb_pix, .wb_mode(r_fbw_ctrl[2:0] == 3'd4 ? 3'd5 : r_fbw_ctrl[2:0]),
         .wb_dither(r_fbw_ctrl[3]), .wb_athr(r_fbw_ctrl[23:16]), .wb_k(r_fbw_ctrl[15]), .wo_valid, .wo_pix, .wo_data,
         .ao_valid, .ao_pix, .ao_pass, .idle(tsp_idle));
-`ifdef TRACE
-    always_ff @(posedge clk) if (i_v && isp_ready) begin
-        $write("CMD op %0d tx %0d ty %0d", i_op, i_tx, i_ty);
-        if (i_op == 2'd1) $write(" tr %0d pt %0d fi %0d", i_w ? w_trans : cw[15], i_w && w_pt, i_w ? w_first : cw[16]);
-        if (i_op == 2'd3) $write(" tl %0d fl %0d", i_tl, i_fl);
-        if (i_op == 2'd2) $write(" tag %0d x0 %05x dzy %09x cmp %0d zwd %0d", i_w ? w_tag : cw[302:279], cw[67:48], cw[278:245], i_w ? w_cmp : cw[305:303], i_w ? w_zwd : cw[306]);
-        $display("");
-    end
-    always_ff @(posedge clk) if (f_valid) $display("TSP buf %0d pix %0d base %08x off %08x tex %0d inst %0d ita %0d ua %0d offs %0d fog %0d sf %0d df %0d fogf %02x fu %0d fv %0d t %08x %08x %08x %08x",
-        f_buf, f_pix, f_base, f_off, f_tex, f_inst, f_ita, f_ua, f_offs, f_fog, f_sf, f_df, f_fogf, f_fu, f_fv, f_t[0], f_t[1], f_t[2], f_t[3]);
-`endif
 
     // =====================================================================================================
     // Write-back: a finished tile, a pixel a clock, packed into 64-bit beats (four 16-bit or two 32-bit pixels, or eight
@@ -573,7 +573,7 @@ module gpu_top #(
     logic [5:0]  wb_tx;
     logic [4:0]  wb_ty;
     logic        wb_frame;
-`ifdef GPU_NO888P
+`ifndef NO_CUTS
     // (docs/audio-cuts.md cut 8, its write-back half: the 24-bit packed mode is written as 16-bit pixels, inside the tile's own bytes of
     //  the frame buffer; the read-out cannot show that mode either. -210 ALUTs)
     wire         wb24 = 1'b0;
@@ -708,7 +708,7 @@ module gpu_top #(
     end else begin : g_notaf
         assign tf_v = ta_valid && ta_area == 2'd0; assign tf_d = ta_data; assign tf_ready = tap_ready; assign ta_empty = 1'b1;
     end endgenerate
-    logic [22:3] tw_addr;
+    logic [23:3] tw_addr;
     logic [63:0] tw_data;
     logic [7:0]  tw_be;
     logic [7:0] ta_dbg;

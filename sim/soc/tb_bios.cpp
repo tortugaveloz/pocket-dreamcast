@@ -158,6 +158,14 @@ int main(int argc, char **argv)
             bool known = (a < 0x00220000) || ((a >> 8) == 0x5F6C) || ((a >> 23) == 0x3F);
             if (!known) rd_zero[a]++;
         }
+        if (getenv("MAPLE_REGS") && R->ext_rd_req && R->ext_rd_ready) {     // MAPLE_REGS=1: the CPU's reads of Maple's registers (0x005F6C00-0x5F6CFF)
+            uint32_t a = (uint32_t)R->ext_rd_addr << 3 | (R->ext_rd_a2 ? 4 : 0);
+            if ((a >> 8) == 0x5F6C) printf("%11llu MAPLE-REG read %08x pc %08x\n", (unsigned long long)cyc, a, pc);
+        }
+        if (getenv("MAPLE_REGS") && R->ext_wr_req && R->ext_wr_ready) {
+            uint32_t a = (uint32_t)R->ext_wr_addr << 3;
+            if ((a >> 8) == 0x5F6C) printf("%11llu MAPLE-REG write %08x %016llx be %02x pc %08x\n", (unsigned long long)cyc, a, (unsigned long long)R->ext_wr_data, R->ext_wr_be, pc);
+        }
         if (bustrace && R->ext_wr_req && R->ext_wr_ready && ntr < 3000) { uint32_t a = (uint32_t)R->ext_wr_addr << 3; if (!(a >= 0x200000 && a < 0x220000)) { ntr++; printf("%9llu W %08x %016llx be %02x pc %08x\n", (unsigned long long)cyc, a, (unsigned long long)R->ext_wr_data, R->ext_wr_be, pc); } }
         if (bustrace && R->ext_rd_req && R->ext_rd_ready) { rd_pend_addr = (uint32_t)R->ext_rd_addr << 3 | (R->ext_rd_a2 ? 4 : 0); rd_pend = rd_pend_addr >= 0x00220000 && ntr < 3000; }
         if (bustrace && rd_pend && R->ext_rd_valid) { ntr++; printf("%9llu R %08x %016llx pc %08x\n", (unsigned long long)cyc, rd_pend_addr, (unsigned long long)R->ext_rd_data, pc); rd_pend = false; }
@@ -188,9 +196,11 @@ int main(int argc, char **argv)
             static uint32_t pvq[6] = {0}; const char *nm[6] = {"VO_CONTROL/SPG_LOAD?", "", "", "", "", ""}; (void)nm;
             static const char *nmw[6] = {"SPG_LOAD", "VO_CONTROL", "SPG_CONTROL", "FB_R_SOF1", "FB_R_SIZE", "FB_R_CTRL"};
             for (int w = 0; w < 6; w++) { uint32_t v = m->dbg_h[w]; if (v != pvq[w]) { pvq[w] = v; if (w != 3) printf("%11llu PV %s %08x pc %08x\n", (unsigned long long)cyc, nmw[w], v, pc); } }
-#ifdef FORCE240
-            static int fh = -1; int h = R->f240_hold; if (h != fh) { fh = h; printf("%11llu FORCE240 hold %d\n", (unsigned long long)cyc, h); }
-#endif
+        }
+        if (getenv("MAPLE_LOG")) {                    // MAPLE_LOG=1: each request the Maple host evaluates (command, recipient, sender) and whether the card's format ran
+            static int pst = 0; static long nml = 0; int st = R->u_maple__DOT__st;
+            if (st == 8 && pst != 8 && nml < 400) { nml++; printf("%11llu MAPLE cmd %02x to %02x from %02x (card formatted %d) pc %08x\n", (unsigned long long)cyc, (unsigned)(R->u_maple__DOT__hdr & 0xFF), (unsigned)((R->u_maple__DOT__hdr >> 8) & 0xFF), (unsigned)((R->u_maple__DOT__hdr >> 16) & 0xFF), (int)R->u_maple__DOT__fmt_ok, pc); }
+            pst = st;
         }
         if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
         if (m->ret_n && pc == 0x8c00c104 && excn < 3) {          // the general exception vector: who raised it

@@ -86,7 +86,7 @@ ta_k_centre @@ gpu_ta.sv @@ + $signed({10'b0, m0r}) + 14'sd3; @@ + $signed({10'b
 ta_cull @@ gpu_ta.sv @@ wire         d_neg_eff = dneg != par_t; @@ wire         d_neg_eff = dneg; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_uclip_out @@ gpu_ta.sv @@ kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1) @@ kill_box <= bempty @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_uclip_in @@ gpu_ta.sv @@ lx1 <= g_uc == 2'd2 ? smin({6'b0, r_clip_x}, ux1) @@ lx1 <= g_uc == 2'd3 ? smin({6'b0, r_clip_x}, ux1) @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
-ta_isp_limit @@ gpu_ta.sv @@ || ({1'b0, itp} >= {1'b0, r_isp_limit}) || itp[16]; @@ || itp[16]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_isp_limit @@ gpu_ta.sv @@ reach = ({1'b0, itp} >= {1'b0, lim_i}) || itp[16]; @@ reach = itp[16]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_bias @@ gpu_ta.sv @@ bias[1] = !incl(!dy12n && !dy12z, dy12z, dx12n); @@ bias[1] = !incl(!dy12n && !dy12z, dy12z, !dx12n); @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_umask @@ gpu_ta.sv @@ wire  [24:0] u0m = clampu ? qa[24:0] : (qa[24:0] & umask); @@ wire  [24:0] u0m = qa[24:0]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_off_zero @@ gpu_ta.sv @@ 4'd11: eb <= {offon ? qb[31:0] : 32'd0, qa[31:0]}; @@ 4'd11: eb <= {qb[31:0], qa[31:0]}; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
@@ -179,6 +179,9 @@ ta_shift_mode @@ gpu_ta.sv @@ wire         fix5 = c[5].post == 3'(PO_FIX) || c[5
 ta_shift_fill @@ gpu_ta.sv @@ {{56{fix5 && v1[55]}}, shx} @@ {56'd0, shx} @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_shift_count @@ gpu_ta.sv @@ >> (fix5 ? sh5 : nc5); @@ >> sh5; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 ta_shift_rev @@ gpu_ta.sv @@ nm6[i] = t6[27 - i]; @@ nm6[i] = t6[i + 1]; @@ ta @@ for s in 1 2 3 4 5; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_pool_isp @@ gpu_ta.sv @@ wire  [16:0] lim_i = pool ? {1'b0, next_opb[20:5]} : r_isp_limit; @@ wire  [16:0] lim_i = r_isp_limit; @@ ta @@ for s in 1 2 3 4 5 6 7 8; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_pool_ol @@ gpu_ta.sv @@ wire  [20:0] lim_o = pool ? {itp[15:0], 5'b0} : r_ol_limit; @@ wire  [20:0] lim_o = r_ol_limit; @@ ta @@ for s in 1 2 3 4 5 6 7 8; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
+ta_pool_gap @@ gpu_ta.sv @@ pool <= r_alloc_down && pgap <= 16'd2; @@ pool <= r_alloc_down; @@ ta @@ for s in 1 2 3 4 5 6 7 8; do ./build_tart/Vgpu_ta 25 $s 60 80 || exit 1; done
 gt_tw_hold @@ gpu_top.sv @@ assign tsp_addr = can_read ? sh_addr : ra_h; @@ assign tsp_addr = sh_addr; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done
 gt_tw_pend_rel @@ gpu_top.sv @@ && !rd_v1 && !rd_v2 && !tw_pend && !rel_sent @@ && !rd_v1 && !rd_v2 && !rel_sent @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done
 gt_tw_out @@ gpu_top.sv @@ tw_out < 3'd2; @@ tw_out < 3'd3; @@ gpu @@ for s in 1 2 3 4 5 6; do ./build_gpu/Vgpu_top +seed=$s +tiles=12 || echo FAIL; done
@@ -465,3 +468,13 @@ olw_cache_tag @@ gpu_olw.sv @@ wire         chit0 = ct0_q[10] && ct0_q[9:0] == c
 olw_cache_way @@ gpu_olw.sv @@ cway <= chit1; cvic <= crr[cset]; @@ cway <= chit0; cvic <= crr[cset]; @@ gput @@ for s in 1 3 4 5 6; do ./build_gput/Vgpu_top +seed=$s +walker=1 > /dev/null || exit 1; done
 olw_cache_sweep @@ gpu_olw.sv @@ if (csw == 6'd63) st <= W_BREQ; @@ if (csw == 6'd0) st <= W_BREQ; @@ gput @@ for s in 1 3 4 5 6; do ./build_gput/Vgpu_top +seed=$s +walker=1 > /dev/null || exit 1; done
 olw_cache_beat @@ gpu_olw.sv @@ W_H2: begin rec_we <= 1'b1; rec_k <= 2'd1; @@ W_H2: begin rec_we <= 1'b1; rec_k <= 2'd2; @@ gput @@ for s in 1 3 4 5 6; do ./build_gput/Vgpu_top +seed=$s +walker=1 > /dev/null || exit 1; done
+
+# TA_SPILL (docs/ta-spill.md): the spill pool of the records; the bench is `make tasp` (SP = 3: a pool of 8 records a picture, so that it fills)
+ta_spill_flag @@ gpu_ta.sv @@ esp <= sp_r; @@ esp <= 1'b0; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
+ta_spill_entry @@ gpu_ta.sv @@ {12'b0, esp, 3'b0, eblk}; @@ {16'b0, eblk}; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
+ta_spill_off @@ gpu_ta.sv @@ wire         lim_kill = reach && spn[SPB]; @@ wire         lim_kill = reach; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
+ta_spill_full @@ gpu_ta.sv @@ wire         lim_kill = reach && spn[SPB]; @@ wire         lim_kill = 1'b0; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
+ta_spill_par @@ gpu_ta.sv @@ spn <= '0; sp_par <= ~sp_par; @@ spn <= '0; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
+ta_spill_cnt @@ gpu_ta.sv @@ if (sp_r) spn <= spn + 1'b1; else itp <= itp + 17'd1; @@ if (sp_r) spn <= spn + 1'b1; itp <= itp + 17'd1; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
+ta_spill_reserve @@ gpu_ta.sv @@ {1'b0, nbh[7:0], next_opb[12:5]}; @@ {1'b0, next_opb[20:5]}; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
+ta_spill_par_bit @@ gpu_ta.sv @@ eblk <= sp_r ? 16'({sp_par, spn[SPB-1:0]}) @@ eblk <= sp_r ? 16'({1'b0, spn[SPB-1:0]}) @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done

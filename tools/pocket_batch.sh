@@ -1,8 +1,8 @@
 #!/bin/bash
 # pocket_batch.sh <tag> <seed>... : whole-system Pocket builds, all the seeds at once (at most 3 fits at once: the owner's limit), then one line a seed
 #   with the ALMs and the worst of the 16 STA analyses (a seed is clean when that is >= 0). Router options on (EXTRA_QSF); the
-#   work areas stay in $DC_SCRATCH/pocket_<tag>_s<seed> (keep the clean ones). Environment passes through (DBG_PC=1, CUT_* ...).
-#   Example: DBG_PC=1 tools/pocket_batch.sh pc 1 2 3
+#   work areas stay in $DC_SCRATCH/pocket_<tag>_s<seed> (keep the clean ones). Environment passes through (MACROS, NO_AUDIO=1, DBG_OVERLAY=2 ...).
+#   Example: DBG_OVERLAY=2 tools/pocket_batch.sh prof 1 2 3
 cd "$(dirname "$0")/.." || exit 1
 . tools/env.sh
 export DC_SCRATCH=${DC_SCRATCH:-/tmp/pocket-dreamcast}

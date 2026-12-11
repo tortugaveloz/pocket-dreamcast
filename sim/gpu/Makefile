@@ -24,16 +24,16 @@ GPUDEP = $(GPU) tb_gpu.cpp isp_model.h tsp_model.h front_model.h ta_model.h vide
 # gpu: with the interim ISP commands (simulation only; the tile-centric tests). gput: as built for the chip (+walker=1, +ta=1)
 gpu: build_gpu/Vgpu_top
 build_gpu/Vgpu_top: $(GPUDEP)
-	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top -GINTERIM=1 --Mdir build_gpu $(GPU) tb_gpu.cpp
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top +define+NO_CUTS +define+VGA480 -GINTERIM=1 --Mdir build_gpu $(GPU) tb_gpu.cpp
 gput: build_gput/Vgpu_top
 build_gput/Vgpu_top: $(GPUDEP)
-	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top --Mdir build_gput $(GPU) tb_gpu.cpp
-# gputn: gput as the Pocket builds it: GPU_NO888P (no 24-bit packed read-out or write-back; the bench draws no such mode), MODVOL = 0
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top +define+NO_CUTS +define+VGA480 --Mdir build_gput $(GPU) tb_gpu.cpp
+# the benches' model draws full-size pictures: VGA480 (no half-size drawing of the 240p build). gput is the full GPU (NO_CUTS). gputn: gput as the Pocket builds it (the default: no 24-bit packed read-out or write-back; the bench draws no such mode), MODVOL = 0
 #   (no modifier volumes: no shadow in the model; the walker skips the volume list). Seed 13 +walker=1 ends with a read-out underflow in this
 #   bench's memory model with MODVOL = 0, with or without the walker's skip (the rendered bytes are right)
 gputn: build_gputn/Vgpu_top
 build_gputn/Vgpu_top: $(GPUDEP)
-	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top +define+GPU_NO888P -GMODVOL=0 -CFLAGS "-DNO888P -DNOMODVOL" --Mdir build_gputn $(GPU) tb_gpu.cpp
+	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --top-module gpu_top +define+VGA480 -GMODVOL=0 -CFLAGS "-DNO888P -DNOMODVOL" --Mdir build_gputn $(GPU) tb_gpu.cpp
 
 tex: build_texel/Vtsp_texel build_texdec/Vtsp_texdec
 build_texel/Vtsp_texel: ../../rtl/gpu/tsp_texel.sv tb_tex.cpp
@@ -70,6 +70,11 @@ build_tart/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
 tan: build_tan/Vgpu_ta
 build_tan/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
 	$(VERILATOR) $(VFLAGS) --top-module gpu_ta -GMODVOL=0 -CFLAGS -DNOMODVOL --Mdir build_tan $(TA) tb_ta.cpp
+# tasp: the TA with the spill pool (TA_SPILL, docs/ta-spill.md; the pool of 2^SP bits records: 3 fills it in a short picture, 15 is the chip's) against the model with the same pool
+SP ?= 3
+tasp: build_tasp$(SP)/Vgpu_ta
+build_tasp$(SP)/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
+	$(VERILATOR) $(VFLAGS) +define+TA_SPILL --top-module gpu_ta -GSP_BITS=$(SP) -CFLAGS -DTA_SPILL -CFLAGS -DTA_SP_BITS=$(SP) --Mdir build_tasp$(SP) $(TA) tb_ta.cpp
 tatrace: $(TA) tb_ta.cpp ta_model.h
 	$(VERILATOR) $(VFLAGS) -DTA_TRACE --top-module gpu_ta --Mdir build_tatr $(TA) tb_ta.cpp
 

@@ -1,0 +1,93 @@
+diff --git a/core/hw/aica/aica.cpp b/core/hw/aica/aica.cpp
+index 18b440f..638d8cf 100644
+--- a/core/hw/aica/aica.cpp
++++ b/core/hw/aica/aica.cpp
+@@ -86,6 +86,17 @@ constexpr int AICA_TICK = 4535;		// 44.1 KHz
+ 
+ static int AicaUpdate(int tag, int cycles, int jitter, void *arg)
+ {
++	static const bool fct_noaica = getenv("FCT_NOAICA") != nullptr;   // like the core's AICA_NULL: no ARM, no timers, no interrupts, no sound
++	if (fct_noaica) return AICA_TICK;
++	{   // FCT_ARMRESET=<guest ms>: at that time the AICA registers are cleared and the sound CPU restarts from its reset vector, as a snapshot restore in the RTL does
++		static const char *armrst_t = getenv("FCT_ARMRESET"); static bool armrst_done = false;
++		if (armrst_t && !armrst_done && sh4_sched_now64() / 200e6 * 1000.0 >= atof(armrst_t)) {
++			armrst_done = true; memset(aica_reg, 0, sizeof(aica_reg)); arm::reset(); arm::enable(true);
++			fprintf(stderr, "FCT_ARMRESET done\n");
++		}
++	}
++	static const bool fct_noarm = getenv("FCT_NOARM") != nullptr;   // (level 2 of NO_AUDIO) the sound CPU never runs: sound RAM, registers and timers stay
++	if (fct_noarm) return AICA_TICK;
+ 	arm::run(1);
+ 
+ 	return AICA_TICK;
+diff --git a/core/hw/aica/aica_if.cpp b/core/hw/aica/aica_if.cpp
+index 92bfa83..b66a86b 100644
+--- a/core/hw/aica/aica_if.cpp
++++ b/core/hw/aica/aica_if.cpp
+@@ -111,6 +111,8 @@ template void writeRtcReg<>(u32 addr, u32 data);
+ template<typename T>
+ T readAicaReg(u32 addr)
+ {
++	static const bool fct_noaica = getenv("FCT_NOAICA") != nullptr;   // like the core's AICA_NULL: registers read 0
++	if (fct_noaica) return (T)0;
+ 	addr &= 0x7FFF;
+ 	if (sizeof(T) == 1)
+ 	{
+@@ -145,6 +147,8 @@ static void ArmSetRST()
+ template<typename T>
+ void writeAicaReg(u32 addr, T data)
+ {
++	static const bool fct_noaica = getenv("FCT_NOAICA") != nullptr;   // like the core's AICA_NULL: writes ignored
++	if (fct_noaica) return;
+ 	addr &= 0x7FFF;
+ 
+ 	if (sizeof(T) == 1)
+diff --git a/core/hw/aica/sgc_if.cpp b/core/hw/aica/sgc_if.cpp
+index f206767..f06e1fb 100755
+--- a/core/hw/aica/sgc_if.cpp
++++ b/core/hw/aica/sgc_if.cpp
+@@ -47,6 +47,10 @@
+ 
+ namespace aica::sgc
+ {
++static const int fct_stubm = getenv("FCT_STUBCH") ? atoi(getenv("FCT_STUBCH")) : 0;   // bits: 1 no key on, 2 LP/EG/SGC as ended, 4 CA a sample counter   // like the core's AICA_STUBCH: no channel engine
++static u32 fct_st_ca;
++static u32 fct_kon[64];      // (FCT_STUBCH bit 8) the sample count at each channel's last key on
++
+ //Sound generation, mixin, and channel regs emulation
+ //x.15
+ static s32 volume_lut[16];
+@@ -742,6 +746,8 @@ struct ChannelEx
+ 
+ 	void KEY_ON()
+ 	{
++		fct_kon[ChannelNumber & 63] = fct_st_ca;
++		if (fct_stubm & 1) return;
+ 		if (AEG.state != EG_Release)
+ 			return;
+ 
+@@ -1524,6 +1530,7 @@ void ReadCommonReg(u32 reg,bool byte)
+ 
+ 			if (!byte || reg == 0x2811)
+ 				channel.loop.looped = 0;
++			if (fct_stubm & 2) { CommonData->LP = 1; CommonData->EG = 0x1FFF; CommonData->SGC = 3; }
+ 		}
+ 		break;
+ 	case 0x2814: //CA
+@@ -1535,6 +1542,8 @@ void ReadCommonReg(u32 reg,bool byte)
+ 			// Not sure how real hw works but simple tests show it's difficult to get any CA higher than LEA-60 if not worse.
+ 			if (channel.loop.LEA > channel.loop.LSA && channel.loop.LEA > 3)
+ 				CommonData->CA = std::min(CommonData->CA, channel.loop.LEA - 3);
++			if (fct_stubm & 4) CommonData->CA = fct_st_ca & 0xFFFF;
++			if (fct_stubm & 8) { u32 e = fct_st_ca - fct_kon[CommonData->MSLC & 63]; CommonData->CA = std::min<u32>(e, channel.loop.LEA) & 0xFFFF; }
+ 		}
+ 		break;
+ 	}
+@@ -1551,6 +1560,7 @@ static u32 cdda_index = CDDA_SIZE;
+ 
+ void AICA_Sample()
+ {
++	fct_st_ca++;
+ 	SampleType mixl,mixr;
+ 	mixl = 0;
+ 	mixr = 0;

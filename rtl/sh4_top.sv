@@ -55,15 +55,7 @@ module sh4_top #(
   logic        ccr_ice, ici_pulse;
 
   logic [1:0] c_ret_n; logic [31:0] c_dbg_pc, c_trc_pc; logic [35:0] c_dbg_st; logic c_trc_v;
-`ifdef ICACHE_DM32
   localparam int HXL = 10;
-`elsif ICACHE_DM16
-  localparam int HXL = 9;
-`elsif ICACHE16
-  localparam int HXL = 8;
-`else
-  localparam int HXL = 7;
-`endif
   sh4_core #(.FPU(FPU), .FIPR_SER(FIPR_SER), .HXL(HXL)) core (.clk, .rst_n, .man_rst_n, .big_endian,
     .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .dr_req, .dr_st, .dr_addr, .dr_size, .dr_regpg, .dr_mv, .dr_done, .dr_xflush, .dr_data, .dr_miss, .replay_hold,
@@ -89,23 +81,9 @@ module sh4_top #(
     .rd_req(d_rd_req), .rd_addr(d_rd_addr), .rd_burst(d_rd_burst), .rd_pf(d_rd_pf), .rd_ready(d_rd_ready),
     .rd_valid(d_rd_valid), .rd_data, .rd_last(d_rd_last),
     .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready);
-`ifdef ICACHE16
-  localparam int ISETB = 8;                     // 2 ways x 256 sets = 16 KiB (+7 M10K)
-`else
   localparam int ISETB = 7;                     // 2 ways x 128 sets = 8 KiB
-`endif
-`ifdef ICACHE_HASH
   localparam bit IHASH = 1'b1;                  // the instruction cache's set index hashed (sh4_icache IHASH)
-`else
-  localparam bit IHASH = 1'b0;
-`endif
-`ifdef ICACHE_DM32
   sh4_icache #(.IWAYS(1), .ISETB(10), .IHASH(IHASH)) ic (               // (experiment) direct mapped, 1024 sets = 32 KiB
-`elsif ICACHE_DM16
-  sh4_icache #(.IWAYS(1), .ISETB(9), .IHASH(IHASH)) ic (                // (timing) direct mapped, 512 sets = 16 KiB: no way to choose between the tag compare and the fetch queue
-`else
-  sh4_icache #(.IWAYS(2), .ISETB(ISETB)) ic (
-`endif
     .clk, .rst, .ice(ccr_ice), .ici(ici_pulse | oc_inv),
     .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_burst(i_rd_burst), .rd_ready(i_rd_ready),

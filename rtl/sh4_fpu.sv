@@ -1,3 +1,17 @@
+// FPUSHARE = FPUSHARE_FLOAT + FPUSHARE_FTRC (docs/fpushare.md); FPUSHARE_FTRC implies FPUSHARE_FLOAT
+`ifdef FPUSHARE
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+ `ifndef FPUSHARE_FTRC
+  `define FPUSHARE_FTRC
+ `endif
+`endif
+`ifdef FPUSHARE_FTRC
+ `ifndef FPUSHARE_FLOAT
+  `define FPUSHARE_FLOAT
+ `endif
+`endif
 // SH-4 FPU controller: 32 single-precision registers in two banks (FPR file in MLAB), FPSCR, FPUL, and the
 // sequencing of the arithmetic units (sh4_fpu_fma / _divsqrt / _misc / _dot, sh4_fpu_cmp).
 //
@@ -34,10 +48,14 @@ module sh4_fpu #(
   input  logic [1:0]  g_cls, g_kind, g_fmaop,   // the micro-op in E: class (0 exclusive, 1 quick, 2 pipelined), unit (1 FMA, 2 FLOAT / FTRC), FMA operation: registered at issue
   input  logic        g_ftrc,
   input  logic        g_x, g_sf, g_sm,   // registered at issue: exclusive FP micro-op in E (qr holds), pipelined FMA-unit op, pipelined FLOAT / FTRC op
+  input  logic        g_ov,              // registered at issue: FP load / FLDI0 / FLDI1 in E (sh4_pkg ibe_t f_ov)
   output logic        pser_o,         // arithmetic cannot overlap (PR = 1 or exceptions possible): the issue stage decides the class with it
   input  logic        kill_rp,        // ... a cache-miss replay (kill is an exception or a replay): the load that missed is the micro-op that was issued three clocks ago
   // the FP-class micro-op in the issue stage (decided at decode, sh4_pkg::fp_class / fp_flags) and the hazard it sees
   input  logic [2:0]  i_cls,
+  input  logic        i_ov,           // ... it is an FP load / FLDI0 / FLDI1 (reads no register, writes one) ...
+  input  logic [1:0]  i_vx,           // ... or a FIPR / FTRV: {FTRV, either}, with its vector numbers
+  input  logic [1:0]  i_fvn, i_fvm,
   input  logic        i_rn, i_rm, i_r0, i_wn, i_ru, i_wu,
   input  logic [2:0]  i_ws,
   input  logic [4:0]  i_fn, i_fm,
@@ -67,7 +85,7 @@ module sh4_fpu #(
   output logic [31:0] exc_pc,
   input  logic        exc_ack,
   output logic [10:0] dbg_f,             // observation: {state, op, second pass of FSRRA, a load pending}
-  output logic [87:0] dbg_xf             // observation (macro DBG_AUDPC): at the first FPU exception {DN, cause, enable, flags, op}, the FMA unit's operands A, B and its op
+  output logic [87:0] dbg_xf             // observation (tied to 0): at the first FPU exception {DN, cause, enable, flags, op}, the FMA unit's operands A, B and its op
 );
   import sh4_pkg::*;
   import sh4_fp_pkg::*;
@@ -96,10 +114,11 @@ module sh4_fpu #(
   typedef enum logic [3:0] {S_IDLE, S_CVT, S_FMA, S_DS, S_MS, S_WR2, S_VEC, S_CVA, S_TRG, S_TW0, S_TW1} st_t;
   st_t st, st_n;
   logic [4:0]  c_fop, c_fn; logic [1:0] c_fvn, c_fvm; logic [31:0] c_pc;     // the micro-op (captured in E)
+  logic        v_trv; logic [1:0] v_fvn, v_fvm;                                       // the FIPR / FTRV that is running (captured in E: a load or FLDI behind it passes through E meanwhile and overwrites c_*)
   logic        c_pr; logic [5:0] c_cf;                                         // PR at the start; conversion flags
   logic [2:0]  lo3;                                                            // low word of a widened result: {f[2:0], 29'd0}
   logic        go_r, kill_r, start;                                           // start: an exclusive operation starts (the others: start_p, start_q)
-  logic        c_imm, c_mac, c_ftrc; logic [1:0] c_fmaop; logic [31:0] imm_wd;   // decoded in E (registered selects)
+  logic        c_imm, c_mac, c_ftrc, c_fl; logic [1:0] c_fmaop; logic [31:0] imm_wd;   // decoded in E (registered selects)
   logic [1:0]  c_cls;                                                          // class in E: 0 exclusive, 1 quick, 2 pipelined
   logic [63:0] wide, wfpul;                                                   // widened results (s2d)
   logic [31:0] qr [4];                    // the operands the issue stage read: registered every clock, held in E and the start cycle of an exclusive operation; the sequencer's reads
@@ -111,24 +130,26 @@ module sh4_fpu #(
   assign t_val = tw_p ? tv_p : t_val_x;
   // class of the micro-op in E (the same decision as the issue stage's: sh4_pkg::fp_class, with PR / exceptions making arithmetic exclusive)
   logic        pser;                                                          // arithmetic cannot overlap: PR = 1 or exceptions possible
-`ifdef NOPIPE
-  assign pser = 1'b1;                    // (experiment: no pipelined arithmetic, only quick operations overlap)
-`else
   assign pser = pr | ser_q;
-`endif
   assign pser_o = pser;
   always_ff @(posedge clk) begin
     go_r <= go & ~rst; kill_r <= kill;
     if (go) begin
       c_fop <= g_fop; c_fn <= g_fn; c_fvn <= g_fvn; c_fvm <= g_fvm; c_pc <= g_pc; c_cls <= g_cls;
-      c_mac <= (g_fop == F_MAC); c_ftrc <= (g_fop == F_FTRC);
+      c_mac <= (g_fop == F_MAC); c_ftrc <= (g_fop == F_FTRC); c_fl <= (g_fop == F_FLOAT);
+`ifdef FPUSHARE_FTRC
+      c_fmaop <= (g_fop == F_ADD || g_fop == F_FTRC) ? 2'd0 : (g_fop == F_SUB) ? 2'd1 : (g_fop == F_MUL) ? 2'd2 : 2'd3;   // (FTRC: x * 1.0 + 2^31)
+`else
       c_fmaop <= (g_fop == F_ADD) ? 2'd0 : (g_fop == F_SUB) ? 2'd1 : (g_fop == F_MUL) ? 2'd2 : 2'd3;
+`endif
       c_imm <= (g_fop == F_CNVSD);
+      if (g_fop == F_IPR || g_fop == F_TRV) begin v_trv <= (g_fop == F_TRV); v_fvn <= g_fvn; v_fvm <= g_fvm; end
       imm_wd <= wfpul[63:32];                                                  // FCNVSD FPUL,DRn: high word
     end
   end
-  logic g_isx, g_isp, g_isq, g_fmaop_v, g_msop_v;
+  logic g_isx, g_isp, g_isq, g_fmaop_v, g_msop_v, g_bdv;
   assign g_isx = (g_cls == 2'd0);  assign g_isp = (g_cls == 2'd2);  assign g_isq = (g_cls == 2'd1);
+  assign g_bdv = (g_fop == F_DIV || g_fop == F_SQRT) & ~pser;                  // a background divide / square root in E
   assign g_fmaop_v = (g_kind == 2'd1);
   assign g_msop_v  = (g_kind == 2'd2);
   logic c_x, c_p, c_q;
@@ -140,17 +161,7 @@ module sh4_fpu #(
   assign go_pf   = go & g_sf;                                     // (a flush in this clock is applied to the tag one clock later: the unit's result is then ignored)
   assign go_pm   = go & g_sm;
   assign dbg_f   = {st, c_fop, rs2, 1'b0};
-`ifdef DBG_AUDPC
-  logic exc_vq = 1'b0, frz = 1'b0; logic [21:0] xf = 22'd0; logic [31:0] la = 32'd0, lb = 32'd0; logic [1:0] lop = 2'd0;
-  always_ff @(posedge clk) begin
-    exc_vq <= exc_v;
-    if (exc_v & ~exc_vq & ~frz) begin xf <= {dn, cause, enable, flagr, c_fop}; frz <= 1'b1; end   // the first exception: it and the operands before it are kept
-    if (fma_v & ~tr_on & ~frz) begin la <= qr[0]; lb <= qr[1]; lop <= fma_op; end
-  end
-  assign dbg_xf = {xf, la, lb, lop};
-`else
   assign dbg_xf = 88'd0;
-`endif
   assign tpend   = tpend_q;
   assign st_data = qr[0];
   assign exc_pc  = c_pc;
@@ -158,12 +169,25 @@ module sh4_fpu #(
   always_comb for (int i = 0; i < 4; i++) ra[i] = phys(sq_sel ? sq_ri[5*i +: 5] : i_ri[5*i +: 5], fr);
 
   // ------------------------------------------------------------ operation classes
-  logic op_fma, op_ds, op_ms, op_cmp, op_vec, op_trv, dbl;
+  logic op_fma, op_ds, op_ms, op_cmp, op_vec, op_trv, dbl, op_fmu;             // op_fmu: runs on the FMA unit
   always_comb begin
     op_fma = (c_fop == F_ADD || c_fop == F_SUB || c_fop == F_MUL || c_fop == F_MAC);
     op_ds  = (c_fop == F_DIV || c_fop == F_SQRT || c_fop == F_SRRA);
+`ifdef FPUSHARE_FLOAT
+    op_fma = op_fma | (c_fop == F_FLOAT);                                        // FLOAT is an operation of the FMA unit (sh4_fpu_fma in_fl)
+`ifdef FPUSHARE_FTRC
+    op_ms  = 1'b0;                                                               // ... and so is FTRC (in_ft; it writes FPUL, not an FPR: op_fma stays the FPR-writing operations)
+`else
+    op_ms  = (c_fop == F_FTRC);
+`endif
+`else
     op_ms  = (c_fop == F_FLOAT || c_fop == F_FTRC);
+`endif
     op_cmp = (c_fop == F_CMPEQ || c_fop == F_CMPGT);
+    op_fmu = op_fma;
+`ifdef FPUSHARE_FTRC
+    op_fmu = op_fma | (c_fop == F_FTRC);
+`endif
     op_trv = (c_fop == F_TRV);
     op_vec = (c_fop == F_IPR) || op_trv;
     dbl    = pr && (c_fop == F_ADD || c_fop == F_SUB || c_fop == F_MUL || c_fop == F_DIV || c_fop == F_SQRT ||
@@ -202,7 +226,14 @@ module sh4_fpu #(
   always_ff @(posedge clk) tr_on <= ~rst & ((start & c_fop == F_SCA) | (st == S_TRG & ~tr_done));
   sh4_fpu_fma fma (.clk, .rst, .in_v(fma_v | tr_v), .in_op(tr_on ? 2'd3 : g_sf ? g_fmaop : fma_op), .in_chain(tr_on ? 2'd0 : fma_ch),
                    .in_a(tr_on ? tr_a : qr[0]), .in_b(tr_on ? tr_b : qr[1]), .in_c(tr_on ? tr_c : qr[2]),
-                   .in_rm(rm[0] & ~tr_on), .in_dn(dn), .out_v(fma_ov), .out_res(fma_res), .out_flags(fma_fl));       // (FSCA rounds to nearest whatever FPSCR.RM says)
+                   .in_rm(rm[0] & ~tr_on), .in_dn(dn),
+`ifdef FPUSHARE_FLOAT
+                   .in_fl(~tr_on & (g_sf ? g_kind[0] : c_fl)), .in_i(fpul),      // (g_kind: FLOAT, FTRC of a pipelined FMA-unit op)
+`ifdef FPUSHARE_FTRC
+                   .in_ft(~tr_on & (g_sf ? g_kind[1] : c_ftrc)),
+`endif
+`endif
+                   .out_v(fma_ov), .out_res(fma_res), .out_flags(fma_fl));       // (FSCA rounds to nearest whatever FPSCR.RM says)
   sh4_fpu_trig trg (.clk, .rst, .start(start & (c_fop == F_SCA)), .angle(fpul[15:0]), .fma_v(tr_v), .fma_a(tr_a), .fma_b(tr_b), .fma_c(tr_c),
                     .fma_ov(fma_ov & tr_on), .fma_res, .done(tr_done), .o_sin(tr_sin), .o_cos(tr_cos));
   logic        ds_ov; logic [31:0] ds_res; logic [5:0] ds_fl;
@@ -215,8 +246,12 @@ module sh4_fpu #(
                        .in_a(rs1_q ? 32'h3F800000 : qr[0]), .in_b(rs1_q ? ds_res : qr[1]), .in_rm(rm[0]), .in_dn(dn),
                        .busy(), .out_v(ds_ov), .out_res(ds_res), .out_flags(ds_fl));
   logic        ms_ov; logic [31:0] ms_res; logic [5:0] ms_fl;
+`ifdef FPUSHARE_FTRC
+  assign ms_ov = 1'b0;  assign ms_res = 32'd0;  assign ms_fl = 6'd0;           // (no FLOAT / FTRC unit: both on the FMA unit)
+`else
   sh4_fpu_misc msc (.clk, .rst, .in_v((lau & op_ms) | go_pm), .in_op(g_sm ? g_ftrc : c_ftrc), .in_a((g_sm ? g_ftrc : c_ftrc) ? qr[1] : fpul),
                     .in_rm(rm[0]), .out_v(ms_ov), .out_res(ms_res), .out_flags(ms_fl));
+`endif
   logic        cmp_t, cmp_v, cmp_tr, cmp_vr;                                   // FCMP, evaluated in E (qr holds the operands)
   sh4_fpu_cmp cmpu (.dbl(pr), .a({qr[0], pr ? qr[1] : 32'd0}), .b(pr ? {qr[2], qr[3]} : {qr[1], 32'd0}), .gt(g_fop == F_CMPGT),
                     .t(cmp_t), .v(cmp_v));
@@ -250,7 +285,7 @@ module sh4_fpu #(
     vchain = (p < CD) ? 2'd1 : (p >= 3 * CD) ? 2'd3 : 2'd2;
   endfunction
   generate if (FIPR_SER) begin : g_ser
-    assign fma_v  = (lau & op_fma) | lv | go_pf;
+    assign fma_v  = (lau & op_fmu) | lv | go_pf;
     assign fma_ch = lchq;
     assign vres_v = (st == S_VEC) & fma_ov; assign vres = fma_res; assign vfl = fma_fl;
   end else begin : g_par
@@ -259,7 +294,7 @@ module sh4_fpu #(
     always_ff @(posedge clk) if (start) for (int i = 0; i < 4; i++) ys[i] <= qr[i];
     sh4_fpu_dot #(.PAR(4)) dot (.clk, .rst, .in_v(lv), .in_x({qr[3], qr[2], qr[1], qr[0]}), .in_y({ys[3], ys[2], ys[1], ys[0]}),
                      .in_rm(rm[0]), .in_dn(dn), .ready(), .out_v(dt_ov), .out_res(dt_res), .out_flags(dt_fl));
-    assign fma_v  = (lau & op_fma) | go_pf;
+    assign fma_v  = (lau & op_fmu) | go_pf;
     assign fma_ch = 2'd0;
     assign vres_v = (st == S_VEC) & dt_ov; assign vres = dt_res; assign vfl = dt_fl;
   end endgenerate
@@ -271,6 +306,7 @@ module sh4_fpu #(
   // so its destination is kept (bg_wi); its result takes the register file's port in a clock no other result does (bg_col: a load, a quick or a
   // pipelined result, a pipelined FCMP's flags), held by the unit until then (ds_hold); its scoreboard entry falls with the write
   logic        bg_v, ds_hold, bg_col; logic [4:0] bg_wi;
+  logic        xv, xv_trv;  logic [1:0] xv_gn, xv_gm;  logic [4:0] xv_age;                    // a FIPR / FTRV in flight (FPU_OV): its vector numbers, the clocks since it issued
   assign bg_col = ldw_v | qw_v | p_fv | p_mv | start_c;     // (p_mv also to FPUL: the port's mux takes the pipelined branch for it)
   always_comb begin
     case (st)
@@ -292,7 +328,7 @@ module sh4_fpu #(
   end
   logic [2:0] vgot; logic [5:0] facc, facc_n; logic vlast, vex, wr_on;
   assign facc_n = facc | vfl;
-  assign vlast  = vres_v & (vgot == (op_trv ? 3'd3 : 3'd0));
+  assign vlast  = vres_v & (vgot == (v_trv ? 3'd3 : 3'd0));
   assign vex    = facc_n[FE] | (|(facc_n[4:0] & enable));
   logic res_fpr;                                                                // the result goes to FRn / DRn
   assign res_fpr = op_fma | op_ds | (c_fop == F_FLOAT) | ((st == S_DS) & bg_v);
@@ -324,12 +360,37 @@ module sh4_fpu #(
   // Only the exclusive operations look at it (they may start one clock late); the 32-input OR is off the issue decision's path and has no late input.)
   logic pend_nz;
   assign idle_all = ~pend_nz & ~pend_u;
-  assign hz = (i_cls != 3'd0) & (xb | bg_iss_q | ((i_isx | i_isd | i_isb) & ~idle_all) | ((i_isq | i_isp) & (hz_r | hz_u | hz_c)));
+  logic ov_pass;                                    // an exclusive FIPR / FTRV is in flight and this instruction may pass it (below)
+  assign hz = (i_cls != 3'd0) & ((xb & ~ov_pass) | bg_iss_q | ((i_isx | i_isd | i_isb) & ~idle_all) | ((i_isq | i_isp) & (hz_r | hz_u | hz_c)));
   assign dbg_hz = {hz_c & (i_isq | i_isp) & ~hz_r & ~hz_u & ~xb, (hz_r | hz_u) & (i_isq | i_isp) & ~xb, (i_isx | i_isd | i_isb) & ~idle_all & ~xb, xb & (i_cls != 3'd0)};
   assign x_fin = ~go & ~go_r & (st_n == S_IDLE);          // (the next state: the exclusive operation is done in the clock its last state is left)
   logic i_fire, i_tag;
   assign i_fire = i_iss & ~kill;          // (an operation issued in the clock a flush starts is discarded with it)
   assign i_tag  = i_fire & (i_isq | i_isp | i_isb);
+`ifdef FPUOV
+  // FPU_OV: a FIPR / FTRV runs alone in the FPU for 23 / 26 clocks, and the loads and FLDIs that follow it (the next vertex's coordinates, the 1.0 of the next
+  // divide) wait for it for nothing: they read no register, and their write lands in the first clocks (issue + 2 / 3) while the sequencer writes its results only
+  // from the 21st clock on (measured: xv_age 21 for a FIPR, 21 - 24 for a FTRV; xv_age counts the clocks since the vector operation issued; OVW keeps the write well before that). They must not write a register the
+  // vector operation still reads or will write (its FVn, for FIPR also FVm; the other bank is the matrix) and the FPU must not be in the exceptions-enabled mode.
+  localparam int OVW = 8;
+  wire ov_pass_q = i_ov & xv & ~ser_q & (xv_age <= 5'(OVW)) &
+                   ~((i_phn[4] ^ fr) | (i_phn[3:2] == xv_gn) | (~xv_trv & (i_phn[3:2] == xv_gm)));
+  assign ov_pass = (FIPR_SER != 0) & ov_pass_q;                       // (with the dot-product unit the first write comes at the 12th clock: not measured, not used)
+  always_ff @(posedge clk) begin
+    if (rst) begin xv <= 1'b0; xv_age <= 5'd0; end
+    else if (i_fire & i_isx & i_vx[0]) begin xv <= 1'b1; xv_trv <= i_vx[1]; xv_gn <= i_fvn; xv_gm <= i_fvm; xv_age <= 5'd0; end
+    else begin
+      if (x_fin) xv <= 1'b0;
+      if (xv_age != 5'd31) xv_age <= xv_age + 5'd1;
+    end
+  end
+`ifdef VERILATOR
+  // the sequencer's writes (S_VEC) never share a clock with a load / quick write landing behind it
+  always_ff @(posedge clk) if (!rst && (ldw_v | qw_v) && (vres_v & (v_trv ? wr_on : ~vex))) $error("sh4_fpu: a load / quick write landed in a clock of a FIPR / FTRV result");
+`endif
+`else
+  assign ov_pass = 1'b0;
+`endif
   // the three clocks after issue (E, M, W) of an operation with a write in flight: a flush has to take its scoreboard entry away
   logic        s1v, s2v, s3v, s1n, s2n, s3n, s1u, s2u, s3u;  logic [4:0] s1i, s2i, s3i;
   logic [31:0] s1m, s2m, s3m;             // s1i..s3i one-hot with their write flag (s*n), registered: a flush's clear is not behind a decoder
@@ -369,6 +430,13 @@ module sh4_fpu #(
   end
   // pipelined operations: the tag (destination, FTRC) runs beside the operation through the unit (7 stages FMA, 4 stages FLOAT / FTRC)
   logic [6:0] ft_v;  logic [4:0] ft_i [7];
+`ifdef FPUSHARE_FTRC
+  logic [6:0] ft_f;                                                             // FTRC on the FMA unit: the result goes to FPUL
+  always_ff @(posedge clk) begin
+    ft_f[0] <= g_ftrc;
+    for (int k = 1; k < 7; k++) ft_f[k] <= ft_f[k-1];
+  end
+`endif
   logic [3:0] mt_v, mt_f;  logic [4:0] mt_i [4];
   always_ff @(posedge clk) begin
     ft_v[0] <= go_pf & ~rst;  ft_i[0] <= phys(g_fn, fr);
@@ -382,7 +450,13 @@ module sh4_fpu #(
   logic        pw_v; logic [4:0] pw_i;                                          // the writes that can end a scoreboard entry (loads, quick results, pipelined results: not the exclusive operations', which never set one): shallow, no state decode
   assign p_fv = fma_ov & ft_v[6];
   assign p_mv = ms_ov & mt_v[3];
+`ifdef FPUSHARE_FTRC
+  logic p_fu;                                                                   // an FTRC result lands (FPUL, no FPR)
+  assign p_fu = p_fv & ft_f[6];
+  assign p_wr = p_fv & ~ft_f[6];
+`else
   assign p_wr = p_fv | (p_mv & ~mt_f[3]);
+`endif
   assign p_wi = p_fv ? ft_i[6] : mt_i[3];
   assign p_wd = p_fv ? fma_res : ms_res;
   assign p_fl = p_fv ? fma_fl : ms_fl;
@@ -397,7 +471,7 @@ module sh4_fpu #(
   always_ff @(posedge clk) if (!rst) begin
     if ((ldw_v | qw_v | p_wr) & ~cal[0]) $error("sh4_fpu: a write landed in a clock the calendar did not reserve");
     if (((ldw_v ? 1 : 0) + (qw_v ? 1 : 0) + (p_wr ? 1 : 0)) > 1) $error("sh4_fpu: two overlapped writes in one clock");
-    if ((ldw_v | qw_v | p_wr) & (((st != S_IDLE) & ~((st == S_DS) & bg_v)) | start)) $error("sh4_fpu: an overlapped write during an exclusive operation");
+    if ((ldw_v | qw_v | p_wr) & (((st != S_IDLE) & ~((st == S_DS) & bg_v) & ~((st == S_VEC) & ~p_wr)) | start)) $error("sh4_fpu: an overlapped write during an exclusive operation");
     if (st_ds != (st == S_DS) || bg_wr != ((st == S_DS) & bg_v & du_v)) $error("sh4_fpu: st_ds / bg_wr disagree with the state");
     if (bg_wr & (ldw_v | qw_v | p_wr)) $error("sh4_fpu: a background divide's write with another write");
     if (!rst && !pend_nz && (|pend)) $error("sh4_fpu: pend_nz 0 with pend %h", pend);
@@ -408,7 +482,7 @@ module sh4_fpu #(
   // the write port: data and index chosen by registered state only (the load data is registered: ld_v only enables
   // the write in the next cycle); flags and the comparator only decide the enable
   always_comb begin
-    we = ldw_v | qw_v | p_wr | (start & c_imm) | (du_v & ~du_ex & res_fpr) | (st == S_WR2) | (st == S_TW0) | (st == S_TW1) | (vres_v & (op_trv ? wr_on : ~vex));
+    we = ldw_v | qw_v | p_wr | (start & c_imm) | (du_v & ~du_ex & res_fpr) | (st == S_WR2) | (st == S_TW0) | (st == S_TW1) | (vres_v & (v_trv ? wr_on : ~vex));
     if (ldw_v) begin wi = ldw_i; wd = ldw_d; end
     else if (qw_v) begin wi = qw_i; wd = qw_d; end
     else if (p_fv | p_mv) begin wi = p_wi; wd = p_wd; end
@@ -417,7 +491,7 @@ module sh4_fpu #(
       S_WR2:   begin wi = phys({c_fn[4:1], 1'b1}, fr); wd = {lo3, 29'd0}; end
       S_TW0:   begin wi = phys({c_fn[4:1], 1'b0}, fr); wd = tr_sin; end
       S_TW1:   begin wi = phys({c_fn[4:1], 1'b1}, fr); wd = tr_cos; end
-      S_VEC:   begin wi = phys({1'b0, c_fvn, op_trv ? vgot[1:0] : 2'd3}, fr); wd = vres; end
+      S_VEC:   begin wi = phys({1'b0, v_fvn, v_trv ? vgot[1:0] : 2'd3}, fr); wd = vres; end
       default: if (bg_v) begin wi = bg_wi; wd = du_res; end                       // (a background divide: S_DS)
                else begin wi = phys({c_fn[4:1], c_fn[0] & ~c_pr}, fr); wd = c_pr ? wide[63:32] : du_res; end
     endcase
@@ -430,20 +504,20 @@ module sh4_fpu #(
       S_IDLE: if (start) begin
         if (c_fop == F_CNVSD)           st_n = S_WR2;
         else if (dbl)                   st_n = S_CVA;
-        else if (op_fma)                st_n = S_FMA;
+        else if (op_fmu)                st_n = S_FMA;
         else if (op_ds)                 st_n = S_DS;
         else if (op_ms)                 st_n = S_MS;
         else if (op_vec)                st_n = S_VEC;
         else if (c_fop == F_SCA)        st_n = S_TRG;
       end
       S_CVA: st_n = S_CVT;
-      S_CVT: st_n = op_fma ? S_FMA : op_ds ? S_DS : op_ms ? S_MS : S_IDLE;
+      S_CVT: st_n = op_fmu ? S_FMA : op_ds ? S_DS : op_ms ? S_MS : S_IDLE;
       S_FMA, S_DS, S_MS: if (du_v) st_n = (!du_ex && c_pr && res_fpr) ? S_WR2 : S_IDLE;
       S_WR2: st_n = S_IDLE;
       S_TRG: if (tr_done) st_n = S_TW0;
       S_TW0: st_n = S_TW1;
       S_TW1: st_n = S_IDLE;
-      S_VEC: if (vlast && (!op_trv || wr_on || vex)) st_n = S_IDLE;
+      S_VEC: if (vlast && (!v_trv || wr_on || vex)) st_n = S_IDLE;
       default: st_n = S_IDLE;
     endcase
   end
@@ -479,13 +553,21 @@ module sh4_fpu #(
       pend <= p_hold | ({32{i_fire}} & p_set);
       // (the issued entry: a same-clock clear of its own register cannot happen, its write lands 2 clocks or more later; clr_k takes only older ones)
       pend_nz <= (|pend) | (i_tag & i_wn);
+`ifdef FPUSHARE_FTRC
+      pend_u <= (pend_u | (i_tag & i_wu)) & ~(fpul_wr | lds_v | p_fu | clr_ku);
+`else
       pend_u <= (pend_u | (i_tag & i_wu)) & ~(fpul_wr | lds_v | (p_mv & mt_f[3]) | clr_ku);
+`endif
       cal <= {1'b0, cal[8:1]} | (i_tag & (i_ws == 3'd1) ? 9'd4 : 9'd0) | (i_tag & (i_ws == 3'd2) ? 9'd2 : 9'd0) | (i_tag & (i_ws == 3'd3) ? 9'd128 : 9'd0) | (i_tag & (i_ws == 3'd4) ? 9'd16 : 9'd0);
       // ---- control register writes
       // FPUL: the selects are formed from registered state with as few terms as possible (start: one AND of registers)
       if (fpul_wr)  fpul <= cw_data;
       if (lds_v)    fpul <= qw_d;                                 // FLDS FRm,FPUL (issue + 2; the quick result register holds FRm)
+`ifdef FPUSHARE_FTRC
+      if (p_fu) fpul <= fma_res;                                  // FTRC through the pipelined path (FMA unit)
+`else
       if (p_mv & mt_f[3]) fpul <= ms_res;                         // FTRC through the pipelined path
+`endif
       if (start & (c_fop == F_CNVDS) & ~dbl) fpul <= qr[1];
       if (du_v & ~du_ex & (c_fop == F_FTRC) & ~bg_wr) fpul <= du_res;          // (bg_wr: the result is a background divide's, c_fop a younger operation's)
       if ((st == S_CVT) & (c_fop == F_CNVDS) & ~(c_cf[FE] | (|(c_cf[4:0] & enable)))) fpul <= qr[1];
@@ -525,18 +607,18 @@ module sh4_fpu #(
       if ((start && op_vec) || (st == S_VEC && rd_act)) begin
         logic [4:0] p;
         p = start ? 5'd0 : pc;
-        lv <= vvalid(op_trv, p); lch <= vchain(p); lchq <= vvalid(op_trv, p) ? vchain(p) : 2'd0;
-        if (p == vlast_p(op_trv)) rd_act <= 1'b0;
-        else begin rd_act <= 1'b1; sq_sel <= 1'b1; sq_ri <= vidx(op_trv, c_fvn, c_fvm, p + 5'd1); pc <= p + 5'd1; end
+        lv <= vvalid(v_trv, p); lch <= vchain(p); lchq <= vvalid(v_trv, p) ? vchain(p) : 2'd0;
+        if (p == vlast_p(v_trv)) rd_act <= 1'b0;
+        else begin rd_act <= 1'b1; sq_sel <= 1'b1; sq_ri <= vidx(v_trv, v_fvn, v_fvm, p + 5'd1); pc <= p + 5'd1; end
       end
       if (vres_v) begin
         facc <= facc_n; vgot <= vgot + 3'd1;
         if (vlast) begin
           cause <= facc_n; flagr <= flagr | facc_n[4:0];
-          if (!(op_trv && wr_on) && vex) exc_v <= 1'b1;
-          else if (op_trv && !wr_on) begin                                   // no exception: run again, writing
+          if (!(v_trv && wr_on) && vex) exc_v <= 1'b1;
+          else if (v_trv && !wr_on) begin                                   // no exception: run again, writing
             wr_on <= 1'b1; vgot <= 3'd0; facc <= 6'd0; pc <= 5'd0; rd_act <= 1'b1;
-            sq_sel <= 1'b1; sq_ri <= vidx(1'b1, c_fvn, c_fvm, 5'd0);
+            sq_sel <= 1'b1; sq_ri <= vidx(1'b1, v_fvn, v_fvm, 5'd0);
           end
         end
       end

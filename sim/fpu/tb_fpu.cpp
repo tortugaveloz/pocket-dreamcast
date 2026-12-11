@@ -33,6 +33,22 @@ int main(int argc, char** argv) {
     if (sent < v.size()) {
       top->in_v = 1; top->in_op = v[sent].op & 1; top->in_rm = v[sent].rm; top->in_a = v[sent].a; sent++;
     } else top->in_v = 0;
+#elif defined(FTRCFMA)
+    if (sent < v.size()) {            // FTRC on the FMA unit (FPUSHARE_FTRC): b = the float (FRm), in_op = 0
+      top->in_v = 1; top->in_op = 0; top->in_chain = 0; top->in_rm = v[sent].rm; top->in_dn = v[sent].dn;
+      top->in_a = v[sent].b; top->in_b = v[sent].a; top->in_c = v[sent].c;
+      top->in_fl = 0; top->in_i = v[sent].b; top->in_ft = 1; sent++;
+    } else top->in_v = 0;
+#elif defined(FLOATFMA)
+    if (sent < v.size()) {            // FLOAT on the FMA unit (FPUSHARE): a = the integer; the FMA's own operands are garbage and ignored
+      top->in_v = 1; top->in_op = 3; top->in_chain = 0; top->in_rm = v[sent].rm; top->in_dn = v[sent].dn;
+      top->in_a = v[sent].b; top->in_b = v[sent].c; top->in_c = v[sent].b;
+      top->in_fl = 1; top->in_i = v[sent].a;
+#ifdef FPUSHARE_FTRC
+      top->in_ft = 0;
+#endif
+      sent++;
+    } else top->in_v = 0;
 #else
     if (sent < v.size()) {
       top->in_v = 1; top->in_op = v[sent].op; top->in_rm = v[sent].rm; top->in_dn = v[sent].dn;

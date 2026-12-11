@@ -285,14 +285,11 @@ module core_top (
 
   wire reset_n;                       // the host's: low until the Pocket has loaded the slots and lets the core run
   wire [31:0] cmd_bridge_rd_data;
+  wire [31:0] ld_rd_data;
   wire core_ready_74;                 // dc_pocket.ready, seen from clk_74a
 
-  always @(*) begin
-    casex (bridge_addr)
-      32'hF8XX_XXXX: bridge_rd_data = cmd_bridge_rd_data;
-      default:       bridge_rd_data = 32'h0;
-    endcase
-  end
+  // (the loader's window and the command space share the output multiplexer of core_bridge_cmd: ld_rd_data)
+  always @(*) bridge_rd_data = cmd_bridge_rd_data;
 
   wire status_boot_done = pll_locked_s74;
   wire status_setup_done = pll_locked_s74;
@@ -359,9 +356,15 @@ module core_top (
   wire [31:0] target_buffer_param_struct = target_dataslot_bridgeaddr;
   wire [31:0] target_buffer_resp_struct = target_dataslot_bridgeaddr;
 
-  wire [9:0] datatable_addr = 10'h0;
-  wire datatable_wren = 1'b0;
-  wire [31:0] datatable_data = 32'h0;
+  // The two nonvolatile slots (data.json: "Flash save" and "Memory card", 128 KiB each; docs/vmu.md): the data table is indexed by the slot's place
+  // in data.json (Game 0, Boot ROM 1, Flash 2, Flash save 3, Tracks 4..18, Track table 19, Memory card 20: tools/check_slots.py compares these numbers with the file).
+  // The host writes the size of a file it loaded; a slot without a file has size 0 and would never be written back, so once the slots are loaded
+  // the core writes both sizes (0x20000) into the table: the Pocket reads the two images back through the bridge when the core is quit.
+  localparam [4:0] SLOT_FLASH_SAVE = 5'd3, SLOT_VMU = 5'd20;
+  reg dt_done = 0, dt_second = 0;
+  reg [9:0] datatable_addr = 10'h0;
+  reg datatable_wren = 1'b0;
+  reg [31:0] datatable_data = 32'h0;
   wire [31:0] datatable_q;
 
   core_bridge_cmd icb (
@@ -373,6 +376,7 @@ module core_top (
       .bridge_addr         (bridge_addr),
       .bridge_rd           (bridge_rd),
       .bridge_rd_data      (cmd_bridge_rd_data),
+      .ld_rd_data          (ld_rd_data),
       .bridge_wr           (bridge_wr),
       .bridge_wr_data      (bridge_wr_data),
 
@@ -452,6 +456,20 @@ module core_top (
     if (dataslot_requestwrite) begin slots_done <= 0; if (dataslot_requestwrite_id == 16'h0) slot0_seen <= 1; end
     else if (dataslot_allcomplete && slot0_seen) slots_done <= 1;      // (an "all complete" before the boot ROM was asked for is not the load)
   end
+  // (the two sizes into the data table: see datatable_addr)
+  always @(posedge clk_74a) begin
+    datatable_wren <= 1'b0;
+    if (dataslot_requestwrite) begin dt_done <= 1'b0; dt_second <= 1'b0; end
+    else if (slots_done && !dt_done) begin
+      datatable_wren <= 1'b1; datatable_data <= 32'h0002_0000;
+      datatable_addr <= {4'd0, dt_second ? SLOT_VMU : SLOT_FLASH_SAVE, 1'b1};
+`ifdef VMU_OFF
+      dt_done <= 1'b1;                                   // (no memory card in this build: only the flash save's size)
+`else
+      dt_second <= 1'b1; if (dt_second) dt_done <= 1'b1;
+`endif
+    end
+  end
   // the disc image (a slot the Pocket does not load): its information block is read once the cores starts and again when the slot is reloaded
   reg info_tgl = 0, slots_done_q = 0;
   always @(posedge clk_74a) begin
@@ -492,23 +510,97 @@ module core_top (
   // the settings "Stick" and "D-pad" (interact.json: the bridge writes 0x10000100 and 0x10000104, clk_74a): which of the Pocket's controls are the
   // Dreamcast's analog stick and D-pad (dc_padmap)
   reg [1:0] stk74 = 2'd1, dpd74 = 2'd1;
+  wire [1:0] set_wv;                                   // the value of the word written (dc_wordval: the bridge's byte swap puts a value 1 in bits [25:24])
+  dc_wordval u_wv (.d(bridge_wr_data), .v(set_wv));
   always @(posedge clk_74a) if (bridge_wr && bridge_addr[31:8] == 24'h100001) begin
-    if (bridge_addr[7:2] == 6'd0) stk74 <= bridge_wr_data[1:0];
-    if (bridge_addr[7:2] == 6'd1) dpd74 <= bridge_wr_data[1:0];
+    if (bridge_addr[7:2] == 6'd0) stk74 <= set_wv;
+    if (bridge_addr[7:2] == 6'd1) dpd74 <= set_wv;
   end
   wire [1:0] set_stk, set_dpd;
   synch_3 #(.WIDTH(4)) u_pset ({dpd74, stk74}, {set_dpd, set_stk}, clk);
-  wire [3:0] pm_dpad;
-  wire [7:0] pm_jx, pm_jy;
-`ifdef DBG_FEED
-  assign pm_dpad = {k1_b[0], k1_b[1], k1_b[2], k1_b[3]}; assign pm_jx = 8'h80; assign pm_jy = 8'h80;      // (the debug build: no pad mapping, the area goes to the overlay)
+  wire [3:0] pm_dpad_c;
+  wire [7:0] pm_jx_c, pm_jy_c;
+  // (the mapped pad is a register of its own: the setting bits come from a shift-register RAM the fitter shares with the TA's, and the mapping
+  //  -> the write data of the video memory's controller was a worst path of the whole-system fits; the pad lags the keys by one clock)
+  reg  [3:0] pm_dpad = 4'd0;
+  reg  [7:0] pm_jx = 8'h80, pm_jy = 8'h80;
+  always @(posedge clk) begin pm_dpad <= pm_dpad_c; pm_jx <= pm_jx_c; pm_jy <= pm_jy_c; end
+`ifdef DBG_OVERLAY
+  localparam int DBGO = `DBG_OVERLAY;      // (macro DBG_OVERLAY=1: the disc supply's state over the picture; =2: where the time goes; docs/macros.md)
+  generate if (DBGO == 1) begin : g_nopm
+    assign pm_dpad_c = {k1_b[0], k1_b[1], k1_b[2], k1_b[3]}; assign pm_jx_c = 8'h80; assign pm_jy_c = 8'h80;      // (the disc supply's overlay: no pad mapping, the area goes to the overlay)
+  end else begin : g_pm
+    dc_padmap u_padmap (.clk(clk), .key(k1_b), .joy(j1_b), .stk(set_stk), .dpd(set_dpd), .dpad(pm_dpad_c), .jx(pm_jx_c), .jy(pm_jy_c));
+  end endgenerate
 `else
-  dc_padmap u_padmap (.clk(clk), .key(k1_b), .joy(j1_b), .stk(set_stk), .dpd(set_dpd), .dpad(pm_dpad), .jx(pm_jx), .jy(pm_jy));
+  dc_padmap u_padmap (.clk(clk), .key(k1_b), .joy(j1_b), .stk(set_stk), .dpd(set_dpd), .dpad(pm_dpad_c), .jx(pm_jx_c), .jy(pm_jy_c));
 `endif
   wire dc_up = pm_dpad[3], dc_down = pm_dpad[2], dc_left = pm_dpad[1], dc_right = pm_dpad[0];
   wire [15:0] pad_btn_dc = {4'b0000, dc_d, dc_x, dc_y, dc_z, dc_right, dc_left, dc_down, dc_up, dc_start, dc_a, dc_b, dc_c};
   wire [7:0] pad_lt = k1_b[8] ? 8'hFF : t1_b[7:0];            // L1 or the analog trigger
   wire [7:0] pad_rt = k1_b[9] ? 8'hFF : t1_b[15:8];
+  // what port A's controller is as dc_pocket takes it (macro PADS_A: from dc_padshare, with the other controllers; the chain above is then unused and goes away)
+  wire [15:0] pa_btn; wire [7:0] pa_lt, pa_rt, pa_jx, pa_jy;
+  // ports B, C, D (macro PADS = 2, 3, 4; docs/ports.md): the docked controllers 2 .. 4 of the Pocket, one dc_padport each; without the macro nothing is built
+  wire [191:0] px_dat;
+  wire         pl_start, pl_valid, pl_conn;       // (macro PADS_PULL: dc_maple <-> dc_padpull)
+  wire [1:0]   pl_port;
+  wire [63:0]  pl_dat;
+`ifndef PADS_PULL
+  assign pl_valid = 1'b0; assign pl_dat = 64'd0; assign pl_conn = 1'b0;
+`endif
+  wire [2:0]   px_conn;
+`ifdef PADS
+  localparam int NPADS = `PADS;
+`ifdef PADS_SHARE
+  // macro PADS_SHARE: one rotating synchroniser and one dc_padmap for all of them (rtl/soc/dc_padshare.sv); PADS_A: port A's controller as well; TRIG_BIN: one bit per trigger
+`ifdef PADS_A
+  localparam int PS_FIRST = 0;
+`else
+  localparam int PS_FIRST = 1;
+`endif
+`ifdef TRIG_BIN
+  localparam bit PS_TB = 1'b1;
+`else
+  localparam bit PS_TB = 1'b0;
+`endif
+  wire [255:0] ps_dat; wire [3:0] ps_conn;
+`ifdef PADS_PULL
+  // macro PADS_PULL: nothing is stored: dc_maple asks for the word of a frame's controller (dc_padpull.sv)
+  dc_padpull #(.TRIG_BIN(PS_TB)) u_pl (.clk74(clk_74a), .clk(clk),
+      .key({cont4_key, cont3_key, cont2_key, cont1_key}), .joy({cont4_joy, cont3_joy, cont2_joy, cont1_joy}),
+      .trig({cont4_trig, cont3_trig, cont2_trig, cont1_trig}), .stk(stk74), .dpd(dpd74),
+      .start(pl_start), .port(pl_port), .valid(pl_valid), .dat(pl_dat), .conn(pl_conn));
+  assign ps_dat = 256'd0; assign ps_conn = 4'd0;
+`else
+  dc_padshare #(.PORTS(NPADS), .FIRST(PS_FIRST), .TRIG_BIN(PS_TB)) u_ps (.clk74(clk_74a), .clk(clk),
+      .key({cont4_key, cont3_key, cont2_key, cont1_key}), .joy({cont4_joy, cont3_joy, cont2_joy, cont1_joy}),
+      .trig({cont4_trig, cont3_trig, cont2_trig, cont1_trig}), .stk(stk74), .dpd(dpd74), .dat(ps_dat), .conn(ps_conn));
+`endif
+  assign px_dat = ps_dat[255:64]; assign px_conn = ps_conn[3:1];
+`ifdef PADS_A
+  assign pa_btn = ps_dat[63:48]; assign pa_lt = ps_dat[47:40]; assign pa_rt = ps_dat[39:32]; assign pa_jx = ps_dat[31:24]; assign pa_jy = ps_dat[23:16];
+`endif
+`else
+  wire [95:0] px_key = {cont4_key, cont3_key, cont2_key};
+  wire [95:0] px_joy = {cont4_joy, cont3_joy, cont2_joy};
+  wire [47:0] px_trg = {cont4_trig, cont3_trig, cont2_trig};
+  genvar gp;
+  generate for (gp = 1; gp < 4; gp = gp + 1) begin : g_px
+    if (gp < NPADS) begin : g_on
+      dc_padport u_px (.clk(clk), .key(px_key[32 * (gp - 1) +: 32]), .joy(px_joy[32 * (gp - 1) +: 32]), .trig(px_trg[16 * (gp - 1) +: 16]), .stk(set_stk), .dpd(set_dpd),
+                       .dat(px_dat[64 * (gp - 1) +: 64]), .conn(px_conn[gp - 1]));
+    end else begin : g_off
+      assign px_dat[64 * (gp - 1) +: 64] = 64'd0; assign px_conn[gp - 1] = 1'b0;
+    end
+  end endgenerate
+`endif
+`else
+  assign px_dat = 192'd0; assign px_conn = 3'd0;
+`endif
+`ifndef PADS_A
+  assign pa_btn = pad_btn_dc; assign pa_lt = pad_lt; assign pa_rt = pad_rt; assign pa_jx = pm_jx; assign pa_jy = pm_jy;
+`endif
 
   ////////////////////////////////////////////////////////////////////////////////////////
   // The console
@@ -524,7 +616,7 @@ module core_top (
   wire [35:0] dbg_st;
   wire [31:0] dbg_y;
   wire [15:0] dbg_vm;
-  wire [63:0] dbg_s;
+  wire [127:0] dbg_s;
   wire [31:0] dbg_d;  wire [95:0] dbg_e;
   wire [191:0] dbg_h;
   wire        dbg_run;
@@ -556,12 +648,7 @@ module core_top (
     else if (audio_buffer_fill == 12'd0) play <= 0;
   end
   always @(posedge clk) if (rs_valid) rs_cnt <= rs_cnt + 1;
-`ifdef BRINGUP
-  dc_bringup #(.BIOS_HASH(`BIOS_HASH)) u_dc (
-      .dbg_in({audio_buffer_fill[11:0], rs_cnt[15:12]}),
-`else
   dc_pocket u_dc (
-`endif
       .clk(clk), .clkp(clkp), .clk_dram(clk_dram), .rst_n(rst_n), .man_rst_n(1'b1),      // (never a manual reset: EXPEVT would read 0x20 and the BIOS take its manual-reset path, which waits)
       .clk_74a(clk_74a), .slots_done(slots_done && reset_n),     // (the CPU waits for the Pocket's Reset Exit as well)
       .dram_a(dram_a), .dram_ba(dram_ba), .dram_dq(dram_dq), .dram_dqm(dram_dqm), .dram_clk(dram_clk),
@@ -571,11 +658,11 @@ module core_top (
       .cram0_ce0_n(cram0_ce0_n), .cram0_ce1_n(cram0_ce1_n), .cram1_ce0_n(cram1_ce0_n), .cram1_ce1_n(cram1_ce1_n),
       .cram0_oe_n(cram0_oe_n), .cram1_oe_n(cram1_oe_n), .cram0_we_n(cram0_we_n), .cram1_we_n(cram1_we_n),
       .cram0_ub_n(cram0_ub_n), .cram0_lb_n(cram0_lb_n), .cram1_ub_n(cram1_ub_n), .cram1_lb_n(cram1_lb_n),
-      .bridge_wr(bridge_wr), .bridge_addr(bridge_addr), .bridge_wr_data(bridge_wr_data),
+      .bridge_wr(bridge_wr), .bridge_addr(bridge_addr), .bridge_wr_data(bridge_wr_data), .bridge_rd(bridge_rd), .bridge_rd_data(ld_rd_data),
       .info_tgl(info_tgl), .t_read(target_dataslot_request), .t_id(target_dataslot_id), .t_off(target_dataslot_slotoffset),
       .t_addr(target_dataslot_bridgeaddr), .t_len(target_dataslot_length), .t_done(target_dataslot_done), .t_err(target_dataslot_err),
-      .pad_btn(pad_btn_dc), .pad_lt(pad_lt), .pad_rt(pad_rt),
-      .pad_jx(pm_jx), .pad_jy(pm_jy), .pad_j2x(8'h80), .pad_j2y(8'h80),   // (the stick from dc_padmap: the stick bytes are believed only of a dock pad with analog -- the Pocket's own controls send none that decode, and the character wheel of Sonic Adventure spun by itself on them)
+      .pad_btn(pa_btn), .pad_lt(pa_lt), .pad_rt(pa_rt),
+      .pad_jx(pa_jx), .pad_jy(pa_jy), .pad_j2x(8'h80), .pad_j2y(8'h80), .px_dat(px_dat), .px_conn(px_conn), .pl_start(pl_start), .pl_port(pl_port), .pl_valid(pl_valid), .pl_dat(pl_dat), .pl_conn(pl_conn),   // (the stick from dc_padmap: the stick bytes are believed only of a dock pad with analog -- the Pocket's own controls send none that decode, and the character wheel of Sonic Adventure spun by itself on them)
       // The Pocket's calendar is NOT loaded into the console's clock (rtc_set is held low): the flash image (dc_flash.bin) stores the date
       // 2001-01-01, the BIOS takes a clock earlier than that stored date, or later than it by about a year or more, as unset and asks for the date
       // at every start (measured with the reference emulator: -60 s fails, +30 days passes, +1 year fails), and the clock starts at that date.
@@ -594,135 +681,16 @@ module core_top (
   always @(posedge clk_vid) rv_s <= {rv_s[2:0], rst_n};
   wire rst_n_vid = rv_s[3];
   wire vf_rd;
-`ifdef DBG_FEED
-  // (debug build, DBG_FEED) the disc supply's state (dc_pocket dbg_d) as one row of 32 squares at the top left of the picture, white = 1, the first at the left:
+`ifdef DBG_OVERLAY
+  // (macro DBG_OVERLAY=1) the disc supply's state (dc_pocket dbg_d) as one row of 32 squares at the top left of the picture, white = 1, the first at the left:
   //   16 the drive's packets (dc_g1), then {disc present, job state (3), command state (3), the last command failed, the commands issued (7, up to 127), 1 spare}
+  // (macro DBG_OVERLAY=2) where the time goes (dc_top's dbg_s, docs/profile-jsr.md): four rows of 32 squares of 8 x 8 pixels, white = 1, most significant
+  //   bit first, 16 fields of 8 bits (tools/profread.py decodes a capture)
   wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
   dc_overlay #(.N(128), .H(32), .W(32)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
-                    .data({dbg_d, dbg_e}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
+                    .data(DBGO == 2 ? dbg_s : {dbg_d, dbg_e}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
   wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
   wire [23:0] v_rgb = o_rgb_w;
-`elsif DBG_AUD
-  // The sound block's eight flags (aica_top dbg_f) as squares at the top left of the picture: one row of eight, white = set, the first at the left:
-  // 0 sample valid, 1 a sample that is not 0, 2 the sound CPU's reset released, 3 256 fetches of the sound CPU, 4 its fast interrupt,
-  // 5 a write by it, 6 a write by the main CPU into the sound RAM, 7 a channel read the sound RAM (so a channel plays)
-  wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  dc_overlay #(.N(8), .H(8), .W(8)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
-                    .data(dbg_au), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
-  wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
-  wire [23:0] v_rgb = o_rgb_w;
-`elsif DBG_AUDPC
-  // Both looks at once (the smallest one that tells the two stories): rows of sixteen squares at the top left, white = 1, most significant bit
-  // first. Row 0: the sound block's eight flags (see DBG_AUD). Then the CPU's program counter (bits 28..1) sampled every 2^23 clocks
-  // (this build: the RAM probe of dc_sys (dbg_h) after the PC: writes counted (8), fills counted (8), the written bytes of the word 0xEE8090 (64), the last fill's (64); the older probes are not drawn)
-  // (one sample; successive frames show where it wanders), then (the FPU probe, not drawn now; in turn every ~0.7 s, the top two squares of the 32 say which: 0 = the first FPU exception's, 1 = the FMA operand A, 2 = B, 3 = A and B low bits and the op) the first FPU exception's {DN, cause (6), enable (5), flags (5), op (5)} (22 squares) and the last general exception's SPC bits 10..1 (10 squares), then eight 8-bit counts of the Holly normal interrupts' rising edges (ISTNRM bits 0, 2, 7, 9, 12, 14, 19, 21); the sound flags are not drawn.
-  reg [22:0] pc_tmr = 0; reg [27:0] pcs0 = 0; reg pc_arm = 0; reg [21:0] ist_q = 0; reg [7:0] ic0 = 0, ic2 = 0, ic7 = 0, ic9 = 0, ic12 = 0, ic14 = 0, ic19 = 0, ic21 = 0;     // (dbg_pc is the retiring instruction's only while dbg_ret is not 0)
-  always @(posedge clk) begin
-    pc_tmr <= pc_tmr + 23'd1;
-    ist_q <= dbg_istnrm;                                   // rising edges of the Holly normal interrupts (8-bit counts)
-    if (dbg_istnrm[0]  & ~ist_q[0])  ic0  <= ic0  + 8'd1;
-    if (dbg_istnrm[2]  & ~ist_q[2])  ic2  <= ic2  + 8'd1;
-    if (dbg_istnrm[7]  & ~ist_q[7])  ic7  <= ic7  + 8'd1;
-    if (dbg_istnrm[9]  & ~ist_q[9])  ic9  <= ic9  + 8'd1;
-    if (dbg_istnrm[12] & ~ist_q[12]) ic12 <= ic12 + 8'd1;
-    if (dbg_istnrm[14] & ~ist_q[14]) ic14 <= ic14 + 8'd1;
-    if (dbg_istnrm[19] & ~ist_q[19]) ic19 <= ic19 + 8'd1;
-    if (dbg_istnrm[21] & ~ist_q[21]) ic21 <= ic21 + 8'd1;
-    if (pc_tmr == 23'd0) pc_arm <= 1'b1;
-    if (pc_arm && dbg_ret != 2'd0) begin pcs0 <= dbg_pc[28:1]; pc_arm <= 1'b0; end
-  end
-  wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  // the GD DMA transfer log of dc_g1 (dbg_h[63:0] = {write pointer, shown index, FAD (24), RAM address bits 23:11 (13), sectors (11)}): in turn 0 {index, FAD}, 1 {index, address, sectors}, 2 {pointer}
-  reg [27:0] jc_c = 28'd0; always @(posedge clk) jc_c <= jc_c + 28'd1;
-  // the entry shown changes every 0.34 s (dc_g1's lg_t); its two parts take 0.17 s each
-  reg [24:0] jt = 25'd0; always @(posedge clk) jt <= jt + 25'd1;
-  reg [35:0] sn_o;
-`ifdef DBG_VID
-  // the video read-out's observation at the first late pixel of the last run (dc_top dbg_s), one half after the other:
-  //   tag 0 {the arbiters' state (24: gpu_top's read channel 16, dc_vram_arb's 8), the read-out's state bits 11:4 (8)}
-  //   tag 1 {the read-out's state bits 3:0, runs of late pixels (8), 256s of late pixels (8), 12 zeros}
-  //   the read-out's state: {fetcher state (3), vact lact drain wv pv hv, FIFO fill / 256 (3)}
-  always @* begin
-    if (!jt[24]) sn_o = {4'd0, dbg_s[63:32]};
-    else         sn_o = {4'd1, dbg_s[31:0]};
-  end
-`else
-  always @* begin                                                           // the read-back of the last 500+ sector transfer, one value after the other
-    case (jt[24:23])
-      2'd0:    sn_o = {4'd3, dbg_h[159:128]};                            // the sum of the RAM read back
-      2'd1:    sn_o = {4'd4, dbg_h[127:96]};                             // the sum of what was written
-      default: sn_o = {4'd5, dbg_h[95:64]};                              // {aborted, state, beats left}
-    endcase
-  end
-`endif
-  dc_overlay #(.N(112), .H(56), .W(16)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
-                    .data({36'd0, dbg_st, sn_o, 4'd0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
-  wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
-  wire [23:0] v_rgb = o_rgb_w;
-`elsif DBG_PC
-  // The smallest look inside (macro DBG_PC): squares of 8 x 8 pixels at the top left of the picture, three rows of 32, white = 1,
-  // most significant bit first: row 0 and row 1 are the CPU's program counter (bits 28..1) sampled every 2^23 clocks, the older one
-  // in row 1; row 2 is the normal interrupt status (22 bits, in its low end). The picture itself is the console's.
-  reg [22:0] pc_tmr = 0; reg [27:0] pcs0 = 0, pcs1 = 0; reg [21:0] ist0 = 0; reg pc_arm = 0;     // (dbg_pc is the retiring instruction's only while dbg_ret is not 0)
-  always @(posedge clk) begin
-    pc_tmr <= pc_tmr + 23'd1;
-    if (pc_tmr == 23'd0) pc_arm <= 1'b1;
-    if (pc_arm && dbg_ret != 2'd0) begin pcs1 <= pcs0; pcs0 <= dbg_pc[28:1]; ist0 <= dbg_istnrm; pc_arm <= 1'b0; end
-  end
-  wire o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  dc_overlay #(.N(96), .H(24)) u_ovl (.clk(clk), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .rgb(vid_rgb),
-                    .data({pcs0, 4'b0, pcs1, 4'b0, 10'b0, ist0}), .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
-  wire        v_ce = vid_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
-  wire [23:0] v_rgb = o_rgb_w;
-`elsif DBG_OVERLAY
-  // A build that cannot be looked into: a raster of its own until the console's video is the 27 MHz one, and the CPU's program
-  // counter and the interrupt status as squares over the picture (rtl/soc/dc_overlay.sv)
-  // the values shown are taken once a frame (a picture of a moving value is a blur), and the instructions retired are counted
-  reg [31:0] pc_snap = 0, ret_cnt = 0; reg [21:0] ist_snap = 0; reg pvs_q = 0;
-  reg [31:0] pcs0 = 0, pcs1 = 0, pcs2 = 0, pcs3 = 0, ret_prev = 0;
-  reg [27:0] pc_max = 0;                         // the highest program counter seen (the part below 0x10000000: 0x8C000000 is RAM, 0xA0000000 is ROM)
-  reg [3:0]  rst_cnt = 0; reg run_q = 0;        // CPU resets (drops of the run signal)
-  always @(posedge clk) begin
-    ret_cnt <= ret_cnt + dbg_ret;
-    run_q <= dbg_run; if (run_q && !dbg_run && rst_cnt != 4'hF) rst_cnt <= rst_cnt + 1;
-    if (dbg_pc[27:0] > pc_max && dbg_pc[31:29] == 3'b100) pc_max <= dbg_pc[27:0];
-    pvs_q <= m_vs;
-    // a profile of the program counter: one sample every 2^22 instructions retired (the frame's rate would only show the vblank handler)
-    if (ret_cnt[21:0] < 22'd2 && ret_prev[21:0] >= 22'd2) begin pcs3 <= pcs2; pcs2 <= pcs1; pcs1 <= pcs0; pcs0 <= dbg_pc; end
-    ret_prev <= ret_cnt;
-  end
-  wire fb_ce, fb_hs, fb_vs, fb_de; wire [23:0] fb_rgb;
-  dc_vfall u_vfall (.clk(clk), .rst(!rst_n), .ce(fb_ce), .hs(fb_hs), .vs(fb_vs), .de(fb_de), .rgb(fb_rgb));
-  reg [11:0] ce_w = 0; reg [11:0] ce_n = 0; reg is_vga = 0;
-  always @(posedge clk) begin
-    ce_w <= ce_w + 1;
-    if (vid_ce) ce_n <= ce_n + 1;
-    if (ce_w == 12'hFFF) begin is_vga <= ce_n > 12'd900; ce_n <= 0; end      // 27/100 of 4096 is 1106 pixel enables, 13.5/100 is 553
-  end
-  wire m_ce = is_vga ? vid_ce : fb_ce, m_hs = is_vga ? vid_hs : fb_hs, m_vs = is_vga ? vid_vs : fb_vs, m_de = is_vga ? vid_de : fb_de;
-  wire [23:0] m_rgb = is_vga ? vid_rgb : fb_rgb;
-  wire o_ce = m_ce, o_hs_w, o_vs_w, o_de_w; wire [23:0] o_rgb_w;
-  dc_overlay u_ovl (.clk(clk), .ce(m_ce), .hs(m_hs), .vs(m_vs), .de(m_de), .rgb(m_rgb), .data({dbg_d, dbg_h}),                         // (row 1: the normal interrupt status; the third CD_READ is dropped)                    // (the rows of the video-memory statistics and of the glue are off: dbg_y, dbg_s, dbg_vm)
-                    .o_hs(o_hs_w), .o_vs(o_vs_w), .o_de(o_de_w), .o_rgb(o_rgb_w));
-  wire        v_ce = m_ce, v_hs = o_hs_w, v_vs = o_vs_w, v_de = o_de_w;
-  wire [23:0] v_rgb = o_rgb_w;
-`elsif VID_TEST
-  // (experiment) colour bars in place of the picture, through the same output path (the game keeps running behind): bars that shift or drop out
-  // show a fault of the output (the pixel FIFO to the Pocket's clock), clean bars one of the picture's read-out
-  wire        v_ce = vid_ce, v_hs = vid_hs, v_vs = vid_vs, v_de = vid_de;
-  reg [9:0]   t_x = 10'd0;
-  always @(posedge clk) if (v_ce) t_x <= v_de ? t_x + 10'd1 : 10'd0;
-  wire [23:0] v_rgb = {t_x[7] ? 8'hD0 : 8'h40, t_x[6] ? 8'hD0 : 8'h40, t_x[5] ? 8'hD0 : 8'h40};
-`elsif VID240_DOT
-  // (test) the 240p build with a mark: a white square of 4 x 2 console pixels at the picture's top left while the console runs a progressive mode
-  // (SPG_CONTROL interlace off: the game's 240p), none in 480i
-  wire        v_ce = vid_ce, v_hs = vid_hs, v_vs = vid_vs, v_de = vid_de;
-  reg [9:0]   dt_x = 10'd0, dt_y = 10'd0; reg dt_de = 1'b0;
-  always @(posedge clk) if (vid_ce) begin
-    dt_de <= vid_de; dt_x <= vid_de ? dt_x + 10'd1 : 10'd0;
-    if (vid_vs) dt_y <= 10'd0; else if (dt_de && !vid_de) dt_y <= dt_y + 10'd1;
-  end
-  wire [23:0] v_rgb = (!vid_il && dt_x < 10'd4 && dt_y < 10'd2) ? 24'hFFFFFF : vid_rgb;
 `else
   wire        v_ce = vid_ce, v_hs = vid_hs, v_vs = vid_vs, v_de = vid_de;
   wire [23:0] v_rgb = vid_rgb;
@@ -730,18 +698,31 @@ module core_top (
   wire [27:0] vf_q;
   wire        vf_empty;
   wire [4:0]  vf_level_w;
-`ifdef VID240
-  // The 240p build: the console runs its 15 kHz modes (an RGB cable, dc_onchip CABLE_RGB) with the 13.5 MHz pixel clock; the Pocket takes every
+`ifdef RGB480I
+  // RGB480I (the RGB cable's 15 kHz modes at full size, video.json 640 x 480, the Pocket's scaler weaves the fields; docs/night-2026-12-10.md): the pixel clock is the
+  // console's 13.5 MHz (dc_pll). During VS the picture's features go out on the blue bits 3:1 (the scaler reads them there: [1] interlaced, [2] odd field,
+  // [3] last field); EVERY field is flagged the last one (measured: with the flag on one field of two the Pocket puts both fields on the same lines). A progressive
+  // picture (a game's 240p) is sent as fields too, the odd flag alternating with each picture: each one is then shown on both line parities.
+  reg         vf_vsq = 1'b0, vf_pt = 1'b0;
+  always @(posedge clk) if (v_ce) begin vf_vsq <= v_vs; if (v_vs && !vf_vsq) vf_pt <= !vf_pt; end
+  wire        vf_odd = vid_il ? vid_field : vf_pt;
+  wire [23:0] v_rgbf = (v_vs && !v_de) ? {16'd0, 4'd0, 1'b1, vf_odd, 1'b1, 1'b0} : v_rgb;
+  wire        vf_we = v_ce && vf_level_w < 5'd14;
+`elsif VGA480
+  wire        vf_we = v_ce && vf_level_w < 5'd14;
+`else
+  // The 240p build: the console runs its 15 kHz modes (an RGB cable, dc_onchip) with the 13.5 MHz pixel clock; the Pocket takes every
   // other pixel (6.75 MHz, dc_pll): 320 of the picture's 640 columns, 240 lines a field (480i shows each field as a picture), video.json 320 x 240
   // (5 x 6 on the Pocket's 1600 x 1440 screen). The phase restarts with every line's sync, so the kept columns are the same on every line.
   reg         vf_ph = 1'b0, vf_hs_q = 1'b0;
   always @(posedge clk) if (v_ce) begin vf_hs_q <= v_hs; vf_ph <= (v_hs && !vf_hs_q) ? 1'b1 : !vf_ph; end
   wire        vf_we = v_ce && !vf_ph && vf_level_w < 5'd14;
-`else
-  wire        vf_we = v_ce && vf_level_w < 5'd14;
+`endif
+`ifndef RGB480I
+  wire [23:0] v_rgbf = v_rgb;
 `endif
   afifo #(.W(28), .AW(4)) u_vfifo (
-      .wclk(clk), .wrst(!rst_n), .w_en(vf_we), .w_data({v_rgb[23:16] , v_rgb[15:8], v_rgb[7:0], v_hs, v_vs, v_de, vid_field}),
+      .wclk(clk), .wrst(!rst_n), .w_en(vf_we), .w_data({v_rgbf[23:16] , v_rgbf[15:8], v_rgbf[7:0], v_hs, v_vs, v_de, vid_field}),
       .w_level(vf_level_w),
       .rclk(clk_vid), .rrst(!rst_n_vid), .r_en(vf_rd), .r_data(vf_q), .r_empty(vf_empty));
 
@@ -772,7 +753,11 @@ module core_top (
   end
   assign video_rgb_clock    = clk_vid;
   assign video_rgb_clock_90 = clk_vid_90;
+`ifdef RGB480I
+  assign video_rgb  = o_de ? o_rgb : o_vs ? {16'd0, o_rgb[7:0]} : 24'h0;      // (during VS the blue byte carries the picture's features)
+`else
   assign video_rgb  = o_de ? o_rgb : 24'h0;
+`endif
   assign video_de   = o_de;
   assign video_skip = 1'b0;
   assign video_vs   = o_vs;
@@ -781,19 +766,14 @@ module core_top (
   ////////////////////////////////////////////////////////////////////////////////////////
   // Sound: 44.1 kHz samples to 48 kHz
 
+`ifdef NO_AUDIO
+  // (NO_AUDIO, docs/profile-jsr.md: the sound output is not built: the 48 kHz stream is silence)
+  assign rs_valid = 1'b0; assign rs_l = 16'd0; assign rs_r = 16'd0;
+`else
   dc_resamp u_resamp (.clk(clk), .rst(!rst_n), .in_valid(aud_valid), .in_l(aud_l), .in_r(aud_r),
                       .out_valid(rs_valid), .out_l(rs_l), .out_r(rs_r));
-`ifdef DBG_PCAUD
-  // (profiling build, DBG_PCAUD: no sound out; each 48 kHz sample carries the last retiring pc of the CPU (CPU_PCOUT netlist):
-  //  left = pc[16:1], right = {pc[23:17], 1, left[7:0] ^ left[15:8]}; tools/pc_audio.py makes a profile from a capture of the HDMI audio)
-  reg  [23:1] pa_pc = 23'd0;
-  always @(posedge clk) if (dbg_ret != 2'd0) pa_pc <= dbg_pc[23:1];
-  wire [15:0] pa_l = pa_pc[16:1];
-  wire [15:0] pa_r = {pa_pc[23:17], 1'b1, pa_l[7:0] ^ pa_l[15:8]};
-  wire [31:0] au_bus = {pa_l, pa_r};
-`else
-  wire [31:0] au_bus = {rs_l, rs_r};
 `endif
+  wire [31:0] au_bus = {rs_l, rs_r};
   audio audio (
       .clk_74b(clk_74b),
       .clk_sys(clk),

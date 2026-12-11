@@ -1,0 +1,16 @@
+# dc_maple's memory card (tools/maple_mutate.sh, bench sim/soc/tb_maple.cpp): name @@ file @@ text @@ replacement
+card_slot_bit @@ dc_maple.sv @@ hdr[15:8] | {7'd0, present} @@ hdr[15:8]
+card_address @@ dc_maple.sv @@ hdr[15:8] == 8'h01;  @@ hdr[15:8] == 8'h02;
+card_format_mark @@ dc_maple.sv @@ if (rword == 32'h55555555) @@ if (1'b1)
+card_fat_chain @@ dc_maple.sv @@ else return 16'(e - 1); @@ else return 16'(e + 1);
+card_format_length @@ dc_maple.sv @@ wret <= ca == 15'h7FFF ? M_EVAL : M_FMT; @@ wret <= ca == 15'h7FEF ? M_EVAL : M_FMT;
+card_read_offset @@ dc_maple.sv @@ {blk, 7'd0} : a_kind == 3'd6 @@ {blk, 7'd1} : a_kind == 3'd6
+card_write_lane @@ dc_maple.sv @@ assign m_wr_be = wa_w[2] ? 8'hF0 : 8'h0F; @@ assign m_wr_be = wa_w[2] ? 8'h0F : 8'hF0;
+card_phase_field @@ dc_maple.sv @@ phase   = par1[9:8]; @@ phase   = par1[17:16];
+card_meminfo_place @@ dc_maple.sv @@ 15'h7F90 : {blk, phase @@ 15'h7F88 : {blk, phase
+card_read_tail @@ dc_maple.sv @@ wret <= wi == r_len || r_kind == 3'd0 ? M_NEXT : M_WR; @@ wret <= wi + 8'd1 == r_len || r_kind == 3'd0 ? M_NEXT : M_WR;
+card_ca_on_read @@ dc_maple.sv @@ if (r_aux) ca <= ca + 15'd1; end @@ end
+card_ca_on_write @@ dc_maple.sv @@ if (w_aux) ca <= ca + 15'd1; else @@ if (1'b0) ca <= ca + 15'd1; else
+card_result_counter @@ dc_maple.sv @@ else w_a <= w_a + 22'd1; @@ else w_a <= w_a;
+card_fmt_rom_next @@ dc_maple.sv @@ fmt_ra(ca + 15'd1) @@ fmt_ra(ca)
+card_rom_step @@ dc_maple.sv @@ : ra + 7'd1; end @@ : ra; end

@@ -25,13 +25,17 @@ module dc_pll (
         .reference_clock_frequency("74.25 MHz"),
         .operation_mode("normal"),
         .number_of_clocks(2),
-`ifdef VID240
-        // the 240p build: 320 pixels a line, every other one of the console's 13.5 MHz pixel clock (core_top VID240)
-        .output_clock_frequency0("6.750000 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50),
-        .output_clock_frequency1("6.750000 MHz"), .phase_shift1("37037 ps"), .duty_cycle1(50),
-`else
+`ifdef RGB480I
+        // RGB480I: the console's 13.5 MHz pixel clock itself (core_top RGB480I)
+        .output_clock_frequency0("13.500000 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50),
+        .output_clock_frequency1("13.500000 MHz"), .phase_shift1("18518 ps"), .duty_cycle1(50),
+`elsif VGA480
         .output_clock_frequency0("27.000000 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50),
         .output_clock_frequency1("27.000000 MHz"), .phase_shift1("9259 ps"), .duty_cycle1(50),
+`else
+        // the 240p build: 320 pixels a line, every other one of the console's 13.5 MHz pixel clock (core_top, not VGA480)
+        .output_clock_frequency0("6.750000 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50),
+        .output_clock_frequency1("6.750000 MHz"), .phase_shift1("37037 ps"), .duty_cycle1(50),
 `endif
         .pll_type("General"), .pll_subtype("General")
     ) pll_vid (

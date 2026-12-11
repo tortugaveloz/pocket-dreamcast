@@ -26,6 +26,10 @@ SKIP = {0x5F8008, 0x5F8014, 0x5F8144, 0x5F8160, 0x5F8004, 0x5F8000, 0x5F810C, 0x
 # of 0x5F7000..0x5F7CFF (the drive's ATA registers, G1, G2, PVR-DMA; a newer capture keeps their values) only the G2 DMA's (channel 0, 0x5F7800..0x5F781F) are
 # written: a game sets that DMA up once (enable, trigger) and later only starts it; the drive's and G1's would send commands or start a transfer
 SKIP |= {a for a in range(0x5F7000, 0x5F7D00, 4) if not 0x5F7800 <= a < 0x5F7820}
+# SKIP_ADST=1: the G2 DMA's start register (0x5F7818) is not written either: its value in a capture is the last one the game wrote, whether or not the transfer
+# has ended (Flycast keeps it at 1), and writing it starts the transfer again and raises its end interrupt (ISTNRM 15) that the game did not expect:
+# Jet Set Radio's sound-stream code then loops on its G2 DMA for ever (docs/profile-jsr.md)
+if os.environ.get('SKIP_ADST') == '1': SKIP.add(0x5F7818)
 ta = [(a, v) for a, v in zip(regs[0::2], regs[1::2])]
 mmio = []
 for a, v in ta:

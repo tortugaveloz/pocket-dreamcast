@@ -45,6 +45,7 @@ module dc_top #(
     output logic        ram_rd_req,
     output logic [23:3] ram_rd_addr,
     output logic        ram_rd_burst,
+    output logic        ram_rd_kind,            // the read is the data cache's (1) or the instruction cache's (0): dc_sdram's stream buffers
     input  logic        ram_rd_ready,
     input  logic        ram_rd_valid,
     input  logic [63:0] ram_rd_data,
@@ -60,7 +61,7 @@ module dc_top #(
     //      v32 in the 32-bit view: byte A of the 32-bit view is byte {A[21:2], A[22], A[1:0]} of the 64-bit view (two
     //      4 MiB banks interleaved by 32-bit word), and a beat is 8 bytes that follow each other in its own view
     output logic        vram_rd_req,
-    output logic [22:3] vram_rd_addr,
+    output logic [23:3] vram_rd_addr,
     output logic        vram_rd_burst,
     output logic        vram_rd_v32,
     output logic        vram_rd_long,
@@ -69,7 +70,7 @@ module dc_top #(
     input  logic [63:0] vram_rd_data,
     input  logic        vram_rd_last,
     output logic        vram_wr_req,
-    output logic [22:3] vram_wr_addr,
+    output logic [23:3] vram_wr_addr,
     output logic [63:0] vram_wr_data,
     output logic [7:0]  vram_wr_be,
     output logic        vram_wr_burst,
@@ -131,6 +132,14 @@ module dc_top #(
     // ---- the CD's sample, the real-time clock set from outside, the sound output (a pulse a sample, 44.1 kHz)
     input  logic [15:0] cd_l,
     input  logic [15:0] cd_r,
+`ifdef CDDA
+    output logic        cd_tick,                // the drive's CD-DA (docs/cdda.md; aica_top's ports): the sample clock, a sample for the output mixer
+    output logic        cd_busy,
+    input  logic        cd_go,
+    input  logic        cd_val,
+    input  logic        cd_odd,
+    input  logic [63:0] cd_q,
+`endif
     input  logic        rtc_set,
     input  logic [31:0] rtc_val,
     output logic        aud_valid,
@@ -149,13 +158,13 @@ module dc_top #(
     output logic [1:0]  ret_n,
     output logic [31:0] dbg_pc,
     output logic [35:0] dbg_st,
-    output logic [63:0] dbg_s,                  // observation: the picture's reads: {window stats, state when a read waited longest}
+    output logic [127:0] dbg_s,                  // observation: the picture's reads: {window stats, state when a read waited longest}
     output logic [15:0] dbg_q,                  // the glue's state: {read state, its target, write queue, head type, the RAM read channel, the CPU's read channel}
     output logic [21:0] dbg_istnrm,
     output logic [73:0] dbg_ic,
     output logic [63:0] dbg_cn,
     output logic [95:0] dbg_rt,
-    output logic [191:0] dbg_pv,                // observation (macro EV_PVR): the last value written to FB_R_CTRL, FB_R_SIZE, FB_R_SOF1, SPG_CONTROL, VO_CONTROL, SPG_LOAD
+    output logic [191:0] dbg_pv,                // observation: the last value written to FB_R_CTRL, FB_R_SIZE, FB_R_SOF1, SPG_CONTROL, VO_CONTROL, SPG_LOAD
     output logic        sleeping
 );
     // ============================================================================================ reset
@@ -186,10 +195,10 @@ module dc_top #(
         .irq_req(irq_req), .irq_lvl(irq_lvl), .irq_code(irq_code), .nmi_req(nmi_q), .irq_ack(irq_ack), .irq_ack_nmi(irq_ack_nmi), .sleeping(sleeping),
         .rd_req(rd_req), .rd_addr(rd_addr), .rd_addr_d(rd_addr_d), .rd_addr_i(rd_addr_i), .rd_burst_d(rd_burst_d), .rd_burst_i(rd_burst_i), .rd_pick_d(rd_pick_d),
         .rd_burst(rd_burst), .rd_ready(rd_ready), .rd_valid(rd_valid), .rd_data(rd_data), .rd_last(rd_last),
-`ifdef CPU_PCOUT
+`ifdef DBG_OVERLAY
         .wr_req(wr_req), .wr_addr(wr_addr), .wr_data(wr_data), .wr_be(wr_be), .wr_burst(wr_burst), .wr_last(wr_last), .wr_ready(wr_ready),
         .ret_n(ret_n), .dbg_pc(dbg_pc));
-    assign dbg_st = '0; assign trc_v = 1'b0; assign trc_pc = '0;      // (CPU_PCOUT: a netlist made by tools/cpu_vqm.sh with CPU_PCOUT=1 gives the retiring pc)
+    assign dbg_st = '0; assign trc_v = 1'b0; assign trc_pc = '0;      // (DBG_OVERLAY: the netlist is made by tools/cpu_vqm.sh with CPU_PCOUT=1, which gives the retiring pc)
 `else
         .wr_req(wr_req), .wr_addr(wr_addr), .wr_data(wr_data), .wr_be(wr_be), .wr_burst(wr_burst), .wr_last(wr_last), .wr_ready(wr_ready));
     assign ret_n = '0; assign dbg_pc = '0; assign dbg_st = '0; assign trc_v = 1'b0; assign trc_pc = '0;
@@ -214,9 +223,9 @@ module dc_top #(
     logic        vid_uf;
     logic [31:0] vid_ufs;
     logic        g_rd_req, g_rd_burst, g_rd_v32, g_rd_ready, g_rd_valid, g_rd_urgent, g_rd_long;
-    logic [22:3] g_rd_addr;
+    logic [23:3] g_rd_addr;
     logic        g_wr_req, g_wr_burst, g_wr_last, g_wr_v32, g_wr_long, g_wr_ready;
-    logic [22:3] g_wr_addr;
+    logic [23:3] g_wr_addr;
     logic [63:0] g_wr_data, rsp_data;
     logic [7:0]  g_wr_be;
     logic        rsp_last;
@@ -224,18 +233,8 @@ module dc_top #(
     logic        irq_render_done, irq_vblank_in, irq_vblank_out, irq_hblank, irq_yuv;
     logic [4:0]  irq_list_end;
     gpu_top #(.INTERIM(TA_INTERIM), .L(ISP_L), .AUTOSORT(ISP_AUTOSORT), .MODVOL(ISP_MODVOL), .YUV(GPU_YUV), .VLONG(VID_LONG), .VXSH(VID_XSH), .VFD(VID_FD), .VURG(VID_URG)
-`ifdef GPU_TAF
              , .TAF(64)                                     // the TA's input FIFO (gpu_top TAF)
-`endif
-`ifdef SPG_L0W
-             , .L0W(`SPG_L0W)                               // line 0 seen by the next SPG_STATUS read within SPG_L0W lines (gpu_top L0W; with VBL_NOX)
-`endif
-`ifdef SPG_ADAPT
              , .AXSH(1'b1)                                  // the extra V-blank lines only after a frame that polls SPG_STATUS (gpu_top AXSH)
-`endif
-`ifdef SPG_L0M
-             , .L0M(1'b1)                                   // every SPG_STATUS read in lines 0 .. SPG_L0W-1 gives line 0
-`endif
              ) u_gpu (
         .clk, .rst, .dbg_g(gpu_dbg), .vid_uf, .vid_ufs,
         .reg_we, .reg_re, .reg_addr, .reg_wdata, .reg_rdata,
@@ -320,7 +319,7 @@ module dc_top #(
     wire         rt_ram = rt1[0], rt_ext = rt1[1], rt_vram = rt1[2], rt_pvr = rt1[3], rt_sb = rt1[4], rt_aica = rt1[5], rt_oth = rt1[6];
     tgt_t        rs_t;
     logic [28:3] rs_a;
-    logic        rs_burst, rs_v32, rs_a2;
+    logic        rs_burst, rs_v32, rs_a2, rs_kd;
     logic [1:0]  rs_cnt;
     logic        out_v, out_last;
     logic [63:0] out_d;
@@ -333,7 +332,7 @@ module dc_top #(
 
     // ---- CPU side of the video-memory arbiter
     logic        c_rd_req, c_rd_burst, c_rd_ready, c_rd_valid;
-    logic [22:3] c_rd_addr;
+    logic [23:3] c_rd_addr;
     logic        c_wr_req, c_wr_ready;
     assign c_wr_req   = h_v && h.t1[T_VRAM];
     wire  c_wr_go     = c_wr_req && c_wr_ready;
@@ -397,19 +396,24 @@ module dc_top #(
         a_done <= s_ack && !g2_gnt && !rst;
         if (s_ack) a_q <= s_rdata;
     end
-`ifdef AICA_NULL
-    assign dbg_au = '0;
-    aica_null u_aica (.clk, .rst, .dbg_rt,
-`else
     assign dbg_rt = '0;
     aica_top #(.FX(AICA_FX)) u_aica (.clk, .rst, .dbg_f(dbg_au),
-`endif
         .s_req, .s_we(g2_gnt || !a_rd), .s_sel(g2_gnt ? g2_s_sel : {a_a[23], !a_a[23] && a_a[16]}),
         .s_be(g2_gnt ? 4'b1111 : a_rd ? 4'b1111 : h_hi ? h.be[7:4] : h.be[3:0]),
         .s_addr(g2_gnt ? g2_s_addr : {a_a[20:3], a_rd ? rs_a2 : h_hi}), .s_wdata(g2_gnt ? g2_s_wdata : h_word), .s_ack, .s_rdata, .sh4_irq(a_irq),
         .ram_req(snd_req), .ram_we(snd_we), .ram_be(snd_be), .ram_addr(snd_addr), .ram_wdata(snd_wdata),
         .ram_ack(snd_ack), .ram_rdata(snd_rdata), .cd_l, .cd_r, .rtc_set, .rtc_val,
+`ifdef CDDA
+  `ifndef AICA_NULL
+        .cd_tick, .cd_busy, .cd_go, .cd_val, .cd_odd, .cd_q,
+  `endif
+`endif
         .smp_valid(aud_valid), .out_l(aud_l), .out_r(aud_r));
+`ifdef CDDA
+  `ifdef AICA_NULL
+    assign cd_tick = 1'b0; assign cd_busy = 1'b0;
+  `endif
+`endif
     // (the head's target as flags: an AND-OR instead of a case on a 3-bit field)
     assign pop = (h.t1[T_RAM]  && ram_wr_req && ram_wr_ready) || (h.t1[T_EXT]  && ext_wr_req && ext_wr_ready) || (h.t1[T_TA]   && ta_valid && ta_ready) ||
                  (h.t1[T_PVR]  && reg_we)                     || (h.t1[T_VRAM] && c_wr_go)                   || (h.t1[T_AICA] && a_done && !a_rd) ||
@@ -466,68 +470,72 @@ module dc_top #(
         end
         if (rst) begin ob_gm <= '0; ob_dm <= '0; ob_ur <= '0; ob_pm <= '0; ob_pc <= '0; ob_dwait <= 1'b0; end
     end
-`ifdef DBG_PERF
-    // where the time goes, over windows of 2^27 clocks (1.3 s), the last window's figures: {renders ended (count), the render busy (x/256 of the time),
-    // the SH-4 instructions retired (millions), the TA unable to take a word (x/256), the video memory's read outstanding (x/256), the arbiter's
-    // write queue full (x/256)}. The conditions are sampled every 256 clocks (every 16 for the instructions): small counters (area)
-    logic [26:0] pf_t;
-    logic [18:0] pf_ren, pf_ta, pf_rd, pf_wq;
-    logic [23:0] pf_ins;
-    logic [7:0]  pf_n, pf_no;
-    logic [7:0]  pf_o [5];
-    logic        pf_busy;
+`ifdef DBG_OVERLAY
+    // where the time goes on the Pocket (macro DBG_OVERLAY=2, docs/profile-jsr.md), over windows of 2^27 clocks (1.342 s), the last window's figures, 8 bits each, 16 fields
+    // (dbg_s[127:0], field 0 first = the most significant). "x/256": the fraction of the window's clocks (sampled every 256 clocks), saturating at 255; "count": a plain count
+    // that saturates at 255. The fractions are of the CPU's memory port / the GPU's, not of the instructions.
+    //   0  window number (wraps)                          8  data-side line fills outstanding (x/256)
+    //   1  V-blanks (count)                               9  data-side single reads outstanding, uncached (x/256)
+    //   2  renders ended (count)                          10 instructions retired (x/256 of one a clock)
+    //   3  renders started (count)                        11 CPU bus write beats (x/256 of the clocks)
+    //   4  render busy (x/256)                            12 video memory read outstanding (x/256)
+    //   5  TA unable to take a word (x/256)               13 video memory write queue full (x/256)
+    //   6  TA words taken, in 256s (the picture's TA data)   14 sound RAM requests (x/256)
+    //   7  instruction fills outstanding (x/256)          15 instructions retired in the game's frame-wait code (x/256 of one a clock; the 256-byte block of
+    //                                                        main RAM at 0x0C227A00 ( Jet Set Radio's wait loop on its TA / render flag))
+    localparam int PW = 27;
+    logic [PW-1:0] pp_t;
+    logic [PW-9:0] pp_ren, pp_ta, pp_if, pp_df, pp_us, pp_wr, pp_rd, pp_wq, pp_snd;
+    logic [PW:0]   pp_ins, pp_wl;
+    localparam logic [20:0] PWB = 21'(29'h0C227A00 >> 8);
+    wire           pp_inwl = dbg_pc[28:8] == PWB;
+    logic [23:0] pp_tw;
+    logic [7:0]  pp_win, pp_vb, pp_rdn, pp_rst, pp_o [1:15];
+    logic        pp_busy_q, pp_i_out, pp_d_out, pp_u_out, pp_rd_out;
+    wire         pp_acc = rd_req && rd_ready;
     always_ff @(posedge clk) begin
-        pf_t <= pf_t + 27'd1;
-        if (vram_rd_req && vram_rd_ready) pf_busy <= 1'b1; else if (vram_rd_valid && vram_rd_last) pf_busy <= 1'b0;
-        if (irq_render_done && pf_n != 8'hFF) pf_n <= pf_n + 8'd1;
-        if (pf_t[7:0] == 8'd0) begin
-            if (rend_busy) pf_ren <= pf_ren + 19'd1;
-            if (!ta_ready) pf_ta <= pf_ta + 19'd1;
-            if (pf_busy) pf_rd <= pf_rd + 19'd1;
-            if (arb_dbg[7:6] == 2'd2) pf_wq <= pf_wq + 19'd1;
+        pp_t <= pp_t + 1'b1;
+        pp_busy_q <= rend_busy;
+        if (irq_vblank_in && pp_vb != 8'hFF) pp_vb <= pp_vb + 8'd1;
+        if (irq_render_done && pp_rdn != 8'hFF) pp_rdn <= pp_rdn + 8'd1;
+        if (rend_busy && !pp_busy_q && pp_rst != 8'hFF) pp_rst <= pp_rst + 8'd1;
+        if (ta_valid && ta_ready) pp_tw <= pp_tw + 24'd1;
+        // the CPU's memory port: an accepted request is outstanding until its last beat comes back
+        if (pp_acc) begin
+            if (!rd_pick_d) pp_i_out <= 1'b1; else if (rd_burst) pp_d_out <= 1'b1; else pp_u_out <= 1'b1;
         end
-        if (pf_t[3:0] == 4'd0) pf_ins <= pf_ins + 24'(ret_n);
-        if (&pf_t) begin
-            pf_no <= pf_n; pf_o[0] <= pf_ren[18:11]; pf_o[1] <= pf_ins[23:16]; pf_o[2] <= pf_ta[18:11]; pf_o[3] <= pf_rd[18:11]; pf_o[4] <= pf_wq[18:11];
-            pf_n <= '0; pf_ren <= '0; pf_ta <= '0; pf_rd <= '0; pf_wq <= '0; pf_ins <= '0;
+        if (rd_valid && rd_last) begin pp_i_out <= 1'b0; pp_d_out <= 1'b0; end
+        if (rd_valid) pp_u_out <= 1'b0;
+        if (vram_rd_req && vram_rd_ready) pp_rd_out <= 1'b1; else if (vram_rd_valid && vram_rd_last) pp_rd_out <= 1'b0;
+        if (pp_t[7:0] == 8'd0) begin
+            if (rend_busy) pp_ren <= pp_ren + 1'b1;
+            if (!ta_ready) pp_ta <= pp_ta + 1'b1;
+            if (pp_i_out) pp_if <= pp_if + 1'b1;
+            if (pp_d_out) pp_df <= pp_df + 1'b1;
+            if (pp_u_out) pp_us <= pp_us + 1'b1;
+            if (wr_req && wr_ready) pp_wr <= pp_wr + 1'b1;
+            if (pp_rd_out) pp_rd <= pp_rd + 1'b1;
+            if (arb_dbg[7:6] == 2'd2) pp_wq <= pp_wq + 1'b1;
+            if (snd_req) pp_snd <= pp_snd + 1'b1;
         end
-        if (rst) begin pf_n <= '0; pf_ren <= '0; pf_ta <= '0; pf_rd <= '0; pf_wq <= '0; pf_ins <= '0; pf_busy <= 1'b0; end
+        pp_ins <= pp_ins + (PW+1)'(ret_n);
+        if (pp_inwl) pp_wl <= pp_wl + (PW+1)'(ret_n);
+        if (&pp_t) begin
+            pp_win <= pp_win + 8'd1;
+            pp_o[1] <= pp_vb; pp_o[2] <= pp_rdn; pp_o[3] <= pp_rst;
+            pp_o[4] <= pp_ren[PW-9 -: 8]; pp_o[5] <= pp_ta[PW-9 -: 8]; pp_o[6] <= pp_tw[23:16];
+            pp_o[7] <= pp_if[PW-9 -: 8]; pp_o[8] <= pp_df[PW-9 -: 8]; pp_o[9] <= pp_us[PW-9 -: 8];
+            pp_o[10] <= pp_ins[PW-1 -: 8]; pp_o[11] <= pp_wr[PW-9 -: 8]; pp_o[12] <= pp_rd[PW-9 -: 8]; pp_o[13] <= pp_wq[PW-9 -: 8]; pp_o[14] <= pp_snd[PW-9 -: 8];
+            pp_vb <= '0; pp_rdn <= '0; pp_rst <= '0; pp_tw <= '0;
+            pp_ren <= '0; pp_ta <= '0; pp_if <= '0; pp_df <= '0; pp_us <= '0; pp_wr <= '0; pp_rd <= '0; pp_wq <= '0; pp_snd <= '0; pp_ins <= '0; pp_wl <= '0;
+            pp_o[15] <= pp_wl[PW-1 -: 8];
+        end
+        if (rst) begin
+            pp_win <= '0; pp_vb <= '0; pp_rdn <= '0; pp_rst <= '0; pp_tw <= '0; pp_ren <= '0; pp_ta <= '0; pp_if <= '0; pp_df <= '0; pp_us <= '0; pp_wr <= '0;
+            pp_rd <= '0; pp_wq <= '0; pp_snd <= '0; pp_ins <= '0; pp_wl <= '0; pp_i_out <= 1'b0; pp_d_out <= 1'b0; pp_u_out <= 1'b0; pp_rd_out <= 1'b0;
+        end
     end
-    assign dbg_s = {pf_no, pf_o[0], pf_o[1], pf_o[2], pf_o[3], pf_o[4], 16'd0};
-`elsif DBG_BW
-    // the video memory's traffic over windows of 2^27 clocks (1.3 s), as the last window's figures, each count in units of 512 events (saturating at 255):
-    //   {long reads (the read-out), v32 bursts, v64 bursts, single reads, v32 write bursts, v64 write bursts, single write beats, clocks with a read outstanding in units of 2^19}
-    logic [26:0] bw_t;
-    logic [8:0]  bw_s [7];
-    logic [7:0]  bw_c [8];
-    logic [7:0]  bw_o [8];
-    logic        bw_busy;
-    wire         bw_ra = vram_rd_req && vram_rd_ready;
-    wire         bw_wa = vram_wr_req && vram_wr_ready;
-    wire [6:0]   bw_ev = {bw_wa && !vram_wr_burst,
-                          bw_wa && vram_wr_burst && vram_wr_last && !vram_wr_v32,
-                          bw_wa && vram_wr_burst && vram_wr_last && vram_wr_v32,
-                          bw_ra && !vram_rd_burst,
-                          bw_ra && vram_rd_burst && !vram_rd_v32,
-                          bw_ra && !vram_rd_long && vram_rd_burst && vram_rd_v32,
-                          bw_ra && vram_rd_long};
-    always_ff @(posedge clk) begin
-        bw_t <= bw_t + 27'd1;
-        if (bw_ra) bw_busy <= 1'b1; else if (vram_rd_valid && vram_rd_last) bw_busy <= 1'b0;
-        for (int i = 0; i < 7; i++) if (bw_ev[i]) begin
-            bw_s[i] <= bw_s[i] + 9'd1;
-            if (bw_s[i] == 9'd511 && bw_c[i] != 8'hFF) bw_c[i] <= bw_c[i] + 8'd1;
-        end
-        if (bw_busy && bw_t[18:0] == 19'd0 && bw_c[7] != 8'hFF) bw_c[7] <= bw_c[7] + 8'd1;
-        if (&bw_t) for (int i = 0; i < 8; i++) begin bw_o[i] <= bw_c[i]; bw_c[i] <= '0; if (i < 7) bw_s[i] <= '0; end
-        if (rst) begin for (int i = 0; i < 8; i++) begin bw_c[i] <= '0; bw_o[i] <= '0; if (i < 7) bw_s[i] <= '0; end bw_busy <= 1'b0; end
-    end
-    assign dbg_s = {bw_o[0], bw_o[1], bw_o[2], bw_o[3], bw_o[4], bw_o[5], bw_o[6], bw_o[7]};
-`elsif DBG_VID
-    // the arbiters' state at the first late pixel of a run: {gpu_top's read channel (rd_own, requests, urgent, ...), dc_vram_arb's (write queue, read pending, busy, lock)}
-    logic [23:0] late_snap;
-    always_ff @(posedge clk) if (vid_uf && ob_ug > 16'd1500) late_snap <= {gpu_dbg, arb_dbg};
-    assign dbg_s = {late_snap, vid_ufs[11:0], ob_uo, ob_po, 12'd0};   // (and the read-out's own state, the runs and the late pixels in 256s)
+    assign dbg_s = {pp_win, pp_o[1], pp_o[2], pp_o[3], pp_o[4], pp_o[5], pp_o[6], pp_o[7], pp_o[8], pp_o[9], pp_o[10], pp_o[11], pp_o[12], pp_o[13], pp_o[14], pp_o[15]};
 `else
     assign dbg_s = {ob_go, ob_do, ob_uo, ob_po, ob_so};
 `endif
@@ -536,7 +544,7 @@ module dc_top #(
     logic [7:0] arb_dbg;
     dc_vram_arb u_arb (.clk, .rst, .dbg(arb_dbg),
         .c_rd_req, .c_rd_addr, .c_rd_burst, .c_rd_v32(rs_v32), .c_rd_ready, .c_rd_valid,
-        .c_wr_req, .c_wr_addr(h.a[22:3]), .c_wr_data(h.d), .c_wr_be(h.be), .c_wr_burst(h.burst), .c_wr_last(h.last),
+        .c_wr_req, .c_wr_addr({1'b0, h.a[22:3]}), .c_wr_data(h.d), .c_wr_be(h.be), .c_wr_burst(h.burst), .c_wr_last(h.last),
         .c_wr_v32(h_v32), .c_wr_long(1'b0), .c_wr_ready,
         .g_rd_req, .g_rd_addr, .g_rd_burst, .g_rd_v32, .g_rd_long, .g_rd_urgent, .g_rd_ready, .g_rd_valid,
         .g_wr_req, .g_wr_addr, .g_wr_data, .g_wr_be, .g_wr_burst, .g_wr_last, .g_wr_v32, .g_wr_long, .g_wr_ready,
@@ -548,7 +556,7 @@ module dc_top #(
 
     // ============================================================================================ reads
     // read requests to the targets, from the read state's registers
-    assign ram_rd_req  = rq_ram;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst;
+    assign ram_rd_req  = rq_ram;  assign ram_rd_addr = rs_a[23:3]; assign ram_rd_burst = rs_burst; assign ram_rd_kind = rs_kd;
     assign ext_rd_req  = rq_ext;  assign ext_rd_addr = rs_a;       assign ext_rd_burst = rs_burst;
     assign ext_rd_a2   = rs_a2;
     logic [3:0]  rs_pc;
@@ -557,7 +565,7 @@ module dc_top #(
     assign ext_rd_rom  = rs_rom;  assign ext_rd_flash = rs_flash;
     // video memory: in the view of the area the CPU read (bit 24 of the address)
     assign c_rd_req    = rq_vram;
-    assign c_rd_addr   = rs_a[22:3];
+    assign c_rd_addr   = {1'b0, rs_a[22:3]};
     assign c_rd_burst  = rs_burst;
 
     function automatic logic [6:0] oh(input tgt_t t);
@@ -593,7 +601,7 @@ module dc_top #(
             rq_aica <= (rs == R_IDLE && rd_req && rd_ready && rdd.t == T_AICA) || (rq_aica && !a_done);
             case (rs)
                 R_IDLE: if (rd_req && rd_ready) begin
-                    rs <= R_REQ; rs_t <= rdd.t; rt1 <= rdd.o; rs_a <= rdd.a; rs_burst <= rdd.b;
+                    rs <= R_REQ; rs_t <= rdd.t; rt1 <= rdd.o; rs_a <= rdd.a; rs_burst <= rdd.b; rs_kd <= rd_pick_d;
                     rs_pc <= rdd.pc; rs_rom <= rdd.rom; rs_flash <= rdd.fl;
                     rs_v32 <= rdd.v32; rs_a2 <= rdd.a2; rs_cnt <= '0;
                 end

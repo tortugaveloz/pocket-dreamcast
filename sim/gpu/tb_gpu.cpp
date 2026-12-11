@@ -120,7 +120,7 @@ int main(int argc, char **argv) {
     if (rreg(0) != 0x17FD11DB) { printf("ID register %08x\n", rreg(0)); errors++; }
     int mode = I(0, 6), dither = I(0, 1), kval = I(0, 255), kbit = kval >> 7, athr = I(0, 255);
 #ifdef NO888P
-    if (mode == 4) mode = 5;                    // (built with GPU_NO888P: no 24-bit packed write-back)
+    if (mode == 4) mode = 5;                    // (the Pocket's build, not NO_CUTS: no 24-bit packed write-back)
 #endif
     int bpp = mode >= 5 ? 4 : mode == 4 ? 3 : 2;
     // the clip rectangle of the frame buffer: everything, or part of it

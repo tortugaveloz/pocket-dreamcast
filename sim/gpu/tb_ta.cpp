@@ -33,6 +33,16 @@ static void xyz(uint32_t *w) {
     w[0] = fb(cx + uni(-ext, ext)); w[1] = fb(cy + uni(-ext, ext)); w[2] = fb(zc * (1 + uni(-zr, zr)));
     if (rng() % 64 == 0) w[2] = rng() % 2 ? 0 : fb(-1.0);
     if (rng() % 256 == 0) w[rng() % 3] = rng();
+    // a coordinate that is not a number or huge (gpu_ta vbad): infinities, NaNs, 1e26 and up; z at 2^125 and up
+    if (rng() % 48 == 0) {
+        int k = rng() % 3; uint32_t sg = (rng() % 2) << 31;
+        switch (rng() % 4) {
+            case 0: w[k] = sg | 0x7F800000u; break;
+            case 1: w[k] = sg | 0x7FC00000u | (rng() & 0x7FFFFF); break;
+            case 2: w[k] = fb(sg ? -1e26 : 1e26); break;
+            default: w[k] = sg | (211u + rng() % 45) << 23 | (rng() & 0x7FFFFF); break;
+        }
+    }
 }
 static double uvr() { return uni(-3, 3) * (rng() % 12 == 0 ? std::ldexp(1.0, rng() % 20) : 1.0); }   // sometimes past the clamp's range
 static uint32_t uvh() { return rng() % 6 == 0 ? 0u : fb(uni(-3, 3)) >> 16; }                      // an exact zero now and then
@@ -101,7 +111,12 @@ int main(int argc, char **argv) {
     int rdy = argc > 3 ? atoi(argv[3]) : 70, val = argc > 4 ? atoi(argv[4]) : 80;
     int perf = argc > 5 ? atoi(argv[5]) : 0;
     rng.seed(seed);
-    std::vector<uint8_t> mm(8 << 20), mr(8 << 20);
+#ifdef TA_SPILL
+    const uint32_t MEMSZ = 16u << 20;           // the spill pool is video memory addresses 0x800000 and up (docs/ta-spill.md)
+#else
+    const uint32_t MEMSZ = 8u << 20;
+#endif
+    std::vector<uint8_t> mm(MEMSZ), mr(MEMSZ);
     tam::TA m; m.mem = &mm;
 #ifdef NOMODVOL
     m.nomv = true;                              // (gpu_ta built with MODVOL = 0)
@@ -114,7 +129,7 @@ int main(int argc, char **argv) {
         d->eval();
         if (d->vm_req && d->vm_ready) {
             uint32_t a = (uint32_t)d->vm_addr << 3;
-            for (int b = 0; b < 8; b++) if ((d->vm_be >> b) & 1) mr[(a + b) & 0x7FFFFF] = (uint8_t)(d->vm_data >> (8 * b));
+            for (int b = 0; b < 8; b++) if ((d->vm_be >> b) & 1) mr[(a + b) & TA_MEM_MASK] = (uint8_t)(d->vm_data >> (8 * b));
         }
         for (int l = 0; l < 5; l++) if ((d->irq_list_end >> l) & 1) irq[l]++;
         if (d->busy) busy_clk++;
@@ -139,6 +154,13 @@ int main(int argc, char **argv) {
             else { m.next_opb_init = end; m.ol_limit = end + room; }
             m.isp_base = 0x200000 + (rng() % 4 ? 0 : rng() % 512);
             m.isp_limit = m.isp_base + (rng() % 4 == 0 ? (rng() % 300) * 128 + rng() % 128 : 0x300000);
+            if (down && rng() % 3 != 0) {              // the layout of the Katana library: the records' area, 256 bytes, the grown blocks (down), the lists' first blocks
+                m.isp_base = 0x200000 + (rng() % 4 ? 0 : rng() % 512);
+                m.isp_limit = m.isp_base + (rng() % 2 ? (rng() % 300) * 128 : 0x20000 + (rng() % 600) * 128);
+                m.ol_limit = m.isp_limit + 0x100;
+                int pr = rng() % 4; uint32_t pool_room = pr == 0 ? (rng() % 4000) * 4 : pr == 1 ? (rng() % 600) * 4 : 0x20000 + (rng() % 3000) * 4;
+                m.next_opb_init = m.ol_limit + pool_room; m.ol_base = m.next_opb_init;
+            }
             if (perf) { m.glob_clip = 19 | 14 << 16; m.alloc = 0x11111; m.ol_base = 0x100000; m.next_opb_init = 0x108000; m.ol_limit = 0x180000; m.isp_base = 0x200000; m.isp_limit = 0x7FFF80; }
             m.list_init();
         } else m.list_cont();
@@ -184,7 +206,7 @@ int main(int argc, char **argv) {
         if (guard >= 50000000) { printf("FAIL frame %d: the TA did not finish\n", f); fails++; }
         if (mm != mr) {
             fails++;
-            for (uint32_t a = 0; a < (8u << 20); a++) if (mm[a] != mr[a]) {
+            for (uint32_t a = 0; a < MEMSZ; a++) if (mm[a] != mr[a]) {
                 uint32_t w = a & ~7u; uint64_t x = 0, y = 0;
                 for (int b = 7; b >= 0; b--) { x = x << 8 | mm[w + b]; y = y << 8 | mr[w + b]; }
                 printf("FAIL frame %d: memory at %06x: model %016llx, RTL %016llx", f, w, (unsigned long long)x, (unsigned long long)y);
@@ -205,6 +227,9 @@ int main(int argc, char **argv) {
         (void)t0;
     }
     tris = (long)m.tris.size();
+#ifdef TA_SPILL
+    printf("tb_ta: %ld records went to the spill pool\n", m.spilled);
+#endif
     printf("tb_ta: %d frames, %ld triangles written, %ld dropped at a limit, %ld void entries (%ld of a triangle not kept), %ld clocks busy (%.1f a triangle): %s\n",
            frames, tris, m.dropped, m.voids, m.voids_nk, busy_clk, tris ? (double)busy_clk / tris : 0.0, fails ? "FAIL" : "PASS");
     delete d;

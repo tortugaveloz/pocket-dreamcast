@@ -782,8 +782,9 @@ start:  LIT32   r14,0xBFFF0000
         CKA     0xA05F7880,0x12,161           /* SB_G2ID */
         WRI     0xA05F689C,0x00000000
         CKA     0xA05F689C,0x0B,162           /* read only */
-/* ---- G: Maple (dc_sys): three descriptors at 0x0C1D0000: device info of port A's controller, its condition (the
- * testbench holds buttons 0x0014, triggers 0x11 / 0x22, sticks 0x70 / 0x90), and a request to port B (no unit) */
+/* ---- G: Maple (dc_sys): four descriptors at 0x0C1D0000: device info of port A's controller, its condition (the
+ * testbench holds buttons 0x0014, triggers 0x11 / 0x22, sticks 0x70 / 0x90), a request to port B (no unit), and the memory
+ * information of the card in the controller's slot (the aux space holds no card: the system blocks of an empty card are written there first) */
         WRI     0xAC1D0000,0x00000000         /* A: no parameter words, port 0 */
         WRI     0xAC1D0004,0x0C1D1000         /*    the answer's address */
         WRI     0xAC1D0008,0x00002001         /*    command 1, to 0x20 (port A's unit), from 0 */
@@ -791,9 +792,14 @@ start:  LIT32   r14,0xBFFF0000
         WRI     0xAC1D0010,0x0C1D2000
         WRI     0xAC1D0014,0x01002009         /*    command 9, one word */
         WRI     0xAC1D0018,0x01000000         /*    the controller function */
-        WRI     0xAC1D001C,0x80010000         /* C: port 1, the last */
+        WRI     0xAC1D001C,0x00010000         /* C: port 1 */
         WRI     0xAC1D0020,0x0C1D3000
         WRI     0xAC1D0024,0x00406001         /*    command 1, to 0x60 (port B's unit), from 0x40 */
+        WRI     0xAC1D0028,0x80000002         /* D: two parameter words, port 0, the last */
+        WRI     0xAC1D002C,0x0C1D4000
+        WRI     0xAC1D0030,0x0200010A         /*    command 10, to 0x01 (the card in slot 1) */
+        WRI     0xAC1D0034,0x02000000         /*    the storage function */
+        WRI     0xAC1D0038,0x00000000         /*    partition 0 */
         WRI     0xAC1D1000,0x12345678
         WRI     0xAC1D3000,0x12345678
         WRI     0xA05F6C14,1                  /* the bus on */
@@ -809,15 +815,20 @@ start:  LIT32   r14,0xBFFF0000
         bf      7b
         fail    60
 8:      CKA     0xA05F6C18,0,61               /* the DMA is over */
-        CKA     0xAC1D1000,0x1C200005,62      /* device info: code 5, from 0x20, 28 words */
+        CKA     0xAC1D1000,0x1C210005,62      /* device info: code 5, from 0x21 (a unit in slot 1), 28 words */
         CKA     0xAC1D1004,0x01000000,63
         CKA     0xAC1D1008,0xFE060F00,64
         CKA     0xAC1D1014,0x724400FF,65      /* area 0xFF, direction 0, "Dr" */
-        CKA     0xAC1D2000,0x03200008,66      /* condition: code 8, three words */
+        CKA     0xAC1D2000,0x03210008,66      /* condition: code 8, three words */
         CKA     0xAC1D2004,0x01000000,67
         CKA     0xAC1D2008,0x1122FFEB,68      /* triggers 0x11 0x22, buttons active low */
         CKA     0xAC1D200C,0x80809070,69
         CKA     0xAC1D3000,0xFFFFFFFF,70      /* no unit on port B */
+        CKA     0xAC1D4000,0x07010008,163     /* the card's memory information: code 8, from 0x01, seven words */
+        CKA     0xAC1D4004,0x02000000,164
+        CKA     0xAC1D4008,0x000000FF,165     /* last block 255 (the root block's bytes 0x40 on, as formatted) */
+        CKA     0xAC1D4014,0x0005000D,166     /* directory size 13, icon 5 */
+        CKA     0xAC1D401C,0x00800000,167
 /* ---- H: the CPU's on-chip peripherals through the bus (dc_sys): TMU channel 0 counts down from 64 at Pphi/4 and sets UNF,
  * the interrupt priority register keeps a 16-bit write, a byte write lands in the right lane of a BSC register, SCIF's status */
         WRI     0xFFD80008,0x00000040         /* TCOR0 */

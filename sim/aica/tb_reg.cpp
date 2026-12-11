@@ -28,6 +28,10 @@ static void edge() {
     nclk++;
     long d = ncyc * 15625 - nclk * 441;
     if (d > 15625 + 441 || d < -15625 - 441) fail("the CPU's clock is not 441/15625 of the clock", ncyc, nclk);
+    // KYONB as the channel engine would give it (aica_ram #(1): a read a clock later, the old bit at the address being written): the bit as written
+    static bool kbm[64], kbq;
+    top->kb_q = kbq; kbq = kbm[top->kb_ch];
+    if (top->ch_we && (top->addr & 31) == 0 && (top->be & 2)) kbm[(top->addr >> 5) & 63] = top->wdata >> 14 & 1;
     top->clk = 1; top->eval();
 }
 static void reset() {

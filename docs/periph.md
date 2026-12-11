@@ -23,11 +23,13 @@ the words of a descriptor, the raw condition and its polarity, the DMA end event
 | DMA protection | 0x8C | stored (the range is not enforced) |
 
 Not built: 0x84, 0x88, 0xE8 (not in the sources read), the light gun, the V-blank trigger, any timing of the wire (an answer
-is written as soon as the host side has read the frame), CRC, ports B-D and sub-peripherals (a frame to them gets
+is written as soon as the host side has read the frame), CRC, ports B-D (unless the build has the macro `PADS`, docs/ports.md: then ports B, C, D each have a controller, no sub-unit) and sub-peripherals other than port A's memory card (a frame to them gets
 0xFFFFFFFF, "no response"). The DMA end is ISTNRM bit 12 (`ASIC_EVT_MAPLE_DMA` 0x000C); bit 13 (error) is never raised.
 
-**Descriptor** (little-endian words): word 0 = parameter words (7:0), port (17:16), GUN (9: a lone word, nothing sent; bit
-position taken from KallistiOS's `0x200 | port << 16`), last (31); word 1 = result address; word 2 = frame header (command 7:0,
+**Descriptor** (little-endian words): word 0 = parameter words (7:0), port (17:16), pattern (10:8: 0 = a frame; any other
+value is a lone word, nothing sent, and the next descriptor is the next word: NOP 7 (games put five of them between frames: ChuChu Rocket!), the light gun's 2 and 3,
+reset 4; the list goes on unless bit 31 is set, as in the reference emulator; before 2026-12-11 a pattern with bit 9 set ended the list, so the frames after a NOP were
+never sent and a game's memory card probe never reached the card), last (31); word 1 = result address; word 2 = frame header (command 7:0,
 recipient 15:8, sender 23:16, parameter words 31:24); then the parameter words. The answer (recipient = the request's sender,
 sender = the unit's address): header word `{words, sender, recipient, code}` then data.
 
@@ -48,6 +50,47 @@ file in this session.
 to an empty port), the DMA end seen in ISTNRM bit 12 and the state bit down, every answer word compared; seeds 1-8. `SYS=1 tools/soc_mutate.sh`:
 10 mutations of `dc_maple.sv` (`maple_*` in `tools/sys_mutations.txt`): 10 caught. Not verified: a real BIOS or game driver
 (the sources give the order of the words, not a Holly reference), the registers 0x84/0x88/0xE8.
+
+### 1.2 The memory card (VMU) in the controller's first slot (2026-11-30)
+
+Port A's controller now carries a memory card in its first slot: unit address 0x01 (Comstedt: bits 7-6 port, bit 5 the main unit, bits 4-0 the
+sub-units, bit 0 = slot 1). The controller answers every frame with the sender 0x21 (the main unit with bit 0: a unit in slot 1), which is how a
+host learns the card is there (the reference emulator does the same).
+
+* **What the card reports** (command 1, code 5): functions 0x0E000000 (storage, screen, clock: an official card; KallistiOS takes a card as
+  official when function data word 0 is 0x403F7E7E), function data 0x403F7E7E / 0x00100500 / 0x00410F00 (clock / screen / storage: one partition,
+  512-byte blocks, writes in 4 phases, reads in 1), area 0xFF, connector 0, "Visual Memory", the licence string, standby 0x007C, max 0x0082.
+* **Commands** (words as the CPU reads them, little endian): 3, 4, 13 (KallistiOS's sync after a block write), 14 (set condition: alarm) ->
+  acknowledge (7). 10 memory information: storage -> code 8, the function and the 24 bytes at 0x40 of the root block (block 255) (that is how
+  the reference emulator answers a formatted card); screen -> 48 x 32 dots, one colour (0x02101F2F). 11 block read: storage -> code 8,
+  the function, the location word, the 512 bytes; clock -> 2001-01-01 00:00:00 (the console clock's default, `aica_reg`), as
+  {year 16, month, day} {hour, minute, second, 0}. 12 block write: storage -> 32 words at block x 512 + phase x 128, then 7; screen and
+  clock writes are acknowledged and dropped. Another command -> -3 (0xFD), another function -> -2 (0xFE).
+  The location word: partition 7:0, phase 15:8, block number high byte 23:16, low byte 31:24 (KallistiOS builds it this way; Comstedt gives the
+  same bytes as a big-endian word); only the low byte is used (256 blocks).
+* **Storage**: the card's 128 KiB are in the SDRAM's aux space at 0x220000 (after the flash image), reached through the Maple master of `dc_bmux`
+  (`m_rd_aux` / `m_wr_aux`). Every transfer is one 32-bit word (a write puts it in both halves of the beat and enables its own lanes): a
+  block read reads each of the block's 128 words and writes it as answer word 3 on, a block write reads each parameter word from main RAM and
+  writes it into the card. The answers' constant words (both device infos, the screen and clock words, the empty card's root block and FAT
+  words) are a 128 x 32 ROM in one memory block. Area (standalone fit, `tools/fit.sh`): 549 ALMs, 421 registers, 1 M10K, against 465 ALMs
+  for the controller alone; a first version that moved 64-bit beats and kept the device infos as logic took 812.
+* **Format**: before the first command to the card after a reset is answered, the root block's first beat is read; without the format mark
+  (its first word, 0x55555555) the system blocks of an empty card are written: blocks 241-255 (1,920 words; directory 241-253 zero, the FAT with every block
+  free but the directory's chain 253 -> 241 and blocks 254 / 255, the root with the mark, colours, a date and the layout). The user blocks
+  are not touched. A card loaded from the Pocket's save is therefore kept as it is. `tools/vmu_blank.py` writes the same image as a file;
+  its blocks 241-255 are byte-identical to the empty card of the reference emulator.
+* **The Pocket**: data slot "Memory card" (id 21, `data.json`, nonvolatile, extension `vmu`, address 0x00220000, 128 KiB, a file named after the Game slot's;
+  docs/vmu.md): the Pocket loads the card's save into the aux space before the core starts, and reads it back through the bridge when the core is quit
+  (`dc_loader`'s read port, docs/apf.md; the size goes into the data table, `core_top`).
+
+Verification: `sim/soc/tb_maple.cpp` (`make maple`; `build_maple/Vdc_maple <empty-card.bin> [+seed=N]`): `dc_maple` alone on a memory model with
+random ready and latency: the controller's info and condition (sender 0x21), the card's info, memory information on a card of noise (the core
+formats it: blocks 241-255 equal the reference, exactly 1,920 words written, user block 5 untouched), a block read, an absent sub-unit, unknown
+command / function, the clock, a screen write; block writes of two blocks (four phases, one block with the phases out of order), the sync, the
+blocks read back; then the same on a card loaded already formatted (no write before the first block write). Seeds 1-10 pass.
+`tools/maple_mutate.sh` (`tools/maple_mutations.txt`): 10 mutations of the card's rules, 10 caught. `tests/soc/smoke.S` part G asks the card
+for its memory information through `dc_sys` (the format and the read go through `dc_bmux` and the SDRAM controller's model): passes (sys_smoke).
+Not verified yet: a game on the Pocket, the save file's name and its read-back on quit.
 
 ## 2. The SH-4's on-chip blocks (`rtl/soc/dc_onchip.sv`)
 

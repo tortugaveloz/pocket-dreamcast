@@ -575,7 +575,7 @@ int main(int argc, char **argv) {
     Vdc_top *m = new Vdc_top;
     auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
 #ifdef SYS
-    m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 1; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0;
+    m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 1; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0; m->lr_req = 0; m->lr_main = 0; m->lr_addr = 0;
     m->vram_rd_ready = 0; m->vram_rd_valid = 0; m->vram_wr_ready = 0; m->pad_dq_i = 0;
     m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0;
     m->pad_btn = 0x0014; m->pad_lt = 0x11; m->pad_rt = 0x22; m->pad_jx = 0x70; m->pad_jy = 0x90; m->pad_j2x = 0x80; m->pad_j2y = 0x80;
@@ -588,8 +588,12 @@ int main(int argc, char **argv) {
     uint64_t disc_due = 0; uint32_t disc_f = 0, disc_c = 0;
     // the images come in through the loader port (dc_sys ld_*), beat by beat, the non-zero ones; the CPU is held in reset until done
     std::vector<std::tuple<bool, uint32_t, uint64_t>> ldq;           // main?, byte address, beat
-    for (uint32_t a = 0; a < (2u << 20); a += 8) { uint64_t d; memcpy(&d, &rom[a], 8); if (d) ldq.push_back({false, a, d}); }
-    for (uint32_t a = 0; a < (16u << 20); a += 8) { uint64_t d; memcpy(&d, &ram[a], 8); if (d) ldq.push_back({true, a, d}); }
+    // (as dc_loader does: a word at a time, in both halves of the beat, with the byte enables of its own half)
+    auto ldpush = [&](bool mn, uint32_t a, uint64_t d) {
+        uint32_t lo = (uint32_t)d, hi = (uint32_t)(d >> 32);
+        if (lo) ldq.push_back({mn, a, (uint64_t)lo << 32 | lo}); if (hi) ldq.push_back({mn, a | 4, (uint64_t)hi << 32 | hi}); };
+    for (uint32_t a = 0; a < (2u << 20); a += 8) { uint64_t d; memcpy(&d, &rom[a], 8); ldpush(false, a, d); }
+    for (uint32_t a = 0; a < (16u << 20); a += 8) { uint64_t d; memcpy(&d, &ram[a], 8); ldpush(true, a, d); }
     size_t ldi = 0; bool ld_acc = false; m->run = 0; uint64_t run_cyc = 0;
     std::vector<uint16_t> snd(1 << 20, 0);
     long chip_err = 0;
@@ -645,7 +649,7 @@ int main(int argc, char **argv) {
 #ifdef SYS
         if (ld_acc) { m->ld_req = 0; ldi++; ld_acc = false; }
         if (ldi < ldq.size()) {                             // one beat at a time, random gaps
-            if (!m->ld_req && I(0, 2) != 0) { auto &e = ldq[ldi]; m->ld_req = 1; m->ld_main = std::get<0>(e); m->ld_addr = std::get<1>(e) >> 3; m->ld_data = std::get<2>(e); m->ld_be = 0xFF; }
+            if (!m->ld_req && I(0, 2) != 0) { auto &e = ldq[ldi]; m->ld_req = 1; m->ld_main = std::get<0>(e); m->ld_addr = std::get<1>(e) >> 3; m->ld_data = std::get<2>(e); m->ld_be = (std::get<1>(e) & 4) ? 0xF0 : 0x0F; }
         } else { m->ld_req = 0; if (!m->run) run_cyc = cyc; m->run = 1; }
         if (m->disc_req) { disc_f = m->disc_fad; disc_c = m->disc_cnt; disc_due = cyc + 300; }     // the bridge fetches sectors
         m->disc_done = disc_due && cyc == disc_due;
@@ -724,6 +728,18 @@ int main(int argc, char **argv) {
             if (a == 0x1FFF0000) { done = true; exit_code = (m->ext_wr_be & 0x0F) ? (uint32_t)m->ext_wr_data : (uint32_t)(m->ext_wr_data >> 32); }
         }
 #endif
+#if defined(SYS) && defined(PULLSYS)
+        {   // macro PADS_PULL: the answer of dc_padpull (the APF side): the word of port A's inputs after 6 clocks, ports B-D have no controller
+            static int plcnt = -1, plport = 0;
+            if (m->pl_start) { plcnt = 6; plport = m->pl_port; m->pl_valid = 0; }
+            else if (plcnt > 0) plcnt--;
+            else if (plcnt == 0) {
+                m->pl_valid = 1; plcnt = -1;
+                m->pl_dat = ((uint64_t)m->pad_btn << 48) | ((uint64_t)m->pad_lt << 40) | ((uint64_t)m->pad_rt << 32) | ((uint64_t)m->pad_jx << 24) | ((uint64_t)m->pad_jy << 16) | 0x8080;
+                m->pl_conn = plport == 0;
+            }
+        }
+#endif
         m->clk = 1; m->eval(); main_time += 2; cyc++;
     }
     for (int k = 0; k < 100; k++) tick();
@@ -768,6 +784,24 @@ int main(int argc, char **argv) {
     }
     if (snd_bad) { printf("the sound RAM's port changed or dropped an access %ld times\n", snd_bad); errors++; }
     printf("sound: %ld samples, %ld sound RAM accesses\n", nsmp, nsnd);
+#ifdef SYS
+    // the Pocket's read-back of the two nonvolatile images (the flash at aux 0x200000 and the memory card at 0x220000, 128 KiB each) through the loader's read
+    // port (lr_*, dc_loader): every beat must be what the chip holds, with the program's flash and card writes in it
+    long rb_bad = 0, rb_n = 0;
+    uint64_t rcyc = cyc;
+    auto rtick = [&]() { uint16_t dq = 0; chip.step((long)rcyc++, m->pad_cke, m->pad_ras_n, m->pad_cas_n, m->pad_we_n, m->pad_ba, m->pad_a, m->pad_dqm, m->pad_dq_oe, m->pad_dq_o, dq, [&](const char *){ chip_err++; }); m->pad_dq_i = dq; tick(); };
+    for (uint32_t base : {0x200000u, 0x220000u}) for (uint32_t a = base; a < base + 0x20000; a += 8) {
+        m->lr_req = 1; m->lr_main = 0; m->lr_addr = a >> 3;
+        int guard = 0; while (!m->lr_ready && guard++ < 100000) { rtick(); m->eval(); }
+        rtick(); m->lr_req = 0;
+        guard = 0; while (!m->lr_valid && guard++ < 100000) rtick();
+        uint64_t want = 0; for (int i = 0; i < 8; i++) want |= (uint64_t)chip.rd8_aux(a + i) << (8 * i);
+        if (m->lr_data != want) { if (rb_bad < 4) printf("read-back %06x: %016llx, chip %016llx\n", a, (unsigned long long)m->lr_data, (unsigned long long)want); rb_bad++; }
+        rb_n++;
+    }
+    printf("read-back through the loader's read port: %ld beats, %ld differ\n", rb_n, rb_bad);
+    if (rb_bad) errors++;
+#endif
     uint32_t rcount = r32(ram, 0x1E0000), vcount = r32(ram, 0x1E0004);
     if (tamode && done) {
         uint32_t lc = r32(ram, 0x1E0014), opb = r32(ram, 0x1E0018), itp = r32(ram, 0x1E001C);

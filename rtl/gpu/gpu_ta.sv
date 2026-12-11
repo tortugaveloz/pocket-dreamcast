@@ -11,6 +11,8 @@
 // determinant. A micro-program (tools/gen_ta_ucode.py -> gpu_ta_pkg.sv) issues one operation a clock; a result is
 // readable TA_DEP clocks after its operation.
 module gpu_ta import gpu_ta_pkg::*; #(
+    parameter int SP_BITS = 15,                 // TA_SPILL: the spill pool of a picture holds 2^SP_BITS records of 128 bytes (15: 32,768 = 4 MiB, the most the record index holds; the unit-test bench builds it with fewer, to fill it)
+    parameter int SP_RES  = 4,                  // TA_SPILL, shared pool: the blocks the lists keep when the records go to the spill pool, in 256s (4: 1,024 blocks = 128 KB)
     parameter bit MODVOL = 1'b1                 // 0: no modifier volumes (gpu_top MODVOL): their lists are taken as lists of no blocks (TA_ALLOC_CTRL 0): the
                                                 // parameters are read and dropped, nothing is written, the list's end interrupt is raised
 ) (
@@ -26,7 +28,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     input  logic [3:0]  r_clip_y,
     input  logic [9:0]  r_alloc,                // TA_ALLOC_CTRL: two bits a list (0 none, 1 8 words, 2 16, 3 32)
     input  logic        r_alloc_down,           // TA_ALLOC_CTRL bit 20: new blocks downwards
-    input  logic        rs_x,                   // RSCALE (the 240p build): the picture is drawn at half its width / height (gpu_top): the vertices' x / y
+    input  logic        rs_x,                   // (the 240p build): the picture is drawn at half its width / height (gpu_top): the vertices' x / y
     input  logic        rs_y,                   // are halved as they come in (and the user clip's tiles), the rest follows from them
     input  logic        list_init,              // a write of bit 31 to TA_LIST_INIT
     input  logic        list_cont,              // TA_LIST_CONT
@@ -38,7 +40,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     input  logic [63:0] ta_data,
     // video memory, write
     output logic        vm_req,
-    output logic [22:3] vm_addr,
+    output logic [23:3] vm_addr,
     output logic [63:0] vm_data,
     output logic [7:0]  vm_be,
     output logic        vm_burst,
@@ -166,30 +168,41 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic [UW-1:0] rq_bits;
     uop_t        u0;
     assign u0 = uop_t'(rq_bits);
+    // Flags of the micro-op decoded when the ROM is written (the kind's compares, the wait's count), stored beside its word: the sequencer's decisions
+    // (fe, pg_done, hold) then start at the ROM's output register without the compare levels. Cycle for cycle the same values as the compares of u0.
+    localparam int XW = 8;
+    logic [XW-1:0] rq_x;
+    wire         x_wait = rq_x[0], x_wnz = rq_x[1], x_wge2 = rq_x[2], x_chk = rq_x[3], x_emit = rq_x[4], x_lcem = rq_x[5], x_lcne = rq_x[6], x_op = rq_x[7];
+    function automatic logic [XW-1:0] uxf(input uop_t w);
+        uxf[0] = w.kind == 3'(UK_WAIT);               uxf[1] = w.kind == 3'(UK_WAIT) && w.a != 0;   uxf[2] = w.kind == 3'(UK_WAIT) && w.a >= 7'd2;
+        uxf[3] = w.kind == 3'(UK_CHK);                uxf[4] = w.kind == 3'(UK_EMIT);               uxf[5] = w.lastc && w.kind == 3'(UK_EMIT);
+        uxf[6] = w.lastc && w.kind != 3'(UK_EMIT);    uxf[7] = w.kind == 3'(UK_OP);
+    endfunction
+    logic        wcnz;                          // wcnt != 0, a register of its own
     logic [1:0]  rs0, rs1, rs2;                 // the triangle's vertex slots by role
     logic        spr_t2, sw, kill;
     wire         mv = mv_list;
     logic        texon, offon;                  // registered: they change with a global parameter or a list's start, long before a triangle uses them
     always_ff @(posedge clk) begin texon <= g_tex && !mv; offon <= g_tex && g_off && !mv; end
-    wire         is_wait = rq_v && u0.kind == 3'(UK_WAIT);
-    wire         hold = is_wait ? (u0.a != 0) : (wcnt != 0);
-    wire         chk_stop = rq_v && u0.kind == 3'(UK_CHK) && kill && (u0.lane[0] || !(is_sprite && !spr_t2));
-    wire         lastc_hit = u0.lastc && (u0.kind == 3'(UK_EMIT) ? mv : !texon);
+    wire         is_wait = rq_v && x_wait;
+    wire         hold = is_wait ? x_wnz : wcnz;
+    wire         chk_stop = rq_v && x_chk && kill && (u0.lane[0] || !(is_sprite && !spr_t2));
+    wire         lastc_hit = (x_lcem && mv) || (x_lcne && !texon);
     wire         pg_done = rq_v && (u0.last || lastc_hit || chk_stop);
     wire         pg_abort = chk_stop;
     wire         fe = running && !hold && !pg_done;
     // The micro-program sits in block RAM (2 M10K): its read register is the word register rq_bits, loaded when fe.
-    (* romstyle = "M10K" *) logic [UW-1:0] urom [0:255];
-    initial for (int i = 0; i < 256; i++) urom[i] = ta_rom(8'(i));
-    always_ff @(posedge clk) if (fe) rq_bits <= urom[pc];
+    (* romstyle = "M10K" *) logic [UW+XW-1:0] urom [0:255];
+    initial for (int i = 0; i < 256; i++) urom[i] = {uxf(uop_t'(ta_rom(8'(i)))), ta_rom(8'(i))};
+    always_ff @(posedge clk) if (fe) {rq_x, rq_bits} <= urom[pc];
     always_ff @(posedge clk) begin
         if (fe) pc <= pc + 8'd1;
         rq_v <= fe;
-        if (is_wait) wcnt <= u0.a == 0 ? 7'd0 : u0.a - 7'd1;
-        else if (wcnt != 0) wcnt <= wcnt - 7'd1;
+        if (is_wait) begin wcnt <= u0.a == 0 ? 7'd0 : u0.a - 7'd1; wcnz <= x_wge2; end
+        else if (wcnz) begin wcnt <= wcnt - 7'd1; wcnz <= wcnt[6:1] != 6'd0; end
         if (pg_done) running <= 1'b0;
-        if (pg_start) begin running <= 1'b1; pc <= pg_entry; wcnt <= '0; end
-        if (rst || list_init || list_cont) begin running <= 1'b0; rq_v <= 1'b0; wcnt <= '0; end
+        if (pg_start) begin running <= 1'b1; pc <= pg_entry; wcnt <= '0; wcnz <= 1'b0; end
+        if (rst || list_init || list_cont) begin running <= 1'b0; rq_v <= 1'b0; wcnt <= '0; wcnz <= 1'b0; end
     end
 
     // ---------------------------------------------------------------- E0: the scratch RAM's addresses
@@ -210,8 +223,8 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire         nop0 = u0.cond == 2'(CO_SPR1) && !(is_sprite && !spr_t2);
     wire  [6:0]  w0p = phys(u0.w);
     wire         sup0 = u0.cond == 2'(CO_NOT_T2) && spr_t2 && (u0.sp == 3'(SP_EZ) || w0p[4:3] == 2'd3);   // the fourth corner's depth is kept
-    wire         op0 = rq_v && u0.kind == 3'(UK_OP) && !nop0;
-    wire         em0 = rq_v && u0.kind == 3'(UK_EMIT);
+    wire         op0 = rq_v && x_op && !nop0;
+    wire         em0 = rq_v && x_emit;
     logic        sr_we;
     logic [6:0]  sr_wa;
     logic [35:0] sr_wd, qa, qb, qc, qd;
@@ -219,7 +232,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire         ram_we = sr_we || in_we;
     wire  [6:0]  ram_wa = sr_we ? sr_wa : in_wa;
     // an input word carries, in bits 33:32, "the exponent is zero" of its low half and of the word as floats
-    // a vertex parameter's x / y (words 1 / 2; a sprite's or a volume's triangle 1, 4, 7, 10 / 2, 5, 8, 11) halved with RSCALE: the exponent - 1
+    // a vertex parameter's x / y (words 1 / 2; a sprite's or a volume's triangle 1, 4, 7, 10 / 2, 5, 8, 11) halved in the 240p build: the exponent - 1
     // (0 for a zero or a tiny number)
     wire         is_xw = c_vtx && (c_sv ? (widx == 4'd1 || widx == 4'd4 || widx == 4'd7 || widx == 4'd10) : widx == 4'd1);
     wire         is_yw = c_vtx && (c_sv ? (widx == 4'd2 || widx == 4'd5 || widx == 4'd8 || widx == 4'd11) : widx == 4'd2);
@@ -245,21 +258,24 @@ module gpu_ta import gpu_ta_pkg::*; #(
         c0.wr = op0;
         c0.xy = op0 && u0.post == 3'(PO_FIX) && u0.fx == 4'(FX_XY);          // a vertex's x or y: the first thing a triangle reads
     end
+    // (c_wrp / c_xyp: the OR of stages 2..8's wr / xy flags, registered from stages 1..7: the same value a clock earlier, so that `drained` and
+    //  `tri_go` - which gate the input FIFO's read and the sequencer's starts - are one LUT of registers, not an eight-input OR behind them)
+    logic        c_wrp, c_xyp;
     always_ff @(posedge clk) begin
         c[1] <= c0;
         for (int k = 2; k <= 8; k++) c[k] <= c[k - 1];
-        if (rst) for (int k = 1; k <= 8; k++) c[k] <= '0;
+        c_wrp <= c[1].wr | c[2].wr | c[3].wr | c[4].wr | c[5].wr | c[6].wr | c[7].wr;
+        c_xyp <= c[1].xy | c[2].xy | c[3].xy | c[4].xy | c[5].xy | c[6].xy | c[7].xy;
+        if (rst) begin for (int k = 1; k <= 8; k++) c[k] <= '0; c_wrp <= 1'b0; c_xyp <= 1'b0; end
     end
     always_comb begin
-        drained = !running && !rq_v && !c[1].em && !eb_v;      // a record's beat is done two stages in
-        for (int k = 1; k <= 8; k++) if (c[k].wr) drained = 1'b0;
+        drained = !running && !rq_v && !c[1].em && !eb_v && !c[1].wr && !c_wrp;      // a record's beat is done two stages in
     end
     // a triangle starts once no vertex x / y is on its way to the scratch RAM (the rest that a vertex's programs write is read
     // DEP slots or more into the triangle's program, or by its record)
     logic        tri_go;
     always_comb begin
-        tri_go = !running && !rq_v && !c[1].em && !eb_v;
-        for (int k = 1; k <= 8; k++) if (c[k].xy) tri_go = 1'b0;
+        tri_go = !running && !rq_v && !c[1].em && !eb_v && !c[1].xy && !c_xyp;
     end
 
     // ---------------------------------------------------------------- E1: operands, the pre-adders, the exponent
@@ -415,19 +431,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic [25:0] drem, dd, dq;
     logic [4:0]  dcnt;
     logic signed [8:0] ed;
-    // the divider: one quotient bit a clock, or two (TA_DIV4: a second subtract after the first; the triangle's program is then TRI4, whose
-    // operations that use the reciprocal come 13 slots sooner)
-`ifdef TA_DIV4
-    localparam bit DIV4 = 1'b1;
-`else
-    localparam bit DIV4 = 1'b0;
-`endif
+    // the divider: one quotient bit a clock
     wire  [26:0] dtry = {drem, 1'b1};
     wire         dq1 = dtry >= {1'b0, dd};
     wire  [25:0] dr1 = dq1 ? 26'(dtry - {1'b0, dd}) : dtry[25:0];
-    wire  [26:0] dtry2 = {dr1, 1'b1};
-    wire         dq2 = dtry2 >= {1'b0, dd};
-    wire  [25:0] dr2 = dq2 ? 26'(dtry2 - {1'b0, dd}) : dtry2[25:0];
     always_ff @(posedge clk) begin
         r7 <= (t6 + 57'sd1) >>> 1;
         nm7 <= nm6; ne7 <= ne6; vz7 <= vz6; vs7 <= vs6; shneg7 <= shneg6;
@@ -435,11 +442,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
         l7v <= nm6[25] != nm6[26];
         if (dcnt != 0) begin
             dcnt <= dcnt - 5'd1;
-            if (DIV4) begin drem <= dr2; dq <= {dq[23:0], dq1, dq2}; end
-            else      begin drem <= dr1; dq <= {dq[24:0], dq1}; end
+            drem <= dr1; dq <= {dq[24:0], dq1};
         end
         if (c[6].sp == 3'(SP_SWAP)) begin
-            drem <= 26'h1FFFFFF; dd <= nm6[25:0]; dq <= '0; dcnt <= DIV4 ? 5'd13 : 5'd26; ed <= ne6[8:0]; dzero <= vz6;
+            drem <= 26'h1FFFFFF; dd <= nm6[25:0]; dq <= '0; dcnt <= 5'd26; ed <= ne6[8:0]; dzero <= vz6;
         end
         if (rst) dcnt <= '0;
     end
@@ -508,6 +514,38 @@ module gpu_ta import gpu_ta_pkg::*; #(
         if (rst) sr_we <= 1'b0;
     end
 
+    // ---------------------------------------------------------------- the shared parameter pool (docs/chuchu.md)
+    // The game sizes the two areas of a frame for the original's records (a vertex, a strip's shared words: 50 to 70 bytes a triangle); this design's
+    // record is 128 bytes, so a busy picture (ChuChu Rocket's 6,500 triangles in 718,592 bytes: 5,614 records) ran out of TA_ISP_LIMIT while the object
+    // lists, which grow down from TA_OL_BASE, used 25 KB of their 133 KB. With the layout every game of the library uses (the grown blocks of the
+    // object lists start TA_OL_BASE and grow down to TA_OL_LIMIT = TA_ISP_LIMIT + 256, "down" mode) the two meet in the middle: a record is
+    // kept while it ends below the lowest block of the lists, a block is taken while it lies above the last record. Any other layout keeps the
+    // two limits as the game wrote them.
+    logic        pool;
+    wire  [15:0] pgap = r_ol_limit[20:5] - r_isp_limit[15:0];
+    always_ff @(posedge clk) pool <= r_alloc_down && pgap <= 16'd2;
+`ifdef TA_SPILL
+    // The spill pool (docs/ta-spill.md): a record that does not fit goes to a pool outside the game's video memory. The lists have to go on growing
+    // while it fills (every record adds entries), so the game's pool is given up SP_RES x 256 blocks (128 KB) before the lists' lowest block: those stay theirs.
+    wire  [8:0]  nbh   = {1'b0, next_opb[20:13]} - 9'(SP_RES);
+    wire  [16:0] lim_i = !pool ? r_isp_limit : nbh[8] ? 17'd0 : {1'b0, nbh[7:0], next_opb[12:5]};
+`else
+    wire  [16:0] lim_i = pool ? {1'b0, next_opb[20:5]} : r_isp_limit;
+`endif
+    wire  [20:0] lim_o = pool ? {itp[15:0], 5'b0} : r_ol_limit;
+
+    wire         reach = ({1'b0, itp} >= {1'b0, lim_i}) || itp[16];             // the game's pool is full (or, with the spill pool, given up)
+`ifdef TA_SPILL
+    localparam int SPB = SP_BITS;               // the spill pool: 2^15 records of 128 bytes = 4 MiB for a picture, two pictures' worth in all (video memory addresses 0x800000 .. 0xffffff)
+    logic [SPB:0] spn;                          // the picture's records in the spill pool (bit SPB: it is full)
+    logic        sp_par;                        // which half of the spill pool this picture uses (the render of the picture before reads the other)
+    logic        sp_r;                          // the next record goes to the spill pool
+    wire         lim_kill = reach && spn[SPB];  // neither pool has room
+    always_ff @(posedge clk) sp_r <= reach;
+`else
+    wire         lim_kill = reach;
+`endif
+
     // ---------------------------------------------------------------- the triangle's box in tiles, and whether to keep it
     logic        par_t;
     logic signed [16:0] px0, px1, py0, py1;
@@ -532,10 +570,27 @@ module gpu_ta import gpu_ta_pkg::*; #(
         bx0 <= nx0; bx1 <= nx1; by0 <= ny0; by1 <= ny1;
         bempty <= px0 > px1 || py0 > py1 || lempty || tx0 > lx1 || lx0 > tx1 || ty0 > ly1 || ly0 > ty1;
         kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1)
-                    || ({1'b0, itp} >= {1'b0, r_isp_limit}) || itp[16];
+                    || lim_kill;
     end
     wire         d_neg_eff = dneg != par_t;
-    assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box;
+    assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box || bad_tri;
+
+    // ---------------------------------------------------------------- vertices that are not numbers
+    // A vertex with a NaN or a huge coordinate (x or y of 2^84 and more, z (1/w) of 2^125 and more: infinities and NaNs among them) drops the triangles it belongs to.
+    // Sonic Adventure 2's City Escape sends strips with x, y, z = inf (a sky dome with w = 0); the saturating conversions below made each of them a triangle of the
+    // whole screen at the nearest depth that hid the picture. Flycast drops such vertices (core/hw/pvr/ta_util.cpp: |x|, |y| > 1e25, z > 3.4e37, NaN).
+    // The flag of a vertex is kept in the slot its words were written to (a strip's three slots; a sprite's or volume's four corners: words 1-3, 4-6, 7-9, 10-11).
+    logic [3:0]  vbad;
+    logic        bad_tri;
+    wire  [1:0]  bslot  = c_sv ? ((widx >= 4'd10) ? 2'd3 : (widx >= 4'd7) ? 2'd2 : (widx >= 4'd4) ? 2'd1 : 2'd0) : vslot;
+    wire         bw_z   = c_sv ? (widx == 4'd3 || widx == 4'd6 || widx == 4'd9) : widx == 4'd3;
+    wire         bw_xy  = c_sv ? (widx != 4'd0 && !bw_z && widx <= 4'd11) : (widx == 4'd1 || widx == 4'd2);
+    wire         bw_new = c_sv ? (widx == 4'd1 || widx == 4'd4 || widx == 4'd7 || widx == 4'd10) : widx == 4'd1;
+    wire         bad_e  = bw_z ? wword[30:23] >= 8'd252 : wword[30:23] >= 8'd211;
+    always_ff @(posedge clk) begin
+        if (in_v && c_vtx && (bw_xy || bw_z)) vbad[bslot] <= (bw_new ? 1'b0 : vbad[bslot]) || bad_e;
+        bad_tri <= vbad[rs0] || vbad[rs1] || vbad[rs2];
+    end
 
     // ---------------------------------------------------------------- the record's beats (E1 of an EMIT)
     function automatic logic [10:0] pixc(input logic [19:0] x);
@@ -596,7 +651,14 @@ module gpu_ta import gpu_ta_pkg::*; #(
     // record (4 beats) is a burst of four.
     logic [4:0]  f_wp, f_rp; logic [3:0] wbi, ebc;
     logic [5:0]  f_cnt;
-    logic [83:0] f_q;
+    logic        fc_le16;                       // f_cnt <= 16, a register of its own
+`ifdef TA_SPILL
+    localparam int FW = 85;                     // the beat's address has a 21st bit: the spill pool (docs/ta-spill.md)
+    logic        esp;                           // the record is in the spill pool
+`else
+    localparam int FW = 84;
+`endif
+    logic [FW-1:0] f_q;
     logic        wburst, wlong;
     logic [3:0]  wbn;
     logic [15:0] eblk;                          // the record's block
@@ -624,12 +686,18 @@ module gpu_ta import gpu_ta_pkg::*; #(
         if (rst || list_init || list_cont) begin sfw <= '0; sfr <= '0; sfn <= '0; sfpend <= 1'b0; sq_v <= 1'b0; end
     end
     wire         f_pop = wburst && vm_ready;
-    gpu_sdpram #(.W(84), .D(32)) u_fifo (.clk(clk), .we(eb_v), .wa(f_wp), .wd({eblk, ebc, eb}), .ra(f_pop ? f_rp + 5'd1 : f_rp), .q(f_q));
+`ifdef TA_SPILL
+    wire  [20:0] f_ad = {esp, eblk, ebc};
+`else
+    wire  [19:0] f_ad = {eblk, ebc};
+`endif
+    gpu_sdpram #(.W(FW), .D(32)) u_fifo (.clk(clk), .we(eb_v), .wa(f_wp), .wd({f_ad, eb}), .ra(f_pop ? f_rp + 5'd1 : f_rp), .q(f_q));
     logic        emit_start;
     always_ff @(posedge clk) begin
         if (eb_v) begin f_wp <= f_wp + 5'd1; ebc <= ebc + 4'd1; end
         if (f_pop) begin f_rp <= f_rp + 5'd1; wbi <= wbi + 4'd1; wbn <= wbn + 4'd1; if (vm_last) wburst <= 1'b0; end
         f_cnt <= f_cnt + {5'b0, eb_v} - {5'b0, f_pop};
+        fc_le16 <= f_pop ? ((f_cnt + {5'b0, eb_v}) - 6'd1 <= 6'd16) : ((f_cnt + {5'b0, eb_v}) <= 6'd16);      // (f_cnt's next value against 16, the pop choosing last)
         // (a single word presented first goes first: its vm_ready is its own; the record's lists are all of one kind: a list
         // closes only with the queue empty)
         if (!wburst && f_cnt >= 6'd4 && !sq_v) begin
@@ -637,10 +705,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
             else if (f_cnt >= 6'd16) begin wburst <= 1'b1; wlong <= 1'b1; wbn <= '0; end
         end
         if (emit_start) begin wbi <= '0; ebc <= '0; end
-        if (rst || list_init || list_cont) begin f_wp <= '0; f_rp <= '0; f_cnt <= '0; wburst <= 1'b0; wlong <= 1'b0; wbi <= '0; wbn <= '0; ebc <= '0; end
+        if (rst || list_init || list_cont) begin f_wp <= '0; f_rp <= '0; f_cnt <= '0; fc_le16 <= 1'b1; wburst <= 1'b0; wlong <= 1'b0; wbi <= '0; wbn <= '0; ebc <= '0; end
     end
     assign vm_req   = wburst || sq_v;
-    assign vm_addr  = wburst ? f_q[83:64] : sq_d[52:33];
+    assign vm_addr  = wburst ? f_q[FW-1:64] : sq_d[52:33];
     assign vm_data  = wburst ? f_q[63:0] : {sq_d[31:0], sq_d[31:0]};
     assign vm_be    = wburst ? 8'hFF : sq_d[32] ? 8'hF0 : 8'h0F;
     assign vm_burst = wburst;
@@ -679,7 +747,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic        nb_ok;
     always_ff @(posedge clk) begin
         nb_dn <= next_opb - {15'b0, opb_n};
-        nb_ok <= r_alloc_down ? next_opb >= {15'b0, opb_n} + r_ol_limit : next_opb + {15'b0, opb_n} <= r_ol_limit;
+        nb_ok <= r_alloc_down ? next_opb >= {15'b0, opb_n} + lim_o : next_opb + {15'b0, opb_n} <= r_ol_limit;
     end
     wire  [20:0] nb = r_alloc_down ? nb_dn : next_opb;
     wire         uc_in = g_uc == 2'd3 && tx >= ucx0 && tx <= ucx1 && ty >= ucy0 && ty <= ucy1;
@@ -713,17 +781,21 @@ module gpu_ta import gpu_ta_pkg::*; #(
         end
     end
     always_comb begin
-        pg_start = 1'b0; pg_entry = DIV4 ? PG_TRI4 : PG_TRI; tri_init = 1'b0; emit_start = 1'b0;
+        pg_start = 1'b0; pg_entry = PG_TRI; tri_init = 1'b0; emit_start = 1'b0;
         // (a vertex's next program starts as the one before issues its last operation: the pipeline is in order, and none
         // of them reads what another one of the same parameter writes)
         if ((mst == M_PROG || (mst == M_PWAIT && pg_done)) && todo != 0) begin pg_start = 1'b1; pg_entry = pg_of(todo_i); end
         if (mst == M_TRI && tri_go) begin pg_start = 1'b1; tri_init = 1'b1; end
-        if (mst == M_EMIT && drained && f_cnt <= 6'd16) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end
+        if (mst == M_EMIT && drained && fc_le16) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end
     end
     assign s_req  = (mst == M_BIN && (bst == B_LINK || bst == B_ENT)) || (mst == M_CLOSE && bst == B_ENT);
     assign s_ptr  = cp;
     assign s_word = mst == M_CLOSE ? 32'hC0000000 : bst == B_LINK ? {1'b1, 8'b0, nb, 2'b0} :
+`ifdef TA_SPILL
+                    ent_void ? {13'b0, i_cmp[1:0], 1'b1, 16'b0} : {12'b0, esp, 3'b0, eblk};
+`else
                     ent_void ? {13'b0, i_cmp[1:0], 1'b1, 16'b0} : {16'b0, eblk};
+`endif
     wire         tile_last = tx == ix1 && ty == iy1;
     wire         own_tile = !bin_void && tx >= bx0[5:0] && tx <= bx1[5:0] && ty >= by0[3:0] && ty <= by1[3:0] && !uc_in;
     wire         sweep_last = tx == r_clip_x && ty == r_clip_y;
@@ -784,7 +856,14 @@ module gpu_ta import gpu_ta_pkg::*; #(
                     end
                 end
             end
+`ifdef TA_SPILL
+            M_EMIT: if (pg_start) begin
+                mst <= M_EWAIT; esp <= sp_r; eblk <= sp_r ? 16'({sp_par, spn[SPB-1:0]}) : itp[15:0];
+                if (sp_r) spn <= spn + 1'b1; else itp <= itp + 17'd1;
+            end
+`else
             M_EMIT: if (pg_start) begin mst <= M_EWAIT; eblk <= itp[15:0]; itp <= itp + 17'd1; end
+`endif
             M_EWAIT: if (pg_done) begin
                 mst <= M_BIN; bst <= B_START; bin_void <= 1'b0; bin_last <= mv_last;
                 if (strip_v) begin ovl <= 1'b1; seq_vdone <= vdone_pend; vdone_pend <= 1'b0; end      // (the next vertex may come in)
@@ -841,20 +920,18 @@ module gpu_ta import gpu_ta_pkg::*; #(
             endcase
             default: mst <= M_IN;
         endcase
-        if (list_init) begin next_opb <= r_next_opb_init; itp <= 17'((24'(r_isp_base) + 24'd127) >> 7); end
-        if (rst || list_init || list_cont) begin mst <= M_IN; list_open <= 1'b0; t_we <= 1'b0; bst <= B_START; spr_t2 <= 1'b0; ent_void <= 1'b0; ovl <= 1'b0; end
-        if (rst) begin next_opb <= '0; itp <= '0; list <= '0; irq_list_end <= '0; end
-    end
-`ifdef TA_TRACE
-    always_ff @(posedge clk) begin
-        if (sr_we) $display("W %0d %09x", sr_wa, sr_wd);
-        if (list_init || list_cont) $display("FRAME");
-        if (mst == M_GO) $display("PKT pt %0d list %0d open %0d", c_pt, list, list_open);
-        if (tri_init) $display("TRI rs %0d %0d %0d par %0d", rs0, rs1, rs2, par_t);
-        if (c[3].sp == 3'(SP_SWAP)) $display("SWAP %0d", acc[55]);
-        if (emit_start) $display("EMIT %0d ez %0d", itp, ez);
-        if (pg_done && pg_abort) $display("KILL dz %0d kb %0d", dzero, kill_box);
-    end
+        if (list_init) begin
+            next_opb <= r_next_opb_init; itp <= 17'((24'(r_isp_base) + 24'd127) >> 7);
+`ifdef TA_SPILL
+            spn <= '0; sp_par <= ~sp_par;
 `endif
+        end
+        if (rst || list_init || list_cont) begin mst <= M_IN; list_open <= 1'b0; t_we <= 1'b0; bst <= B_START; spr_t2 <= 1'b0; ent_void <= 1'b0; ovl <= 1'b0; end
+        if (rst) begin next_opb <= '0; itp <= '0; list <= '0; irq_list_end <= '0; 
+`ifdef TA_SPILL
+            spn <= '0; sp_par <= 1'b0; esp <= 1'b0;
+`endif
+        end
+    end
     assign busy = mst != M_IN || hi_pend || pk_done || !drained || wburst || f_cnt != 0 || !sf_empty;
 endmodule

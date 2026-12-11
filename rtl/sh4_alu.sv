@@ -13,6 +13,8 @@ module sh4_alu
   input  logic        sh_sgn,      // ... and SHAD (the sign fills the shift to the right: sh_neg && op == A_SHAD, also at issue)
   input  logic [4:0]  sh_amt,      // ... and the amount for the right shifter
   input  logic [1:0]  c_cin,
+  input  logic        rs_shd,      // the result select of the shift / of the other ops (registered at issue): res_shd / res_oth are zero without it
+  input  logic        rs_oth,
   input  logic        t_in,
   input  logic        m_in,
   input  logic        q_in,
@@ -89,42 +91,52 @@ module sh4_alu
       end
       default: ;
     endcase
-    // everything else
-    fres = 32'd0; ft = t_in; fm = m_in; fq = q_in;
+    // everything else: the flags (T, M, Q) ...
+    ft = t_in; fm = m_in; fq = q_in;
     case (op)
-      A_AND:   fres = a & b;
-      A_OR:    fres = a | b;
-      A_XOR:   fres = a ^ b;
-      A_NOT:   fres = ~b;
-      A_MOV:   fres = b;
-      A_EXTSB: fres = {{24{b[7]}}, b[7:0]};
-      A_EXTSW: fres = {{16{b[15]}}, b[15:0]};
-      A_EXTUB: fres = {24'd0, b[7:0]};
-      A_EXTUW: fres = {16'd0, b[15:0]};
-      A_SWAPB: fres = {b[31:16], b[7:0], b[15:8]};
-      A_SWAPW: fres = {b[15:0], b[31:16]};
-      A_XTRCT: fres = {b[15:0], a[31:16]};
       A_DIV0S: begin fq = a[31]; fm = b[31]; ft = a[31] ^ b[31]; end
       A_DIV0U: begin fq = 1'b0; fm = 1'b0; ft = 1'b0; end
-      A_MOVT:  fres = {31'd0, t_in};
-      A_SHLL:  begin fres = {a[30:0], 1'b0}; ft = a[31]; end
-      A_SHLR:  begin fres = {1'b0, a[31:1]}; ft = a[0]; end
-      A_SHAR:  begin fres = {a[31], a[31:1]}; ft = a[0]; end
-      A_ROTL:  begin fres = {a[30:0], a[31]}; ft = a[31]; end
-      A_ROTR:  begin fres = {a[0], a[31:1]}; ft = a[0]; end
-      A_ROTCL: begin fres = {a[30:0], t_in}; ft = a[31]; end
-      A_ROTCR: begin fres = {t_in, a[31:1]}; ft = a[0]; end
-      A_SHLL2: fres = {a[29:0], 2'b0};
-      A_SHLR2: fres = {2'b0, a[31:2]};
-      A_SHLL8: fres = {a[23:0], 8'b0};
-      A_SHLR8: fres = {8'b0, a[31:8]};
-      A_SHLL16:fres = {a[15:0], 16'b0};
-      A_SHLR16:fres = {16'b0, a[31:16]};
-      A_SHPRE: fres = b[31] ? a : rev(a);
+      A_SHLL:  ft = a[31];
+      A_SHLR:  ft = a[0];
+      A_SHAR:  ft = a[0];
+      A_ROTL:  ft = a[31];
+      A_ROTR:  ft = a[0];
+      A_ROTCL: ft = a[31];
+      A_ROTCR: ft = a[0];
       default: ;
     endcase
-    res   = sel_sum ? sum[31:0] : sel_shd ? sh_res : fres;
-    res_sum = sum[31:0]; res_shd = sh_res; res_oth = fres; t_sum = st_; t_oth = ft;
+    // ... and the result: one AND-OR of the operand terms with one-hot selects (decoded from the registered opcode and the result select: early), not a
+    // tree of selects on the opcode behind the operands
+    fres = 32'd0;
+    fres = fres | ({32{rs_oth & (op == A_AND)}}   & (a & b));
+    fres = fres | ({32{rs_oth & (op == A_OR)}}    & (a | b));
+    fres = fres | ({32{rs_oth & (op == A_XOR)}}   & (a ^ b));
+    fres = fres | ({32{rs_oth & (op == A_NOT)}}   & ~b);
+    fres = fres | ({32{rs_oth & (op == A_MOV)}}   & b);
+    fres = fres | ({32{rs_oth & (op == A_EXTSB)}} & {{24{b[7]}}, b[7:0]});
+    fres = fres | ({32{rs_oth & (op == A_EXTSW)}} & {{16{b[15]}}, b[15:0]});
+    fres = fres | ({32{rs_oth & (op == A_EXTUB)}} & {24'd0, b[7:0]});
+    fres = fres | ({32{rs_oth & (op == A_EXTUW)}} & {16'd0, b[15:0]});
+    fres = fres | ({32{rs_oth & (op == A_SWAPB)}} & {b[31:16], b[7:0], b[15:8]});
+    fres = fres | ({32{rs_oth & (op == A_SWAPW)}} & {b[15:0], b[31:16]});
+    fres = fres | ({32{rs_oth & (op == A_XTRCT)}} & {b[15:0], a[31:16]});
+    fres = fres | ({32{rs_oth & (op == A_MOVT)}}  & {31'd0, t_in});
+    fres = fres | ({32{rs_oth & (op == A_SHLL)}}  & {a[30:0], 1'b0});
+    fres = fres | ({32{rs_oth & (op == A_SHLR)}}  & {1'b0, a[31:1]});
+    fres = fres | ({32{rs_oth & (op == A_SHAR)}}  & {a[31], a[31:1]});
+    fres = fres | ({32{rs_oth & (op == A_ROTL)}}  & {a[30:0], a[31]});
+    fres = fres | ({32{rs_oth & (op == A_ROTR)}}  & {a[0], a[31:1]});
+    fres = fres | ({32{rs_oth & (op == A_ROTCL)}} & {a[30:0], t_in});
+    fres = fres | ({32{rs_oth & (op == A_ROTCR)}} & {t_in, a[31:1]});
+    fres = fres | ({32{rs_oth & (op == A_SHLL2)}} & {a[29:0], 2'b0});
+    fres = fres | ({32{rs_oth & (op == A_SHLR2)}} & {2'b0, a[31:2]});
+    fres = fres | ({32{rs_oth & (op == A_SHLL8)}} & {a[23:0], 8'b0});
+    fres = fres | ({32{rs_oth & (op == A_SHLR8)}} & {8'b0, a[31:8]});
+    fres = fres | ({32{rs_oth & (op == A_SHLL16)}} & {a[15:0], 16'b0});
+    fres = fres | ({32{rs_oth & (op == A_SHLR16)}} & {16'b0, a[31:16]});
+    fres = fres | ({32{rs_oth & (op == A_SHPRE)}} & (b[31] ? a : rev(a)));
+    res   = sel_sum ? sum[31:0] : sel_shd ? sh_res : fres;     // (the group's result as the opcode picks it: fres is zero unless rs_oth)
+    res_sum = sum[31:0]; res_shd = {32{rs_shd}} & sh_res; res_oth = fres; t_sum = st_; t_oth = ft;
     t_c = sum[32]; t_v = ovf; t_dt = (a == 32'd1);
     t_d1 = (((a[31] == m_in) ? (div_sub ? ~sum[32] : sum[32]) : (div_sub ? sum[32] : ~sum[32])) == m_in);
     t_out = sel_sum ? st_ : ft;

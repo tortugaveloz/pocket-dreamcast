@@ -42,7 +42,9 @@ static int log16(i64 g) {                       // 16 log2 |g|, the mantissa's l
     return 16 * p + (int)(((p >= 4) ? (g >> (p - 4)) : (g << (4 - p))) & 15);
 }
 
-struct Vtx { int32_t x, y; uint32_t zf; int32_t u, v; uint32_t base, off; };   // x, y 20 bits (1/16 pixel); u, v 25 bits
+struct Vtx { int32_t x, y; uint32_t zf; int32_t u, v; uint32_t base, off; bool bad = false; };   // bad: a coordinate that is not a number or huge (x, y exponent >= 211, z >= 252)
+static bool badxy(uint32_t f) { return ((f >> 23) & 0xFF) >= 211; }
+static bool badz(uint32_t f) { return ((f >> 23) & 0xFF) >= 252; }   // x, y 20 bits (1/16 pixel); u, v 25 bits
 struct Setup { bool keep; bool sw; Rec isp; fm::TRec tsp; int tx0, tx1, ty0, ty1; };
 
 // culling (ISP word 28:27: 0 none, 1 small, 2 and 3 by orientation) -- unconfirmed senses, isolated here.
@@ -59,6 +61,7 @@ static bool culled(int mode, i64 d, int par) {
 static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int32_t um, int32_t vm, Setup &s) {
     Vtx v[3] = {vin[0], vin[1], vin[2]};
     s.keep = false;
+    if (v[0].bad || v[1].bad || v[2].bad) return;     // the TA drops the triangles of a vertex that is not a number (gpu_ta.sv, vbad)
     i64 d = (i64)(v[1].x - v[0].x) * (v[2].y - v[0].y) - (i64)(v[1].y - v[0].y) * (v[2].x - v[0].x);
     if (d == 0 || culled(cullmode, d, par)) return;
     s.sw = d < 0;
@@ -116,6 +119,17 @@ static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int
 }
 
 // ---- the whole TA: registers, parser, binning; writes video memory (64-bit view, byte addresses)
+#ifdef TA_SPILL
+#ifndef TA_SP_BITS
+#define TA_SP_BITS 15
+#endif
+#ifndef TA_SP_RES
+#define TA_SP_RES 4
+#endif
+#define TA_MEM_MASK 0xFFFFFF
+#else
+#define TA_MEM_MASK 0x7FFFFF
+#endif
 struct Tri { int list, blk; Setup s; int cmp, zwd, frame; };
 struct TA {
     std::vector<uint8_t> *mem = nullptr;
@@ -136,15 +150,33 @@ struct TA {
     std::vector<uint32_t> lists[5][1024];       // the blocks appended per list and tile ({ty, tx})
     long dropped = 0; int frame = 0; bool dbg = false;
 
+#ifdef TA_SPILL
+    // the spill pool (gpu_ta TA_SPILL, docs/ta-spill.md): when the game's pool is full (or, in the shared pool, given up TA_SP_RES x 256 blocks before the lists' lowest block) the records go
+    // to 2^SPB blocks outside the 8 MiB of video memory (byte addresses 0x800000 +; half of them for each picture in turn), their entries carry bit 19
+    uint32_t spn = 0; int sp_par = 0; long spilled = 0;
+    static constexpr int SPB = TA_SP_BITS;
+    uint32_t lim_i() const {
+        if (!pool()) return isp_limit >> 7;
+        int nbh = (int)((next_opb >> 13) & 0xFF) - TA_SP_RES;
+        return nbh < 0 ? 0 : (((uint32_t)nbh & 0xFF) << 8) | ((next_opb >> 5) & 0xFF);
+    }
+#endif
     void w32(uint32_t a, uint32_t v) { for (int b = 0; b < 4; b++) (*mem)[(a + b) & 0x7FFFFF] = (uint8_t)(v >> (8 * b)); }
     int tw() const { return (glob_clip & 63) + 1; }
     int th() const { return ((glob_clip >> 16) & 15) + 1; }
+    // the shared pool (gpu_ta, docs/chuchu.md): grown blocks going down and TA_OL_LIMIT = TA_ISP_LIMIT + 256 (+ up to two blocks of 128 bytes of rounding): the records and the
+    // object lists' blocks meet in the middle instead of stopping at the game's two limits
+    bool pool() const { return ((alloc >> 20) & 1) && (uint16_t)((ol_limit >> 7) - (isp_limit >> 7)) <= 2; }
     bool nomv = false;                          // the TA built with MODVOL = 0: the volume lists are taken as lists of no blocks
     int opbn_raw(int l) const { int c = (alloc >> (4 * l)) & 3; return c ? 4 << c : 0; }      // the layout of the lists' first blocks (as software sets it)
     int opbn(int l) const { return (nomv && (l == 1 || l == 3)) ? 0 : opbn_raw(l); }
     // (the vertex format of the last global parameter stays, but not its being a sprite: only seen with vertices sent
     // before any accepted global parameter)
-    void list_init() { next_opb = next_opb_init >> 2; itp = (isp_base + 127) >> 7; list = -1; nv = 0; have = 0; is_sprite = false; v_any = false; }
+    void list_init() {
+#ifdef TA_SPILL
+        spn = 0; sp_par ^= 1;
+#endif
+        next_opb = next_opb_init >> 2; itp = (isp_base + 127) >> 7; list = -1; nv = 0; have = 0; is_sprite = false; v_any = false; }
     void list_cont() { list = -1; nv = 0; have = 0; is_sprite = false; v_any = false; }
     void open(int l) {
         list = l; nv = 0; v_any = false;
@@ -160,7 +192,7 @@ struct TA {
         int n = opbn(list);
         if (left[tile] == 1) {
             uint32_t nb;                        // the new block: upwards from TA_NEXT_OPB_INIT, or downwards (TA_ALLOC_CTRL bit 20)
-            if ((alloc >> 20) & 1) { if (next_opb < n + (ol_limit >> 2)) { dropped++; return; } nb = next_opb - n; next_opb = nb; }
+            if ((alloc >> 20) & 1) { if (next_opb < n + (pool() ? (itp & 0xFFFF) << 5 : ol_limit >> 2)) { dropped++; return; } nb = next_opb - n; next_opb = nb; }
             else { if ((next_opb + n) * 4 > ol_limit) { dropped++; return; } nb = next_opb; next_opb += n; }
             w32(ptr[tile] * 4, 0x80000000u | (nb << 2)); ptr[tile] = nb; left[tile] = n;
         }
@@ -230,24 +262,38 @@ struct TA {
         x0 = std::max(s.tx0, 0); x1 = std::min(s.tx1, tw() - 1); y0 = std::max(s.ty0, 0); y1 = std::min(s.ty1, th() - 1);
         if (uc == 2) { x0 = std::max(x0, ucx0); x1 = std::min(x1, ucx1); y0 = std::max(y0, ucy0); y1 = std::min(y1, ucy1); }
         if (x0 > x1 || y0 > y1) return false;
-        if ((itp + 1) * 128 > isp_limit || itp > 0xFFFF) { dropped++; return false; }
+#ifdef TA_SPILL
+        bool sp = itp >= lim_i() || itp > 0xFFFF;
+        if (sp && spn >= (1u << SPB)) { dropped++; return false; }
+        uint32_t idx = sp ? ((uint32_t)sp_par << SPB | spn) : itp;
+        blk = sp ? (1u << 19 | idx) : idx; uint32_t a = (sp ? 0x800000u : 0u) + idx * 128;
+#else
+        if (pool() ? itp >= ((next_opb >> 5) & 0xFFFF) : (itp + 1) * 128 > isp_limit) { dropped++; return false; }
+        if (itp > 0xFFFF) { dropped++; return false; }
         blk = itp; uint32_t a = blk * 128;
+#endif
         bool any = false;
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
             if (uc == 3 && x >= ucx0 && x <= ucx1 && y >= ucy0 && y <= ucy1) continue;
             any = true;
         }
         if (!any) return false;
+#ifdef TA_SPILL
+        if (sp) { spn++; spilled++; } else itp++;
+        Rec &r = s.isp; r.tag = (sp ? 1u << 18 : 0u) | idx * 4 + 1;
+#else
         itp++;
-        Rec &r = s.isp; r.tag = blk * 4 + 1; r.cmp = isp >> 29; r.zwd = (isp >> 26) & 1;
+        Rec &r = s.isp; r.tag = blk * 4 + 1;
+#endif
+        r.cmp = isp >> 29; r.zwd = (isp >> 26) & 1;
         uint64_t iw[4] = {0, 0, 0, 0};
         auto put = [&](int lo, int n, uint64_t v) { for (int b = 0; b < n; b++) if ((v >> b) & 1) iw[(lo + b) >> 6] |= 1ull << ((lo + b) & 63); };
         for (int i = 0; i < 3; i++) { put(40 * i, 20, r.x[i] & 0xFFFFF); put(40 * i + 20, 20, r.y[i] & 0xFFFFF); }
         put(120, 3, r.bias[0] | r.bias[1] << 1 | r.bias[2] << 2); put(123, 8, r.ze); put(131, 32, r.z0);
         put(163, 34, r.dzx & 0x3FFFFFFFFull); put(197, 34, r.dzy & 0x3FFFFFFFFull); put(231, 3, r.cmp); put(234, 1, r.zwd);
         uint64_t tb[12]; fm::pack(s.tsp, tb);
-        for (int i = 0; i < 4; i++) for (int k = 0; k < 8; k++) (*mem)[(a + i * 8 + k) & 0x7FFFFF] = (uint8_t)(iw[i] >> (8 * k));
-        if (!mv) for (int i = 0; i < 12; i++) for (int k = 0; k < 8; k++) (*mem)[(a + 32 + i * 8 + k) & 0x7FFFFF] = (uint8_t)(tb[i] >> (8 * k));
+        for (int i = 0; i < 4; i++) for (int k = 0; k < 8; k++) (*mem)[(a + i * 8 + k) & TA_MEM_MASK] = (uint8_t)(iw[i] >> (8 * k));
+        if (!mv) for (int i = 0; i < 12; i++) for (int k = 0; k < 8; k++) (*mem)[(a + 32 + i * 8 + k) & TA_MEM_MASK] = (uint8_t)(tb[i] >> (8 * k));
         tris.push_back({list, (int)blk, s, r.cmp, r.zwd, frame});
         return true;
     }
@@ -291,7 +337,7 @@ struct TA {
             Vtx q[4];
             for (int k = 0; k < 4; k++) {
                 q[k].x = (int32_t)f2i_sat(w[1 + 3 * k], 4, 20); q[k].y = (int32_t)f2i_sat(w[2 + 3 * k], 4, 20);
-                q[k].zf = k < 3 ? w[3 + 3 * k] : 0; q[k].u = q[k].v = 0; q[k].base = spr_base; q[k].off = (((pcw >> 3) & 1) && ((pcw >> 2) & 1)) ? spr_off : 0;
+                q[k].zf = k < 3 ? w[3 + 3 * k] : 0; q[k].bad = badxy(w[1 + 3 * k]) || badxy(w[2 + 3 * k]) || (k < 3 && badz(w[3 + 3 * k])); q[k].u = q[k].v = 0; q[k].base = spr_base; q[k].off = (((pcw >> 3) & 1) && ((pcw >> 2) & 1)) ? spr_off : 0;
             }
             if (mv) { for (auto &x : q) x.base = x.off = 0; emit(q, 0, -1, -1); return; }
             if ((pcw >> 3) & 1) for (int k = 0; k < 3; k++) { q[k].u = uvfix(w[13 + k] & 0xFFFF0000u, false); q[k].v = uvfix(w[13 + k] << 16, true); }
@@ -306,7 +352,7 @@ struct TA {
             return;
         }
         Vtx v{}; int ct = (pcw >> 4) & 3; bool texb = (pcw >> 3) & 1, vol = (pcw >> 6) & 1;
-        v.x = (int32_t)f2i_sat(w[1], 4, 20); v.y = (int32_t)f2i_sat(w[2], 4, 20); v.zf = w[3];
+        v.x = (int32_t)f2i_sat(w[1], 4, 20); v.y = (int32_t)f2i_sat(w[2], 4, 20); v.zf = w[3]; v.bad = badxy(w[1]) || badxy(w[2]) || badz(w[3]);
         if (texb) {
             if (pcw & 1) { v.u = uvfix(w[4] & 0xFFFF0000u, false); v.v = uvfix(w[4] << 16, true); }
             else { v.u = uvfix(w[4], false); v.v = uvfix(w[5], true); }
