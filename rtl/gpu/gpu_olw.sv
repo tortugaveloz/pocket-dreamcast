@@ -79,7 +79,7 @@ module gpu_olw #(
     input  logic        pt_more
 );
     typedef enum logic [4:0] {W_IDLE, W_BREQ, W_BDAT, W_RREQ, W_RDAT, W_TILE, W_PASS, W_LREQ, W_LDAT, W_ENTRY, W_TREQ, W_TDAT, W_TRI,
-                              W_END, W_WAIT, W_PTW, W_SWP, W_LK, W_LK2, W_H0, W_H1, W_H2, W_H3, W_H4} st_t;
+                              W_END, W_WAIT, W_PTW, W_SWP, W_LK, W_LK2, W_H0, W_H1, W_H2, W_H3, W_H4, W_LRD} st_t;
     st_t         st;
     logic [22:0] rp;                            // the region entry
     logic [31:0] rw [8];                        // the 32 bytes read from the entry's 8-byte-aligned start
@@ -89,8 +89,11 @@ module gpu_olw #(
     logic        mvl;                           // the opaque pass is in its modifier-volume list
     logic        last_t;                        // the region entry's last-tile bit
     logic [22:2] lp, lstart;                    // list pointer (word), the list's start (for another layer)
-    logic [31:0] lw [8];                        // the list block
-    logic [2:0]  li;
+    // the list block: 8 words in a block RAM (four 64-bit beats), the entry at li read a clock ahead (li_n is li's next value; the RAM's word is
+    // the entry when li has taken it). W_LRD: the block's last beat (words 6, 7) is written at the edge that ends W_LDAT, so an entry in it is read in the clock after (the other words were in the RAM before)
+    logic [2:0]  li, li_n;
+    logic        li0_q;
+    logic [63:0] lq;
     logic [15:0] blk;
 `ifdef TA_SPILL
     logic        bsp;                           // the record is in the spill pool, outside the game's video memory (entry bit 19; docs/ta-spill.md)
@@ -130,6 +133,7 @@ module gpu_olw #(
     logic [63:0] cd_q;
     logic [5:0]  ct_ra;
     logic [CTW-1:0] ct0_q, ct1_q;                       // {valid, block[15:6]}: the set is block[5:0] ^ block[11:6], so the low six bits follow from the set and the rest
+    wire  [31:0] lq_e = li0_q ? lq[63:32] : lq[31:0];     // the list block's word at li
     wire         cfill = RCACHE && st == W_TDAT && vm_valid;
     wire         ctag_w = RCACHE && st == W_TDAT && vm_valid && vm_last;
     wire         cswp = st == W_SWP;
@@ -137,6 +141,14 @@ module gpu_olw #(
     gpu_sdpram #(.W(CTW), .D(64)) u_ct0 (.clk, .we(cswp || (ctag_w && !cvic)), .wa(cswp ? csw : cset), .wd(cswp ? '0 : {1'b1, ctag_k}), .ra(ct_ra), .q(ct0_q));
     gpu_sdpram #(.W(CTW), .D(64)) u_ct1 (.clk, .we(cswp || (ctag_w && cvic)), .wa(cswp ? csw : cset), .wd(cswp ? '0 : {1'b1, ctag_k}), .ra(ct_ra), .q(ct1_q));
     wire         chit0 = ct0_q[CTW-1] && ct0_q[CTW-2:0] == ctag_k, chit1 = ct1_q[CTW-1] && ct1_q[CTW-2:0] == ctag_k;
+    gpu_sdpram_m #(.W(64), .D(4)) u_lw (.clk, .we(st == W_LDAT && vm_valid), .wa(bc), .wd(vm_data), .ra(li_n[2:1]), .q(lq));
+    always_comb begin
+        li_n = li;
+        if (st == W_LREQ && vm_ready) li_n = lp[4:2];
+        else if (st == W_TRI) li_n = li + 1'b1;
+        else if (st == W_ENTRY && MODVOL && lq_e[31:30] == 2'b00 && lq_e[16] && !cmd_v) li_n = li + 1'b1;
+    end
+    always_ff @(posedge clk) begin li <= li_n; li0_q <= li_n[0]; end
     assign vm_req   = st == W_BREQ || st == W_RREQ || st == W_LREQ || st == W_TREQ;                              // (no longer taken back: the entry waits for the buffer before it asks)
     assign vm_burst = st != W_RREQ && st != W_BREQ;
     always_comb begin
@@ -192,21 +204,21 @@ module gpu_olw #(
                     if (p[31]) st <= W_END;
                     else begin lp <= p[22:2]; lstart <= p[22:2]; st <= W_LREQ; end
                 end
-                W_LREQ: if (vm_ready) begin bc <= '0; li <= lp[4:2]; st <= W_LDAT; end
+                W_LREQ: if (vm_ready) begin bc <= '0; st <= W_LDAT; end
                 W_LDAT: if (vm_valid) begin
-                    lw[{bc, 1'b0}] <= vm_data[31:0]; lw[{bc, 1'b1}] <= vm_data[63:32];
                     bc <= bc + 1'b1;
-                    if (vm_last) st <= W_ENTRY;
+                    if (vm_last) st <= li[2:1] == 2'd3 ? W_LRD : W_ENTRY;
                 end
+                W_LRD: st <= W_ENTRY;
                 W_ENTRY: begin
-                    logic [31:0] e; e = lw[li];
+                    logic [31:0] e; e = lq_e;
 `ifdef TA_SPILL
                     bsp <= e[19];                                           // (the entry's pool: bit 19 set = the spill pool; it is only used once blk is)
 `endif
                     if (MODVOL && e[31:30] == 2'b00 && e[16]) begin          // a volume's end without a triangle
                         if (!cmd_v) begin
                             cmd_v <= 1'b1; cmd_op <= 2'd2; cmd_mv <= 1'b1; cmd_void <= 1'b1; cmd_cmp <= {1'b0, e[18:17]};
-                            li <= li + 1'b1; lp <= lp + 1'b1;
+                            lp <= lp + 1'b1;
                             if (li == 3'd7) st <= W_LREQ;
                         end
                     end
@@ -240,7 +252,7 @@ module gpu_olw #(
 `else
                     cmd_tag <= {6'd0, blk, 2'b01};
 `endif
-                    li <= li + 1'b1; lp <= lp + 1'b1;
+                    lp <= lp + 1'b1;
                     st <= (li == 3'd7) ? W_LREQ : W_ENTRY;
                 end
                 W_END: if (!cmd_v) begin
