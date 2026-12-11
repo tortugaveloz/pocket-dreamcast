@@ -69,9 +69,9 @@ sound RAM (bank 3) and is not touched.
   full); `make ta`, `make tan` PASS.
 * `tools/gpu_mutations.txt`, 8 mutations of the spill (`ta_spill_*`: the flag stuck, the entry's bit missing, the spill never used, never full, the parity, the counter, the reserve): 12 of 12
   caught (with the 4 of the pool).
-* `tools/spill_check.sh` with `MUT`: the walker's `bsp` stuck at 0 (571 pixels), the front's tag without bit 18 (833), `dc_vmem`'s bit 21 dropped on the short and on the long write (571, 1,578)
-  are caught on stage 1; the record cache's tag without the spill bit is **not** (the game's blocks 0x200 .. of this layout never share a cache tag with spill blocks 0 .. 150; the bit is for layouts
-  that put the records low).
+* `tools/spill_check.sh` with `MUT` (stage 1, snapshot 88; with the 128 KB reserve 800 of its records are in the spill pool): the walker's `bsp` stuck at 0 (35,255 pixels), the front's tag without
+  bit 18 (36,646), `dc_vmem`'s bit 21 dropped on the short and on the long write (35,255, 44,814) are caught; the record cache's tag without the spill bit is **not** (0 pixels, also with the
+  odd picture parity: a spill block and a game block of the same number would have to be listed by the same tile; the bit is for layouts where that happens).
 * `sim/mem` `tb_vmem`: a long write at 0x800400 and another at 0x000400 read back apart (a mutation of `dc_vmem`'s long write is caught); PASS.
 * `tools/regress.sh quick`: REGRESSION PASS. The CPU is untouched.
 
