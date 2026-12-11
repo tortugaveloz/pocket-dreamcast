@@ -168,11 +168,13 @@ module isp_tile #(
     //   c0  the three comparisons of x and of y           c1  the covered pixel range (min + 7) >> 4 .. (max - 8) >> 4
     //   c2  clamped to the tile, segment-aligned           then five sums of two products, one a clock, on two
     //   multipliers of 21 x 22 bits: the three edges (a = ya - yb, b = xb - xa, at the box's first sample), then the
-    //   depth plane's low and high halves (dzx, dzy split at bit 17). A triangle every 9 clocks at most; the walker's
-    //   input (RO) is built in place and the next triangle's products start when the walker has taken it.
+    //   depth plane's low and high halves (dzx, dzy split at bit 17). The products' results (the edge and depth values at the
+    //   box's first sample) go to RO, built in place. P0 keeps the triangle until the walker has taken RO: the walker's
+    //   steps (the edges' a and b), depth plane (ze, dzx, dzy), tag and box are loaded from P0 at that edge, so RO holds only
+    //   the values. The next triangle comes into P0 then (a triangle's setup is 13 clocks from there to its RO; docs/isp-copies.md).
     // =====================================================================================================
     localparam int MW = 8 + 32 + 34 + 34 + 24 + 3 + 1;     // ze, z0, dzx, dzy, tag, cmp, zwd
-    logic p0_v, p0_mv, ro_mv;
+    logic p0_v, p0_mv;
     logic signed [19:0] p0_x [3], p0_y [3];
     logic [2:0]  p0_bias;
     logic [MW-1:0] p0_meta;
@@ -181,7 +183,7 @@ module isp_tile #(
     wire [33:0] mi_dzx = p0_meta[MW-41 -: 34];
     wire [33:0] mi_dzy = p0_meta[MW-75 -: 34];
 
-    logic [1:0]  cst;                           // 0: comparisons, 1: range, 2: clamp, 3: products
+    logic [2:0]  cst;                           // 0: comparisons, 1: range, 2: clamp, 3: products to issue, 4: issued (P0 stays until the walker has taken the triangle)
     logic [2:0]  ltx, lty;                      // {v1 < v2, v0 < v2, v0 < v1}
     logic signed [15:0] ix0, ix1, iy0, iy1;
     logic [SW-1:0] bseg0, bseg1;
@@ -189,7 +191,7 @@ module isp_tile #(
     logic [15:0] bsx, bsy;
     logic        issuing;
     logic [2:0]  k;                             // 0-2 edges, 3 depth low half, 4 depth high half
-    logic        ro_v, ro_busy, ro_take;
+    logic        ro_v, ro_take;
     assign p0_free = !p0_v;
 
     function automatic logic signed [19:0] sel_min(input logic signed [19:0] v [3], input logic [2:0] lt);
@@ -214,7 +216,7 @@ module isp_tile #(
     end
     // the clamped box is empty (c_x0 > c_x1 or c_y0 > c_y1), written from the box and the tile without the clamps in series
     wire c_empty = (ix0 > ix1) || (ix0 > tx0 + 16'sd31) || (ix1 < tx0) || (iy0 > iy1) || (iy0 > ty0 + 16'sd31) || (iy1 < ty0);
-    wire start   = p0_v && cst == 2'd3 && !issuing && !ro_busy;    // the products begin
+    wire start   = p0_v && cst == 3'd3 && !issuing;    // the products begin
     wire p0_done = issuing && k == 3'd4;
 
     always_ff @(posedge clk) begin
@@ -222,7 +224,7 @@ module isp_tile #(
             p0_v <= 1'b0; cst <= '0; issuing <= 1'b0; k <= '0;
         end else begin
             if (tri_acc) begin
-                p0_v <= !(in_mv && (in_void || !MODVOL)); cst <= 2'd0;      // MODVOL = 0: the modifier volumes' triangles are dropped
+                p0_v <= !(in_mv && (in_void || !MODVOL)); cst <= 3'd0;      // MODVOL = 0: the modifier volumes' triangles are dropped
                 p0_bias <= in_bias; p0_mv <= in_mv && MODVOL && !kind;
                 p0_x[0] <= in_x0; p0_y[0] <= in_y0; p0_x[1] <= in_x1; p0_y[1] <= in_y1; p0_x[2] <= in_x2; p0_y[2] <= in_y2;
                 p0_meta <= {in_ze, in_z0, in_dzx, in_dzy, in_tag, in_cmp, in_zwd};
@@ -230,29 +232,37 @@ module isp_tile #(
                 2'd0: begin
                     ltx <= {p0_x[1] < p0_x[2], p0_x[0] < p0_x[2], p0_x[0] < p0_x[1]};
                     lty <= {p0_y[1] < p0_y[2], p0_y[0] < p0_y[2], p0_y[0] < p0_y[1]};
-                    cst <= 2'd1;
+                    cst <= 3'd1;
                 end
                 2'd1: begin
                     ix0 <= 16'((21'(sel_min(p0_x, ltx)) + 21'sd7) >>> 4);
                     ix1 <= 16'((21'(sel_max(p0_x, ltx)) - 21'sd8) >>> 4);
                     iy0 <= 16'((21'(sel_min(p0_y, lty)) + 21'sd7) >>> 4);
                     iy1 <= 16'((21'(sel_max(p0_y, lty)) - 21'sd8) >>> 4);
-                    cst <= 2'd2;
+                    cst <= 3'd2;
                 end
                 2'd2: begin
                     bseg0 <= c_x0[4:LG]; bseg1 <= c_x1[4:LG]; bby0 <= c_y0[4:0]; bby1 <= c_y1[4:0];
                     bsx <= {c_x0[11:0] & ~LM, 4'd8};          // first sample of the box, segment-aligned
                     bsy <= {c_y0[11:0], 4'd8};
-                    if (c_empty) p0_v <= 1'b0; else cst <= 2'd3;
+                    if (c_empty) p0_v <= 1'b0; else cst <= 3'd3;
                 end
                 default: ;
             endcase
             if (start) begin issuing <= 1'b1; k <= 3'd1; end
             else if (issuing) begin
                 k <= (k == 3'd4) ? 3'd0 : k + 1'b1;               // (k is 0 whenever nothing is issued: the first step needs no select on `start`)
-                if (k == 3'd4) begin issuing <= 1'b0; p0_v <= 1'b0; end
+                if (k == 3'd4) begin issuing <= 1'b0; cst <= 3'd4; end
             end
+            if (ro_take) p0_v <= 1'b0;                  // the walker has the triangle: P0's fields (the steps, the depth plane, the tag) were read at the same edge
         end
+    end
+
+    // ---- the edges' steps, from P0's vertices: a = ya - yb, b = xb - xa (1/16 pixel units); the multipliers' operands and the walker's steps
+    logic signed [20:0] st_a [3], st_b [3];
+    always_comb for (int e = 0; e < 3; e++) begin
+        st_a[e] = 21'(p0_y[e]) - 21'(p0_y[e == 2 ? 0 : e + 1]);
+        st_b[e] = 21'(p0_x[e == 2 ? 0 : e + 1]) - 21'(p0_x[e]);
     end
 
     // ---- the products
@@ -266,10 +276,6 @@ module isp_tile #(
 
     logic signed [EE-1:0] ro_e [3];
     logic signed [EW-1:0] ro_z;
-    logic signed [20:0] ro_ea [3], ro_eb [3];
-    logic [SW-1:0] ro_seg0, ro_seg1;
-    logic [4:0]  ro_by0, ro_by1;
-    logic [MW-1:0] ro_meta;
 
     // an edge value beyond +-2^30 has the same sign over the whole tile (the walk adds less than 2^30: see EE)
     function automatic logic signed [EE-1:0] sat_e(input logic signed [44:0] v);
@@ -279,7 +285,7 @@ module isp_tile #(
     endfunction
 
     always_ff @(posedge clk) begin
-        if (rst) begin m0_v <= 1'b0; m1_v <= 1'b0; m2_v <= 1'b0; ro_v <= 1'b0; ro_busy <= 1'b0; end
+        if (rst) begin m0_v <= 1'b0; m1_v <= 1'b0; m2_v <= 1'b0; ro_v <= 1'b0; end
         else begin
             m0_v <= start || issuing;
             m0_k <= k;
@@ -300,14 +306,8 @@ module isp_tile #(
                         m0_add <= '0;
                     end
                     default: begin
-                        logic [1:0] e1; e1 = (kk == 3'd2) ? 2'd0 : 2'(kk + 1);
-                        m0_a1 <= 21'(p0_y[kk[1:0]]) - 21'(p0_y[e1]);
-                        m0_a2 <= 21'(p0_x[e1]) - 21'(p0_x[kk[1:0]]);
-                        // the edge's steps (the same differences) go straight to RO: it is free from `start` until the walker has taken the triangle
-                        if (start || issuing) begin
-                            ro_ea[kk[1:0]] <= 21'(p0_y[kk[1:0]]) - 21'(p0_y[e1]);
-                            ro_eb[kk[1:0]] <= 21'(p0_x[e1]) - 21'(p0_x[kk[1:0]]);
-                        end
+                        m0_a1 <= st_a[kk[1:0]];
+                        m0_a2 <= st_b[kk[1:0]];
                         m0_b1 <= 22'($signed({1'b0, bsx})) - 22'(p0_x[kk[1:0]]);
                         m0_b2 <= 22'($signed({1'b0, bsy})) - 22'(p0_y[kk[1:0]]);
                         m0_add <= p0_bias[kk[1:0]] ? -38'sd1 : 38'sd0;
@@ -319,10 +319,6 @@ module isp_tile #(
             m1_p2 <= m0_a2 * m0_b2;
             m2_v <= m1_v; m2_k <= m1_k;
             m2_s <= 45'(m1_p1) + 45'(m1_p2) + 45'(m1_add);
-            if (start) begin
-                ro_busy <= 1'b1;
-                ro_seg0 <= bseg0; ro_seg1 <= bseg1; ro_by0 <= bby0; ro_by1 <= bby1; ro_meta <= p0_meta; ro_mv <= p0_mv;
-            end
             if (m2_v) case (m2_k)
                 3'd3: ro_z <= EW'(m2_s >>> 4);      // the depth's low-half sum / 16 (its low four bits are never used), waiting in ro_z for the high half
                 3'd4: begin
@@ -335,7 +331,7 @@ module isp_tile #(
                     ro_e[m2_k[1:0]] <= sat_e(m2_s);
                 end
             endcase
-            if (ro_take) begin ro_v <= 1'b0; ro_busy <= 1'b0; end
+            if (ro_take) ro_v <= 1'b0;
         end
     end
 
@@ -401,7 +397,7 @@ module isp_tile #(
     // segment (if it issues), S2 S1's, S3 S2's. Each candidate is compared at once and the walker's own decision picks the result.
     // (A punch-through pixel (cm_valid) never meets a walk: they come after the pass's END, the next command waits for the last of them and
     // the next pass for the empty pipeline; hz_q may be wrong while the walker is idle, never while it walks: the check below.)
-    wire [AW-1:0] wa_a = {ro_by0, ro_seg0}, wa_b = {w_y + 1'b1, w_seg0}, wa_c = {w_y, w_seg + 1'b1};
+    wire [AW-1:0] wa_a = {bby0, bseg0}, wa_b = {w_y + 1'b1, w_seg0}, wa_c = {w_y, w_seg + 1'b1};
     wire hn_a = (w_iss && w_a == wa_a) || (s1_v && s1_a == wa_a) || (s2_v && s2_a == wa_a);
     wire hn_b = (s1_v && s1_a == wa_b) || (s2_v && s2_a == wa_b);             // (a different row from this segment's)
     wire hn_c = (s1_v && s1_a == wa_c) || (s2_v && s2_a == wa_c);             // (the segment after this one)
@@ -409,8 +405,8 @@ module isp_tile #(
     always_ff @(posedge clk) begin
         if (rst) hz_q <= 1'b0;
         else hz_q <= ro_take ? hn_a : !w_adv ? hn_d : (SKIP && w_rdone) ? hn_b : hn_c;
-        re_q <= ro_take ? ro_seg0 == ro_seg1 : !w_adv ? re_q : w_rdone ? w_seg0 == w_seg1 : w_seg + 1'b1 == w_seg1;
-        yl_q <= ro_take ? ro_by0 == ro_by1   : !w_adv ? yl_q : w_rdone ? w_y + 1'b1 == w_y1 : yl_q;
+        re_q <= ro_take ? bseg0 == bseg1 : !w_adv ? re_q : w_rdone ? w_seg0 == w_seg1 : w_seg + 1'b1 == w_seg1;
+        yl_q <= ro_take ? bby0 == bby1     : !w_adv ? yl_q : w_rdone ? w_y + 1'b1 == w_y1 : yl_q;
     end
 `ifndef SYNTHESIS
     always_ff @(posedge clk) if (SKIP && !rst && w_v && (re_q != w_rowend_c || yl_q != (w_y == w_y1)))
@@ -422,15 +418,16 @@ module isp_tile #(
         if (rst) w_v <= 1'b0;
         else if (ro_take) begin
             w_v <= 1'b1; w_dir <= 1'b0;
-            w_y <= ro_by0; w_y1 <= ro_by1; w_seg <= ro_seg0; w_seg0 <= ro_seg0; w_seg1 <= ro_seg1;
+            w_y <= bby0; w_y1 <= bby1; w_seg <= bseg0; w_seg0 <= bseg0; w_seg1 <= bseg1;
             w_e <= ro_e; w_z <= ro_z; rs_e <= ro_e; rs_z <= ro_z;
-            for (int e = 0; e < 3; e++) begin w_edx[e] <= {ro_ea[e], 4'b0}; w_edy[e] <= {ro_eb[e], 4'b0}; end
-            {w_ze, w_dzx, w_dzy, w_tag, w_cmp, w_zwd} <= {ro_meta[MW-1 -: 8], ro_meta[MW-41 -: 34], ro_meta[MW-75 -: 34],
-                                                          ro_meta[27:4], ro_meta[3:1], ro_meta[0]};
+            // the edges' steps: the differences of P0's vertices (the same ones that feed the multipliers' operands), in 1/16 pixel units
+            for (int e = 0; e < 3; e++) begin w_edx[e] <= {st_a[e], 4'b0}; w_edy[e] <= {st_b[e], 4'b0}; end
+            {w_ze, w_dzx, w_dzy, w_tag, w_cmp, w_zwd} <= {p0_meta[MW-1 -: 8], p0_meta[MW-41 -: 34], p0_meta[MW-75 -: 34],
+                                                          p0_meta[27:4], p0_meta[3:1], p0_meta[0]};
             // a volume's face counts where it is at or in front of the pixel's depth (compare mode 6); its compare
             // field is the volume instruction
-            w_mv <= ro_mv;
-            if (ro_mv) w_cmp <= 3'd6;
+            w_mv <= p0_mv;
+            if (p0_mv) w_cmp <= 3'd6;
         end else if (w_adv) begin
             if (w_last) w_v <= 1'b0;
             else if (SKIP && w_rdone) begin
@@ -683,6 +680,6 @@ module isp_tile #(
         assign tsp_hit[i]          = tq_r[63:55] == ps[tsp_set_rr];
     end endgenerate
 
-    assign pipe_idle = !p0_v && !issuing && !m0_v && !m1_v && !m2_v && !ro_busy && !w_v && !s1_v && !s2_v && !s3_v && !s4_v;
+    assign pipe_idle = !p0_v && !issuing && !m0_v && !m1_v && !m2_v && !w_v && !s1_v && !s2_v && !s3_v && !s4_v;
     assign idle = pipe_idle && !sweeping && !cmb_pend;
 endmodule

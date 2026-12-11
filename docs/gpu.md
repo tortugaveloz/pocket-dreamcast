@@ -243,9 +243,11 @@ reads that set (`tsp_set`, `tsp_addr`: L pixels a read, one clock of latency: ta
 
 Sequenced on the registers that took the command (P0), one triangle at a time: c0 the three comparisons of x and of y,
 c1 the covered pixel range, c2 the clamp to the tile, then five sums of two products, one a clock, on two 21 x 22 multipliers
-(2 DSP blocks): the three edges, then the depth plane's low and high halves (dzx, dzy split at bit 17). The record for the
-walker (RO) is built in place; the next triangle's products start when the walker has taken it, so a triangle-tile pair
-costs at least about 9 clocks (the first version's five-stage pipeline: about 5; it cost 280 ALMs, 1,100 registers and 4 DSP
+(2 DSP blocks): the three edges, then the depth plane's low and high halves (dzx, dzy split at bit 17). The values for the
+walker (RO: the edge and depth values at the box's first sample) are built in place; P0 keeps the triangle until the walker has taken
+them, and the walker's steps (the differences of P0's vertices), depth plane, tag and box are loaded from P0 at that edge (docs/isp-copies.md:
+no second copy of them in RO). The next triangle comes into P0 then, so a triangle-tile pair costs at least about 13 clocks (9 when RO
+held a copy of everything; the first version's five-stage pipeline: about 5; it cost 280 ALMs, 1,100 registers and 4 DSP
 blocks more). The box: (covered pixel columns `(min + 7) >> 4 .. (max - 8) >> 4`, pixel centres at
 16 i + 8 sixteenths), clamped to the tile and aligned to L; the edge coefficients (a = y_a - y_b, b = x_b - x_a); the
 differences from the box's first sample to the vertices. Then four sums of two products (three edges, depth), one a clock
