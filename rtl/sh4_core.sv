@@ -971,27 +971,47 @@ module sh4_core
   logic dec_take_nx, dq_load_nx;
   assign dec_take_nx = ~dt_r & (dtn0 | (dtn1 & ~irq_hold & ~stall));
   assign dq_load_nx  = ~fe_redir & (dql0 | (dql1 & ~irq_hold & ~stall));
-  // the queue count for both values of the (late) response flag, selected last
-  // ... and for both values of 'iss' (where no redirect or exception start is acting: the branch that updates qc)
+  // the queue count: the four candidates from registers (the response's offset, pzw), the late terms (the response flag, iss, the decode's last step) only choose.
+  // qk_*: stays (+ the response's halfwords, + pzw); qd_*: one leaves. Written as lookups on qc, pzw and the offset (no "- 1" of an expression: the mapper
+  // turned "late ? x - 1 : x" into a chain of four LUTs behind d_last)
   assign fp_sz_d = fp_sz; assign sz_ok = 1'b1;
-  logic dt_base, dc_i0, dc_i1;  logic [QB:0] qc_00, qc_01, qc_10, qc_11;      // qc_<response><iss>
+  logic dt_base;
   assign dt_base = dq_v & ~srw_pend & sz_ok & ~x_busy & ~rp_fe & ~rp_v;
-  assign dc_i0 = ~dq_v | (dt_base & ~ib0.v & d_last);
-  assign dc_i1 = ~dq_v | (dt_base & d_last);
-  // (the count with and without the instruction leaving DQ, formed apart: dc_i0 / dc_i1 are late - the decode of the micro-op's last step -
-  //  and only choose between the two sums)
-  wire [QB:0] qn_k = qc + (QB+1)'(pzw), qn_d = qc - (QB+1)'(1) + (QB+1)'(pzw);                     // no response: stays / one leaves
-  wire [QB:0] qr_k = qc + (QB+1)'(3'd4 - off_r) + (QB+1)'(pzw), qr_d = qr_k - (QB+1)'(1);       // a response: stays / one leaves
-  assign qc_00 = ((qc != '0) & dc_i0) ? qn_d : qn_k;
-  assign qc_01 = ((qc != '0) & dc_i1) ? qn_d : qn_k;
-  assign qc_10 = (((qc != '0) | ~pzw) & dc_i0) ? qr_d : qr_k;
-  assign qc_11 = (((qc != '0) | ~pzw) & dc_i1) ? qr_d : qr_k;
+  logic [QB:0] qk_n, qd_n, qk_r, qd_r;          // no response: stays / one leaves; a response: stays / one leaves
+  always_comb begin
+    qk_n = pzw ? (qc + (QB+1)'(1)) : qc;
+    qd_n = pzw ? qc : (qc - (QB+1)'(1));
+    case ({pzw, off_r[1:0]})                    // qc + (4 - off) + pzw
+      3'd0: qk_r = qc + (QB+1)'(4);  3'd1: qk_r = qc + (QB+1)'(3);  3'd2: qk_r = qc + (QB+1)'(2);  3'd3: qk_r = qc + (QB+1)'(1);
+      3'd4: qk_r = qc + (QB+1)'(5);  3'd5: qk_r = qc + (QB+1)'(4);  3'd6: qk_r = qc + (QB+1)'(3);  default: qk_r = qc + (QB+1)'(2);
+    endcase
+    case ({pzw, off_r[1:0]})                    // qc + (4 - off) + pzw - 1
+      3'd0: qd_r = qc + (QB+1)'(3);  3'd1: qd_r = qc + (QB+1)'(2);  3'd2: qd_r = qc + (QB+1)'(1);  3'd3: qd_r = qc;
+      3'd4: qd_r = qc + (QB+1)'(4);  3'd5: qd_r = qc + (QB+1)'(3);  3'd6: qd_r = qc + (QB+1)'(2);  default: qd_r = qc + (QB+1)'(1);
+    endcase
+  end
+  // one leaves (the queue's head moves on) when the issue / DEC takes the last micro-op of DQ's instruction and the queue has a halfword for it (qc != 0, or the
+  // response's first one: not with a pzw ahead of it). d_last (the decode of DQ's opcode and step: three LUT levels from dq_ir / dstep) is the latest term:
+  // the next count is formed for both of its values, d_last chooses
+  wire qc_nz   = (qc != '0);
+  wire qc_resp = if_rvalid & (f_stale == 3'd0);
+  wire [QB:0] qc_nx_k = qc_resp ? qk_r : qk_n;     // (nothing leaves)
+  wire [QB:0] qc_nx_d = qc_resp ? qd_r : qd_n;     // (one leaves)
+  wire qc_ok   = qc_resp ? (qc_nz | ~pzw) : qc_nz;
+  wire dc_q0 = ~dq_v;                              // (dc_i0 / dc_i1 for d_last = 0 ...)
+  wire dc_q1 = ~dq_v | dt_base;
+  wire dc_q2 = ~dq_v | (dt_base & ~ib0.v);         // (... dc_i0 for d_last = 1; dc_i1 for d_last = 1 is dc_q1)
+  wire lv_l0 = qc_ok & dc_q0;                      // d_last = 0: dc_i0 = dc_i1 = ~dq_v
+  wire lv_l1 = qc_ok & (iss ? dc_q1 : dc_q2);      // d_last = 1
+  (* keep *) wire [QB:0] qc_nx_l0 = lv_l0 ? qc_nx_d : qc_nx_k;
+  (* keep *) wire [QB:0] qc_nx_l1 = lv_l1 ? qc_nx_d : qc_nx_k;
+  wire [QB:0] qc_nx = d_last ? qc_nx_l1 : qc_nx_l0;
 `ifdef VERILATOR
   logic x_start_q; always_ff @(posedge clk) x_start_q <= x_start | rp_v;
   always_ff @(posedge clk) if (!rst_any && !x_start_q && ib0.v && ib0.h_shd && (((m_p1.en & (m_p1.idx == ib0.pb)) | (ex_w0 & (e.pw0 == ib0.pb))) != ((m_p1.en & shd_a_q) | shd_b_q))) $error("shift-amount hazard registers disagree");
   always_ff @(posedge clk) if (!rst_any && !x_start_q && ib0.v && (e_ldw & ((u.use_a && ib0.pa == e_ldi) | (u.use_b && ib0.pb == e_ldi) | (u.use_r0 && ib0.pr == e_ldi))) != hz_ld_q) $error("load-use hazard register disagrees");
   always_ff @(posedge clk) if (!rst_any && !x_start && !fe_redir &&
-      ((resp_ok ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00)) != qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw)))
+      (qc_nx != qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw)))
     $error("queue count candidates disagree");
 `endif
   function automatic logic dly_of(input logic [15:0] x);      // delayed branch (flat from the opcode)
@@ -1192,7 +1212,7 @@ module sh4_core
           if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
           qh <= qh + QB'(dq_load_nx); if (dq_load_nx) fpc <= fpc + 32'd2;
           // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
-          qc <= (if_rvalid & (f_stale == 3'd0)) ? (iss ? qc_11 : qc_10) : (iss ? qc_01 : qc_00);
+          qc <= qc_nx;
 
           qt <= (if_rvalid & (f_stale == 3'd0)) ? qt_enq : qt_pz;
           if (pz_pend) pz_pend <= 1'b0;
