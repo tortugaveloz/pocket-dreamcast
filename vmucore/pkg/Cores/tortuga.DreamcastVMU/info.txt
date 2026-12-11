@@ -1,0 +1,20 @@
+Pocket Dreamcast VMU: the Visual Memory Unit of a Dreamcast game, on its own.
+
+You need the VMU's firmware: a 64 KiB file, the ROM of the VMU's LC86 chip, as
+  /Assets/dreamcast/common/vmu_bios.bin
+(it is not included; see docs/vmucore.md of the repository).
+
+Pick a game in the Game slot: the .json files of /Assets/dreamcast/tortuga.DreamcastVMU/.
+They are the Dreamcast core's own game files: copy them (only the .json files)
+from /Assets/dreamcast/tortuga.Dreamcast/. The memory card of the game is
+/Saves/dreamcast/common/<game>.vmu (the same file as the Dreamcast core's; the game's
+.json must name it: {"id": 21, "filename": "<game>.vmu"}, see tools/add_card_slot.py); it is created empty if there is none.
+
+VMU games (.vms): tools/make_vms_json.py (in the repository) writes a small .json
+for each .vms of a folder: put them in /Assets/dreamcast/tortuga.DreamcastVMU/VMU/
+and the games in /Assets/dreamcast/common/VMU/. Pick VMU/<game>.json: if the card
+/Saves/dreamcast/common/<game>.vmu does not exist, it is created with that game on
+it; if it exists it is loaded as it is. A Dreamcast game's JSON made with
+make_disc_json.py --vmu-game <file.vms> does the same on that game's own card.
+
+Keys: D-pad = D-pad, A = A, B = B, Select = Mode, Start = Sleep.

@@ -10,6 +10,8 @@ Please know that most games won't boot, there are issues left and right, and the
 
 https://tortugaveloz.github.io/pocket-dreamcast/
 
+**VMU core:** `vmucore/` holds a second core, `tortuga.DreamcastVMU`, that is only the Dreamcast's Visual Memory Unit (an LC86 CPU in RTL running the VMU's own firmware, which you supply yourself, with the 48 x 32 LCD, the buzzer and the 128 KB flash). It picks a game with the same `.json` files as the Dreamcast core and shares that game's memory card, `<game>.vmu`. See `docs/vmucore.md`.
+
 ## Decisions made to fit in AP
 
 * **One clock, 100 MHz.** The real console's SH-4 runs at 200 MHz, dual-issue. Everything here (core, FPU, caches, store
