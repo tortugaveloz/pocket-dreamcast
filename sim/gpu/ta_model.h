@@ -116,6 +116,14 @@ static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int
 }
 
 // ---- the whole TA: registers, parser, binning; writes video memory (64-bit view, byte addresses)
+#ifdef TA_SPILL
+#ifndef TA_SP_BITS
+#define TA_SP_BITS 13
+#endif
+#define TA_MEM_MASK 0xFFFFFF
+#else
+#define TA_MEM_MASK 0x7FFFFF
+#endif
 struct Tri { int list, blk; Setup s; int cmp, zwd, frame; };
 struct TA {
     std::vector<uint8_t> *mem = nullptr;
@@ -136,6 +144,17 @@ struct TA {
     std::vector<uint32_t> lists[5][1024];       // the blocks appended per list and tile ({ty, tx})
     long dropped = 0; int frame = 0; bool dbg = false;
 
+#ifdef TA_SPILL
+    // the spill pool (gpu_ta TA_SPILL, docs/ta-spill.md): when the game's pool is full (or, in the shared pool, given up 256 blocks before the lists' lowest block) the records go
+    // to 2^SPB blocks outside the 8 MiB of video memory (byte addresses 0x800000 +; half of them for each picture in turn), their entries carry bit 19
+    uint32_t spn = 0; int sp_par = 0; long spilled = 0;
+    static constexpr int SPB = TA_SP_BITS;
+    uint32_t lim_i() const {
+        if (!pool()) return isp_limit >> 7;
+        uint32_t nbh = (next_opb >> 13) & 0xFF;
+        return nbh == 0 ? 0 : (((nbh - 1) & 0xFF) << 8) | ((next_opb >> 5) & 0xFF);
+    }
+#endif
     void w32(uint32_t a, uint32_t v) { for (int b = 0; b < 4; b++) (*mem)[(a + b) & 0x7FFFFF] = (uint8_t)(v >> (8 * b)); }
     int tw() const { return (glob_clip & 63) + 1; }
     int th() const { return ((glob_clip >> 16) & 15) + 1; }
@@ -147,7 +166,11 @@ struct TA {
     int opbn(int l) const { return (nomv && (l == 1 || l == 3)) ? 0 : opbn_raw(l); }
     // (the vertex format of the last global parameter stays, but not its being a sprite: only seen with vertices sent
     // before any accepted global parameter)
-    void list_init() { next_opb = next_opb_init >> 2; itp = (isp_base + 127) >> 7; list = -1; nv = 0; have = 0; is_sprite = false; v_any = false; }
+    void list_init() {
+#ifdef TA_SPILL
+        spn = 0; sp_par ^= 1;
+#endif
+        next_opb = next_opb_init >> 2; itp = (isp_base + 127) >> 7; list = -1; nv = 0; have = 0; is_sprite = false; v_any = false; }
     void list_cont() { list = -1; nv = 0; have = 0; is_sprite = false; v_any = false; }
     void open(int l) {
         list = l; nv = 0; v_any = false;
@@ -233,25 +256,38 @@ struct TA {
         x0 = std::max(s.tx0, 0); x1 = std::min(s.tx1, tw() - 1); y0 = std::max(s.ty0, 0); y1 = std::min(s.ty1, th() - 1);
         if (uc == 2) { x0 = std::max(x0, ucx0); x1 = std::min(x1, ucx1); y0 = std::max(y0, ucy0); y1 = std::min(y1, ucy1); }
         if (x0 > x1 || y0 > y1) return false;
+#ifdef TA_SPILL
+        bool sp = itp >= lim_i() || itp > 0xFFFF;
+        if (sp && spn >= (1u << SPB)) { dropped++; return false; }
+        uint32_t idx = sp ? ((uint32_t)sp_par << SPB | spn) : itp;
+        blk = sp ? (1u << 19 | idx) : idx; uint32_t a = (sp ? 0x800000u : 0u) + idx * 128;
+#else
         if (pool() ? itp >= ((next_opb >> 5) & 0xFFFF) : (itp + 1) * 128 > isp_limit) { dropped++; return false; }
         if (itp > 0xFFFF) { dropped++; return false; }
         blk = itp; uint32_t a = blk * 128;
+#endif
         bool any = false;
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
             if (uc == 3 && x >= ucx0 && x <= ucx1 && y >= ucy0 && y <= ucy1) continue;
             any = true;
         }
         if (!any) return false;
+#ifdef TA_SPILL
+        if (sp) { spn++; spilled++; } else itp++;
+        Rec &r = s.isp; r.tag = (sp ? 1u << 18 : 0u) | idx * 4 + 1;
+#else
         itp++;
-        Rec &r = s.isp; r.tag = blk * 4 + 1; r.cmp = isp >> 29; r.zwd = (isp >> 26) & 1;
+        Rec &r = s.isp; r.tag = blk * 4 + 1;
+#endif
+        r.cmp = isp >> 29; r.zwd = (isp >> 26) & 1;
         uint64_t iw[4] = {0, 0, 0, 0};
         auto put = [&](int lo, int n, uint64_t v) { for (int b = 0; b < n; b++) if ((v >> b) & 1) iw[(lo + b) >> 6] |= 1ull << ((lo + b) & 63); };
         for (int i = 0; i < 3; i++) { put(40 * i, 20, r.x[i] & 0xFFFFF); put(40 * i + 20, 20, r.y[i] & 0xFFFFF); }
         put(120, 3, r.bias[0] | r.bias[1] << 1 | r.bias[2] << 2); put(123, 8, r.ze); put(131, 32, r.z0);
         put(163, 34, r.dzx & 0x3FFFFFFFFull); put(197, 34, r.dzy & 0x3FFFFFFFFull); put(231, 3, r.cmp); put(234, 1, r.zwd);
         uint64_t tb[12]; fm::pack(s.tsp, tb);
-        for (int i = 0; i < 4; i++) for (int k = 0; k < 8; k++) (*mem)[(a + i * 8 + k) & 0x7FFFFF] = (uint8_t)(iw[i] >> (8 * k));
-        if (!mv) for (int i = 0; i < 12; i++) for (int k = 0; k < 8; k++) (*mem)[(a + 32 + i * 8 + k) & 0x7FFFFF] = (uint8_t)(tb[i] >> (8 * k));
+        for (int i = 0; i < 4; i++) for (int k = 0; k < 8; k++) (*mem)[(a + i * 8 + k) & TA_MEM_MASK] = (uint8_t)(iw[i] >> (8 * k));
+        if (!mv) for (int i = 0; i < 12; i++) for (int k = 0; k < 8; k++) (*mem)[(a + 32 + i * 8 + k) & TA_MEM_MASK] = (uint8_t)(tb[i] >> (8 * k));
         tris.push_back({list, (int)blk, s, r.cmp, r.zwd, frame});
         return true;
     }

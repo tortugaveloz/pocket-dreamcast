@@ -74,6 +74,11 @@ build_tas/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
 tan: build_tan/Vgpu_ta
 build_tan/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
 	$(VERILATOR) $(VFLAGS) --top-module gpu_ta -GOV_SOFT=0 -GMODVOL=0 -CFLAGS -DNOMODVOL --Mdir build_tan $(TA) tb_ta.cpp
+# tasp: the TA with the spill pool (TA_SPILL, docs/ta-spill.md; the pool of 2^SP bits records: 3 fills it in a short picture, 13 is the chip's) against the model with the same pool
+SP ?= 3
+tasp: build_tasp$(SP)/Vgpu_ta
+build_tasp$(SP)/Vgpu_ta: $(TA) tb_ta.cpp ta_model.h isp_model.h front_model.h
+	$(VERILATOR) $(VFLAGS) +define+TA_SPILL --top-module gpu_ta -GOV_SOFT=0 -GSP_BITS=$(SP) -CFLAGS -DTA_SPILL -CFLAGS -DTA_SP_BITS=$(SP) --Mdir build_tasp$(SP) $(TA) tb_ta.cpp
 tatrace: $(TA) tb_ta.cpp ta_model.h
 	$(VERILATOR) $(VFLAGS) -DTA_TRACE --top-module gpu_ta --Mdir build_tatr $(TA) tb_ta.cpp
 

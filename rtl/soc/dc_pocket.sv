@@ -92,10 +92,10 @@ module dc_pocket #(
 `endif
     // ---- video memory
     wire        vram_rd_req, vram_rd_burst, vram_rd_v32, vram_rd_long, vram_rd_ready, vram_rd_valid, vram_rd_last;
-    wire [22:3] vram_rd_addr;
+    wire [23:3] vram_rd_addr;
     wire [63:0] vram_rd_data;
     wire        vram_wr_req, vram_wr_burst, vram_wr_last, vram_wr_v32, vram_wr_long, vram_wr_ready;
-    wire [22:3] vram_wr_addr;
+    wire [23:3] vram_wr_addr;
     wire [63:0] vram_wr_data;
     wire [7:0]  vram_wr_be;
     logic [14:0] wk;

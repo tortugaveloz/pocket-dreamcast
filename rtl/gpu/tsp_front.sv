@@ -75,7 +75,7 @@ module tsp_front #(
     output logic [31:0] pal_q,
     // ---- video memory, read
     output logic        vm_req,
-    output logic [22:3] vm_addr,
+    output logic [23:3] vm_addr,
     output logic        vm_burst,
     output logic        vm_v32,                 // the request is in the 32-bit view (a parameter record), else a texture
     output logic        vm_long,                // TC_BLK: a texture block (16 beats, dc_vmem's long read of the 64-bit view)
@@ -108,7 +108,12 @@ module tsp_front #(
     // =================================================================================================
     // Parameter cache: tags in registers, the beats in RAMs
     // =================================================================================================
-    logic [17:0] stag [NS];                     // the record's address (tag bits 17:0: what is read; the bits above do not change the record)
+`ifdef TA_SPILL
+    localparam int RW = 19;                     // the record's address in 32-byte units: bit 18 is the spill pool's (docs/ta-spill.md)
+`else
+    localparam int RW = 18;
+`endif
+    logic [RW-1:0] stag [NS];                   // the record's address (tag bits RW-1:0: what is read; the bits above do not change the record)
     logic [NS-1:0] sv;
     logic        bw_we;
     logic [3:0]  bw_beat;
@@ -158,7 +163,7 @@ module tsp_front #(
     logic        hit_in; logic [SW-1:0] slot_in;
     always_comb begin
         hit_in = 1'b0; slot_in = '0;
-        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == in_tag[17:0]) begin hit_in = 1'b1; slot_in = SW'(i); end
+        for (int i = 0; i < NS; i++) if (sv[i] && stag[i] == in_tag[RW-1:0]) begin hit_in = 1'b1; slot_in = SW'(i); end
     end
     wire adv1 = v1 && (bg1 || hit1);
     assign in_ready = (!v1 || adv1) && credit;
@@ -519,7 +524,7 @@ module tsp_front #(
     wire         grant_t = own == 2'd0 && !p_req && tvm_req;
     assign vm_req   = grant_p || grant_t;
     // the record's 12 beats in one request: address bit 3 set, and gpu_top makes it a long read (dc_vmem)
-    assign vm_addr  = grant_p ? {tag1[17:0], 2'b01} : tvm_addr;
+    assign vm_addr  = grant_p ? {tag1[RW-1:0], 2'b01} : tvm_addr;
     assign vm_burst = grant_p ? 1'b1 : tvm_burst;
     assign vm_v32   = grant_p;
     assign vm_long  = grant_t && tvm_long;
@@ -541,7 +546,7 @@ module tsp_front #(
                 P_DATA: if (pv_q) begin
                     bw_we <= 1'b1; bw_beat <= {pb, pcnt}; bw_slot <= victim; bw_d <= pd_q;
                     {pb, pcnt} <= {pb, pcnt} + 4'd1;
-                    if (pl_q) begin ps <= P_IDLE; stag[victim] <= tag1[17:0]; sv[victim] <= 1'b1; end
+                    if (pl_q) begin ps <= P_IDLE; stag[victim] <= tag1[RW-1:0]; sv[victim] <= 1'b1; end
                 end
                 default: ps <= P_IDLE;
             endcase

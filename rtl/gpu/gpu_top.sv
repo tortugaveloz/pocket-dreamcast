@@ -61,7 +61,7 @@ module gpu_top #(
     input  logic        ta_last,
     // ---- video memory: read channel
     output logic        vm_rd_req,
-    output logic [22:3] vm_rd_addr,
+    output logic [23:3] vm_rd_addr,
     output logic        vm_rd_burst,
     output logic        vm_rd_urgent,
     output logic        vm_rd_long,             // the read-out's request is 32 beats (vm_rd_burst, vm_rd_v32); with address bit 3 set, 12 (the TSP's parameter record)           // the request is the read-out's, and its FIFO is running low
@@ -72,7 +72,7 @@ module gpu_top #(
     input  logic        vm_rd_last,
     // ---- video memory: write channel
     output logic        vm_wr_req,
-    output logic [22:3] vm_wr_addr,
+    output logic [23:3] vm_wr_addr,
     output logic [63:0] vm_wr_data,
     output logic [7:0]  vm_wr_be,
     output logic        vm_wr_burst,
@@ -270,7 +270,7 @@ module gpu_top #(
     logic [23:0] w_tag;
     logic [2:0]  w_cmp;
     logic        w_vm_req, w_vm_burst, w_vm_ready, w_vm_valid;
-    logic [22:3] w_vm_addr;
+    logic [23:3] w_vm_addr;
     logic        done_valid, done_set, done_trans, done_pt, done_more, isp_idle;
     logic        pt_done, pt_more;              // a punch-through pass is shaded and its answers are in: another layer
     // the background: what the walker read from the plane at STARTRENDER. The interim commands have no plane and no
@@ -483,7 +483,7 @@ module gpu_top #(
     logic [2:0]  f_sf, f_df;
     logic        f_shd;
     logic        f_vm_req, f_vm_burst, f_vm_v32, f_vm_ready, f_vm_valid, f_vm_long;
-    logic [22:3] f_vm_addr;
+    logic [23:3] f_vm_addr;
     // the read channel: one request at a time, the TSP front end first; the beats go to the request's owner
     // the read-out goes first when its FIFO runs low, and last otherwise
     logic [1:0]  rd_own;                        // 0 none, 1 front end, 2 walker, 3 read-out
@@ -700,7 +700,7 @@ module gpu_top #(
     end else begin : g_notaf
         assign tf_v = ta_valid && ta_area == 2'd0; assign tf_d = ta_data; assign tf_ready = tap_ready; assign ta_empty = 1'b1;
     end endgenerate
-    logic [22:3] tw_addr;
+    logic [23:3] tw_addr;
     logic [63:0] tw_data;
     logic [7:0]  tw_be;
     logic [7:0] ta_dbg;

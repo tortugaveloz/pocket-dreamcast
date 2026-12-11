@@ -61,7 +61,7 @@ module dc_top #(
     //      v32 in the 32-bit view: byte A of the 32-bit view is byte {A[21:2], A[22], A[1:0]} of the 64-bit view (two
     //      4 MiB banks interleaved by 32-bit word), and a beat is 8 bytes that follow each other in its own view
     output logic        vram_rd_req,
-    output logic [22:3] vram_rd_addr,
+    output logic [23:3] vram_rd_addr,
     output logic        vram_rd_burst,
     output logic        vram_rd_v32,
     output logic        vram_rd_long,
@@ -70,7 +70,7 @@ module dc_top #(
     input  logic [63:0] vram_rd_data,
     input  logic        vram_rd_last,
     output logic        vram_wr_req,
-    output logic [22:3] vram_wr_addr,
+    output logic [23:3] vram_wr_addr,
     output logic [63:0] vram_wr_data,
     output logic [7:0]  vram_wr_be,
     output logic        vram_wr_burst,
@@ -223,9 +223,9 @@ module dc_top #(
     logic        vid_uf;
     logic [31:0] vid_ufs;
     logic        g_rd_req, g_rd_burst, g_rd_v32, g_rd_ready, g_rd_valid, g_rd_urgent, g_rd_long;
-    logic [22:3] g_rd_addr;
+    logic [23:3] g_rd_addr;
     logic        g_wr_req, g_wr_burst, g_wr_last, g_wr_v32, g_wr_long, g_wr_ready;
-    logic [22:3] g_wr_addr;
+    logic [23:3] g_wr_addr;
     logic [63:0] g_wr_data, rsp_data;
     logic [7:0]  g_wr_be;
     logic        rsp_last;
@@ -332,7 +332,7 @@ module dc_top #(
 
     // ---- CPU side of the video-memory arbiter
     logic        c_rd_req, c_rd_burst, c_rd_ready, c_rd_valid;
-    logic [22:3] c_rd_addr;
+    logic [23:3] c_rd_addr;
     logic        c_wr_req, c_wr_ready;
     assign c_wr_req   = h_v && h.t1[T_VRAM];
     wire  c_wr_go     = c_wr_req && c_wr_ready;
@@ -544,7 +544,7 @@ module dc_top #(
     logic [7:0] arb_dbg;
     dc_vram_arb u_arb (.clk, .rst, .dbg(arb_dbg),
         .c_rd_req, .c_rd_addr, .c_rd_burst, .c_rd_v32(rs_v32), .c_rd_ready, .c_rd_valid,
-        .c_wr_req, .c_wr_addr(h.a[22:3]), .c_wr_data(h.d), .c_wr_be(h.be), .c_wr_burst(h.burst), .c_wr_last(h.last),
+        .c_wr_req, .c_wr_addr({1'b0, h.a[22:3]}), .c_wr_data(h.d), .c_wr_be(h.be), .c_wr_burst(h.burst), .c_wr_last(h.last),
         .c_wr_v32(h_v32), .c_wr_long(1'b0), .c_wr_ready,
         .g_rd_req, .g_rd_addr, .g_rd_burst, .g_rd_v32, .g_rd_long, .g_rd_urgent, .g_rd_ready, .g_rd_valid,
         .g_wr_req, .g_wr_addr, .g_wr_data, .g_wr_be, .g_wr_burst, .g_wr_last, .g_wr_v32, .g_wr_long, .g_wr_ready,
@@ -565,7 +565,7 @@ module dc_top #(
     assign ext_rd_rom  = rs_rom;  assign ext_rd_flash = rs_flash;
     // video memory: in the view of the area the CPU read (bit 24 of the address)
     assign c_rd_req    = rq_vram;
-    assign c_rd_addr   = rs_a[22:3];
+    assign c_rd_addr   = {1'b0, rs_a[22:3]};
     assign c_rd_burst  = rs_burst;
 
     function automatic logic [6:0] oh(input tgt_t t);

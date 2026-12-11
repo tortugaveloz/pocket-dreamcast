@@ -32,12 +32,12 @@ module frame_top #(
     output logic        vid_uf
 );
     wire        g_rd_req, g_rd_burst, g_rd_v32, g_rd_long, g_rd_urgent, g_rd_ready, g_rd_valid, g_wr_req, g_wr_burst, g_wr_last, g_wr_v32, g_wr_long, g_wr_ready;
-    wire [22:3] g_rd_addr, g_wr_addr; wire [63:0] g_wr_data, rsp_data; wire [7:0] g_wr_be; wire rsp_last; wire [7:0] arb_dbg;
+    wire [23:3] g_rd_addr, g_wr_addr; wire [63:0] g_wr_data, rsp_data; wire [7:0] g_wr_be; wire rsp_last; wire [7:0] arb_dbg;
     wire        vram_rd_req, vram_rd_burst, vram_rd_v32, vram_rd_long, vram_rd_ready, vram_rd_valid, vram_rd_last;
-    wire [22:3] vram_rd_addr;
+    wire [23:3] vram_rd_addr;
     wire [63:0] vram_rd_data;
     wire        vram_wr_req, vram_wr_burst, vram_wr_last, vram_wr_v32, vram_wr_long, vram_wr_ready;
-    wire [22:3] vram_wr_addr;
+    wire [23:3] vram_wr_addr;
     wire [63:0] vram_wr_data;
     wire [7:0]  vram_wr_be;
     wire [21:16] c0_a, c1_a;
@@ -53,8 +53,8 @@ module frame_top #(
         .cram0_oe_n(c0_oe), .cram1_oe_n(c1_oe), .cram0_we_n(c0_we), .cram1_we_n(c1_we),
         .cram0_ub_n(c0_ub), .cram0_lb_n(c0_lb), .cram1_ub_n(c1_ub), .cram1_lb_n(c1_lb));
     dc_vram_arb u_arb (.clk, .rst, .dbg(arb_dbg),
-        .c_rd_req(1'b0), .c_rd_addr(20'd0), .c_rd_burst(1'b0), .c_rd_v32(1'b0), .c_rd_ready(), .c_rd_valid(),
-        .c_wr_req(1'b0), .c_wr_addr(20'd0), .c_wr_data(64'd0), .c_wr_be(8'd0), .c_wr_burst(1'b0), .c_wr_last(1'b0), .c_wr_v32(1'b0), .c_wr_long(1'b0), .c_wr_ready(),
+        .c_rd_req(1'b0), .c_rd_addr(21'd0), .c_rd_burst(1'b0), .c_rd_v32(1'b0), .c_rd_ready(), .c_rd_valid(),
+        .c_wr_req(1'b0), .c_wr_addr(21'd0), .c_wr_data(64'd0), .c_wr_be(8'd0), .c_wr_burst(1'b0), .c_wr_last(1'b0), .c_wr_v32(1'b0), .c_wr_long(1'b0), .c_wr_ready(),
         .g_rd_req, .g_rd_addr, .g_rd_burst, .g_rd_v32, .g_rd_long, .g_rd_urgent, .g_rd_ready, .g_rd_valid,
         .g_wr_req, .g_wr_addr, .g_wr_data, .g_wr_be, .g_wr_burst, .g_wr_last, .g_wr_v32, .g_wr_long, .g_wr_ready,
         .rsp_data, .rsp_last,

@@ -27,12 +27,12 @@ end
 // ---- the DUT
 logic        rd_req = 0, rd_burst = 0, rd_v32 = 0, rd_long = 0;
 logic        lg_req = 0;                 // the next read is a long one
-logic [22:3] rd_addr = 0;
+logic [23:3] rd_addr = 0;
 wire         rd_ready, rd_valid, rd_last;
 wire  [63:0] rd_data;
 logic        wr_req = 0, wr_burst = 0, wr_last = 0, wr_v32 = 0, wr_long = 0;
 logic        lg_wr = 0;                  // the next write burst is a long one (16 beats, 32-bit view, 128-byte block)
-logic [22:3] wr_addr = 0;
+logic [23:3] wr_addr = 0;
 logic [63:0] wr_data = 0;
 logic [7:0]  wr_be = 0;
 wire         wr_ready, ready;
@@ -122,8 +122,11 @@ integer cyc = 0;
 always @(posedge clk) cyc <= cyc + 1;
 longint t_rd_sum = 0, t_wr_sum = 0; integer n_rd = 0, n_wr = 0;
 
+// ---- the spill window (TA_SPILL, docs/ta-spill.md): video-memory addresses 0x800000 and up are outside the console's 8 MiB; what is written there (the 32-bit view, a long
+// write of a 128-byte block) is kept apart from the same offset below, and read back; sp_d is what the test wrote there
+logic [63:0] sp_d [16];
 // ---- the clients
-task automatic do_read(input logic v32, input logic burst, input logic [22:3] a);
+task automatic do_read(input logic v32, input logic burst, input logic [23:3] a);
     int beats, got, t0;
     logic [22:0] ba;
     beats = burst ? (lg_req && v32 ? 32 : 4) : 1; got = 0; t0 = cyc;
@@ -135,7 +138,7 @@ task automatic do_read(input logic v32, input logic burst, input logic [22:3] a)
         @(posedge clk);
         if (rd_valid) begin
             ba = {a, 3'b0} + 23'(8 * got);
-            for (int i = 0; i < 8; i++) if (rd_data[8*i +: 8] !== ref_byte(v32, ba + 23'(i))) begin
+            for (int i = 0; i < 8; i++) if (rd_data[8*i +: 8] !== (a[23] ? sp_d[4'(a[6:3]) + 4'(got)][8*i +: 8] : ref_byte(v32, ba + 23'(i)))) begin
                 errors++;
                 if (errors < 20) $display("ERROR %0t: read v32=%0d burst=%0d addr %06x beat %0d byte %0d = %02x, expected %02x", $time, v32, burst, {a, 3'b0}, got, i, rd_data[8*i +: 8], ref_byte(v32, ba + 23'(i)));
             end
@@ -146,27 +149,28 @@ task automatic do_read(input logic v32, input logic burst, input logic [22:3] a)
     end
     t_rd_sum += cyc - t0; n_rd++;
 endtask
-task automatic do_write(input logic v32, input logic burst, input logic [22:3] a, input logic partial);
+task automatic do_write(input logic v32, input logic burst, input logic [23:3] a, input logic partial);
     int beats, t0;
     logic [63:0] d; logic [7:0] be; logic [22:0] ba;
     beats = burst ? (lg_wr ? 16 : 4) : 1; t0 = cyc;
     for (int j = 0; j < beats; j++) begin
         d = {$urandom, $urandom}; be = partial ? 8'($urandom) : 8'hFF;
+        if (a[23]) begin be = 8'hFF; sp_d[j] = d; end
         if (partial && $urandom_range(0, 3) == 0) be = 8'hFF;
         @(negedge clk);
         if (lg_wr && j != 0 && $urandom_range(0, 3) == 0) @(negedge clk);     // (a long write's beats: at most a clock apart, see dc_vmem's header)
-        wr_req = 1; wr_addr = burst ? (lg_wr ? {a[22:7], 4'(j)} : {a[22:5], 2'(j)}) : a; wr_data = d; wr_be = be; wr_burst = burst; wr_last = (j == beats - 1); wr_v32 = v32;
+        wr_req = 1; wr_addr = burst ? (lg_wr ? {a[23:7], 4'(j)} : {a[23:5], 2'(j)}) : a; wr_data = d; wr_be = be; wr_burst = burst; wr_last = (j == beats - 1); wr_v32 = v32;
         wr_long = lg_wr && j == 0;
         do @(posedge clk); while (!wr_ready);
         ba = {wr_addr, 3'b0};
-        for (int i = 0; i < 8; i++) if (be[i]) ref_write(v32, ba + 23'(i), d[8*i +: 8]);
+        if (!a[23]) for (int i = 0; i < 8; i++) if (be[i]) ref_write(v32, ba + 23'(i), d[8*i +: 8]);
         @(negedge clk); wr_req = 0; wr_burst = 0; wr_last = 0; wr_long = 0;
     end
     t_wr_sum += cyc - t0; n_wr++;
 endtask
 
 initial begin : main
-    logic [22:3] a;
+    logic [23:3] a;
     int kind;
     repeat (4) @(negedge clk);
     rst <= 0;
@@ -193,6 +197,14 @@ initial begin : main
         t = cyc; lg_wr = 1; do_write(1, 1, 20'h000A0, 0); lg_wr = 0; do_read(1, 1, 20'h000A0); $display("LAT long write then a read: %0d clk", cyc - t); end
     begin integer t; t = cyc; for (int i = 0; i < 9; i++) do_write(1, 0, 20'h00200 + 20'(64 * i), 0); $display("LAT nine single-beat writes of the 32-bit view (different lines): %0d clk to accept the last, %0d a write", cyc - t, (cyc - t) / 8);
         t = cyc; for (int i = 0; i < 5; i++) begin lg_wr = 1; do_write(1, 1, 20'h00400 + 20'(16 * i), 0); lg_wr = 0; end $display("LAT five long writes in a row: %0d clk to accept the last, %0d a write", cyc - t, (cyc - t) / 4); end
+    // the spill window: a record written at 0x800400 and one at 0x000400, each read back from its own place (and the low one against the reference)
+    begin
+        lg_wr = 1; do_write(1, 1, {1'b1, 20'h00080}, 0); lg_wr = 0;
+        for (int i = 0; i < 16; i += 4) do_read(1, 1, {1'b1, 20'h00080} + 21'(i));
+        lg_wr = 1; do_write(1, 1, {1'b0, 20'h00080}, 0); lg_wr = 0;
+        for (int i = 0; i < 16; i += 4) do_read(1, 1, {1'b1, 20'h00080} + 21'(i));       // (the spill record's beats are still the same: it did not alias the low block)
+        for (int i = 0; i < 16; i += 4) do_read(1, 1, {1'b0, 20'h00080} + 21'(i));
+    end
     for (int i = 0; i < 16; i += 4) begin do_read(1, 1, 20'h00080 + 20'(i)); do_read(0, 1, 20'h00080 + 20'(i)); do_read(1, 1, 20'h00090 + 20'(i)); end
     lg_req = 1; do_read(1, 1, 20'h00080); lg_req = 0;
     // ---- random: both views over the same few lines, so that one view reads what the other wrote
