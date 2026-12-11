@@ -17,8 +17,7 @@ Frame bench (`tools/spill_check.sh`: the GPU alone on `dc_vram_arb` + `dc_vmem` 
 
 (The chuchu2 notes count 29 and 221 differing pixels for the same pictures with another pixel measure; the same run read by `tools/spill_check.sh`'s measure gives 46 and
 1,568. The first pass of a picture, before OV_SOFT's level has adapted, is far worse: stage 8 pass 1, 36,617 pixels.) Stage 8 with TA_SPILL: no triangle dropped on any pass
-(`ov_lvl` stays 0), 7,889 records, 1,400 of them in the spill pool, the lists' blocks use 5.2 KB of their 32 KB reserve, same render time (3.93 -> 3.96 ms per
-frame on stage 1, the walker's extra tag bit costs nothing).
+(`ov_lvl` stays 0), 7,889 records, 1,400 of them in the spill pool, the lists' blocks use 5.2 KB of their 32 KB reserve, the render of stage 1 snapshot 88 takes 3.96 M clocks instead of 3.93 M (it draws 123 more triangles).
 
 ## 2. Where the spill pool is, and why that is safe
 
@@ -57,7 +56,7 @@ of the PSRAMs (24 MiB: die 0 above 8 MiB, the whole of die 1) was unused (only m
 * Frame bench (section 1): stage 1 snapshot 88 and stage 8 snapshot 25, 0 differing pixels. Macro off: video memory after the run and the whole log (clock counts) byte-identical to night-final.
 * `sim/gpu` `make tasp SP=3` (a pool of 8 records a picture: the pool fills in a short picture), `SP=5`, `SP=13`: `tb_ta` against `ta_model.h` (the model has the spill pool, `TA_SPILL`):
   seeds 1 - 24 of each PASS, 8 .. 16 records in the spill pool and records dropped when it is full; `make ta` seeds 1 - 3 as before.
-* `tools/gpu_mutations.txt`, 9 new mutations (`ta_spill_*`: the flag stuck, the entry's bit missing, the spill never used, never full, the parity, the counter, the reserve): 12 of 12 (with the 3 of the pool)
+* `tools/gpu_mutations.txt`, 8 new mutations (`ta_spill_*`: the flag stuck, the entry's bit missing, the spill never used, never full, the parity, the counter, the reserve): 12 of 12 (with the 4 of the pool)
   caught (`MUTROOT=... tools/gpu_mutate.sh`).
 * `tools/spill_check.sh` with `MUT`: the walker's `bsp` stuck at 0 (571 pixels), the front's tag without bit 18 (833), `dc_vmem`'s bit 21 dropped on the short and on the long write (571, 1,578) are
   caught on stage 1; the record cache's tag without the spill bit is **not** (the game's blocks 0x200 .. of this layout never share a cache tag with spill blocks 0 .. 150; the bit is for layouts that put the records low).
