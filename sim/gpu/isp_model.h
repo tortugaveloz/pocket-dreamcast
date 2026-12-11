@@ -65,7 +65,7 @@ static TSet tsetup(const Rec &r, int tx, int ty) {
     int64_t sx = ((int64_t)(lx & ~(L - 1)) << 4) + 8, sy = ((int64_t)ly << 4) + 8;
     for (int e = 0; e < 3; e++) {
         int64_t a = r.y[e] - r.y[(e + 1) % 3], b = r.x[(e + 1) % 3] - r.x[e];
-        s.E[e] = sat(a * (sx - r.x[e]) + b * (sy - r.y[e]) - r.bias[e], 0x1FFFFFFFFLL, -0x200000000LL);
+        s.E[e] = sat(a * (sx - r.x[e]) + b * (sy - r.y[e]) - r.bias[e], 0x3FFFFFFFLL, -0x40000000LL);
         s.A16[e] = a * 16; s.B16[e] = b * 16;
     }
     int64_t zs = (int64_t)r.dzx * (sx - r.x[0]) + (int64_t)r.dzy * (sy - r.y[0]) + ((int64_t)r.z0 << 4);

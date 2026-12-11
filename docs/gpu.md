@@ -249,7 +249,7 @@ costs at least about 9 clocks (the first version's five-stage pipeline: about 5;
 blocks more). The box: (covered pixel columns `(min + 7) >> 4 .. (max - 8) >> 4`, pixel centres at
 16 i + 8 sixteenths), clamped to the tile and aligned to L; the edge coefficients (a = y_a - y_b, b = x_b - x_a); the
 differences from the box's first sample to the vertices. Then four sums of two products (three edges, depth), one a clock
-with the bias (top-left rule) and z0 as a third addend. An edge value is saturated to +-2^33 (beyond that it has one
+with the bias (top-left rule) and z0 as a third addend. An edge value is saturated to +-2^30 (beyond that it has one
 sign over the whole tile); the depth is kept **modulo 2^35**, here and in the lanes: the depth of a covered pixel is within
 [0, 2^32], so modular arithmetic gives it exactly, and the lanes need 35 bits instead of 42. Empty pairs (box outside the
 tile) are dropped at c2.

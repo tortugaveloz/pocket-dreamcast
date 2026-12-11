@@ -82,7 +82,9 @@ module isp_tile #(
     localparam int D  = 1024 / L;
     localparam int SW = 5 - LG;                 // segment index bits
     localparam logic [11:0] LM = 12'(L - 1);     // the lane's bits of a pixel's x (L = 1: none; written so that no zero-width part is needed)
-    localparam int EW = 35;                     // edge and depth arithmetic in the lanes (depth modulo 2^35)
+    localparam int EW = 35;                     // depth arithmetic in the lanes (modulo 2^35)
+    localparam int EE = 32;                     // edge arithmetic: the first sample's value is limited to +-2^30, and the walk over a tile adds less than 2^30 to it (31 columns + 31 rows of steps under 2^24 and
+                                                // 2^24 each: the step is (ya - yb) * 16 with 20-bit coordinates), so a limited value keeps its sign over the whole tile; only the sign is ever used
 
     localparam logic [1:0] OP_TILE = 2'd0, OP_PASS = 2'd1, OP_TRI = 2'd2, OP_END = 2'd3;
 
@@ -262,17 +264,18 @@ module isp_tile #(
     logic signed [42:0] m1_p1, m1_p2;
     logic signed [44:0] m2_s;
 
-    logic signed [EW-1:0] ro_e [3], ro_z;
+    logic signed [EE-1:0] ro_e [3];
+    logic signed [EW-1:0] ro_z;
     logic signed [20:0] ro_ea [3], ro_eb [3];
     logic [SW-1:0] ro_seg0, ro_seg1;
     logic [4:0]  ro_by0, ro_by1;
     logic [MW-1:0] ro_meta;
 
-    // an edge value beyond +-2^33 has the same sign over the whole tile (a step is under 2^25)
-    function automatic logic signed [EW-1:0] sat_e(input logic signed [44:0] v);
-        if (v > 45'sh1_FFFF_FFFF) return EW'(35'sh1_FFFF_FFFF);
-        if (v < -45'sh2_0000_0000) return EW'(-35'sh2_0000_0000);
-        return EW'(v);
+    // an edge value beyond +-2^30 has the same sign over the whole tile (the walk adds less than 2^30: see EE)
+    function automatic logic signed [EE-1:0] sat_e(input logic signed [44:0] v);
+        if (v > 45'sh0_3FFF_FFFF) return EE'(32'sh3FFF_FFFF);
+        if (v < -45'sh0_4000_0000) return EE'(-32'sh4000_0000);
+        return EE'(v);
     endfunction
 
     always_ff @(posedge clk) begin
@@ -341,10 +344,12 @@ module isp_tile #(
     // left on odd ones (no row-start values to keep)
     // =====================================================================================================
     logic w_v, w_dir;
-    logic signed [EW-1:0] rs_e [3], rs_z;       // SKIP: the first sample of the row (every row is walked left to right)
+    logic signed [EE-1:0] rs_e [3];
+    logic signed [EW-1:0] rs_z;       // SKIP: the first sample of the row (every row is walked left to right)
     logic [4:0] w_y, w_y1;
     logic [SW-1:0] w_seg, w_seg0, w_seg1;
-    logic signed [EW-1:0] w_e [3], w_z;
+    logic signed [EE-1:0] w_e [3];
+    logic signed [EW-1:0] w_z;
     logic signed [24:0] w_edx [3], w_edy [3];
     logic signed [33:0] w_dzx, w_dzy;
     logic [7:0]  w_ze;
@@ -377,7 +382,7 @@ module isp_tile #(
     wire hazard = SKIP ? hz_q : hazard_c;        // (the serpentine walk: the live compare)
     // SKIP: the edge functions fall along a row where their step in x is negative: a segment already outside such an edge is outside it to the end of the row, and the triangle is convex,
     // so the rest of the row is not walked (the segment is not offered either)
-    wire skip_row = SKIP && w_v && ((w_edx[0][24] && w_e[0][EW-1]) || (w_edx[1][24] && w_e[1][EW-1]) || (w_edx[2][24] && w_e[2][EW-1]));
+    wire skip_row = SKIP && w_v && ((w_edx[0][24] && w_e[0][EE-1]) || (w_edx[1][24] && w_e[1][EE-1]) || (w_edx[2][24] && w_e[2][EE-1]));
     wire w_adv  = w_v && (!hazard || skip_row);
     wire w_iss  = w_adv && !skip_row;                                      // a segment goes into S1
     // SKIP: the row's end and the last row registered (re_q, yl_q: from the same four candidates as hz_q below)
@@ -430,19 +435,19 @@ module isp_tile #(
             if (w_last) w_v <= 1'b0;
             else if (SKIP && w_rdone) begin
                 w_y <= w_y + 1'b1; w_seg <= w_seg0;
-                for (int e = 0; e < 3; e++) begin w_e[e] <= rs_e[e] + EW'(w_edy[e]); rs_e[e] <= rs_e[e] + EW'(w_edy[e]); end
+                for (int e = 0; e < 3; e++) begin w_e[e] <= rs_e[e] + EE'(w_edy[e]); rs_e[e] <= rs_e[e] + EE'(w_edy[e]); end
                 w_z <= rs_z + EW'(w_dzy); rs_z <= rs_z + EW'(w_dzy);
             end else if (w_rowend) begin
                 w_y <= w_y + 1'b1; w_dir <= ~w_dir;
-                for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] + EW'(w_edy[e]);
+                for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] + EE'(w_edy[e]);
                 w_z <= w_z + EW'(w_dzy);
             end else if (w_dir) begin
                 w_seg <= w_seg - 1'b1;
-                for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] - (EW'(w_edx[e]) <<< LG);
+                for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] - (EE'(w_edx[e]) <<< LG);
                 w_z <= w_z - (EW'(w_dzx) <<< LG);
             end else begin
                 w_seg <= w_seg + 1'b1;
-                for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] + (EW'(w_edx[e]) <<< LG);
+                for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] + (EE'(w_edx[e]) <<< LG);
                 w_z <= w_z + (EW'(w_dzx) <<< LG);
             end
         end
@@ -455,12 +460,12 @@ module isp_tile #(
             s1_v <= w_iss;
             s1_a <= w_a; s1_ze <= w_ze; s1_tag <= w_tag; s1_cmp <= w_cmp; s1_zwd <= w_zwd; s1_mv <= w_mv;
             for (int i = 0; i < L; i++) begin
-                logic signed [EW-1:0] e0, e1, e2, z;
-                e0 = w_e[0] + EW'(w_edx[0]) * i;
-                e1 = w_e[1] + EW'(w_edx[1]) * i;
-                e2 = w_e[2] + EW'(w_edx[2]) * i;
+                logic signed [EE-1:0] e0, e1, e2; logic signed [EW-1:0] z;
+                e0 = w_e[0] + EE'(w_edx[0]) * i;
+                e1 = w_e[1] + EE'(w_edx[1]) * i;
+                e2 = w_e[2] + EE'(w_edx[2]) * i;
                 z  = w_z + EW'(w_dzx) * i;
-                s1_in[i] <= !e0[EW-1] && !e1[EW-1] && !e2[EW-1];
+                s1_in[i] <= !e0[EE-1] && !e1[EE-1] && !e2[EE-1];
                 s1_z[i]  <= z[EW-1] ? 32'd0 : (|z[EW-2:32]) ? 32'hFFFF_FFFF : z[31:0];
             end
         end
