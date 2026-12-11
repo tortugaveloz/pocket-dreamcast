@@ -511,17 +511,25 @@ module gpu_ta import gpu_ta_pkg::*; #(
         kbase1 <= (kexp1 <<< 4) + $signed({10'b0, mr1}) + 14'sd3;
         kbase2 <= (kexp2 <<< 4) + $signed({10'b0, mr2}) + 14'sd3;
     end
-    logic signed [13:0] ks0, ks1, ks2;          // the three vertices' constants (KFIN), and the smallest of them the clock after
-    logic        kf8;
+    // The three vertices' constants are clamped to 12 bits as KFIN sets them (a vertex with no constant of its own gets the largest, 2047; the clamp keeps the
+    // order, so the smallest of the clamped is the clamp of the smallest), and the smallest is found in two clocks of short paths: the three compares of
+    // the registered constants, then the choice: kreg is set two clocks after KFIN's last stage, the same K as one clock of the compares and the clamp
+    // in a row (12 ns), and early enough for the record's beat 8 (docs/sa2-ground.md, timing).
+    logic signed [11:0] ks0, ks1, ks2;
+    logic        kf8, kf9, kl10, kl20, kl21;
     // a vertex with 1/w <= 0 has no constant of its own; a sprite's second triangle (the fourth corner has no depth of its own) keeps vertex 0's
-    wire         kv0 = e0r != 8'd0, kv1 = er1 != 8'd0 && !spr_t2, kv2 = er2 != 8'd0 && !spr_t2;
-    wire         kany = kv0 || kv1 || kv2;
-    wire  signed [13:0] kc0 = (kv0 || !kany) ? ks0 : 14'sd8191, kc1 = kv1 ? ks1 : 14'sd8191, kc2 = kv2 ? ks2 : 14'sd8191;
-    wire  signed [13:0] kc01 = kc1 < kc0 ? kc1 : kc0;
-    wire  signed [13:0] kmin = kc2 < kc01 ? kc2 : kc01;
+    logic        kvr0, kvr1, kvr2;              // registered: e0r, e1r, e2r, sw and spr_t2 are set by the triangle's first operations, as kbase's
+    always_ff @(posedge clk) begin
+        kvr0 <= e0r != 8'd0 || (er1 == 8'd0 || spr_t2) && (er2 == 8'd0 || spr_t2);
+        kvr1 <= er1 != 8'd0 && !spr_t2;
+        kvr2 <= er2 != 8'd0 && !spr_t2;
+    end
+    function automatic logic signed [11:0] kclamp(input logic signed [13:0] v);
+        kclamp = v < -14'sd2048 ? -12'sd2048 : v > 14'sd2047 ? 12'sd2047 : v[11:0];
+    endfunction
     always_ff @(posedge clk) begin
         sr_we <= 1'b0; sr_wa <= c[7].w;
-        kf8 <= c[7].post == 3'(PO_KFIN);
+        kf8 <= c[7].post == 3'(PO_KFIN); kf9 <= kf8;
         case (c[7].post)
             3'(PO_NORM): begin sr_we <= 1'b1; sr_wd <= {ne7[8:0], nm7}; end
             3'(PO_FIX):  begin sr_we <= 1'b1; sr_wd <= fixv; end
@@ -533,10 +541,11 @@ module gpu_ta import gpu_ta_pkg::*; #(
                              if (c[7].lane == 2'd1 && l7 > lm1) lm1 <= l7;
                              if (c[7].lane == 2'd2 && l7 > lm2) lm2 <= l7;
                          end
-            3'(PO_KFIN): begin ks0 <= 14'(lm0) + kbase0; ks1 <= 14'(lm1) + kbase1; ks2 <= 14'(lm2) + kbase2; end
+            3'(PO_KFIN): begin ks0 <= kvr0 ? kclamp(14'(lm0) + kbase0) : 12'sd2047; ks1 <= kvr1 ? kclamp(14'(lm1) + kbase1) : 12'sd2047; ks2 <= kvr2 ? kclamp(14'(lm2) + kbase2) : 12'sd2047; end
             default: ;
         endcase
-        if (kf8) kreg <= kmin < -14'sd2048 ? -12'sd2048 : kmin > 14'sd2047 ? 12'sd2047 : kmin[11:0];
+        if (kf8) begin kl10 <= ks1 < ks0; kl20 <= ks2 < ks0; kl21 <= ks2 < ks1; end
+        if (kf9) kreg <= (kl20 && kl21) ? ks2 : kl10 ? ks1 : ks0;
         if (tri_init) begin lm0 <= -12'sd2048; lm1 <= -12'sd2048; lm2 <= -12'sd2048; end
         if (rst) sr_we <= 1'b0;
     end

@@ -95,3 +95,12 @@ operations done once a vertex: 3 passes of 2, 3, 3 operations a component instea
 (about 5 % more TA clocks). Exact per-pixel levels (the derivative `w (T - du Q')` at each pixel) need the record to carry six more constants and 4 DSP blocks and 5 more stages in `tsp_front`: not
 proposed. An optional second change, not made: the 240p build halves the vertices' x and y, so every level is one higher than the full-size picture's (the Pocket takes every other pixel of a 640 x 480
 picture); subtracting 16 from `K` when `rs_x` and `rs_y` would give the full-size level (sharper, as the original's 480-line output taken by half), but that is a look choice, not this bug.
+
+## Timing of the level constant (fit-next-c2)
+
+The first version chose the smallest of the three constants in one clock after KFIN: the vertex-valid tests, two 14-bit compares in a row and the clamp to 12 bits (`gpu_ta` `e1r` -> `kreg`,
+12.0 ns of data delay, -2.3 .. -3.8 ns in every fit of that version). Now KFIN clamps each vertex's constant to 12 bits and gives an unusable vertex 2047 (the clamp keeps the order, so the
+smallest of the clamped is the clamp of the smallest), the valid flags are registers (`kvr0..2`, set from the same registers as `kbase`), the three compares of the registered constants are one
+clock (`kl10`, `kl20`, `kl21`) and the choice the next (`kreg`). `kreg` is now valid one clock later; the record's beat 8, its only reader, is far enough behind (`tb_ta` passes with an extra stage too).
+The values of K are the same: `ta_model.h` is unchanged and `tb_ta` (seeds 1-6, 11-14, ready / valid 70/80, 100/100, 100/30, 30/100, in the three builds) passes; a change of the choice (vertex 1 left out)
+makes it fail.
