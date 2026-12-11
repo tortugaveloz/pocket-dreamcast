@@ -118,7 +118,10 @@ static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int
 // ---- the whole TA: registers, parser, binning; writes video memory (64-bit view, byte addresses)
 #ifdef TA_SPILL
 #ifndef TA_SP_BITS
-#define TA_SP_BITS 13
+#define TA_SP_BITS 15
+#endif
+#ifndef TA_SP_RES
+#define TA_SP_RES 4
 #endif
 #define TA_MEM_MASK 0xFFFFFF
 #else
@@ -145,14 +148,14 @@ struct TA {
     long dropped = 0; int frame = 0; bool dbg = false;
 
 #ifdef TA_SPILL
-    // the spill pool (gpu_ta TA_SPILL, docs/ta-spill.md): when the game's pool is full (or, in the shared pool, given up 256 blocks before the lists' lowest block) the records go
+    // the spill pool (gpu_ta TA_SPILL, docs/ta-spill.md): when the game's pool is full (or, in the shared pool, given up TA_SP_RES x 256 blocks before the lists' lowest block) the records go
     // to 2^SPB blocks outside the 8 MiB of video memory (byte addresses 0x800000 +; half of them for each picture in turn), their entries carry bit 19
     uint32_t spn = 0; int sp_par = 0; long spilled = 0;
     static constexpr int SPB = TA_SP_BITS;
     uint32_t lim_i() const {
         if (!pool()) return isp_limit >> 7;
-        uint32_t nbh = (next_opb >> 13) & 0xFF;
-        return nbh == 0 ? 0 : (((nbh - 1) & 0xFF) << 8) | ((next_opb >> 5) & 0xFF);
+        int nbh = (int)((next_opb >> 13) & 0xFF) - TA_SP_RES;
+        return nbh < 0 ? 0 : (((uint32_t)nbh & 0xFF) << 8) | ((next_opb >> 5) & 0xFF);
     }
 #endif
     void w32(uint32_t a, uint32_t v) { for (int b = 0; b < 4; b++) (*mem)[(a + b) & 0x7FFFFF] = (uint8_t)(v >> (8 * b)); }

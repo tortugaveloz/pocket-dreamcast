@@ -476,5 +476,5 @@ ta_spill_off @@ gpu_ta.sv @@ wire         lim_kill = reach && spn[SPB]; @@ wire 
 ta_spill_full @@ gpu_ta.sv @@ wire         lim_kill = reach && spn[SPB]; @@ wire         lim_kill = 1'b0; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
 ta_spill_par @@ gpu_ta.sv @@ spn <= '0; sp_par <= ~sp_par; @@ spn <= '0; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
 ta_spill_cnt @@ gpu_ta.sv @@ if (sp_r) spn <= spn + 1'b1; else itp <= itp + 17'd1; @@ if (sp_r) spn <= spn + 1'b1; itp <= itp + 17'd1; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
-ta_spill_reserve @@ gpu_ta.sv @@ {1'b0, nbh, next_opb[12:5]}; @@ {1'b0, next_opb[20:5]}; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
-ta_spill_par_bit @@ gpu_ta.sv @@ eblk <= sp_r ? {2'b00, sp_par, spn[SPB-1:0]} @@ eblk <= sp_r ? {2'b00, 1'b0, spn[SPB-1:0]} @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
+ta_spill_reserve @@ gpu_ta.sv @@ {1'b0, nbh[7:0], next_opb[12:5]}; @@ {1'b0, next_opb[20:5]}; @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done
+ta_spill_par_bit @@ gpu_ta.sv @@ eblk <= sp_r ? 16'({sp_par, spn[SPB-1:0]}) @@ eblk <= sp_r ? 16'({1'b0, spn[SPB-1:0]}) @@ tasp @@ for s in 1 2 3 4 5 6 7 8; do ./build_tasp3/Vgpu_ta 20 $s 60 80 || exit 1; done

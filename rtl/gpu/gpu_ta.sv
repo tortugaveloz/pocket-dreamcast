@@ -11,8 +11,8 @@
 // determinant. A micro-program (tools/gen_ta_ucode.py -> gpu_ta_pkg.sv) issues one operation a clock; a result is
 // readable TA_DEP clocks after its operation.
 module gpu_ta import gpu_ta_pkg::*; #(
-    parameter bit OV_SOFT = 1'b1,               // the graceful overflow of docs/chuchu.md section 8 (the unit-test bench of the model builds it with 0)
-    parameter int SP_BITS = 13,                 // TA_SPILL: the spill pool of a picture holds 2^SP_BITS records (13: 1 MiB; the unit-test bench builds it with fewer, to fill it)
+    parameter int SP_BITS = 15,                 // TA_SPILL: the spill pool of a picture holds 2^SP_BITS records of 128 bytes (15: 32,768 = 4 MiB, the most the record index holds; the unit-test bench builds it with fewer, to fill it)
+    parameter int SP_RES  = 4,                  // TA_SPILL, shared pool: the blocks the lists keep when the records go to the spill pool, in 256s (4: 1,024 blocks = 128 KB)
     parameter bit MODVOL = 1'b1                 // 0: no modifier volumes (gpu_top MODVOL): their lists are taken as lists of no blocks (TA_ALLOC_CTRL 0): the
                                                 // parameters are read and dropped, nothing is written, the list's end interrupt is raised
 ) (
@@ -526,9 +526,9 @@ module gpu_ta import gpu_ta_pkg::*; #(
     always_ff @(posedge clk) pool <= r_alloc_down && pgap <= 16'd2;
 `ifdef TA_SPILL
     // The spill pool (docs/ta-spill.md): a record that does not fit goes to a pool outside the game's video memory. The lists have to go on growing
-    // while it fills (every record adds entries), so the game's pool is given up 256 blocks (32 KB) before the lists' lowest block: those stay theirs.
-    wire  [7:0]  nbh   = next_opb[20:13] - 8'd1;
-    wire  [16:0] lim_i = !pool ? r_isp_limit : next_opb[20:13] == 8'd0 ? 17'd0 : {1'b0, nbh, next_opb[12:5]};
+    // while it fills (every record adds entries), so the game's pool is given up SP_RES x 256 blocks (128 KB) before the lists' lowest block: those stay theirs.
+    wire  [8:0]  nbh   = {1'b0, next_opb[20:13]} - 9'(SP_RES);
+    wire  [16:0] lim_i = !pool ? r_isp_limit : nbh[8] ? 17'd0 : {1'b0, nbh[7:0], next_opb[12:5]};
 `else
     wire  [16:0] lim_i = pool ? {1'b0, next_opb[20:5]} : r_isp_limit;
 `endif
@@ -536,7 +536,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
 
     wire         reach = ({1'b0, itp} >= {1'b0, lim_i}) || itp[16];             // the game's pool is full (or, with the spill pool, given up)
 `ifdef TA_SPILL
-    localparam int SPB = SP_BITS;               // the spill pool: 2^13 records of 128 bytes = 1 MiB for a picture, two pictures' worth in all (video memory addresses 0x800000 .. 0x9fffff)
+    localparam int SPB = SP_BITS;               // the spill pool: 2^15 records of 128 bytes = 4 MiB for a picture, two pictures' worth in all (video memory addresses 0x800000 .. 0xffffff)
     logic [SPB:0] spn;                          // the picture's records in the spill pool (bit SPB: it is full)
     logic        sp_par;                        // which half of the spill pool this picture uses (the render of the picture before reads the other)
     logic        sp_r;                          // the next record goes to the spill pool
@@ -572,28 +572,8 @@ module gpu_ta import gpu_ta_pkg::*; #(
         kill_box <= bempty || (g_uc == 2'd3 && bx0 >= ux0 && bx1 <= ux1 && by0 >= uy0 && by1 <= uy1)
                     || lim_kill;
     end
-    // ---------------------------------------------------------------- a full pool degrades, it does not lose the end of the picture (docs/chuchu.md, section 8)
-    // Pictures that need more records than the pool holds (ChuChu Rocket's "Lots of mice": 7,900 records for 6,500 of room) lost whatever the lists
-    // ended with: the translucent layer, the cursor, the last row of mice. A picture that hits the limit (ov_hit) makes the next ones start
-    // dropping the smallest triangles (ov_lvl 1 .. 3; the determinant's exponent ed: a triangle of a pixel or two) in the last 256 / 512 / 1024
-    // records of the pool (the zone), so that the whole of the picture is drawn, thinner at its end. A picture that stays out of the zone
-    // brings the level down, one that has the zone drop something keeps it. Level 0 (every picture that fits) changes nothing.
-    logic [1:0]  ov_lvl;
-    logic        ov_hit, ov_soft;
-    logic        zone_r, hard_r;
-    wire  [8:0]  ov_k = ov_lvl == 2'd1 ? 9'd1 : ov_lvl == 2'd2 ? 9'd2 : 9'd4;
-    wire  signed [8:0] ov_e = ov_lvl == 2'd1 ? -9'sd17 : ov_lvl == 2'd2 ? -9'sd16 : -9'sd15;
-    always_ff @(posedge clk) begin
-`ifdef TA_SPILL
-        zone_r <= pool && ov_lvl != 2'd0 && reach && (9'(spn[SPB-1:0] >> 8) + ov_k >= (9'd1 << (SPB > 8 ? SPB - 8 : 1)));        // the spill pool's last 256 / 512 / 1,024 records
-`else
-        zone_r <= pool && ov_lvl != 2'd0 && (itp[16:8] + ov_k >= {1'b0, next_opb[20:13]});
-`endif
-        hard_r <= pool && lim_kill;
-    end
-    wire         soft_kill = OV_SOFT && zone_r && !(list[0] && !list[2]) && ed <= ov_e;
     wire         d_neg_eff = dneg != par_t;
-    assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box || soft_kill;
+    assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box;
 
     // ---------------------------------------------------------------- the record's beats (E1 of an EMIT)
     function automatic logic [10:0] pixc(input logic [19:0] x);
@@ -849,8 +829,6 @@ module gpu_ta import gpu_ta_pkg::*; #(
             M_TWAIT: if (pg_done) begin
                 if (!pg_abort) mst <= M_EMIT;
                 else begin                      // not kept: a volume's end goes to the volume's tiles all the same
-                    if (hard_r) ov_hit <= 1'b1;
-                    if (soft_kill) ov_soft <= 1'b1;
                     mst <= M_NEXT;
                     if (mv_last) begin
                         v_any <= 1'b0;
@@ -863,7 +841,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
             end
 `ifdef TA_SPILL
             M_EMIT: if (pg_start) begin
-                mst <= M_EWAIT; esp <= sp_r; eblk <= sp_r ? {2'b00, sp_par, spn[SPB-1:0]} : itp[15:0];
+                mst <= M_EWAIT; esp <= sp_r; eblk <= sp_r ? 16'({sp_par, spn[SPB-1:0]}) : itp[15:0];
                 if (sp_r) spn <= spn + 1'b1; else itp <= itp + 17'd1;
             end
 `else
@@ -927,15 +905,12 @@ module gpu_ta import gpu_ta_pkg::*; #(
         endcase
         if (list_init) begin
             next_opb <= r_next_opb_init; itp <= 17'((24'(r_isp_base) + 24'd127) >> 7);
-            ov_hit <= 1'b0; ov_soft <= 1'b0;
 `ifdef TA_SPILL
             spn <= '0; sp_par <= ~sp_par;
 `endif
-            if (ov_hit) ov_lvl <= ov_lvl == 2'd3 ? 2'd3 : ov_lvl + 2'd1;
-            else if (!ov_soft) ov_lvl <= ov_lvl == 2'd0 ? 2'd0 : ov_lvl - 2'd1;
         end
         if (rst || list_init || list_cont) begin mst <= M_IN; list_open <= 1'b0; t_we <= 1'b0; bst <= B_START; spr_t2 <= 1'b0; ent_void <= 1'b0; ovl <= 1'b0; end
-        if (rst) begin next_opb <= '0; itp <= '0; list <= '0; irq_list_end <= '0; ov_lvl <= '0; ov_hit <= 1'b0; ov_soft <= 1'b0;
+        if (rst) begin next_opb <= '0; itp <= '0; list <= '0; irq_list_end <= '0; 
 `ifdef TA_SPILL
             spn <= '0; sp_par <= 1'b0; esp <= 1'b0;
 `endif
