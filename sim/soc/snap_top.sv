@@ -54,6 +54,13 @@ module snap_top #(
     // the controller on port A (buttons in the console's order, 1 = pressed; sticks 0x80 centred)
     input  logic [15:0] pad_btn,
     input  logic [7:0]  pad_lt, pad_rt, pad_jx, pad_jy, pad_j2x, pad_j2y,
+    input  logic [191:0] px_dat,
+    input  logic [2:0]   px_conn,
+    output logic         pl_start,
+    output logic [1:0]   pl_port,
+    input  logic         pl_valid,
+    input  logic [63:0]  pl_dat,
+    input  logic         pl_conn,
     input  logic [15:0] cd_l,
     input  logic [15:0] cd_r,
     input  logic        rtc_set,

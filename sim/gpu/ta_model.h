@@ -42,7 +42,9 @@ static int log16(i64 g) {                       // 16 log2 |g|, the mantissa's l
     return 16 * p + (int)(((p >= 4) ? (g >> (p - 4)) : (g << (4 - p))) & 15);
 }
 
-struct Vtx { int32_t x, y; uint32_t zf; int32_t u, v; uint32_t base, off; };   // x, y 20 bits (1/16 pixel); u, v 25 bits
+struct Vtx { int32_t x, y; uint32_t zf; int32_t u, v; uint32_t base, off; bool bad = false; };   // bad: a coordinate that is not a number or huge (x, y exponent >= 211, z >= 252)
+static bool badxy(uint32_t f) { return ((f >> 23) & 0xFF) >= 211; }
+static bool badz(uint32_t f) { return ((f >> 23) & 0xFF) >= 252; }   // x, y 20 bits (1/16 pixel); u, v 25 bits
 struct Setup { bool keep; bool sw; Rec isp; fm::TRec tsp; int tx0, tx1, ty0, ty1; };
 
 // culling (ISP word 28:27: 0 none, 1 small, 2 and 3 by orientation) -- unconfirmed senses, isolated here.
@@ -59,6 +61,7 @@ static bool culled(int mode, i64 d, int par) {
 static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int32_t um, int32_t vm, Setup &s) {
     Vtx v[3] = {vin[0], vin[1], vin[2]};
     s.keep = false;
+    if (v[0].bad || v[1].bad || v[2].bad) return;     // the TA drops the triangles of a vertex that is not a number (gpu_ta.sv, vbad)
     i64 d = (i64)(v[1].x - v[0].x) * (v[2].y - v[0].y) - (i64)(v[1].y - v[0].y) * (v[2].x - v[0].x);
     if (d == 0 || culled(cullmode, d, par)) return;
     s.sw = d < 0;
@@ -334,7 +337,7 @@ struct TA {
             Vtx q[4];
             for (int k = 0; k < 4; k++) {
                 q[k].x = (int32_t)f2i_sat(w[1 + 3 * k], 4, 20); q[k].y = (int32_t)f2i_sat(w[2 + 3 * k], 4, 20);
-                q[k].zf = k < 3 ? w[3 + 3 * k] : 0; q[k].u = q[k].v = 0; q[k].base = spr_base; q[k].off = (((pcw >> 3) & 1) && ((pcw >> 2) & 1)) ? spr_off : 0;
+                q[k].zf = k < 3 ? w[3 + 3 * k] : 0; q[k].bad = badxy(w[1 + 3 * k]) || badxy(w[2 + 3 * k]) || (k < 3 && badz(w[3 + 3 * k])); q[k].u = q[k].v = 0; q[k].base = spr_base; q[k].off = (((pcw >> 3) & 1) && ((pcw >> 2) & 1)) ? spr_off : 0;
             }
             if (mv) { for (auto &x : q) x.base = x.off = 0; emit(q, 0, -1, -1); return; }
             if ((pcw >> 3) & 1) for (int k = 0; k < 3; k++) { q[k].u = uvfix(w[13 + k] & 0xFFFF0000u, false); q[k].v = uvfix(w[13 + k] << 16, true); }
@@ -349,7 +352,7 @@ struct TA {
             return;
         }
         Vtx v{}; int ct = (pcw >> 4) & 3; bool texb = (pcw >> 3) & 1, vol = (pcw >> 6) & 1;
-        v.x = (int32_t)f2i_sat(w[1], 4, 20); v.y = (int32_t)f2i_sat(w[2], 4, 20); v.zf = w[3];
+        v.x = (int32_t)f2i_sat(w[1], 4, 20); v.y = (int32_t)f2i_sat(w[2], 4, 20); v.zf = w[3]; v.bad = badxy(w[1]) || badxy(w[2]) || badz(w[3]);
         if (texb) {
             if (pcw & 1) { v.u = uvfix(w[4] & 0xFFFF0000u, false); v.v = uvfix(w[4] << 16, true); }
             else { v.u = uvfix(w[4], false); v.v = uvfix(w[5], true); }

@@ -33,6 +33,16 @@ static void xyz(uint32_t *w) {
     w[0] = fb(cx + uni(-ext, ext)); w[1] = fb(cy + uni(-ext, ext)); w[2] = fb(zc * (1 + uni(-zr, zr)));
     if (rng() % 64 == 0) w[2] = rng() % 2 ? 0 : fb(-1.0);
     if (rng() % 256 == 0) w[rng() % 3] = rng();
+    // a coordinate that is not a number or huge (gpu_ta vbad): infinities, NaNs, 1e26 and up; z at 2^125 and up
+    if (rng() % 48 == 0) {
+        int k = rng() % 3; uint32_t sg = (rng() % 2) << 31;
+        switch (rng() % 4) {
+            case 0: w[k] = sg | 0x7F800000u; break;
+            case 1: w[k] = sg | 0x7FC00000u | (rng() & 0x7FFFFF); break;
+            case 2: w[k] = fb(sg ? -1e26 : 1e26); break;
+            default: w[k] = sg | (211u + rng() % 45) << 23 | (rng() & 0x7FFFFF); break;
+        }
+    }
 }
 static double uvr() { return uni(-3, 3) * (rng() % 12 == 0 ? std::ldexp(1.0, rng() % 20) : 1.0); }   // sometimes past the clamp's range
 static uint32_t uvh() { return rng() % 6 == 0 ? 0u : fb(uni(-3, 3)) >> 16; }                      // an exact zero now and then

@@ -573,7 +573,24 @@ module gpu_ta import gpu_ta_pkg::*; #(
                     || lim_kill;
     end
     wire         d_neg_eff = dneg != par_t;
-    assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box;
+    assign kill = dzero || (i_cull == 2'd2 && d_neg_eff) || (i_cull == 2'd3 && !d_neg_eff) || kill_box || bad_tri;
+
+    // ---------------------------------------------------------------- vertices that are not numbers
+    // A vertex with a NaN or a huge coordinate (x or y of 2^84 and more, z (1/w) of 2^125 and more: infinities and NaNs among them) drops the triangles it belongs to.
+    // Sonic Adventure 2's City Escape sends strips with x, y, z = inf (a sky dome with w = 0); the saturating conversions below made each of them a triangle of the
+    // whole screen at the nearest depth that hid the picture. Flycast drops such vertices (core/hw/pvr/ta_util.cpp: |x|, |y| > 1e25, z > 3.4e37, NaN).
+    // The flag of a vertex is kept in the slot its words were written to (a strip's three slots; a sprite's or volume's four corners: words 1-3, 4-6, 7-9, 10-11).
+    logic [3:0]  vbad;
+    logic        bad_tri;
+    wire  [1:0]  bslot  = c_sv ? ((widx >= 4'd10) ? 2'd3 : (widx >= 4'd7) ? 2'd2 : (widx >= 4'd4) ? 2'd1 : 2'd0) : vslot;
+    wire         bw_z   = c_sv ? (widx == 4'd3 || widx == 4'd6 || widx == 4'd9) : widx == 4'd3;
+    wire         bw_xy  = c_sv ? (widx != 4'd0 && !bw_z && widx <= 4'd11) : (widx == 4'd1 || widx == 4'd2);
+    wire         bw_new = c_sv ? (widx == 4'd1 || widx == 4'd4 || widx == 4'd7 || widx == 4'd10) : widx == 4'd1;
+    wire         bad_e  = bw_z ? wword[30:23] >= 8'd252 : wword[30:23] >= 8'd211;
+    always_ff @(posedge clk) begin
+        if (in_v && c_vtx && (bw_xy || bw_z)) vbad[bslot] <= (bw_new ? 1'b0 : vbad[bslot]) || bad_e;
+        bad_tri <= vbad[rs0] || vbad[rs1] || vbad[rs2];
+    end
 
     // ---------------------------------------------------------------- the record's beats (E1 of an EMIT)
     function automatic logic [10:0] pixc(input logic [19:0] x);
