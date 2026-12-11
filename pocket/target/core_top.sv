@@ -510,9 +510,11 @@ module core_top (
   // the settings "Stick" and "D-pad" (interact.json: the bridge writes 0x10000100 and 0x10000104, clk_74a): which of the Pocket's controls are the
   // Dreamcast's analog stick and D-pad (dc_padmap)
   reg [1:0] stk74 = 2'd1, dpd74 = 2'd1;
+  wire [1:0] set_wv;                                   // the value of the word written (dc_wordval: the bridge's byte swap puts a value 1 in bits [25:24])
+  dc_wordval u_wv (.d(bridge_wr_data), .v(set_wv));
   always @(posedge clk_74a) if (bridge_wr && bridge_addr[31:8] == 24'h100001) begin
-    if (bridge_addr[7:2] == 6'd0) stk74 <= bridge_wr_data[1:0];
-    if (bridge_addr[7:2] == 6'd1) dpd74 <= bridge_wr_data[1:0];
+    if (bridge_addr[7:2] == 6'd0) stk74 <= set_wv;
+    if (bridge_addr[7:2] == 6'd1) dpd74 <= set_wv;
   end
   wire [1:0] set_stk, set_dpd;
   synch_3 #(.WIDTH(4)) u_pset ({dpd74, stk74}, {set_dpd, set_stk}, clk);
