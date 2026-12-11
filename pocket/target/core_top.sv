@@ -537,6 +537,26 @@ module core_top (
   wire [15:0] pad_btn_dc = {4'b0000, dc_d, dc_x, dc_y, dc_z, dc_right, dc_left, dc_down, dc_up, dc_start, dc_a, dc_b, dc_c};
   wire [7:0] pad_lt = k1_b[8] ? 8'hFF : t1_b[7:0];            // L1 or the analog trigger
   wire [7:0] pad_rt = k1_b[9] ? 8'hFF : t1_b[15:8];
+  // ports B, C, D (macro PADS = 2, 3, 4; docs/ports.md): the docked controllers 2 .. 4 of the Pocket, one dc_padport each; without the macro nothing is built
+  wire [191:0] px_dat;
+  wire [2:0]   px_conn;
+`ifdef PADS
+  localparam int NPADS = `PADS;
+  wire [95:0] px_key = {cont4_key, cont3_key, cont2_key};
+  wire [95:0] px_joy = {cont4_joy, cont3_joy, cont2_joy};
+  wire [47:0] px_trg = {cont4_trig, cont3_trig, cont2_trig};
+  genvar gp;
+  generate for (gp = 1; gp < 4; gp = gp + 1) begin : g_px
+    if (gp < NPADS) begin : g_on
+      dc_padport u_px (.clk(clk), .key(px_key[32 * (gp - 1) +: 32]), .joy(px_joy[32 * (gp - 1) +: 32]), .trig(px_trg[16 * (gp - 1) +: 16]), .stk(set_stk), .dpd(set_dpd),
+                       .dat(px_dat[64 * (gp - 1) +: 64]), .conn(px_conn[gp - 1]));
+    end else begin : g_off
+      assign px_dat[64 * (gp - 1) +: 64] = 64'd0; assign px_conn[gp - 1] = 1'b0;
+    end
+  end endgenerate
+`else
+  assign px_dat = 192'd0; assign px_conn = 3'd0;
+`endif
 
   ////////////////////////////////////////////////////////////////////////////////////////
   // The console
@@ -598,7 +618,7 @@ module core_top (
       .info_tgl(info_tgl), .t_read(target_dataslot_request), .t_id(target_dataslot_id), .t_off(target_dataslot_slotoffset),
       .t_addr(target_dataslot_bridgeaddr), .t_len(target_dataslot_length), .t_done(target_dataslot_done), .t_err(target_dataslot_err),
       .pad_btn(pad_btn_dc), .pad_lt(pad_lt), .pad_rt(pad_rt),
-      .pad_jx(pm_jx), .pad_jy(pm_jy), .pad_j2x(8'h80), .pad_j2y(8'h80),   // (the stick from dc_padmap: the stick bytes are believed only of a dock pad with analog -- the Pocket's own controls send none that decode, and the character wheel of Sonic Adventure spun by itself on them)
+      .pad_jx(pm_jx), .pad_jy(pm_jy), .pad_j2x(8'h80), .pad_j2y(8'h80), .px_dat(px_dat), .px_conn(px_conn),   // (the stick from dc_padmap: the stick bytes are believed only of a dock pad with analog -- the Pocket's own controls send none that decode, and the character wheel of Sonic Adventure spun by itself on them)
       // The Pocket's calendar is NOT loaded into the console's clock (rtc_set is held low): the flash image (dc_flash.bin) stores the date
       // 2001-01-01, the BIOS takes a clock earlier than that stored date, or later than it by about a year or more, as unset and asks for the date
       // at every start (measured with the reference emulator: -60 s fails, +30 days passes, +1 year fails), and the clock starts at that date.

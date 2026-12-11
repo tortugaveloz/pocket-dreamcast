@@ -32,7 +32,8 @@
 // of 0x55) the system blocks of an empty card are written (root, FAT, directory: blocks 241-255; the 200 user blocks are left as they are).
 `default_nettype none
 module dc_maple #(
-    parameter logic [23:0] VMU_BASE = 24'h220000            // the card's image in the aux space (byte address, 128 KiB)
+    parameter logic [23:0] VMU_BASE = 24'h220000,           // the card's image in the aux space (byte address, 128 KiB)
+    parameter int          PADS = 1                         // controllers: 1 = port A alone (the release); 2, 3, 4 = ports B, C, D as well (docs/ports.md)
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -59,6 +60,10 @@ module dc_maple #(
     // the controller on port A: buttons in the console's order (1 = pressed), triggers, sticks (0x80 centred)
     input  logic [15:0] pad_btn,
     input  logic [7:0]  pad_lt, pad_rt, pad_jx, pad_jy, pad_j2x, pad_j2y,
+    // the controllers on ports B, C, D (PADS > 1; unused, and gone from the netlist, at PADS = 1): per port 64 bits, {btn 16, lt, rt, jx, jy, j2x, j2y}
+    // as above (port B in 63:0, C in 127:64, D in 191:128), and one bit each: a controller is plugged in (the unit answers; else "no response")
+    input  logic [191:0] px_dat,
+    input  logic [2:0]   px_conn,
     output logic        irq_done
 );
     // ---------------------------------------------------------------------------------------- registers
@@ -170,6 +175,7 @@ module dc_maple #(
     logic [23:2] ptr;                           // the descriptor's first word (main RAM)
     logic [7:0]  plen;
     logic        portz, last, lone;
+    logic [1:0]  portn;                         // the descriptor's port (PADS > 1)
     logic [23:0] hdr;                           // the request's command, recipient, sender
     logic [3:0]  fn;                            // the first parameter, the function: {clock, screen, storage, controller} (one of them, or none)
     logic [31:0] par1;                          // the second parameter (a block's location): only the block's low byte (31:24) and the phase (9:8) are kept
@@ -193,13 +199,23 @@ module dc_maple #(
     logic        wq, w_aux;
     logic [23:2] w_a;
     logic [31:0] wd;
+    // the condition words of the port being answered: port A's inputs, or (PADS > 1) the controller B, C or D's
+    logic [63:0] xd;
+    always_comb case (portn)
+        2'd1:    xd = px_dat[63:0];
+        2'd2:    xd = px_dat[127:64];
+        default: xd = px_dat[191:128];
+    endcase
+    wire        xsel = PADS > 1 && portn != 2'd0;
+    wire [31:0] cnd1 = xsel ? {xd[47:40], xd[39:32], ~xd[63:48]} : {pad_lt, pad_rt, ~pad_btn};      // right and left trigger, buttons (active low)
+    wire [31:0] cnd2 = xsel ? {xd[7:0], xd[15:8], xd[23:16], xd[31:24]} : {pad_j2y, pad_j2x, pad_jy, pad_jx};
     always_comb begin
         case (wsrc)
             W_HDR:   wd = r_kind == 3'd0 ? 32'hFFFFFFFF : {r_len, hdr[15:8] | {7'd0, present}, hdr[23:16], r_code};
             W_FN:    wd = {4'd0, fn, 24'd0};                    // the function word echoed
             W_ROM:   wd = rq_rom;
-            W_COND1: wd = {pad_lt, pad_rt, ~pad_btn};
-            W_COND2: wd = {pad_j2y, pad_j2x, pad_jy, pad_jx};
+            W_COND1: wd = cnd1;
+            W_COND2: wd = cnd2;
             W_LOC:   wd = par1;
             default: wd = rword;                                // W_RD
         endcase
@@ -212,7 +228,12 @@ module dc_maple #(
     endfunction
 
     // the request's answer
-    wire        present = portz && hdr[15:8] == 8'h20;                       // port A's main unit
+    wire        present = portz && hdr[15:8] == 8'h20;                       // port A's main unit (answers as 0x21: the card is in slot 1)
+    // ports B, C, D (PADS > 1): the main unit alone (0x60, 0xA0, 0xE0: port in 7:6, bit 5 the main unit), no sub-unit, answered with the sender as it is
+    wire        xpres = PADS > 1 && ((portn == 2'd1 && hdr[15:8] == 8'h60 && px_conn[0]) ||
+                                     (PADS > 2 && portn == 2'd2 && hdr[15:8] == 8'hA0 && px_conn[1]) ||
+                                     (PADS > 3 && portn == 2'd3 && hdr[15:8] == 8'hE0 && px_conn[2]));
+    wire        ctl     = present || xpres;                                  // a controller is addressed
     wire        card    = portz && hdr[15:8] == 8'h01;                       // the unit in its first slot
     wire [7:0]  cmd     = hdr[7:0];
     wire [7:0]  blk     = par1[31:24];
@@ -227,10 +248,10 @@ module dc_maple #(
     logic [7:0] a_code, a_len; logic [2:0] a_kind; logic [6:0] a_rb; logic a_bw;
     always_comb begin
         a_code = 8'd7; a_len = 8'd0; a_kind = 3'd1; a_rb = 7'd0; a_bw = 1'b0;
-        if (!present && !card) a_kind = 3'd0;
+        if (!ctl && !card) a_kind = 3'd0;
         else if (c1) begin a_code = 8'd5; a_len = 8'd28; a_kind = 3'd2; a_rb = card ? 7'd31 : 7'd127; end       // (ROM word 0 / 32 is answer word 1)
         else if (c34) ;
-        else if (present) begin
+        else if (ctl) begin
             if (c9 && f_ctl) begin a_code = 8'd8; a_len = 8'd3; a_kind = 3'd3; end
             else if (c9) a_code = 8'hFE;
             else a_code = 8'hFD;
@@ -259,7 +280,7 @@ module dc_maple #(
             M_IDLE: if (start) begin st <= M_D0; ptr <= dma_addr[23:2]; busy <= 1'b1; raddr <= dma_addr[23:2]; r_aux <= 1'b0; rq <= 1'b1; end
             M_D0: if (rv) begin
                 rv <= 1'b0;
-                plen <= rword[7:0]; portz <= rword[17:16] == 2'd0; last <= rword[31]; lone <= rword[10:8] != 3'd0;
+                plen <= rword[7:0]; portz <= rword[17:16] == 2'd0; portn <= rword[17:16]; last <= rword[31]; lone <= rword[10:8] != 3'd0;
                 if (rword[10:8] != 3'd0) begin                                  // a pattern other than 0 (NOP 7, the light gun's 2 and 4, reset 3): a lone word, nothing is sent; the list goes on unless it is the last
                     st <= M_NEXT;
                 end else begin st <= M_D1; raddr <= raddr + 22'd1; rq <= 1'b1; end

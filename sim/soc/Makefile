@@ -86,3 +86,7 @@ $(BCD)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_cdsys.cpp ../mem/sdram_ch
 maple: build_maple/Vdc_maple
 build_maple/Vdc_maple: ../../rtl/soc/dc_maple.sv tb_maple.cpp
 	$(VERILATOR) $(VFLAGS) --top-module dc_maple --Mdir build_maple ../../rtl/soc/dc_maple.sv tb_maple.cpp
+# the same with controllers on ports B .. (PADS = 2, 3, 4: docs/ports.md): make maple2 maple3 maple4 -> build_maple<n>/Vdc_maple
+maple2 maple3 maple4: maple%: build_maple%/Vdc_maple
+build_maple%/Vdc_maple: ../../rtl/soc/dc_maple.sv tb_maple.cpp
+	$(VERILATOR) $(VFLAGS) -CFLAGS -DPADN=$* -GPADS=$* --top-module dc_maple --Mdir build_maple$* ../../rtl/soc/dc_maple.sv tb_maple.cpp

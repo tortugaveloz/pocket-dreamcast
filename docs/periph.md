@@ -23,7 +23,7 @@ the words of a descriptor, the raw condition and its polarity, the DMA end event
 | DMA protection | 0x8C | stored (the range is not enforced) |
 
 Not built: 0x84, 0x88, 0xE8 (not in the sources read), the light gun, the V-blank trigger, any timing of the wire (an answer
-is written as soon as the host side has read the frame), CRC, ports B-D and sub-peripherals (a frame to them gets
+is written as soon as the host side has read the frame), CRC, ports B-D (unless the build has the macro `PADS`, docs/ports.md: then ports B, C, D each have a controller, no sub-unit) and sub-peripherals other than port A's memory card (a frame to them gets
 0xFFFFFFFF, "no response"). The DMA end is ISTNRM bit 12 (`ASIC_EVT_MAPLE_DMA` 0x000C); bit 13 (error) is never raised.
 
 **Descriptor** (little-endian words): word 0 = parameter words (7:0), port (17:16), pattern (10:8: 0 = a frame; any other

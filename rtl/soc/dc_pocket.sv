@@ -48,6 +48,9 @@ module dc_pocket #(
     // the controller on port A
     input  wire  [15:0] pad_btn,
     input  wire  [7:0]  pad_lt, pad_rt, pad_jx, pad_jy, pad_j2x, pad_j2y,
+    // ports B, C, D (macro PADS, docs/ports.md): {btn, lt, rt, jx, jy, j2x, j2y} of 64 bits each, B in 63:0, and a bit each: the controller is plugged in
+    input  wire [191:0] px_dat,
+    input  wire  [2:0]  px_conn,
     // clock and calendar, CD audio
     input  wire         rtc_set,
     input  wire  [31:0] rtc_val,
@@ -158,7 +161,7 @@ module dc_pocket #(
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,
         .vram_wr_req, .vram_wr_addr, .vram_wr_data, .vram_wr_be, .vram_wr_burst, .vram_wr_last, .vram_wr_v32, .vram_wr_long, .vram_wr_ready,
         .ld_req, .ld_main, .ld_addr, .ld_data, .ld_be, .ld_ready, .lr_req, .lr_main, .lr_addr, .lr_ready, .lr_valid, .lr_data,
-        .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y,
+        .nmi_in(1'b0), .disc_present, .disc_req, .disc_fad, .disc_cnt, .disc_done, .pad_btn, .pad_lt, .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .px_dat, .px_conn,
         .cd_l, .cd_r, .rtc_set, .rtc_val, .aud_valid, .aud_l, .aud_r, .dbg_au,
         .vid_ce, .vid_hs, .vid_vs, .vid_de, .vid_rgb, .vid_field, .vid_il,
         .ret_n(dbg_ret), .dbg_pc, .dbg_st, .dbg_y, .dbg_s, .dbg_g1, .dbg_h, .dbg_istnrm, .dbg_x, .sleeping(), .exit_v(), .exit_code());

@@ -76,6 +76,9 @@ module dc_sys #(
     // the controller on port A (buttons in the console's order, 1 = pressed; sticks 0x80 centred)
     input  logic [15:0] pad_btn,
     input  logic [7:0]  pad_lt, pad_rt, pad_jx, pad_jy, pad_j2x, pad_j2y,
+    // the controllers on ports B, C, D (macro PADS = 2, 3, 4: docs/ports.md; unused otherwise): {btn 16, lt, rt, jx, jy, j2x, j2y} each, B in 63:0; plugged in
+    input  logic [191:0] px_dat,
+    input  logic [2:0]   px_conn,
     input  logic [15:0] cd_l,
     input  logic [15:0] cd_r,
     input  logic        rtc_set,
@@ -448,10 +451,15 @@ module dc_sys #(
         .m_wr_req(mp_wr_req), .m_wr_aux(mp_wr_aux), .m_wr_addr(mp_wr_addr), .m_wr_data(mp_wr_data), .m_wr_be(mp_wr_be), .m_wr_ready(mwr_ready[1]),
         .pad_btn(pad_btn_m), .pad_lt(pad_lt_m), .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .irq_done(mp_irq));
 `else
-    dc_maple u_maple (.clk, .rst, .p_sel(pb_sel && pb_mp), .p_we(pb_we), .p_addr(pb_addr[7:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(mp_rdata),
+`ifdef PADS
+    localparam int NPADS = `PADS;                  // controllers: ports A .. (A + NPADS - 1)
+`else
+    localparam int NPADS = 1;
+`endif
+    dc_maple #(.PADS(NPADS)) u_maple (.clk, .rst, .p_sel(pb_sel && pb_mp), .p_we(pb_we), .p_addr(pb_addr[7:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(mp_rdata),
         .m_rd_req(mp_rd_req), .m_rd_aux(mp_rd_aux), .m_rd_addr(mp_rd_addr), .m_rd_ready(mrd_ready[1]), .m_rd_valid(mrd_valid[1]), .m_rd_data(bm_rd_data),
         .m_wr_req(mp_wr_req), .m_wr_aux(mp_wr_aux), .m_wr_addr(mp_wr_addr), .m_wr_data(mp_wr_data), .m_wr_be(mp_wr_be), .m_wr_ready(mwr_ready[1]),
-        .pad_btn(pad_btn_m), .pad_lt(pad_lt_m), .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .irq_done(mp_irq));
+        .pad_btn(pad_btn_m), .pad_lt(pad_lt_m), .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .px_dat, .px_conn, .irq_done(mp_irq));
 `endif
     logic        scif_tx_v;
     logic [7:0]  scif_tx;
