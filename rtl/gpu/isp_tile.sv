@@ -32,6 +32,8 @@ module isp_tile #(
     parameter bit AUTOSORT = 1'b1,              // translucent autosort passes (candidate buffers)
     parameter bit MODVOL   = 1'b1,              // modifier volumes (the parity and shadow buffers)
     parameter bit SKIP     = 1'b1,              // the rasteriser leaves a row as soon as the rest of it is outside an edge (docs/gpu-perf.md); 0: the serpentine walk of the whole box
+    parameter bit HOLD     = 1'b0,              // 1: the command source keeps the TRI's vertices, bias and depth plane (in_x0 .. in_dzy) valid until p0_idle goes high again: P0 does not copy them
+    parameter bit HOLDT    = 1'b0,              // 1 (with HOLD): the same for in_tag, in_cmp and in_zwd
     parameter int AW       = $clog2(1024 / L)   // address bits of a lane's bank
 ) (
     input  logic        clk,
@@ -76,7 +78,8 @@ module isp_tile #(
     output logic [L-1:0] tsp_shd,               // the pixel is inside the pass's modifier volumes
     input  logic        tsp_release,
     input  logic        tsp_release_set,
-    output logic        idle
+    output logic        idle,
+    output logic        p0_idle                 // P0 holds no triangle (HOLD = 1: the command source's buffer is free again)
 );
     localparam int LG = $clog2(L);
     localparam int D  = 1024 / L;
@@ -175,9 +178,21 @@ module isp_tile #(
     // =====================================================================================================
     localparam int MW = 8 + 32 + 34 + 34 + 24 + 3 + 1;     // ze, z0, dzx, dzy, tag, cmp, zwd
     logic p0_v, p0_mv;
+    logic signed [19:0] p0_xr [3], p0_yr [3];   // P0's own copy of the command's fields (HOLD = 0)
+    logic [2:0]  p0_biasr;
+    logic [MW-1:0] p0_metar;
     logic signed [19:0] p0_x [3], p0_y [3];
     logic [2:0]  p0_bias;
     logic [MW-1:0] p0_meta;
+    always_comb begin
+        if (HOLD) begin
+            p0_x[0] = in_x0; p0_y[0] = in_y0; p0_x[1] = in_x1; p0_y[1] = in_y1; p0_x[2] = in_x2; p0_y[2] = in_y2;
+            p0_bias = in_bias;
+            p0_meta = {in_ze, in_z0, in_dzx, in_dzy, HOLDT ? {in_tag, in_cmp, in_zwd} : p0_metar[27:0]};
+        end else begin
+            p0_x = p0_xr; p0_y = p0_yr; p0_bias = p0_biasr; p0_meta = p0_metar;
+        end
+    end
     wire tri_acc = acc && in_op == OP_TRI;
     wire [31:0] mi_z0  = p0_meta[MW-9 -: 32];
     wire [33:0] mi_dzx = p0_meta[MW-41 -: 34];
@@ -193,6 +208,7 @@ module isp_tile #(
     logic [2:0]  k;                             // 0-2 edges, 3 depth low half, 4 depth high half
     logic        ro_v, ro_take;
     assign p0_free = !p0_v;
+    assign p0_idle = !p0_v;
 
     function automatic logic signed [19:0] sel_min(input logic signed [19:0] v [3], input logic [2:0] lt);
         if (lt[0] && lt[1]) return v[0];
@@ -225,9 +241,13 @@ module isp_tile #(
         end else begin
             if (tri_acc) begin
                 p0_v <= !(in_mv && (in_void || !MODVOL)); cst <= 3'd0;      // MODVOL = 0: the modifier volumes' triangles are dropped
-                p0_bias <= in_bias; p0_mv <= in_mv && MODVOL && !kind;
-                p0_x[0] <= in_x0; p0_y[0] <= in_y0; p0_x[1] <= in_x1; p0_y[1] <= in_y1; p0_x[2] <= in_x2; p0_y[2] <= in_y2;
-                p0_meta <= {in_ze, in_z0, in_dzx, in_dzy, in_tag, in_cmp, in_zwd};
+                p0_mv <= in_mv && MODVOL && !kind;
+                if (!HOLD || !HOLDT) p0_metar[27:0] <= {in_tag, in_cmp, in_zwd};
+                if (!HOLD) begin
+                    p0_biasr <= in_bias;
+                    p0_xr[0] <= in_x0; p0_yr[0] <= in_y0; p0_xr[1] <= in_x1; p0_yr[1] <= in_y1; p0_xr[2] <= in_x2; p0_yr[2] <= in_y2;
+                    p0_metar[MW-1:28] <= {in_ze, in_z0, in_dzx, in_dzy};
+                end
             end else if (p0_v) case (cst)
                 2'd0: begin
                     ltx <= {p0_x[1] < p0_x[2], p0_x[0] < p0_x[2], p0_x[0] < p0_x[1]};
