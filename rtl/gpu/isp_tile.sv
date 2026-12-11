@@ -259,7 +259,6 @@ module isp_tile #(
     logic signed [37:0] m0_add, m1_add;         // edge: -bias; depth low half: z0 << 4
     logic        m0_v, m1_v, m2_v;
     logic [2:0]  m0_k, m1_k, m2_k;
-    logic signed [20:0] m1_ea, m1_eb, m2_ea, m2_eb;
     logic signed [42:0] m1_p1, m1_p2;
     logic signed [44:0] m2_s;
     logic signed [44:0] zlo;                    // the depth's low-half sum, waiting for the high half
@@ -302,16 +301,21 @@ module isp_tile #(
                         logic [1:0] e1; e1 = (kk == 3'd2) ? 2'd0 : 2'(kk + 1);
                         m0_a1 <= 21'(p0_y[kk[1:0]]) - 21'(p0_y[e1]);
                         m0_a2 <= 21'(p0_x[e1]) - 21'(p0_x[kk[1:0]]);
+                        // the edge's steps (the same differences) go straight to RO: it is free from `start` until the walker has taken the triangle
+                        if (start || issuing) begin
+                            ro_ea[kk[1:0]] <= 21'(p0_y[kk[1:0]]) - 21'(p0_y[e1]);
+                            ro_eb[kk[1:0]] <= 21'(p0_x[e1]) - 21'(p0_x[kk[1:0]]);
+                        end
                         m0_b1 <= 22'($signed({1'b0, bsx})) - 22'(p0_x[kk[1:0]]);
                         m0_b2 <= 22'($signed({1'b0, bsy})) - 22'(p0_y[kk[1:0]]);
                         m0_add <= p0_bias[kk[1:0]] ? -38'sd1 : 38'sd0;
                     end
                 endcase
             end
-            m1_v <= m0_v; m1_k <= m0_k; m1_add <= m0_add; m1_ea <= m0_a1; m1_eb <= m0_a2;
+            m1_v <= m0_v; m1_k <= m0_k; m1_add <= m0_add;
             m1_p1 <= m0_a1 * m0_b1;
             m1_p2 <= m0_a2 * m0_b2;
-            m2_v <= m1_v; m2_k <= m1_k; m2_ea <= m1_ea; m2_eb <= m1_eb;
+            m2_v <= m1_v; m2_k <= m1_k;
             m2_s <= 45'(m1_p1) + 45'(m1_p2) + 45'(m1_add);
             if (start) begin
                 ro_busy <= 1'b1;
@@ -329,7 +333,6 @@ module isp_tile #(
                 end
                 default: begin
                     ro_e[m2_k[1:0]] <= sat_e(m2_s);
-                    ro_ea[m2_k[1:0]] <= m2_ea; ro_eb[m2_k[1:0]] <= m2_eb;
                 end
             endcase
             if (ro_take) begin ro_v <= 1'b0; ro_busy <= 1'b0; end
