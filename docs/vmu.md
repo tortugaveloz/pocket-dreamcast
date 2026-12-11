@@ -137,3 +137,9 @@ the card (and ports B-D) never got the device request and the game found no memo
 (10:8) other than 0 is one word, nothing is sent, the next descriptor is the next word, and the list ends only at bit 31. Verified: `make maple` seeds 1-10 (new
 "game probe" part: lone words between frames, a list ending in a lone word, noisy and blank 0xFF card); the same bench fails 12 checks on the old RTL; the ChuChu
 snapshot (`tb_snap` `MAPLE_LOG=1` now prints each request, its answer's header word and the descriptors of each list) answers `cmd 1 to 0x01` with `0x1c010005`.
+
+## The memory card's save in the shared common folder (2026-12-11)
+
+The "Memory card" slot (id 21) has parameters 0x24 (bit 1, "core specific", off): its `.vmu` goes to `Saves/dreamcast/common/<game>.vmu`, shared with the core `tortuga.DreamcastVMU`
+(branch `vmucore`), instead of `Saves/dreamcast/tortuga.Dreamcast/`. The existing `.vmu` files were copied to `Saves/dreamcast/common/`. The flash save (id 22, 0x6) stays per core.
+A kit built from an older commit carries 0x26 in its data.json: `sed -i 's/"parameters": "0x26"/"parameters": "0x24"/'` on the Memory card entry before installing (the fit scripts take pocket/pkg from the commit they were started on).
