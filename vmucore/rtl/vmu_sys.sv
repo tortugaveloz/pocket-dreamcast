@@ -3,6 +3,8 @@
 //   bridge window 0x0022_0000 + 128 KiB: the memory card (data slot 21), written when the slot is loaded, read back when the core is quit
 //   bridge window 0x0024_0000 + 64 KiB: the VMU game (data slot 23, a .vms named by the instance JSON), kept in a staging RAM and installed on a card that has no format mark
 //   `slots_done` (level): the Pocket has loaded every slot.  The card is formatted if it has no mark, then the CPU starts.
+//   When the slots are loaded again while the core runs (the Pocket's Load Game), slots_done falls: the CPU is held in reset, the RAMs are swept, the staging count and the formatter start
+//   over, and everything runs again from the new files, as after a power-on (the bitstream is not reloaded).
 module vmu_sys #(parameter SPEED = 1) (
     input  logic        clk,
     input  logic        rst_n,
@@ -14,6 +16,7 @@ module vmu_sys #(parameter SPEED = 1) (
     output logic [31:0] bridge_rd_data,
     input  logic [7:0]  btn,
     input  logic        rc_alt,
+    input  logic        beep_on,           // the firmware's startup beep is heard (0: silenced, vmu_audio)
     input  logic        inj_en, input logic inj_ok, input logic [31:0] inj_date, input logic [31:0] inj_time,      // the clock preset (vmu_core)
     input  logic        clk_v,
     input  logic [8:0]  vx_a,
@@ -37,10 +40,13 @@ module vmu_sys #(parameter SPEED = 1) (
   logic [31:0] stg [0:16383];
   logic [13:0] st_a; logic [31:0] st_d;
   logic [14:0] gw;
+  logic sd_q;                                            // slots_done one clock ago: a fall = a load that starts
+  always_ff @(posedge clk) sd_q <= slots_done;
+  wire reload = sd_q && !slots_done;
   always_ff @(posedge clk) begin
     if (bridge_wr && win_gm) stg[bridge_addr[15:2]] <= bridge_wr_data;
     st_d <= stg[st_a];
-    if (!rst_n) gw <= 15'd0;
+    if (!rst_n || reload) gw <= 15'd0;
     else if (bridge_wr && win_gm && ({1'b0, bridge_addr[15:2]} + 15'd1 > gw)) gw <= {1'b0, bridge_addr[15:2]} + 15'd1;
   end
   logic fm_game;
@@ -79,11 +85,18 @@ module vmu_sys #(parameter SPEED = 1) (
     if (!rst_n || !slots_done) started <= 1'b0;
     else if (!started) begin started <= 1'b1; fm_start <= 1'b1; end
   end
-  vmu_fmt u_fmt (.clk(clk), .rst_n(rst_n), .start(fm_start), .busy(fm_busy), .done(fm_done), .o_formatted(formatted), .o_game(fm_game), .ra(fm_ra), .rd(fl_rd),
+  vmu_fmt u_fmt (.clk(clk), .rst_n(rst_n && slots_done), .start(fm_start), .busy(fm_busy), .done(fm_done), .o_formatted(formatted), .o_game(fm_game), .ra(fm_ra), .rd(fl_rd),
                  .we(fm_we), .wa(fm_wa), .wd(fm_wd), .gw(gw), .sa(st_a), .sd(st_d));
   always_ff @(posedge clk) begin
-    if (!rst_n) running <= 1'b0;
+    if (!rst_n || !slots_done) running <= 1'b0;          // (a load that starts stops the CPU: it is not started again until the card is checked)
     else if (fm_done) running <= 1'b1;
+  end
+  // the RAM sweep after a load that starts (the CPU is in reset: cpu_rst_n is low): 512 clocks
+  logic clr; logic [9:0] clr_n;
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin clr <= 1'b0; clr_n <= 10'd0; end
+    else if (reload) begin clr <= 1'b1; clr_n <= 10'd0; end
+    else if (clr) begin clr_n <= clr_n + 10'd1; if (clr_n == 10'd520) clr <= 1'b0; end
   end
 
 `ifdef VMU_DBG
@@ -153,10 +166,24 @@ module vmu_sys #(parameter SPEED = 1) (
   vmu_clk #(.SPEED(SPEED)) u_clk (.clk(clk), .rst_n(cpu_rst_n), .ocr(ocr), .rc_alt(rc_alt), .mc(mc), .qn(qn));
   logic buz, buz_en;
   vmu_core u_core (
-      .clk(clk), .rst_n(cpu_rst_n), .mc(mc), .qn(qn), .btn(btn),
+      .clk(clk), .rst_n(cpu_rst_n), .clr(clr), .mc(mc), .qn(qn), .btn(btn),
       .inj_en(inj_en), .inj_ok(inj_ok), .inj_date(inj_date), .inj_time(inj_time), .rom_we(bridge_wr && win_rom), .rom_wa(bridge_addr[15:2]), .rom_wd(bridge_wr_data),
       .fl_we(fm_busy ? fm_we : (bridge_wr && win_fl)), .fl_a(fl_a_mux), .fl_wd(fm_busy ? fm_wd : bridge_wr_data), .fl_rd(fl_rd),
       .clk_v(clk_v), .vx_a(vx_a), .vx_q(vx_q),
       .o_ocr(ocr), .o_lcd_on(lcd_on), .o_buz(buz), .o_buz_en(buz_en), .o_overrun(overrun), .o_retire(), .o_retire_irq());
-  vmu_audio u_aud (.clk(clk), .rst_n(rst_n), .buz_en(buz_en), .buz(buz), .valid(aud_valid), .sample(aud_sample));
+  // The firmware's startup beep (a tone of about 11,000 machine cycles that begins at cycle ~1,050 after the reset: american v1.05 and japanese v1.04, measured with the
+  // model and the RTL): while `beep_on` is 0 the buzzer is silent from the reset until that first tone ends, or for 4,096 cycles if none starts (then a game's or the firmware's
+  // later sounds are never touched), and for at most 24,576 cycles of a tone that does not end.  With beep_on = 1 nothing is gated.
+  logic [1:0]  bp;                                       // 0 waiting for the first tone, 1 in it, 2 over
+  logic [14:0] bp_n;
+  always_ff @(posedge clk) begin
+    if (!cpu_rst_n) begin bp <= 2'd0; bp_n <= 15'd0; end
+    else if (mc && bp != 2'd2) begin
+      bp_n <= bp_n + 15'd1;
+      if (bp == 2'd0) begin if (buz_en) begin bp <= 2'd1; bp_n <= 15'd0; end else if (bp_n == 15'd4095) bp <= 2'd2; end
+      else if (!buz_en || bp_n == 15'd24575) bp <= 2'd2;
+    end
+  end
+  wire quiet = !beep_on && bp != 2'd2;
+  vmu_audio u_aud (.clk(clk), .rst_n(rst_n), .buz_en(buz_en && !quiet), .buz(buz), .valid(aud_valid), .sample(aud_sample));
 endmodule

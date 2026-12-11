@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   d = new Vvmu_core; m = new Lc86;
   std::string mode = argc > 1 ? argv[1] : "selftest";
-  d->inj_en = 0; d->inj_ok = 0; d->inj_date = 0; d->inj_time = 0;
+  d->clr = 0; d->inj_en = 0; d->inj_ok = 0; d->inj_date = 0; d->inj_time = 0;
   d->rom_we = 0; d->fl_we = 0; d->btn = 0; d->qn = 0; d->mc = 0; d->rst_n = 0; d->vx_a = 0;
   if (mode == "selftest") {
     FILE* f = fopen(argv[2], "rb"); if (!f) { printf("no rom\n"); return 2; } if (fread(m->rom, 1, 65536, f) < 1) return 2; fclose(f);
@@ -132,6 +132,7 @@ int main(int argc, char** argv) {
     load_images(); reset_both();
     if (rtc) { d->inj_en = 1; d->inj_ok = 1; d->inj_date = rtc_d; d->inj_time = rtc_t; m->inj_en = m->inj_ok = true; m->inj_date = rtc_d; m->inj_time = rtc_t; }
     double t = 0, qacc = 0; uint64_t cyc = 0; bool ok = true; uint64_t ins_last = 0;
+    bool buz_trace = getenv("BUZ_TRACE") != nullptr; int buz_q = 0; uint64_t buz_rise = 0;
     while (t < secs && ok) {
       uint8_t ocr = m->S(0x10E);
       double src = (ocr >> 4 & 3) == 0 ? 879236.0 : (ocr >> 4 & 3) == 2 ? 32768.0 : 6e6; double rate = src / (ocr & 0x80 ? 6 : 12);
@@ -141,9 +142,14 @@ int main(int argc, char** argv) {
       for (int k = 1; k < PERIOD - 1; k++) clk1();
       ok = compare_all(cyc); clk1();
       if (R(overrun_q)) { printf("OVERRUN at cycle %llu\n", (unsigned long long)cyc); ok = false; }
+      if (buz_trace) {                                        // BUZ_TRACE=1: when the buzzer's output is configured (o_buz_en) and driven (o_buz), in machine cycles and VMU seconds
+        int q = d->o_buz_en; if (q != buz_q) { printf("BUZ_EN %d at machine cycle %llu, t = %.4f s, pc %04x\n", q, (unsigned long long)cyc, t, m->pc); buz_q = q; }
+        if (q && d->o_buz) buz_rise++;
+      }
       t += 1.0 / rate; cyc++;
     }
     ok &= compare_flash();
+    if (buz_trace) printf("BUZ driven high in %llu machine cycles\n", (unsigned long long)buz_rise);
     printf("tb_vmu bios: %s (%.2f s of VMU time, %llu machine cycles, %llu instructions, %llu interrupts; pc %04x, ext=%s)\n", ok ? "PASS" : "FAIL", t, (unsigned long long)m->cycles, (unsigned long long)m->insns, (unsigned long long)m->irqs, m->pc, m->ext_rom ? "ROM" : "flash");
     (void)dumpend; (void)ins_last;
     return !ok;

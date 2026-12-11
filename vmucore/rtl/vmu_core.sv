@@ -8,6 +8,7 @@
 module vmu_core (
     input  logic        clk,
     input  logic        rst_n,
+    input  logic        clr,               // with rst_n low: sweep the RAMs, the XRAM and the SFR file to zero (512 clocks; the Pocket's Load Game: the next game starts as at power-on)
     input  logic        mc,                // machine-cycle strobe (one clock)
     input  logic [3:0]  qn,                // 32.768 kHz quartz ticks since the previous strobe
     input  logic [7:0]  btn,               // 1 = pressed: up down left right A B mode sleep (P3 bits 0..7)
@@ -126,6 +127,7 @@ module vmu_core (
 
   // RAM, XRAM, WRAM
   logic        ram_we, xr_we, wr_we;
+  logic [8:0]  cl;                         // the sweep's address
   logic [8:0]  ram_wa, xr_wa, wr_wa;
   logic [7:0]  ram_wd, xr_wd, wr_wd;
   always_ff @(posedge clk) begin
@@ -435,6 +437,10 @@ module vmu_core (
     o_retire <= 1'b0; o_retire_irq <= 1'b0;
     ram_we <= 1'b0; xr_we <= 1'b0; wr_we <= 1'b0; fl_cwe <= 1'b0;
     if (!rst_n) begin
+      if (clr) begin                                          // (the sweep: the write ports and the SFR file's own write, a count of 0..511)
+        ram_we <= 1'b1; ram_wa <= cl; ram_wd <= 8'd0; xr_we <= 1'b1; xr_wa <= cl; xr_wd <= 8'd0; wr_we <= 1'b1; wr_wa <= cl; wr_wd <= 8'd0;
+        gen[cl[6:0]] <= 8'd0; cl <= cl + 9'd1;
+      end else cl <= 9'd0;
       pc <= 16'd0; acc <= 0; psw <= 0; regb <= 0; regc <= 0; trl <= 0; trh <= 0; sp <= 8'h7F; pcon <= 0; ie <= 0; ip <= 0; ext <= 0; ocr <= 0;
       t0con <= 0; t0prr <= 0; t0lr <= 0; t0hr <= 0; t0l <= 0; t0h <= 0; t1cnt <= 0; t1lr <= 0; t1hr <= 0; t1l <= 0; t1h <= 0;
       xbnk <= 0; vccr <= 0; mcr <= 0; p1 <= 0; p1ddr <= 0; p1fcr <= 8'hBF; p3 <= 0; p3ddr <= 0; p3int <= 8'hFD; fpr <= 0; p7 <= 8'h02; isl <= 8'hC0; vsel <= 8'hFC; vrmad1 <= 0;
