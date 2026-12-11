@@ -575,7 +575,7 @@ module sh4_core
   logic [31:0] alu_b, alu_res, alu_sum, alu_shd, alu_oth;  logic alu_tsum, alu_toth, a_tc, a_tv, a_tdt, a_td1;
   logic c_eq, c_ge, c_pz, c_pl, c_str, c_tst;  logic alu_t, alu_m, alu_q;
   assign alu_b = opb;                       // immediates are put in the operand at issue
-  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_sgn(e.shf), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .t_sum(alu_tsum), .t_oth(alu_toth), .t_c(a_tc), .t_v(a_tv), .t_dt(a_tdt), .t_d1(a_td1), .m_out(alu_m), .q_out(alu_q));
+  sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_sgn(e.shf), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .rs_shd(e.rs[1]), .rs_oth(e.rs[2]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .t_sum(alu_tsum), .t_oth(alu_toth), .t_c(a_tc), .t_v(a_tv), .t_dt(a_tdt), .t_d1(a_td1), .m_out(alu_m), .q_out(alu_q));
   sh4_mt  mt  (.a(opa), .b(alu_b), .sgn(e.ts[8] | e.ts[10]), .strict(e.ts[9] | e.ts[10]), .c_eq, .c_ge, .c_pz, .c_pl, .c_str, .c_tst);
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)
@@ -695,7 +695,7 @@ module sh4_core
   always_comb begin
     logic [31:0] w0d;
     // one-hot select decided at issue (e.rs): @-Rn writes the address, @Rm+ the ALU's base + size
-    w0d = ({32{e.rs[0]}} & alu_sum) | ({32{e.rs[1]}} & alu_shd) | ({32{e.rs[2]}} & alu_oth) |
+    w0d = ({32{e.rs[0]}} & alu_sum) | alu_shd | alu_oth |
           32'd0;                                                     // (MT ops write only T; MOV Rm,Rn is an ALU move)
     mp0_n = '{en: ev & e.u.wr0, ld: 1'b0, idx: e.pw0, data: w0d};
     mp1_n = '{en: ev & e.u.wr1, ld: 1'b1, idx: e.pw1, data: 32'd0};
