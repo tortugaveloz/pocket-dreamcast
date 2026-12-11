@@ -79,6 +79,12 @@ module dc_sys #(
     // the controllers on ports B, C, D (macro PADS = 2, 3, 4: docs/ports.md; unused otherwise): {btn 16, lt, rt, jx, jy, j2x, j2y} each, B in 63:0; plugged in
     input  logic [191:0] px_dat,
     input  logic [2:0]   px_conn,
+    // macro PADS_PULL: the Maple host asks for the word of the controller of a frame's port (dc_padpull)
+    output logic         pl_start,
+    output logic [1:0]   pl_port,
+    input  logic         pl_valid,
+    input  logic [63:0]  pl_dat,
+    input  logic         pl_conn,
     input  logic [15:0] cd_l,
     input  logic [15:0] cd_r,
     input  logic        rtc_set,
@@ -446,6 +452,7 @@ module dc_sys #(
     assign pad_lt_m  = pad_lt;
 `endif
 `ifdef VMU_OFF
+    assign pl_start = 1'b0; assign pl_port = 2'd0;
     dc_maple_ctl u_maple (.clk, .rst, .p_sel(pb_sel && pb_mp), .p_we(pb_we), .p_addr(pb_addr[7:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(mp_rdata),
         .m_rd_req(mp_rd_req), .m_rd_aux(mp_rd_aux), .m_rd_addr(mp_rd_addr), .m_rd_ready(mrd_ready[1]), .m_rd_valid(mrd_valid[1]), .m_rd_data(bm_rd_data),
         .m_wr_req(mp_wr_req), .m_wr_aux(mp_wr_aux), .m_wr_addr(mp_wr_addr), .m_wr_data(mp_wr_data), .m_wr_be(mp_wr_be), .m_wr_ready(mwr_ready[1]),
@@ -456,10 +463,21 @@ module dc_sys #(
 `else
     localparam int NPADS = 1;
 `endif
-    dc_maple #(.PADS(NPADS)) u_maple (.clk, .rst, .p_sel(pb_sel && pb_mp), .p_we(pb_we), .p_addr(pb_addr[7:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(mp_rdata),
+`ifdef PADS_PULL
+    localparam bit NPULL = 1'b1;
+  `ifdef PADS_A
+    localparam int NPFIRST = 0;
+  `else
+    localparam int NPFIRST = 1;
+  `endif
+`else
+    localparam bit NPULL = 1'b0;
+    localparam int NPFIRST = 1;
+`endif
+    dc_maple #(.PADS(NPADS), .PULL(NPULL), .PULL_FIRST(NPFIRST)) u_maple (.clk, .rst, .p_sel(pb_sel && pb_mp), .p_we(pb_we), .p_addr(pb_addr[7:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(mp_rdata),
         .m_rd_req(mp_rd_req), .m_rd_aux(mp_rd_aux), .m_rd_addr(mp_rd_addr), .m_rd_ready(mrd_ready[1]), .m_rd_valid(mrd_valid[1]), .m_rd_data(bm_rd_data),
         .m_wr_req(mp_wr_req), .m_wr_aux(mp_wr_aux), .m_wr_addr(mp_wr_addr), .m_wr_data(mp_wr_data), .m_wr_be(mp_wr_be), .m_wr_ready(mwr_ready[1]),
-        .pad_btn(pad_btn_m), .pad_lt(pad_lt_m), .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .px_dat, .px_conn, .irq_done(mp_irq));
+        .pad_btn(pad_btn_m), .pad_lt(pad_lt_m), .pad_rt, .pad_jx, .pad_jy, .pad_j2x, .pad_j2y, .px_dat, .px_conn, .pl_start, .pl_port, .pl_valid, .pl_dat, .pl_conn, .irq_done(mp_irq));
 `endif
     logic        scif_tx_v;
     logic [7:0]  scif_tx;

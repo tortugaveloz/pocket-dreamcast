@@ -33,7 +33,9 @@
 `default_nettype none
 module dc_maple #(
     parameter logic [23:0] VMU_BASE = 24'h220000,           // the card's image in the aux space (byte address, 128 KiB)
-    parameter int          PADS = 1                         // controllers: 1 = port A alone (the release); 2, 3, 4 = ports B, C, D as well (docs/ports.md)
+    parameter int          PADS = 1,                        // controllers: 1 = port A alone (the release); 2, 3, 4 = ports B, C, D as well (docs/ports.md)
+    parameter bit          PULL = 1'b0,                     // the controllers' words are asked for (pl_*: dc_padpull) when a frame starts, not stored (px_* unused)
+    parameter int          PULL_FIRST = 1                   // the first port asked for: 1 = B (port A's pad_* inputs), 0 = A too
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -64,6 +66,12 @@ module dc_maple #(
     // as above (port B in 63:0, C in 127:64, D in 191:128), and one bit each: a controller is plugged in (the unit answers; else "no response")
     input  logic [191:0] px_dat,
     input  logic [2:0]   px_conn,
+    // PULL: the word of the controller of the frame's port, asked for at the start of the frame (dc_padpull.sv); unused otherwise
+    output logic         pl_start,
+    output logic [1:0]   pl_port,
+    input  logic         pl_valid,
+    input  logic [63:0]  pl_dat,
+    input  logic         pl_conn,
     output logic        irq_done
 );
     // ---------------------------------------------------------------------------------------- registers
@@ -206,9 +214,10 @@ module dc_maple #(
         2'd2:    xd = px_dat[127:64];
         default: xd = px_dat[191:128];
     endcase
-    wire        xsel = PADS > 1 && portn != 2'd0;
-    wire [31:0] cnd1 = xsel ? {xd[47:40], xd[39:32], ~xd[63:48]} : {pad_lt, pad_rt, ~pad_btn};      // right and left trigger, buttons (active low)
-    wire [31:0] cnd2 = xsel ? {xd[7:0], xd[15:8], xd[23:16], xd[31:24]} : {pad_j2y, pad_j2x, pad_jy, pad_jx};
+    wire        xsel = PULL ? portn >= 2'(PULL_FIRST) : (PADS > 1 && portn != 2'd0);
+    wire [63:0] xw   = PULL ? pl_dat : xd;
+    wire [31:0] cnd1 = xsel ? {xw[47:40], xw[39:32], ~xw[63:48]} : {pad_lt, pad_rt, ~pad_btn};      // right and left trigger, buttons (active low)
+    wire [31:0] cnd2 = xsel ? {xw[7:0], xw[15:8], xw[23:16], xw[31:24]} : {pad_j2y, pad_j2x, pad_jy, pad_jx};
     always_comb begin
         case (wsrc)
             W_HDR:   wd = r_kind == 3'd0 ? 32'hFFFFFFFF : {r_len, hdr[15:8] | {7'd0, present}, hdr[23:16], r_code};
@@ -230,9 +239,12 @@ module dc_maple #(
     // the request's answer
     wire        present = portz && hdr[15:8] == 8'h20;                       // port A's main unit (answers as 0x21: the card is in slot 1)
     // ports B, C, D (PADS > 1): the main unit alone (0x60, 0xA0, 0xE0: port in 7:6, bit 5 the main unit), no sub-unit, answered with the sender as it is
-    wire        xpres = PADS > 1 && ((portn == 2'd1 && hdr[15:8] == 8'h60 && px_conn[0]) ||
-                                     (PADS > 2 && portn == 2'd2 && hdr[15:8] == 8'hA0 && px_conn[1]) ||
-                                     (PADS > 3 && portn == 2'd3 && hdr[15:8] == 8'hE0 && px_conn[2]));
+    wire        xconn = PULL ? pl_conn : 1'b1;                                // (PULL: the plugged-in bit of the word asked for)
+    wire        xpres = PADS > 1 && ((portn == 2'd1 && hdr[15:8] == 8'h60 && (PULL ? xconn : px_conn[0])) ||
+                                     (PADS > 2 && portn == 2'd2 && hdr[15:8] == 8'hA0 && (PULL ? xconn : px_conn[1])) ||
+                                     (PADS > 3 && portn == 2'd3 && hdr[15:8] == 8'hE0 && (PULL ? xconn : px_conn[2])));
+    wire        pulled  = PULL && portn >= 2'(PULL_FIRST) && {1'b0, portn} < 3'(PADS);     // this frame's controller word is asked for
+    wire        pl_wait = pulled && !pl_valid;                                        // (the answer is decided only once it has come)
     wire        ctl     = present || xpres;                                  // a controller is addressed
     wire        card    = portz && hdr[15:8] == 8'h01;                       // the unit in its first slot
     wire [7:0]  cmd     = hdr[7:0];
@@ -272,7 +284,7 @@ module dc_maple #(
     assign      w_src  = wi == 8'd0 ? W_HDR : w_card ? W_RD : r_kind == 3'd2 ? W_ROM :
                          wi == 8'd1 ? W_FN : r_kind == 3'd3 ? (wi == 8'd2 ? W_COND1 : W_COND2) : r_kind == 3'd7 ? W_LOC : W_ROM;
     always_ff @(posedge clk) begin
-        irq_done <= 1'b0;
+        irq_done <= 1'b0; pl_start <= 1'b0;
         if (wq && m_wr_ready) begin wq <= 1'b0; if (w_aux) ca <= ca + 15'd1; else w_a <= w_a + 22'd1; end
         if (rq && m_rd_ready) begin rq <= 1'b0; rw_wait <= 1'b1; end
         if (rw_wait && m_rd_valid) begin rw_wait <= 1'b0; rword <= ra_w[2] ? m_rd_data[63:32] : m_rd_data[31:0]; rv <= 1'b1; if (r_aux) ca <= ca + 15'd1; end
@@ -281,6 +293,7 @@ module dc_maple #(
             M_D0: if (rv) begin
                 rv <= 1'b0;
                 plen <= rword[7:0]; portz <= rword[17:16] == 2'd0; portn <= rword[17:16]; last <= rword[31]; lone <= rword[10:8] != 3'd0;
+                if (PULL && rword[10:8] == 3'd0 && rword[17:16] >= 2'(PULL_FIRST) && {1'b0, rword[17:16]} < 3'(PADS)) begin pl_start <= 1'b1; pl_port <= rword[17:16]; end
                 if (rword[10:8] != 3'd0) begin                                  // a pattern other than 0 (NOP 7, the light gun's 2 and 4, reset 3): a lone word, nothing is sent; the list goes on unless it is the last
                     st <= M_NEXT;
                 end else begin st <= M_D1; raddr <= raddr + 22'd1; rq <= 1'b1; end
@@ -315,7 +328,7 @@ module dc_maple #(
                 st <= M_WW; wret <= ca == 15'h7FFF ? M_EVAL : M_FMT;
                 if (ca == 15'h7FFF) fmt_ok <= 1'b1;
             end
-            M_EVAL: begin
+            M_EVAL: if (!pl_wait) begin
                 r_len <= a_len; r_code <= a_code; r_kind <= a_kind; ra <= a_rb; wi <= 8'd0;
                 ca <= a_kind == 3'd7 ? {blk, 7'd0} : a_kind == 3'd6 ? 15'h7F90 : {blk, phase, 5'd0};   // (a block read: the block, from answer word 3; memory information: root block + 0x40, from word 2; a block write: its phase)
                 bw_k <= 6'd0;

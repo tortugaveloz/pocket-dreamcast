@@ -7,7 +7,12 @@
 // PADN (-DPADN=n, built with -GPADS=n: make maple2 / maple3 / maple4; default 1): ports B .. (n controllers) answer like port A's controller (device info,
 // condition from their own inputs, sender = the port's address 0x60 / 0xA0 / 0xE0 without the slot bit) and the others, a controller that is not plugged in
 // (px_conn), and every sub-unit of B-D keep giving "no response" (section "ports B-D" at the end).
+#ifdef PULLTB
+#include "Vmaple_pull_top.h"
+#define Vdc_maple Vmaple_pull_top
+#else
 #include "Vdc_maple.h"
+#endif
 #include "verilated.h"
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +23,22 @@
 #ifndef PADN
 #define PADN 1
 #endif
+// the second stick: a controller taken through dc_padpull has none (0x80 centred); port A too when PULLA (dc_padpull in front of port A as well)
+#ifdef PULLTB
+#define J2PORT 0x80808080u
+#define J2A 0x80800000u
+#else
+#define J2PORT 0u
+#define J2A 0u
+#endif
+#ifdef PULLA
+#undef J2A
+#define J2A 0x80800000u
+#else
+#undef J2A
+#define J2A 0u
+#endif
+static uint32_t j2(uint32_t w, bool pulled) { return pulled ? (w & 0x0000FFFFu) | 0x80800000u : w; }
 static Vdc_maple *T;
 static uint64_t cyc = 0, lcg = 1;
 static uint32_t rnd() { lcg = lcg * 6364136223846793005ull + 1442695040888963407ull; return (uint32_t)(lcg >> 33); }
@@ -36,6 +57,9 @@ static void tick() {
     uint32_t ra = T->m_rd_addr; bool raux = T->m_rd_aux;
     uint32_t wa = T->m_wr_addr; bool waux = T->m_wr_aux; uint64_t wd = T->m_wr_data; uint8_t be = T->m_wr_be;
     T->clk = 1; T->eval(); T->clk = 0; T->eval(); cyc++;
+#ifdef PULLTB
+    { static int ph = 0; if (ph++ % 4 != 3) { T->clk74 = 1; T->eval(); T->clk74 = 0; T->eval(); } }       // (the APF clock: 3 pulses for 4 of the console's)
+#endif
     if (rd_lat > 0) rd_lat--;
     if (take_rd) { rd_beat = ra; rd_aux = raux; rd_lat = 1 + rnd() % 20; }
     if (take_wr) {
@@ -123,7 +147,7 @@ int main(int argc, char **argv) {
         CHECK(rd32(mainm, fl[0].res) == hdrw(5, 0, 0x21, 28), "controller info header %08x", rd32(mainm, fl[0].res));
         check_word(fl[0], 1, 0x01000000, "controller info");
         check_word(fl[1], 0, hdrw(8, 0, 0x21, 3), "condition");
-        check_word(fl[1], 2, 0x1122FFFB, "condition"); check_word(fl[1], 3, 0x66554433, "condition");
+        check_word(fl[1], 2, 0x1122FFFB, "condition"); check_word(fl[1], 3, j2(0x66554433, J2A != 0), "condition");
         check_word(fl[2], 0, hdrw(5, 0, 0x01, 28), "card info"); check_word(fl[2], 1, 0x0E000000, "card info"); check_word(fl[2], 2, 0x403F7E7E, "card info");
         check_word(fl[2], 3, 0x00100500, "card info"); check_word(fl[2], 4, 0x00410F00, "card info"); check_word(fl[2], 5, 0x695600FF, "card info (area, direction, name)");
         { std::string nm; for (int k = 0; k < 13; k++) nm += (char)rd8(mainm, fl[2].res + 4 + 18 + k); CHECK(nm == "Visual Memory", "card name '%s'", nm.c_str()); }
@@ -247,7 +271,7 @@ int main(int argc, char **argv) {
                 check_word(xl[o], 28, 0x01F401AE, "port x device info (power)"); check_word(xl[o], 29, 0xDEADBEEF, "port x device info (nothing after)");
                 check_word(xl[o + 1], 0, hdrw(8, hs, ma, 3), "port x condition"); check_word(xl[o + 1], 1, 0x01000000, "port x condition function");
                 check_word(xl[o + 1], 2, pxb(p, 1) << 24 | pxb(p, 2) << 16 | (~pxbtn(p) & 0xFFFF), "port x condition: triggers and buttons");
-                check_word(xl[o + 1], 3, pxb(p, 6) << 24 | pxb(p, 5) << 16 | pxb(p, 4) << 8 | pxb(p, 3), "port x condition: sticks");
+                check_word(xl[o + 1], 3, j2(pxb(p, 6) << 24 | pxb(p, 5) << 16 | pxb(p, 4) << 8 | pxb(p, 3), J2PORT != 0), "port x condition: sticks");
                 check_word(xl[o + 1], 4, 0xDEADBEEF, "port x condition (nothing after)");
                 check_word(xl[o + 2], 0, hdrw(0xFE, hs, ma, 0), "port x wrong function");
                 check_word(xl[o + 3], 0, hdrw(0xFD, hs, ma, 0), "port x unknown command");
@@ -258,7 +282,7 @@ int main(int argc, char **argv) {
             for (int k : {4, 5, 6}) check_word(xl[o + k], 0, 0xFFFFFFFF, "port x sub-unit / foreign address: no response");
         }
         check_word(xl[24], 0, 0xFFFFFFFF, "port B's address on port A: no response");
-        check_word(xl[25], 0, hdrw(8, 0, 0x21, 3), "port A's condition"); check_word(xl[25], 2, 0x1122FFFB, "port A's condition: not the other ports'"); check_word(xl[25], 3, 0x66554433, "port A's condition");
+        check_word(xl[25], 0, hdrw(8, 0, 0x21, 3), "port A's condition"); check_word(xl[25], 2, 0x1122FFFB, "port A's condition: not the other ports'"); check_word(xl[25], 3, j2(0x66554433, J2A != 0), "port A's condition");
         check_word(xl[26], 0, hdrw(5, 0, 0x01, 28), "port A's card");
     }
     // a controller whose inputs change: the next frame sees the new buttons (B)
@@ -266,7 +290,7 @@ int main(int argc, char **argv) {
         T->px_conn = 7; setpx(1, 0x0FFF, 0xFF, 0x00, 0x80, 0x00, 0x7F, 0x01);
         std::vector<Frame> cl; cl.push_back({1, req2(9, 0x60, 0x40), {0x01000000}});
         run(cl);
-        check_word(cl[0], 2, 0xFF00F000, "port B's new buttons"); check_word(cl[0], 3, 0x01 << 24 | 0x7F << 16 | 0x00 << 8 | 0x80, "port B's new sticks");
+        check_word(cl[0], 2, 0xFF00F000, "port B's new buttons"); check_word(cl[0], 3, j2(0x01 << 24 | 0x7F << 16 | 0x00 << 8 | 0x80, J2PORT != 0), "port B's new sticks");
     }
     printf("%s (%d failures, %llu clocks)\n", fails ? "MAPLE FAIL" : "MAPLE PASS", fails, (unsigned long long)cyc);
     delete T;

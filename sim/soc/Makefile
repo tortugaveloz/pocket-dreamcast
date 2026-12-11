@@ -90,3 +90,7 @@ build_maple/Vdc_maple: ../../rtl/soc/dc_maple.sv tb_maple.cpp
 maple2 maple3 maple4: maple%: build_maple%/Vdc_maple
 build_maple%/Vdc_maple: ../../rtl/soc/dc_maple.sv tb_maple.cpp
 	$(VERILATOR) $(VFLAGS) -CFLAGS -DPADN=$* -GPADS=$* --top-module dc_maple --Mdir build_maple$* ../../rtl/soc/dc_maple.sv tb_maple.cpp
+# the same with the controllers' words asked for (PADS_PULL, dc_padpull; docs/ports.md): make maplepull2 maplepull3 maplepull4 maplepull4a (4a: port A through it too)
+maplepull2 maplepull3 maplepull4 maplepull4a: maplepull%: build_maplepull%/Vmaple_pull_top
+build_maplepull%/Vmaple_pull_top: ../../rtl/soc/dc_maple.sv ../../rtl/soc/dc_padpull.sv ../../rtl/soc/dc_padmap.sv maple_pull_top.sv tb_maple.cpp
+	$(VERILATOR) $(VFLAGS) +define+PADPULL_TB -CFLAGS -DPULLTB $(if $(findstring a,$*),-CFLAGS -DPULLA,) -CFLAGS -DPADN=$(subst a,,$*) -GPADS=$(subst a,,$*) $(if $(findstring a,$*),-GFIRST=0,-GFIRST=1) --top-module maple_pull_top --Mdir build_maplepull$* ../../rtl/soc/dc_maple.sv ../../rtl/soc/dc_padpull.sv ../../rtl/soc/dc_padmap.sv maple_pull_top.sv tb_maple.cpp

@@ -13,7 +13,12 @@ for cfg in "4 1 0" "4 1 1" "4 0 1" "3 1 0" "2 1 1"; do
      $T/rtl/soc/dc_padmap.sv $T/rtl/soc/dc_padshare.sv $T/sim/pad/padshare_top.sv $T/sim/pad/tb_padshare.cpp > $W/ps$1$2$3.log 2>&1 || { echo "padshare $cfg build failed"; rc=1; continue; }
   o=$($W/ps$1$2$3/Vpadshare_top | tail -1); echo "PORTS=$1 FIRST=$2 TRIG_BIN=$3: $o"; echo "$o" | grep -q PASS || rc=1
 done
+for tb in 0 1; do
+  $V +define+PADPULL_SKEW -GTRIG_BIN=$tb --top-module padpull_top --Mdir $W/pl$tb $T/rtl/soc/dc_padmap.sv $T/rtl/soc/dc_padpull.sv $T/sim/pad/padpull_top.sv $T/sim/pad/tb_padpull.cpp > $W/pl$tb.log 2>&1 || { echo "padpull build failed"; rc=1; continue; }
+  o=$($W/pl$tb/Vpadpull_top | tail -1); echo "padpull TRIG_BIN=$tb: $o"; echo "$o" | grep -q PASS || rc=1
+done
 python3 $T/tools/vmu_blank.py $W/blank.vmu
-( cd $T/sim/soc && make -s maple maple2 maple3 maple4 > $W/maple.log 2>&1 ) || { echo "maple build failed"; rc=1; }
+( cd $T/sim/soc && make -s maple maple2 maple3 maple4 maplepull2 maplepull3 maplepull4 maplepull4a > $W/maple.log 2>&1 ) || { echo "maple build failed"; rc=1; }
 for n in "" 2 3 4; do for s in 1 2 3; do o=$($T/sim/soc/build_maple$n/Vdc_maple $W/blank.vmu +seed=$s | tail -1); echo "maple$n seed $s: $o"; echo "$o" | grep -q PASS || rc=1; done; done
+for n in 2 3 4 4a; do for s in 1 2 3; do o=$($T/sim/soc/build_maplepull$n/Vmaple_pull_top $W/blank.vmu +seed=$s | tail -1); echo "maplepull$n seed $s: $o"; echo "$o" | grep -q PASS || rc=1; done; done
 [ $rc = 0 ] && echo "PADSHARE CHECK PASS" || echo "PADSHARE CHECK FAIL"; exit $rc

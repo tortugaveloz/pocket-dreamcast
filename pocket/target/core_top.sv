@@ -541,6 +541,12 @@ module core_top (
   wire [15:0] pa_btn; wire [7:0] pa_lt, pa_rt, pa_jx, pa_jy;
   // ports B, C, D (macro PADS = 2, 3, 4; docs/ports.md): the docked controllers 2 .. 4 of the Pocket, one dc_padport each; without the macro nothing is built
   wire [191:0] px_dat;
+  wire         pl_start, pl_valid, pl_conn;       // (macro PADS_PULL: dc_maple <-> dc_padpull)
+  wire [1:0]   pl_port;
+  wire [63:0]  pl_dat;
+`ifndef PADS_PULL
+  assign pl_valid = 1'b0; assign pl_dat = 64'd0; assign pl_conn = 1'b0;
+`endif
   wire [2:0]   px_conn;
 `ifdef PADS
   localparam int NPADS = `PADS;
@@ -557,9 +563,18 @@ module core_top (
   localparam bit PS_TB = 1'b0;
 `endif
   wire [255:0] ps_dat; wire [3:0] ps_conn;
+`ifdef PADS_PULL
+  // macro PADS_PULL: nothing is stored: dc_maple asks for the word of a frame's controller (dc_padpull.sv)
+  dc_padpull #(.TRIG_BIN(PS_TB)) u_pl (.clk74(clk_74a), .clk(clk),
+      .key({cont4_key, cont3_key, cont2_key, cont1_key}), .joy({cont4_joy, cont3_joy, cont2_joy, cont1_joy}),
+      .trig({cont4_trig, cont3_trig, cont2_trig, cont1_trig}), .stk(stk74), .dpd(dpd74),
+      .start(pl_start), .port(pl_port), .valid(pl_valid), .dat(pl_dat), .conn(pl_conn));
+  assign ps_dat = 256'd0; assign ps_conn = 4'd0;
+`else
   dc_padshare #(.PORTS(NPADS), .FIRST(PS_FIRST), .TRIG_BIN(PS_TB)) u_ps (.clk74(clk_74a), .clk(clk),
       .key({cont4_key, cont3_key, cont2_key, cont1_key}), .joy({cont4_joy, cont3_joy, cont2_joy, cont1_joy}),
       .trig({cont4_trig, cont3_trig, cont2_trig, cont1_trig}), .stk(stk74), .dpd(dpd74), .dat(ps_dat), .conn(ps_conn));
+`endif
   assign px_dat = ps_dat[255:64]; assign px_conn = ps_conn[3:1];
 `ifdef PADS_A
   assign pa_btn = ps_dat[63:48]; assign pa_lt = ps_dat[47:40]; assign pa_rt = ps_dat[39:32]; assign pa_jx = ps_dat[31:24]; assign pa_jy = ps_dat[23:16];
@@ -645,7 +660,7 @@ module core_top (
       .info_tgl(info_tgl), .t_read(target_dataslot_request), .t_id(target_dataslot_id), .t_off(target_dataslot_slotoffset),
       .t_addr(target_dataslot_bridgeaddr), .t_len(target_dataslot_length), .t_done(target_dataslot_done), .t_err(target_dataslot_err),
       .pad_btn(pa_btn), .pad_lt(pa_lt), .pad_rt(pa_rt),
-      .pad_jx(pa_jx), .pad_jy(pa_jy), .pad_j2x(8'h80), .pad_j2y(8'h80), .px_dat(px_dat), .px_conn(px_conn),   // (the stick from dc_padmap: the stick bytes are believed only of a dock pad with analog -- the Pocket's own controls send none that decode, and the character wheel of Sonic Adventure spun by itself on them)
+      .pad_jx(pa_jx), .pad_jy(pa_jy), .pad_j2x(8'h80), .pad_j2y(8'h80), .px_dat(px_dat), .px_conn(px_conn), .pl_start(pl_start), .pl_port(pl_port), .pl_valid(pl_valid), .pl_dat(pl_dat), .pl_conn(pl_conn),   // (the stick from dc_padmap: the stick bytes are believed only of a dock pad with analog -- the Pocket's own controls send none that decode, and the character wheel of Sonic Adventure spun by itself on them)
       // The Pocket's calendar is NOT loaded into the console's clock (rtc_set is held low): the flash image (dc_flash.bin) stores the date
       // 2001-01-01, the BIOS takes a clock earlier than that stored date, or later than it by about a year or more, as unset and asks for the date
       // at every start (measured with the reference emulator: -60 s fails, +30 days passes, +1 year fails), and the clock starts at that date.
