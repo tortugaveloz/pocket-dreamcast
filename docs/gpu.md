@@ -865,8 +865,8 @@ pixel a compare of the old value.
 ### 5g.3 Counters, syncs, interrupts
 
 * `hc` counts 0 .. hcount. `vc` counts 0 .. vcount and steps at the end of a line and, with interlace, also after pixel
-  hcount >> 1: **when interlaced, `vc`, SPG_VBLANK, SPG_VBLANK_INT, SPG_HBLANK_INT's line and SPG_STATUS count half
-  lines** (KallistiOS writes the same 524 for 480p and 480i, and 624 for PAL: 525 / 625 half lines a field). With an odd
+  hcount >> 1: **when interlaced, `vc`, SPG_VBLANK, SPG_HBLANK_INT's line and SPG_STATUS count half
+  lines** (SPG_VBLANK_INT's two lines are field lines: docs/sa2-tear.md) (KallistiOS writes the same 524 for 480p and 480i, and 624 for PAL: 525 / 625 half lines a field). With an odd
   number of half lines every other field starts in the middle of a line, which is what makes the fields interleave.
   The field number toggles at `vc`'s wrap (always 0 without interlace). `lc` counts whole lines from the field's start.
 * H-blank is set when `hc` == SPG_HBLANK.start and cleared at .end; V-blank the same with `vc` (set wins when both are
@@ -874,7 +874,7 @@ pixel a compare of the old value.
 * `vid_hs` while `hc` <= hsync width; `vid_vs` while `vc` < vsync width in lines (twice as many half lines when
   interlaced). Active high (`POL = 0`, `gpu_top`'s setting) or inverted by VO_CONTROL bits 0 / 1 = 0 (`POL = 1`).
   No composite sync, no equalising or broad pulses: the Pocket's video output and its dock take separate syncs.
-* `irq_vblank_in` / `irq_vblank_out`: at the first pixel of the (half) line `vc` == SPG_VBLANK_INT's values.
+* `irq_vblank_in` / `irq_vblank_out`: at the first pixel of the line `vc` == SPG_VBLANK_INT's values (when interlaced, of the field's line: `vc` == twice the value).
   `irq_hblank`: at pixel `hc` == SPG_HBLANK_INT[25:16] of -- mode 0 -- the line `vc` == [9:0]; mode 1: every [9:0]
   lines (a down-counter reloaded at the field's start); mode 2: every line; mode 3: never.
 
