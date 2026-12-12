@@ -18,12 +18,12 @@ A slack of -0.1 at 5.0 ns means 5.1 ns (196 MHz). The slow-85C and slow-0C model
 | 3 | `bu_x`: hand-structured X (one-hot controls prepared at RR, operand preparation inside the carry chain, groups AND-OR) | -0.11 / +0.14 | 255 / 0 / 0 | equal to `sh4_alu` on 400,000 random vectors (`sim/bu/tb_x.sv`) |
 | 3 | `bu_dc`: operand cache read path (X adder -> M10K address, 16 KiB) | -0.45 / -0.40 | 172 / 18 / 0 | needs the address registered: one more clock of load latency |
 | 3 | `sh4n_core` integer pipeline, first version (core1) | -2.77 / -2.91 | 2190 / 9 / 3 | ~7.8 ns: operand arrangement in RR, shifter, bypass-select cone, decoder |
-| 3 | core2: operand selects prepared in D2, two-stage shifter, both bypass candidates in parallel | CORE2 | | |
+| 3 | core2: operand selects prepared in D2, two-stage shifter, both bypass candidates in parallel | -3.18 / -3.09 | 2225 / 9 / 3 | no gain (noise is +-0.3): the worst classes moved: `d_pa` -> register file MLAB -> live-value-table select (32:1 mux of the index, not prepared a clock ahead) -> bypass -> operand select -> `xa` -2.5; `stall_q` & `d1_last` (flat decode of the opcode) -> D1 / `dq` enables -3.1; decoder -2.1 |
 | 4 | existing `sh4_fpu_fma` (7 stages) | -4.17 / -4.43 | 968 / 1 / 1 | ~9.4 ns |
 | 4 | `sh4_fpu_divsqrt` | -1.94 / -2.43 | 295 / 0 / 0 | |
 | 4 | `sh4_fpu_dot` (FIPR / FTRV) | -3.43 / -3.50 | 1368 / 2 / 4 | |
 | 4 | `sh4_fpu_misc` (FLOAT / FTRC) | -0.33 / -0.45 | 307 / 0 / 0 | the only FPU unit near 5 ns |
-| 4 | `sh4_mul` (4 stages, DSP) | MUL | | |
+| 4 | `sh4_mul` (4 stages, 3 DSP blocks) | -1.94 / -1.33 | 226 / 0 / 3 | the 64-bit product + addend sum and the saturation, ~6.3-6.9 ns; DSP floor 4.55 ns |
 
 ## The integer pipeline that was built (`rtl/bu/sh4n_core.sv`)
 
