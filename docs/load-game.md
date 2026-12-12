@@ -1,5 +1,9 @@
 # Load Game: change game from the core's own menu
 
+> **The Dreamcast core does not offer it (2026-12-12).** Its Game slot is back to `0x12`: on the real Pocket the entry does not always change game (the full reload
+> sometimes leaves the previous game, or the console, in a state that does not boot). Games are picked in openFPGA's Run list, as before. The VMU core keeps `0x193`
+> (docs/vmucore.md 4.6). What follows is the record of the change and of its measurements.
+
 The Game slot (`data.json` id 63) is the instance JSON that names a game's files (boot ROM, flash, the disc's tracks, the track table, the memory card).
 Before, it was picked once, in openFPGA's Run list, and changing games meant quitting the core. With the slot's parameters changed from `0x12` to `0x193`,
 the Pocket's in-core menu (Select + Down) gets a **Load Game** entry that lists the same game JSONs (`/Assets/dreamcast/tortuga.Dreamcast/*.json`).
