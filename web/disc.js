@@ -165,8 +165,9 @@ export function makeJson(disc, opts) {
 
 function swapBytes(b, at, n) { for (let i = at; i < at + n; i += 2) { const x = b[i]; b[i] = b[i + 1]; b[i + 1] = x; } }
 
+// patcher (patches.js makePatcher, optional): changes the sectors that hold a known game's code while they are written
 // the disc's files through sink.openFile(name) -> { write(Uint8Array), close() }: the tracks as they are (a .bin a track and a cue sheet) or each area's tracks joined into one file, and the track table
-export async function exportDisc(chd, disc, game, sink, progress = () => {}, mode = autoMode(disc)) {
+export async function exportDisc(chd, disc, game, sink, progress = () => {}, mode = autoMode(disc), patcher = null) {
   const total = disc.tracks.reduce((s, t) => s + t.sectors, 0);
   let done = 0;
   const groups = mode === 'tracks' ? disc.tracks.map((t) => [t]) : areas(disc);
@@ -179,6 +180,7 @@ export async function exportDisc(chd, disc, game, sink, progress = () => {}, mod
         const f = await chd.frame(t.chdStart + i);
         buf.set(f.subarray(0, SEC), k * SEC);
         if (t.mode === 'AUDIO') swapBytes(buf, k * SEC, SEC);         // a CHD holds audio big-endian; the .bin (and the core) have Red Book's order, the left sample's low byte first
+        else if (patcher) patcher.apply(buf.subarray(k * SEC, (k + 1) * SEC));      // (patches.js: a known game's own code, fixed in the sector)
         if (++k === BATCH) { await out.write(buf.slice(0, k * SEC)); k = 0; }
         if (++done % 2000 === 0) progress(done / total, t);
       }

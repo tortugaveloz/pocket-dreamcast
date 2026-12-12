@@ -2,9 +2,10 @@
 // (File System Access API) or offered as downloads. No network use at all.
 import { Chd } from './chd.js';
 import { readDisc, makeJson, exportDisc, areas, autoMode, MAXF } from './disc.js';
+import { detect, makePatcher } from './patches.js';
 
 const $ = (id) => document.getElementById(id);
-let chd = null, disc = null, jsonOk = null, fileName = '';
+let chd = null, disc = null, jsonOk = null, fileName = '', known = null;
 const msg = (el, cls, text) => { const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; el.appendChild(d); };
 const clean = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/[. ]+$/, '').trim();
 const mb = (n) => n >= 1 << 30 ? (n / (1 << 30)).toFixed(2) + ' GB' : (n / (1 << 20)).toFixed(1) + ' MB';
@@ -19,7 +20,7 @@ fileInput.addEventListener('change', () => { if (fileInput.files[0]) load(fileIn
 
 async function load(file) {
   for (const id of ['readmsg', 'discmsg', 'outmsg']) $(id).textContent = '';
-  $('info').hidden = $('opts').hidden = true; chd = disc = null;
+  $('info').hidden = $('opts').hidden = true; chd = disc = known = null; $('patchopt').hidden = true;
   fileName = file.name;
   try {
     chd = await Chd.open(async (o, l) => new Uint8Array(await file.slice(o, o + l).arrayBuffer()), file.size);
@@ -42,6 +43,9 @@ function show() {
   }
   for (const w of disc.warnings) msg($('discmsg'), 'warn', w);
   if (!ip) msg($('discmsg'), 'warn', 'No IP.BIN (the "SEGA SEGAKATANA" boot sector) was found.');
+  known = detect(ip);                                  // a disc with a known fix (patches.js): applied while the files are written
+  $('patchopt').hidden = !known; $('patch').checked = true;
+  if (known) { $('patchtext').textContent = known.name + ' detected: ' + known.summary + ' patch'; msg($('discmsg'), 'ok', known.name + ' detected: ' + known.summary + ' patch will be applied to the files (untick it under the options to keep the disc as it is).'); }
   $('game').value = clean(fileName.replace(/\.chd$/i, ''));
   $('keep').checked = disc.tracks.length <= MAXF; $('keep').disabled = disc.tracks.length > MAXF;
   $('keephelp').textContent = disc.tracks.length > MAXF ? 'This disc has ' + disc.tracks.length + ' tracks: the core takes up to ' + MAXF + ' files, so the tracks of each area are joined.' : '';
@@ -66,7 +70,9 @@ async function run(sink) {
   $('save').disabled = $('dl').disabled = true; $('outmsg').textContent = '';
   try {
     await sink.writeJson(game + '.json', json);
-    await exportDisc(chd, disc, game, sink, (f) => { p.value = f; }, curMode());
+    const patcher = known && $('patch').checked ? makePatcher(known) : null;
+    await exportDisc(chd, disc, game, sink, (f) => { p.value = f; }, curMode(), patcher);
+    if (patcher) { const r = patcher.report(); msg($('outmsg'), r.ok ? 'ok' : 'warn', r.ok ? known.name + ' detected: ' + known.summary + ' patch applied (' + r.done.join(', ') + ').' : known.name + ': patch NOT applied for ' + r.missing.join(', ') + ' (another version of the game?).'); }
     msg($('outmsg'), 'ok', 'Done: ' + game + '.json, ' + (curMode() === 'tracks' ? disc.tracks.length + ' track files, ' + game + '.cue' : areas(disc).length + ' joined disc file(s)') + ' and the track table. ' + sink.where);
   } catch (e) { msg($('outmsg'), 'bad', e.message); }
   $('save').disabled = $('dl').disabled = false; p.hidden = true;
