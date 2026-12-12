@@ -50,8 +50,11 @@ hdr = src[j+1:k]
 ports = []
 for decl in re.split(r',(?=\s*(?:input|output))', hdr):
     decl = ' '.join(decl.split())
-    mm = re.match(r'(input|output)\s+(?:logic|wire)?\s*(\[[^\]]*\])?\s*(\w+)', decl)
-    if mm: ports.append((mm.group(1), mm.group(2) or '', mm.group(3)))
+    mm = re.match(r'(input|output)\s+(?:logic|wire)?\s*(\[[^\]]*\])?\s*(.*)', decl)
+    if mm:
+        for nm in mm.group(3).split(','):
+            nm = nm.strip()
+            if nm: ports.append((mm.group(1), mm.group(2) or '', nm))
 o = [f'module {mod}_top (']
 o.append('  input logic clk' + ''.join(f',\n  {d} logic {w} {n}' for d, w, n in ports if n != 'clk') + ');')
 for d, w, n in ports:

@@ -52,6 +52,41 @@ module sh4n_core
     td_of = u.rd_t | (u.br & (u.bk == B_BT || u.bk == B_BF)) | (u.is_alu & u.aop == A_DIV1) | (u.mulk != MU_NONE);
   endfunction
   function automatic logic tw_of(input uop_t u);  tw_of = u.wr_t | u.wr_mq | u.sets | u.clrs; endfunction
+  // operand selects of the RR stage, one-hot and prepared a clock ahead (D2 -> RR transfer)
+  typedef struct packed {
+    logic a_av, a_gbr, a_imm, a_pr, a_spc;
+    logic r_rv, r_imm, r_size, r_pc4;
+    logic s_imm, s_rv, s_bv;
+    logic b_imm, b_rv, b_bv, b_cr, b_size, b_ones;
+  } sel_t;
+  function automatic sel_t mksel(input uop_t u);
+    sel_t r; logic mem; logic [1:0] agb;
+    r = '0; mem = u.is_ld | u.is_st | (u.mop != MO_NONE);
+    agb = (u.am == AM_GBRD || u.am == AM_GBR0) ? 2'd1 : (u.am == AM_ABS) ? 2'd2 : 2'd0;
+    r.a_av = (agb == 2'd0); r.a_gbr = (agb == 2'd1);
+    if (mem) case (u.am)
+      AM_R0, AM_GBR0: r.r_rv = 1'b1;
+      AM_DISP, AM_GBRD, AM_ABS: r.r_imm = 1'b1;
+      AM_PRE: r.r_size = 1'b1;
+      default: ;
+    endcase
+    r.s_imm = u.b_imm; r.s_rv = ~u.b_imm & u.sd_r0; r.s_bv = ~u.b_imm & ~u.sd_r0;
+    r.b_imm = u.b_imm; r.b_rv = ~u.b_imm & u.sd_r0; r.b_bv = ~u.b_imm & ~u.sd_r0;
+    if (u.crr) begin r.b_imm = 0; r.b_rv = 0; r.b_bv = 0; r.b_cr = 1; end
+    if (mem && u.am == AM_PRE) begin r.b_imm = 0; r.b_rv = 0; r.b_bv = 0; r.b_cr = 0; r.b_size = 1; end
+    if (u.is_alu && u.aop == A_DT) begin r.b_imm = 0; r.b_rv = 0; r.b_bv = 0; r.b_ones = 1; end
+    if (u.br) begin
+      r.r_rv = 0; r.r_imm = 0; r.r_size = 0; r.r_pc4 = (u.bk == B_BRAF || u.bk == B_BSRF);
+      r.a_av = 0; r.a_gbr = 0;
+      case (u.bk)
+        B_JMP, B_JSR, B_BRAF, B_BSRF, B_TRAPA: r.a_av = 1;
+        B_RTS: r.a_pr = 1;
+        B_RTE: r.a_spc = 1;
+        default: r.a_imm = 1;
+      endcase
+    end
+    mksel = r;
+  endfunction
 
   // ======================================================================= IF
   logic        redir_v; logic [31:0] redir_pc;
@@ -95,11 +130,11 @@ module sh4n_core
     end
   end
   // RR input register (the micro-op in RR)
-  logic d_v, d_isds, d_last; uop_t d_u; logic [31:0] d_pc, d_pc4; logic [4:0] d_pa, d_pb, d_pr, d_pw0, d_pw1;
+  logic d_v, d_isds, d_last; sel_t d_sel; uop_t d_u; logic [31:0] d_pc, d_pc4; logic [4:0] d_pa, d_pb, d_pr, d_pw0, d_pw1;
   always_ff @(posedge clk) begin
     if (rst | redir_v) d_v <= 1'b0; else if (!stall_q) d_v <= n_v;
     if (!stall_q) begin
-      d_u <= n_u; d_pc <= n_pc; d_pc4 <= n_pc4; d_isds <= n_isds; d_last <= n_last;
+      d_u <= n_u; d_sel <= mksel(n_u); d_pc <= n_pc; d_pc4 <= n_pc4; d_isds <= n_isds; d_last <= n_last;
       d_pa <= n_pa; d_pb <= n_pb; d_pr <= n_pr; d_pw0 <= n_pw0; d_pw1 <= n_pw1;
     end
   end
@@ -125,8 +160,8 @@ module sh4n_core
   function automatic logic hz_one(input logic [4:0] r,
                                   input logic x0, x1, input logic [4:0] xi0, xi1,           // X': (w0|wl) and w1 with indices
                                   input logic m1l, m1w1, input logic [4:0] m1i0, m1i1,      // M1' : late, load
-                                  input logic m2w1, input logic [4:0] m2i1);
-    hz_one = (x0 & (r == xi0)) | (x1 & (r == xi1)) | (m1l & (r == m1i0)) | (m1w1 & (r == m1i1)) | (m2w1 & (r == m2i1));
+                                  input logic m2l, m2w1, input logic [4:0] m2i0, m2i1);     // M2' : late, load
+    hz_one = (x0 & (r == xi0)) | (x1 & (r == xi1)) | (m1l & (r == m1i0)) | (m1w1 & (r == m1i1)) | (m2l & (r == m2i0)) | (m2w1 & (r == m2i1));
   endfunction
   logic hz_hold, hz_new, stall_nx;
   wire  n_ua = n_u.use_a, n_ub = n_u.use_b, n_ur = n_u.use_r0;
@@ -135,14 +170,14 @@ module sh4n_core
   wire  dn_cw = d_v & cw_of(d_u), dn_tw = d_v & tw_of(d_u);
   always_comb begin
     // d held: X' is empty, M1' = X (sb[0]), M2' = M1 (sb[1])
-    hz_hold = (d_ua & hz_one(d_pa, 1'b0, 1'b0, 5'd0, 5'd0, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_w1[1], sb_i1[1]))
-            | (d_ub & hz_one(d_pb, 1'b0, 1'b0, 5'd0, 5'd0, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_w1[1], sb_i1[1]))
-            | (d_ur & hz_one(d_pr, 1'b0, 1'b0, 5'd0, 5'd0, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_w1[1], sb_i1[1]))
+    hz_hold = (d_ua & hz_one(d_pa, 1'b0, 1'b0, 5'd0, 5'd0, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_wl[1], sb_w1[1], sb_i0[1], sb_i1[1]))
+            | (d_ub & hz_one(d_pb, 1'b0, 1'b0, 5'd0, 5'd0, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_wl[1], sb_w1[1], sb_i0[1], sb_i1[1]))
+            | (d_ur & hz_one(d_pr, 1'b0, 1'b0, 5'd0, 5'd0, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_wl[1], sb_w1[1], sb_i0[1], sb_i1[1]))
             | (crd_of(d_u) & sb_cw[0]);
     // d issues: X' = d
-    hz_new  = (n_ua & hz_one(n_pa, d_wany0, d_wany1, d_pw0, d_pw1, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_w1[1], sb_i1[1]))
-            | (n_ub & hz_one(n_pb, d_wany0, d_wany1, d_pw0, d_pw1, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_w1[1], sb_i1[1]))
-            | (n_ur & hz_one(n_pr, d_wany0, d_wany1, d_pw0, d_pw1, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_w1[1], sb_i1[1]))
+    hz_new  = (n_ua & hz_one(n_pa, d_wany0, d_wany1, d_pw0, d_pw1, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_wl[1], sb_w1[1], sb_i0[1], sb_i1[1]))
+            | (n_ub & hz_one(n_pb, d_wany0, d_wany1, d_pw0, d_pw1, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_wl[1], sb_w1[1], sb_i0[1], sb_i1[1]))
+            | (n_ur & hz_one(n_pr, d_wany0, d_wany1, d_pw0, d_pw1, sb_wl[0], sb_w1[0], sb_i0[0], sb_i1[0], sb_wl[1], sb_w1[1], sb_i0[1], sb_i1[1]))
             | (crd_of(n_u) & (dn_cw | sb_cw[0])) | (td_of(n_u) & dn_tw);
     stall_nx = stall_q ? (d_v & (hz_hold | mulb_hold)) : (n_v & (hz_new | mulb_new));
   end
@@ -164,11 +199,17 @@ module sh4n_core
     bsel = (m1w & (r == m1i)) ? 2'd1 : (m2w & (r == m2i)) ? 2'd2 : (m3w & (r == m3i)) ? 2'd3 : 2'd0;
   endfunction
   // next clock: M1' = X (sb[0]), M2' = M1 (sb[1]), M3' = M2 (sb[2]); only early writes (w0) are bypassed from M1', early and late from M2' and M3'
-  wire [4:0] ca = stall_q ? d_pa : n_pa, cb = stall_q ? d_pb : n_pb, cr0 = stall_q ? d_pr : n_pr;
+  logic [1:0] sa_h, sb_h, sr_h, sa_n2, sb_n2, sr_n2;
+  always_comb begin
+    sa_h  = bsel(d_pa, sb_w0[0], sb_i0[0], sb_w0[1], sb_i0[1], sb_w0[2] | sb_wl[2], sb_i0[2]);
+    sb_h  = bsel(d_pb, sb_w0[0], sb_i0[0], sb_w0[1], sb_i0[1], sb_w0[2] | sb_wl[2], sb_i0[2]);
+    sr_h  = bsel(d_pr, sb_w0[0], sb_i0[0], sb_w0[1], sb_i0[1], sb_w0[2] | sb_wl[2], sb_i0[2]);
+    sa_n2 = bsel(n_pa, sb_w0[0], sb_i0[0], sb_w0[1], sb_i0[1], sb_w0[2] | sb_wl[2], sb_i0[2]);
+    sb_n2 = bsel(n_pb, sb_w0[0], sb_i0[0], sb_w0[1], sb_i0[1], sb_w0[2] | sb_wl[2], sb_i0[2]);
+    sr_n2 = bsel(n_pr, sb_w0[0], sb_i0[0], sb_w0[1], sb_i0[1], sb_w0[2] | sb_wl[2], sb_i0[2]);
+  end
   always_ff @(posedge clk) begin
-    sa_q <= bsel(ca,  sb_w0[0],              sb_i0[0], sb_w0[1] | sb_wl[1], sb_i0[1], sb_w0[2] | sb_wl[2], sb_i0[2]);
-    sb_q <= bsel(cb,  sb_w0[0],              sb_i0[0], sb_w0[1] | sb_wl[1], sb_i0[1], sb_w0[2] | sb_wl[2], sb_i0[2]);
-    sr_q <= bsel(cr0, sb_w0[0],              sb_i0[0], sb_w0[1] | sb_wl[1], sb_i0[1], sb_w0[2] | sb_wl[2], sb_i0[2]);
+    sa_q <= stall_q ? sa_h : sa_n2; sb_q <= stall_q ? sb_h : sb_n2; sr_q <= stall_q ? sr_h : sr_n2;
     if (rst | redir_v) stall_q <= 1'b0; else stall_q <= stall_nx;
   end
   // register file
@@ -196,28 +237,13 @@ module sh4n_core
   wire [31:0] sizem   = (d_u.sz == 2'd0) ? 32'hFFFFFFFF : (d_u.sz == 2'd1) ? 32'hFFFFFFFE : 32'hFFFFFFFC;
   logic [31:0] xa_n, xr_n, xb_n, xs_n; logic [5:0] aop_n;
   always_comb begin
-    xa_n = (agb == 2'd1) ? gbr : (agb == 2'd2) ? 32'd0 : av;
-    case (d_u.am)
-      AM_R0, AM_GBR0:             xr_n = rv;
-      AM_DISP, AM_GBRD, AM_ABS:   xr_n = d_u.imm;
-      AM_PRE:                     xr_n = sizem;
-      default:                    xr_n = 32'd0;
-    endcase
-    if (!(d_u.is_ld | d_u.is_st | (d_u.mop != MO_NONE))) xr_n = 32'd0;
-    xs_n = d_u.b_imm ? d_u.imm : d_u.sd_r0 ? rv : bv;
-    xb_n = xs_n; aop_n = d_u.aop;
-    if (d_u.is_alu && d_u.aop == A_DT) xb_n = 32'hFFFFFFFF;
-    if (d_u.crr) begin xb_n = cr_val; aop_n = A_MOV; end
-    if (mem_d && d_u.am == AM_PRE) begin xb_n = sizem; aop_n = A_ADD; end
-    if (d_u.br) begin
-      xr_n = (d_u.bk == B_BRAF || d_u.bk == B_BSRF) ? d_pc4 : 32'd0;
-      case (d_u.bk)
-        B_JMP, B_JSR, B_BRAF, B_BSRF, B_TRAPA: xa_n = av;
-        B_RTS: xa_n = pr_r;
-        B_RTE: xa_n = spc;
-        default: xa_n = d_u.imm;
-      endcase
-    end
+    xa_n = ({32{d_sel.a_av}} & av) | ({32{d_sel.a_gbr}} & gbr) | ({32{d_sel.a_imm}} & d_u.imm) | ({32{d_sel.a_pr}} & pr_r) | ({32{d_sel.a_spc}} & spc);
+    xr_n = ({32{d_sel.r_rv}} & rv) | ({32{d_sel.r_imm}} & d_u.imm) | ({32{d_sel.r_size}} & sizem) | ({32{d_sel.r_pc4}} & d_pc4);
+    xs_n = ({32{d_sel.s_imm}} & d_u.imm) | ({32{d_sel.s_rv}} & rv) | ({32{d_sel.s_bv}} & bv);
+    xb_n = ({32{d_sel.b_imm}} & d_u.imm) | ({32{d_sel.b_rv}} & rv) | ({32{d_sel.b_bv}} & bv) | ({32{d_sel.b_cr}} & cr_val) | ({32{d_sel.b_size}} & sizem) | {32{d_sel.b_ones}};
+    aop_n = d_u.aop;
+    if (d_u.crr) aop_n = A_MOV;
+    if (mem_d && d_u.am == AM_PRE) aop_n = A_ADD;
   end
   // one-hot control of the X stage (from the micro-op)
   typedef struct packed {
@@ -364,21 +390,28 @@ module sh4n_core
   assign dw_data = st_data;
   assign dw_be   = st_be;
   assign dw_op   = 3'd0;
-  // the shifter of SHAD / SHLD (late result): the operand is a (already reversed by SHPRE when the shift is to the left), the amount is b
+  // the shifter of SHAD / SHLD in two stages (late result, ready at the end of M2): M1 shifts by 8 * amt[4:3], M2 by amt[2:0], the one-bit step of the right shift by 32 - n,
+  // and the reversal of a left shift. The operand is a (already reversed by SHPRE for a left shift), the amount is b.
+  logic m2_v;
+  logic [32:0] m2_t1; logic [2:0] m2_amt; logic m2_neg, m2_late;
+  logic [32:0] t1_n;
+  always_comb begin
+    logic neg, fill; logic [4:0] amt;
+    neg  = m1_shb[31]; amt = neg ? ~m1_shb[4:0] : m1_shb[4:0]; fill = neg & (m1_u.aop == A_SHAD) & m1_xa[31];
+    t1_n = $signed({fill, m1_xa}) >>> {amt[4:3], 3'b000};
+  end
   logic [31:0] sh_res;
   always_comb begin
-    logic        neg, fill; logic [4:0] amt; logic signed [32:0] sx1, sx; logic [31:0] rout;
-    neg  = m1_shb[31]; amt = neg ? ~m1_shb[4:0] : m1_shb[4:0]; fill = neg & (m1_u.aop == A_SHAD) & m1_xa[31];
-    sx1  = $signed({fill, m1_xa}) >>> amt;
-    sx   = neg ? (sx1 >>> 1) : sx1;
+    logic signed [32:0] sx1, sx; logic [31:0] rout;
+    sx1  = $signed(m2_t1) >>> m2_amt;
+    sx   = m2_neg ? (sx1 >>> 1) : sx1;
     rout = sx[31:0];
-    for (int i = 0; i < 32; i++) sh_res[i] = neg ? rout[i] : rout[31 - i];
+    for (int i = 0; i < 32; i++) sh_res[i] = m2_neg ? rout[i] : rout[31 - i];
   end
-  // result registers along the pipe: m1_r (the ALU, registered in bu_x), m2_r (late results join here), m3_r
-  logic m2_v, m2_late; logic [31:0] m2_ld_unused;
   always_ff @(posedge clk) begin
-    m2_r <= m1_late ? sh_res : m1_r;
-    m3_r <= m2_r;
+    m2_t1 <= t1_n; m2_amt <= m1_shb[31] ? ~m1_shb[2:0] : m1_shb[2:0]; m2_neg <= m1_shb[31]; m2_late <= m1_late;
+    m2_r <= m1_r;
+    m3_r <= m2_late ? sh_res : m2_r;
   end
 
   // ======================================================================= M2 / M3
