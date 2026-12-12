@@ -3,6 +3,8 @@
 import { Chd } from './chd.js';
 import { readDisc, makeJson, exportDisc, areas, autoMode, MAXF } from './disc.js';
 import { detect, makePatcher } from './patches.js';
+import { vmsPlan } from './vms.js';
+import { zipSync } from './vendor/fflate.js';
 
 const $ = (id) => document.getElementById(id);
 let chd = null, disc = null, jsonOk = null, fileName = '', known = null;
@@ -15,11 +17,61 @@ const drop = $('drop'), fileInput = $('file');
 drop.addEventListener('click', () => fileInput.click());
 drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
-fileInput.addEventListener('change', () => { if (fileInput.files[0]) load(fileInput.files[0]); });
+drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); pick(e.dataTransfer.files); });
+fileInput.addEventListener('change', () => { pick(fileInput.files); });
+
+// the files dropped: .vms files are VMU games (the VMU core), anything else is taken as a CHD (the first one)
+function pick(files) {
+  files = [...files];
+  const vms = files.filter((f) => /\.vms$/i.test(f.name));
+  if (vms.length) loadVms(vms); else if (files[0]) load(files[0]);
+}
+
+let vmus = [];
+async function loadVms(files) {
+  for (const id of ['readmsg', 'discmsg', 'outmsg', 'vmulist', 'vmsg']) $(id).textContent = '';
+  $('info').hidden = $('opts').hidden = true; chd = disc = known = null; $('patchopt').hidden = true;
+  vmus = [];
+  for (const f of files) {
+    const p = vmsPlan(f.name, new Uint8Array(await f.arrayBuffer()));
+    if (p.ok) { if (vmus.some((v) => v.stem === p.stem)) { msg($('vmulist'), 'warn', f.name + ': skipped, another file has the same name'); continue; } vmus.push(p); msg($('vmulist'), 'ok', f.name + ' (' + p.bytes.length + ' bytes): ' + p.jsonName); }
+    else msg($('vmulist'), 'warn', f.name + ': skipped, ' + p.why);
+  }
+  $('vsave').hidden = !window.showDirectoryPicker; $('vsave').disabled = $('vdl').disabled = !vmus.length;
+  $('vmucard').hidden = false;
+}
+
+// the card's Assets/dreamcast folder from the folder the user picks (the Assets folder of the card, its dreamcast folder, or any folder: a dreamcast folder is made in it)
+async function pickDreamcast() {
+  let root;
+  try { root = await window.showDirectoryPicker({ mode: 'readwrite', id: 'pocket-assets' }); } catch (e) { return null; }
+  if (root.name.toLowerCase() === 'dreamcast') return root;
+  if (root.name.toLowerCase() !== 'assets') root = await root.getDirectoryHandle('Assets', { create: true });
+  return root.getDirectoryHandle('dreamcast', { create: true });
+}
+const writeFile = async (dir, name, data) => { const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(data); await w.close(); };
+
+$('vsave').addEventListener('click', async () => {
+  $('vmsg').textContent = '';
+  try {
+    const dc = await pickDreamcast(); if (!dc) return;
+    const jd = await (await dc.getDirectoryHandle('tortuga.DreamcastVMU', { create: true })).getDirectoryHandle('VMU', { create: true });
+    const cd = await (await dc.getDirectoryHandle('common', { create: true })).getDirectoryHandle('VMU', { create: true });
+    for (const v of vmus) { await writeFile(cd, v.vmsName, v.bytes); await writeFile(jd, v.jsonName, v.json); }
+    msg($('vmsg'), 'ok', 'Done: ' + vmus.length + ' game(s) written to ' + dc.name + '/ on the card. Eject it safely before putting it in the Pocket.');
+  } catch (e) { msg($('vmsg'), 'bad', e.message); }
+});
+$('vdl').addEventListener('click', () => {
+  const z = {}, enc = new TextEncoder();
+  for (const v of vmus) { z['Assets/dreamcast/tortuga.DreamcastVMU/VMU/' + v.jsonName] = enc.encode(v.json); z['Assets/dreamcast/common/VMU/' + v.vmsName] = v.bytes; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([zipSync(z, { level: 0 })], { type: 'application/zip' })); a.download = 'vmu-games.zip';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  msg($('vmsg'), 'ok', 'vmu-games.zip downloaded: unpack it in the root of the SD card.');
+});
 
 async function load(file) {
   for (const id of ['readmsg', 'discmsg', 'outmsg']) $(id).textContent = '';
+  $('vmucard').hidden = true; vmus = [];
   $('info').hidden = $('opts').hidden = true; chd = disc = known = null; $('patchopt').hidden = true;
   fileName = file.name;
   try {
@@ -79,11 +131,9 @@ async function run(sink) {
 }
 
 $('save').addEventListener('click', async () => {
-  let root;
-  try { root = await window.showDirectoryPicker({ mode: 'readwrite', id: 'pocket-assets' }); } catch (e) { return; }
-  // the Assets folder of the card (or its dreamcast folder, or any folder: a dreamcast folder is made in it)
-  let dc = root;
-  if (root.name.toLowerCase() !== 'dreamcast') { if (root.name.toLowerCase() !== 'assets') { try { root = await root.getDirectoryHandle('Assets', { create: true }); } catch (e) { return msg($('outmsg'), 'bad', e.message); } } dc = await root.getDirectoryHandle('dreamcast', { create: true }); }
+  let dc;
+  try { dc = await pickDreamcast(); } catch (e) { return msg($('outmsg'), 'bad', e.message); }
+  if (!dc) return;
   const game = clean($('game').value);
   const common = await (await dc.getDirectoryHandle('common', { create: true })).getDirectoryHandle(game, { create: true });
   const inst = await dc.getDirectoryHandle('tortuga.Dreamcast', { create: true });

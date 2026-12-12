@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pocket Dreamcast: CHD to .bin + .json</title>
+<title>Pocket Dreamcast: game converter</title>
 <style>
   :root { color-scheme: dark; --bg: #14161a; --panel: #1d2026; --line: #2d323b; --fg: #e6e8eb; --dim: #9aa3ae; --acc: #ff6a1a; --ok: #5fd38d; --bad: #ff6b6b; }
   * { box-sizing: border-box; }
@@ -28,13 +28,24 @@
 </head>
 <body>
 <main>
-  <h1>Pocket Dreamcast: CHD to .bin + .json</h1>
+  <h1>Pocket Dreamcast: game converter</h1>
   <p class="lead">Turns a Dreamcast disc image in <code>.chd</code> format into the files the Pocket Dreamcast core loads: the disc as one <code>.bin</code> for each area, its layout table and the game's <code>.json</code>.
-  Everything happens in this page, on your computer: the file is read from your disk and written to your disk (or the SD card). Nothing is uploaded.</p>
+  Everything happens in this page, on your computer: the file is read from your disk and written to your disk (or the SD card). Nothing is uploaded.<br>
+  A VMU game in <code>.vms</code> format works too: drop one or several <code>.vms</code> files to run them in the Pocket Dreamcast VMU core.</p>
 
   <div class="card">
-    <div id="drop"><b>Drop a .chd here</b>, or click to choose one<input id="file" type="file" accept=".chd" hidden></div>
+    <div id="drop"><b>Drop a .chd (Dreamcast game) or .vms (VMU game) here</b>, or click to choose<input id="file" type="file" accept=".chd,.vms" multiple hidden></div>
     <div id="readmsg"></div>
+  </div>
+
+  <div class="card" id="vmucard" hidden>
+    <h2>VMU games</h2>
+    <div id="vmulist"></div>
+    <button id="vsave">Save to the SD card…</button><button id="vdl" class="sec">Download a .zip instead</button>
+    <p class="small">Pick the card's <code>Assets</code> folder: for each game it writes <code>/Assets/dreamcast/tortuga.DreamcastVMU/VMU/&lt;game&gt;.json</code> and <code>/Assets/dreamcast/common/VMU/&lt;game&gt;.vms</code>.
+    In the VMU core's Game slot, open the folder <code>VMU</code> and pick the game. Its card is <code>/Saves/dreamcast/common/&lt;game&gt;.vmu</code>: created with the game if it does not exist; if it exists it is loaded as it is (delete it to put the game on a new card).
+    The zip holds the same folders: unpack it in the root of the SD card.</p>
+    <div id="vmsg"></div>
   </div>
 
   <div class="card" id="info" hidden>
