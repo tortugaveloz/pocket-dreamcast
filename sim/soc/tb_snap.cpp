@@ -282,7 +282,28 @@ int main(int argc, char **argv)
             else if (C->u_cpu__DOT__core__DOT__hz_mac) r = 3; else if (C->u_cpu__DOT__core__DOT__blk) r = 4; else if (C->u_cpu__DOT__core__DOT__need_ds) r = 5; else r = 3;
             rb[r]++; } }
         if (T->ta_valid) { if (T->ta_ready) w_taacc++; else w_tastall++; }
-        auto ev = [&](const char *n, int a = 0) { printf("%11llu EV %s %d ret=%llu idle=%llu pc=%08x\n", (unsigned long long)cyc, n, a, (unsigned long long)n_ret, (unsigned long long)n_idle, pc); };
+        // +disp=<dir>: the picture as the video output shows it (the pixels with DE, one PPM a field) and the read-out's late pixels (vid_uf)
+        { static std::string dd = sarg(argc, argv, "+disp=", ""); static std::vector<uint8_t> img; static int row = -1, col = 0, fno = 0, rows_n = 0; static bool pde = false, pvs = false; static uint64_t ufn = 0, ufl[8][8] = {{0}};
+          if (!dd.empty()) {
+            if (T->u_gpu__DOT__vid_uf) { ufn++; int lc = (int)T->u_gpu__DOT__u_video__DOT__lc, hc = (int)T->u_gpu__DOT__u_video__DOT__hc; ufl[std::min(7, lc / 70)][std::min(7, hc / 110)]++; }
+            if (T->u_gpu__DOT__vid_ce) {
+                bool vs = T->u_gpu__DOT__vid_vs, de = T->u_gpu__DOT__vid_de;
+                if (vs && !pvs) {   // end of a field's picture: write it
+                    if (rows_n > 0 && fno < (int)arg(argc, argv, "+dispmax=", 40)) { char fn[600]; snprintf(fn, sizeof fn, "%s/f%03d.ppm", dd.c_str(), fno); FILE *o = fopen(fn, "wb"); fprintf(o, "P6\n640 %d\n255\n", rows_n); fwrite(img.data(), 1, (size_t)rows_n * 640 * 3, o); fclose(o);
+                        printf("%11llu DISP field %d rows %d render-busy %d late pixels so far %llu\n", (unsigned long long)cyc, fno, rows_n, (int)(busy), (unsigned long long)ufn); }
+                    fno++; rows_n = 0; row = -1; img.assign(640 * 600 * 3, 0);
+                }
+                pvs = vs;
+                if (de && !pde) { row++; col = 0; if (row < 600) rows_n = row + 1; }
+                if (de && row >= 0 && row < 600 && col < 640) { uint32_t p = T->u_gpu__DOT__vid_rgb; img[(row * 640 + col) * 3] = p >> 16; img[(row * 640 + col) * 3 + 1] = p >> 8; img[(row * 640 + col) * 3 + 2] = p; col++; }
+                pde = de;
+            }
+            if (cyc == maxcyc - 1) { printf("== VIDEO late pixels %llu; by line/70 x pixel/110:\n", (unsigned long long)ufn); for (int a = 0; a < 8; a++) { for (int b = 0; b < 8; b++) printf(" %6llu", (unsigned long long)ufl[a][b]); printf("\n"); } }
+          } }
+        { static bool regw = arg(argc, argv, "+regw=", 0) != 0;      // +regw=1: the writes to the frame-buffer addresses, FB_R_CTRL, TA_LIST_INIT and STARTRENDER, with the picture's raster position
+          if (regw && T->u_gpu__DOT__reg_we) { uint32_t ra = (uint32_t)T->u_gpu__DOT__reg_addr << 2; if (ra == 0x50 || ra == 0x54 || ra == 0x60 || ra == 0x64 || ra == 0x5c || ra == 0x144 || ra == 0x14)
+            printf("%11llu REGW %03x %08x pc=%08x lc=%d hc=%d field=%d vid_vs=%d\n", (unsigned long long)cyc, ra, (unsigned)T->u_gpu__DOT__reg_wdata, pc, (int)T->u_gpu__DOT__u_video__DOT__lc, (int)T->u_gpu__DOT__u_video__DOT__hc, (int)T->u_gpu__DOT__vid_field, (int)T->u_gpu__DOT__vid_vs); } }
+        auto ev = [&](const char *n, int a = 0) { printf("%11llu EV %s %d lc=%d field=%d vc=%d xvc=%d ret=%llu idle=%llu pc=%08x\n", (unsigned long long)cyc, n, a, (int)T->u_gpu__DOT__u_video__DOT__lc, (int)T->u_gpu__DOT__vid_field, (int)T->u_gpu__DOT__u_video__DOT__u_spg__DOT__vc, (int)T->u_gpu__DOT__u_video__DOT__u_spg__DOT__g_x__DOT__xvc, (unsigned long long)n_ret, (unsigned long long)n_idle, pc); };
         if (talog) {                                             // +talog=<file>: every TA beat (cycle, area, last, data) and every TA_LIST_INIT / STARTRENDER
             if (T->u_gpu__DOT__ta_valid && T->u_gpu__DOT__ta_ready) fprintf(talog, "B %llu %d %d %016llx %08x\n", (unsigned long long)cyc, (int)T->u_gpu__DOT__ta_area, (int)T->u_gpu__DOT__ta_last, (unsigned long long)T->u_gpu__DOT__ta_data, pc);
             { static uint64_t clo = getenv("CLO") ? strtoull(getenv("CLO"), 0, 10) : ~0ull, chi = getenv("CHI") ? strtoull(getenv("CHI"), 0, 10) : 0;   // CLO/CHI: every operand-cache access in those clocks

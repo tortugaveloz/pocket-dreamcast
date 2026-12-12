@@ -110,7 +110,12 @@ int main(int argc, char **argv)
     if (mode & 2) {
         regw(0x014, 1); t_r0 = cyc;
         { uint64_t rlim = getenv("RLIM") ? strtoull(getenv("RLIM"), 0, 10) : 400000000ull;      // RLIM=<clocks>: give up on the render after that many
-          while (!m->irq_render_done && cyc - t_r0 < rlim) { tick(); observe(); }
+          static uint64_t dumpt = getenv("DUMPT") ? strtoull(getenv("DUMPT"), 0, 10) : 0; static uint32_t dsof = getenv("DSOF") ? strtoul(getenv("DSOF"), 0, 16) : 0x600000; int dn = 0;
+          while (!m->irq_render_done && cyc - t_r0 < rlim) { tick(); observe();
+              if (dumpt && (cyc - t_r0) % dumpt == 0) {            // DUMPT=<clocks> DSOF=<hex address>: the frame buffer's 240 rows of 640 bytes every so many clocks of the render (the tile order)
+                  char fn[300]; snprintf(fn, sizeof fn, "%s.t%04d", getenv("DUMPP") ? getenv("DUMPP") : "/tmp/fbdump", dn++); FILE *o = fopen(fn, "wb");
+                  for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) { uint32_t p = (dsof + y * 1280 + x * 2) >> 2; uint32_t w = (uint32_t)R->frame_top__DOT__chip0__DOT__mem[p] << 16 | R->frame_top__DOT__chip1__DOT__mem[p]; uint16_t v = (x & 1) ? w >> 16 : w & 0xFFFF; fwrite(&v, 2, 1, o); }
+                  fclose(o); } }
           if (!m->irq_render_done) printf("the render did not end in %llu clocks\n", (unsigned long long)rlim); }
         t_r1 = cyc;
         printf("video read-out: %llu late pixels (vid_uf pulses) up to the end of the render\n", (unsigned long long)nuf);
