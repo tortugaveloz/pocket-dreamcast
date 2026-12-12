@@ -560,8 +560,9 @@ two planes, the U/V and colour data of the three vertices (`tsp_front.sv`'s head
   weights at 8 bits: c = clamp(c0 + ((d1 c1 + d2 c2 + 128) >> 8)), each channel one multiplication
   {d2 + 256, 0, d1 + 256} x {c1, 0, c2} whose middle field is d1' c1 + d2' c2 (8 DSP blocks for 8 channels).
 * **Mip level** per pixel: for a planar triangle the texel step per pixel is a triangle constant times w^2, so
-  level = clamp((K + 2 log2(w) + Dadjust + 8) >> 4, 0, log2 size) with K from the TA (log2 of the step at the centroid
-  less 2 log2 w there, in 1/16), log2 w from the float (the mantissa's log taken as linear) and the TSP word's mipmap
+  level = clamp((K + 2 log2(w) + Dadjust + 8) >> 4, 0, log2 size) with K from the TA (the smallest over the three vertices of log2 of the
+  texel step at the vertex less 2 log2 w there, in 1/16: docs/sa2-ground.md; the first version took vertex 0's, which is 3 to 10 levels too coarse over the visible part of a big
+  triangle with a corner far off the picture; `front_model.h`'s own builder, used by the TSP tests, still takes the centroid's), log2 w from the float (the mantissa's log taken as linear) and the TSP word's mipmap
   D-adjust as log2(D/4). Bilinear on that level (trilinear deferred). The PowerVR2's own LOD computation is not
   documented; this is this design's.
 * **Mip level offsets** (level of side 2^k, T(k) = (4^k - 1) / 3 texels before it, the smallest level first): 16-bit

@@ -86,3 +86,13 @@ VDIR = build_video_p$(POL)$(if $(filter 1,$(LONGV)),_l1,)
 video: $(VDIR)/Vgpu_video
 $(VDIR)/Vgpu_video: $(VID) tb_video.cpp video_model.h
 	$(VERILATOR) $(VFLAGS) --top-module gpu_video -GPOL=$(POL) -GLONG=$(LONGV) -CFLAGS -DPOLV=$(POL) --Mdir $(VDIR) $(VID) tb_video.cpp
+
+# the 240p picture's first line (docs/top-line.md): gpu_video with ChuChu's registers and the half-size read-out (rs_x, rs_y), XSH 4 like the core
+TOPL = ../../rtl/gpu/gpu_sdpram.sv ../../rtl/gpu/gpu_spg.sv ../../rtl/gpu/gpu_fbread.sv ../../rtl/gpu/gpu_video.sv
+TLDIR = build_topline$(TLX)
+topline: $(TLDIR)/Vgpu_video
+$(TLDIR)/Vgpu_video: $(TOPL) tb_topline.cpp
+	$(VERILATOR) $(VFLAGS) --top-module gpu_video -GPOL=0 -GLONG=0 -GXSH=4 --Mdir $(TLDIR) $(TLEXTRA) $(TOPL) tb_topline.cpp
+# tb_video with the 888 packed mode (the model has it, the release leaves it out: NO_CUTS puts it back)
+video_nc:
+	$(MAKE) video VDIR=build_video_nc VFLAGS="$(VFLAGS) +define+NO_CUTS"

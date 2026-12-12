@@ -316,21 +316,21 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire  signed [26:0] pb_d = cx - cy;
     (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic signed [9:0] ea [2:6];   // plain registers: the first is late
     logic [8:0]  ez_e [3];                      // EZ: the three exponents (0 for a negative or zero 1/w)
-    logic [3:0]  ez_m0;
+    logic [3:0]  ez_m0, ez_m1, ez_m2;
     logic [19:0] bx_x, bx_y;
     always_ff @(posedge clk) begin
         pa <= ax - ay; pb <= cx - cy; ea[2] <= ea1;
         if (c[1].cm == 2'(CM_W25)) pb[26:25] <= {2{pb_d[24]}};
         for (int k = 3; k <= 6; k++) ea[k] <= ea[k - 1];
         ez_e[0] <= qa[31] ? 9'd0 : {1'b0, qa[30:23]}; ez_e[1] <= qb[31] ? 9'd0 : {1'b0, qb[30:23]}; ez_e[2] <= qc[31] ? 9'd0 : {1'b0, qc[30:23]};
-        ez_m0 <= qa[22:19];
+        ez_m0 <= qa[22:19]; ez_m1 <= qb[22:19]; ez_m2 <= qc[22:19];
         bx_x <= qc[19:0]; bx_y <= qd[19:0];
     end
 
     // ---------------------------------------------------------------- E2: the product; edge signs, exponent, box
     logic signed [53:0] prod;
-    logic [7:0]  ez, e0r;
-    logic [3:0]  m0r;
+    logic [7:0]  ez, e0r, e1r, e2r;
+    logic [3:0]  m0r, m1r, m2r;
     logic [5:0]  capf [3];                      // {pa < 0, pa == 0, pb < 0, pb == 0} of the three edge operations
     logic signed [19:0] mnx, mxx, mny, mxy;
     logic        tri_init_q;
@@ -341,7 +341,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
         if (c[2].sp == 3'(SP_CAPA)) capf[0] <= {2'b0, pa[26], pa == 0, pb[26], pb == 0};
         if (c[2].sp == 3'(SP_CAPB)) capf[1] <= {2'b0, pa[26], pa == 0, pb[26], pb == 0};
         if (c[2].sp == 3'(SP_CAPC)) capf[2] <= {2'b0, pa[26], pa == 0, pb[26], pb == 0};
-        if (c[2].sp == 3'(SP_EZ)) begin ez <= ez_max; e0r <= ez_e[0][7:0]; m0r <= ez_m0; end
+        if (c[2].sp == 3'(SP_EZ)) begin ez <= ez_max; e0r <= ez_e[0][7:0]; m0r <= ez_m0; e1r <= ez_e[1][7:0]; m1r <= ez_m1; e2r <= ez_e[2][7:0]; m2r <= ez_m2; end
         if (c[2].box) begin
             if ($signed(bx_x) < mnx) mnx <= bx_x;
             if ($signed(bx_x) > mxx) mxx <= bx_x;
@@ -490,27 +490,63 @@ module gpu_ta import gpu_ta_pkg::*; #(
         end
     end
     logic [31:0] creg;
-    logic signed [11:0] lm, kreg;
+    // The level constant K (the texel step at a vertex, scaled to the vertex's 1/w, tsp_front: level = K + 2 log2 w): the largest of the four partial
+    // derivatives of (u, v) by (x, y) at each of the three vertices (lm0 .. lm2, the lane of the LOG operations; vertex 1 and 2 as the roles are after the
+    // exchange), and K the smallest of the three vertices' constants: the step is w^2 times a function of the position that is linear in the picture's
+    // x and y, so a constant from one vertex is exact only near it and a triangle with a vertex far off the picture (a street running to the horizon,
+    // one corner 1 m from the camera) gave a level 3 to 6 too coarse over the visible part; the smallest of the three is the closest from below
+    // (docs/sa2-ground.md).
+    logic signed [11:0] lm0, lm1, lm2, kreg;
     wire  signed [8:0]  sp_w = $signed({1'b0, ez}) - 9'sd151 < -9'sd128 ? -9'sd128 : $signed({1'b0, ez}) - 9'sd151;
     logic signed [8:0]  sp_wq;                  // (sp_w a clock later: kbase two clocks after ez, e0r, m0r, which the triangle's first operations set)
     always_ff @(posedge clk) sp_wq <= sp_w;
-    wire  signed [13:0] kexp = 14'(sp_wq) + $signed({6'b0, e0r}) - 14'sd135;
-    logic signed [13:0] kbase;                  // registered: ez, e0r and m0r are set by the triangle's first operations
-    always_ff @(posedge clk) kbase <= (kexp <<< 4) + $signed({10'b0, m0r}) + 14'sd3;
-    wire  signed [13:0] ksum = 14'(lm) + kbase;
+    wire  [7:0]  er1 = sw ? e2r : e1r, er2 = sw ? e1r : e2r;
+    wire  [3:0]  mr1 = sw ? m2r : m1r, mr2 = sw ? m1r : m2r;
+    wire  signed [13:0] kexp0 = 14'(sp_wq) + $signed({6'b0, e0r}) - 14'sd135;
+    wire  signed [13:0] kexp1 = 14'(sp_wq) + $signed({6'b0, er1}) - 14'sd135;
+    wire  signed [13:0] kexp2 = 14'(sp_wq) + $signed({6'b0, er2}) - 14'sd135;
+    logic signed [13:0] kbase0, kbase1, kbase2; // registered: ez, e0r .. m2r are set by the triangle's first operations
+    always_ff @(posedge clk) begin
+        kbase0 <= (kexp0 <<< 4) + $signed({10'b0, m0r}) + 14'sd3;
+        kbase1 <= (kexp1 <<< 4) + $signed({10'b0, mr1}) + 14'sd3;
+        kbase2 <= (kexp2 <<< 4) + $signed({10'b0, mr2}) + 14'sd3;
+    end
+    // The three vertices' constants are clamped to 12 bits as KFIN sets them (a vertex with no constant of its own gets the largest, 2047; the clamp keeps the
+    // order, so the smallest of the clamped is the clamp of the smallest), and the smallest is found in two clocks of short paths: the three compares of
+    // the registered constants, then the choice: kreg is set two clocks after KFIN's last stage, the same K as one clock of the compares and the clamp
+    // in a row (12 ns), and early enough for the record's beat 8 (docs/sa2-ground.md, timing).
+    logic signed [11:0] ks0, ks1, ks2;
+    logic        kf8, kf9, kl10, kl20, kl21;
+    // a vertex with 1/w <= 0 has no constant of its own; a sprite's second triangle (the fourth corner has no depth of its own) keeps vertex 0's
+    logic        kvr0, kvr1, kvr2;              // registered: e0r, e1r, e2r, sw and spr_t2 are set by the triangle's first operations, as kbase's
+    always_ff @(posedge clk) begin
+        kvr0 <= e0r != 8'd0 || (er1 == 8'd0 || spr_t2) && (er2 == 8'd0 || spr_t2);
+        kvr1 <= er1 != 8'd0 && !spr_t2;
+        kvr2 <= er2 != 8'd0 && !spr_t2;
+    end
+    function automatic logic signed [11:0] kclamp(input logic signed [13:0] v);
+        kclamp = v < -14'sd2048 ? -12'sd2048 : v > 14'sd2047 ? 12'sd2047 : v[11:0];
+    endfunction
     always_ff @(posedge clk) begin
         sr_we <= 1'b0; sr_wa <= c[7].w;
+        kf8 <= c[7].post == 3'(PO_KFIN); kf9 <= kf8;
         case (c[7].post)
             3'(PO_NORM): begin sr_we <= 1'b1; sr_wd <= {ne7[8:0], nm7}; end
             3'(PO_FIX):  begin sr_we <= 1'b1; sr_wd <= fixv; end
             3'(PO_FIXC): creg[8 * c[7].lane +: 8] <= fixv[7:0];
             3'(PO_CREG): begin sr_we <= 1'b1; sr_wd <= {4'b0, creg}; end
             3'(PO_DIV):  begin sr_we <= 1'b1; sr_wd <= {-ed, 1'b0, dq}; end
-            3'(PO_LOG):  if (l7v && l7 > lm) lm <= l7;
-            3'(PO_KFIN): kreg <= ksum < -14'sd2048 ? -12'sd2048 : ksum > 14'sd2047 ? 12'sd2047 : ksum[11:0];
+            3'(PO_LOG):  if (l7v) begin
+                             if (c[7].lane == 2'd0 && l7 > lm0) lm0 <= l7;
+                             if (c[7].lane == 2'd1 && l7 > lm1) lm1 <= l7;
+                             if (c[7].lane == 2'd2 && l7 > lm2) lm2 <= l7;
+                         end
+            3'(PO_KFIN): begin ks0 <= kvr0 ? kclamp(14'(lm0) + kbase0) : 12'sd2047; ks1 <= kvr1 ? kclamp(14'(lm1) + kbase1) : 12'sd2047; ks2 <= kvr2 ? kclamp(14'(lm2) + kbase2) : 12'sd2047; end
             default: ;
         endcase
-        if (tri_init) lm <= -12'sd2048;
+        if (kf8) begin kl10 <= ks1 < ks0; kl20 <= ks2 < ks0; kl21 <= ks2 < ks1; end
+        if (kf9) kreg <= (kl20 && kl21) ? ks2 : kl10 ? ks1 : ks0;
+        if (tri_init) begin lm0 <= -12'sd2048; lm1 <= -12'sd2048; lm2 <= -12'sd2048; end
         if (rst) sr_we <= 1'b0;
     end
 

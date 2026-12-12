@@ -17,7 +17,7 @@ struct VideoModel {
     bool wr_pending = false; uint32_t wr_a = 0, wr_d = 0;
     // position and state
     unsigned hc = 0, vc = 0, lc = 0, cnt = 0;
-    bool field = false, vnew = false, hbl = false, vbl = false;
+    bool field = false, vnew = false, hbl = false, vbl = false, vbl_l = false, ls_q = true;   // (vbl_l: the picture's V-blank of the line, ls_q: this pixel is the line's first)
     bool armed = false, vact = false, lact = false, ldone = false, pdp = false;
     uint32_t la = 0; unsigned lines = 0, k = 0; bool rep = false;
     // outputs of the last tick
@@ -82,6 +82,10 @@ struct VideoModel {
         bool vstep = f_hmax || (il && f_half), ev_field = vstep && f_vmax, field_nx = il && !field;
         bool hbl_n = hc == (spg_hblank & 0x3FF) ? true : hc == (spg_hblank >> 16 & 0x3FF) ? false : hbl;
         bool vbl_n = vc == (spg_vblank & 0x3FF) ? true : vc == (spg_vblank >> 16 & 0x3FF) ? false : vbl;
+        // the picture's V-blank is the same for the whole line (docs/top-line.md): with interlace the state after the line's half-line step, taken at its first pixel
+        unsigned vc_nx = f_vmax ? 0 : (vc + 1) & 0x3FF;
+        bool vbl_m = !il ? vbl_n : vc_nx == (spg_vblank & 0x3FF) ? true : vc_nx == (spg_vblank >> 16 & 0x3FF) ? false : vbl_n;
+        bool vbl_o = ls_q ? vbl_m : vbl_l;
         bool hs = hc <= (spg_width & 0x7F), vs = vc < (spg_width >> 8 & 0xF) * (il ? 2u : 1u);
         unsigned lcv = hbl_int & 0x3FF, mode = hbl_int >> 12 & 3; bool at_hbi = hc == (hbl_int >> 16 & 0x3FF);
         o_vin = vnew && vc == (vbl_int & 0x3FF); o_vout = vnew && vc == (vbl_int >> 16 & 0x3FF);
@@ -89,13 +93,13 @@ struct VideoModel {
         o_hs = pol ? !(hs ^ (vo_ctrl & 1)) : hs; o_vs = pol ? !(vs ^ (vo_ctrl >> 1 & 1)) : vs;
         // data enable: the picture's 640 columns from VO_STARTX (rtl gpu_fbread pic_de), outside the V-blank
         if (hc == startx) { pde = true; pdn = 639; } else if (pdn) pdn--; else pde = false;
-        o_de = pde && !vbl_n; o_field = field; o_il = il;
+        o_de = pde && !vbl_o; o_field = field; o_il = il;
         o_status = vs << 15 | hs << 14 | vbl_n << 13 | hbl_n << 12 | (hbl_n || vbl_n) << 11 | field << 10 | vc;
         // the picture
         bool pd = vo_ctrl >> 8 & 1, lev = f_hmax || ev_field;
         if (vact && hc == startx) lact = true;
         o_pic = lact;
-        o_rgb = ((hbl_n || vbl_n) || (vo_ctrl >> 3 & 1)) ? 0 : lact ? pixel() : border;
+        o_rgb = ((hbl_n || vbl_o) || (vo_ctrl >> 3 & 1)) ? 0 : lact ? pixel() : border;
         if (lact) {
             if (pd && !pdp) pdp = true;
             else { pdp = false; if (++k == npix()) { lact = false; ldone = true; next_line(); } }
@@ -121,6 +125,6 @@ struct VideoModel {
         if (ev_field) { field = field_nx; lc = 0; } else if (f_hmax) lc = (lc + 1) & 0x3FF;
         if (vstep) vc = f_vmax ? 0 : (vc + 1) & 0x3FF;
         hc = f_hmax ? 0 : (hc + 1) & 0x3FF;
-        hbl = hbl_n; vbl = vbl_n;
+        hbl = hbl_n; vbl = vbl_n; vbl_l = vbl_o; ls_q = f_hmax;
     }
 };
