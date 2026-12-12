@@ -1,38 +1,42 @@
 #!/usr/bin/env python3
-"""chuchu_speed_patch.py <file> [--factor 2] [--out <patched copy>] [--check | --revert] : ChuChu Rocket! (USA, MK-51049): the in-game cursor moves FACTOR times as fast.
+"""chuchu_speed_patch.py <file> [--factor 2 | --no-cursor] [--no-actors] [--out <patched copy>] [--check | --revert] : ChuChu Rocket! (USA, MK-51049) at the original pace.
+
+Two patches of the game's own code (docs/chuchu-speed.md), both on by default:
+  cursor  the in-game cursor (the arrow you place panels with) moves FACTOR times as fast (default 2): four float constants of the movement routine.
+  actors  the game logic (mice, cats, Kapu-Kapu, rockets: every "task" of the game's task list) runs two steps for each frame: one branch of the frame function
+          (0x8c02c390, `bt` -> `nop`) that the game itself takes in its 30 fps modes ("if the double-step flag is set, run the step again").
+          The game steps its logic once for each frame it draws; on a core that draws this game at 30 fps the actors are at half the console's speed.
 
 <file> is the disc data as the Pocket core reads it, whichever of these the user has:
   * the joined high-density area file (`<game> (Area 2).bin`, what the CHD page / make_disc_json.py write for a disc of more than 15 tracks: on the SD
     /Assets/dreamcast/common/<game>/<game> (Area 2).bin),
   * the last data track of the Redump layout (`<game> (Track 19).bin`: 1ST_READ.BIN is in it, not in track 3),
   * a flat image of tools/make_disc_image.py (`.dcimg`).
-Raw 2352-byte sectors, mode 1. The tool does not need the cue or the track table: it finds the one sector that holds the code by its bytes.
+Raw 2352-byte sectors, mode 1. The tool does not need the cue or the track table: it finds each sector that holds the code by its bytes, checks them, writes the
+changed bytes and generates the sector's EDC and ECC again (when it had valid ones). Two sectors of 1ST_READ.BIN change (sector 8 and sector 56 of the file).
 
-What it changes (docs/chuchu-speed.md): four 32-bit float constants in the literal pool of the game's cursor-movement routine (1ST_READ.BIN, loaded at
-0x8c010000, routine 0x8c014220), file offsets 0x43c8 / 0x43cc / 0x43d0 / 0x43dc = bytes 0x3c8 / 0x3cc / 0x3d0 / 0x3dc of the 1ST_READ's sector 8:
-    0x8c0143c8  analog stick scale   9.0e-5  -> x FACTOR      (cursor units a frame = stick * 256 * scale; a tile is 15 units)
-    0x8c0143cc  analog dead zone     0.09    -> x FACTOR      (so the dead zone stays the same in stick units)
-    0x8c0143d0  D-pad arrival window -1.8    -> x FACTOR      (lower edge of "arrived at the tile centre", relative to the centre)
-    0x8c0143dc  D-pad step           +1.8    -> x FACTOR      (units a frame toward the next tile's centre, also the upper edge)
-The sector's EDC and ECC are generated again (when the sector had valid ones), so the data stays a well-formed mode 1 sector. Nothing else is touched.
-
-  chuchu_speed_patch.py "ChuChu ... (Area 2).bin"              patch in place (one 2352-byte sector is written)
-  chuchu_speed_patch.py "ChuChu ... (Area 2).bin" --out new.bin  copy first, patch the copy
-  chuchu_speed_patch.py file --check                           only report (original / patched / unknown); exit 0 when found
-  chuchu_speed_patch.py file --revert                          put the original constants back
+  chuchu_speed_patch.py "ChuChu ... (Area 2).bin"                 both patches, in place (two 2352-byte sectors are written)
+  chuchu_speed_patch.py "... (Area 2).bin" --out new.bin          copy first, patch the copy
+  chuchu_speed_patch.py file --no-cursor | --no-actors            only one of them
+  chuchu_speed_patch.py file --check                              only report (original / patched / unknown) for each; exit 0 when both are found
+  chuchu_speed_patch.py file --revert                             put the original bytes back (the patches selected: all by default)
 """
 import mmap, os, shutil, struct, sys
 
 SEC = 2352
 SYNC = bytes([0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0])
 
-# where the routine sits in its sector's 2048 data bytes (1ST_READ.BIN file offset 0x4000..0x47ff = sector 8 of the file)
-SIG = [(0x220, bytes.fromhex('e62fd62fc62f224ffc7f65d3436c6364')),     # routine prologue (mov.l r14,@-r15 ... mov r6,r4)
-       (0x3c0, bytes.fromhex('4264018c88ee1a8c')),                      # literal pool before the floats (0x8c016442, 0x8c1aee88)
-       (0x3d4, bytes.fromhex('000070410000003f'))]                          # 15.0 (tile size), 0.5
-# (payload offset, original float, what it is)
-ORIG = {0x3c8: bytes.fromhex('62bebc38'), 0x3cc: bytes.fromhex('eb51b83d'), 0x3d0: bytes.fromhex('6666e6bf'), 0x3dc: bytes.fromhex('6666e63f')}
-CONST = [(o, struct.unpack('<f', ORIG[o])[0], n) for o, n in ((0x3c8, 'stick scale'), (0x3cc, 'stick dead zone'), (0x3d0, 'D-pad window low'), (0x3dc, 'D-pad step'))]
+# each patch: the sector is found by the signature (offset in the sector's 2048 data bytes, bytes), the edits are (offset, original bytes)
+CURSOR_ORIG = {0x3c8: '62bebc38', 0x3cc: 'eb51b83d', 0x3d0: '6666e6bf', 0x3dc: '6666e63f'}   # floats: 9.0e-5, 0.09, -1.8, 1.8
+CURSOR_NAMES = {0x3c8: 'stick scale', 0x3cc: 'stick dead zone', 0x3d0: 'D-pad window low', 0x3dc: 'D-pad step'}
+SIGS = {
+    'cursor': [(0x220, 'e62fd62fc62f224ffc7f65d3436c6364'),      # routine prologue at 0x8c014220
+               (0x3c0, '4264018c88ee1a8c'),                      # literal pool before the floats (0x8c016442, 0x8c1aee88)
+               (0x3d4, '000070410000003f')],                     # 15.0 (tile size), 0.5
+    'actors': [(0x376, '224f1ed20b4209001ed10b4109001dd20b4209001dd222611821'),                    # the frame step (0x8c02c376 ..) up to the branch
+               (0x392, '18d10b41090017d20b42090017d12b41264f')],                              # and after it
+}
+ACTORS_AT, ACTORS_ORIG, ACTORS_NEW = 0x390, '0889', '0900'      # bt 0x8c02c3a4 (skip the second step when the flag is 0)  ->  nop
 
 # ---- CD sector EDC / ECC (ECMA-130, mode 1) ----
 F = [0] * 256; B = [0] * 256; EDC = [0] * 256
@@ -68,9 +72,10 @@ def valid(v):
     w = bytearray(v); ecc_generate(w); return w == v
 
 # ---- locate ----
-def find_sector(mm):
-    """the file offset of the sector that holds the routine (exactly one, or an error)"""
-    off0, pat0 = SIG[0]
+def find_sector(mm, name):
+    """the file offsets of the sectors that hold the patch's code (exactly one, or an error)"""
+    sig = [(o, bytes.fromhex(h)) for o, h in SIGS[name]]
+    off0, pat0 = sig[0]
     pos, hits = 0, []
     while True:
         pos = mm.find(pat0, pos)
@@ -78,19 +83,26 @@ def find_sector(mm):
         start = pos - 16 - off0
         pos += 1
         if start < 0 or start + SEC > len(mm) or mm[start:start + 12] != SYNC or mm[start + 15] != 1: continue
-        if all(mm[start + 16 + o:start + 16 + o + len(p)] == p for o, p in SIG[1:]): hits.append(start)
+        if all(mm[start + 16 + o:start + 16 + o + len(p)] == p for o, p in sig[1:]): hits.append(start)
     return hits
 
-def state(sector):
+def state(sector, name):
+    """('original' | 'patched' | 'unknown', factor)"""
     d = sector[16:2064]
-    cur = {o: bytes(d[o:o + 4]) for o, _, _ in CONST}
-    if cur == ORIG: return 'original', None
-    # patched with some factor: the scale / window / step must be the original floats times one factor
-    f = [struct.unpack('<f', cur[o])[0] / v for o, v, _ in CONST]
+    if name == 'actors':
+        cur = bytes(d[ACTORS_AT:ACTORS_AT + 2]).hex()
+        return ('original' if cur == ACTORS_ORIG else 'patched' if cur == ACTORS_NEW else 'unknown'), None
+    cur = {o: bytes(d[o:o + 4]) for o in CURSOR_ORIG}
+    if all(cur[o].hex() == h for o, h in CURSOR_ORIG.items()): return 'original', None
+    f = [struct.unpack('<f', cur[o])[0] / struct.unpack('<f', bytes.fromhex(CURSOR_ORIG[o]))[0] for o in CURSOR_ORIG]
     if max(f) - min(f) < 1e-3 * max(f) and f[0] > 0: return 'patched', f[0]
     return 'unknown', None
 
-def f32(x): return struct.pack('<f', x)
+def edits(name, revert, factor):
+    """[(offset in the data bytes, old-name, new bytes)]"""
+    if name == 'actors': return [(ACTORS_AT, 'branch', bytes.fromhex(ACTORS_ORIG if revert else ACTORS_NEW))]
+    return [(o, CURSOR_NAMES[o], bytes.fromhex(h) if revert else struct.pack('<f', struct.unpack('<f', bytes.fromhex(h))[0] * factor))
+            for o, h in CURSOR_ORIG.items()]
 
 def main():
     args = sys.argv[1:]
@@ -100,39 +112,46 @@ def main():
     while i < len(args):
         a = args[i]
         if a in ('--factor', '--out'): opt[a] = float(args[i + 1]) if a == '--factor' else args[i + 1]; i += 2; continue
-        if a in ('--check', '--revert'): flags.add(a)
+        if a in ('--check', '--revert', '--no-cursor', '--no-actors'): flags.add(a)
         elif a.startswith('--'): sys.exit('unknown option ' + a)
         else: path = a
         i += 1
     if not path: sys.exit(__doc__)
     factor = opt['--factor']
     if not 1.0 <= factor <= 4.0: sys.exit('--factor: between 1 and 4 (2 is the checked one)')
-    if '--check' not in flags and '--out' in opt:
-        if os.path.exists(opt['--out']): sys.exit(opt['--out'] + ' exists')
+    names = [n for n, off in (('cursor', '--no-cursor'), ('actors', '--no-actors')) if off not in flags]
+    if not names: sys.exit('nothing selected')
+    check, revert = '--check' in flags, '--revert' in flags
+    if not check and '--out' in opt and os.path.exists(opt['--out']): sys.exit(opt['--out'] + ' exists')
+    found = {}
     with open(path, 'rb') as f:
         mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-        hits = find_sector(mm)
-        if len(hits) != 1:
-            sys.exit('%s: the cursor routine of ChuChu Rocket! (USA) was %s (this tool is for the USA disc, MK-51049, raw 2352-byte sectors)' % (path, 'not found' if not hits else 'found %d times' % len(hits)))
-        at = hits[0]; sector = bytearray(mm[at:at + SEC])
+        for n in names:
+            hits = find_sector(mm, n)
+            if len(hits) != 1:
+                sys.exit('%s: the %s code of ChuChu Rocket! (USA) was %s (this tool is for the USA disc, MK-51049, raw 2352-byte sectors)' % (path, n, 'not found' if not hits else 'found %d times' % len(hits)))
+            found[n] = (hits[0], bytearray(mm[hits[0]:hits[0] + SEC]))
         mm.close()
-    st, cur = state(sector)
-    ok_ecc = valid(sector)
-    print('%s: the routine is in the sector at file offset %d (sector %s of the file, EDC/ECC %s): constants are %s%s' % (
-        path, at, at / SEC if at % SEC else at // SEC, 'valid' if ok_ecc else 'NOT valid (left as they are)', st, ' (factor %.3g)' % cur if cur else ''))
-    if '--check' in flags: sys.exit(0 if st != 'unknown' else 2)
-    new = bytearray(sector)
-    for o, v, _ in CONST:
-        new[16 + o:16 + o + 4] = ORIG[o] if '--revert' in flags else f32(v * factor)
-    if ok_ecc: ecc_generate(new)
-    if new == sector: print('nothing to change'); return
+    todo = []
+    for n in names:
+        at, sector = found[n]
+        st, cur = state(sector, n); ok = valid(sector)
+        print('%s: %s: sector at file offset %d (EDC/ECC %s): %s%s' % (path, n, at, 'valid' if ok else 'NOT valid (left as they are)', st, ' (factor %.3g)' % cur if cur else ''))
+        if st == 'unknown' and not check: sys.exit('the bytes are neither the original nor a patched state: not touching them')
+        new = bytearray(sector)
+        for o, nm, b in edits(n, revert, factor): new[16 + o:16 + o + len(b)] = b
+        if ok: ecc_generate(new)
+        todo.append((n, at, sector, new))
+    if check: sys.exit(0 if all(state(found[n][1], n)[0] != 'unknown' for n in names) else 2)
     target = path
     if '--out' in opt:
         shutil.copyfile(path, opt['--out']); target = opt['--out']
     with open(target, 'r+b') as f:
-        f.seek(at); f.write(new)
-    d = [(o, bytes(sector[16 + o:16 + o + 4]).hex(), bytes(new[16 + o:16 + o + 4]).hex(), n) for o, _, n in CONST]
-    for o, a, b, n in d: print('  sector byte 0x%03x (%-16s) %s -> %s' % (o, n, a, b))
-    print('written to %s: %s' % (target, 'originals restored' if '--revert' in flags else 'cursor %.3gx faster' % factor))
+        for n, at, sector, new in todo:
+            if new == sector: print('%s: nothing to change' % n); continue
+            f.seek(at); f.write(new)
+            for o, nm, b in edits(n, revert, factor):
+                print('  %s sector byte 0x%03x (%-16s) %s -> %s' % (n, o, nm, bytes(sector[16 + o:16 + o + len(b)]).hex(), b.hex()))
+    print('written to %s: %s' % (target, 'originals restored' if revert else ', '.join('cursor %.3gx faster' % factor if n == 'cursor' else 'two logic steps a frame' for n in names)))
 
 if __name__ == '__main__': main()
