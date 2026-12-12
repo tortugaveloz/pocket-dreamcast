@@ -37,7 +37,7 @@ $Q/quartus_map p > syn.log 2>&1 || { grep "Error (" syn.log | head -5; echo "$ta
 $Q/quartus_fit p > fit.log 2>&1 || { grep "Error (" fit.log | head -3; echo "$tag s$seed FIT FAILED"; exit 1; }
 $Q/quartus_sta p > sta.log 2>&1
 alm=$(grep -h "Logic utilization" out/p.fit.summary | sed 's/.*: *//; s/ .*//')
-m10=$(grep -h "M10K blocks" out/p.fit.summary | sed 's/.*: *//; s/ .*//'); dsp=$(grep -h "DSP blocks" out/p.fit.summary | sed 's/.*: *//; s/ .*//')
+m10=$(grep -h "Total RAM Blocks" out/p.fit.summary | sed 's/.*: *//; s/ .*//'); dsp=$(grep -h "Total DSP Blocks" out/p.fit.summary | sed 's/.*: *//; s/ .*//')
 w=$(grep -hi "worst-case setup slack" sta.log | grep -oE -- "-?[0-9]+\.[0-9]+$" | sort -g | head -1)
 mp=$(grep -hi "worst-case minimum pulse width slack" sta.log | grep -oE -- "-?[0-9]+\.[0-9]+$" | sort -g | head -1)
 fm=$(grep -A6 "Slow 1100mV 85C Model Fmax Summary" sta.log | grep -oE "[0-9.]+ MHz" | head -1)
