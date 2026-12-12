@@ -12,7 +12,7 @@ export const KNOWN = [
     product: 'MK-51049',                       // IP.BIN: "MK-51049" (V1.007), title "CHUCHU ROCKET"
     title: /CHUCHU ROCKET/i,
     name: 'ChuChu Rocket! (USA, MK-51049)',
-    summary: 'cursor 2x, actors 2x',
+    summary: 'cursor 2x, mice and cats 2x',
     patches: [
       {
         name: 'cursor',                        // the in-game cursor's four float constants (1ST_READ.BIN 0x43c8..: stick scale, dead zone, D-pad window and step), all x2
@@ -20,9 +20,15 @@ export const KNOWN = [
         edits: [[0x3c8, '62bebc38', '62be3c39'], [0x3cc, 'eb51b83d', 'eb51383e'], [0x3d0, '6666e6bf', '666666c0'], [0x3dc, '6666e63f', '66666640']],
       },
       {
-        name: 'actors',                        // the frame step (1ST_READ.BIN 0x1c390): `bt` -> `nop`, the game's own double step (run the logic twice a frame)
-        sig: [[0x376, '224f1ed20b4209001ed10b4109001dd20b4209001dd222611821'], [0x392, '18d10b41090017d20b42090017d12b41264f']],
-        edits: [[0x390, '0889', '0900']],
+        name: 'actors',                        // mice and cats 2x in every mode (sector 13 of 1ST_READ.BIN: the speed getters): mouse constant 1.5 -> 3.0, cat `fmul fr5,fr0` -> `fadd fr0,fr0`
+        sig: [[0x390, '2ed42fc703e308f5426510e03335038d46f40ce046f332f44cf052f00b00090026d403e39df510e042653335038d46f40ce046f332f44cf0'], [0x3ca, '0b00090021d3'],
+              [0x440, '145d078c34f6018c58f6018cb8e81a8c'], [0x454, 'c8e81a8c7c90018c0655018c']],
+        edits: [[0x3c8, '52f0', '00f0'], [0x450, '0000c03f', '00004040']],
+      },
+      {
+        name: 'game speed table',            // sector 203: the Team Battle "Game speed" table (0.25 0.75 1.0 1.25 4.0 of the speed): Fast 4.0 -> 2.0, so that Fast stays the game's own maximum
+        sig: [[0x560, '0000010000000200000003000000803e0000403f0000803f0000a03f'], [0x580, '426174746c654d6f64656c7300000000']],
+        edits: [[0x57c, '00008040', '00000040']],
       },
     ],
   },

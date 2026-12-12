@@ -65,7 +65,7 @@ for (const patch of entry.patches) {
   const pt = makePatcher(entry);
   assert.deepEqual(pt.report().done, []); assert.equal(pt.report().ok, false);
   for (const p of entry.patches) pt.apply(make(p));
-  const r = pt.report(); assert.equal(r.ok, true); assert.deepEqual(r.done, ['cursor', 'actors']);
+  const r = pt.report(); assert.equal(r.ok, true); assert.deepEqual(r.done, ['cursor', 'actors', 'game speed table']);
   pt.apply(make(entry.patches[0]));                       // a second copy of the code: found twice, not "ok"
   assert.equal(pt.report().ok, false);
 }
@@ -74,7 +74,7 @@ for (const patch of entry.patches) {
 const here = path.dirname(fileURLToPath(import.meta.url)), tool = path.join(here, '..', '..', 'tools', 'chuchu_speed_patch.py');
 const py = spawnSync('python3', ['-c', 'pass']);
 if (py.status === 0 && fs.existsSync(tool)) {
-  const sectors = [make(entry.patches[0]), new Uint8Array(SEC).fill(0), make(entry.patches[1])];
+  const sectors = [make(entry.patches[0]), new Uint8Array(SEC).fill(0), make(entry.patches[1]), make(entry.patches[2])];
   sectors[1].set(SYNC, 0); sectors[1][15] = 1;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chuchu-')), f = path.join(dir, 'img.bin');
   fs.writeFileSync(f, Buffer.concat(sectors));

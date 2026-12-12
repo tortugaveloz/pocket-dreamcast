@@ -3,9 +3,11 @@
 
 Two patches of the game's own code (docs/chuchu-speed.md), both on by default:
   cursor  the in-game cursor (the arrow you place panels with) moves FACTOR times as fast (default 2): four float constants of the movement routine.
-  actors  the game logic (mice, cats, Kapu-Kapu, rockets: every "task" of the game's task list) runs two steps for each frame: one branch of the frame function
-          (0x8c02c390, `bt` -> `nop`) that the game itself takes in its 30 fps modes ("if the double-step flag is set, run the step again").
-          The game steps its logic once for each frame it draws; on a core that draws this game at 30 fps the actors are at half the console's speed.
+  actors  the mice and the cats move twice as fast in every mode (Puzzle, Stage Challenge, 4P and Team Battle), by constants only (no extra work a frame): the mouse
+          speed constant 1.5 -> 3.0, the cat speed getter's `fmul fr5,fr0` (x 1.0) -> `fadd fr0,fr0` (x 2), and the Team Battle "Game speed" table's last entry 4.0 -> 2.0
+          (so Fast stays the game's own maximum, 6 units a step; entries 1-4 are the old ones x 1 and the default 3 is now twice the old normal).
+          The game steps its logic once for each frame it draws; on a core that draws this game at 30 fps the actors were at half the console's speed.
+          Not touched: timers, countdowns, set-up waits, the frame counter, the HUD, the music.
 
 <file> is the disc data as the Pocket core reads it, whichever of these the user has:
   * the joined high-density area file (`<game> (Area 2).bin`, what the CHD page / make_disc_json.py write for a disc of more than 15 tracks: on the SD
@@ -13,12 +15,12 @@ Two patches of the game's own code (docs/chuchu-speed.md), both on by default:
   * the last data track of the Redump layout (`<game> (Track 19).bin`: 1ST_READ.BIN is in it, not in track 3),
   * a flat image of tools/make_disc_image.py (`.dcimg`).
 Raw 2352-byte sectors, mode 1. The tool does not need the cue or the track table: it finds each sector that holds the code by its bytes, checks them, writes the
-changed bytes and generates the sector's EDC and ECC again (when it had valid ones). Two sectors of 1ST_READ.BIN change (sector 8 and sector 56 of the file).
+changed bytes and generates the sector's EDC and ECC again (when it had valid ones). Three sectors of 1ST_READ.BIN change (sectors 8, 13 and 203 of the file).
 
-  chuchu_speed_patch.py "ChuChu ... (Area 2).bin"                 both patches, in place (two 2352-byte sectors are written)
+  chuchu_speed_patch.py "ChuChu ... (Area 2).bin"                 both patches, in place (three 2352-byte sectors are written)
   chuchu_speed_patch.py "... (Area 2).bin" --out new.bin          copy first, patch the copy
   chuchu_speed_patch.py file --no-cursor | --no-actors            only one of them
-  chuchu_speed_patch.py file --check                              only report (original / patched / unknown) for each; exit 0 when both are found
+  chuchu_speed_patch.py file --check                              only report (original / patched / unknown) for each; exit 0 when all are found
   chuchu_speed_patch.py file --revert                             put the original bytes back (the patches selected: all by default)
 """
 import mmap, os, shutil, struct, sys
@@ -33,10 +35,17 @@ SIGS = {
     'cursor': [(0x220, 'e62fd62fc62f224ffc7f65d3436c6364'),      # routine prologue at 0x8c014220
                (0x3c0, '4264018c88ee1a8c'),                      # literal pool before the floats (0x8c016442, 0x8c1aee88)
                (0x3d4, '000070410000003f')],                     # 15.0 (tile size), 0.5
-    'actors': [(0x376, '224f1ed20b4209001ed10b4109001dd20b4209001dd222611821'),                    # the frame step (0x8c02c376 ..) up to the branch
-               (0x392, '18d10b41090017d20b42090017d12b41264f')],                              # and after it
+    'actors': [(0x390, '2ed42fc703e308f5426510e03335038d46f40ce046f332f44cf052f00b00090026d403e39df510e042653335038d46f40ce046f332f44cf0'),   # the mouse / cat speed getters
+               (0x3ca, '0b00090021d3'), (0x440, '145d078c34f6018c58f6018cb8e81a8c'), (0x454, 'c8e81a8c7c90018c0655018c')],      # (sector 13: 0x8c016b90 ..)
+    'actoropt': [(0x560, '0000010000000200000003000000803e0000403f0000803f0000a03f'), (0x580, '426174746c654d6f64656c7300000000')],  # the "Game speed" table (sector 203)
 }
-ACTORS_AT, ACTORS_ORIG, ACTORS_NEW = 0x390, '0889', '0900'      # bt 0x8c02c3a4 (skip the second step when the flag is 0)  ->  nop
+# the actors' edits: (offset in the sector's data bytes, original, new)
+EDITS = {
+    'actors': [(0x3c8, '52f0', '00f0'),          # cat speed: fmul fr5,fr0 (x 1.0) -> fadd fr0,fr0 (x 2)
+               (0x450, '0000c03f', '00004040')],  # mouse speed constant 1.5 -> 3.0 (0x8c016c50)
+    'actoropt': [(0x57c, '00008040', '00000040')],   # Team Battle "Game speed" 5 (Fast): 4.0 -> 2.0 (the table is 0.25 0.75 1.0 1.25 4.0 of the speed; x 2 of the old normal is the default now)
+}
+NAMES = {'actors': 'mice and cats', 'actoropt': 'game speed table'}
 
 # ---- CD sector EDC / ECC (ECMA-130, mode 1) ----
 F = [0] * 256; B = [0] * 256; EDC = [0] * 256
@@ -89,9 +98,11 @@ def find_sector(mm, name):
 def state(sector, name):
     """('original' | 'patched' | 'unknown', factor)"""
     d = sector[16:2064]
-    if name == 'actors':
-        cur = bytes(d[ACTORS_AT:ACTORS_AT + 2]).hex()
-        return ('original' if cur == ACTORS_ORIG else 'patched' if cur == ACTORS_NEW else 'unknown'), None
+    if name in EDITS:
+        cur = [bytes(d[o:o + len(a) // 2]).hex() for o, a, b in EDITS[name]]
+        if cur == [a for o, a, b in EDITS[name]]: return 'original', None
+        if cur == [b for o, a, b in EDITS[name]]: return 'patched', None
+        return 'unknown', None
     cur = {o: bytes(d[o:o + 4]) for o in CURSOR_ORIG}
     if all(cur[o].hex() == h for o, h in CURSOR_ORIG.items()): return 'original', None
     f = [struct.unpack('<f', cur[o])[0] / struct.unpack('<f', bytes.fromhex(CURSOR_ORIG[o]))[0] for o in CURSOR_ORIG]
@@ -99,8 +110,8 @@ def state(sector, name):
     return 'unknown', None
 
 def edits(name, revert, factor):
-    """[(offset in the data bytes, old-name, new bytes)]"""
-    if name == 'actors': return [(ACTORS_AT, 'branch', bytes.fromhex(ACTORS_ORIG if revert else ACTORS_NEW))]
+    """[(offset in the data bytes, what, new bytes)]"""
+    if name in EDITS: return [(o, NAMES[name], bytes.fromhex(a if revert else b)) for o, a, b in EDITS[name]]
     return [(o, CURSOR_NAMES[o], bytes.fromhex(h) if revert else struct.pack('<f', struct.unpack('<f', bytes.fromhex(h))[0] * factor))
             for o, h in CURSOR_ORIG.items()]
 
@@ -119,7 +130,7 @@ def main():
     if not path: sys.exit(__doc__)
     factor = opt['--factor']
     if not 1.0 <= factor <= 4.0: sys.exit('--factor: between 1 and 4 (2 is the checked one)')
-    names = [n for n, off in (('cursor', '--no-cursor'), ('actors', '--no-actors')) if off not in flags]
+    names = [n for n, off in (('cursor', '--no-cursor'), ('actors', '--no-actors'), ('actoropt', '--no-actors')) if off not in flags]
     if not names: sys.exit('nothing selected')
     check, revert = '--check' in flags, '--revert' in flags
     if not check and '--out' in opt and os.path.exists(opt['--out']): sys.exit(opt['--out'] + ' exists')
@@ -152,6 +163,6 @@ def main():
             f.seek(at); f.write(new)
             for o, nm, b in edits(n, revert, factor):
                 print('  %s sector byte 0x%03x (%-16s) %s -> %s' % (n, o, nm, bytes(sector[16 + o:16 + o + len(b)]).hex(), b.hex()))
-    print('written to %s: %s' % (target, 'originals restored' if revert else ', '.join('cursor %.3gx faster' % factor if n == 'cursor' else 'two logic steps a frame' for n in names)))
+    print('written to %s: %s' % (target, 'originals restored' if revert else ', '.join('cursor %.3gx faster' % factor if n == 'cursor' else 'mice and cats 2x' if n == 'actors' else 'game speed table' for n in names)))
 
 if __name__ == '__main__': main()

@@ -1,6 +1,6 @@
 // export_patched.mjs <file.chd> <outdir> [--nopatch] : runs the page's own export (detect + patcher + exportDisc, the tracks joined by area) into <outdir> and prints what the patcher did.
 // For a ChuChu Rocket! (USA) CHD: node export_patched.mjs game.chd out; node export_patched.mjs game.chd out0 --nopatch; then `cmp -l out0/<game> (Area 2).bin out/<game> (Area 2).bin` shows the
-// two patched sectors only, and `python3 tools/chuchu_speed_patch.py out0/... (Area 2).bin` makes out/'s file again, byte for byte.
+// three patched sectors only (503259, 503264, 503454), and `python3 tools/chuchu_speed_patch.py out0/... (Area 2).bin` makes out/'s file again, byte for byte.
 import fs from 'fs';
 import path from 'path';
 import { Chd } from '../chd.js';

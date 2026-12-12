@@ -47,49 +47,56 @@ the second file. Only that file changes, on the SD:
 
     /Assets/dreamcast/common/ChuChu Rocket! (USA) (En,Ja,Fr,De,Es)/ChuChu Rocket! (USA) (En,Ja,Fr,De,Es) (Area 2).bin
 
-    python3 tools/chuchu_speed_patch.py "ChuChu Rocket! (USA) (En,Ja,Fr,De,Es) (Area 2).bin"           # both patches, in place: two 2352-byte sectors are written
+    python3 tools/chuchu_speed_patch.py "ChuChu Rocket! (USA) (En,Ja,Fr,De,Es) (Area 2).bin"           # both patches, in place: three 2352-byte sectors are written
     python3 tools/chuchu_speed_patch.py "... (Area 2).bin" --out "... patched.bin"                      # or on a copy
     python3 tools/chuchu_speed_patch.py "... (Area 2).bin" --check | --revert                           # report / put the original back (--no-cursor / --no-actors: one patch only)
 
 The CHD page (section 5) does the same while it writes the area files, so a disc converted by the page needs no tool. The tool also takes `(Track 19).bin` (Redump layout) or a `.dcimg`. The tool finds the sector by its bytes (no cue, no table), checks the sector is the original (or already patched),
-writes the four constants and generates the sector's EDC and ECC again (the core's disc feed does not check them, Flycast does not either; the sector stays a valid mode 1
+writes the changed bytes and generates the sector's EDC and ECC again (the core's disc feed does not check them, Flycast does not either; the sector stays a valid mode 1
 sector: the tool's generator reproduces the stored EDC/ECC of the untouched sector bit for bit). JSON, table (`.tbl`) and the other file are not touched; the memory card is the
 game's own. `--factor F` (1 to 4) gives another speed; only 2 was run. Byte offsets of the four cursor constants in `(Area 2).bin`: 1183666152, 1183666156, 1183666160, 1183666172
-(in `(Track 19).bin`: 101642664, 101642668, 101642672, 101642684); of the actors' branch (2 bytes): 1183778992 in `(Area 2).bin`, 101755504 in `(Track 19).bin`).
+(in `(Track 19).bin`: 101642664, 101642668, 101642672, 101642684); mice / cats (`(Area 2).bin`): 1183677912 (2 bytes), 1183678048 (4 bytes); game speed table: 1184125228 (4 bytes); in `(Track 19).bin`: 101654424, 101654560, 102101740.
 
-## 4. The actors (mice, cats, Kapu-Kapu, rockets, ...) at the console's pace
+## 4. The mice and the cats at the console's pace
 
-**Why they are slow on the core.** The game steps its logic **once for each frame it draws** (no time delta): the frame function 0x8c02c3aa runs the state handler, then the step 0x8c02c376
-(`0x8c01ec3c` + `0x8c01efcc` = every task of the task list, the 88-byte records at 0x8c1d9b30 whose callback at +64 is the actor's update, + `0x8c01ecdc` = collisions), then counts the frame.
-A mouse moves 1.5 board units a step (`0x8c016b90` gives the speed, `0x8c019880` is the mouse update). The loop (0x8c018380) waits for the vertical blank (SDK 0x8c0fe980) and for a time of
-165,000 timer ticks, so a frame takes a whole number of vblanks: on the console this scene (stage 1, 40 mice) is drawn in one (Flycast: 15.4 of the 16.7 ms of a frame), so 60 steps a second;
-a core that needs two vblanks for the frame (CPU / GPU slower than the console: this repository's own measurements, docs/chuchu.md and docs/cpu-perf.md) gets 30 steps a second:
-**mice, cats and everything in the task list at half the speed**, and the cursor (also once a frame) too. The cause is the frame rate, not a constant of the game; the cursor patch
-of section 3 and this one both bring the per-second speeds back to the console's.
+**Why they are slow on the core.** The game steps its logic **once for each frame it draws** (no time delta): the frame function 0x8c02c3aa runs the state handler, then the step 0x8c02c376 (every
+task of the task list, the 88-byte records at 0x8c1d9b30 whose callback at +64 is the actor's update, then the collisions), then counts the frame. The loop (0x8c018380) waits for the vertical blank
+(SDK 0x8c0fe980) and for 165,000 timer ticks, so a frame takes a whole number of vblanks: on the console this scene (stage 1, 40 mice) is drawn in one (Flycast: 15.4 of the 16.7 ms), so 60 steps a second;
+a core that needs two vblanks for the frame (CPU / GPU slower than the console: docs/chuchu.md, docs/cpu-perf.md) gets 30 steps a second: **mice, cats and the cursor at half the speed**.
+The cause is the frame rate, not a constant of the game. (A patch that runs the step twice a frame was tried and dropped: it costs CPU time on a core that is already short of it.)
 
-**The patch.** The step function already has a "double step" branch for the game's own 30 fps modes (flag at 0x8c22d89c, set at 0x8c02bef2 by one mode's set-up, zero in Puzzle):
-after the step, `if (flag) { 0x8c01ec3c; 0x8c01efcc; 0x8c01ecdc; }` again. One instruction makes it unconditional: at 0x8c02c390 (1ST_READ offset 0x1c390, sector 56) `bt 0x8c02c3a4` (`08 89`)
-becomes `nop` (`09 00`). Nothing else changes: the same code runs twice a frame, so the tile-centre logic (turning at arrows and walls, falling into holes, collisions) is exactly the game's own.
-(A patch of the actors' speed constant, 1.5 to 3.0, would make a step jump over tile centres and would not touch the animation: not used.)
+**The game's own speed mechanism.** The actors' speeds come from two getters, `0x8c016b90` (mice, x 1.5) and `0x8c016bb0` (cats, x 1.0), over a record at 0x8c1ae8b8:
+`speed = base (1.5 | 1.0) * f16 * (mode < 3 ? f12 : 1)`; `mode` (+0) is 3 in Puzzle (measured), below 3 in the battle modes; `f16` (+16) is the dash factor the game sets (0 while standing, 1.0 once the dash starts);
+`f12` (+12) is the **Team Battle / 4P Battle "Game speed" option** (Options > Settings for 4P Battle and Team Battle: Slow 1 2 **3** 4 5 Fast, default 3; its default record is at 0x8c0cfd40, index 2):
+the speed multiplier is the table at 0x8c075d6c, `0.25 0.75 1.0 1.25 4.0`, put in `f12` when a battle starts (0x8c016ad4). Fast (4.0) is the game's own maximum: 6 board units a step for a mouse, a tile is 15,
+so the tile-centre logic (0x8c019880: if the step is longer than the distance to the tile centre, the actor is put on the centre and the cell's arrow / wall / hole is handled there) was made for steps that long.
+The turn rate (`speed * 2730` angle units a step) and the "distance to centre" test are computed from the same speed: nothing else needs to change with it.
 
-What runs twice a frame now: the task list (actors, their animation, effects, collision tests). What stays once a frame: the state handlers and the frame counter (0x8c22d894: the 120-frame
-waits of the stage set-up), the HUD, the cursor (patched by its own constants) and the music (real time). In a scene where the core does draw at 60 fps the actors would run at twice the console's speed
-(the patch is "the console's pace when the core draws this game at 30 fps", which is what the user measured on stage 1); modes that already set the flag (30 fps modes) are not changed.
+**The patch** (constants only, no extra work a frame; the speed option is not used in Puzzle and Stage Challenge, so it cannot be the vehicle there):
+* mice: the constant 1.5 (0x8c016c50, 1ST_READ offset 0x6c50) -> 3.0: `00 00 c0 3f` -> `00 00 40 40`;
+* cats: the instruction `fmul fr5,fr0` (x 1.0, 0x8c016bc8, offset 0x6bc8) -> `fadd fr0,fr0` (x 2): `52 f0` -> `00 f0`;
+* Team Battle's "Game speed" table, entry 5 (Fast, 0x8c075d7c, offset 0x65d7c): 4.0 -> 2.0 (`00 00 80 40` -> `00 00 00 40`). The option keeps its meaning **relative to the new normal**: 3 is now twice the old normal;
+  1, 2, 4 are 0.25, 0.75, 1.25 of that (0.5, 1.5, 2.5 of the old normal); 5 (Fast) stays at the game's maximum, 4 times the old normal (so 4 and 5 are closer than before: 2.5x and 4x instead of 1.25x and 4x).
+Everything else (timers, countdowns, set-up waits, the frame counter, the HUD, the music, the cursor's own patch) is untouched.
 
-**Checked in Flycast** (the instrumented build: `FCT_BRK` print of the step's calls with the console's time, a write watch on the collision list's first record = the first mouse):
-* unpatched: one step each 16.68 ms (60 a second), mouse x 7.5, 9.0, 10.5 ... (1.5 a step);
-* patched: two steps each frame, the frame takes two vblanks in Flycast (the extra step carries it over a vblank: 33.4 ms), 60 steps a second, so the same speed in Flycast, **and the same trajectory**:
-  the first 864 steps of the first mouse (x, z, 14 turns at walls / arrows) are identical in the unpatched and patched game, step for step. On a core that already took 33 ms for the one-step frame
-  the patched game does two steps in them: twice the speed.
-* The flag cannot be measured on the Pocket from here; Flycast's `Sh4Clock` option did not slow this build's frame, so a "slow core" was not reproduced.
+**Checked in Flycast** (instrumented build: write watch on the collision list, whose 24-byte records hold every actor's x / z each step; `FCT_BRK` on the getters):
+* Puzzle stage 1, unpatched -> patched: the first mouse's step 1.5 -> 3.0 units (59.95 steps a second in both: the frame still takes one vblank in Flycast); the first 40 cells of the route of **all 40 mice**
+  are the same in both runs, and **every turn happens on a tile centre** (420 turns unpatched, 836 patched in the same 12 s, 0 off-centre in both);
+* 4P Battle (P1 human, three computers, stage 1): mice 1.5 -> 3.0 and cats (a cat is on the board; its getter is called) 1.0 -> 2.0 a step;
+* the option, patched game: Game speed 1 -> mice 0.75 a step (0.25 x 3.0), 3 (default) -> 3.0 (cats 2.0), 5 -> mice 6.0 and cats 4.0 = the unpatched game's own Fast;
+* the tool and the page produce the same file from the real CHD (section 5), `--revert` returns the original byte for byte.
+Not run: the Pocket, Team Battle itself (only 4P Battle: same getters and option), the other stages' special actors.
+
+Not covered: actors that do not use the two getters (if any: not checked one by one); a scene the core draws at 60 fps gets mice and cats at twice the console's speed (the patch is the console's pace
+when the core draws the game at 30 fps).
 
 ## 5. The CHD page
 
-`web/patches.js` holds the table of known discs (this one: product MK-51049, title CHUCHU ROCKET, the IP.BIN fields the page already reads) with both patches as signature + edits; `disc.js` `exportDisc` passes
-each data sector of the files it writes through the patcher (EDC/ECC regenerated with `ecc.js`), `app.js` shows "ChuChu Rocket! (USA, MK-51049) detected: cursor 2x, actors 2x patch will be applied" when the CHD is read
-(a checkbox in the options turns it off) and, when the files are written, "... patch applied (cursor, actors)" or a warning naming the patch not found (another version of the game). Only this disc is in the table.
+`web/patches.js` holds the table of known discs (this one: product MK-51049, title CHUCHU ROCKET, the IP.BIN fields the page already reads) with its patches (cursor, mice and cats, game speed table) as signature + edits; `disc.js` `exportDisc` passes
+each data sector of the files it writes through the patcher (EDC/ECC regenerated with `ecc.js`), `app.js` shows "ChuChu Rocket! (USA, MK-51049) detected: cursor 2x, mice and cats 2x patch will be applied" when the CHD is read
+(a checkbox in the options turns it off) and, when the files are written, "... patch applied (cursor, actors, game speed table)" or a warning naming the patch not found (another version of the game). Only this disc is in the table.
 Tests: `node web/tests/test_patches.mjs` (synthetic sectors: detection, edits, ECC, idempotence, other code left alone, and the page against `tools/chuchu_speed_patch.py`),
-`node web/tests/export_patched.mjs game.chd out [--nopatch]` (the page's export of a real CHD; checked on the author's ChuChu CHD: the two sectors differ from the unpatched export and the tool applied to the
+`node web/tests/export_patched.mjs game.chd out [--nopatch]` (the page's export of a real CHD; checked on the author's ChuChu CHD: the three sectors (503259, 503264, 503454 of the area file) differ from the unpatched export and the tool applied to the
 unpatched export gives the page's file byte for byte), `node web/tests/verify_chd.mjs game.chd` (unchanged: 62,816 hunks, 0 bad).
 
 ## How it was checked
