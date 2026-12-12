@@ -231,7 +231,7 @@ With `0x193` none of this is needed and nothing of it is in the way (the first s
 
 **Startup beep.** The firmware beeps when it starts (measured with the model and the RTL: American v1.05 turns the buzzer's output on at machine cycle 1048 (t = 0.109 s of VMU time) and off at cycle 12000
 (2.11 s); Japanese v1.04 at 1136 and 12081; one tone, Timer 1's pulse on P1.7; no other sound until a game plays one). The core has a setting **Startup beep** (Core settings, `interact.json` id 4, address
-`0x1000010C`, Off / On, **default Off**) read by `vmu_settings` like the others (either end of the bridge word). With Off, `vmu_sys` keeps the buzzer silent from the reset until the first tone has ended
+`0x1000010C`, Off / On, **default On**, it was Off before v0.2) read by `vmu_settings` like the others (either end of the bridge word). With Off, `vmu_sys` keeps the buzzer silent from the reset until the first tone has ended
 (or for the first 4096 machine cycles if no tone starts, or for at most 24,576 cycles of a tone that never ends): `bp` counts machine cycles (`mc`) from the reset, so a key click, an alarm or a game's sound
 after that are never touched, and with On nothing is gated (the behaviour is exactly the earlier one). It applies at the next start (a restart by Load Game counts: the window starts at every reset of the CPU).
 Verified with both firmwares (`tools/vmu_regress.sh`, `tb_game` with `BEEP=0|1`, `BEEP_WIN=3`): in the first 3 s Off gives 0 non-zero audio samples of 9000, On gives about 6,000 (the first at 0.109 s);
