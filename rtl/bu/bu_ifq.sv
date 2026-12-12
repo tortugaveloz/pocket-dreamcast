@@ -40,7 +40,7 @@ module bu_ifq #(
   logic [28-LW:0] hi_inc;
   wire  [LW-1:0]  lo_inc = pc_q[LW-1:0] + 1'b1;
   wire  [28:0] inc = {lo1 ? hi_inc : pc_q[28:LW], lo_inc};
-  always_comb npc = redir_v ? redir_pc[31:3] : ref_q ? maddr : adv ? inc : pc_q;
+  always_comb npc = rst ? 29'h14000000 : redir_v ? redir_pc[31:3] : ref_q ? maddr : adv ? inc : pc_q;
   always_ff @(posedge clk) begin
     if (rst) pc_q <= 29'h14000000; else pc_q <= npc;
     hi_inc <= pc_q[28:LW] + 1'b1;
@@ -56,13 +56,13 @@ module bu_ifq #(
   logic [28:0] pc1;
   logic        miss2;
   always_ff @(posedge clk) begin
-    if (rst) begin fv0 <= 1'b0; fv1 <= 1'b0; end
+    if (rst) begin fv0 <= 1'b1; fv1 <= 1'b0; end
     else begin
       fv0 <= (redir_v & (run_q | ref_q)) | ((ref_q | adv) & ~miss2);     // (a redirect during a fill only leaves its target behind: rpend)
       fv1 <= fv0 & ~redir_v & ~miss2;
     end
-    fh0 <= redir_v ? redir_pc[2:1] : ref_q ? mh : 2'd0;
-    ffst0 <= redir_v | (ref_q & mfirst);
+    fh0 <= rst ? 2'd0 : redir_v ? redir_pc[2:1] : ref_q ? mh : 2'd0;
+    ffst0 <= rst | redir_v | (ref_q & mfirst);
     pc1 <= pc_q; fh1 <= fh0; ffst1 <= ffst0;
   end
   // ---- C2: compare, FIFO write
@@ -98,7 +98,7 @@ module bu_ifq #(
   logic [1:0] cr;
   wire  [1:0] n_slots = {1'b0, sv[0]} + {1'b0, sv[1]};
   always_ff @(posedge clk) begin
-    if (rst) begin cr <= 2'd2; cr_nz <= 1'b1; end
+    if (rst) begin cr <= 2'd1; cr_nz <= 1'b1; end
     else if (redir_v) begin cr <= 2'd1; cr_nz <= 1'b1; end                                 // (the redirect's own window uses one)
     else if (ref_q) begin cr <= 2'd1 - n_slots + {1'b0, popw}; cr_nz <= ((2'd1 - n_slots + {1'b0, popw}) != 2'd0); end
     else begin
