@@ -46,7 +46,7 @@ module bu2_rr
   (* preserve *) output logic [31:0] opa, opb, output logic [31:0] opa_o, opb_o, opa_h, opa_p, opb_p, (* preserve *) output logic x_cin,
   output logic [XCW-1:0] x_xc,
   // register file write (end of M1)
-  output logic [31:0] mul_lo, mul_hi, output logic mul_sl, mul_sh,   // the multiplier (bu2_mulu): results for M3
+  output logic [31:0] mul_lo, mul_hi, output logic [1:0] mul_sl, mul_sh,   // the multiplier (bu2_mulu): results for M3
   output logic        wb_we, output logic [4:0] wb_wi, output logic [31:0] wb_wd
 );
   // ---- RR stage registers (enable: no stall)

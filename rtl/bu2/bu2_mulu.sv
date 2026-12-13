@@ -11,7 +11,7 @@ module bu2_mulu (
   input  logic        mw, shi, slo,             // kind: 16-bit halves only / the high halves are signed / the low halves are signed (registers of RR)
   input  logic        v0, h0,                   // the micro-op (MUL / the MACH half of DMUL) issues in this clock
   output logic [31:0] lo, hi,
-  output logic        sl_q, sh_q                // M3: the result of the micro-op is `lo` / `hi`
+  output logic [1:0]  sl_q, sh_q                // M3: the result of the micro-op is `lo` / `hi` (two copies of each select: 16 bits each)
 );
   logic signed [17:0] al, ah, bl, bh;
   logic signed [35:0] pp00, pp01, pp10, pp11, q00, q11;
@@ -26,8 +26,8 @@ module bu2_mulu (
     {lo_c, lo} <= {1'b0, q00[31:0]} + {1'b0, mid[15:0], 16'd0};
     hA <= {{28{q00[35]}}, q00[35:32]} + {{11{mid[36]}}, mid[36:16]};
     q11b <= q11[31:0];
-    if (sl_q) hi <= hA + q11b + {31'd0, lo_c};
-    x_l <= v0 & ~sq; m1_l <= x_l & ~sq; m2_l <= m1_l & ~sq; sl_q <= m2_l & ~sq;
-    x_h <= h0 & ~sq; m1_h <= x_h & ~sq; m2_h <= m1_h & ~sq; sh_q <= m2_h & ~sq;
+    if (sl_q[0]) hi <= hA + q11b + {31'd0, lo_c};
+    x_l <= v0 & ~sq; m1_l <= x_l & ~sq; m2_l <= m1_l & ~sq; sl_q <= {2{m2_l & ~sq}};
+    x_h <= h0 & ~sq; m1_h <= x_h & ~sq; m2_h <= m1_h & ~sq; sh_q <= {2{m2_h & ~sq}};
   end
 endmodule
