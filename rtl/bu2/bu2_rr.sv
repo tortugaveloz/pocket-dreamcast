@@ -9,7 +9,7 @@ module bu2_rr
   import bu2_pkg::*;
 (
   input  logic        clk, rst,
-  input  logic        flush,                      // kills d and everything behind (a register: the kill copy of the redirect)
+  output logic        flush_dec,                  // the decoder's flush: the redirect, one clock later (a register: wrong-path micro-ops are only gated at the RR issue in the clock of the redirect)
   input  logic        halt,                       // (simulation) stop issuing: the micro-ops in flight complete, the write buffer drains
   input  logic        ldmiss,                     // the load in M4 missed (its register file write is cancelled)
   input  logic        sqr, sqv, sqb,                   // copies of sq for the redirect register and the redirect valid copies
@@ -54,7 +54,7 @@ module bu2_rr
   logic        sx_w, s1_w, s2_w, s3_w, s4_w, sxl, s1l, s2l; logic [4:0] sx_i, s1_i, s2_i, s3_i, s4_i;   // every writer is written to the register file at the end of M4 (program order, one port)
   (* dont_merge, preserve *) logic [5:0] sc;
   assign stall_c = sc;
-  wire         issue = d_v & ~stall_q & ~flush & ~sq & ~(halt & ~d_sec);        // (a flushed micro-op in RR has no effect)
+  wire         issue = d_v & ~stall_q & ~flush_i & ~flush_x & ~sq & ~(halt & ~d_sec);        // (a flushed micro-op in RR has no effect)
   always_ff @(posedge clk) begin
     if (rst) begin sx_w <= 1'b0; s1_w <= 1'b0; s2_w <= 1'b0; s3_w <= 1'b0; s4_w <= 1'b0; sxl <= 1'b0; s1l <= 1'b0; s2l <= 1'b0; end
     else begin sx_w <= issue & d_w0; sxl <= issue & d_ld; s1_w <= sx_w & ~sq; s1l <= sxl & ~sq; s2_w <= s1_w & ~sq; s2l <= s1l & ~sq; s3_w <= s2_w & ~sq; s4_w <= s3_w & ~sq; end
@@ -83,7 +83,7 @@ module bu2_rr
   end
   logic [31:0] shres;
   bu2_shd shd (.clk, .ra(rfa_q), .rb(rfb_q), .c_shad(d_xc[XC_SHAD]), .c_shld(d_xc[XC_SHLD]), .res(shres));       // SHAD / SHLD: valid in M2
-  bu2_mulu mu (.clk, .sq(sqv), .ra(rfa_q), .rb(rfb_q), .mw(d_xc[XC_MMW]), .shi(d_xc[XC_MSHI]), .slo(d_xc[XC_MSLO]), .v0(d_xc[XC_MUL] & d_v & ~stall_q & ~flush), .h0(d_xc[XC_MULH] & d_v & ~stall_q & ~flush), .lo(mul_lo), .hi(mul_hi), .sl_q(mul_sl), .sh_q(mul_sh));
+  bu2_mulu mu (.clk, .sq(sqv), .ra(rfa_q), .rb(rfb_q), .mw(d_xc[XC_MMW]), .shi(d_xc[XC_MSHI]), .slo(d_xc[XC_MSLO]), .v0(d_xc[XC_MUL] & d_v & ~stall_q & ~flush_i & ~flush_x), .h0(d_xc[XC_MULH] & d_v & ~stall_q & ~flush_i & ~flush_x), .lo(mul_lo), .hi(mul_hi), .sl_q(mul_sl), .sh_q(mul_sh));
   wire dsub = d_xc[XC_DIV] & ~(sr_q ^ sr_m);
   // ---- register file: read at the RR indices, one write port at the end of M1
   logic [31:0] rfa_q, rfb_q, rfc_q;
@@ -95,24 +95,26 @@ module bu2_rr
   wire  tkc     = (d_nbt & sr_t) | (d_nbf & ~sr_t) | d_dun | (d_dbt & sr_t) | (d_dbf & ~sr_t);       // the relative / RTS branch in RR is taken (T is final: the T hazard has waited)
   wire  rel_tk  = issue & d_br & tkc;
   wire  fire_g  = (d_nbt & sr_t) | (d_nbf & ~sr_t) | slot_pend | x_ind;                              // (non-delayed taken) | the slot of a delayed branch is next
-  wire  fire    = d_v & ~stall_q & ~flush & ~d_sec & fire_g;   // (without sq / halt: in a squash clock rvc is set anyway, `sqv`)      // (issue already excludes a squashed clock)   // (the PR write of BSR / JSR sits between the branch and its slot: it is not the slot)
-  (* dont_merge, preserve *) logic [2:0] rvc;
-  assign redir_vv = rvc;
+  wire  fire    = d_v & ~stall_q & ~flush_i & ~flush_x & ~d_sec & fire_g;   // (without sq / halt: in a squash clock rvc is set anyway, `sqv`)      // (issue already excludes a squashed clock)   // (the PR write of BSR / JSR sits between the branch and its slot: it is not the slot)
+  (* dont_merge, preserve *) logic [3:0] rvc; (* dont_merge, preserve *) logic [1:0] rvx;     // rvc[2:0]: fetch; rvc[3]: the same-clock copy for the RR issue; rvx: the delayed flush (decoder / RR registers)
+  wire flush_i = rvc[3], flush_x = rvx[1]; assign flush_dec = rvx[0];
+  wire flush = flush_x;
+  assign redir_vv = rvc[2:0];
   always_ff @(posedge clk) begin
-    if (rst) begin rvc <= 3'b000; slot_pend <= 1'b0; x_ind <= 1'b0; end
+    if (rst) begin rvc <= 4'b0000; rvx <= 2'b00; slot_pend <= 1'b0; x_ind <= 1'b0; end
     else begin
-      rvc <= {3{fire | sqv}};
+      rvc <= {4{fire | sqv}}; rvx <= {2{rvc[3]}};
       if (fire | flush | sq) slot_pend <= 1'b0; else if (issue & ((d_dun) | (d_dbt & sr_t) | (d_dbf & ~sr_t)) | x_ind) slot_pend <= 1'b1;
-      x_ind <= issue & d_br & d_ind & ~flush & ~sq;
+      x_ind <= issue & d_br & d_ind & ~sq;
     end
-    if (sqr) redir_pc <= m5_rpc; else if (d_v & ~stall_q & ~flush & d_br & ~d_ind) redir_pc <= d_tgt; else if (x_ind) redir_pc <= opa;      // (loaded for every relative branch in RR, taken or not: only used when it fires)
+    if (sqr) redir_pc <= m5_rpc; else if (d_v & ~stall_q & d_br & ~d_ind) redir_pc <= d_tgt; else if (x_ind) redir_pc <= opa;      // (loaded for every relative branch in RR, taken or not: only used when it fires)
   end
   // ---- the replay pc: the pc of the micro-op, or the pc of its delayed branch when it is the delay slot (a replay re-executes the branch)
   logic [31:0] d_pc, bpc_q, x_rpc, m1_rpc, m2_rpc, m3_rpc, m4_rpc, m5_rpc;
   wire  slot_is = ~d_sec & (slot_pend | x_ind);
   always_ff @(posedge clk) begin
     if (~stall_c[5]) d_pc <= u_pc;
-    if (d_v & ~stall_q & ~flush & ~sqb & d_br) bpc_q <= d_pc;
+    if (d_v & ~stall_q & ~sqb & d_br) bpc_q <= d_pc;
     x_rpc <= slot_is ? bpc_q : d_pc; m1_rpc <= x_rpc; m2_rpc <= m1_rpc; m3_rpc <= m2_rpc; m4_rpc <= m3_rpc; m5_rpc <= m4_rpc;
   end
   assign m4_rpc_o = m5_rpc;

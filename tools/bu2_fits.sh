@@ -6,7 +6,7 @@ T=$(cd "$(dirname "$0")/.." && pwd)
 SNAP=${DC_SCRATCH:-/tmp/pocket-dreamcast}/bu2/snap_$tag; rm -rf $SNAP; mkdir -p $SNAP; cp $T/rtl/bu2/*.sv $SNAP/; export BU2_SRC=$SNAP     # (the sources are copied once: the working tree may change while the fits run)
 for ((b=0; b<n; b+=6)); do
   seeds=""; for ((k=b; k<b+6 && k<n; k++)); do seeds="$seeds $((s0+k))"; done
-  $T/tools/bu2_fit.sh $top "$seeds" 5.0 ${tag}_b$((b/6)) > /dev/null 2>&1
+  $T/tools/bu2_fit.sh $top "$seeds" ${BU2_PERIOD:-5.0} ${tag}_b$((b/6)) > /dev/null 2>&1
 done
 python3 - "$T/study/bu2" "$tag" <<'PY'
 import sys, glob, re, os
