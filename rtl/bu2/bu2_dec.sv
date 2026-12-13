@@ -563,7 +563,7 @@ module bu2_dec (
     end
   end
   // ---- stage B: group flags = OR of the partials
-  logic b_v, b_unk, b_pneq; logic [15:0] b_ir; logic [31:0] b_pc4, b_rel;
+  (* dont_merge, preserve *) logic [4:0] b_sa, b_sb, b_sc, b_sa1, b_sb1, b_sc1; logic b_v, b_unk, b_pneq; logic [15:0] b_ir; logic [31:0] b_pc4, b_rel;
   always_ff @(posedge clk) begin
     if (rst | flush) b_v <= 1'b0; else if (adv_b) b_v <= p_v;
     if (adv_b) begin
@@ -702,6 +702,13 @@ module bu2_dec (
       b_ts[17] <= p_t17_0;
       b_ts[18] <= p_t18_0;
       b_ts[19] <= p_t19_0;
+      // the three source indices, resolved at this edge (from the registered partial ORs): the hazard compares of stage C are plain 5-bit compares
+      b_sa <= ({5{(p_gsan_0 | p_gsan_1 | p_gsan_2 | p_gsan_3 | p_gsan_4 | p_gsan_5 | p_gsan_6 | p_gsan_7 | p_gsan_8 | p_gsan_9)}} & {p_ir[11], ~p_ir[11], p_ir[10:8]}) | ({5{(p_gsam_0 | p_gsam_1 | p_gsam_2)}} & {p_ir[7], ~p_ir[7], p_ir[6:4]}) | ({5{(p_gsa0_0)}} & 5'd8) | ({5{(p_gsap_0)}} & 5'd24) | ({5{(p_gsag_0 | p_gsag_1)}} & 5'd25);
+      b_sa1 <= ({5{(p_gsan_0 | p_gsan_1 | p_gsan_2 | p_gsan_3 | p_gsan_4 | p_gsan_5 | p_gsan_6 | p_gsan_7 | p_gsan_8 | p_gsan_9)}} & {p_ir[11], ~p_ir[11], p_ir[10:8]}) | ({5{(p_gsam_0 | p_gsam_1 | p_gsam_2)}} & {p_ir[7], ~p_ir[7], p_ir[6:4]}) | ({5{(p_gsa0_0)}} & 5'd8) | ({5{(p_gsap_0)}} & 5'd24) | ({5{(p_gsag_0 | p_gsag_1)}} & 5'd25);
+      b_sb <= ({5{(p_gsbn_0)}} & {p_ir[11], ~p_ir[11], p_ir[10:8]}) | ({5{(p_gsbm_0 | p_gsbm_1 | p_gsbm_2 | p_gsbm_3 | p_gsbm_4 | p_gsbm_5)}} & {p_ir[7], ~p_ir[7], p_ir[6:4]}) | ({5{(p_gsb0_0 | p_gsb0_1)}} & 5'd8) | ({5{(p_gsbp_0)}} & 5'd24) | ({5{(p_gsbg_0)}} & 5'd25) | ({5{(p_gsbq_0)}} & 5'd26) | ({5{(p_gsbh_0)}} & 5'd27);
+      b_sb1 <= ({5{(p_gsbn_0)}} & {p_ir[11], ~p_ir[11], p_ir[10:8]}) | ({5{(p_gsbm_0 | p_gsbm_1 | p_gsbm_2 | p_gsbm_3 | p_gsbm_4 | p_gsbm_5)}} & {p_ir[7], ~p_ir[7], p_ir[6:4]}) | ({5{(p_gsb0_0 | p_gsb0_1)}} & 5'd8) | ({5{(p_gsbp_0)}} & 5'd24) | ({5{(p_gsbg_0)}} & 5'd25) | ({5{(p_gsbq_0)}} & 5'd26) | ({5{(p_gsbh_0)}} & 5'd27);
+      b_sc <= ({5{(p_gscm_0 | p_gscm_1)}} & {p_ir[7], ~p_ir[7], p_ir[6:4]}) | ({5{(p_gsc0_0)}} & 5'd8) | ({5{(p_gscp_0)}} & 5'd24) | ({5{(p_gscg_0)}} & 5'd25);
+      b_sc1 <= ({5{(p_gscm_0 | p_gscm_1)}} & {p_ir[7], ~p_ir[7], p_ir[6:4]}) | ({5{(p_gsc0_0)}} & 5'd8) | ({5{(p_gscp_0)}} & 5'd24) | ({5{(p_gscg_0)}} & 5'd25);
     end
   end
   // ---- stage C: the micro-op
@@ -710,7 +717,7 @@ module bu2_dec (
   wire a1 = u_w0 & b_v & ((g_san & eq_n) | (g_sam & eq_m) | (g_sa0 & eq_0) | (g_sap & eqp1) | (g_sag & eqg1)), a2 = d_w0 & b_v & ((g_san & eq2_n) | (g_sam & eq2_m) | (g_sa0 & eq2_0) | (g_sap & eqp2) | (g_sag & eqg2)), a3 = x_w0 & b_v & ((g_san & eq3_n) | (g_sam & eq3_m) | (g_sa0 & eq3_0) | (g_sap & eqp3) | (g_sag & eqg3)), a4 = m1_w0 & b_v & ((g_san & eq4_n) | (g_sam & eq4_m) | (g_sa0 & eq4_0) | (g_sap & eqp4) | (g_sag & eqg4));
   wire b1 = u_w0 & b_v & ((g_sbn & eq_n) | (g_sbm & eq_m) | (g_sb0 & eq_0) | (g_hbp & eqp1) | (g_sbg & eqg1)), b2 = d_w0 & b_v & ((g_sbn & eq2_n) | (g_sbm & eq2_m) | (g_sb0 & eq2_0) | (g_hbp & eqp2) | (g_sbg & eqg2)), b3 = x_w0 & b_v & ((g_sbn & eq3_n) | (g_sbm & eq3_m) | (g_sb0 & eq3_0) | (g_hbp & eqp3) | (g_sbg & eqg3)), b4 = m1_w0 & b_v & ((g_sbn & eq4_n) | (g_sbm & eq4_m) | (g_sb0 & eq4_0) | (g_hbp & eqp4) | (g_sbg & eqg4));
   wire c1 = u_w0 & b_v & ((g_scm & eq_m) | (g_sc0 & eq_0) | (g_scp & eqp1) | (g_scg & eqg1)), c2 = d_w0 & b_v & ((g_scm & eq2_m) | (g_sc0 & eq2_0) | (g_scp & eqp2) | (g_scg & eqg2)), c3 = x_w0 & b_v & ((g_scm & eq3_m) | (g_sc0 & eq3_0) | (g_scp & eqp3) | (g_scg & eqg3)), c4 = m1_w0 & b_v & ((g_scm & eq4_m) | (g_sc0 & eq4_0) | (g_scp & eqp4) | (g_scg & eqg4));
-  wire any1 = u_w0 & b_v & ((g_xn & eq_n) | (g_xm & eq_m) | (g_x0 & eq_0) | (g_xp & eqp1) | (g_xg & eqg1)), any2 = d_w0 & b_v & ((g_xn & eq2_n) | (g_xm & eq2_m) | (g_x0 & eq2_0) | (g_xp & eqp2) | (g_xg & eqg2)), any3 = x_w0 & b_v & ((g_xn & eq3_n) | (g_xm & eq3_m) | (g_x0 & eq3_0) | (g_xp & eqp3) | (g_xg & eqg3)), any4 = m1_w0 & b_v & ((g_xn & eq4_n) | (g_xm & eq4_m) | (g_x0 & eq4_0) | (g_xp & eqp4) | (g_xg & eqg4)), any5 = m2_w0 & b_v & ((g_xn & eq5_n) | (g_xm & eq5_m) | (g_x0 & eq5_0) | (g_xp & eqp5) | (g_xg & eqg5));
+  wire any1 = u_w0 & b_v & ((g_ua & (b_sa == u_w0i)) | (g_ub & (b_sb == u_w0i)) | (g_uc & (b_sc == u_w0i))), any2 = d_w0 & b_v & ((g_ua & (b_sa == d_w0i)) | (g_ub & (b_sb == d_w0i)) | (g_uc & (b_sc == d_w0i))), any3 = x_w0 & b_v & ((g_ua & (b_sa1 == x_w0i)) | (g_ub & (b_sb1 == x_w0i)) | (g_uc & (b_sc1 == x_w0i))), any4 = m1_w0 & b_v & ((g_ua & (b_sa1 == m1_w0i)) | (g_ub & (b_sb1 == m1_w0i)) | (g_uc & (b_sc1 == m1_w0i))), any5 = m2_w0 & b_v & ((g_ua & (b_sa1 == m2_w0i)) | (g_ub & (b_sb1 == m2_w0i)) | (g_uc & (b_sc1 == m2_w0i)));
   logic u_prw, u_dm, u_rm, u_ph, u_more; logic [3:0] u_rk;
   logic u_mpre; wire seq_c = b_v & ((g_mod & ~(g_ld & b_pneq)) | g_ps | g_rmw);   // the instruction in stage B needs a second micro-op (pointer update)
   assign seq_nxo = (adv_c & ~u_seq & seq_c) | (u_seq & ~adv_c) | (u_seq & u_more);   // the front keeps waiting while step 1 has not left stage C
@@ -734,10 +741,10 @@ module bu2_dec (
   end else if (adv_c) begin
     u_mpre <= g_mpre; u_prw <= g_prw; u_dm <= g_dm; u_rm <= g_rmw; u_rk <= {g_rmtst, g_rmxor, g_rmor, g_rmand};
     u_unk <= b_unk;
-    u_rc  <= ({5{g_scm}} & pm) | ({5{g_sc0}} & 5'd8) | ({5{g_scp}} & 5'd24) | ({5{g_scg}} & 5'd25);
+    u_rc  <= b_sc;
     u_st <= b_v & g_st; u_sz <= {g_sz2, g_sz1};
-    u_ra  <= ({5{g_san}} & pn) | ({5{g_sam}} & pm) | ({5{g_sa0}} & 5'd8) | ({5{g_sap}} & 5'd24) | ({5{g_sag}} & 5'd25);
-    u_rb  <= ({5{g_sbn}} & pn) | ({5{g_sbm}} & pm) | ({5{g_sb0}} & 5'd8) | ({5{g_sbp}} & 5'd24) | ({5{g_sbg}} & 5'd25) | ({5{g_sbq}} & 5'd26) | ({5{g_sbh}} & 5'd27);
+    u_ra  <= b_sa;
+    u_rb  <= b_sb;
     u_w0i <= ({5{g_wn}} & pn) | ({5{g_w00}} & 5'd8) | ({5{g_wpr}} & 5'd24) | ({5{g_wgb}} & 5'd25) | ({5{g_wq}} & 5'd26) | ({5{g_wh}} & 5'd27) | ({5{g_wtm}} & 5'd28);
     u_late <= g_late; u_bimm <= g_bimm; u_rt <= g_rt;
     u_imm <= ({32{g_isx8}} & {{24{b_ir[7]}}, b_ir[7:0]}) | ({32{g_izx8}} & {24'd0, b_ir[7:0]}) | ({32{g_im1}} & 32'hFFFFFFFF) | ({32{g_id1}} & {28'd0, b_ir[3:0]}) | ({32{g_id2}} & {27'd0, b_ir[3:0], 1'b0}) | ({32{g_id4}} & {26'd0, b_ir[3:0], 2'b00}) | ({32{g_in1}} & 32'hFFFFFFFF) | ({32{g_in2}} & 32'hFFFFFFFE) | ({32{g_in4}} & 32'hFFFFFFFC) | ({32{g_iz2}} & {23'd0, b_ir[7:0], 1'b0}) | ({32{g_iz4}} & {22'd0, b_ir[7:0], 2'b00});

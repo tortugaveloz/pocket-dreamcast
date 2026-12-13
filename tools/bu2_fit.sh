@@ -48,6 +48,7 @@ foreach m {slow fast} {
     foreach_in_collection p $s { set ss [get_path_info $p -slack] }
     foreach_in_collection p $h { set hs [get_path_info $p -slack] }
     puts "COND $c setup $ss hold $hs"
+    if {$hs != "n/a" && $hs < 0.05} { report_timing -hold -npaths 4 -nworst 1 -detail summary -panel_name "h$m" -file hold_${m}_[string map {" " _} $c].txt }
     if {$m == "slow" && [string match "*slow*85c*" $c]} {
       report_timing -setup -npaths 3000 -nworst 1 -detail summary -panel_name "s85" -file paths85.txt
     }
@@ -66,6 +67,7 @@ EOT
   s85=$(grep "^COND .*slow_1100mv_85c" sta.log | awk '{print $4}' | head -1); s0=$(grep "^COND .*slow_1100mv_0c" sta.log | awk '{print $4}' | head -1)
   hs=$(grep "^COND" sta.log | awk '{print $6}' | sort -g | head -1); fs=$(grep "^COND" sta.log | awk '{print $4}' | sort -g | head -1)
   echo "$tag s$seed T=$per: ALM $alm M10K $m10 DSP $dsp  setup85 $s85 setup0 $s0 worst-all $fs hold $hs minpulse $mp" | tee -a $S/results.txt > $OUT/s$seed.txt
+  for hf in hold_*.txt; do [ -f $hf ] && head -14 $hf > $OUT/${hf%.txt}_s$seed.txt; done 2>/dev/null
   cp full0.txt $OUT/full0_s$seed.txt 2>/dev/null; head -80 paths85.txt > $OUT/paths85_s$seed.txt 2>/dev/null; head -80 paths0.txt > $OUT/paths0_s$seed.txt 2>/dev/null; grep -E '^COND' sta.log > $OUT/sta_s$seed.log
   cat $OUT/s$seed.txt
   cd /; rm -rf $D

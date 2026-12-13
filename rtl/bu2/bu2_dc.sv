@@ -84,11 +84,13 @@ module bu2_dc (
       default: wbe4 <= 4'b1111;
     endcase
     for (int j = 0; j < 4; j++) stp_q[j] <= m2_st & ~sq & (m2_sz == 2'd2 ? 1'b1 : (m2_sz == 2'd1 ? (m2_addr[1] ? (j >= 2) : (j < 2)) : (m2_addr[1:0] == j[1:0])));      // lanes the store of M2 writes (registered for M3)
-    for (int j = 0; j < 4; j++) stw_q[j] <= stp_q[j] & tag_hit & ~sq;       // the store hit writes lane j in M4 (a register)
+    for (int j = 0; j < 4; j++) stw_q[j] <= stp_q[j] & tag_hit_s & ~sq;       // the store hit writes lane j in M4 (a register)
   end
   // ---- M1: array read (address registers fed by ix), M2: the M10K output registers hold the word and the tag during M3
   logic [31:0] dq; logic [15:0] tq;
-  wire tag_hit = tq[15] & (tq[14:0] == m3_addr[28:14]);        // (M3: the tag and the word arrive together)
+  wire tag_hit = tq[15] & (tq[14:0] == m3_addr[28:14]);
+  (* dont_merge, preserve *) logic [14:0] m3_tags; always_ff @(posedge clk) m3_tags <= m2_addr[28:14];       // a second copy of the compare address: the store path has its own compare cone (fewer loads per cone)
+  wire tag_hit_s = tq[15] & (tq[14:0] == m3_tags);        // (M3: the tag and the word arrive together)
   (* dont_merge, preserve *) logic [1:0] hitc, ldc; always_ff @(posedge clk) begin hitc <= {2{tag_hit}}; ldc <= {2{m3_ld & ~sq}}; end
   assign m3_missc = {ldc[1] & ~hitc[1], ldc[1] & ~hitc[1], ldc[0] & ~hitc[0]};       // two copies of (hit, load): [0] the squash registers [3:0] and the debug trace, [1] the rest
   assign m3_miss = m3_missc[0];                              // the load in M4 missed (two registers)
