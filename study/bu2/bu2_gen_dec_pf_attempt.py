@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""bu2_gen_dec.py <max step> <out.sv> : generates the two-stage decoder rtl/bu2/bu2_dec.sv of the incremental 200 MHz SH-4 from the instruction table below.
+   Stage A (registers): one match line per instruction pattern (a masked compare of the 16-bit opcode, <= 2 LUT levels) + a copy of the opcode.
+   Stage B (registers): every control bit = OR of match lines (+ AND of an opcode field for the register indices / immediates).
+   The table says which step first needs an instruction; the decoder of step N only holds the entries with step <= N."""
+import sys, re
+maxstep = int(sys.argv[1]); out = sys.argv[2]
+TSW = 20
+# attributes: a,b = source register of operand a / b ('n' ir[11:8], 'm' ir[7:4], '0' R0); w = destination ('n', '0'); imm = 'sx8' | 'zx8'; bimm: operand b is the immediate
+# xc: one-hot X controls (see bu_x); ts: T select index; wt: writes T; rt: reads T; late: result ready one stage later (SHAD / SHLD)
+T = []
+def E(step, name, pat, **k):
+    pat = pat.replace('_', '').replace(' ', ''); assert len(pat) == 16, name
+    T.append(dict(step=step, name=name, pat=pat, **k))
+# ---- step 2: the first execute slice
+E(2, 'NOP',   '0000000000001001')
+E(2, 'MOVI',  '1110nnnniiiiiiii', w='n', imm='sx8', bimm=1, xc=['mov'])
+E(2, 'MOV',   '0110nnnnmmmm0011', w='n', b='m', xc=['mov'])
+E(2, 'ADD',   '0011nnnnmmmm1100', a='n', b='m', w='n', xc=['add'])
+E(2, 'ADDI',  '0111nnnniiiiiiii', a='n', w='n', imm='sx8', bimm=1, xc=['add'])
+E(2, 'SUB',   '0011nnnnmmmm1000', a='n', b='m', w='n', xc=['add', 'inv', 'cin1'])
+E(2, 'AND',   '0010nnnnmmmm1001', a='n', b='m', w='n', xc=['and'])
+E(2, 'OR',    '0010nnnnmmmm1011', a='n', b='m', w='n', xc=['or'])
+E(2, 'XOR',   '0010nnnnmmmm1010', a='n', b='m', w='n', xc=['xor'])
+E(2, 'NOT',   '0110nnnnmmmm0111', b='m', w='n', xc=['not'])
+E(2, 'ANDI',  '11001001iiiiiiii', a='0', w='0', imm='zx8', bimm=1, xc=['and'])
+E(2, 'ORI',   '11001011iiiiiiii', a='0', w='0', imm='zx8', bimm=1, xc=['or'])
+E(2, 'XORI',  '11001010iiiiiiii', a='0', w='0', imm='zx8', bimm=1, xc=['xor'])
+# ---- step 3: carries, negates, extends, swaps (no T flags yet except the carry in / out)
+E(3, 'NEG',   '0110nnnnmmmm1011', b='m', w='n', xc=['add', 'inv', 'zero', 'cin1'])
+E(3, 'EXTUB', '0110nnnnmmmm1100', b='m', w='n', xc=['pm2'])
+E(3, 'EXTUW', '0110nnnnmmmm1101', b='m', w='n', xc=['pm3'])
+E(3, 'EXTSB', '0110nnnnmmmm1110', b='m', w='n', xc=['pm0'])
+E(3, 'EXTSW', '0110nnnnmmmm1111', b='m', w='n', xc=['pm1'])
+E(3, 'SWAPB', '0110nnnnmmmm1000', b='m', w='n', xc=['pm4'])
+E(3, 'SWAPW', '0110nnnnmmmm1001', b='m', w='n', xc=['pm5'])
+E(3, 'XTRCT', '0010nnnnmmmm1101', a='n', b='m', w='n', xc=['pm6'])
+E(4, 'ADDC',  '0011nnnnmmmm1110', a='n', b='m', w='n', xc=['add', 'cint'], wt=1, rt=1, ts=0)
+E(4, 'SUBC',  '0011nnnnmmmm1010', a='n', b='m', w='n', xc=['add', 'inv', 'cinnt'], wt=1, rt=1, ts=1)
+E(4, 'NEGC',  '0110nnnnmmmm1010', b='m', w='n', xc=['add', 'inv', 'zero', 'cinnt'], wt=1, rt=1, ts=1)
+E(4, 'ADDV',  '0011nnnnmmmm1111', a='n', b='m', w='n', xc=['add'], wt=1, ts=2)
+E(4, 'SUBV',  '0011nnnnmmmm1011', a='n', b='m', w='n', xc=['add', 'inv', 'cin1'], wt=1, ts=2)
+# ---- step 5: compares, T bit
+E(5, 'CMPEQ', '0011nnnnmmmm0000', a='n', b='m', xc=[], wt=1, ts=6)
+E(5, 'CMPHS', '0011nnnnmmmm0010', a='n', b='m', xc=['inv', 'cin1'], wt=1, ts=0)
+E(5, 'CMPGE', '0011nnnnmmmm0011', a='n', b='m', xc=['inv', 'cin1', 'sgn'], wt=1, ts=0)
+E(5, 'CMPHI', '0011nnnnmmmm0110', a='n', b='m', xc=['inv'], wt=1, ts=0)
+E(5, 'CMPGT', '0011nnnnmmmm0111', a='n', b='m', xc=['inv', 'sgn'], wt=1, ts=0)
+E(5, 'CMPPZ', '0100nnnn00010001', a='n', xc=[], wt=1, ts=7)
+E(5, 'CMPPL', '0100nnnn00010101', a='n', xc=[], wt=1, ts=8)
+E(5, 'CMPSTR','0010nnnnmmmm1100', a='n', b='m', xc=[], wt=1, ts=9)
+E(5, 'TST',   '0010nnnnmmmm1000', a='n', b='m', xc=[], wt=1, ts=10)
+E(5, 'TSTI',  '11001000iiiiiiii', a='0', imm='zx8', bimm=1, xc=[], wt=1, ts=10)
+E(5, 'CMPEQI','10001000iiiiiiii', a='0', imm='sx8', bimm=1, xc=[], wt=1, ts=6)
+E(5, 'CLRT',  '0000000000001000', wt=1, xc=[])
+E(5, 'SETT',  '0000000000011000', wt=1, ts=11, xc=[])
+E(5, 'MOVT',  '0000nnnn00101001', w='n', rt=1, xc=['pm7'])
+E(5, 'DT',    '0100nnnn00010000', a='n', w='n', imm='m1', bimm=1, xc=['add'], wt=1, ts=3)
+# ---- step 6: shifts, rotates (T = shifted-out bit through ts 5)
+for nm, pat, x, rt, ts in [('SHLL','0100nnnn00000000','sh0',0,5), ('SHAL','0100nnnn00100000','sh0',0,5), ('SHLR','0100nnnn00000001','sh1',0,4), ('SHAR','0100nnnn00100001','sh2',0,4),
+                       ('ROTL','0100nnnn00000100','sh3',0,5), ('ROTR','0100nnnn00000101','sh4',0,4), ('ROTCL','0100nnnn00100100','sh5',1,5), ('ROTCR','0100nnnn00100101','sh6',1,4)]:
+    E(6, nm, pat, a='n', w='n', xc=[x], wt=1, rt=rt, ts=ts)
+for nm, pat, x in [('SHLL2','0100nnnn00001000','sh7'), ('SHLR2','0100nnnn00001001','sh8'), ('SHLL8','0100nnnn00011000','sh9'), ('SHLR8','0100nnnn00011001','sh10'),
+                   ('SHLL16','0100nnnn00101000','sh11'), ('SHLR16','0100nnnn00101001','sh12')]:
+    E(6, nm, pat, a='n', w='n', xc=[x])
+E(7, 'SHAD',  '0100nnnnmmmm1100', a='n', b='m', w='n', xc=['shad'], late=1)
+E(7, 'SHLD',  '0100nnnnmmmm1101', a='n', b='m', w='n', xc=['shld'], late=1)
+# ---- step 7: branches (the target of a relative branch is computed in decode, a register-indirect one is taken from operand a)
+E(7, 'BT',   '10001001dddddddd', rt=1, br=['bt'])
+E(7, 'BF',   '10001011dddddddd', rt=1, br=['bf'])
+E(7, 'BTS',  '10001101dddddddd', rt=1, br=['bt', 'dly'])
+E(7, 'BFS',  '10001111dddddddd', rt=1, br=['bf', 'dly'])
+E(7, 'BRA',  '1010dddddddddddd', br=['dly'])
+E(7, 'BSR',  '1011dddddddddddd', br=['dly', 'wpr'])
+E(7, 'JMP',  '0100nnnn00101011', a='n', br=['dly', 'ind'])
+E(7, 'JSR',  '0100nnnn00001011', a='n', br=['dly', 'ind', 'wpr'])
+E(7, 'RTS',  '0000000000001011', br=['dly', 'rts'])
+# ---- step 8: stores (operand a = base, b = index R0 or the displacement as an immediate, c = the data; the address is the adder's result)
+for nm, lo, sz in [('STB', '0000', 0), ('STW', '0001', 1), ('STL', '0010', 2)]:
+    E(8, nm, '0010nnnnmmmm' + lo, a='n', c='m', st=1, sz=sz, xc=['add'])
+for nm, lo, sz in [('STB0', '0100', 0), ('STW0', '0101', 1), ('STL0', '0110', 2)]:
+    E(8, nm, '0000nnnnmmmm' + lo, a='n', b='0', c='m', st=1, sz=sz, xc=['add'])
+E(8, 'STLD', '0001nnnnmmmmdddd', a='n', c='m', st=1, sz=2, imm='d4x4', bimm=1, xc=['add'])
+E(8, 'STBD', '10000000nnnndddd', a='m', c='0', st=1, sz=0, imm='d4x1', bimm=1, xc=['add'])
+E(8, 'STWD', '10000001nnnndddd', a='m', c='0', st=1, sz=1, imm='d4x2', bimm=1, xc=['add'])
+# ---- step 9: loads (the data is written to the register file at the end of M2; consumers wait for it)
+for nm, lo, sz in [('LDB', '0000', 0), ('LDW', '0001', 1), ('LDL', '0010', 2)]:
+    E(9, nm, '0110nnnnmmmm' + lo, a='m', w='n', ld=1, sz=sz, xc=['add'])
+for nm, lo, sz in [('LDB0', '1100', 0), ('LDW0', '1101', 1), ('LDL0', '1110', 2)]:
+    E(9, nm, '0000nnnnmmmm' + lo, a='m', b='0', w='n', ld=1, sz=sz, xc=['add'])
+E(9, 'LDLD', '0101nnnnmmmmdddd', a='m', w='n', ld=1, sz=2, imm='d4x4', bimm=1, xc=['add'])
+E(9, 'LDBD', '10000100mmmmdddd', a='m', w='0', ld=1, sz=0, imm='d4x1', bimm=1, xc=['add'])
+E(9, 'LDWD', '10000101mmmmdddd', a='m', w='0', ld=1, sz=1, imm='d4x2', bimm=1, xc=['add'])
+# ---- step 10: PC-relative (literal pool) loads and MOVA: the address / value is the decoder's pc-relative adder result
+E(10, 'LDLPC', '1101nnnndddddddd', w='n', ld=1, sz=2, bimm=1, pcimm=1, xc=['add'])
+E(10, 'LDWPC', '1001nnnndddddddd', w='n', ld=1, sz=1, bimm=1, pcimm=1, xc=['add'])
+E(10, 'MOVA',  '11000111dddddddd', w='0', bimm=1, pcimm=1, xc=['mov'])
+# ---- step 11: pointer-modify loads / stores: the decoder emits a second micro-op (ADD #+-size,Rn) for the instruction (the front waits one clock, stage C re-emits itself)
+for nm, lo, sz in [('LDBP', '0100', 0), ('LDWP', '0101', 1), ('LDLP', '0110', 2)]:
+    E(11, nm, '0110nnnnmmmm' + lo, a='m', w='n', ld=1, sz=sz, mod=1, xc=['add'])
+for nm, lo, sz, k in [('STBM', '0100', 0, 'n1'), ('STWM', '0101', 1, 'n2'), ('STLM', '0110', 2, 'n4')]:
+    E(11, nm, '0010nnnnmmmm' + lo, a='n', c='m', st=1, sz=sz, mod=1, mpre=1, imm=k, bimm=1, xc=['add'])
+# ---- step 12: system registers living in the register file (PR = 24, GBR = 25), GBR addressing, RTS through operand a, the PR write of BSR / JSR as a second micro-op
+E(12, 'STSPR',  '0000nnnn00101010', b='p', w='n', xc=['mov'])
+E(12, 'LDSPR',  '0100nnnn00101010', b='n', w='p', xc=['mov'])
+E(12, 'STCGBR', '0000nnnn00010010', b='g', w='n', xc=['mov'])
+E(12, 'LDCGBR', '0100nnnn00011110', b='n', w='g', xc=['mov'])
+E(12, 'STSLPR', '0100nnnn00100010', a='n', c='p', st=1, sz=2, mod=1, mpre=1, imm='n4', bimm=1, xc=['add'])
+E(12, 'LDSLPR', '0100nnnn00100110', a='n', w='p', ld=1, sz=2, mod=1, xc=['add'])
+E(12, 'STCLGBR','0100nnnn00010011', a='n', c='g', st=1, sz=2, mod=1, mpre=1, imm='n4', bimm=1, xc=['add'])
+E(12, 'LDCLGBR','0100nnnn00010111', a='n', w='g', ld=1, sz=2, mod=1, xc=['add'])
+for nm, lo, sz, k in [('LDBG', '0100', 0, 'zx8'), ('LDWG', '0101', 1, 'z8x2'), ('LDLG', '0110', 2, 'z8x4')]:
+    E(12, nm, '110001' + format(sz, '02b') + 'dddddddd'.replace('d', 'd'), a='g', w='0', ld=1, sz=sz, imm=k, bimm=1, xc=['add'])
+for nm, sz, k in [('STBG', 0, 'zx8'), ('STWG', 1, 'z8x2'), ('STLG', 2, 'z8x4')]:
+    E(12, nm, '110000' + format(sz, '02b') + 'dddddddd', a='g', c='0', st=1, sz=sz, imm=k, bimm=1, xc=['add'])
+T = [e for e in T if e['step'] <= maxstep]
+if maxstep >= 12:
+    for e in T:
+        if e['name'] == 'RTS': e['a'] = 'p'; e['br'] = ['dly', 'ind']
+        if e['name'] in ('BSR', 'JSR'): e['prw'] = 1
+for e in T:
+    if e.get('bimm'): e['xc'] = list(e.get('xc', [])) + ['bimm']
+XC = ['bimm','add','inv','zero','cin1','cint','cinnt','div','sgn','shpre','lt0','lt1','lt2','lt3','hl1','hr1','hl2','hr2','hl8','hr8','hl16','hr16','hf0a31','hf0t','hf31a31','hf31a0','hf31t'] + ['pm%d' % i for i in range(8)] + ['shad', 'shld']
+# the table's short names -> the X control bits: the logic group is one 4-bit truth table (lt0..lt3 = f(a,b) for {a,b} = 00, 01, 10, 11), the shifters are premerged by source position
+XMAP = {'and': ['lt3'], 'or': ['lt1', 'lt2', 'lt3'], 'xor': ['lt1', 'lt2'], 'not': ['lt0', 'lt2'], 'mov': ['lt1', 'lt3'],
+        'sh0': ['hl1'], 'sh1': ['hr1'], 'sh2': ['hr1', 'hf31a31'], 'sh3': ['hl1', 'hf0a31'], 'sh4': ['hr1', 'hf31a0'], 'sh5': ['hl1', 'hf0t'], 'sh6': ['hr1', 'hf31t'],
+        'sh7': ['hl2'], 'sh8': ['hr2'], 'sh9': ['hl8'], 'sh10': ['hr8'], 'sh11': ['hl16'], 'sh12': ['hr16']}
+for e in T:
+    xs = []
+    for x in e.get('xc', []): xs += XMAP.get(x, [x])
+    e['xc'] = xs
+used = list(XC)      # fixed positions: bits no instruction of this step uses are constant 0 (Quartus removes them)
+def cond(pat):
+    mask = int(''.join('1' if c in '01' else '0' for c in pat), 2); val = int(''.join('1' if c == '1' else '0' for c in pat), 2)
+    return mask, val
+def orl(names): return ' | '.join('m_' + n for n in names) if names else "1'b0"
+def sel(key, val): return [e['name'] for e in T if e.get(key) == val]
+names = [e['name'] for e in T]
+o = []
+o.append('// generated by tools/bu2_gen_dec.py %d (do not edit): three-stage decoder. A: match lines (one per pattern); B: group flags (every one = OR of match lines); C: the fields / controls of the micro-op' % maxstep)
+o.append('module bu2_dec (\n  input  logic clk, rst,\n  input  logic adv_a, adv_b, adv_c,  // the pipe advances (registers of the caller; copies, one per stage)\n  input  logic flush,               // registered: clears the valid bits\n  input  logic [15:0] ir, input logic ir_v,\n  input  logic        d_w0, d_wt, x_wt, input logic [4:0] d_w0i,   // the micro-ops in RR / X\n  output logic        u_v,\n  output logic [4:0]  u_ra, u_rb, u_w0i,\n  output logic        u_uc, u_st, u_adjc, u_m1c,\n  output logic [1:0]  u_sz,\n  output logic [4:0]  u_rc,\n  output logic        u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk,\n  output logic        u_adja, u_adjb,       // the micro-op depends on the one in front of it (the one that was in stage C)\n  output logic        u_m1a, u_m1b, u_m2a, u_m2b, u_m3a, u_m3b, u_m2c, u_m3c,   // ... on the ones two / three / four in front of it (in RR / X / M1 now): bypass from M1 / M2 / M3 when it is in RR\n  output logic        u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts,   // branch kind (a conditional branch has u_bt or u_bf, an unconditional one neither)\n  input  logic [31:1] ir_pc,        // pc of the instruction\n  output logic [31:0] u_tgt, u_pc4, // the target of a relative branch, pc + 4\n  output logic        u_ld, u_pcimm, u_seq, u_sec, seq_nxo,\n  input  logic        d_ld, x_w0, x_ld, m1_w0, m1_ldf, input logic [4:0] x_w0i, m1_w0i,\n  output logic        u_wp11, u_wp13, u_wp2, u_wp3,   // waits: 1 clock for a producer directly in front (data, or an ALU result behind a load) / 3 clocks (a load or a T writer directly in front) / 2 (two in front) / 1 (three in front)\n  output logic [31:0] u_imm,\n  output logic [bu2_pkg::XCW-1:0] u_xc,\n  output logic [bu2_pkg::TSW-1:0] u_ts\n);')
+o.append('  // ---- stage A')
+o.append('  logic [15:0] a_ir; logic a_v; logic [31:1] a_pc;')
+for n in names: o.append('  logic m_%s;' % n)
+o.append('  always_ff @(posedge clk) begin')
+o.append("    if (rst | flush) a_v <= 1'b0; else if (adv_a) a_v <= ir_v;")
+o.append('    if (adv_a) begin')
+o.append('      a_ir <= ir; a_pc <= ir_pc;')
+for e in T:
+    mask, val = cond(e['pat']); o.append("      m_%s <= ((ir & 16'h%04x) == 16'h%04x);" % (e['name'], mask, val))
+o.append('    end')
+o.append('  end')
+groups = [('ua', [e for e in names if True]), ]
+G = {}
+G['ua'] = [e['name'] for e in T if e.get('a')]; G['ub'] = [e['name'] for e in T if e.get('b')]; G['w0'] = [e['name'] for e in T if e.get('w')]
+G['late'] = [e['name'] for e in T if e.get('late')]; G['bimm'] = [e['name'] for e in T if e.get('bimm')]; G['wt'] = [e['name'] for e in T if e.get('wt')]; G['rt'] = [e['name'] for e in T if e.get('rt')]
+G['san'] = sel('a', 'n'); G['sam'] = sel('a', 'm'); G['sa0'] = sel('a', '0'); G['sbn'] = sel('b', 'n'); G['sbm'] = sel('b', 'm'); G['sb0'] = sel('b', '0')
+for k in ['bt', 'bf', 'dly', 'wpr', 'ind', 'rts']: G['br' + k] = [e['name'] for e in T if k in e.get('br', [])]
+G['br'] = [e['name'] for e in T if e.get('br')]
+G['sap'] = sel('a','p'); G['sag'] = sel('a','g'); G['sbp'] = sel('b','p'); G['sbg'] = sel('b','g'); G['scp'] = sel('c','p'); G['scg'] = sel('c','g'); G['wpr'] = sel('w','p'); G['wgb'] = sel('w','g'); G['prw'] = [e['name'] for e in T if e.get('prw')]
+G['xp'] = list(dict.fromkeys(sel('a','p') + sel('b','p') + sel('c','p'))); G['xg'] = list(dict.fromkeys(sel('a','g') + sel('b','g') + sel('c','g')))
+G['scm'] = sel('c', 'm'); G['sc0'] = sel('c', '0'); G['uc'] = [e['name'] for e in T if e.get('c')]; G['st'] = [e['name'] for e in T if e.get('st')]
+for z in (0, 1, 2): G['sz%d' % z] = [e['name'] for e in T if (e.get('st') or e.get('ld')) and e.get('sz') == z]
+G['mod'] = [e['name'] for e in T if e.get('mod')]; G['mpre'] = [e['name'] for e in T if e.get('mpre')]; G['in1'] = sel('imm', 'n1'); G['in2'] = sel('imm', 'n2'); G['in4'] = sel('imm', 'n4')
+G['ld'] = [e['name'] for e in T if e.get('ld')]; G['pcimm'] = [e['name'] for e in T if e.get('pcimm')]; G['walu'] = [e['name'] for e in T if e.get('w') and not e.get('ld')]
+G['xn'] = list(dict.fromkeys(sel('a','n') + sel('b','n') + sel('c','n'))); G['xm'] = list(dict.fromkeys(sel('a','m') + sel('b','m') + sel('c','m'))); G['x0'] = list(dict.fromkeys(sel('a','0') + sel('b','0') + sel('c','0')))
+G['iz2'] = sel('imm', 'z8x2'); G['iz4'] = sel('imm', 'z8x4'); G['id1'] = sel('imm', 'd4x1'); G['id2'] = sel('imm', 'd4x2'); G['id4'] = sel('imm', 'd4x4')
+G['wn'] = sel('w', 'n'); G['w00'] = sel('w', '0'); G['isx8'] = sel('imm', 'sx8'); G['izx8'] = sel('imm', 'zx8'); G['im1'] = sel('imm', 'm1')
+o.append('  logic ' + ', '.join('g_' + k for k in G) + ';')
+o.append('  logic [bu2_pkg::XCW-1:0] b_xc; logic [bu2_pkg::TSW-1:0] b_ts;')
+# ---- stage P: partial ORs of the match lines (at most 6 lines each: one LUT), stage B: OR of the partials
+PART = []        # (register name, list of lines)
+def partials(tag, lines):
+    lines = list(dict.fromkeys(lines)); ch = [lines[i:i + 6] for i in range(0, len(lines), 6)] or [[]]
+    regs = []
+    for i, c in enumerate(ch):
+        r = 'p_%s_%d' % (tag, i); PART.append((r, c)); regs.append(r)
+    return regs
+ORB = []         # (target, partial regs)
+for k, v in G.items(): ORB.append(('g_' + k, partials('g' + k, v)))
+for i, x in enumerate(used): ORB.append(('b_xc[%d]' % i, partials('x%d' % i, [e['name'] for e in T if x in e.get('xc', [])])))
+for k in range(TSW): ORB.append(('b_ts[%d]' % k, partials('t%d' % k, [e['name'] for e in T if e.get('ts') == k])))
+KNOWN = partials('known', names)
+o.append('  // ---- stage P: partial ORs of the match lines')
+o.append('  logic p_v; logic [15:0] p_ir; logic [31:0] p_pc4, p_rel;')
+o.append('  logic ' + ', '.join(r for r, c in PART) + ';')
+o.append('  always_ff @(posedge clk) begin')
+o.append("    if (rst | flush) p_v <= 1'b0; else if (adv_b) p_v <= a_v;")
+o.append('    if (adv_b) begin')
+o.append("      p_pc4 <= {a_pc[31:2], a_pc[1] & ~(a_ir[15:12] == 4'hD || a_ir[15:12] == 4'hC), 1'b0} + 32'd4;      // (MOV.L @(disp,PC) and MOVA use (pc & ~3) + 4)")
+o.append("      case (a_ir[15:12]) 4'hA, 4'hB: p_rel <= {{19{a_ir[11]}}, a_ir[11:0], 1'b0}; 4'h9: p_rel <= {23'd0, a_ir[7:0], 1'b0}; 4'hD, 4'hC: p_rel <= {22'd0, a_ir[7:0], 2'b00}; default: p_rel <= {{23{a_ir[7]}}, a_ir[7:0], 1'b0}; endcase")
+o.append('      p_ir <= a_ir;')
+for r, c in PART: o.append('      %s <= %s;' % (r, orl(c)))
+o.append('    end')
+o.append('  end')
+o.append('  // ---- stage B: group flags = OR of the partials')
+o.append('  logic b_v, b_unk; logic [15:0] b_ir; logic [31:0] b_pc4, b_rel;')
+o.append('  always_ff @(posedge clk) begin')
+o.append("    if (rst | flush) b_v <= 1'b0; else if (adv_b) b_v <= p_v;")
+o.append('    if (adv_b) begin')
+o.append('      b_ir <= p_ir; b_pc4 <= p_pc4; b_rel <= p_rel;')
+for t, regs in ORB: o.append('      %s <= %s;' % (t, ' | '.join(regs)))
+o.append('      b_unk <= p_v & ~(%s);' % ' | '.join(KNOWN))
+o.append('    end')
+o.append('  end')
+# ---- stage F: the register fields of the micro-op (one mux level) and a copy of everything stage C needs; the compare against the destinations in front starts from registers
+o.append('  (* dont_merge, preserve *) logic [4:0] u_w0ic;                       // a copy of u_w0i for the compares (u_w0i has many other loads)')
+o.append('  // ---- stage F: register fields, copies of the group flags')
+o.append('  logic fb_v, fb_unk; logic [15:0] fb_ir; logic [31:0] fb_pc4, fb_rel; logic [bu2_pkg::XCW-1:0] fb_xc; logic [bu2_pkg::TSW-1:0] fb_ts; logic [4:0] f_ra, f_rb, f_rc, f_w0i; logic f_seqc;')
+o.append('  logic ' + ', '.join('fg_' + k for k in G) + ';')
+o.append("  wire [4:0] pn0 = {b_ir[11], ~b_ir[11], b_ir[10:8]}, pm0 = {b_ir[7], ~b_ir[7], b_ir[6:4]};")
+o.append('  always_ff @(posedge clk) begin')
+o.append("    if (rst | flush) fb_v <= 1'b0; else if (adv_b) fb_v <= b_v;")
+o.append('    if (adv_b) begin')
+o.append('      fb_ir <= b_ir; fb_pc4 <= b_pc4; fb_rel <= b_rel; fb_xc <= b_xc; fb_ts <= b_ts; fb_unk <= b_unk;')
+for k in G: o.append('      fg_%s <= g_%s;' % (k, k))
+o.append("      f_ra <= ({5{g_san}} & pn0) | ({5{g_sam}} & pm0) | ({5{g_sa0}} & 5'd8) | ({5{g_sap}} & 5'd24) | ({5{g_sag}} & 5'd25);")
+o.append("      f_rb <= ({5{g_sbn}} & pn0) | ({5{g_sbm}} & pm0) | ({5{g_sb0}} & 5'd8) | ({5{g_sbp}} & 5'd24) | ({5{g_sbg}} & 5'd25);")
+o.append("      f_rc <= ({5{g_scm}} & pm0) | ({5{g_sc0}} & 5'd8) | ({5{g_scp}} & 5'd24) | ({5{g_scg}} & 5'd25);")
+o.append("      f_w0i <= ({5{g_wn}} & pn0) | ({5{g_w00}} & 5'd8) | ({5{g_wpr}} & 5'd24) | ({5{g_wgb}} & 5'd25);")
+o.append("      f_seqc <= (g_mod & ~(g_ld & (pn0 == pm0))) | g_prw;")
+o.append('    end')
+o.append('  end')
+o.append('  // ---- stage C: the micro-op')
+def phys(hi, lo): return "{b_ir[%d], ~b_ir[%d], b_ir[%d:%d]}" % (hi, hi, hi-1, lo)
+o.append('  wire [4:0] pn = %s, pm = %s;' % (phys(11, 8), phys(7, 4)))
+for k, f in (('a', 'f_ra'), ('b', 'f_rb'), ('c', 'f_rc')):
+    o.append('  wire %s1 = u_w0 & fb_v & fg_u%s & (%s == u_w0ic), %s2 = d_w0 & fb_v & fg_u%s & (%s == d_w0i), %s3 = x_w0 & fb_v & fg_u%s & (%s == x_w0i), %s4 = m1_w0 & fb_v & fg_u%s & (%s == m1_w0i);' % (k, k, f, k, k, f, k, k, f, k, k, f))
+o.append('  wire any1 = a1 | b1 | c1, any2 = a2 | b2 | c2, any3 = a3 | b3 | c3;')
+o.append("  logic u_prw;")
+o.append("  logic u_mpre; wire seq_c = b_v & f_seqc;   // the instruction in stage B needs a second micro-op (pointer update)")
+o.append("  assign seq_nxo = (adv_c & ~u_seq & seq_c) | (u_seq & ~adv_c);   // the front keeps waiting while step 1 has not left stage C")
+o.append('  always_ff @(posedge clk) begin')
+o.append("    if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0; u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= 1'b0; u_m2b <= 1'b0; u_m2c <= 1'b0; u_m3a <= 1'b0; u_m3b <= 1'b0; u_m3c <= 1'b0; u_wp11 <= 1'b0; u_wp13 <= 1'b0; u_wp2 <= 1'b0; u_wp3 <= 1'b0; end")
+o.append('    else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction: ADD #+-size,Rn')
+o.append("      u_seq <= 1'b0; u_sec <= 1'b1; u_ua <= ~u_prw; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b1; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0;")
+o.append("      u_m1a <= u_adja & ~u_prw; u_m2a <= u_m1a & ~u_prw; u_m3a <= u_m2a & ~u_prw; u_m1b <= 1'b0; u_m2b <= 1'b0; u_m3b <= 1'b0; u_m1c <= 1'b0; u_m2c <= 1'b0; u_m3c <= 1'b0; u_wp11 <= 1'b0; u_wp13 <= 1'b0; u_wp2 <= 1'b0; u_wp3 <= 1'b0;")
+o.append('    end else if (adv_c) begin')
+o.append('      u_seq <= seq_c; u_sec <= 1\'b0;')
+o.append('      u_v <= b_v; u_ua <= b_v & g_ua; u_ub <= b_v & g_ub; u_uc <= b_v & g_uc; u_w0 <= b_v & g_w0; u_ld <= b_v & g_ld; u_wt <= b_v & g_wt;')
+for k in 'abc':
+    o.append('      u_adj%s <= %s1; u_m1%s <= %s2 & ~%s1; u_m2%s <= %s3 & ~%s2 & ~%s1; u_m3%s <= %s4 & ~%s3 & ~%s2 & ~%s1;   // (a load producer sets the flag too: the wait moves it to M3)' % (k, k, k, k, k, k, k, k, k, k, k, k, k, k))
+o.append('      u_wp11 <= any1 & ~u_ld;')
+o.append('      u_wp13 <= (any1 & u_ld) | (u_wt & b_v & g_rt);')
+o.append('      u_wp2  <= (any2 & d_ld) | (d_wt & b_v & g_rt);')
+o.append('      u_wp3  <= (any3 & x_ld) | (x_wt & b_v & g_rt);')
+o.append("    end else begin u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= u_m1a; u_m2b <= u_m1b; u_m2c <= u_m1c; u_m3a <= u_m2a; u_m3b <= u_m2b; u_m3c <= u_m2c; u_wp3 <= u_wp2; u_wp2 <= 1'b0; end     // (the front waits: the producers in front move on)")
+o.append('  end')
+o.append('  always_ff @(posedge clk) if (adv_c && u_seq) begin')
+o.append("    u_w0ic <= u_prw ? 5'd24 : u_ra; u_w0i <= u_prw ? 5'd24 : u_ra; u_imm <= u_prw ? u_pc4 : u_mpre ? u_imm : (32'd1 << u_sz); u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_xc <= (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); u_bimm <= 1'b1; u_st <= 1'b0; u_rt <= 1'b0; u_ts <= '0; u_pcimm <= 1'b0; u_br <= 1'b0;")
+o.append('  end else if (adv_c) begin')
+o.append('    u_mpre <= g_mpre; u_prw <= g_prw;')
+o.append('    u_unk <= b_unk;')
+o.append("    u_rc  <= f_rc;")
+o.append('    u_st <= b_v & g_st; u_sz <= {g_sz2, g_sz1};')
+o.append("    u_ra  <= f_ra;")
+o.append("    u_rb  <= f_rb;")
+o.append("    u_w0i <= f_w0i; u_w0ic <= f_w0i;")
+o.append("    u_late <= g_late; u_bimm <= g_bimm; u_rt <= g_rt;")
+o.append("    u_imm <= ({32{g_isx8}} & {{24{b_ir[7]}}, b_ir[7:0]}) | ({32{g_izx8}} & {24'd0, b_ir[7:0]}) | ({32{g_im1}} & 32'hFFFFFFFF) | ({32{g_id1}} & {28'd0, b_ir[3:0]}) | ({32{g_id2}} & {27'd0, b_ir[3:0], 1'b0}) | ({32{g_id4}} & {26'd0, b_ir[3:0], 2'b00}) | ({32{g_in1}} & 32'hFFFFFFFF) | ({32{g_in2}} & 32'hFFFFFFFE) | ({32{g_in4}} & 32'hFFFFFFFC) | ({32{g_iz2}} & {23'd0, b_ir[7:0], 1'b0}) | ({32{g_iz4}} & {22'd0, b_ir[7:0], 2'b00});")
+o.append('    u_xc <= b_xc; u_ts <= b_ts;')
+o.append('    u_br <= g_br; u_bt <= g_brbt; u_bf <= g_brbf; u_dly <= g_brdly; u_wpr <= g_brwpr; u_ind <= g_brind; u_rts <= g_brrts;')
+o.append('    u_tgt <= b_pc4 + b_rel; u_pc4 <= b_pc4; u_pcimm <= g_pcimm;')
+o.append('  end')
+o.append('endmodule')
+ic = next(k for k, l in enumerate(o) if l.startswith('  // ---- stage C'))
+import re as _re
+def conv(l):
+    l = _re.sub(r'\bg_(\w+)', r'fg_\1', l)
+    for n in ('b_ir', 'b_v', 'b_pc4', 'b_rel', 'b_xc', 'b_ts', 'b_unk'): l = _re.sub(r'\b%s\b' % n, 'f' + n, l)
+    return l
+o[ic:] = [conv(l) for l in o[ic:]]
+open(out, 'w').write('\n'.join(o) + '\n')
+pk = ['// generated by tools/bu2_gen_dec.py (do not edit)', 'package bu2_pkg;', '  localparam int XCW = %d;' % max(len(used), 1), '  localparam int TSW = %d;' % TSW]
+for i, x in enumerate(used): pk.append('  localparam int XC_%s = %d;' % (x.upper(), i))
+pk.append('endpackage')
+open(out.replace('bu2_dec.sv', 'bu2_pkg.sv'), 'w').write('\n'.join(pk) + '\n')
+print('%d patterns' % len(T))

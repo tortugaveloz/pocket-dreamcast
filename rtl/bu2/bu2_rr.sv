@@ -18,11 +18,11 @@ module bu2_rr
   input  logic        u_uc, u_st, u_adjc, u_m1c, input logic [1:0] u_sz, input logic [4:0] u_rc,
   output logic        x_st, output logic [1:0] x_sz, output logic [31:0] opc,
   input  logic        seq_nx,                     // the front waits one clock: the decoder re-emits the instruction in stage C (second micro-op)
-  input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_adja, u_adjb, u_m1a, u_m1b, u_m2a, u_m2b, u_m3a, u_m3b, u_m2c, u_m3c, u_wp11, u_wp13, u_wp2, u_wp3, u_ld, u_pcimm,
+  input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_adja, u_adjb, u_m1a, u_m1b, u_m2a, u_m2b, u_m3a, u_m3b, u_m2c, u_m3c, u_wp11, u_wp13, u_wp2, u_wp3, u_ld, u_pcimm, u_sec,
   input  logic [TSW-1:0] u_ts,
   output logic        d_w0_o, d_wt_o, d_ld_o, x_w0_o, x_ld_o, m1_w0_o, m1_ld_o, output logic [4:0] d_w0i_o, x_w0i_o, m1_w0i_o,
   output logic        x_ldv, input logic [31:0] ld_val,   // load in X; the aligned load data (M2)
-  input  logic        sr_t,                        // T (bu2_tflag)
+  input  logic        sr_t, sr_tb,                 // T (bu2_tflag), a copy for the branch logic
   output logic        x_wt, output logic [TSW-1:0] x_ts,
   input  logic [4:0]  u_ra, u_rb, u_w0i,
   input  logic [31:0] u_imm,
@@ -40,8 +40,9 @@ module bu2_rr
 );
   // ---- RR stage registers (enable: no stall)
   logic        d_br, d_wpr, d_ind, d_rts, d_nbt, d_nbf, d_dun, d_dbt, d_dbf; logic [31:0] d_tgt, d_pc4;     // d_nbt / d_nbf: BT / BF without slot; d_dun: BRA BSR RTS; d_dbt / d_dbf: BT/S BF/S
-  logic        d_v, d_w0, d_wt, d_ubq, d_uaq, d_ucq, d_ld; logic [4:0] d_w0i; logic [TSW-1:0] d_ts; (* dont_merge, preserve *) logic [3:0][4:0] d_rac, d_rbc, d_rcc; logic d_st; logic [1:0] d_sz; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
+  logic        d_v, d_w0, d_wt, d_ubq, d_uaq, d_ucq, d_ld, d_sec; logic [4:0] d_w0i; logic [TSW-1:0] d_ts; (* dont_merge, preserve *) logic [3:0][4:0] d_rac, d_rbc, d_rcc; logic d_st; logic [1:0] d_sz; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
   // ---- scoreboard: destinations issued 1 / 2 clocks ago (X, M1)
+  (* dont_merge, preserve *) logic [4:0] d_w0ic, sx_ic, s1_ic;     // copies of the destination indices for the decoder's compares
   logic        sx_w, s1_w, s2_w, s3_w, sxl, s1l, s2l; logic [4:0] sx_i, s1_i, s2_i, s3_i;   // every writer is written to the register file at the end of M3 (program order, one port)
   (* dont_merge, preserve *) logic [5:0] sc;
   assign stall_c = sc;
@@ -49,7 +50,7 @@ module bu2_rr
   always_ff @(posedge clk) begin
     if (rst) begin sx_w <= 1'b0; s1_w <= 1'b0; s2_w <= 1'b0; s3_w <= 1'b0; sxl <= 1'b0; s1l <= 1'b0; s2l <= 1'b0; end
     else begin sx_w <= issue & d_w0; sxl <= issue & d_ld; s1_w <= sx_w; s1l <= sxl; s2_w <= s1_w; s2l <= s1l; s3_w <= s2_w; end
-    sx_i <= d_w0i; s1_i <= sx_i; s2_i <= s1_i; s3_i <= s2_i;
+    sx_i <= d_w0i; s1_i <= sx_i; s2_i <= s1_i; s3_i <= s2_i; sx_ic <= d_w0i; s1_ic <= sx_i;
   end
   assign x_w0_o = sx_w; assign x_ld_o = sxl; assign x_w0i_o = sx_i; assign x_ldv = sxl; assign m1_w0_o = s1_w; assign m1_ld_o = s1l; assign m1_w0i_o = s1_i;
   // ---- fresh hazard flags of the candidate (it enters RR at the end of this clock when ~stall_q): producers at RR time are d (in X: stall), X (in M1: bypass)
@@ -74,11 +75,11 @@ module bu2_rr
     end
   end
   always_ff @(posedge clk) begin
-    if (~stall_c[3]) begin for (int k = 0; k < 4; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; d_rcc[k] <= u_rc; end d_ubq <= u_ub; d_uaq <= u_ua; d_ucq <= u_uc; d_st <= u_st; d_sz <= u_sz; d_w0i <= u_w0i; end
+    if (~stall_c[3]) begin for (int k = 0; k < 4; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; d_rcc[k] <= u_rc; end d_ubq <= u_ub; d_uaq <= u_ua; d_ucq <= u_uc; d_st <= u_st; d_sz <= u_sz; d_w0i <= u_w0i; d_w0ic <= u_w0i; end
     if (~stall_c[4]) d_immg <= (u_imm & {32{u_bimm}}) | (u_tgt & {32{u_pcimm}});
     if (~stall_c[5]) d_xc <= u_xc;
     if (rst | flush) begin d_v <= 1'b0; d_w0 <= 1'b0; d_wt <= 1'b0; d_ld <= 1'b0; end
-    else if (~stall_c[3]) begin d_v <= u_v; d_w0 <= u_w0; d_wt <= u_wt; d_ld <= u_ld; end
+    else if (~stall_c[3]) begin d_v <= u_v; d_w0 <= u_w0; d_wt <= u_wt; d_ld <= u_ld; d_sec <= u_sec; end
     if (~stall_c[5]) begin d_ts <= u_ts; d_tgt <= u_tgt; d_pc4 <= u_pc4; end
     if (rst | flush) d_br <= 1'b0; else if (~stall_c[3]) d_br <= u_br & u_v;
     if (~stall_c[3]) begin d_nbt <= u_bt & ~u_dly; d_nbf <= u_bf & ~u_dly; d_dun <= u_dly & ~u_ind & ~u_bt & ~u_bf; d_dbt <= u_bt & u_dly; d_dbf <= u_bf & u_dly; d_wpr <= u_wpr; d_ind <= u_ind; d_rts <= u_rts; end
@@ -88,11 +89,11 @@ module bu2_rr
   // ---- branches: a relative one (and RTS) is resolved at RR (T is final there: the T hazard has waited), a register-indirect one (JMP / JSR) at X (its target is operand a).
   //      A taken branch without delay slot redirects at once; one with a delay slot redirects when the slot issues. The redirect is a register (three copies): the micro-ops behind
   //      the branch (and behind its slot) are killed by it (flush) in the clock after.
-  logic [31:0] pr_q; logic slot_pend, x_ind;
+  logic slot_pend, x_ind;
   wire  tkc     = (d_nbt & sr_t) | (d_nbf & ~sr_t) | d_dun | (d_dbt & sr_t) | (d_dbf & ~sr_t);       // the relative / RTS branch in RR is taken (T is final: the T hazard has waited)
   wire  rel_tk  = issue & d_br & tkc;
   wire  fire_g  = (d_nbt & sr_t) | (d_nbf & ~sr_t) | slot_pend | x_ind;                              // (non-delayed taken) | the slot of a delayed branch is next
-  wire  fire    = issue & fire_g;
+  wire  fire    = issue & ~d_sec & fire_g;   // (the PR write of BSR / JSR sits between the branch and its slot: it is not the slot)
   (* dont_merge, preserve *) logic [2:0] rvc;
   assign redir_vv = rvc;
   always_ff @(posedge clk) begin
@@ -102,8 +103,7 @@ module bu2_rr
       if (fire | flush) slot_pend <= 1'b0; else if (issue & ((d_dun) | (d_dbt & sr_t) | (d_dbf & ~sr_t)) | x_ind) slot_pend <= 1'b1;
       x_ind <= issue & d_br & d_ind & ~flush;
     end
-    if (rel_tk) redir_pc <= d_rts ? pr_q : d_tgt; else if (x_ind) redir_pc <= opa;
-    if (issue & d_wpr & d_br) pr_q <= d_pc4;
+    if (rel_tk) redir_pc <= d_tgt; else if (x_ind) redir_pc <= opa;
   end
   // ---- T: x_wt / x_ts go to bu2_tflag (select and update in M1)
   always_ff @(posedge clk) begin

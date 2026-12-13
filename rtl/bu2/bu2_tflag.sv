@@ -9,9 +9,10 @@ module bu2_tflag
   input  logic        t_c, o_ax31, o_bx31, o_a31, o_a0, alo1,     // flags registered at the end of X
   input  logic [3:0]  eqb, tstb, azb,
   input  logic        s31,                                        // res_s[31] of the micro-op in M1 (registered)
-  output logic        sr_t,
+  output logic        sr_t, sr_tb,                            // T, and a copy for the branch logic (fewer loads on the nets that reach the redirect)
   output logic        m1_wt_o                                     // a T writer is in M1 / M2 (for the decoder's hazard flags)
 );
+  (* dont_merge, preserve *) logic sr_tb_r;
   logic m1_wt, m2_wt; logic [TSW-1:0] m1_ts; logic [6:0] q;
   wire  tv = (o_ax31 == o_bx31) & (s31 != o_ax31);
   always_ff @(posedge clk) begin
@@ -24,7 +25,8 @@ module bu2_tflag
     q[4] <= m1_ts[10] & (&tstb);
     q[5] <= m1_ts[8] & ~o_a31 & ~(&azb);
     q[6] <= m1_ts[3] & azb[3] & azb[2] & azb[1] & alo1;
-    if (rst) sr_t <= 1'b0; else if (m2_wt) sr_t <= |q;
+    if (rst) begin sr_t <= 1'b0; sr_tb_r <= 1'b0; end else if (m2_wt) begin sr_t <= |q; sr_tb_r <= |q; end
   end
+  assign sr_tb = sr_tb_r;
   assign m1_wt_o = m1_wt;
 endmodule

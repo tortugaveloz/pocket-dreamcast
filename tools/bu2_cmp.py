@@ -79,13 +79,22 @@ def gen7(R, n, step):
     def pcop():
         k = R.randrange(3); dn = R.randrange(8); d = R.randrange(24)
         return [('w', [0xD000, 0x9000, 0xC700][k] | (dn << 8 if k < 2 else 0) | d)]
+    def sysop():
+        k = R.randrange(6); d = R.randrange(8); bn = 8 + R.randrange(4); sz = R.randrange(3)
+        if k == 0: return [('w', 0x002A | d << 8)]                                                   # STS PR,Rd
+        if k == 1: return [('w', 0x0012 | d << 8)]                                                   # STC GBR,Rd
+        if k == 2: return [('w', 0x401E | bn << 8)] + [('w', 0xC400 | (sz << 8) | R.randrange(16))]  # LDC Rb,GBR ; MOV.x @(disp,GBR),R0
+        if k == 3: return [('w', 0x401E | bn << 8)] + [('w', 0xC000 | (sz << 8) | R.randrange(16))]  # LDC Rb,GBR ; MOV.x R0,@(disp,GBR)
+        if k == 4: return [('w', 0x4013 | bn << 8)] + basereset(bn - 8)                               # STC.L GBR,@-Rb
+        return [('w', 0x402A | R.randrange(8) << 8 | 0), ('w', 0x4022 | bn << 8)] + basereset(bn - 8) if False else [('w', 0x002A | 14 << 8), ('w', 0x402A | d << 8), ('w', 0x002A | R.randrange(8) << 8), ('w', 0x402A | 14 << 8)]   # save PR, LDS Rd,PR, STS PR,Rx, restore
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
+        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
         if k == 'alu': items += alu(R.randrange(1, 6))
         elif k == 'st': items += storeop()
         elif k == 'ld': items += loadop()
         elif k == 'pc': items += pcop()
         elif k == 'mod': items += modop()
+        elif k == 'sys': items += sysop()
         elif k == 'reset': items += basereset(R.randrange(4))
         elif k == 'fwd':
             L = lab(); items += cmpop() + [('br', R.choice([0x8900, 0x8B00]), L, 'cc')] + alu(R.randrange(1, 5)) + [('lab', L)]
