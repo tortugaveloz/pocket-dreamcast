@@ -260,7 +260,7 @@ for r, c in PART: o.append('      %s <= %s;' % (r, orl(c)))
 o.append('    end')
 o.append('  end')
 o.append('  // ---- stage B: group flags = OR of the partials')
-o.append('  logic b_seqc; (* dont_merge, preserve *) logic [4:0] b_sa, b_sb, b_sc, b_sa1, b_sb1, b_sc1; logic b_v, b_unk, b_pneq; logic [15:0] b_ir; logic [31:0] b_pc4, b_rel;')
+o.append('  logic [4:0] b_spa, b_spb, b_spc, b_spw; logic b_seqc; (* dont_merge, preserve *) logic [4:0] b_sa, b_sb, b_sc, b_sa1, b_sb1, b_sc1; logic b_v, b_unk, b_pneq; logic [15:0] b_ir; logic [31:0] b_pc4, b_rel;')
 o.append('  always_ff @(posedge clk) begin')
 o.append("    if (rst | flush) b_v <= 1'b0; else if (adv_b) b_v <= p_v;")
 o.append('    if (adv_b) begin')
@@ -268,6 +268,19 @@ o.append("      b_pneq <= (p_ir[11:8] == p_ir[7:4]); b_ir <= p_ir; b_pc4 <= p_pc
 for t, regs in ORB: o.append('      %s <= %s;' % (t, ' | '.join(regs)))
 GR = {t: '(' + ' | '.join(regs) + ')' for t, regs in ORB}
 GP = {t: regs for t, regs in ORB}
+SPEC = {'a': {'p': 24, 'g': 25, 'S': 29, 'C': 30, 'V': 31}, 'b': {'p': 24, 'g': 25, 'q': 26, 'h': 27, 'S': 29, 'C': 30, 'V': 31}, 'c': {'p': 24, 'g': 25, 'q': 26, 'h': 27, 'S': 29, 'C': 30, 'V': 31}}
+for _k, _d in SPEC.items():
+    _bits = []
+    for _i in range(5):
+        _terms = [GR['g_s%s%s' % (_k, _L)] for _L, _v in _d.items() if (_v >> _i) & 1]
+        _bits.append(' | '.join(_terms) if _terms else "1'b0")
+    o.append("      b_sp%s <= {%s};            // the constant index of the rarely used sources (PR, GBR, MAC, SSR, SPC, VBR): one OR per bit, no multiplexer behind the register" % (_k, ', '.join('(' + _b + ')' for _b in reversed(_bits))))
+_SW = {'wpr': 24, 'wgb': 25, 'wq': 26, 'wh': 27, 'wtm': 28, 'wS': 29, 'wC': 30, 'wV': 31}
+_wb = []
+for _i in range(5):
+    _terms = [GR['g_' + _n] for _n, _v in _SW.items() if (_v >> _i) & 1]
+    _wb.append('(' + ' | '.join(_terms) + ')')
+o.append("      b_spw <= {%s};            // the constant destination index" % ', '.join(reversed(_wb)))
 o.append("      b_unk <= p_v & ~%s;                      // not one of the patterns: illegal instruction" % GR['g_known'])
 def dist(t, field):      # (OR of partials) & field, as an OR of (partial & field): the AND is distributed so that the cone is two LUT levels
     return ' | '.join('({5{%s}} & %s)' % (r, field) for r in GP[t])
@@ -330,18 +343,19 @@ o.append("    u_rc  <= b_sc;")
 o.append('    u_st <= b_v & g_st; u_sz <= {g_sz2, g_sz1};')
 o.append("    u_ra  <= b_sa;")
 o.append("    u_rb  <= b_sb;")
-o.append("    u_w0i <= ({5{g_wn}} & pn) | ({5{g_w00}} & {1'b0, ~rbk, 3'b000}) | ({5{g_wpr}} & 5'd24) | ({5{g_wgb}} & 5'd25) | ({5{g_wq}} & 5'd26) | ({5{g_wh}} & 5'd27) | ({5{g_wtm}} & 5'd28)" + ''.join(" | ({5{g_w%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_wB}} & {2'b00, rbk, b_ir[6:4]});")
+o.append("    u_w0i <= ({5{g_wn}} & pn) | ({5{g_w00}} & {1'b0, ~rbk, 3'b000}) | ({5{g_wB}} & {2'b00, rbk, b_ir[6:4]}) | b_spw;")
 o.append("    u_late <= g_late; u_bimm <= g_bimm; u_rt <= g_rt;")
-o.append("    u_imm <= ({32{g_isx8}} & {{24{b_ir[7]}}, b_ir[7:0]}) | ({32{g_izx8}} & {24'd0, b_ir[7:0]}) | ({32{g_im1}} & 32'hFFFFFFFF) | ({32{g_id1}} & {28'd0, b_ir[3:0]}) | ({32{g_id2}} & {27'd0, b_ir[3:0], 1'b0}) | ({32{g_id4}} & {26'd0, b_ir[3:0], 2'b00}) | ({32{g_in1}} & 32'hFFFFFFFF) | ({32{g_in2}} & 32'hFFFFFFFE) | ({32{g_in4}} & 32'hFFFFFFFC) | ({32{g_iz2}} & {23'd0, b_ir[7:0], 1'b0}) | ({32{g_iz4}} & {22'd0, b_ir[7:0], 2'b00});")
+IMM_EXPR = """({32{g_isx8}} & {{24{b_ir[7]}}, b_ir[7:0]}) | ({32{g_izx8}} & {24'd0, b_ir[7:0]}) | ({32{g_im1}} & 32'hFFFFFFFF) | ({32{g_id1}} & {28'd0, b_ir[3:0]}) | ({32{g_id2}} & {27'd0, b_ir[3:0], 1'b0}) | ({32{g_id4}} & {26'd0, b_ir[3:0], 2'b00}) | ({32{g_in1}} & 32'hFFFFFFFF) | ({32{g_in2}} & 32'hFFFFFFFE) | ({32{g_in4}} & 32'hFFFFFFFC) | ({32{g_iz2}} & {23'd0, b_ir[7:0], 1'b0}) | ({32{g_iz4}} & {22'd0, b_ir[7:0], 2'b00})"""
+o.append("    u_imm <= b_imm;")
 o.append('    u_xc <= b_xc; u_ts <= b_ts;')
 o.append('    u_br <= g_br; u_bt <= g_brbt; u_bf <= g_brbf; u_dly <= g_brdly; u_wpr <= g_brwpr; u_ind <= g_brind; u_rts <= g_brrts;')
-o.append('    u_tgt <= b_pc4 + b_rel; u_pc4 <= b_pc4; u_pcimm <= g_pcimm;')
+o.append('    u_tgt <= b_tgt; u_pc4 <= b_pc4; u_pcimm <= g_pcimm;')
 o.append('  end')
 o.append('endmodule')
 
 import re as _re
-NAMES = set(); WID = {'b_ir': 16, 'b_pc4': 32, 'b_rel': 32, 'b_xc': 'XCW', 'b_ts': 'TSW'}
-RX = _re.compile(r'\b(g_[A-Za-z0-9_]+|b_v|b_unk|b_ir|b_pc4|b_rel|b_xc|b_ts|b_seqc|b_pneq)\b')
+NAMES = set(); WID = {'b_imm': 32, 'b_tgt': 32, 'b_spw': 5, 'b_ir': 16, 'b_pc4': 32, 'b_rel': 32, 'b_xc': 'XCW', 'b_ts': 'TSW'}
+RX = _re.compile(r'\b(g_[A-Za-z0-9_]+|b_imm|b_tgt|b_spw|b_v|b_unk|b_ir|b_pc4|b_rel|b_xc|b_ts|b_seqc|b_pneq)\b')
 for i in range(C_START, len(o)):
     for m in RX.finditer(o[i]): NAMES.add(m.group(1))
 SRC = _re.compile(r'\b(b_s[abc]1?)\b')
@@ -350,6 +364,7 @@ for i in range(C_START, len(o)):
     for m in SRC.finditer(o[i]): SRCN.add(m.group(1))
 for i in range(C_START, len(o)):
     o[i] = RX.sub(r'\1_2', o[i]); o[i] = SRC.sub(r'\1_2', o[i])
+COMP = {'b_imm': IMM_EXPR, 'b_tgt': 'b_pc4 + b_rel'}
 decl = ['  // ---- stage B2: the registers stage C reads (a copy of stage B) and the resolved source indices']
 for nme in sorted(NAMES):
     if nme == 'b_v': continue
@@ -365,12 +380,12 @@ decl.append("    if (rst | flush) b_v_2 <= 1'b0; else if (adv_b) b_v_2 <= b_v;")
 decl.append('    if (adv_b) begin')
 for nme in sorted(NAMES):
     if nme == 'b_v': continue
-    decl.append('      %s_2 <= %s;' % (nme, nme))
+    decl.append('      %s_2 <= %s;' % (nme, COMP.get(nme, nme)))
 for nm in sorted(SRCN):
     k = nm[3]
-    if k == 'a': e = "({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sap}} & 5'd24) | ({5{g_sag}} & 5'd25)" + ''.join(" | ({5{g_sa%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]})"
-    elif k == 'b': e = "({5{g_sbn}} & bpn) | ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbp}} & 5'd24) | ({5{g_sbg}} & 5'd25) | ({5{g_sbq}} & 5'd26) | ({5{g_sbh}} & 5'd27)" + ''.join(" | ({5{g_sb%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]})"
-    else: e = "({5{g_scq}} & 5'd26) | ({5{g_sch}} & 5'd27) | ({5{g_scm}} & bpm) | ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scp}} & 5'd24) | ({5{g_scg}} & 5'd25)" + ''.join(" | ({5{g_sc%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]})"
+    if k == 'a': e = "({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]}) | b_spa"
+    elif k == 'b': e = "({5{g_sbn}} & bpn) | ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]}) | b_spb"
+    else: e = "({5{g_scm}} & bpm) | ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]}) | b_spc"
     decl.append('      %s_2 <= %s;' % (nm, e))
 decl.append('    end')
 decl.append('  end')
