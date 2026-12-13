@@ -1,0 +1,79 @@
+// Register read / issue stage of the incremental 200 MHz SH-4 (ALU class only: the only wait is the dependent instruction directly behind its producer, one clock).
+//   u_*  : the micro-op in decode stage B (the candidate that moves into RR when RR does not stall); d_* : the micro-op in RR.
+//   One bypass source: the result register m1_r (the producer is in M1). Results are written to the register file at the END of M1 (data m1_r), so a producer older than that is read from
+//   the register file; a producer directly in front (in X when the consumer is in RR) makes the consumer wait one clock.
+//   Flags (registers, one clock ahead): f0 = wait (stall_q), f1 = take m1_r, frf = take the register file. Both come from the decoder at the entry of stage B (registered compares of the
+//   source fields in stage A with the destinations in stage B (adjacent: f0) and in RR (two in front: f1)).  While RR waits the producer moves on: f1 <= f0.
+//   Each operand is ONE LUT level behind its flag registers: opa = f1 & m1 | frf & rfa; opb = f1 & m1 | frf & rfb | imm.
+module bu2_rr
+  import bu2_pkg::*;
+(
+  input  logic        clk, rst,
+  input  logic        flush,                      // kills d and everything behind (a register of the caller)
+  output logic        stall_q,
+  output logic [5:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
+  // candidate (decode stage B)
+  input  logic        u_v, u_ua, u_ub, u_w0, u_bimm, u_adja, u_adjb, u_m1a, u_m1b,
+  output logic        d_w0_o, output logic [4:0] d_w0i_o,
+  input  logic [4:0]  u_ra, u_rb, u_w0i,
+  input  logic [31:0] u_imm,
+  input  logic [XCW-1:0] u_xc,
+  // result of the micro-op in M1
+  input  logic [31:0] m1_r,
+  // X stage inputs
+  output logic        x_v,
+  output logic [31:0] opa, opb, output logic x_cin,
+  output logic [XCW-1:0] x_xc,
+  // register file write (end of M1)
+  output logic        wb_we, output logic [4:0] wb_wi
+);
+  // ---- RR stage registers (enable: no stall)
+  logic        d_v, d_w0; logic [4:0] d_w0i; (* dont_merge, preserve *) logic [3:0][4:0] d_rac, d_rbc; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
+  // ---- scoreboard: destinations issued 1 / 2 clocks ago (X, M1)
+  logic        sx_w, s1_w; logic [4:0] sx_i, s1_i;
+  (* dont_merge, preserve *) logic [5:0] sc;
+  assign stall_c = sc;
+  wire         issue = d_v & ~stall_q;
+  always_ff @(posedge clk) begin
+    if (rst) sx_w <= 1'b0; else sx_w <= issue & d_w0 & ~flush;       // (a flush kills the micro-op in RR; the older ones stay)
+    if (rst) s1_w <= 1'b0; else s1_w <= sx_w;
+    sx_i <= d_w0i; s1_i <= sx_i;
+  end
+  // ---- fresh hazard flags of the candidate (it enters RR at the end of this clock when ~stall_q): producers at RR time are d (in X: stall), X (in M1: bypass)
+  function automatic logic eq5(input logic [4:0] a, input logic [4:0] b); eq5 = ((a[2:0] == b[2:0]) & (a[4:3] == b[4:3])); endfunction
+  assign d_w0_o = d_w0; assign d_w0i_o = d_w0i;
+  logic fa0, fb0;                               // wait: the producer is in X
+  (* dont_merge, preserve *) logic [3:0] fa1, fb1, fa_rf, fb_rf;      // take m1_r / take the register file; four copies each (8 data bits per copy)
+  wire  stall_nx = ~stall_q & (u_adja | u_adjb);        // (the adjacency flags are registers: compared at the entry of stage B)
+  always_ff @(posedge clk) begin
+    if (rst | flush) begin stall_q <= 1'b0; sc <= 6'b0; end
+    else begin stall_q <= stall_nx; sc <= {6{stall_nx}}; end
+    if (stall_q) begin                                       // RR waits: the producer moves on
+      fa0 <= 1'b0; fa1 <= {4{fa0}}; fa_rf <= {4{~fa0}};                      // (what was in M1 is in the register file now)
+      fb0 <= 1'b0; fb1 <= {4{fb0}}; fb_rf <= {4{~fb0 & ~d_xc[XC_BIMM]}};
+    end else begin                                           // a new micro-op enters RR
+      fa0 <= u_adja; fa1 <= {4{u_m1a & ~u_adja}}; fa_rf <= {4{~(u_adja | u_m1a)}};
+      fb0 <= u_adjb; fb1 <= {4{u_m1b & ~u_adjb}}; fb_rf <= {4{~(u_adjb | u_m1b) & ~u_xc[XC_BIMM]}};
+    end
+  end
+  always_ff @(posedge clk) begin
+    if (~stall_c[3]) begin for (int k = 0; k < 4; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; end d_w0i <= u_w0i; end
+    if (~stall_c[4]) d_immg <= u_imm & {32{u_bimm}};
+    if (~stall_c[5]) d_xc <= u_xc;
+    if (rst | flush) begin d_v <= 1'b0; d_w0 <= 1'b0; end
+    else if (~stall_c[3]) begin d_v <= u_v; d_w0 <= u_w0; end
+  end
+  // ---- register file: read at the RR indices, one write port at the end of M1
+  logic [31:0] rfa_q, rfb_q;
+  bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .ra_data(rfa_q), .rb_data(rfb_q), .we(s1_w), .wi(s1_i), .wd(m1_r));
+  assign wb_we = s1_w; assign wb_wi = s1_i;
+  always_ff @(posedge clk) begin
+    for (int k = 0; k < 4; k++) begin
+      opa[8*k +: 8] <= ({8{fa1[k]}} & m1_r[8*k +: 8]) | ({8{fa_rf[k]}} & rfa_q[8*k +: 8]);
+      opb[8*k +: 8] <= ({8{fb1[k]}} & m1_r[8*k +: 8]) | ({8{fb_rf[k]}} & rfb_q[8*k +: 8]) | d_immg[8*k +: 8];
+    end
+    x_cin <= d_xc[XC_CIN1];
+    x_xc <= d_xc;
+    if (rst) x_v <= 1'b0; else x_v <= issue & ~flush;
+  end
+endmodule

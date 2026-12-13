@@ -17,5 +17,5 @@ module bu2_front #(parameter int ISETB = 8) (
   bu2_ifq #(.ISETB(ISETB)) u_if (.clk, .rst, .redir_vv, .redir_pc, .dq_v, .dq_ir, .dq_pc, .dq_pop(adv), .rd_req, .rd_addr, .rd_ready, .rd_valid, .rd_data, .rd_last);
   logic [31:0] a_pc;
   always_ff @(posedge clk) if (adv) begin a_pc <= dq_pc; u_pc <= a_pc; end
-  bu2_dec dec (.clk, .rst, .adv, .flush(redir_vv[1]), .ir(dq_ir), .ir_v(dq_v), .u_v, .u_ra, .u_rb, .u_w0i, .u_ua, .u_ub, .u_w0, .u_late, .u_bimm, .u_wt, .u_rt, .u_unk, .u_imm, .u_xc, .u_ts);
+  bu2_dec dec (.clk, .rst, .adv_a(adv), .adv_b(adv), .flush(redir_vv[1]), .ir(dq_ir), .ir_v(dq_v), .u_v, .u_ra, .u_rb, .u_w0i, .u_ua, .u_ub, .u_w0, .u_late, .u_bimm, .u_wt, .u_rt, .u_unk, .u_imm, .u_xc, .u_ts);
 endmodule
