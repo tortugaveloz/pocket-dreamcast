@@ -17,6 +17,7 @@ module bu2_rr
   output logic [2:0]  redir_vv, output logic [31:0] redir_pc,          // the redirect of the fetch (three copies of one register)
   input  logic        u_uc, u_st, u_adjc, u_m1c, input logic [1:0] u_sz, input logic [4:0] u_rc,
   output logic        x_st, output logic [1:0] x_sz, output logic [31:0] opc,
+  input  logic        seq_nx,                     // the front waits one clock: the decoder re-emits the instruction in stage C (second micro-op)
   input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_adja, u_adjb, u_m1a, u_m1b, u_m2a, u_m2b, u_m3a, u_m3b, u_m2c, u_m3c, u_wp11, u_wp13, u_wp2, u_wp3, u_ld, u_pcimm,
   input  logic [TSW-1:0] u_ts,
   output logic        d_w0_o, d_wt_o, d_ld_o, x_w0_o, x_ld_o, m1_w0_o, m1_ld_o, output logic [4:0] d_w0i_o, x_w0i_o, m1_w0i_o,
@@ -61,7 +62,7 @@ module bu2_rr
   wire  xadd = x_xc[XC_ADD];
   always_ff @(posedge clk) begin
     if (rst | flush) begin stall_q <= 1'b0; sc <= 6'b0; rem_q <= 2'd0; end
-    else begin stall_q <= stall_nx; sc <= {6{stall_nx}}; rem_q <= stall_q ? (rem_q - {1'b0, rem_q != 2'd0}) : (u_wp13 ? 2'd2 : u_wp2 ? 2'd1 : 2'd0); end
+    else begin stall_q <= stall_nx; sc <= {{4{stall_nx}}, {2{stall_nx | seq_nx}}}; rem_q <= stall_q ? (rem_q - {1'b0, rem_q != 2'd0}) : (u_wp13 ? 2'd2 : u_wp2 ? 2'd1 : 2'd0); end
     if (stall_q) begin                                       // RR waits: the producers move on (m3 has been written to the register file)
       fa0 <= 1'b0; fa1s <= {4{fa0 & xadd}}; fa1o <= {4{fa0 & ~xadd}}; fa2 <= {4{fa1s[0] | fa1o[0]}}; fa3 <= fa2; fa_rf <= {4{~(fa0 | fa1s[0] | fa1o[0] | fa2[0]) & d_uaq}};
       fb0 <= 1'b0; fb1s <= {4{fb0 & xadd}}; fb1o <= {4{fb0 & ~xadd}}; fb2 <= {4{fb1s[0] | fb1o[0]}}; fb3 <= fb2; fb_rf <= {4{~(fb0 | fb1s[0] | fb1o[0] | fb2[0]) & ~d_xc[XC_BIMM] & d_ubq}};

@@ -46,6 +46,7 @@ int main(int argc, char** argv) {
     if (!busy && top->rd_req && top->rd_ready) { busy = 1; beat = 0; baddr = top->rd_addr; wait = rlat; }
     if (top->dr_req) { uint32_t a = top->dr_addr & (MEMSZ - 1) & ~3u; memcpy(&rd_reg, &mem[a], 4); }
     if (top->dw_req) { uint32_t a = top->dw_addr & (MEMSZ - 1); int n = 1 << top->dw_size; for (int i = 0; i < n; i++) mem[(a + i) & (MEMSZ - 1)] = (top->dw_data >> (8 * i)) & 0xff; }
+    if (getenv("CDBG")) printf("c%llu a=%x b=%x u=%x fl=%02x\n", (unsigned long long)cyc, top->dbg_a, top->dbg_b, top->dbg_u, top->dbg_fl);
     if (getenv("RDBG") && top->dbg_redir) printf("X redirect %08x pr=%08x\n", top->dbg_rpc, top->dbg_pr);
     if (top->wb_we) printf("W %u %08x %u\n", (unsigned)top->wb_wi, top->wb_wd, (unsigned)top->dbg_sn_w);
     if (top->dbg_ret) { printf("R %08x %u\n", top->dbg_pc, (unsigned)top->dbg_sn_r); retired++; }

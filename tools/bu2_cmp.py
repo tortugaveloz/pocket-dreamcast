@@ -53,8 +53,15 @@ def gen7(R, n, step):
         a, b = R.randrange(13), R.randrange(13)
         return [('w', R.choice([0x3000, 0x3002, 0x3003, 0x3006, 0x3007, 0x2008, 0x200C]) | a << 8 | b << 4)]
     subs = []
+    def basereset(i):
+        rn = 8 + i
+        return [('w', 0xE000 | rn << 8 | 0x50), ('w', 0x4028 | rn << 8), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | (i * 0x20))]
     if step >= 8:
-        for i in range(4): items += [('w', 0xE000 | (8 + i) << 8 | 0x50), ('w', 0x4028 | (8 + i) << 8), ('w', 0x7000 | (8 + i) << 8 | 0x40 * i // 4 * 0 + (i * 0x20))]
+        for i in range(4): items += basereset(i)
+    def modop():
+        sz = R.choice([0, 1, 2, 2, 2]); bn = 8 + R.randrange(4); dm = R.randrange(8)
+        op = [('w', 0x6004 | sz | dm << 8 | bn << 4)] if R.random() < 0.5 else [('w', 0x2004 | sz | bn << 8 | dm << 4)]
+        return op + (basereset(bn - 8) if sz < 2 else [])
     def storeop():
         sz = R.randrange(3); bn = 8 + R.randrange(4); dm = R.randrange(8)
         k = R.choice(['p', 'p', 'r0', 'd'])
@@ -73,11 +80,13 @@ def gen7(R, n, step):
         k = R.randrange(3); dn = R.randrange(8); d = R.randrange(24)
         return [('w', [0xD000, 0x9000, 0xC700][k] | (dn << 8 if k < 2 else 0) | d)]
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
+        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
         if k == 'alu': items += alu(R.randrange(1, 6))
         elif k == 'st': items += storeop()
         elif k == 'ld': items += loadop()
         elif k == 'pc': items += pcop()
+        elif k == 'mod': items += modop()
+        elif k == 'reset': items += basereset(R.randrange(4))
         elif k == 'fwd':
             L = lab(); items += cmpop() + [('br', R.choice([0x8900, 0x8B00]), L, 'cc')] + alu(R.randrange(1, 5)) + [('lab', L)]
         elif k == 'fwdd':
