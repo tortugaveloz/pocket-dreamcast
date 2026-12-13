@@ -77,6 +77,8 @@ class ISS:
             if op == 0x0048: self.S = 0; return
             if op == 0x0058: self.S = 1; return
             if op == 0x0009: return
+            if (op & 0xF0FF) == 0x00C3: self.wr(r[n], 4, r[0]); return              # MOVCA.L R0,@Rn
+            if (op & 0xF0FF) in (0x0083, 0x00A3, 0x00B3): return                      # PREF @Rn, OCBP @Rn, OCBWB @Rn (no effect on the architectural state)
             if op == 0x0019: self.M = self.Q = self.T = 0; return
             if (op & 0xF0FF) == 0x0029: r[n] = self.T; return
             if (op & 0xF0FF) == 0x000A: r[n] = self.mach; return

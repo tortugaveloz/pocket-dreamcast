@@ -130,6 +130,11 @@ E(15, 'DIV1',  '0011nnnnmmmm0100', a='n', b='m', w='n', xc=['add', 'div'], wt=1,
 # ---- step 16: read-modify-write bytes at @(R0,GBR): three micro-ops: LD.B tmp(28), @(R0,GBR) ; tmp = tmp op #imm (TST.B: T = (tmp & #imm) == 0, no third) ; ST.B tmp, @(R0,GBR)
 for nm, pat, k in [('ANDBG', '11001101', 'and'), ('ORBG', '11001111', 'or'), ('XORBG', '11001110', 'xor'), ('TSTBG', '11001100', 'tst')]:
     E(16, nm, pat + 'iiiiiiii', a='g', b='0', w='t', ld=1, sz=0, rmw=k, imm='zx8', xc=['add'])
+# ---- step 17: MOVCA.L R0,@Rn (a store of the write-through cache), PREF / OCBP / OCBWB @Rn (no effect; the source register is read)
+E(17, 'MOVCA', '0000nnnn11000011', a='n', c='0', st=1, sz=2, xc=['add'])
+E(17, 'PREF',  '0000nnnn10000011', a='n')
+E(17, 'OCBP',  '0000nnnn10100011', a='n')
+E(17, 'OCBWB', '0000nnnn10110011', a='n')
 T = [e for e in T if e['step'] <= maxstep]
 if maxstep >= 12:
     for e in T:
