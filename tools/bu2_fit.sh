@@ -8,7 +8,7 @@ S=${DC_SCRATCH:-/tmp/pocket-dreamcast}/bu2; OUT=${BU2_OUT:-$T/study/bu2}/$tag; m
 export LM_LICENSE_FILE=${LM_LICENSE_FILE:-$HOME/LR-217485_License.dat}
 Q=${QB:-$HOME/altera_std/quartus/bin}
 SRCDIR=$S/src_$tag; rm -rf $SRCDIR; mkdir -p $SRCDIR
-cp $T/rtl/bu2/*.sv $SRCDIR/; for f in $BU2_EXTRA; do cp $f $SRCDIR/; done
+cp ${BU2_SRC:-$T/rtl/bu2}/*.sv $SRCDIR/; for f in $BU2_EXTRA; do cp $f $SRCDIR/; done
 modf=$(grep -l "^module $top\b" $SRCDIR/*.sv | head -1)
 python3 $T/tools/bu_wrap.py $top $modf $SRCDIR/${top}_top.sv || exit 1
 tp=${top}_top

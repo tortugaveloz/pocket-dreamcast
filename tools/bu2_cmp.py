@@ -62,10 +62,22 @@ def gen7(R, n, step):
         if k == 'r0': return [('w', 0xE000 | R.randrange(16) * 4), ('w', 0x0004 | sz | bn << 8 | dm << 4)]
         if sz == 2: return [('w', 0x1000 | bn << 8 | dm << 4 | R.randrange(16))]
         return [('w', 0x8000 | (sz << 8) | bn << 4 | R.randrange(16 >> sz))]
+    def loadop():
+        sz = R.randrange(3); bm = 8 + R.randrange(4); dn = R.randrange(8)
+        k = R.choice(['p', 'p', 'r0', 'd'])
+        if k == 'p': return [('w', 0x6000 | dn << 8 | bm << 4 | sz)]
+        if k == 'r0': return [('w', 0xE000 | R.randrange(16) * 4), ('w', 0x000C | sz | dn << 8 | bm << 4)]
+        if sz == 2: return [('w', 0x5000 | dn << 8 | bm << 4 | R.randrange(16))]
+        return [('w', 0x8400 | (sz << 8) | bm << 4 | R.randrange(16 >> sz))]
+    def pcop():
+        k = R.randrange(3); dn = R.randrange(8); d = R.randrange(24)
+        return [('w', [0xD000, 0x9000, 0xC700][k] | (dn << 8 if k < 2 else 0) | d)]
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
+        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
         if k == 'alu': items += alu(R.randrange(1, 6))
         elif k == 'st': items += storeop()
+        elif k == 'ld': items += loadop()
+        elif k == 'pc': items += pcop()
         elif k == 'fwd':
             L = lab(); items += cmpop() + [('br', R.choice([0x8900, 0x8B00]), L, 'cc')] + alu(R.randrange(1, 5)) + [('lab', L)]
         elif k == 'fwdd':
@@ -115,9 +127,12 @@ for seed in range(s0, s1 + 1):
     open(binf, 'wb').write(b''.join(c.to_bytes(2, 'little') for c in code) + b'\x09\x00' * 64)
     iss = ISS(); iss.mem[BASE:BASE + len(code) * 2 + 128] = open(binf, 'rb').read(); iss.pc = BASE
     nreal = N
-    exp = []
+    exp = []; wlog = []
+    _wr = iss.wr
+    def _wr2(a, n, v): wlog.append((len(exp), a, n, v)); _wr(a, n, v)
+    iss.wr = _wr2
     try:
-        while len(exp) < N:
+        while len(exp) < N + 40:
             pc = iss.pc; op = iss.rd(pc, 2); iss.pc = (pc + 2) & 0xFFFFFFFF
             dly = iss.exec(op, pc); exp.append((pc, list(iss.r), iss.T))
             if dly is not None:
@@ -126,24 +141,34 @@ for seed in range(s0, s1 + 1):
     except Halt as h:
         print('seed', seed, 'ISS halted', h); fails += 1; continue
     env = dict(os.environ, DUMP=d + '/mem.bin')
-    p = subprocess.run([tb, binf, '+base=%x' % BASE, '+n=%d' % N] + extra, capture_output=True, text=True, env=env)
-    regs = [0] * 32; k = 0; bad = None
+    # the RTL has already executed the stores of the few micro-ops behind the last retired one: stop at an instruction number with no store in the next 8
+    Ne = N
+    while any(Ne - 1 <= w[0] < Ne + 8 for w in wlog) and Ne < N + 30: Ne += 1
+    exp = exp[:Ne]
+    p = subprocess.run([tb, binf, '+base=%x' % BASE, '+n=%d' % Ne] + extra, capture_output=True, text=True, env=env)
+    regs = [0] * 32; k = 0; bad = None; pend = []
     for l in p.stdout.split('\n'):
         t = l.split()
         if not t: continue
-        if t[0] == 'W': regs[int(t[1])] = int(t[2], 16)
+        if t[0] == 'W': pend.append((int(t[3]), int(t[1]), int(t[2], 16)))
         elif t[0] == 'R':
-            if k >= N: break
+            sn = int(t[2])
+            while pend and pend[0][0] <= sn: _, wi, wv = pend.pop(0); regs[wi] = wv
+            if k >= Ne: break
             pc = int(t[1], 16); epc, er, et = exp[k]
             arch = [regs[8 + i] for i in range(8)] + [regs[16 + i] for i in range(8)]
             if pc != epc or arch != er:
                 bad = (k, '%x' % pc, '%x' % epc, [(i, '%08x' % arch[i], '%08x' % er[i]) for i in range(16) if arch[i] != er[i]][:3]); break
             k += 1
-    if bad is None and k == N and step >= 8:
-        exp_mem = bytes(iss.mem[0x500000:0x500400]); got = open(d + '/mem.bin', 'rb').read()
+    if bad is None and k == Ne and step >= 8:
+        exp_mem = bytearray(0x400)
+        for (wi, wa, wn, wv) in wlog:
+            if wi < Ne and 0x500000 <= (wa & 0x1FFFFFFF) < 0x500400:
+                for q in range(wn): exp_mem[(wa & 0x1FFFFFFF) - 0x500000 + q] = (wv >> (8 * q)) & 255
+        exp_mem = bytes(exp_mem); got = open(d + '/mem.bin', 'rb').read()
         if exp_mem != got: bad = ('memory differs at', [hex(i) for i in range(0x400) if exp_mem[i] != got[i]][:4])
-    if bad is None and k == N: pass
-    elif bad is None: bad = ('only %d of %d retired' % (k, N), p.stdout.split('\n')[-3:])
+    if bad is None and k == Ne: pass
+    elif bad is None: bad = ('only %d of %d retired' % (k, Ne), p.stdout.split('\n')[-3:])
     if bad: print('seed', seed, 'MISMATCH', bad); fails += 1
     else: os.system('rm -rf ' + d)
 print('seeds %d..%d: %s' % (s0, s1, 'all match' if not fails else '%d FAILED' % fails))

@@ -27,12 +27,12 @@ int main(int argc, char** argv) {
   if (fread(&mem[base], 1, n, f) != (size_t)n) { perror("read"); return 2; } fclose(f);
   Vbu2_core* top = new Vbu2_core;
   uint64_t cyc = 0, retired = 0;
-  int busy = 0, beat = 0, wait = 0; uint32_t baddr = 0;
+  int busy = 0, beat = 0, wait = 0; uint32_t baddr = 0; uint32_t rd_reg = 0;
   top->clk = 0; top->rst = 1; top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0; top->rd_data = 0;
   for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); }
   top->rst = 0;
   while (retired < nret && cyc < maxcyc) {
-    top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0;
+    top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0; top->dr_data = rd_reg;
     top->clk = 0; top->eval();
     if (!busy && top->rd_req) top->rd_ready = 1;
     if (busy) {
@@ -44,9 +44,11 @@ int main(int argc, char** argv) {
     top->eval();
     if (top->rd_valid) { beat++; if (beat == 4) busy = 0; }
     if (!busy && top->rd_req && top->rd_ready) { busy = 1; beat = 0; baddr = top->rd_addr; wait = rlat; }
+    if (top->dr_req) { uint32_t a = top->dr_addr & (MEMSZ - 1) & ~3u; memcpy(&rd_reg, &mem[a], 4); }
     if (top->dw_req) { uint32_t a = top->dw_addr & (MEMSZ - 1); int n = 1 << top->dw_size; for (int i = 0; i < n; i++) mem[(a + i) & (MEMSZ - 1)] = (top->dw_data >> (8 * i)) & 0xff; }
     if (getenv("RDBG") && top->dbg_redir) printf("X redirect %08x pr=%08x\n", top->dbg_rpc, top->dbg_pr);
-    if (top->dbg_ret) { if (top->wb_we) printf("W %u %08x\n", (unsigned)top->wb_wi, top->wb_wd); printf("R %08x\n", top->dbg_pc); retired++; }
+    if (top->wb_we) printf("W %u %08x %u\n", (unsigned)top->wb_wi, top->wb_wd, (unsigned)top->dbg_sn_w);
+    if (top->dbg_ret) { printf("R %08x %u\n", top->dbg_pc, (unsigned)top->dbg_sn_r); retired++; }
     top->clk = 1; top->eval();
     cyc++;
   }
