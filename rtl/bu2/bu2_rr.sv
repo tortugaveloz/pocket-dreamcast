@@ -10,7 +10,9 @@ module bu2_rr
 (
   input  logic        clk, rst,
   input  logic        flush,                      // kills d and everything behind (a register: the kill copy of the redirect)
+  input  logic        halt,                       // (simulation) stop issuing: the micro-ops in flight complete, the write buffer drains
   input  logic        ldmiss,                     // the load in M4 missed (its register file write is cancelled)
+  input  logic        sqr, sqv, sqb,                   // copies of sq for the redirect register and the redirect valid copies
   input  logic        sq,                         // a load missed (register): everything behind it is squashed in this clock, the load is replayed
   output logic        stall_q,
   output logic [5:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
@@ -50,7 +52,7 @@ module bu2_rr
   logic        sx_w, s1_w, s2_w, s3_w, s4_w, sxl, s1l, s2l; logic [4:0] sx_i, s1_i, s2_i, s3_i, s4_i;   // every writer is written to the register file at the end of M4 (program order, one port)
   (* dont_merge, preserve *) logic [5:0] sc;
   assign stall_c = sc;
-  wire         issue = d_v & ~stall_q & ~flush & ~sq;        // (a flushed micro-op in RR has no effect)
+  wire         issue = d_v & ~stall_q & ~flush & ~sq & ~(halt & ~d_sec);        // (a flushed micro-op in RR has no effect)
   always_ff @(posedge clk) begin
     if (rst) begin sx_w <= 1'b0; s1_w <= 1'b0; s2_w <= 1'b0; s3_w <= 1'b0; s4_w <= 1'b0; sxl <= 1'b0; s1l <= 1'b0; s2l <= 1'b0; end
     else begin sx_w <= issue & d_w0; sxl <= issue & d_ld; s1_w <= sx_w & ~sq; s1l <= sxl & ~sq; s2_w <= s1_w & ~sq; s2l <= s1l & ~sq; s3_w <= s2_w & ~sq; s4_w <= s3_w & ~sq; end
@@ -87,24 +89,24 @@ module bu2_rr
   wire  tkc     = (d_nbt & sr_t) | (d_nbf & ~sr_t) | d_dun | (d_dbt & sr_t) | (d_dbf & ~sr_t);       // the relative / RTS branch in RR is taken (T is final: the T hazard has waited)
   wire  rel_tk  = issue & d_br & tkc;
   wire  fire_g  = (d_nbt & sr_t) | (d_nbf & ~sr_t) | slot_pend | x_ind;                              // (non-delayed taken) | the slot of a delayed branch is next
-  wire  fire    = issue & ~d_sec & fire_g;      // (issue already excludes a squashed clock)   // (the PR write of BSR / JSR sits between the branch and its slot: it is not the slot)
+  wire  fire    = d_v & ~stall_q & ~flush & ~d_sec & fire_g;   // (without sq / halt: in a squash clock rvc is set anyway, `sqv`)      // (issue already excludes a squashed clock)   // (the PR write of BSR / JSR sits between the branch and its slot: it is not the slot)
   (* dont_merge, preserve *) logic [2:0] rvc;
   assign redir_vv = rvc;
   always_ff @(posedge clk) begin
     if (rst) begin rvc <= 3'b000; slot_pend <= 1'b0; x_ind <= 1'b0; end
     else begin
-      rvc <= {3{fire | sq}};
+      rvc <= {3{fire | sqv}};
       if (fire | flush | sq) slot_pend <= 1'b0; else if (issue & ((d_dun) | (d_dbt & sr_t) | (d_dbf & ~sr_t)) | x_ind) slot_pend <= 1'b1;
       x_ind <= issue & d_br & d_ind & ~flush & ~sq;
     end
-    if (sq) redir_pc <= m5_rpc; else if (issue & d_br & ~d_ind) redir_pc <= d_tgt; else if (x_ind) redir_pc <= opa;      // (loaded for every relative branch in RR, taken or not: only used when it fires)
+    if (sqr) redir_pc <= m5_rpc; else if (d_v & ~stall_q & ~flush & d_br & ~d_ind) redir_pc <= d_tgt; else if (x_ind) redir_pc <= opa;      // (loaded for every relative branch in RR, taken or not: only used when it fires)
   end
   // ---- the replay pc: the pc of the micro-op, or the pc of its delayed branch when it is the delay slot (a replay re-executes the branch)
   logic [31:0] d_pc, bpc_q, x_rpc, m1_rpc, m2_rpc, m3_rpc, m4_rpc, m5_rpc;
   wire  slot_is = ~d_sec & (slot_pend | x_ind);
   always_ff @(posedge clk) begin
     if (~stall_c[5]) d_pc <= u_pc;
-    if (issue & d_br) bpc_q <= d_pc;
+    if (d_v & ~stall_q & ~flush & ~sqb & d_br) bpc_q <= d_pc;
     x_rpc <= slot_is ? bpc_q : d_pc; m1_rpc <= x_rpc; m2_rpc <= m1_rpc; m3_rpc <= m2_rpc; m4_rpc <= m3_rpc; m5_rpc <= m4_rpc;
   end
   assign m4_rpc_o = m5_rpc;

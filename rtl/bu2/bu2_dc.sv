@@ -37,6 +37,7 @@ endmodule
 
 module bu2_dc (
   input  logic        clk, rst,
+  input  logic        wb_full,                   // the write buffer is full: a store of M4 is replayed (no array write)
   input  logic        sq,                        // squash: the micro-ops behind a load that missed are cancelled
   input  logic        x_ld, x_st,                // the micro-op in X
   input  logic [4:0][13:0] x_ia, x_ib,           // copies of the low 14 bits of its operands (address = a + b), one pair per RAM lane / tags
@@ -61,7 +62,7 @@ module bu2_dc (
   logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_ld, m4_st, m4_hit; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
   // select flags of the load, registered at the end of M2 (computed from the address bits and the size)
   logic [1:0] sa_q; logic se8_q, se24_q, sew_q, sed_q, sesg_q, spass_q; logic sx_sgn_r; logic [3:0] sg_q;
-  logic [3:0] wbe_q, wbe4;
+  logic [3:0] wbe_q, wbe4, stw_q;
   always_ff @(posedge clk) begin
     if (rst) begin m4_ld <= 1'b0; m1_ld <= 1'b0; m1_st <= 1'b0; m2_ld <= 1'b0; m2_st <= 1'b0; m3_ld <= 1'b0; m3_st <= 1'b0; m4_st <= 1'b0; end
     else begin m1_ld <= x_ld & ~sq; m1_st <= x_st & ~sq; m2_ld <= m1_ld & ~sq; m2_st <= m1_st & ~sq; m3_ld <= m2_ld & ~sq; m4_ld <= m3_ld & ~sq; m3_st <= m2_st & ~sq; m4_st <= m3_st & ~sq; end
@@ -80,6 +81,7 @@ module bu2_dc (
       2'd1:    wbe4 <= m3_addr[1] ? 4'b1100 : 4'b0011;
       default: wbe4 <= 4'b1111;
     endcase
+    for (int j = 0; j < 4; j++) stw_q[j] <= m3_st & tag_hit & ~sq & (m3_sz == 2'd2 ? 1'b1 : (m3_sz == 2'd1 ? (m3_addr[1] ? (j >= 2) : (j < 2)) : (m3_addr[1:0] == j[1:0])));       // the store hit writes lane j in M4 (a register)
   end
   // ---- M1: array read (address registers fed by ix), M2: the M10K output registers hold the word and the tag during M3
   logic [31:0] dq; logic [15:0] tq;
@@ -87,7 +89,7 @@ module bu2_dc (
   (* preserve *) logic hit_q; always_ff @(posedge clk) hit_q <= tag_hit;       // (M4)
   assign m3_miss = m4_ld & ~hit_q;                              // the load in M4 missed (two registers)
   assign m4_ldmiss = m3_miss;
-  assign m4_st_busy = m4_st & hit_q & ~sq; assign m4_addr_o = m4_addr;
+  assign m4_st_busy = m4_st; assign m4_addr_o = m4_addr;
   logic [31:0] swd;
   always_comb begin
     case (m4_sz)
@@ -98,7 +100,7 @@ module bu2_dc (
   end
   genvar k;
   generate for (k = 0; k < 4; k++) begin : g_l
-    wire we_k = f_dwe | (m4_st & hit_q & ~sq & wbe4[k]);
+    wire we_k = f_dwe | (stw_q[k] & ~sq & ~wb_full);
     bu2_dcbyte lane (.clk, .we(we_k), .wa(f_dwe ? f_dwa : m4_addr[13:2]), .wd(f_dwe ? f_dwd[8*k +: 8] : swd[8*k +: 8]), .ra(ix[k][13:2]), .q(dq[8*k +: 8]));
   end endgenerate
   bu2_dctag tgs (.clk, .we(f_twe), .wa(f_twa), .wd(f_twd), .ra(ix[4][13:5]), .q(tq));

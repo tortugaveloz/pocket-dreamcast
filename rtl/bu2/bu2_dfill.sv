@@ -6,6 +6,7 @@ module bu2_dfill (
   input  logic        clk, rst,
   input  logic        miss_q, input logic [31:0] miss_addr,       // a load missed (its address; only the line matters)
   input  logic        st_v, input logic [31:0] st_addr,           // the stores that go to memory (dirty check)
+  input  logic        wb_empty,                                   // the write buffer is empty (a line is read only after the stores in front of it have been written)
   input  logic        store_busy,                                 // the array write port is used by a store of the core this clock (a register)
   output logic        dd_req, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,
   output logic        f_dwe, output logic [11:0] f_dwa, output logic [31:0] f_dwd,
@@ -17,7 +18,7 @@ module bu2_dfill (
   logic [31:0] lw [0:7]; logic [7:0] wsel, rsel; logic [8:0] lidx; logic [14:0] ltag; logic [3:0] sent; logic dirty;
   logic [31:0] wd_q; logic [11:0] wa_q; logic wv_q;
   assign busy = (st != S_IDLE);
-  assign dd_req = (st == S_REQ);
+  assign dd_req = (st == S_REQ) & wb_empty;
   assign dd_addr = {3'b000, ltag, lidx, 5'd0};
   assign f_dwe = wv_q & ~store_busy;
   assign f_dwa = wa_q; assign f_dwd = wd_q;
@@ -40,7 +41,7 @@ module bu2_dfill (
       if (st != S_IDLE && st_hit_line) dirty <= 1'b1;
       case (st)
         S_IDLE: if (miss_q) begin lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; dirty <= 1'b0; st <= S_REQ; wsel <= 8'd1; end
-        S_REQ:  if (dd_ready) st <= S_FILL;
+        S_REQ:  if (dd_ready && wb_empty) st <= S_FILL;
         S_FILL: if (dd_valid) begin wsel <= {wsel[6:0], wsel[7]}; if (dd_last) begin st <= S_INV; rsel <= 8'd1; sent <= 4'd0; end end
         S_INV:  st <= S_WR;
         S_WR:   begin

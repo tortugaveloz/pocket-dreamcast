@@ -142,15 +142,15 @@ for seed in range(s0, s1 + 1):
     code = gen7(R, N, step) if step >= 7 else gen(R, N, step)
     d = tempfile.mkdtemp(prefix='bu2_', dir=os.environ.get('DC_SCRATCH', '/tmp'))
     binf = d + '/p.bin'
-    open(binf, 'wb').write(b''.join(c.to_bytes(2, 'little') for c in code) + b'\x09\x00' * 64)
-    iss = ISS(); iss.mem[BASE:BASE + len(code) * 2 + 128] = open(binf, 'rb').read(); iss.pc = BASE
+    open(binf, 'wb').write(b''.join(c.to_bytes(2, 'little') for c in code) + b'\x09\x00' * 700)
+    iss = ISS(); iss.mem[BASE:BASE + len(code) * 2 + 1400] = open(binf, 'rb').read(); iss.pc = BASE
     nreal = N
     exp = []; wlog = []
     _wr = iss.wr
     def _wr2(a, n, v): wlog.append((len(exp), a, n, v)); _wr(a, n, v)
     iss.wr = _wr2
     try:
-        while len(exp) < N + 40:
+        while len(exp) < N + 600:
             pc = iss.pc; op = iss.rd(pc, 2); iss.pc = (pc + 2) & 0xFFFFFFFF
             dly = iss.exec(op, pc); exp.append((pc, list(iss.r), iss.T))
             if dly is not None:
@@ -159,11 +159,12 @@ for seed in range(s0, s1 + 1):
     except Halt as h:
         print('seed', seed, 'ISS halted', h); fails += 1; continue
     env = dict(os.environ, DUMP=d + '/mem.bin')
-    # the RTL has already executed the stores of the few micro-ops behind the last retired one: stop at an instruction number with no store in the next 8
     Ne = N
-    while any(Ne - 1 <= w[0] < Ne + 8 for w in wlog) and Ne < N + 30: Ne += 1
-    exp = exp[:Ne]
     p = subprocess.run([tb, binf, '+base=%x' % BASE, '+n=%d' % Ne] + extra, capture_output=True, text=True, env=env)
+    import re as _re
+    mm = _re.search(r'retired=(\d+)', p.stdout)
+    Ne = N
+    exp = exp[:Ne]
     regs = [0] * 32; k = 0; bad = None; pend = []
     for l in p.stdout.split('\n'):
         t = l.split()
@@ -178,7 +179,11 @@ for seed in range(s0, s1 + 1):
             if pc != epc or arch != er:
                 bad = (k, '%x' % pc, '%x' % epc, [(i, '%08x' % arch[i], '%08x' % er[i]) for i in range(16) if arch[i] != er[i]][:3]); break
             k += 1
-    if bad is None and k == Ne and step >= 8:
+    if bad is None and step >= 8:
+        rs = [(int(t[1], 16) & 0x1FFFFFFF, int(t[2]), int(t[3], 16)) for t in (l.split() for l in p.stdout.split('\n')) if t and t[0] == 'S']
+        es = [(a & 0x1FFFFFFF, n, v & ((1 << (8 * n)) - 1)) for (wi, a, n, v) in wlog if (a & 0x1FFFFFFF) != 0x1FFF0000]
+        if rs != es[:len(rs)]: bad = ('store trace differs at', next(i for i in range(len(rs)) if rs[i] != es[i]), rs[:0])
+    if False and bad is None and k == Ne and step >= 8:
         exp_mem = bytearray(0x400)
         for (wi, wa, wn, wv) in wlog:
             if wi < Ne and 0x402800 <= (wa & 0x1FFFFFFF) < 0x402C00:

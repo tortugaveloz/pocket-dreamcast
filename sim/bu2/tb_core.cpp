@@ -13,13 +13,14 @@ static const uint32_t MEMSZ = 64u << 20;
 static std::vector<uint8_t> mem(MEMSZ, 0);
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
-  std::string img; uint32_t base = 0x00400000; uint64_t nret = 1000, maxcyc = 2000000; int rlat = 6;
+  std::string img; uint32_t base = 0x00400000; uint64_t nret = 1000, maxcyc = 2000000; int rlat = 6, wrlat = 0;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a.rfind("+base=", 0) == 0) base = strtoul(a.c_str() + 6, 0, 16);
     else if (a.rfind("+n=", 0) == 0) nret = strtoull(a.c_str() + 3, 0, 10);
     else if (a.rfind("+maxcyc=", 0) == 0) maxcyc = strtoull(a.c_str() + 8, 0, 10);
     else if (a.rfind("+rlat=", 0) == 0) rlat = atoi(a.c_str() + 6);
+    else if (a.rfind("+wlat=", 0) == 0) wrlat = atoi(a.c_str() + 6);
     else if (a[0] != '+') img = a;
   }
   FILE* f = fopen(img.c_str(), "rb"); if (!f) { perror(img.c_str()); return 2; }
@@ -28,10 +29,12 @@ int main(int argc, char** argv) {
   Vbu2_core* top = new Vbu2_core;
   uint64_t cyc = 0, retired = 0;
   int busy = 0, beat = 0, wait = 0; uint32_t baddr = 0; uint32_t rd_reg = 0; int dbusy = 0, dbeat = 0, dwait = 0; uint32_t dbaddr = 0; top->dd_ready = 0; top->dd_valid = 0; top->dd_last = 0; top->dd_data = 0;
-  top->clk = 0; top->rst = 1; top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0; top->rd_data = 0;
+  top->clk = 0; top->rst = 1; top->wr_ready = 0; top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0; top->rd_data = 0;
   for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); }
   top->rst = 0;
-  while (retired < nret && cyc < maxcyc) {
+  uint64_t haltcyc = 0; top->halt = 0;
+  while (cyc < maxcyc && !(haltcyc && cyc > haltcyc + 700)) {
+    if (!haltcyc && retired >= nret) haltcyc = cyc;             // (drain: the loop goes on for 700 clocks so that the write buffer empties; the store trace is compared as a prefix)
     top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0;
     top->clk = 0; top->eval();
     if (!busy && top->rd_req) top->rd_ready = 1;
@@ -49,7 +52,9 @@ int main(int argc, char** argv) {
     if (!dbusy && top->dd_req && top->dd_ready) { dbusy = 1; dbeat = 0; dbaddr = top->dd_addr; dwait = rlat; }
     if (top->rd_valid) { beat++; if (beat == 4) busy = 0; }
     if (!busy && top->rd_req && top->rd_ready) { busy = 1; beat = 0; baddr = top->rd_addr; wait = rlat; }
-    if (top->dw_req) { uint32_t a = top->dw_addr & (MEMSZ - 1); int n = 1 << top->dw_size; for (int i = 0; i < n; i++) mem[(a + i) & (MEMSZ - 1)] = (top->dw_data >> (8 * i)) & 0xff; }
+    { static int wdelay = 0; top->wr_ready = 0; if (top->wr_req) { if (wdelay > 0) wdelay--; else { top->wr_ready = 1; wdelay = wrlat ? rand() % (wrlat + 1) : 0; } }
+      top->eval();
+      if (top->wr_req && top->wr_ready) { uint32_t a = top->wr_addr & (MEMSZ - 1); int n = 1 << top->wr_size; for (int i = 0; i < n; i++) mem[(a + i) & (MEMSZ - 1)] = (top->wr_data >> (8 * i)) & 0xff; printf("S %08x %d %08x\n", top->wr_addr, n, n >= 4 ? top->wr_data : (top->wr_data & ((1u << (8 * n)) - 1))); } }
     if (getenv("CDBG")) printf("c%llu a=%x b=%x u=%x fl=%02x\n", (unsigned long long)cyc, top->dbg_a, top->dbg_b, top->dbg_u, top->dbg_fl);
     if (getenv("RDBG") && top->dbg_redir) printf("X redirect %08x\n", top->dbg_rpc);
     if (top->wb_we) printf("W %u %08x %u\n", (unsigned)top->wb_wi, top->wb_wd, (unsigned)top->dbg_sn_w);
