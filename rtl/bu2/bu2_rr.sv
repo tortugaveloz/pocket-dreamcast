@@ -15,7 +15,7 @@ module bu2_rr
   input  logic        sqr, sqv, sqb,                   // copies of sq for the redirect register and the redirect valid copies
   input  logic        sq,                         // a load missed (register): everything behind it is squashed in this clock, the load is replayed
   output logic        stall_q,
-  output logic [5:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
+  output logic [6:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
   // candidate (decode stage B)
   input  logic        u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, input logic [31:0] u_tgt, u_pc4,
   output logic [2:0]  redir_vv, output logic [31:0] redir_pc,                       // (registered a second time: the fetch redirects one clock after the RR decision)          // the redirect of the fetch (three copies of one register)
@@ -55,7 +55,7 @@ module bu2_rr
   // ---- scoreboard: destinations issued 1 / 2 clocks ago (X, M1)
   (* dont_merge, preserve *) logic [4:0] d_w0ic, sx_ic, s1_ic, s2_ic;     // copies of the destination indices for the decoder's compares
   logic        sx_w, s1_w, s2_w, s3_w, s4_w, sxl, s1l, s2l; logic [4:0] sx_i, s1_i, s2_i, s3_i, s4_i;   // every writer is written to the register file at the end of M4 (program order, one port)
-  (* dont_merge, preserve *) logic [5:0] sc;
+  (* dont_merge, preserve *) logic [6:0] sc;
   assign stall_c = sc;
   wire         issue = d_v & ~stall_q & ~flush_i & ~flush_x & ~sq;        // (a flushed micro-op in RR has no effect)
   always_ff @(posedge clk) begin
@@ -73,8 +73,8 @@ module bu2_rr
   logic rem_nz;                                           // rem_q != 0 as a register (no compare in the stall cone)
   wire  stall_nx = stall_q ? rem_nz : (u_pw5 | u_pw4 | u_pw3 | u_rw4 | u_rw3 | u_rw2 | u_rw1);        // (the dependency flags are registers: compared at the entry of stage C)
   always_ff @(posedge clk) begin
-    if (rst) begin stall_q <= 1'b0; sc <= 6'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 5 clocks ends by itself before the refetched code arrives)
-    else begin stall_q <= stall_nx; sc <= {{4{stall_nx}}, {2{stall_nx | seq_nx}}}; rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_pw5 ? 3'd4 : (u_pw4 | u_rw4) ? 3'd3 : (u_pw3 | u_rw3) ? 3'd2 : u_rw2 ? 3'd1 : 3'd0);
+    if (rst) begin stall_q <= 1'b0; sc <= 7'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 5 clocks ends by itself before the refetched code arrives)
+    else begin stall_q <= stall_nx; sc <= {{5{stall_nx}}, {2{stall_nx | seq_nx}}}; rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_pw5 ? 3'd4 : (u_pw4 | u_rw4) ? 3'd3 : (u_pw3 | u_rw3) ? 3'd2 : u_rw2 ? 3'd1 : 3'd0);
       rem_nz <= stall_q ? (rem_q > 3'd1) : (u_pw5 | u_pw4 | u_rw4 | u_pw3 | u_rw3 | u_rw2); end
   end
   always_ff @(posedge clk) begin

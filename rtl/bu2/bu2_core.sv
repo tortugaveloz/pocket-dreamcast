@@ -19,10 +19,10 @@ module bu2_core
   always_ff @(posedge clk) rst_c <= {4{rst}};
   logic [2:0]  redir_vv; logic [31:0] redir_pc;                 // from RR (taken branches)
   logic        dq_v; logic [15:0] dq_ir; logic [31:0] dq_pc;
-  logic        stall_q; logic [5:0] stall_c;
+  logic        stall_q; logic [6:0] stall_c;
   bu2_ifq #(.ISETB(ISETB), .RESET_PC(RESET_PC)) u_if (.clk, .rst(rst_c[0]), .redir_vv, .redir_pc, .dq_v, .dq_ir, .dq_pc, .dq_pop(~stall_c[0]), .rd_req, .rd_addr, .rd_ready, .rd_valid, .rd_data, .rd_last);
   logic        u_v, u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk, u_adja, u_adjb, u_m1a, u_m1b, u_pw5, u_pw4, u_pw3, u_rw4, u_rw3, u_rw2, u_rw1, u_ld, u_pcimm, u_seq, u_sec, seq_nxo, d_ld, x_w0, x_ld, x_ldv, d_w0, d_wt, sr_t, d_st, sr_tb, u_m2a, u_m2b, u_m3a, u_m3b, u_m2c, u_m3c, m1_w0, m1_ldf, u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, u_uc, u_st, u_adjc, u_m1c; logic [31:0] u_tgt, u_pc4; logic [1:0] u_sz; logic [4:0] u_rc; logic [4:0] d_w0i, x_w0i, m1_w0i, m2_w0i; logic m2_w0; logic [31:0] m3_r_o, m4_nx; logic [4:0] u_ra, u_rb, u_w0i; logic [31:0] u_imm; logic [XCW-1:0] u_xc; logic [bu2_pkg::TSW-1:0] u_ts;
-  bu2_dec dec (.rbk(sr_rbk), .md(sr_md), .inj_v, .inj_val, .inj_idx, .inj_ack, .u_flt, .u_trap, .u_nsl, .clk, .rst(rst_c[1]), .adv_a(~stall_c[1]), .adv_b(~stall_c[1]), .adv_c(~stall_c[2]), .flush(flush_dec), .ir(dq_ir), .ir_v(dq_v), .ir_pc(dq_pc[31:1]), .*);
+  bu2_dec dec (.rbk(sr_rbk), .md(sr_md), .inj_v, .inj_val, .inj_idx, .inj_ack, .u_flt, .u_trap, .u_nsl, .clk, .rst(rst_c[1]), .adv_a(~stall_c[1]), .adv_b(~stall_c[1]), .adv_c(~stall_c[2]), .adv_cd(~stall_c[6]), .flush(flush_dec), .ir(dq_ir), .ir_v(dq_v), .ir_pc(dq_pc[31:1]), .*);
   assign u_unk_o = u_unk;
   logic        x_st; logic [1:0] x_sz; logic [31:0] opc;
   logic        x_v, x_cin; logic [31:0] opa_o, opb_o, opa_h, opa_p, opb_p; logic [31:0] opa, opb, m1_r, m1_s, m1_o; logic m1_add; logic [XCW-1:0] x_xc;
