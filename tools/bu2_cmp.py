@@ -10,8 +10,9 @@ tb, step, s0, s1 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv
 N = int(sys.argv[5]) if len(sys.argv) > 5 and not sys.argv[5].startswith('+') else 3000
 extra = [a for a in sys.argv[5:] if a.startswith('+')]
 BASE = 0x400000
+PRLIM = [13]
 def gen(R, n, step, pool12=False):
-    pool = R.sample(range(13 if pool12 else 16), R.choice([3, 4, 6, 12] if pool12 else [3, 4, 6, 16]))          # a small pool makes dependent pairs frequent
+    pool = R.sample(range(PRLIM[0] if pool12 else 16), R.choice([3, 4, 6, min(12, PRLIM[0])] if pool12 else [3, 4, 6, 16]))          # a small pool makes dependent pairs frequent
     def rg(): return R.choice(pool)
     def r8(): return R.randrange(256)
     ops = []
@@ -41,6 +42,7 @@ def gen(R, n, step, pool12=False):
     return code
 def gen7(R, n, step):
     """straight-line ALU code with forward / backward branches: items resolved to opcodes after layout. Reserved: R13 (jump address), R14 (scratch), R15 (loop counter)."""
+    if step >= 8: PRLIM[0] = 8
     items = []     # ('w', word) | ('lab', name) | ('br', base, label, kind) | ('addr', reg, label)
     cnt = [0]
     def lab(): cnt[0] += 1; return 'L%d' % cnt[0]
@@ -51,9 +53,19 @@ def gen7(R, n, step):
         a, b = R.randrange(13), R.randrange(13)
         return [('w', R.choice([0x3000, 0x3002, 0x3003, 0x3006, 0x3007, 0x2008, 0x200C]) | a << 8 | b << 4)]
     subs = []
+    if step >= 8:
+        for i in range(4): items += [('w', 0xE000 | (8 + i) << 8 | 0x50), ('w', 0x4028 | (8 + i) << 8), ('w', 0x7000 | (8 + i) << 8 | 0x40 * i // 4 * 0 + (i * 0x20))]
+    def storeop():
+        sz = R.randrange(3); bn = 8 + R.randrange(4); dm = R.randrange(8)
+        k = R.choice(['p', 'p', 'r0', 'd'])
+        if k == 'p': return [('w', 0x2000 | bn << 8 | dm << 4 | sz)]
+        if k == 'r0': return [('w', 0xE000 | R.randrange(16) * 4), ('w', 0x0004 | sz | bn << 8 | dm << 4)]
+        if sz == 2: return [('w', 0x1000 | bn << 8 | dm << 4 | R.randrange(16))]
+        return [('w', 0x8000 | (sz << 8) | bn << 4 | R.randrange(16 >> sz))]
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(['alu'] * 6 + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
+        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
         if k == 'alu': items += alu(R.randrange(1, 6))
+        elif k == 'st': items += storeop()
         elif k == 'fwd':
             L = lab(); items += cmpop() + [('br', R.choice([0x8900, 0x8B00]), L, 'cc')] + alu(R.randrange(1, 5)) + [('lab', L)]
         elif k == 'fwdd':
@@ -113,7 +125,8 @@ for seed in range(s0, s1 + 1):
                 iss.exec(op2, sp, in_slot=True); exp.append((sp, list(iss.r), iss.T)); iss.pc = dly
     except Halt as h:
         print('seed', seed, 'ISS halted', h); fails += 1; continue
-    p = subprocess.run([tb, binf, '+base=%x' % BASE, '+n=%d' % N] + extra, capture_output=True, text=True)
+    env = dict(os.environ, DUMP=d + '/mem.bin')
+    p = subprocess.run([tb, binf, '+base=%x' % BASE, '+n=%d' % N] + extra, capture_output=True, text=True, env=env)
     regs = [0] * 32; k = 0; bad = None
     for l in p.stdout.split('\n'):
         t = l.split()
@@ -126,6 +139,9 @@ for seed in range(s0, s1 + 1):
             if pc != epc or arch != er:
                 bad = (k, '%x' % pc, '%x' % epc, [(i, '%08x' % arch[i], '%08x' % er[i]) for i in range(16) if arch[i] != er[i]][:3]); break
             k += 1
+    if bad is None and k == N and step >= 8:
+        exp_mem = bytes(iss.mem[0x500000:0x500400]); got = open(d + '/mem.bin', 'rb').read()
+        if exp_mem != got: bad = ('memory differs at', [hex(i) for i in range(0x400) if exp_mem[i] != got[i]][:4])
     if bad is None and k == N: pass
     elif bad is None: bad = ('only %d of %d retired' % (k, N), p.stdout.split('\n')[-3:])
     if bad: print('seed', seed, 'MISMATCH', bad); fails += 1

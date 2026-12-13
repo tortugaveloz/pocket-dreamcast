@@ -44,11 +44,13 @@ int main(int argc, char** argv) {
     top->eval();
     if (top->rd_valid) { beat++; if (beat == 4) busy = 0; }
     if (!busy && top->rd_req && top->rd_ready) { busy = 1; beat = 0; baddr = top->rd_addr; wait = rlat; }
+    if (top->dw_req) { uint32_t a = top->dw_addr & (MEMSZ - 1); int n = 1 << top->dw_size; for (int i = 0; i < n; i++) mem[(a + i) & (MEMSZ - 1)] = (top->dw_data >> (8 * i)) & 0xff; }
     if (getenv("RDBG") && top->dbg_redir) printf("X redirect %08x pr=%08x\n", top->dbg_rpc, top->dbg_pr);
     if (top->dbg_ret) { if (top->wb_we) printf("W %u %08x\n", (unsigned)top->wb_wi, top->wb_wd); printf("R %08x\n", top->dbg_pc); retired++; }
     top->clk = 1; top->eval();
     cyc++;
   }
   printf("cycles=%llu retired=%llu cpi=%.3f\n", (unsigned long long)cyc, (unsigned long long)retired, retired ? (double)cyc / retired : 0.0);
+  { const char* df = getenv("DUMP"); if (df) { FILE* o = fopen(df, "wb"); fwrite(&mem[0x500000], 1, 0x400, o); fclose(o); } }
   delete top; return retired >= nret ? 0 : 3;
 }

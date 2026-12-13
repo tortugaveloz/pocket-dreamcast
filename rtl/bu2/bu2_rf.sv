@@ -14,13 +14,14 @@ endmodule
 
 module bu2_rf (
   input  logic        clk,
-  input  logic [4*5-1:0]  ra_idx, rb_idx,           // four copies each
-  output logic [31:0] ra_data, rb_data,
+  input  logic [4*5-1:0]  ra_idx, rb_idx, rc_idx,           // four copies each
+  output logic [31:0] ra_data, rb_data, rc_data,
   input  logic        we, input logic [4:0] wi, input logic [31:0] wd
 );
   genvar k;
   generate for (k = 0; k < 4; k++) begin : g_s
     bu2_rfslice sa (.clk, .ra(ra_idx[5*k +: 5]), .rd(ra_data[8*k +: 8]), .we, .wi, .wd(wd[8*k +: 8]));
     bu2_rfslice sb (.clk, .ra(rb_idx[5*k +: 5]), .rd(rb_data[8*k +: 8]), .we, .wi, .wd(wd[8*k +: 8]));
+    bu2_rfslice sc (.clk, .ra(rc_idx[5*k +: 5]), .rd(rc_data[8*k +: 8]), .we, .wi, .wd(wd[8*k +: 8]));
   end endgenerate
 endmodule
