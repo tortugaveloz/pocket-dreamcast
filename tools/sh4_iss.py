@@ -20,7 +20,7 @@ class ISS:
         self.mem = bytearray(64 << 20)
         self.r = [0] * 16
         self.T = self.S = self.M = self.Q = 0
-        self.mach = self.macl = self.pr = self.gbr = 0
+        self.mach = self.macl = self.pr = self.gbr = 0; self.ssr = self.spc = self.vbr = 0; self.sr_hi = 0x400000F0; self.bank = [0] * 8
         self.pc = 0
         self.steps = 0
     # ------------------------------------------------------------ memory
@@ -64,6 +64,29 @@ class ISS:
         i8 = op & 0xFF; d4 = op & 15
         hi = op >> 12
         def flag_t(v): self.T = 1 if v else 0
+        # ---- SR (MD RB BL FD IMASK in sr_hi), the other register bank
+        def sr_get(): return self.sr_hi | self.M << 9 | self.Q << 8 | self.S << 1 | self.T
+        def sr_set(v):
+            old = (self.sr_hi >> 29) & (self.sr_hi >> 30) & 1
+            self.sr_hi = v & 0x700080F0; self.M = (v >> 9) & 1; self.Q = (v >> 8) & 1; self.S = (v >> 1) & 1; self.T = v & 1
+            new = (self.sr_hi >> 29) & (self.sr_hi >> 30) & 1
+            if new != old:
+                for k in range(8): r[k], self.bank[k] = self.bank[k], r[k]
+        bk = (op >> 4) & 7
+        if (op & 0xF0FF) == 0x400E: sr_set(r[n]); return                                                         # LDC Rm,SR
+        if (op & 0xF0FF) == 0x0002: r[n] = sr_get(); return                                                      # STC SR,Rn
+        if (op & 0xF0FF) == 0x4007: v = self.rd(r[n], 4); r[n] = (r[n] + 4) & M32; sr_set(v); return              # LDC.L @Rm+,SR
+        if (op & 0xF0FF) == 0x4003: r[n] = (r[n] - 4) & M32; self.wr(r[n], 4, sr_get()); return                   # STC.L SR,@-Rn
+        if (op & 0xF08F) == 0x408E: self.bank[bk] = r[n]; return                                                  # LDC Rm,Rn_BANK
+        if (op & 0xF08F) == 0x0082: r[n] = self.bank[bk]; return                                                  # STC Rm_BANK,Rn
+        if (op & 0xF08F) == 0x4087: self.bank[bk] = self.rd(r[n], 4); r[n] = (r[n] + 4) & M32; return             # LDC.L @Rm+,Rn_BANK
+        if (op & 0xF08F) == 0x4083: r[n] = (r[n] - 4) & M32; self.wr(r[n], 4, self.bank[bk]); return               # STC.L Rm_BANK,@-Rn
+        # ---- SSR / SPC / VBR (privileged state; no privilege check here)
+        for nm, lo in (('ssr', 0x3), ('spc', 0x4), ('vbr', 0x2)):
+            if (op & 0xF0FF) == 0x400E | lo << 4: setattr(self, nm, r[n]); return                                   # LDC Rm,xxx
+            if (op & 0xF0FF) == 0x0002 | lo << 4: r[n] = getattr(self, nm); return                                  # STC xxx,Rn
+            if (op & 0xF0FF) == 0x4007 | lo << 4: setattr(self, nm, self.rd(r[n], 4)); r[n] = (r[n] + 4) & M32; return    # LDC.L @Rm+,xxx
+            if (op & 0xF0FF) == 0x4003 | lo << 4: r[n] = (r[n] - 4) & M32; self.wr(r[n], 4, getattr(self, nm)); return    # STC.L xxx,@-Rn
         # ---- 0xxx
         if hi == 0:
             lo = op & 15

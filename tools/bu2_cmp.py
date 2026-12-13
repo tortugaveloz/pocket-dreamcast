@@ -87,6 +87,25 @@ def gen7(R, n, step):
         if k == 3: return [('w', 0x401E | bn << 8)] + [('w', 0xC000 | (sz << 8) | R.randrange(16))]  # LDC Rb,GBR ; MOV.x R0,@(disp,GBR)
         if k == 4: return [('w', 0x4013 | bn << 8)] + basereset(bn - 8)                               # STC.L GBR,@-Rb
         return [('w', 0x402A | R.randrange(8) << 8 | 0), ('w', 0x4022 | bn << 8)] + basereset(bn - 8) if False else [('w', 0x002A | 14 << 8), ('w', 0x402A | d << 8), ('w', 0x002A | R.randrange(8) << 8), ('w', 0x402A | 14 << 8)]   # save PR, LDS Rd,PR, STS PR,Rx, restore
+    def srop():
+        d = R.randrange(8); n_ = R.randrange(8); bn = 8 + R.randrange(4); k = R.randrange(9); bk = R.randrange(8)
+        val = [('w', 0xE000 | n_ << 8 | R.randrange(0x80))]                       # MOVI Rn,#imm7 (bits 6:0: T, S, IMASK)
+        if k == 0: return val + [('w', 0x4018 | n_ << 8), ('w', 0x400E | n_ << 8)]                                  # SHLL8 ; LDC Rn,SR (adds Q, M)
+        if k == 1: return val + [('w', 0x400E | n_ << 8)]                                                          # LDC Rn,SR
+        if k == 2: return [('w', 0x0002 | d << 8)]                                                                 # STC SR,Rd
+        if k == 3: return [('w', 0x0048 if R.random() < 0.5 else 0x0058)]                                          # CLRS / SETS
+        if k == 4: return [('w', 0x0002 | d << 8), ('w', 0x4003 | bn << 8)] + basereset(bn - 8) + [('w', 0x0002 | R.randrange(8) << 8)]     # STC SR,Rd ; STC.L SR,@-Rb
+        if k == 5: return [('w', 0x400E | 0x80 | n_ << 8 | bk << 4)] + [('w', 0x0002 | 0x80 | d << 8 | bk << 4)]                               # LDC Rn,Rb_BANK ; STC Rb_BANK,Rd
+        if k == 6: return [('w', 0xE000 | n_ << 8 | 0x60), ('w', 0x4028 | n_ << 8), ('w', 0x4018 | n_ << 8), ('w', 0x400E | n_ << 8)]            # SR = 0x60000000: bank 1 on (MD = 1, RB = 1)
+        if k == 7: return [('w', 0xE000 | n_ << 8 | 0x40), ('w', 0x4028 | n_ << 8), ('w', 0x4018 | n_ << 8), ('w', 0x400E | n_ << 8)]            # SR = 0x40000000: bank 0
+        return [('w', 0x4007 | bn << 8)] + basereset(bn - 8) + [('w', 0x4087 | bn << 8 | bk << 4)] + basereset(bn - 8)                          # LDC.L @Rb+,SR ; LDC.L @Rb+,Rn_BANK
+    def sys2op():
+        lo = R.choice([0x3, 0x4, 0x2]); bn = 8 + R.randrange(4); d = R.randrange(8); k = R.randrange(5)
+        if k == 0: return [('w', 0x400E | lo << 4 | d << 8)]                                    # LDC Rm,xxx
+        if k == 1: return [('w', 0x0002 | lo << 4 | d << 8)]                                    # STC xxx,Rn
+        if k == 2: return [('w', 0x4003 | lo << 4 | bn << 8)] + basereset(bn - 8)               # STC.L xxx,@-Rb
+        if k == 3: return [('w', 0x0002 | lo << 4 | d << 8), ('w', 0x2000 | 8 + R.randrange(4) << 8 | d << 4)] if False else [('w', 0x400E | lo << 4 | d << 8), ('w', 0x0002 | lo << 4 | R.randrange(8) << 8)]
+        return [('w', 0x4003 | lo << 4 | bn << 8)] + basereset(bn - 8) + [('w', 0x4007 | lo << 4 | bn << 8)] + basereset(bn - 8)
     def copop():
         bn = 8 + R.randrange(4); k = R.choice(['mov', 'pref', 'ocbp', 'ocbwb'])
         return [('w', {'mov': 0x00C3, 'pref': 0x0083, 'ocbp': 0x00A3, 'ocbwb': 0x00B3}[k] | bn << 8)]
@@ -109,7 +128,7 @@ def gen7(R, n, step):
             return [('w', R.choice([0x300D, 0x3005, 0x0007, 0x200F]) | n_ << 8 | m_ << 4), ('w', 0x001A | d_ << 8), ('w', 0x000A | R.randrange(8) << 8)]
         return [('w', w[k])]
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['cop'] * 3 if step >= 17 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
+        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
         if k == 'alu': items += alu(R.randrange(1, 6))
         elif k == 'st': items += storeop()
         elif k == 'ld': items += loadop()
@@ -120,6 +139,8 @@ def gen7(R, n, step):
         elif k == 'div': items += divop()
         elif k == 'rmw': items += rmwop()
         elif k == 'cop': items += copop()
+        elif k == 'sys2': items += sys2op()
+        elif k == 'sr': items += srop()
         elif k == 'reset': items += basereset(R.randrange(4))
         elif k == 'fwd':
             L = lab(); items += cmpop() + [('br', R.choice([0x8900, 0x8B00]), L, 'cc')] + alu(R.randrange(1, 5)) + [('lab', L)]
@@ -177,10 +198,10 @@ for seed in range(s0, s1 + 1):
     try:
         while len(exp) < N + 600:
             pc = iss.pc; op = iss.rd(pc, 2); iss.pc = (pc + 2) & 0xFFFFFFFF
-            dly = iss.exec(op, pc); exp.append((pc, list(iss.r), iss.T))
+            dly = iss.exec(op, pc); exp.append((pc, list(iss.r), iss.T, (iss.sr_hi >> 29) & (iss.sr_hi >> 30) & 1))
             if dly is not None:
                 sp = iss.pc; op2 = iss.rd(sp, 2); iss.pc = (sp + 2) & 0xFFFFFFFF
-                iss.exec(op2, sp, in_slot=True); exp.append((sp, list(iss.r), iss.T)); iss.pc = dly
+                iss.exec(op2, sp, in_slot=True); exp.append((sp, list(iss.r), iss.T, (iss.sr_hi >> 29) & (iss.sr_hi >> 30) & 1)); iss.pc = dly
     except Halt as h:
         print('seed', seed, 'ISS halted', h); fails += 1; continue
     env = dict(os.environ, DUMP=d + '/mem.bin')
@@ -199,8 +220,8 @@ for seed in range(s0, s1 + 1):
             sn = int(t[2])
             while pend and pend[0][0] <= sn: _, wi, wv = pend.pop(0); regs[wi] = wv
             if k >= Ne: break
-            pc = int(t[1], 16); epc, er, et = exp[k]
-            arch = [regs[8 + i] for i in range(8)] + [regs[16 + i] for i in range(8)]
+            pc = int(t[1], 16); epc, er, et, erb = exp[k]
+            arch = [regs[(0 if erb else 8) + i] for i in range(8)] + [regs[16 + i] for i in range(8)]
             if pc != epc or arch != er:
                 bad = (k, '%x' % pc, '%x' % epc, [(i, '%08x' % arch[i], '%08x' % er[i]) for i in range(16) if arch[i] != er[i]][:3]); break
             k += 1

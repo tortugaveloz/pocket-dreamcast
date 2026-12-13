@@ -2,7 +2,7 @@
 // No branches, no memory, no T bit yet: straight-line code of MOV #imm / MOV / ADD / SUB / AND / OR / XOR / NOT / NOP.
 module bu2_core
   import bu2_pkg::*;
-#(parameter int ISETB = 8, parameter logic [31:0] RESET_PC = 32'hA0000000) (
+#(parameter int ISETB = 8, parameter logic [31:0] RESET_PC = 32'hA0000000, parameter bit RESET_MD = 1'b1) (
   input  logic        clk, rst,
   output logic        rd_req, output logic [28:0] rd_addr, input logic rd_ready, rd_valid, input logic [63:0] rd_data, input logic rd_last,
   output logic        wb_we, output logic [4:0] wb_wi, output logic [31:0] wb_wd,
@@ -21,17 +21,17 @@ module bu2_core
   logic        stall_q; logic [5:0] stall_c;
   bu2_ifq #(.ISETB(ISETB), .RESET_PC(RESET_PC)) u_if (.clk, .rst(rst_c[0]), .redir_vv, .redir_pc, .dq_v, .dq_ir, .dq_pc, .dq_pop(~stall_c[0]), .rd_req, .rd_addr, .rd_ready, .rd_valid, .rd_data, .rd_last);
   logic        u_v, u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk, u_adja, u_adjb, u_m1a, u_m1b, u_pw5, u_pw4, u_pw3, u_rw4, u_rw3, u_rw2, u_rw1, u_ld, u_pcimm, u_seq, u_sec, seq_nxo, d_ld, x_w0, x_ld, x_ldv, d_w0, d_wt, sr_t, d_st, sr_tb, u_m2a, u_m2b, u_m3a, u_m3b, u_m2c, u_m3c, m1_w0, m1_ldf, u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, u_uc, u_st, u_adjc, u_m1c; logic [31:0] u_tgt, u_pc4; logic [1:0] u_sz; logic [4:0] u_rc; logic [4:0] d_w0i, x_w0i, m1_w0i, m2_w0i; logic m2_w0; logic [31:0] m3_r_o, m4_nx; logic [4:0] u_ra, u_rb, u_w0i; logic [31:0] u_imm; logic [XCW-1:0] u_xc; logic [bu2_pkg::TSW-1:0] u_ts;
-  bu2_dec dec (.clk, .rst(rst_c[1]), .adv_a(~stall_c[1]), .adv_b(~stall_c[1]), .adv_c(~stall_c[2]), .flush(flush_dec), .ir(dq_ir), .ir_v(dq_v), .ir_pc(dq_pc[31:1]), .*);
+  bu2_dec dec (.rbk(sr_rbk), .clk, .rst(rst_c[1]), .adv_a(~stall_c[1]), .adv_b(~stall_c[1]), .adv_c(~stall_c[2]), .flush(flush_dec), .ir(dq_ir), .ir_v(dq_v), .ir_pc(dq_pc[31:1]), .*);
   assign u_unk_o = u_unk;
   logic        x_st; logic [1:0] x_sz; logic [31:0] opc;
   logic        x_v, x_cin; logic [31:0] opa, opb, m1_r, m1_s, m1_o; logic m1_add; logic [XCW-1:0] x_xc;
   logic        t_c, o_ax31, o_bx31, o_a31, o_a0, alo1; logic [3:0] eqb, tstb, azb; logic [31:0] m1_h, m1_p;
   logic [31:0] mul_lo, mul_hi; logic mul_sl, mul_sh;
-  logic sr_q, sr_m, x_qs, flush_dec;
-  bu2_rr rr (.sr_q, .sr_m, .x_qs, .mul_lo, .mul_hi, .mul_sl, .mul_sh, .sqr(miss_c[4]), .sqv(miss_c[5]), .sqb(miss_c[6]), .halt, .x_ia, .x_ib, .ldmiss(m3_missc[2]), .sq, .u_pc(ru_pc), .m4_rpc_o(m4_rpc), .seq_nx(seq_nxo), .u_uc, .u_st, .u_sz, .u_rc, .x_st, .x_sz, .opc, .clk, .rst(rst_c[2]), .flush_dec, .redir_vv, .redir_pc, .u_br, .u_bt, .u_bf, .u_dly, .u_wpr, .u_ind, .u_rts, .u_tgt, .u_pc4, .stall_q, .stall_c, .u_v, .u_ua, .u_ub, .u_w0, .u_bimm, .u_pw5, .u_pw4, .u_pw3, .u_rw4, .u_rw3, .u_rw2, .u_rw1, .u_ld, .u_pcimm, .u_sec, .u_wt, .u_ts, .d_w0_o(d_w0), .d_wt_o(d_wt), .d_ld_o(d_ld), .x_w0_o(x_w0), .x_ld_o(x_ld), .x_w0i_o(x_w0i), .m1_w0_o(m1_w0), .m1_ld_o(m1_ldf), .m1_w0i_o(m1_w0i), .x_ldv, .d_st_o(d_st), .m2_w0_o(m2_w0), .m2_w0i_o(m2_w0i), .m3_r_o, .m4_nx, .sx_sgn, .sx8_q4, .sx16_q4, .d_w0i_o(d_w0i), .sr_t, .sr_tb, .x_wt, .x_ts, .u_ra, .u_rb, .u_w0i, .u_imm, .u_xc, .m1_s, .m1_o, .m1_h, .m1_p, .m1_add, .m1_r, .x_v, .opa, .opb, .x_cin, .x_xc, .wb_we, .wb_wi, .wb_wd);
+  logic sr_q, sr_m, x_qs, flush_dec, sr_rbk, sr_md, sr_fd, sr_bl, sr_s, m4_ser, ser5; logic [3:0] sr_im; logic [31:0] sr_img;
+  bu2_rr rr (.sr_img, .ser5, .sr_q, .sr_m, .x_qs, .mul_lo, .mul_hi, .mul_sl, .mul_sh, .sqr(miss_c[4]), .sqv(miss_c[5]), .sqb(miss_c[6]), .halt, .x_ia, .x_ib, .ldmiss(m3_missc[2]), .sq, .u_pc(ru_pc), .m4_rpc_o(m4_rpc), .seq_nx(seq_nxo), .u_uc, .u_st, .u_sz, .u_rc, .x_st, .x_sz, .opc, .clk, .rst(rst_c[2]), .flush_dec, .redir_vv, .redir_pc, .u_br, .u_bt, .u_bf, .u_dly, .u_wpr, .u_ind, .u_rts, .u_tgt, .u_pc4, .stall_q, .stall_c, .u_v, .u_ua, .u_ub, .u_w0, .u_bimm, .u_pw5, .u_pw4, .u_pw3, .u_rw4, .u_rw3, .u_rw2, .u_rw1, .u_ld, .u_pcimm, .u_sec, .u_wt, .u_ts, .d_w0_o(d_w0), .d_wt_o(d_wt), .d_ld_o(d_ld), .x_w0_o(x_w0), .x_ld_o(x_ld), .x_w0i_o(x_w0i), .m1_w0_o(m1_w0), .m1_ld_o(m1_ldf), .m1_w0i_o(m1_w0i), .x_ldv, .d_st_o(d_st), .m2_w0_o(m2_w0), .m2_w0i_o(m2_w0i), .m3_r_o, .m4_nx, .sx_sgn, .sx8_q4, .sx16_q4, .d_w0i_o(d_w0i), .sr_t, .sr_tb, .x_wt, .x_ts, .u_ra, .u_rb, .u_w0i, .u_imm, .u_xc, .m1_s, .m1_o, .m1_h, .m1_p, .m1_add, .m1_r, .x_v, .opa, .opb, .x_cin, .x_xc, .wb_we, .wb_wi, .wb_wd);
   logic x_wt, m1_wt, m2_wt, m3_wt; logic [bu2_pkg::TSW-1:0] x_ts;
-  bu2_tflag tf (.x_qs, .sr_q, .sr_m, .clk, .rst(rst_c[3]), .x_wt, .x_ts, .t_c, .o_ax31, .o_bx31, .o_a31, .o_a0, .alo1, .eqb, .tstb, .azb, .s31(m1_s[31]), .sr_t, .sr_tb, .sq(miss_c[1]), .m1_wt_o(m1_wt), .m2_wt_o(m2_wt), .m3_wt_o(m3_wt));
-  bu2_x  alu (.clk, .a(opa), .b(opb), .cin(x_cin), .t_in(sr_t), .xc(x_xc), .res_s(m1_s), .res_o(m1_o), .res_h(m1_h), .res_p(m1_p), .*);
+  bu2_tflag #(.RESET_MD(RESET_MD)) tf (.m4_data(wb_wd), .rbk(sr_rbk), .md(sr_md), .fd(sr_fd), .bl(sr_bl), .s_o(sr_s), .imask(sr_im), .sr_img, .m4_ser, .x_qs, .sr_q, .sr_m, .clk, .rst(rst_c[3]), .x_wt, .x_ts, .t_c, .o_ax31, .o_bx31, .o_a31, .o_a0, .alo1, .eqb, .tstb, .azb, .s31(m1_s[31]), .sr_t, .sr_tb, .sq(miss_c[1]), .m1_wt_o(m1_wt), .m2_wt_o(m2_wt), .m3_wt_o(m3_wt));
+  bu2_x  alu (.sr_img, .clk, .a(opa), .b(opb), .cin(x_cin), .t_in(sr_t), .xc(x_xc), .res_s(m1_s), .res_o(m1_o), .res_h(m1_h), .res_p(m1_p), .*);
   // loads: the data cache (bu2_dc): index adders on the operand registers of X, the aligned word is merged into the result pipeline in M3 (write at the end of M4)
   logic sx_sgn, sx8_q4, sx16_q4;
   logic [4:0][13:0] x_ia, x_ib;
@@ -39,8 +39,10 @@ module bu2_core
   logic [2:0] m3_missc; logic m3_miss, st_busy, miss_q, sq; logic [31:0] m4_addr; logic f_dwe, f_twe, dc_busy; logic [11:0] f_dwa; logic [31:0] f_dwd; logic [8:0] f_twa; logic [15:0] f_twd;
   logic st_v, st_hit; logic [31:0] st_addr, st_data; logic [1:0] st_size;
   (* dont_merge, preserve *) logic [6:0] miss_c;                                   // copies of miss_q (squash: about 60 loads): [0] RR, [1] RR flags / redirect, [2] cache + T, [3] fill
+  wire ser_ev = m4_ser & ~sq;                                                  // a serializing micro-op (SR write) is in M4: squash behind it, refetch at the next instruction
+  always_ff @(posedge clk) ser5 <= ser_ev & ~miss_c[3];
   wire st_rep = st_v & wb_full;                                                 // a store of M4 finds the write buffer full: replayed like a missing load
-  always_ff @(posedge clk) begin miss_c[3:0] <= {4{(m3_missc[0] | st_rep) & ~miss_c[3] & ~rst}}; miss_c[6:4] <= {3{(m3_missc[1] | st_rep) & ~miss_c[3] & ~rst}}; end
+  always_ff @(posedge clk) begin miss_c[3:0] <= {4{(m3_missc[0] | st_rep | ser_ev) & ~miss_c[3] & ~rst}}; miss_c[6:4] <= {3{(m3_missc[1] | st_rep | ser_ev) & ~miss_c[3] & ~rst}}; end
   assign miss_q = miss_c[3]; assign sq = miss_c[0];
   bu2_dc dc (.mul_lo, .mul_hi, .mul_sl, .mul_sh, .clk, .rst(rst_c[3]), .wb_full, .sq(miss_c[2]), .x_ld(x_ldv), .x_st, .x_ia, .x_ib, .x_wdata(opc), .x_size(x_sz), .m1_addr_in(m1_s), .m3_r(m3_r_o), .m4_nx, .sx_sgn, .sx8_q4, .sx16_q4,
              .f_dwe, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .m3_miss, .m3_missc, .m4_st_busy(st_busy), .m4_addr_o(m4_addr), .st_v, .st_hit, .st_addr, .st_data, .st_size);

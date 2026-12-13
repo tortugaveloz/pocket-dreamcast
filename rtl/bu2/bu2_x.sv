@@ -12,6 +12,7 @@ module bu2_x
   input  logic [31:0] a, b,
   input  logic        cin,                        // carry in (a register: prepared at RR)
   input  logic        t_in,
+  input  logic [31:0] sr_img,                     // SR (STC SR,Rn)
   input  logic [XCW-1:0] xc,
   output logic [31:0] res_s, res_o, res_h, res_p,
   output logic        t_c, o_ax31, o_bx31, o_a31, o_a0, alo1,
@@ -38,7 +39,7 @@ module bu2_x
     sh[0]  |= (xc[XC_HF0A31] & a[31]) | (xc[XC_HF0T] & t_in);
     sh[31] |= (xc[XC_HF31A31] & a[31]) | (xc[XC_HF31A0] & a[0]) | (xc[XC_HF31T] & t_in);
     pm = ({32{xc[XC_PM0]}} & {{24{b[7]}}, b[7:0]}) | ({32{xc[XC_PM1]}} & {{16{b[15]}}, b[15:0]}) | ({32{xc[XC_PM2]}} & {24'd0, b[7:0]}) | ({32{xc[XC_PM3]}} & {16'd0, b[15:0]})
-       | ({32{xc[XC_PM4]}} & {b[31:16], b[7:0], b[15:8]}) | ({32{xc[XC_PM5]}} & {b[15:0], b[31:16]}) | ({32{xc[XC_PM6]}} & {b[15:0], a[31:16]}) | ({32{xc[XC_PM7]}} & {31'd0, t_in});
+       | ({32{xc[XC_PM4]}} & {b[31:16], b[7:0], b[15:8]}) | ({32{xc[XC_PM5]}} & {b[15:0], b[31:16]}) | ({32{xc[XC_PM6]}} & {b[15:0], a[31:16]}) | ({32{xc[XC_PM7]}} & {31'd0, t_in}) | ({32{xc[XC_SRRD]}} & sr_img);
   end
   always_ff @(posedge clk) begin
     res_s <= sum[31:0];
