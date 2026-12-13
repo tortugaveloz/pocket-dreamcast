@@ -37,6 +37,7 @@ endmodule
 
 module bu2_dc (
   input  logic        clk, rst,
+  input  logic        fv4,                       // a faulting micro-op is in M4: its store does not write the array
   input  logic        wb_full,                   // the write buffer is full: a store of M4 is replayed (no array write)
   input  logic        sq,                        // squash: the micro-ops behind a load that missed are cancelled
   input  logic        x_ld, x_st,                // the micro-op in X
@@ -107,7 +108,7 @@ module bu2_dc (
   (* dont_merge, preserve *) logic [3:0][11:0] wa4; always_ff @(posedge clk) for (int j = 0; j < 4; j++) wa4[j] <= m3_addr[13:2];       // the store address of M4, one copy per lane (RAM write address)
   genvar k;
   generate for (k = 0; k < 4; k++) begin : g_l
-    wire we_k = f_dwe | (stw_q[k] & ~sq & ~wb_full);
+    wire we_k = f_dwe | (stw_q[k] & ~sq & ~wb_full & ~fv4);
     bu2_dcbyte lane (.clk, .we(we_k), .wa(f_dwe ? f_dwa : wa4[k]), .wd(f_dwe ? f_dwd[8*k +: 8] : swd[8*k +: 8]), .ra(ix[k][13:2]), .q(dq[8*k +: 8]));
   end endgenerate
   bu2_dctag tgs (.clk, .we(f_twe), .wa(f_twa), .wd(f_twd), .ra(ix[4][13:5]), .q(tq));

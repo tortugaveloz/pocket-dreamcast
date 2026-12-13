@@ -40,6 +40,7 @@ def gen(R, n, step, pool12=False):
              'shll16': 0x4028 | a << 8, 'shlr16': 0x4029 | a << 8, 'shad': 0x400C | a << 8 | b << 4, 'shld': 0x400D | a << 8 | b << 4}[kd]
         code.append(w)
     return code
+EXMODE = [0]
 def gen7(R, n, step):
     """straight-line ALU code with forward / backward branches: items resolved to opcodes after layout. Reserved: R13 (jump address), R14 (scratch), R15 (loop counter)."""
     if step >= 8: PRLIM[0] = 8
@@ -56,8 +57,13 @@ def gen7(R, n, step):
     def basereset(i):
         rn = 8 + i
         return [('w', 0xE000 | rn << 8 | 0x40), ('w', 0x4028 | rn << 8), ('w', 0xE000 | 14 << 8 | 0x28), ('w', 0x4018 | 14 << 8), ('w', 0x300C | rn << 8 | 14 << 4), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | (i * 0x20))]
+    if step >= 20:
+        items += [('w', 0xE000 | 14 << 8 | 0x40), ('w', 0x4028 | 14 << 8), ('w', 0xE000 | 13 << 8 | 0x7F), ('w', 0x4018 | 13 << 8), ('w', 0x300C | 14 << 8 | 13 << 4), ('w', 0x402E | 14 << 8)]      # VBR = 0x407F00: the handler is at 0x408000
     if step >= 8:
         for i in range(4): items += basereset(i)
+    def slot():
+        if EXMODE[0] == 2 and R.random() < 0.35: return [('w', 0x0001)]               # an illegal instruction in a delay slot (slot illegal exception)
+        return alu(1)
     def modop():
         sz = R.choice([0, 1, 2, 2, 2]); bn = 8 + R.randrange(4); dm = R.randrange(8)
         op = [('w', 0x6004 | sz | dm << 8 | bn << 4)] if R.random() < 0.5 else [('w', 0x2004 | sz | bn << 8 | dm << 4)]
@@ -89,18 +95,21 @@ def gen7(R, n, step):
         return [('w', 0x402A | R.randrange(8) << 8 | 0), ('w', 0x4022 | bn << 8)] + basereset(bn - 8) if False else [('w', 0x002A | 14 << 8), ('w', 0x402A | d << 8), ('w', 0x002A | R.randrange(8) << 8), ('w', 0x402A | 14 << 8)]   # save PR, LDS Rd,PR, STS PR,Rx, restore
     def srop():
         d = R.randrange(8); n_ = R.randrange(8); bn = 8 + R.randrange(4); k = R.randrange(9); bk = R.randrange(8)
-        val = [('w', 0xE000 | n_ << 8 | R.randrange(0x80))]                       # MOVI Rn,#imm7 (bits 6:0: T, S, IMASK)
-        if k == 0: return val + [('w', 0x4018 | n_ << 8), ('w', 0x400E | n_ << 8)]                                  # SHLL8 ; LDC Rn,SR (adds Q, M)
-        if k == 1: return val + [('w', 0x400E | n_ << 8)]                                                          # LDC Rn,SR
+        def mksr(hi, shl8):        # Rn = hi << 24 | low bits: MD stays 1 (privileged code)
+            ops = [('w', 0xE000 | n_ << 8 | hi), ('w', 0x4028 | n_ << 8), ('w', 0x4018 | n_ << 8), ('w', 0xE000 | 14 << 8 | R.randrange(0x80))]
+            if shl8: ops.append(('w', 0x4018 | 14 << 8))
+            return ops + [('w', 0x200B | n_ << 8 | 14 << 4), ('w', 0x400E | n_ << 8)]            # OR R14,Rn ; LDC Rn,SR
+        if k == 0: return mksr(0x40, True)
+        if k == 1: return mksr(0x40, False)
         if k == 2: return [('w', 0x0002 | d << 8)]                                                                 # STC SR,Rd
         if k == 3: return [('w', 0x0048 if R.random() < 0.5 else 0x0058)]                                          # CLRS / SETS
         if k == 4: return [('w', 0x0002 | d << 8), ('w', 0x4003 | bn << 8)] + basereset(bn - 8) + [('w', 0x0002 | R.randrange(8) << 8)]     # STC SR,Rd ; STC.L SR,@-Rb
         if k == 5: return [('w', 0x400E | 0x80 | n_ << 8 | bk << 4)] + [('w', 0x0002 | 0x80 | d << 8 | bk << 4)]                               # LDC Rn,Rb_BANK ; STC Rb_BANK,Rd
-        if k == 6: return [('w', 0xE000 | n_ << 8 | 0x60), ('w', 0x4028 | n_ << 8), ('w', 0x4018 | n_ << 8), ('w', 0x400E | n_ << 8)]            # SR = 0x60000000: bank 1 on (MD = 1, RB = 1)
-        if k == 7: return [('w', 0xE000 | n_ << 8 | 0x40), ('w', 0x4028 | n_ << 8), ('w', 0x4018 | n_ << 8), ('w', 0x400E | n_ << 8)]            # SR = 0x40000000: bank 0
-        return [('w', 0x4007 | bn << 8)] + basereset(bn - 8) + [('w', 0x4087 | bn << 8 | bk << 4)] + basereset(bn - 8)                          # LDC.L @Rb+,SR ; LDC.L @Rb+,Rn_BANK
+        if k == 6: return mksr(0x60, False)                                                                         # bank 1 on (MD = 1, RB = 1)
+        if k == 7: return mksr(0x40, False)                                                                         # bank 0
+        return [('w', 0x4087 | bn << 8 | bk << 4)] + basereset(bn - 8)                          # LDC.L @Rb+,Rn_BANK
     def sys2op():
-        lo = R.choice([0x3, 0x4, 0x2]); bn = 8 + R.randrange(4); d = R.randrange(8); k = R.randrange(5)
+        lo = R.choice([0x3, 0x4] if step >= 20 else [0x3, 0x4, 0x2]); bn = 8 + R.randrange(4); d = R.randrange(8); k = R.randrange(5)
         if k == 0: return [('w', 0x400E | lo << 4 | d << 8)]                                    # LDC Rm,xxx
         if k == 1: return [('w', 0x0002 | lo << 4 | d << 8)]                                    # STC xxx,Rn
         if k == 2: return [('w', 0x4003 | lo << 4 | bn << 8)] + basereset(bn - 8)               # STC.L xxx,@-Rb
@@ -128,7 +137,7 @@ def gen7(R, n, step):
             return [('w', R.choice([0x300D, 0x3005, 0x0007, 0x200F]) | n_ << 8 | m_ << 4), ('w', 0x001A | d_ << 8), ('w', 0x000A | R.randrange(8) << 8)]
         return [('w', w[k])]
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
+        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['ill'] * 3 if step >= 20 and EXMODE[0] == 0 else []) + (['trapa'] * 3 if step >= 20 and EXMODE[0] == 1 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
         if k == 'alu': items += alu(R.randrange(1, 6))
         elif k == 'st': items += storeop()
         elif k == 'ld': items += loadop()
@@ -138,6 +147,8 @@ def gen7(R, n, step):
         elif k == 'mac': items += macop()
         elif k == 'div': items += divop()
         elif k == 'rmw': items += rmwop()
+        elif k == 'ill': items += [('w', 0x0001)]
+        elif k == 'trapa': items += [('w', 0xC300 | R.randrange(256))]
         elif k == 'cop': items += copop()
         elif k == 'sys2': items += sys2op()
         elif k == 'sr': items += srop()
@@ -145,9 +156,9 @@ def gen7(R, n, step):
         elif k == 'fwd':
             L = lab(); items += cmpop() + [('br', R.choice([0x8900, 0x8B00]), L, 'cc')] + alu(R.randrange(1, 5)) + [('lab', L)]
         elif k == 'fwdd':
-            L = lab(); items += cmpop() + [('br', R.choice([0x8D00, 0x8F00]), L, 'dl')] + alu(1) + alu(R.randrange(0, 5)) + [('lab', L)]
+            L = lab(); items += cmpop() + [('br', R.choice([0x8D00, 0x8F00]), L, 'dl')] + slot() + alu(R.randrange(0, 5)) + [('lab', L)]
         elif k == 'bra':
-            L = lab(); items += [('br', 0xA000, L, 'dl')] + alu(1) + alu(R.randrange(0, 5)) + [('lab', L)]
+            L = lab(); items += [('br', 0xA000, L, 'dl')] + slot() + alu(R.randrange(0, 5)) + [('lab', L)]
         elif k == 'sub':       # BRA over; sub: body; RTS; slot; over:
             S, O = lab(), lab(); subs.append(S)
             items += [('br', 0xA000, O, 'dl')] + alu(1) + [('lab', S)] + alu(R.randrange(1, 5)) + [('w', 0x000B)] + alu(1) + [('lab', O)]
@@ -156,7 +167,7 @@ def gen7(R, n, step):
         elif k == 'loop':
             L = lab(); items += [('w', 0xE000 | 15 << 8 | R.randrange(1, 6))] + [('lab', L)] + alu(R.randrange(1, 4)) + [('w', 0x4010 | 15 << 8)]
             if R.random() < 0.5: items += [('br', 0x8B00, L, 'cc')]
-            else:  items += [('br', 0x8F00, L, 'dl')] + alu(1)
+            else:  items += [('br', 0x8F00, L, 'dl')] + slot()
         elif k == 'jmp':
             L = lab(); items += [('addr', 13, L), ('w', 0x402B | 13 << 8)] + alu(1) + alu(R.randrange(0, 4)) + [('lab', L)]
         elif k == 'jcall' and subs:
@@ -184,12 +195,18 @@ def gen7(R, n, step):
 def phys2arch(i): return i - 8 if 8 <= i < 16 else i - 8 if 16 <= i < 24 else None   # bank 1: R0-R7 = 8..15, R8-R15 = 16..23
 fails = 0
 for seed in range(s0, s1 + 1):
-    R = random.Random(seed)
+    R = random.Random(seed); EXMODE[0] = seed % 3 if step >= 20 else 0
     code = gen7(R, N, step) if step >= 7 else gen(R, N, step)
     d = tempfile.mkdtemp(prefix='bu2_', dir=os.environ.get('DC_SCRATCH', '/tmp'))
     binf = d + '/p.bin'
-    open(binf, 'wb').write(b''.join(c.to_bytes(2, 'little') for c in code) + b'\x09\x00' * 700)
-    iss = ISS(); iss.mem[BASE:BASE + len(code) * 2 + 1400] = open(binf, 'rb').read(); iss.pc = BASE
+    pad = b'\x09\x00' * 700
+    if step >= 20:
+        add = {0: 0x7002, 1: 0x0009, 2: 0x7004}[EXMODE[0]]
+        hand = b''.join(c.to_bytes(2, 'little') for c in (0x0042, add, 0x404E, 0x002B, 0x0009))
+        blob = b''.join(c.to_bytes(2, 'little') for c in code) + pad; assert len(blob) < 0x8000
+        pad = pad + b'\x00' * (0x8000 - len(blob)) + hand + b'\x09\x00' * 200
+    open(binf, 'wb').write(b''.join(c.to_bytes(2, 'little') for c in code) + pad)
+    iss = ISS(); bb = open(binf, 'rb').read(); iss.mem[BASE:BASE + len(bb)] = bb; iss.pc = BASE
     nreal = N
     exp = []; wlog = []
     _wr = iss.wr
@@ -198,10 +215,15 @@ for seed in range(s0, s1 + 1):
     try:
         while len(exp) < N + 600:
             pc = iss.pc; op = iss.rd(pc, 2); iss.pc = (pc + 2) & 0xFFFFFFFF
-            dly = iss.exec(op, pc); exp.append((pc, list(iss.r), iss.T, (iss.sr_hi >> 29) & (iss.sr_hi >> 30) & 1))
+            dly = iss.exec(op, pc)
+            if iss.faulted: iss.faulted = False; continue                   # the faulting instruction is not retired
+            exp.append((pc, list(iss.r), iss.T, (iss.sr_hi >> 29) & (iss.sr_hi >> 30) & 1))
             if dly is not None:
-                sp = iss.pc; op2 = iss.rd(sp, 2); iss.pc = (sp + 2) & 0xFFFFFFFF
-                iss.exec(op2, sp, in_slot=True); exp.append((sp, list(iss.r), iss.T, (iss.sr_hi >> 29) & (iss.sr_hi >> 30) & 1)); iss.pc = dly
+                sp = iss.pc; op2 = iss.rd(sp, 2); iss.pc = (sp + 2) & 0xFFFFFFFF; iss.bpc = pc
+                iss.exec(op2, sp, in_slot=True)
+                if iss.faulted: iss.faulted = False; iss.rte_pending = False; continue
+                exp.append((sp, list(iss.r), iss.T, (iss.sr_hi >> 29) & (iss.sr_hi >> 30) & 1)); iss.pc = dly
+                if iss.rte_pending: iss.rte_pending = False; iss.sr_set(iss.ssr)
     except Halt as h:
         print('seed', seed, 'ISS halted', h); fails += 1; continue
     env = dict(os.environ, DUMP=d + '/mem.bin')

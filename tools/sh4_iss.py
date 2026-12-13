@@ -20,7 +20,7 @@ class ISS:
         self.mem = bytearray(64 << 20)
         self.r = [0] * 16
         self.T = self.S = self.M = self.Q = 0
-        self.mach = self.macl = self.pr = self.gbr = 0; self.ssr = self.spc = self.vbr = 0; self.sr_hi = 0x400000F0; self.bank = [0] * 8
+        self.mach = self.macl = self.pr = self.gbr = 0; self.ssr = self.spc = self.vbr = 0; self.expevt = 0; self.tra = 0; self.faulted = False; self.rte_pending = False; self.bpc = 0; self.sr_hi = 0x400000F0; self.bank = [0] * 8
         self.pc = 0
         self.steps = 0
     # ------------------------------------------------------------ memory
@@ -58,20 +58,31 @@ class ISS:
             self.pc = (sp + 2) & M32
             d2 = self.exec(op2, sp, in_slot=True)
             self.pc = delayed
+    def sr_get(self): return self.sr_hi | self.M << 9 | self.Q << 8 | self.S << 1 | self.T
+    def sr_set(self, v):
+        r = self.r; old = (self.sr_hi >> 29) & (self.sr_hi >> 30) & 1
+        self.sr_hi = v & 0x700080F0; self.M = (v >> 9) & 1; self.Q = (v >> 8) & 1; self.S = (v >> 1) & 1; self.T = v & 1
+        new = (self.sr_hi >> 29) & (self.sr_hi >> 30) & 1
+        if new != old:
+            for k in range(8): r[k], self.bank[k] = self.bank[k], r[k]
+    def take_exc(self, code, spc, vec_off=0x100):
+        # exception entry: SPC, SSR, MD = RB = BL = 1 (the bank switches), EXPEVT, pc = VBR + vec_off
+        self.spc = spc & M32; self.ssr = self.sr_get(); self.expevt = code
+        self.sr_set(self.sr_get() | 0x70000000); self.faulted = True; self.pc = (self.vbr + vec_off) & M32
     def exec(self, op, pc, in_slot=False):
         r = self.r
         n = (op >> 8) & 15; m = (op >> 4) & 15
         i8 = op & 0xFF; d4 = op & 15
         hi = op >> 12
         def flag_t(v): self.T = 1 if v else 0
+        # ---- exceptions: 0x0001 is an undefined opcode here (illegal instruction); TRAPA; RTE (delayed: SR <= SSR, pc <= SPC after the slot)
+        if op == 0x0001 or (in_slot and op in (0x002B,) ) or (in_slot and (op >> 12 in (0xA, 0xB) or op & 0xFF00 in (0x8900, 0x8B00, 0x8D00, 0x8F00, 0xC300))):
+            self.take_exc(0x1A0 if in_slot else 0x180, self.bpc if in_slot else pc); return None
+        if op & 0xFF00 == 0xC300:
+            self.tra = (op & 0xFF) << 2; self.take_exc(0x160, pc + 2); return None
+        if op == 0x002B: self.rte_pending = True; return self.spc
         # ---- SR (MD RB BL FD IMASK in sr_hi), the other register bank
-        def sr_get(): return self.sr_hi | self.M << 9 | self.Q << 8 | self.S << 1 | self.T
-        def sr_set(v):
-            old = (self.sr_hi >> 29) & (self.sr_hi >> 30) & 1
-            self.sr_hi = v & 0x700080F0; self.M = (v >> 9) & 1; self.Q = (v >> 8) & 1; self.S = (v >> 1) & 1; self.T = v & 1
-            new = (self.sr_hi >> 29) & (self.sr_hi >> 30) & 1
-            if new != old:
-                for k in range(8): r[k], self.bank[k] = self.bank[k], r[k]
+        sr_get = self.sr_get; sr_set = self.sr_set
         bk = (op >> 4) & 7
         if (op & 0xF0FF) == 0x400E: sr_set(r[n]); return                                                         # LDC Rm,SR
         if (op & 0xF0FF) == 0x0002: r[n] = sr_get(); return                                                      # STC SR,Rn
