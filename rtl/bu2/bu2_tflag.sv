@@ -10,16 +10,27 @@ module bu2_tflag
   input  logic        t_c, o_ax31, o_bx31, o_a31, o_a0, alo1,     // flags registered at the end of X
   input  logic [3:0]  eqb, tstb, azb,
   input  logic        s31,                                        // res_s[31] of the micro-op in M1 (registered)
+  input  logic        x_qs,                                       // Rn[31] of DIV1 (registered at RR)
+  output logic        sr_q, sr_m,                                 // Q and M (SR bits 8 and 9)
   output logic        sr_t, sr_tb,                            // T, and a copy for the branch logic (fewer loads on the nets that reach the redirect)
   input  logic        sq,                                         // squash: the micro-ops behind a load that missed are cancelled
   output logic        m1_wt_o, m2_wt_o, m3_wt_o                   // a T writer is in M1 / M2 / M3 (for the decoder's hazard flags)
 );
   (* dont_merge, preserve *) logic sr_tb_r;
+  logic td13b, m3_14, o_qs, qn1, mn1, wq1, wm1, td13, m2_14, qn2, mn2, qn3, mn3, wq2, wq3, wm2, wm3;
   logic m1_wt, m2_wt, m3_wt, m4_wt; logic tn, tn2; logic [TSW-1:0] m1_ts; logic [6:0] q;
   wire  tv = (o_ax31 == o_bx31) & (s31 != o_ax31);
   always_ff @(posedge clk) begin
     if (rst) begin m1_wt <= 1'b0; m2_wt <= 1'b0; m3_wt <= 1'b0; m4_wt <= 1'b0; end else begin m1_wt <= x_wt & ~sq; m2_wt <= m1_wt & ~sq; m3_wt <= m2_wt & ~sq; m4_wt <= m3_wt & ~sq; end
-    tn <= |q; tn2 <= tn;
+    tn <= |q; tn2 <= tn | td13b | (m3_14 & ~(qn2 ^ sr_m)); td13b <= td13; m3_14 <= m2_14;
+    o_qs <= x_qs;
+    // Q / M (DIV0U, DIV0S, DIV1): computed in M1 / M2, written at the end of M4 with T
+    qn1 <= (m1_ts[13] & o_ax31) | (m1_ts[14] & (o_qs ^ t_c ^ ~sr_q)); mn1 <= m1_ts[13] & o_bx31;
+    wq1 <= m1_ts[12] | m1_ts[13] | m1_ts[14]; wm1 <= m1_ts[12] | m1_ts[13]; td13 <= m1_ts[13] & (o_ax31 ^ o_bx31); m2_14 <= m1_ts[14];
+    qn2 <= qn1; mn2 <= mn1; qn3 <= qn2; mn3 <= mn2;
+    if (rst | sq) begin wq2 <= 1'b0; wq3 <= 1'b0; wm2 <= 1'b0; wm3 <= 1'b0; end
+    else begin wq2 <= wq1 & m2_wt; wq3 <= wq2; wm2 <= wm1 & m2_wt; wm3 <= wm2; end                   // (valid in M3 / M4; squashed with the T chain)
+    if (rst) begin sr_q <= 1'b0; sr_m <= 1'b0; end else begin if (wq3 & ~sq) sr_q <= qn3; if (wm3 & ~sq) sr_m <= mn3; end
     m1_ts <= x_ts;
     q[0] <= (m1_ts[0] & t_c) | (m1_ts[1] & ~t_c) | (m1_ts[4] & o_a0);
     q[1] <= (m1_ts[5] & o_a31) | (m1_ts[7] & ~o_a31) | m1_ts[11];

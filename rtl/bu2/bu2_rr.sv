@@ -39,6 +39,7 @@ module bu2_rr
   output logic [31:0] m1_r,
   // X stage inputs
   output logic        x_v,
+  input logic sr_q, sr_m, output logic x_qs,      // Q and M (DIV1); x_qs: Rn[31] of DIV1 (the bit shifted out at RR)
   (* preserve *) output logic [31:0] opa, opb, (* preserve *) output logic x_cin,
   output logic [XCW-1:0] x_xc,
   // register file write (end of M1)
@@ -83,9 +84,10 @@ module bu2_rr
   logic [31:0] shres;
   bu2_shd shd (.clk, .ra(rfa_q), .rb(rfb_q), .c_shad(d_xc[XC_SHAD]), .c_shld(d_xc[XC_SHLD]), .res(shres));       // SHAD / SHLD: valid in M2
   bu2_mulu mu (.clk, .sq(sqv), .ra(rfa_q), .rb(rfb_q), .mw(d_xc[XC_MMW]), .shi(d_xc[XC_MSHI]), .slo(d_xc[XC_MSLO]), .v0(d_xc[XC_MUL] & d_v & ~stall_q & ~flush), .h0(d_xc[XC_MULH] & d_v & ~stall_q & ~flush), .lo(mul_lo), .hi(mul_hi), .sl_q(mul_sl), .sh_q(mul_sh));
+  wire dsub = d_xc[XC_DIV] & ~(sr_q ^ sr_m);
   // ---- register file: read at the RR indices, one write port at the end of M1
   logic [31:0] rfa_q, rfb_q, rfc_q;
-  (* dont_merge, preserve *) logic [4:0][13:0] iar, ibr; assign x_ia = iar; assign x_ib = ibr;
+  (* dont_merge, preserve *) logic [2:0][13:0] iar, ibr; assign x_ia = {iar[2], iar[1], iar[1], iar[0], iar[0]}; assign x_ib = {ibr[2], ibr[1], ibr[1], ibr[0], ibr[0]};
   // ---- branches: a relative one (and RTS) is resolved at RR (T is final there: the T hazard has waited), a register-indirect one (JMP / JSR) at X (its target is operand a).
   //      A taken branch without delay slot redirects at once; one with a delay slot redirects when the slot issues. The redirect is a register (three copies): the micro-ops behind
   //      the branch (and behind its slot) are killed by it (flush) in the clock after.
@@ -130,11 +132,12 @@ module bu2_rr
   bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .rc_idx(d_rcc), .ra_data(rfa_q), .rb_data(rfb_q), .rc_data(rfc_q), .we(s4_w & ~sq & ~ldmiss), .wi(s4_i), .wd(wd4));
   assign wb_we = s4_w & ~sq & ~ldmiss; assign wb_wi = s4_i; assign wb_wd = wd4;
   always_ff @(posedge clk) begin
-    opa <= rfa_q & {32{d_uaq}};                         // (an unused source is zero)
-    opb <= (rfb_q & {32{d_ubq}}) | d_immg;
+    opa <= d_xc[XC_DIV] ? {rfa_q[30:0], sr_t} : (rfa_q & {32{d_uaq}});                 // (an unused source is zero) DIV1: Rn << 1 | T
+    opb <= ((rfb_q & {32{d_ubq}}) | d_immg) ^ {32{dsub}};                                // DIV1: subtract (invert) when Q == M
+    x_qs <= rfa_q[31];
     opc <= rfc_q & {32{d_ucq}};
-    for (int k = 0; k < 5; k++) begin iar[k] <= rfa_q[13:0] & {14{d_uaq}}; ibr[k] <= (rfb_q[13:0] & {14{d_ubq}}) | d_immg[13:0]; end    // operand copies of the data cache index adders (one pair per RAM lane / tags)
-    x_cin <= d_xc[XC_CIN1] | (d_xc[XC_CINT] & sr_t) | (d_xc[XC_CINNT] & ~sr_t);       // T is final when RR reads it (the T hazard waits for the writer to leave M1)
+    for (int k = 0; k < 3; k++) begin iar[k] <= rfa_q[13:0] & {14{d_uaq}}; ibr[k] <= (rfb_q[13:0] & {14{d_ubq}}) | d_immg[13:0]; end    // operand copies of the data cache index adders (one pair per RAM lane / tags)
+    x_cin <= d_xc[XC_CIN1] | (d_xc[XC_CINT] & sr_t) | (d_xc[XC_CINNT] & ~sr_t) | dsub;       // T is final when RR reads it (the T hazard waits for the writer to leave M1)
     x_xc <= d_xc;
     if (rst | sq) begin x_v <= 1'b0; x_st <= 1'b0; end else begin x_v <= issue; x_st <= issue & d_st; end
     x_sz <= d_sz;

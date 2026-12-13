@@ -12,18 +12,18 @@ module bu2_shd (
   output logic [31:0] res
 );
   logic [31:0] a_q, r2, mask; logic fill, k4_q; logic [31:0] r1;
-  (* dont_merge, preserve *) logic [3:0][4:0] kq; (* dont_merge, preserve *) logic [3:0] dq; logic v_q, s_q; logic [3:0] a31q;
+  (* dont_merge, preserve *) logic [1:0][4:0] kq; (* dont_merge, preserve *) logic [1:0] dq; logic v_q, s_q; logic [3:0] a31q;
   always_ff @(posedge clk) begin
     a_q <= ra;
-    for (int c = 0; c < 4; c++) begin kq[c] <= rb[4:0]; dq[c] <= rb[31]; end
+    for (int c = 0; c < 2; c++) begin kq[c] <= rb[4:0]; dq[c] <= rb[31]; end
     v_q <= c_shad | c_shld; s_q <= c_shad;
   end
   always_comb begin
-    for (int i = 0; i < 32; i++) r1[i] = a_q[(i - kq[i / 8][1:0]) & 31];
+    for (int i = 0; i < 32; i++) r1[i] = a_q[(i - kq[i / 16][1:0]) & 31];
   end
   always_ff @(posedge clk) begin
-    for (int i = 0; i < 32; i++) r2[i] <= r1[(i - 4 * kq[i / 8][3:2]) & 31];
-    for (int i = 0; i < 32; i++) mask[i] <= v_q & (dq[i / 8] ? (i < kq[i / 8]) : (i >= kq[i / 8]));
+    for (int i = 0; i < 32; i++) r2[i] <= r1[(i - 4 * kq[i / 16][3:2]) & 31];
+    for (int i = 0; i < 32; i++) mask[i] <= v_q & (dq[i / 16] ? (i < kq[i / 16]) : (i >= kq[i / 16]));
     fill <= v_q & s_q & dq[0] & a_q[31];
     k4_q <= kq[0][4];
     for (int i = 0; i < 32; i++) res[i] <= mask[i] ? (k4_q ? r2[(i - 16) & 31] : r2[i]) : fill;
