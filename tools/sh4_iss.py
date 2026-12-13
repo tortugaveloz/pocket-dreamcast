@@ -71,6 +71,8 @@ class ISS:
         # exception entry: SPC, SSR, MD = RB = BL = 1 (the bank switches), EXPEVT, pc = VBR + vec_off
         self.spc = spc & M32; self.ssr = self.sr_get(); self.expevt = code
         self.sr_set(self.sr_get() | 0x70000000); self.faulted = True; self.pc = (self.vbr + vec_off) & M32
+    def take_int(self, spc):
+        self.spc = spc & M32; self.ssr = self.sr_get(); self.sr_set(self.sr_get() | 0x70000000); self.pc = (self.vbr + 0x600) & M32
     def exec(self, op, pc, in_slot=False):
         snap = (list(self.r), list(self.bank), self.mach, self.macl, self.pr, self.gbr, self.ssr, self.spc, self.vbr, self.sr_hi, self.T, self.S, self.Q, self.M)
         try: return self._exec(op, pc, in_slot)

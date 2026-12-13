@@ -2,7 +2,7 @@
 """bu2_cmp.py <tb binary> <step> <seed0> <seed1> [n instructions, default 3000] [extra tb args...]
    Random straight-line programs of the instructions the incremental core implements up to <step> (raw opcodes, no assembler), run on sim/bu2/b_core/Vbu2_core and on tools/sh4_iss.py;
    after every retired instruction the register state of the RTL (the register-write trace) is compared with the ISS, and the retire pcs with the ISS pcs."""
-import sys, random, subprocess, os, tempfile
+import sys, random, subprocess, os, tempfile, re as _re0
 T = os.path.dirname(os.path.abspath(__file__))
 src = open(T + '/sh4_iss.py').read().rsplit('main()', 1)[0]
 ns = {}; exec(src, ns); ISS = ns['ISS']; Halt = ns['Halt']
@@ -218,16 +218,27 @@ for seed in range(s0, s1 + 1):
         add = {0: 0x7002, 1: 0x0009, 2: 0x7004}[EXMODE[0]]
         hand = b''.join(c.to_bytes(2, 'little') for c in (0x0042, add, 0x404E, 0x002B, 0x0009))
         blob = b''.join(c.to_bytes(2, 'little') for c in code) + pad; assert len(blob) < 0x8000
+        hand2 = b''.join(c.to_bytes(2, 'little') for c in (0x002B, 0x0009))                         # interrupt handler at VBR + 0x600: RTE (SPC unchanged: the interrupted instruction is executed again)
         pad = pad + b'\x00' * (0x8000 - len(blob)) + hand + b'\x09\x00' * 200
+        o2 = 0x8500 - len(code) * 2; pad = pad.ljust(o2 + 8, b'\x00'); pad = pad[:o2] + hand2 + pad[o2 + 4:]
     open(binf, 'wb').write(b''.join(c.to_bytes(2, 'little') for c in code) + pad)
     iss = ISS(); bb = open(binf, 'rb').read(); iss.mem[BASE:BASE + len(bb)] = bb; iss.pc = BASE
     nreal = N
+    irq_at = -1; p = None
+    if step >= 22:        # the interrupt is taken where the RTL says (a retired-instruction count): the RTL runs first
+        extra_i = extra + ['+irq=%d:15:%x' % (300 + (seed * 37) % 1500, 0x200)]
+        env0 = dict(os.environ, DUMP=d + '/mem.bin')
+        p = subprocess.run([tb, binf, '+base=%x' % BASE, '+n=%d' % N] + extra_i, capture_output=True, text=True, env=env0)
+        m_ = _re0.search(r'^IRQ (\d+)', p.stdout, _re0.M); irq_at = int(m_.group(1)) if m_ else -1
     exp = []; wlog = []
     _wr = iss.wr
     def _wr2(a, n, v): _wr(a, n, v); wlog.append((len(exp), a, n, v))
     iss.wr = _wr2
     try:
         while len(exp) < N + 600:
+            if len(exp) == irq_at:
+                if (iss.sr_hi & 0x10000000) or ((iss.sr_hi >> 4) & 15) >= 15: print('seed', seed, 'ISS: interrupt not acceptable', hex(iss.sr_hi)); fails += 1; bad_irq = True; break
+                iss.take_int(iss.pc); irq_at = -2
             pc = iss.pc; op = iss.rd(pc, 2); iss.pc = (pc + 2) & 0xFFFFFFFF
             dly = iss.exec(op, pc)
             if iss.faulted: iss.faulted = False; continue                   # the faulting instruction is not retired
@@ -240,9 +251,10 @@ for seed in range(s0, s1 + 1):
                 if iss.rte_pending: iss.rte_pending = False; iss.sr_set(iss.ssr)
     except Halt as h:
         print('seed', seed, 'ISS halted', h); fails += 1; continue
+    if irq_at == -2 and False: pass
     env = dict(os.environ, DUMP=d + '/mem.bin')
     Ne = N
-    p = subprocess.run([tb, binf, '+base=%x' % BASE, '+n=%d' % Ne] + extra, capture_output=True, text=True, env=env)
+    if p is None: p = subprocess.run([tb, binf, '+base=%x' % BASE, '+n=%d' % Ne] + extra, capture_output=True, text=True, env=env)
     import re as _re
     mm = _re.search(r'retired=(\d+)', p.stdout)
     Ne = N

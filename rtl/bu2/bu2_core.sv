@@ -8,6 +8,7 @@ module bu2_core
   output logic        wb_we, output logic [4:0] wb_wi, output logic [31:0] wb_wd,
   output logic        dd_req, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,        // data cache line fill bus (8 words)
   output logic        wr_req, output logic [31:0] wr_addr, wr_data, output logic [1:0] wr_size, input logic wr_ready, input logic halt,       // write bus; halt: simulation only (stop issuing) (write buffer)
+  input  logic        irq_req, nmi_req, input logic [3:0] irq_lvl, input logic [11:0] irq_code, output logic irq_ack,       // interrupts (level, INTEVT code): taken at an instruction boundary when SR.BL = 0 and level > IMASK (NMI: always)
   output logic        u_unk_o
 `ifdef BU2_DBG
   , output logic dbg_ret, output logic [31:0] dbg_pc, output logic dbg_redir, output logic [31:0] dbg_rpc, dbg_pr0, output logic [31:0] dbg_sn_r, dbg_sn_w, output logic [31:0] dbg_a, dbg_b, dbg_u, output logic [5:0] dbg_fl
@@ -27,8 +28,8 @@ module bu2_core
   logic        x_v, x_cin; logic [31:0] opa_o, opb_o, opa_h, opa_p, opb_p; logic [31:0] opa, opb, m1_r, m1_s, m1_o; logic m1_add; logic [XCW-1:0] x_xc;
   logic        t_c, o_ax31, o_bx31, o_a31, o_a0, alo1; logic [3:0] eqb, tstb, azb; logic [31:0] m1_h, m1_p;
   logic [31:0] mul_lo, mul_hi; logic mul_sl, mul_sh;
-  logic sr_q, sr_m, x_qs, flush_dec, sr_rbk, sr_md, sr_fd, sr_bl, sr_s, m4_ser, m4_fv, u_flt, u_trap, u_nsl, inj_v, inj_ack; logic [2:0] m4_fc; logic ae_r, ae_w; logic [31:0] tea; logic [7:0] m4_t8; logic [31:0] vec_q, m4_rpc2_c, inj_val, m4_rpc; logic [4:0] inj_idx; logic [31:0] vbr_q; logic [3:0] sr_im; logic [31:0] sr_img;
-  bu2_rr rr (.ae_r, .ae_w, .opa_o, .opb_o, .opa_h, .opa_p, .opb_p, .sr_img, .m4_ser, .u_flt, .u_trap, .u_nsl, .vec_q, .m4_fv, .m4_fc, .u_imm8(u_imm[7:0]), .m4_t8, .m4_rpc2_o(m4_rpc2_c), .sr_q, .sr_m, .x_qs, .mul_lo, .mul_hi, .mul_sl, .mul_sh, .sqr(miss_c[4]), .sqv(miss_c[5]), .sqb(miss_c[6]), .halt, .x_ia, .x_ib, .ldmiss(m3_missc[2]), .sq, .u_pc(ru_pc), .m4_rpc_o(m4_rpc), .seq_nx(seq_nxo), .u_uc, .u_st, .u_sz, .u_rc, .x_st, .x_sz, .opc, .clk, .rst(rst_c[2]), .flush_dec, .redir_vv, .redir_pc, .u_br, .u_bt, .u_bf, .u_dly, .u_wpr, .u_ind, .u_rts, .u_tgt, .u_pc4, .stall_q, .stall_c, .u_v, .u_ua, .u_ub, .u_w0, .u_bimm, .u_pw5, .u_pw4, .u_pw3, .u_rw4, .u_rw3, .u_rw2, .u_rw1, .u_ld, .u_pcimm, .u_sec, .u_wt, .u_ts, .d_w0_o(d_w0), .d_wt_o(d_wt), .d_ld_o(d_ld), .x_w0_o(x_w0), .x_ld_o(x_ld), .x_w0i_o(x_w0i), .m1_w0_o(m1_w0), .m1_ld_o(m1_ldf), .m1_w0i_o(m1_w0i), .x_ldv, .d_st_o(d_st), .m2_w0_o(m2_w0), .m2_w0i_o(m2_w0i), .m3_r_o, .m4_nx, .sx_sgn, .sx8_q4, .sx16_q4, .d_w0i_o(d_w0i), .sr_t, .sr_tb, .x_wt, .x_ts, .u_ra, .u_rb, .u_w0i, .u_imm, .u_xc, .m1_s, .m1_o, .m1_h, .m1_p, .m1_add, .m1_r, .x_v, .opa, .opb, .x_cin, .x_xc, .wb_we, .wb_wi, .wb_wd);
+  logic sr_q, sr_m, x_qs, flush_dec, sr_rbk, sr_md, sr_fd, sr_bl, sr_s, m4_ser, m4_fv, u_flt, u_trap, u_nsl, inj_v, inj_ack; logic [2:0] m4_fc; logic ae_r, ae_w, irq_ok; logic [31:0] tea, vec6_q; logic [11:0] intevt; logic [7:0] m4_t8; logic [31:0] vec_q, m4_rpc2_c, inj_val, m4_rpc; logic [4:0] inj_idx; logic [31:0] vbr_q; logic [3:0] sr_im; logic [31:0] sr_img;
+  bu2_rr rr (.irq_ok, .vec6_q, .ae_r, .ae_w, .opa_o, .opb_o, .opa_h, .opa_p, .opb_p, .sr_img, .m4_ser, .u_flt, .u_trap, .u_nsl, .vec_q, .m4_fv, .m4_fc, .u_imm8(u_imm[7:0]), .m4_t8, .m4_rpc2_o(m4_rpc2_c), .sr_q, .sr_m, .x_qs, .mul_lo, .mul_hi, .mul_sl, .mul_sh, .sqr(miss_c[4]), .sqv(miss_c[5]), .sqb(miss_c[6]), .halt, .x_ia, .x_ib, .ldmiss(m3_missc[2]), .sq, .u_pc(ru_pc), .m4_rpc_o(m4_rpc), .seq_nx(seq_nxo), .u_uc, .u_st, .u_sz, .u_rc, .x_st, .x_sz, .opc, .clk, .rst(rst_c[2]), .flush_dec, .redir_vv, .redir_pc, .u_br, .u_bt, .u_bf, .u_dly, .u_wpr, .u_ind, .u_rts, .u_tgt, .u_pc4, .stall_q, .stall_c, .u_v, .u_ua, .u_ub, .u_w0, .u_bimm, .u_pw5, .u_pw4, .u_pw3, .u_rw4, .u_rw3, .u_rw2, .u_rw1, .u_ld, .u_pcimm, .u_sec, .u_wt, .u_ts, .d_w0_o(d_w0), .d_wt_o(d_wt), .d_ld_o(d_ld), .x_w0_o(x_w0), .x_ld_o(x_ld), .x_w0i_o(x_w0i), .m1_w0_o(m1_w0), .m1_ld_o(m1_ldf), .m1_w0i_o(m1_w0i), .x_ldv, .d_st_o(d_st), .m2_w0_o(m2_w0), .m2_w0i_o(m2_w0i), .m3_r_o, .m4_nx, .sx_sgn, .sx8_q4, .sx16_q4, .d_w0i_o(d_w0i), .sr_t, .sr_tb, .x_wt, .x_ts, .u_ra, .u_rb, .u_w0i, .u_imm, .u_xc, .m1_s, .m1_o, .m1_h, .m1_p, .m1_add, .m1_r, .x_v, .opa, .opb, .x_cin, .x_xc, .wb_we, .wb_wi, .wb_wd);
   logic x_wt, m1_wt, m2_wt, m3_wt; logic [bu2_pkg::TSW-1:0] x_ts;
   bu2_tflag #(.RESET_MD(RESET_MD)) tf (.fv4(m4_fv), .exc_set(exc_ev),.m4_data(wb_wd), .rbk(sr_rbk), .md(sr_md), .fd(sr_fd), .bl(sr_bl), .s_o(sr_s), .imask(sr_im), .sr_img, .m4_ser, .x_qs, .sr_q, .sr_m, .clk, .rst(rst_c[3]), .x_wt, .x_ts, .t_c, .o_ax31, .o_bx31, .o_a31, .o_a0, .alo1, .eqb, .tstb, .azb, .s31(m1_s[31]), .sr_t, .sr_tb, .sq(miss_c[1]), .m1_wt_o(m1_wt), .m2_wt_o(m2_wt), .m3_wt_o(m3_wt));
   bu2_x  alu (.sr_img, .clk, .a(opa), .b(opb), .ao(opa_o), .bo(opb_o), .ah(opa_h), .ap(opa_p), .bp(opb_p), .cin(x_cin), .t_in(sr_t), .xc(x_xc), .res_s(m1_s), .res_o(m1_o), .res_h(m1_h), .res_p(m1_p), .*);
@@ -45,11 +46,13 @@ module bu2_core
   wire exc_ev = m4_fv & ~sq;
   logic [11:0] expevt; logic [7:0] tra; logic [31:0] spc_cap, ssr_cap; logic [2:0] inj_ph; logic [2:0] inj_dly;
   always_ff @(posedge clk) begin
-    vec_q <= vbr_q + 32'h100;
+    vec_q <= vbr_q + 32'h100; vec6_q <= vbr_q + 32'h600;
+    irq_ok <= ~sr_bl & ((irq_req & (irq_lvl > sr_im)) | nmi_req);      // (a register: the decision of the instruction that issues next)
+    irq_ack <= exc_ev & (m4_fc == 3'd6);
     if (rst_c[0]) begin inj_ph <= 3'd0; inj_dly <= 3'd0; expevt <= 12'h000; vbr_q <= 32'd0; end
     else begin
       if (wb_we & (wb_wi == 5'd31)) vbr_q <= wb_wd;
-      if (exc_ev) begin expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd3) tra <= m4_t8; if (m4_fc[2]) tea <= m4_addr; spc_cap <= (m4_fc == 3'd3) ? m4_rpc2_c : m4_rpc; ssr_cap <= sr_img; inj_ph <= 3'd1; inj_dly <= 3'd0; end
+      if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd3) tra <= m4_t8; if (m4_fc[2] && m4_fc != 3'd6) tea <= m4_addr; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; spc_cap <= (m4_fc == 3'd3) ? m4_rpc2_c : m4_rpc; ssr_cap <= sr_img; inj_ph <= 3'd1; inj_dly <= 3'd0; end
       else if (inj_ph != 3'd0 && inj_dly != 3'd4) inj_dly <= inj_dly + 3'd1;                  // wait for the flush of the decoder
       else if (inj_ph != 3'd0 && inj_ack) inj_ph <= (inj_ph == 3'd1) ? 3'd2 : 3'd0;
     end

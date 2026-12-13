@@ -24,7 +24,7 @@ module bu2_rr
   input  logic        seq_nx,                     // the front waits one clock: the decoder re-emits the instruction in stage C (second micro-op)
   input  logic [31:0] sr_img, input logic m4_ser,           // SR image (STC.L SR); a serializing micro-op is in M4: the replay pc is the next instruction
   input  logic u_flt, u_trap, u_nsl, input logic [7:0] u_imm8, input logic [31:0] vec_q,    // faults of the micro-op in stage C (illegal / privileged, TRAPA, illegal in a delay slot); TRAPA number; the exception vector (VBR + 0x100)
-  input logic ae_r, ae_w, output logic m4_fv, output logic [2:0] m4_fc, output logic [7:0] m4_t8, output logic [31:0] m4_rpc2_o,   // a faulting micro-op is in M4: code, TRAPA number; its pc + 2
+  input logic ae_r, ae_w, irq_ok, input logic [31:0] vec6_q, output logic m4_fv, output logic [2:0] m4_fc, output logic [7:0] m4_t8, output logic [31:0] m4_rpc2_o,   // a faulting micro-op is in M4: code, TRAPA number; its pc + 2
   input  logic [31:0] u_pc, output logic [31:0] m4_rpc_o,        // pc of the micro-op in stage C; the replay pc of the micro-op in M4 (a register one stage behind)
   input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_pw5, u_pw4, u_pw3, u_rw4, u_rw3, u_rw2, u_rw1, u_ld, u_pcimm, u_sec,
   input  logic [TSW-1:0] u_ts,
@@ -132,12 +132,12 @@ module bu2_rr
     if (~stall_c[5]) d_pc <= u_pc;
     if (d_v & ~stall_q & ~sqb & d_br) bpc_q <= d_pc;
     x_rpc <= slot_is ? bpc_q : d_pc; m1_rpc <= x_rpc; m2_rpc <= m1_rpc; m3_rpc <= m2_rpc; m4_rpc <= m3_rpc; m5_rpc <= m4_rpc; m4_rpc2 <= m3_rpc + 32'd2;
-    rp5 <= m4_fv ? vec_q : (m4_ser ? m4_rpc2 : m4_rpc);                          // the pc the fetch goes to behind a squash: the vector, the next instruction (SR write) or the micro-op itself (a load that missed)
+    rp5 <= m4_fv ? ((m4_fc == 3'd6) ? vec6_q : vec_q) : (m4_ser ? m4_rpc2 : m4_rpc);                          // the pc the fetch goes to behind a squash: the vector, the next instruction (SR write) or the micro-op itself (a load that missed)
   end
   assign m4_rpc_o = m4_rpc; assign m4_rpc2_o = m4_rpc2;
   // ---- faults: the code is formed from the RR registers in the clock the micro-op issues (2 = illegal in a delay slot, 1 = illegal / privileged, 3 = TRAPA); the micro-op travels
   //      with it and is taken at M4 (its own commits are cancelled there, the ones behind it are squashed like behind a load that missed)
-  wire [2:0] fcode = (slot_is & (d_flt | d_nsl | d_trap)) ? 3'd2 : d_flt ? 3'd1 : d_trap ? 3'd3 : 3'd0;
+  wire [2:0] fcode = (slot_is & (d_flt | d_nsl | d_trap)) ? 3'd2 : d_flt ? 3'd1 : d_trap ? 3'd3 : (irq_ok & ~slot_is) ? 3'd6 : 3'd0;       // 6: an interrupt is taken instead of this micro-op (it is executed again after the RTE)
   always_ff @(posedge clk) begin
     x_fc <= (issue & ~d_sec) ? fcode : 3'd0; x_t8 <= d_t8;
     m1_fc <= sq ? 3'd0 : x_fc; m2_fc <= sq ? 3'd0 : (m1_fc != 3'd0) ? m1_fc : ae_r ? 3'd4 : ae_w ? 3'd5 : 3'd0; m3_fc <= sq ? 3'd0 : m2_fc; m4_fc <= sq ? 3'd0 : m3_fc; m1_t8 <= x_t8; m2_t8 <= m1_t8; m3_t8 <= m2_t8; m4_t8 <= m3_t8;
