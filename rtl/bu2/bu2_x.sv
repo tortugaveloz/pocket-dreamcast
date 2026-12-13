@@ -10,12 +10,13 @@ module bu2_x
   input  logic        t_in,
   input  logic [XCW-1:0] xc,
   output logic [31:0] res_s, res_o,           // adder result / everything else: registered separately, the select (the producer's type) is applied by the consumers
-  output logic        t_c, t_v, t_eq, t_dt, t_str, t_tst, t_az, o_a31, o_a0, o_b31
+  output logic        t_c, o_ax31, o_bx31, t_eq, t_dt, t_str, t_tst, t_az, o_a31, o_a0, o_b31
 );
   wire c_add = xc[XC_ADD];
   wire c_and = xc[XC_AND], c_or = xc[XC_OR], c_xor = xc[XC_XOR], c_not = xc[XC_NOT], c_mov = xc[XC_MOV];
   wire [31:0] ax = xc[XC_ZERO] ? 32'd0 : a, bx = xc[XC_INV] ? ~b : b;      // operand preparation: inside the carry chain's input LUTs (a, b, zero, inv: 4 inputs)
-  wire [32:0] sum = {1'b0, ax} + {1'b0, bx} + {32'd0, cin};
+  wire [33:0] sum2 = {1'b0, ax, 1'b1} + {1'b0, bx, cin};      // (the carry in enters as the extra LSB: one plain chain, no LUT in front of it)
+  wire [32:0] sum = sum2[33:1];
   wire [31:0] lg = ({32{c_and}} & (a & b)) | ({32{c_or}} & (a | b)) | ({32{c_xor}} & (a ^ b)) | ({32{c_not}} & ~b) | ({32{c_mov}} & b);
   logic [31:0] sh, pm;
   always_comb begin
@@ -29,7 +30,7 @@ module bu2_x
     res_s <= sum[31:0];
     res_o <= lg | sh | pm;
     t_c <= sum[32];
-    t_v <= (ax[31] == bx[31]) && (sum[31] != ax[31]);
+    o_ax31 <= ax[31]; o_bx31 <= bx[31];                        // (the overflow of the adder is formed in M1 from these and res_s[31])
     t_eq <= (a == b);
     t_dt <= (a == 32'd1); t_az <= (a == 32'd0); t_tst <= ((a & b) == 32'd0);
     t_str <= (a[31:24] == b[31:24]) | (a[23:16] == b[23:16]) | (a[15:8] == b[15:8]) | (a[7:0] == b[7:0]);

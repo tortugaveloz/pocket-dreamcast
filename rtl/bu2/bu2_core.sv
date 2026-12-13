@@ -16,13 +16,13 @@ module bu2_core
   logic        dq_v; logic [15:0] dq_ir; logic [31:0] dq_pc;
   logic        stall_q; logic [5:0] stall_c;
   bu2_ifq #(.ISETB(ISETB), .RESET_PC(RESET_PC)) u_if (.clk, .rst, .redir_vv, .redir_pc, .dq_v, .dq_ir, .dq_pc, .dq_pop(~stall_c[0]), .rd_req, .rd_addr, .rd_ready, .rd_valid, .rd_data, .rd_last);
-  logic        u_v, u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk, u_adja, u_adjb, u_m1a, u_m1b, d_w0; logic [4:0] d_w0i; logic [4:0] u_ra, u_rb, u_w0i; logic [31:0] u_imm; logic [XCW-1:0] u_xc; logic [15:0] u_ts;
+  logic        u_v, u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk, u_adja, u_adjb, u_m1a, u_m1b, u_tw1, u_tw2, d_w0, d_wt, sr_t; logic [4:0] d_w0i; logic [4:0] u_ra, u_rb, u_w0i; logic [31:0] u_imm; logic [XCW-1:0] u_xc; logic [15:0] u_ts;
   bu2_dec dec (.clk, .rst, .adv_a(~stall_c[1]), .adv_b(~stall_c[1]), .adv_c(~stall_c[2]), .flush(redir_vv[1]), .ir(dq_ir), .ir_v(dq_v), .*);
   assign u_unk_o = u_unk;
   logic        x_v, x_cin; logic [31:0] opa, opb, m1_r, m1_s, m1_o; logic m1_add; logic [XCW-1:0] x_xc;
-  logic        t_c, t_v, t_eq, t_dt, t_str, t_tst, t_az, o_a31, o_a0, o_b31;
-  bu2_rr rr (.clk, .rst, .flush(redir_vv[1]), .stall_q, .stall_c, .u_v, .u_ua, .u_ub, .u_w0, .u_bimm, .u_adja, .u_adjb, .u_m1a, .u_m1b, .d_w0_o(d_w0), .d_w0i_o(d_w0i), .u_ra, .u_rb, .u_w0i, .u_imm, .u_xc, .m1_s, .m1_o, .m1_add, .m1_r, .x_v, .opa, .opb, .x_cin, .x_xc, .wb_we, .wb_wi);
-  bu2_x  alu (.clk, .a(opa), .b(opb), .cin(x_cin), .t_in(1'b0), .xc(x_xc), .res_s(m1_s), .res_o(m1_o), .*);
+  logic        t_c, o_ax31, o_bx31, t_eq, t_dt, t_str, t_tst, t_az, o_a31, o_a0, o_b31;
+  bu2_rr rr (.clk, .rst, .flush(redir_vv[1]), .stall_q, .stall_c, .u_v, .u_ua, .u_ub, .u_w0, .u_bimm, .u_adja, .u_adjb, .u_m1a, .u_m1b, .u_tw1, .u_tw2, .u_wt, .u_ts, .d_w0_o(d_w0), .d_wt_o(d_wt), .d_w0i_o(d_w0i), .t_c, .o_ax31, .o_bx31, .sr_t, .u_ra, .u_rb, .u_w0i, .u_imm, .u_xc, .m1_s, .m1_o, .m1_add, .m1_r, .x_v, .opa, .opb, .x_cin, .x_xc, .wb_we, .wb_wi);
+  bu2_x  alu (.clk, .a(opa), .b(opb), .cin(x_cin), .t_in(sr_t), .xc(x_xc), .res_s(m1_s), .res_o(m1_o), .*);
   assign wb_wd = m1_r;
 `ifdef BU2_DBG
   // retire trace: the pc of the micro-op travels with it

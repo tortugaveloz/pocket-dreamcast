@@ -13,8 +13,11 @@ module bu2_rr
   output logic        stall_q,
   output logic [5:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
   // candidate (decode stage B)
-  input  logic        u_v, u_ua, u_ub, u_w0, u_bimm, u_adja, u_adjb, u_m1a, u_m1b,
-  output logic        d_w0_o, output logic [4:0] d_w0i_o,
+  input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_adja, u_adjb, u_m1a, u_m1b, u_tw1, u_tw2,
+  input  logic [15:0] u_ts,
+  output logic        d_w0_o, d_wt_o, output logic [4:0] d_w0i_o,
+  input  logic        t_c, o_ax31, o_bx31,        // flags of the adder, registered at the end of X
+  output logic        sr_t,
   input  logic [4:0]  u_ra, u_rb, u_w0i,
   input  logic [31:0] u_imm,
   input  logic [XCW-1:0] u_xc,
@@ -24,13 +27,13 @@ module bu2_rr
   output logic [31:0] m1_r,
   // X stage inputs
   output logic        x_v,
-  output logic [31:0] opa, opb, output logic x_cin,
+  (* preserve *) output logic [31:0] opa, opb, (* preserve *) output logic x_cin,
   output logic [XCW-1:0] x_xc,
   // register file write (end of M1)
   output logic        wb_we, output logic [4:0] wb_wi
 );
   // ---- RR stage registers (enable: no stall)
-  logic        d_v, d_w0; logic [4:0] d_w0i; (* dont_merge, preserve *) logic [3:0][4:0] d_rac, d_rbc; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
+  logic        d_v, d_w0, d_wt; logic [4:0] d_w0i; logic [15:0] d_ts; (* dont_merge, preserve *) logic [3:0][4:0] d_rac, d_rbc; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
   // ---- scoreboard: destinations issued 1 / 2 clocks ago (X, M1)
   logic        sx_w, s1_w; logic [4:0] sx_i, s1_i;
   (* dont_merge, preserve *) logic [5:0] sc;
@@ -43,13 +46,14 @@ module bu2_rr
   end
   // ---- fresh hazard flags of the candidate (it enters RR at the end of this clock when ~stall_q): producers at RR time are d (in X: stall), X (in M1: bypass)
   function automatic logic eq5(input logic [4:0] a, input logic [4:0] b); eq5 = ((a[2:0] == b[2:0]) & (a[4:3] == b[4:3])); endfunction
-  assign d_w0_o = d_w0; assign d_w0i_o = d_w0i;
+  assign d_w0_o = d_w0; assign d_wt_o = d_wt; assign d_w0i_o = d_w0i;
   logic fa0, fb0;                               // wait: the producer is in X
   (* dont_merge, preserve *) logic [3:0] fa1s, fa1o, fb1s, fb1o, fa_rf, fb_rf;      // take m1_s / m1_o / take the register file; four copies each (8 data bits per copy)
-  wire  stall_nx = ~stall_q & (u_adja | u_adjb);        // (the adjacency flags are registers: compared at the entry of stage B)
+  logic more_q;                                           // wait one more clock after this one (the T writer was directly in front: T is updated at the end of M1)
+  wire  stall_nx = stall_q ? more_q : (u_adja | u_adjb | u_tw1 | u_tw2);        // (the dependency flags are registers: compared at the entry of stage C)
   always_ff @(posedge clk) begin
-    if (rst | flush) begin stall_q <= 1'b0; sc <= 6'b0; end
-    else begin stall_q <= stall_nx; sc <= {6{stall_nx}}; end
+    if (rst | flush) begin stall_q <= 1'b0; sc <= 6'b0; more_q <= 1'b0; end
+    else begin stall_q <= stall_nx; sc <= {6{stall_nx}}; more_q <= ~stall_q & u_tw2; end
     if (stall_q) begin                                       // RR waits: the producer moves on
       fa0 <= 1'b0; fa1s <= {4{fa0 & x_xc[XC_ADD]}}; fa1o <= {4{fa0 & ~x_xc[XC_ADD]}}; fa_rf <= {4{~fa0}};                      // (what was in M1 is in the register file now)
       fb0 <= 1'b0; fb1s <= {4{fb0 & x_xc[XC_ADD]}}; fb1o <= {4{fb0 & ~x_xc[XC_ADD]}}; fb_rf <= {4{~fb0 & ~d_xc[XC_BIMM]}};
@@ -62,11 +66,22 @@ module bu2_rr
     if (~stall_c[3]) begin for (int k = 0; k < 4; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; end d_w0i <= u_w0i; end
     if (~stall_c[4]) d_immg <= u_imm & {32{u_bimm}};
     if (~stall_c[5]) d_xc <= u_xc;
-    if (rst | flush) begin d_v <= 1'b0; d_w0 <= 1'b0; end
-    else if (~stall_c[3]) begin d_v <= u_v; d_w0 <= u_w0; end
+    if (rst | flush) begin d_v <= 1'b0; d_w0 <= 1'b0; d_wt <= 1'b0; end
+    else if (~stall_c[3]) begin d_v <= u_v; d_w0 <= u_w0; d_wt <= u_wt; end
+    if (~stall_c[5]) d_ts <= u_ts;
   end
   // ---- register file: read at the RR indices, one write port at the end of M1
   logic [31:0] rfa_q, rfb_q;
+  // ---- T: the writer's flags are registered at the end of X; the select and the update of T are in M1 (T is visible from M2 on)
+  logic x_wt, m1_wt; logic [2:0] x_ts, m1_ts;
+  wire  m1_tv = (o_ax31 == o_bx31) & (m1_s[31] != o_ax31);
+  wire  t_nxt = (m1_ts[0] & t_c) | (m1_ts[1] & ~t_c) | (m1_ts[2] & m1_tv);
+  always_ff @(posedge clk) begin
+    if (rst | flush) x_wt <= 1'b0; else x_wt <= d_wt & issue;
+    if (rst) m1_wt <= 1'b0; else m1_wt <= x_wt;
+    x_ts <= d_ts[2:0]; m1_ts <= x_ts;
+    if (rst) sr_t <= 1'b0; else if (m1_wt) sr_t <= t_nxt;
+  end
   always_ff @(posedge clk) m1_add <= x_xc[XC_ADD];
   assign m1_r = m1_add ? m1_s : m1_o;                // (the register file write data)
   bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .ra_data(rfa_q), .rb_data(rfb_q), .we(s1_w), .wi(s1_i), .wd(m1_r));
@@ -76,7 +91,7 @@ module bu2_rr
       opa[8*k +: 8] <= ({8{fa1s[k]}} & m1_s[8*k +: 8]) | ({8{fa1o[k]}} & m1_o[8*k +: 8]) | ({8{fa_rf[k]}} & rfa_q[8*k +: 8]);
       opb[8*k +: 8] <= ({8{fb1s[k]}} & m1_s[8*k +: 8]) | ({8{fb1o[k]}} & m1_o[8*k +: 8]) | ({8{fb_rf[k]}} & rfb_q[8*k +: 8]) | d_immg[8*k +: 8];
     end
-    x_cin <= d_xc[XC_CIN1];
+    x_cin <= d_xc[XC_CIN1] | (d_xc[XC_CINT] & sr_t) | (d_xc[XC_CINNT] & ~sr_t);       // T is final when RR reads it (the T hazard waits for the writer to leave M1)
     x_xc <= d_xc;
     if (rst) x_v <= 1'b0; else x_v <= issue & ~flush;
   end

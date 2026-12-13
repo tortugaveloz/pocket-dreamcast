@@ -36,7 +36,7 @@ module bu2_ifq #(
   logic [28:0] raddr;
   // ---- S0: the PC
   logic [28:0] maddr;                           // the window that missed
-  logic [26:0] ln_x, lninc_q; logic [1:0] w_x; logic inc_ok, cr_nz, adv;           // (ln_x / w_x are the window address XOR the reset value: the reset is then a plain clear)
+  (* preserve *) logic [26:0] ln_x; logic [26:0] lninc_q; (* preserve *) logic [1:0] w_x; (* preserve *) logic inc_ok, cr_nz, adv;           // (ln_x / w_x are the window address XOR the reset value: the reset is then a plain clear)
   wire  [26:0] ln_q = ln_x ^ RESET_PC[31:5]; wire [1:0] w_q = w_x ^ RESET_PC[4:3];
   wire         w3  = (w_q == 2'd3);
   // adv (a register, formed a clock ahead below): the next window of the stream is fetched = run_q & cr_nz & inc_ok
