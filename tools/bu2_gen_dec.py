@@ -5,6 +5,7 @@
    The table says which step first needs an instruction; the decoder of step N only holds the entries with step <= N."""
 import sys, re
 maxstep = int(sys.argv[1]); out = sys.argv[2]
+TSW = 20
 # attributes: a,b = source register of operand a / b ('n' ir[11:8], 'm' ir[7:4], '0' R0); w = destination ('n', '0'); imm = 'sx8' | 'zx8'; bimm: operand b is the immediate
 # xc: one-hot X controls (see bu_x); ts: T select index; wt: writes T; rt: reads T; late: result ready one stage later (SHAD / SHLD)
 T = []
@@ -41,33 +42,41 @@ E(4, 'ADDV',  '0011nnnnmmmm1111', a='n', b='m', w='n', xc=['add'], wt=1, ts=2)
 E(4, 'SUBV',  '0011nnnnmmmm1011', a='n', b='m', w='n', xc=['add', 'inv', 'cin1'], wt=1, ts=2)
 # ---- step 5: compares, T bit
 E(5, 'CMPEQ', '0011nnnnmmmm0000', a='n', b='m', xc=[], wt=1, ts=6)
-E(5, 'CMPHS', '0011nnnnmmmm0010', a='n', b='m', xc=['inv', 'cin1'], wt=1, ts=7)
-E(5, 'CMPGE', '0011nnnnmmmm0011', a='n', b='m', xc=['inv', 'cin1', 'sgn'], wt=1, ts=8)
-E(5, 'CMPHI', '0011nnnnmmmm0110', a='n', b='m', xc=['inv'], wt=1, ts=9)
-E(5, 'CMPGT', '0011nnnnmmmm0111', a='n', b='m', xc=['inv', 'sgn'], wt=1, ts=10)
-E(5, 'CMPPZ', '0100nnnn00010001', a='n', xc=[], wt=1, ts=11)
-E(5, 'CMPPL', '0100nnnn00010101', a='n', xc=[], wt=1, ts=12)
-E(5, 'CMPSTR','0010nnnnmmmm1100', a='n', b='m', xc=[], wt=1, ts=13)
-E(5, 'TST',   '0010nnnnmmmm1000', a='n', b='m', xc=[], wt=1, ts=14)
-E(5, 'TSTI',  '11001000iiiiiiii', a='0', imm='zx8', bimm=1, xc=[], wt=1, ts=14)
+E(5, 'CMPHS', '0011nnnnmmmm0010', a='n', b='m', xc=['inv', 'cin1'], wt=1, ts=0)
+E(5, 'CMPGE', '0011nnnnmmmm0011', a='n', b='m', xc=['inv', 'cin1', 'sgn'], wt=1, ts=0)
+E(5, 'CMPHI', '0011nnnnmmmm0110', a='n', b='m', xc=['inv'], wt=1, ts=0)
+E(5, 'CMPGT', '0011nnnnmmmm0111', a='n', b='m', xc=['inv', 'sgn'], wt=1, ts=0)
+E(5, 'CMPPZ', '0100nnnn00010001', a='n', xc=[], wt=1, ts=7)
+E(5, 'CMPPL', '0100nnnn00010101', a='n', xc=[], wt=1, ts=8)
+E(5, 'CMPSTR','0010nnnnmmmm1100', a='n', b='m', xc=[], wt=1, ts=9)
+E(5, 'TST',   '0010nnnnmmmm1000', a='n', b='m', xc=[], wt=1, ts=10)
+E(5, 'TSTI',  '11001000iiiiiiii', a='0', imm='zx8', bimm=1, xc=[], wt=1, ts=10)
 E(5, 'CMPEQI','10001000iiiiiiii', a='0', imm='sx8', bimm=1, xc=[], wt=1, ts=6)
 E(5, 'CLRT',  '0000000000001000', wt=1, xc=[])
-E(5, 'SETT',  '0000000000011000', wt=1, ts=15, xc=[])
+E(5, 'SETT',  '0000000000011000', wt=1, ts=11, xc=[])
 E(5, 'MOVT',  '0000nnnn00101001', w='n', rt=1, xc=['pm7'])
 E(5, 'DT',    '0100nnnn00010000', a='n', w='n', imm='m1', bimm=1, xc=['add'], wt=1, ts=3)
 # ---- step 6: shifts, rotates (T = shifted-out bit through ts 5)
-for nm, pat, x, rt in [('SHLL','0100nnnn00000000','sh0',0), ('SHAL','0100nnnn00100000','sh0',0), ('SHLR','0100nnnn00000001','sh1',0), ('SHAR','0100nnnn00100001','sh2',0),
-                       ('ROTL','0100nnnn00000100','sh3',0), ('ROTR','0100nnnn00000101','sh4',0), ('ROTCL','0100nnnn00100100','sh5',1), ('ROTCR','0100nnnn00100101','sh6',1)]:
-    E(6, nm, pat, a='n', w='n', xc=[x], wt=1, rt=rt, ts=5)
+for nm, pat, x, rt, ts in [('SHLL','0100nnnn00000000','sh0',0,5), ('SHAL','0100nnnn00100000','sh0',0,5), ('SHLR','0100nnnn00000001','sh1',0,4), ('SHAR','0100nnnn00100001','sh2',0,4),
+                       ('ROTL','0100nnnn00000100','sh3',0,5), ('ROTR','0100nnnn00000101','sh4',0,4), ('ROTCL','0100nnnn00100100','sh5',1,5), ('ROTCR','0100nnnn00100101','sh6',1,4)]:
+    E(6, nm, pat, a='n', w='n', xc=[x], wt=1, rt=rt, ts=ts)
 for nm, pat, x in [('SHLL2','0100nnnn00001000','sh7'), ('SHLR2','0100nnnn00001001','sh8'), ('SHLL8','0100nnnn00011000','sh9'), ('SHLR8','0100nnnn00011001','sh10'),
                    ('SHLL16','0100nnnn00101000','sh11'), ('SHLR16','0100nnnn00101001','sh12')]:
     E(6, nm, pat, a='n', w='n', xc=[x])
-E(6, 'SHAD',  '0100nnnnmmmm1100', a='n', b='m', w='n', xc=['shad'], late=1)
-E(6, 'SHLD',  '0100nnnnmmmm1101', a='n', b='m', w='n', xc=['shld'], late=1)
+E(7, 'SHAD',  '0100nnnnmmmm1100', a='n', b='m', w='n', xc=['shad'], late=1)
+E(7, 'SHLD',  '0100nnnnmmmm1101', a='n', b='m', w='n', xc=['shld'], late=1)
 T = [e for e in T if e['step'] <= maxstep]
 for e in T:
     if e.get('bimm'): e['xc'] = list(e.get('xc', [])) + ['bimm']
-XC = ['bimm','add','inv','zero','cin1','cint','cinnt','div','sgn','shpre','and','or','xor','not','mov'] + ['sh%d' % i for i in range(13)] + ['pm%d' % i for i in range(8)] + ['shad', 'shld']
+XC = ['bimm','add','inv','zero','cin1','cint','cinnt','div','sgn','shpre','lt0','lt1','lt2','lt3','hl1','hr1','hl2','hr2','hl8','hr8','hl16','hr16','hf0a31','hf0t','hf31a31','hf31a0','hf31t'] + ['pm%d' % i for i in range(8)] + ['shad', 'shld']
+# the table's short names -> the X control bits: the logic group is one 4-bit truth table (lt0..lt3 = f(a,b) for {a,b} = 00, 01, 10, 11), the shifters are premerged by source position
+XMAP = {'and': ['lt3'], 'or': ['lt1', 'lt2', 'lt3'], 'xor': ['lt1', 'lt2'], 'not': ['lt0', 'lt2'], 'mov': ['lt1', 'lt3'],
+        'sh0': ['hl1'], 'sh1': ['hr1'], 'sh2': ['hr1', 'hf31a31'], 'sh3': ['hl1', 'hf0a31'], 'sh4': ['hr1', 'hf31a0'], 'sh5': ['hl1', 'hf0t'], 'sh6': ['hr1', 'hf31t'],
+        'sh7': ['hl2'], 'sh8': ['hr2'], 'sh9': ['hl8'], 'sh10': ['hr8'], 'sh11': ['hl16'], 'sh12': ['hr16']}
+for e in T:
+    xs = []
+    for x in e.get('xc', []): xs += XMAP.get(x, [x])
+    e['xc'] = xs
 used = list(XC)      # fixed positions: bits no instruction of this step uses are constant 0 (Quartus removes them)
 def cond(pat):
     mask = int(''.join('1' if c in '01' else '0' for c in pat), 2); val = int(''.join('1' if c == '1' else '0' for c in pat), 2)
@@ -77,7 +86,7 @@ def sel(key, val): return [e['name'] for e in T if e.get(key) == val]
 names = [e['name'] for e in T]
 o = []
 o.append('// generated by tools/bu2_gen_dec.py %d (do not edit): three-stage decoder. A: match lines (one per pattern); B: group flags (every one = OR of match lines); C: the fields / controls of the micro-op' % maxstep)
-o.append('module bu2_dec (\n  input  logic clk, rst,\n  input  logic adv_a, adv_b, adv_c,  // the pipe advances (registers of the caller; copies, one per stage)\n  input  logic flush,               // registered: clears the valid bits\n  input  logic [15:0] ir, input logic ir_v,\n  input  logic        d_w0, d_wt, input logic [4:0] d_w0i,   // the micro-op in RR\n  output logic        u_v,\n  output logic [4:0]  u_ra, u_rb, u_w0i,\n  output logic        u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk,\n  output logic        u_adja, u_adjb,       // the micro-op depends on the one in front of it (the one that was in stage C)\n  output logic        u_m1a, u_m1b,         // ... on the one two in front of it (in RR now): bypass from M1 when it is in RR\n  output logic        u_tw1, u_tw2,         // the micro-op reads T: wait 2 clocks (the T writer is directly in front) / 1 clock (the T writer is two in front)\n  output logic [31:0] u_imm,\n  output logic [bu2_pkg::XCW-1:0] u_xc,\n  output logic [15:0] u_ts\n);')
+o.append('module bu2_dec (\n  input  logic clk, rst,\n  input  logic adv_a, adv_b, adv_c,  // the pipe advances (registers of the caller; copies, one per stage)\n  input  logic flush,               // registered: clears the valid bits\n  input  logic [15:0] ir, input logic ir_v,\n  input  logic        d_w0, d_wt, x_wt, input logic [4:0] d_w0i,   // the micro-ops in RR / X\n  output logic        u_v,\n  output logic [4:0]  u_ra, u_rb, u_w0i,\n  output logic        u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk,\n  output logic        u_adja, u_adjb,       // the micro-op depends on the one in front of it (the one that was in stage C)\n  output logic        u_m1a, u_m1b,         // ... on the one two in front of it (in RR now): bypass from M1 when it is in RR\n  output logic        u_twa, u_twb, u_twc,  // the micro-op reads T: wait 3 clocks (the T writer is directly in front) / 2 (two in front) / 1 (three in front)\n  output logic [31:0] u_imm,\n  output logic [bu2_pkg::XCW-1:0] u_xc,\n  output logic [bu2_pkg::TSW-1:0] u_ts\n);')
 o.append('  // ---- stage A')
 o.append('  logic [15:0] a_ir; logic a_v;')
 for n in names: o.append('  logic m_%s;' % n)
@@ -98,14 +107,14 @@ G['late'] = [e['name'] for e in T if e.get('late')]; G['bimm'] = [e['name'] for 
 G['san'] = sel('a', 'n'); G['sam'] = sel('a', 'm'); G['sa0'] = sel('a', '0'); G['sbn'] = sel('b', 'n'); G['sbm'] = sel('b', 'm'); G['sb0'] = sel('b', '0')
 G['wn'] = sel('w', 'n'); G['w00'] = sel('w', '0'); G['isx8'] = sel('imm', 'sx8'); G['izx8'] = sel('imm', 'zx8'); G['im1'] = sel('imm', 'm1')
 o.append('  logic ' + ', '.join('g_' + k for k in G) + ';')
-o.append('  logic [bu2_pkg::XCW-1:0] b_xc; logic [15:0] b_ts;')
+o.append('  logic [bu2_pkg::XCW-1:0] b_xc; logic [bu2_pkg::TSW-1:0] b_ts;')
 o.append('  always_ff @(posedge clk) begin')
 o.append("    if (rst | flush) b_v <= 1'b0; else if (adv_b) b_v <= a_v;")
 o.append('    if (adv_b) begin')
 o.append('      b_ir <= a_ir; b_unk <= a_v & ~(%s);' % (orl(names) if names else "1'b0"))
 for k, v in G.items(): o.append('      g_%s <= %s;' % (k, orl(v)))
 for i, x in enumerate(used): o.append('      b_xc[%d] <= %s;   // %s' % (i, orl([e['name'] for e in T if x in e.get('xc', [])]), x))
-for k in range(16): o.append('      b_ts[%d] <= %s;' % (k, orl([e['name'] for e in T if e.get('ts') == k])))
+for k in range(TSW): o.append('      b_ts[%d] <= %s;' % (k, orl([e['name'] for e in T if e.get('ts') == k])))
 o.append('    end')
 o.append('  end')
 o.append('  // ---- stage C: the micro-op')
@@ -122,9 +131,10 @@ o.append('      u_adjb <= u_w0 & b_v & ((g_sbn & eq_n) | (g_sbm & eq_m) | (g_sb0
 o.append('      u_m1a <= d_w0 & b_v & ((g_san & eq2_n) | (g_sam & eq2_m) | (g_sa0 & eq2_0));')
 o.append('      u_m1b <= d_w0 & b_v & ((g_sbn & eq2_n) | (g_sbm & eq2_m) | (g_sb0 & eq2_0));')
 o.append('      u_wt <= b_v & g_wt;')
-o.append('      u_tw2 <= u_wt & b_v & g_rt;')
-o.append('      u_tw1 <= d_wt & b_v & g_rt;')
-o.append("    end else begin u_m1a <= 1'b0; u_m1b <= 1'b0; u_tw1 <= 1'b0; end     // (the front waits: the producer two in front has been written to the register file when this micro-op is in RR)")
+o.append('      u_twa <= u_wt & b_v & g_rt;')
+o.append('      u_twb <= d_wt & b_v & g_rt;')
+o.append('      u_twc <= x_wt & b_v & g_rt;')
+o.append("    end else begin u_m1a <= 1'b0; u_m1b <= 1'b0; u_twc <= u_twb; u_twb <= 1'b0; end     // (the front waits: the producer two in front has been written to the register file when this micro-op is in RR)")
 o.append('  end')
 o.append('  always_ff @(posedge clk) if (adv_c) begin')
 o.append('    u_unk <= b_unk;')
@@ -137,7 +147,7 @@ o.append('    u_xc <= b_xc; u_ts <= b_ts;')
 o.append('  end')
 o.append('endmodule')
 open(out, 'w').write('\n'.join(o) + '\n')
-pk = ['// generated by tools/bu2_gen_dec.py (do not edit)', 'package bu2_pkg;', '  localparam int XCW = %d;' % max(len(used), 1)]
+pk = ['// generated by tools/bu2_gen_dec.py (do not edit)', 'package bu2_pkg;', '  localparam int XCW = %d;' % max(len(used), 1), '  localparam int TSW = %d;' % TSW]
 for i, x in enumerate(used): pk.append('  localparam int XC_%s = %d;' % (x.upper(), i))
 pk.append('endpackage')
 open(out.replace('bu2_dec.sv', 'bu2_pkg.sv'), 'w').write('\n'.join(pk) + '\n')
