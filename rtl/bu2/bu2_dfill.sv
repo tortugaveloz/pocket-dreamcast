@@ -26,27 +26,30 @@ module bu2_dfill (
   assign f_twa = lidx;
   assign f_twd = (st == S_TAG) ? {~dirty, ltag} : 16'd0;
   wire  accept = ~wv_q | f_dwe;                                    // the write register is free (or is written now)
+  logic dv_q, dl_q; logic [31:0] dr_q;                              // the read data of the bus, registered (fan-out of the line buffer enables behind a register)
+  always_ff @(posedge clk) begin dv_q <= dd_valid; dl_q <= dd_last; dr_q <= dd_data; end
   genvar i;
   generate for (i = 0; i < 8; i++) begin : g_w
-    always_ff @(posedge clk) if ((st == S_FILL) & dd_valid & wsel[i]) lw[i] <= dd_data;
+    always_ff @(posedge clk) if ((st == S_FILL) & dv_q & wsel[i]) lw[i] <= dr_q;
   end endgenerate
   logic [31:0] rd;
   always_comb begin rd = '0; for (int k = 0; k < 8; k++) rd |= {32{rsel[k]}} & lw[k]; end
   logic st_eq_hi, st_eq_lo, st_v1, st_hit_line;                    // the dirty compare in two registered steps
   always_ff @(posedge clk) begin st_eq_hi <= (st_addr[28:14] == ltag); st_eq_lo <= (st_addr[13:5] == lidx); st_v1 <= st_v; end
   always_ff @(posedge clk) st_hit_line <= st_v1 & st_eq_hi & st_eq_lo;
+  // control: only the state, the write valid and the dirty flag are reset; the data path registers (index, tag, word selects, counters, write register) are not
   always_ff @(posedge clk) begin
-    if (rst) begin st <= S_IDLE; wv_q <= 1'b0; dirty <= 1'b0; wsel <= 8'd1; rsel <= 8'd1; sent <= 4'd0; end
+    if (rst) begin st <= S_IDLE; wv_q <= 1'b0; dirty <= 1'b0; end
     else begin
       if (st != S_IDLE && st_hit_line) dirty <= 1'b1;
       case (st)
-        S_IDLE: if (miss_q) begin lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; dirty <= 1'b0; st <= S_REQ; wsel <= 8'd1; end
+        S_IDLE: if (miss_q) begin dirty <= 1'b0; st <= S_REQ; end
         S_REQ:  if (dd_ready && wb_empty) st <= S_FILL;
-        S_FILL: if (dd_valid) begin wsel <= {wsel[6:0], wsel[7]}; if (dd_last) begin st <= S_INV; rsel <= 8'd1; sent <= 4'd0; end end
+        S_FILL: if (dv_q & dl_q) st <= S_INV;
         S_INV:  st <= S_WR;
         S_WR:   begin
           if (f_dwe) wv_q <= 1'b0;
-          if (accept && sent != 4'd8) begin wd_q <= rd; wa_q <= {lidx, sent[2:0]}; wv_q <= 1'b1; rsel <= {rsel[6:0], rsel[7]}; sent <= sent + 4'd1; end
+          if (accept && sent != 4'd8) wv_q <= 1'b1;
           if (sent == 4'd8 && (accept || !wv_q)) begin if (!wv_q || f_dwe) st <= S_SET; end
         end
         S_SET:  st <= S_SET2;
@@ -55,5 +58,10 @@ module bu2_dfill (
         default: st <= S_IDLE;
       endcase
     end
+  end
+  always_ff @(posedge clk) begin
+    if (st == S_IDLE && miss_q) begin lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; wsel <= 8'd1; end
+    if (st == S_FILL && dv_q) begin wsel <= {wsel[6:0], wsel[7]}; if (dl_q) begin rsel <= 8'd1; sent <= 4'd0; end end
+    if (st == S_WR && accept && sent != 4'd8) begin wd_q <= rd; wa_q <= {lidx, sent[2:0]}; rsel <= {rsel[6:0], rsel[7]}; sent <= sent + 4'd1; end
   end
 endmodule

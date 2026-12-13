@@ -47,7 +47,7 @@ def gen7(R, n, step):
     cnt = [0]
     def lab(): cnt[0] += 1; return 'L%d' % cnt[0]
     def alu(k=1):
-        sub = gen(R, k, min(step, 6), pool12=True)
+        sub = gen(R, k, 7 if step >= 14 else min(step, 6), pool12=True)
         return [('w', w) for w in sub]
     def cmpop():
         a, b = R.randrange(13), R.randrange(13)
@@ -87,14 +87,23 @@ def gen7(R, n, step):
         if k == 3: return [('w', 0x401E | bn << 8)] + [('w', 0xC000 | (sz << 8) | R.randrange(16))]  # LDC Rb,GBR ; MOV.x R0,@(disp,GBR)
         if k == 4: return [('w', 0x4013 | bn << 8)] + basereset(bn - 8)                               # STC.L GBR,@-Rb
         return [('w', 0x402A | R.randrange(8) << 8 | 0), ('w', 0x4022 | bn << 8)] + basereset(bn - 8) if False else [('w', 0x002A | 14 << 8), ('w', 0x402A | d << 8), ('w', 0x002A | R.randrange(8) << 8), ('w', 0x402A | 14 << 8)]   # save PR, LDS Rd,PR, STS PR,Rx, restore
+    def macop():
+        n_, m_, d_ = R.randrange(8), R.randrange(8), R.randrange(8)
+        k = R.choice(['mull', 'mulsw', 'muluw', 'dmuls', 'dmulu', 'stsl', 'stsh', 'ldsl', 'ldsh', 'mix'])
+        w = {'mull': 0x0007 | n_ << 8 | m_ << 4, 'mulsw': 0x200F | n_ << 8 | m_ << 4, 'muluw': 0x200E | n_ << 8 | m_ << 4, 'dmuls': 0x300D | n_ << 8 | m_ << 4, 'dmulu': 0x3005 | n_ << 8 | m_ << 4,
+             'stsl': 0x001A | d_ << 8, 'stsh': 0x000A | d_ << 8, 'ldsl': 0x401A | n_ << 8, 'ldsh': 0x400A | n_ << 8}
+        if k == 'mix':
+            return [('w', R.choice([0x300D, 0x3005, 0x0007, 0x200F]) | n_ << 8 | m_ << 4), ('w', 0x001A | d_ << 8), ('w', 0x000A | R.randrange(8) << 8)]
+        return [('w', w[k])]
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
+        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
         if k == 'alu': items += alu(R.randrange(1, 6))
         elif k == 'st': items += storeop()
         elif k == 'ld': items += loadop()
         elif k == 'pc': items += pcop()
         elif k == 'mod': items += modop()
         elif k == 'sys': items += sysop()
+        elif k == 'mac': items += macop()
         elif k == 'reset': items += basereset(R.randrange(4))
         elif k == 'fwd':
             L = lab(); items += cmpop() + [('br', R.choice([0x8900, 0x8B00]), L, 'cc')] + alu(R.randrange(1, 5)) + [('lab', L)]

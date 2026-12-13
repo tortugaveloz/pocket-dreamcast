@@ -44,6 +44,7 @@ module bu2_dc (
   input  logic [31:0] x_wdata,                   // the store data
   input  logic [1:0]  x_size,
   input  logic [31:0] m1_addr_in,                // the full address (the adder's result register of M1, from the caller)
+  input  logic [31:0] mul_lo, mul_hi, input logic mul_sl, mul_sh,   // the multiplier (valid in M3 of the micro-ops that take them)
   input  logic [31:0] m3_r,                      // the result register of M3 (everything that is not a load)
   output logic [31:0] m4_nx, output logic sx_sgn, sx8_q4, sx16_q4,   // sign fill of the load in M4: bit 31:8 (byte) / 31:16 (half) = sx_sgn when set                     // the value for the register in front of the register file write (M4): the aligned load word when M3 holds a load, else m3_r
   // line fill (from the bus side, ideal here): data words, then the tag with the valid bit
@@ -62,7 +63,7 @@ module bu2_dc (
   logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_ld, m4_st, m4_hit; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
   // select flags of the load, registered at the end of M2 (computed from the address bits and the size)
   logic [1:0] sa_q; logic se8_q, se24_q, sew_q, sed_q, sesg_q, spass_q; logic sx_sgn_r; logic [3:0] sg_q;
-  logic [3:0] wbe_q, wbe4, stw_q;
+  logic [3:0] wbe_q, wbe4, stw_q, stp_q;
   always_ff @(posedge clk) begin
     if (rst) begin m4_ld <= 1'b0; m1_ld <= 1'b0; m1_st <= 1'b0; m2_ld <= 1'b0; m2_st <= 1'b0; m3_ld <= 1'b0; m3_st <= 1'b0; m4_st <= 1'b0; end
     else begin m1_ld <= x_ld & ~sq; m1_st <= x_st & ~sq; m2_ld <= m1_ld & ~sq; m2_st <= m1_st & ~sq; m3_ld <= m2_ld & ~sq; m4_ld <= m3_ld & ~sq; m3_st <= m2_st & ~sq; m4_st <= m3_st & ~sq; end
@@ -81,7 +82,8 @@ module bu2_dc (
       2'd1:    wbe4 <= m3_addr[1] ? 4'b1100 : 4'b0011;
       default: wbe4 <= 4'b1111;
     endcase
-    for (int j = 0; j < 4; j++) stw_q[j] <= m3_st & tag_hit & ~sq & (m3_sz == 2'd2 ? 1'b1 : (m3_sz == 2'd1 ? (m3_addr[1] ? (j >= 2) : (j < 2)) : (m3_addr[1:0] == j[1:0])));       // the store hit writes lane j in M4 (a register)
+    for (int j = 0; j < 4; j++) stp_q[j] <= m2_st & ~sq & (m2_sz == 2'd2 ? 1'b1 : (m2_sz == 2'd1 ? (m2_addr[1] ? (j >= 2) : (j < 2)) : (m2_addr[1:0] == j[1:0])));      // lanes the store of M2 writes (registered for M3)
+    for (int j = 0; j < 4; j++) stw_q[j] <= stp_q[j] & tag_hit & ~sq;       // the store hit writes lane j in M4 (a register)
   end
   // ---- M1: array read (address registers fed by ix), M2: the M10K output registers hold the word and the tag during M3
   logic [31:0] dq; logic [15:0] tq;
@@ -90,12 +92,12 @@ module bu2_dc (
   assign m3_miss = m4_ld & ~hit_q;                              // the load in M4 missed (two registers)
   assign m4_ldmiss = m3_miss;
   assign m4_st_busy = m4_st; assign m4_addr_o = m4_addr;
-  logic [31:0] swd;
-  always_comb begin
-    case (m4_sz)
-      2'd0:    swd = {4{m4_wd[7:0]}};
-      2'd1:    swd = {2{m4_wd[15:0]}};
-      default: swd = m4_wd;
+  logic [31:0] swd;                                             // the store data replicated over the lanes (a register, valid in M4)
+  always_ff @(posedge clk) begin
+    case (m3_sz)
+      2'd0:    swd <= {4{m3_wd[7:0]}};
+      2'd1:    swd <= {2{m3_wd[15:0]}};
+      default: swd <= m3_wd;
     endcase
   end
   genvar k;
@@ -107,9 +109,9 @@ module bu2_dc (
   // ---- M3: the aligned (zero-extended) load word, two LUT levels at most from the RAM output registers and the registered selects, merged with the ALU result; the sign
   //      fill is applied behind the register (m4_r | sign) so that the sign bit of the word has a register of its own
   always_comb begin
-    m4_nx[7:0]   = ({8{spass_q}} & m3_r[7:0]) | ({8{~spass_q}} & dq[8*sa_q +: 8]);
-    m4_nx[15:8]  = ({8{spass_q}} & m3_r[15:8]) | ({8{se8_q}} & dq[15:8]) | ({8{se24_q}} & dq[31:24]);
-    m4_nx[31:16] = ({16{spass_q}} & m3_r[31:16]) | ({16{sew_q}} & dq[31:16]);
+    m4_nx[7:0]   = ({8{spass_q}} & m3_r[7:0]) | ({8{~spass_q}} & dq[8*sa_q +: 8]) | ({8{mul_sl}} & mul_lo[7:0]) | ({8{mul_sh}} & mul_hi[7:0]);
+    m4_nx[15:8]  = ({8{spass_q}} & m3_r[15:8]) | ({8{se8_q}} & dq[15:8]) | ({8{se24_q}} & dq[31:24]) | ({8{mul_sl}} & mul_lo[15:8]) | ({8{mul_sh}} & mul_hi[15:8]);
+    m4_nx[31:16] = ({16{spass_q}} & m3_r[31:16]) | ({16{sew_q}} & dq[31:16]) | ({16{mul_sl}} & mul_lo[31:16]) | ({16{mul_sh}} & mul_hi[31:16]);
   end
   wire sgn_nx = (sg_q[0] & dq[7]) | (sg_q[1] & dq[15]) | (sg_q[2] & dq[23]) | (sg_q[3] & dq[31]);
   always_ff @(posedge clk) begin sx_sgn <= sgn_nx; sx8_q4 <= sesg_q; sx16_q4 <= sesg_q | sed_q; end

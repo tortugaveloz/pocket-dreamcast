@@ -42,13 +42,14 @@ module bu2_rr
   (* preserve *) output logic [31:0] opa, opb, (* preserve *) output logic x_cin,
   output logic [XCW-1:0] x_xc,
   // register file write (end of M1)
+  output logic [31:0] mul_lo, mul_hi, output logic mul_sl, mul_sh,   // the multiplier (bu2_mulu): results for M3
   output logic        wb_we, output logic [4:0] wb_wi, output logic [31:0] wb_wd
 );
   // ---- RR stage registers (enable: no stall)
   logic        d_br, d_wpr, d_ind, d_rts, d_nbt, d_nbf, d_dun, d_dbt, d_dbf; logic [31:0] d_tgt, d_pc4;     // d_nbt / d_nbf: BT / BF without slot; d_dun: BRA BSR RTS; d_dbt / d_dbf: BT/S BF/S
   logic        d_v, d_w0, d_wt, d_ubq, d_uaq, d_ucq, d_ld, d_sec; logic [4:0] d_w0i; logic [TSW-1:0] d_ts; (* dont_merge, preserve *) logic [3:0][4:0] d_rac, d_rbc, d_rcc; logic d_st; logic [1:0] d_sz; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
   // ---- scoreboard: destinations issued 1 / 2 clocks ago (X, M1)
-  (* dont_merge, preserve *) logic [4:0] d_w0ic, sx_ic, s1_ic;     // copies of the destination indices for the decoder's compares
+  (* dont_merge, preserve *) logic [4:0] d_w0ic, sx_ic, s1_ic, s2_ic;     // copies of the destination indices for the decoder's compares
   logic        sx_w, s1_w, s2_w, s3_w, s4_w, sxl, s1l, s2l; logic [4:0] sx_i, s1_i, s2_i, s3_i, s4_i;   // every writer is written to the register file at the end of M4 (program order, one port)
   (* dont_merge, preserve *) logic [5:0] sc;
   assign stall_c = sc;
@@ -56,12 +57,12 @@ module bu2_rr
   always_ff @(posedge clk) begin
     if (rst) begin sx_w <= 1'b0; s1_w <= 1'b0; s2_w <= 1'b0; s3_w <= 1'b0; s4_w <= 1'b0; sxl <= 1'b0; s1l <= 1'b0; s2l <= 1'b0; end
     else begin sx_w <= issue & d_w0; sxl <= issue & d_ld; s1_w <= sx_w & ~sq; s1l <= sxl & ~sq; s2_w <= s1_w & ~sq; s2l <= s1l & ~sq; s3_w <= s2_w & ~sq; s4_w <= s3_w & ~sq; end
-    sx_i <= d_w0i; s1_i <= sx_i; s2_i <= s1_i; s3_i <= s2_i; s4_i <= s3_i; sx_ic <= d_w0i; s1_ic <= sx_i;
+    sx_i <= d_w0i; s1_i <= sx_i; s2_i <= s1_i; s3_i <= s2_i; s4_i <= s3_i; sx_ic <= d_w0i; s1_ic <= sx_i; s2_ic <= s1_i;
   end
-  assign x_w0_o = sx_w; assign x_ld_o = sxl; assign x_w0i_o = sx_i; assign x_ldv = sxl; assign m1_w0_o = s1_w; assign m1_ld_o = s1l; assign m1_w0i_o = s1_i;
+  assign x_w0_o = sx_w; assign x_ld_o = sxl; assign x_w0i_o = sx_ic; assign x_ldv = sxl; assign m1_w0_o = s1_w; assign m1_ld_o = s1l; assign m1_w0i_o = s1_ic;
   // ---- fresh hazard flags of the candidate (it enters RR at the end of this clock when ~stall_q): producers at RR time are d (in X: stall), X (in M1: bypass)
   function automatic logic eq5(input logic [4:0] a, input logic [4:0] b); eq5 = ((a[2:0] == b[2:0]) & (a[4:3] == b[4:3])); endfunction
-  assign d_w0_o = d_w0; assign d_wt_o = d_wt; assign d_ld_o = d_ld; assign d_w0i_o = d_w0i;
+  assign d_w0_o = d_w0; assign d_wt_o = d_wt; assign d_ld_o = d_ld; assign d_w0i_o = d_w0ic;
   logic [2:0] rem_q;                                      // clocks to wait after this one
   // every source is read from the register file (written at the end of M3): a consumer waits until its producer has been written. No bypass network (yet).
   wire  stall_nx = stall_q ? (rem_q != 3'd0) : (u_pw5 | u_pw4 | u_pw3 | u_rw4 | u_rw3 | u_rw2 | u_rw1);        // (the dependency flags are registers: compared at the entry of stage C)
@@ -79,6 +80,9 @@ module bu2_rr
     if (rst | flush) d_br <= 1'b0; else if (~stall_c[3]) d_br <= u_br & u_v;
     if (~stall_c[3]) begin d_nbt <= u_bt & ~u_dly; d_nbf <= u_bf & ~u_dly; d_dun <= u_dly & ~u_ind & ~u_bt & ~u_bf; d_dbt <= u_bt & u_dly; d_dbf <= u_bf & u_dly; d_wpr <= u_wpr; d_ind <= u_ind; d_rts <= u_rts; end
   end
+  logic [31:0] shres;
+  bu2_shd shd (.clk, .ra(rfa_q), .rb(rfb_q), .c_shad(d_xc[XC_SHAD]), .c_shld(d_xc[XC_SHLD]), .res(shres));       // SHAD / SHLD: valid in M2
+  bu2_mulu mu (.clk, .sq(sqv), .ra(rfa_q), .rb(rfb_q), .mw(d_xc[XC_MMW]), .shi(d_xc[XC_MSHI]), .slo(d_xc[XC_MSLO]), .v0(d_xc[XC_MUL] & d_v & ~stall_q & ~flush), .h0(d_xc[XC_MULH] & d_v & ~stall_q & ~flush), .lo(mul_lo), .hi(mul_hi), .sl_q(mul_sl), .sh_q(mul_sh));
   // ---- register file: read at the RR indices, one write port at the end of M1
   logic [31:0] rfa_q, rfb_q, rfc_q;
   (* dont_merge, preserve *) logic [4:0][13:0] iar, ibr; assign x_ia = iar; assign x_ib = ibr;
@@ -121,8 +125,8 @@ module bu2_rr
   logic [31:0] m2_r, m3_r, m4_r;
   wire  sxs8 = sx8_q4 & sx_sgn, sxs16 = sx16_q4 & sx_sgn;                             // the sign fill of a byte / half load
   wire [31:0] wd4 = {m4_r[31:16] | {16{sxs16}}, m4_r[15:8] | {8{sxs8}}, m4_r[7:0]};
-  always_ff @(posedge clk) begin m2_r <= m1_r; m3_r <= m2_r; m4_r <= m4_nx; end        // (M3: the data cache merges the aligned load word into the value for M4)
-  assign m3_r_o = m3_r; assign d_st_o = d_st; assign m2_w0_o = s2_w; assign m2_w0i_o = s2_i;
+  always_ff @(posedge clk) begin m2_r <= m1_r; m3_r <= m2_r | shres; m4_r <= m4_nx; end        // (M3: the data cache merges the aligned load word into the value for M4)
+  assign m3_r_o = m3_r; assign d_st_o = d_st; assign m2_w0_o = s2_w; assign m2_w0i_o = s2_ic;
   bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .rc_idx(d_rcc), .ra_data(rfa_q), .rb_data(rfb_q), .rc_data(rfc_q), .we(s4_w & ~sq & ~ldmiss), .wi(s4_i), .wd(wd4));
   assign wb_we = s4_w & ~sq & ~ldmiss; assign wb_wi = s4_i; assign wb_wd = wd4;
   always_ff @(posedge clk) begin
