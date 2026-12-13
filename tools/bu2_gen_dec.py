@@ -250,6 +250,9 @@ o.append('    if (adv_b) begin')
 o.append("      b_pneq <= (p_ir[11:8] == p_ir[7:4]); b_ir <= p_ir; b_pc4 <= p_pc4; b_rel <= p_rel; b_unk <= 1'b0;")
 for t, regs in ORB: o.append('      %s <= %s;' % (t, ' | '.join(regs)))
 GR = {t: '(' + ' | '.join(regs) + ')' for t, regs in ORB}
+GP = {t: regs for t, regs in ORB}
+def dist(t, field):      # (OR of partials) & field, as an OR of (partial & field): the AND is distributed so that the cone is two LUT levels
+    return ' | '.join('({5{%s}} & %s)' % (r, field) for r in GP[t])
 def physp(hi, lo): return "{p_ir[%d], ~p_ir[%d] & ~rbk, p_ir[%d:%d]}" % (hi, hi, hi-1, lo)
 o.append("      b_seqc <= p_v & ((%s & ~(%s & (p_ir[11:8] == p_ir[7:4]))) | %s | %s);       // the instruction needs a second micro-op (registered here: no cone behind the group flags in stage C)" % (GR['g_mod'], GR['g_ldsame'], GR['g_ps'], GR['g_rmw']))
 o.append("      // the three source indices, resolved at this edge (from the registered partial ORs): the hazard compares of stage C are plain 5-bit compares")

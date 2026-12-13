@@ -55,7 +55,7 @@ module bu2_rr
   logic        sx_w, s1_w, s2_w, s3_w, s4_w, sxl, s1l, s2l; logic [4:0] sx_i, s1_i, s2_i, s3_i, s4_i;   // every writer is written to the register file at the end of M4 (program order, one port)
   (* dont_merge, preserve *) logic [5:0] sc;
   assign stall_c = sc;
-  wire         issue = d_v & ~stall_q & ~flush_i & ~flush_x & ~sq & ~(halt & ~d_sec);        // (a flushed micro-op in RR has no effect)
+  wire         issue = d_v & ~stall_q & ~flush_i & ~flush_x & ~sq;        // (a flushed micro-op in RR has no effect)
   always_ff @(posedge clk) begin
     if (rst) begin sx_w <= 1'b0; s1_w <= 1'b0; s2_w <= 1'b0; s3_w <= 1'b0; s4_w <= 1'b0; sxl <= 1'b0; s1l <= 1'b0; s2l <= 1'b0; end
     else begin sx_w <= issue & d_w0; sxl <= issue & d_ld; s1_w <= sx_w & ~sq; s1l <= sxl & ~sq; s2_w <= s1_w & ~sq; s2l <= s1l & ~sq; s3_w <= s2_w & ~sq; s4_w <= s3_w & ~sq; end
@@ -69,7 +69,7 @@ module bu2_rr
   // every source is read from the register file (written at the end of M3): a consumer waits until its producer has been written. No bypass network (yet).
   wire  stall_nx = stall_q ? (rem_q != 3'd0) : (u_pw5 | u_pw4 | u_pw3 | u_rw4 | u_rw3 | u_rw2 | u_rw1);        // (the dependency flags are registers: compared at the entry of stage C)
   always_ff @(posedge clk) begin
-    if (rst | flush) begin stall_q <= 1'b0; sc <= 6'b0; rem_q <= 3'd0; end
+    if (rst) begin stall_q <= 1'b0; sc <= 6'b0; rem_q <= 3'd0; end       // (a flush does not clear the stall state: a stale wait of at most 5 clocks ends by itself before the refetched code arrives)
     else begin stall_q <= stall_nx; sc <= {{4{stall_nx}}, {2{stall_nx | seq_nx}}}; rem_q <= stall_q ? (rem_q - {2'b0, rem_q != 3'd0}) : (u_pw5 ? 3'd4 : (u_pw4 | u_rw4) ? 3'd3 : (u_pw3 | u_rw3) ? 3'd2 : u_rw2 ? 3'd1 : 3'd0); end
   end
   always_ff @(posedge clk) begin
