@@ -14,7 +14,8 @@ module bu2_x
 );
   wire c_add = xc[XC_ADD];
   wire c_and = xc[XC_AND], c_or = xc[XC_OR], c_xor = xc[XC_XOR], c_not = xc[XC_NOT], c_mov = xc[XC_MOV];
-  wire [31:0] ax = xc[XC_ZERO] ? 32'd0 : a, bx = xc[XC_INV] ? ~b : b;      // operand preparation: inside the carry chain's input LUTs (a, b, zero, inv: 4 inputs)
+  wire [31:0] ax0 = xc[XC_ZERO] ? 32'd0 : a, bx0 = xc[XC_INV] ? ~b : b;                    // operand preparation: inside the carry chain's input LUTs (a, b, zero, inv, sgn)
+  wire [31:0] ax = {ax0[31] ^ xc[XC_SGN], ax0[30:0]}, bx = {bx0[31] ^ xc[XC_SGN], bx0[30:0]};   // signed compare: flip the MSBs
   wire [33:0] sum2 = {1'b0, ax, 1'b1} + {1'b0, bx, cin};      // (the carry in enters as the extra LSB: one plain chain, no LUT in front of it)
   wire [32:0] sum = sum2[33:1];
   wire [31:0] lg = ({32{c_and}} & (a & b)) | ({32{c_or}} & (a | b)) | ({32{c_xor}} & (a ^ b)) | ({32{c_not}} & ~b) | ({32{c_mov}} & b);

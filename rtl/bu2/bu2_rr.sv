@@ -16,8 +16,8 @@ module bu2_rr
   input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_adja, u_adjb, u_m1a, u_m1b, u_tw1, u_tw2,
   input  logic [15:0] u_ts,
   output logic        d_w0_o, d_wt_o, output logic [4:0] d_w0i_o,
-  input  logic        t_c, o_ax31, o_bx31,        // flags of the adder, registered at the end of X
-  output logic        sr_t,
+  input  logic        sr_t,                        // T (bu2_tflag)
+  output logic        x_wt, output logic [15:0] x_ts,
   input  logic [4:0]  u_ra, u_rb, u_w0i,
   input  logic [31:0] u_imm,
   input  logic [XCW-1:0] u_xc,
@@ -72,15 +72,10 @@ module bu2_rr
   end
   // ---- register file: read at the RR indices, one write port at the end of M1
   logic [31:0] rfa_q, rfb_q;
-  // ---- T: the writer's flags are registered at the end of X; the select and the update of T are in M1 (T is visible from M2 on)
-  logic x_wt, m1_wt; logic [2:0] x_ts, m1_ts;
-  wire  m1_tv = (o_ax31 == o_bx31) & (m1_s[31] != o_ax31);
-  wire  t_nxt = (m1_ts[0] & t_c) | (m1_ts[1] & ~t_c) | (m1_ts[2] & m1_tv);
+  // ---- T: x_wt / x_ts go to bu2_tflag (select and update in M1)
   always_ff @(posedge clk) begin
     if (rst | flush) x_wt <= 1'b0; else x_wt <= d_wt & issue;
-    if (rst) m1_wt <= 1'b0; else m1_wt <= x_wt;
-    x_ts <= d_ts[2:0]; m1_ts <= x_ts;
-    if (rst) sr_t <= 1'b0; else if (m1_wt) sr_t <= t_nxt;
+    x_ts <= d_ts;
   end
   always_ff @(posedge clk) m1_add <= x_xc[XC_ADD];
   assign m1_r = m1_add ? m1_s : m1_o;                // (the register file write data)
