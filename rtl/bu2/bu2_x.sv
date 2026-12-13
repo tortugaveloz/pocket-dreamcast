@@ -9,7 +9,7 @@ module bu2_x
   input  logic        cin,                        // carry in (a register: prepared at RR)
   input  logic        t_in,
   input  logic [XCW-1:0] xc,
-  output logic [31:0] res,
+  output logic [31:0] res_s, res_o,           // adder result / everything else: registered separately, the select (the producer's type) is applied by the consumers
   output logic        t_c, t_v, t_eq, t_dt, t_str, t_tst, t_az, o_a31, o_a0, o_b31
 );
   wire c_add = xc[XC_ADD];
@@ -26,7 +26,8 @@ module bu2_x
        | ({32{xc[XC_PM4]}} & {b[31:16], b[7:0], b[15:8]}) | ({32{xc[XC_PM5]}} & {b[15:0], b[31:16]}) | ({32{xc[XC_PM6]}} & {b[15:0], a[31:16]}) | ({32{xc[XC_PM7]}} & {31'd0, t_in});
   end
   always_ff @(posedge clk) begin
-    res <= ({32{c_add}} & sum[31:0]) | lg | sh | pm;
+    res_s <= sum[31:0];
+    res_o <= lg | sh | pm;
     t_c <= sum[32];
     t_v <= (ax[31] == bx[31]) && (sum[31] != ax[31]);
     t_eq <= (a == b);

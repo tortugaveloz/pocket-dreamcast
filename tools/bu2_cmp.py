@@ -17,9 +17,10 @@ def gen(R, n, step):
     ops = []
     def mk(fmt): ops.append(fmt)
     kinds = ['movi', 'mov', 'add', 'addi', 'sub', 'and', 'or', 'xor', 'not', 'andi', 'ori', 'xori', 'nop']
-    if step >= 3: kinds += ['neg', 'extub', 'extuw', 'extsb', 'extsw', 'swapb', 'swapw', 'xtrct', 'addc', 'subc', 'negc', 'addv', 'subv']
-    if step >= 4: kinds += ['cmpeq', 'cmphs', 'cmpge', 'cmphi', 'cmpgt', 'cmppz', 'cmppl', 'cmpstr', 'tst', 'tsti', 'cmpeqi', 'clrt', 'sett', 'movt', 'dt']
-    if step >= 5: kinds += ['shll', 'shal', 'shlr', 'shar', 'rotl', 'rotr', 'rotcl', 'rotcr', 'shll2', 'shlr2', 'shll8', 'shlr8', 'shll16', 'shlr16', 'shad', 'shld']
+    if step >= 3: kinds += ['neg', 'extub', 'extuw', 'extsb', 'extsw', 'swapb', 'swapw', 'xtrct']
+    if step >= 4: kinds += ['addc', 'subc', 'negc', 'addv', 'subv']
+    if step >= 5: kinds += ['cmpeq', 'cmphs', 'cmpge', 'cmphi', 'cmpgt', 'cmppz', 'cmppl', 'cmpstr', 'tst', 'tsti', 'cmpeqi', 'clrt', 'sett', 'movt', 'dt']
+    if step >= 6: kinds += ['shll', 'shal', 'shlr', 'shar', 'rotl', 'rotr', 'rotcl', 'rotcr', 'shll2', 'shlr2', 'shll8', 'shlr8', 'shll16', 'shlr16', 'shad', 'shld']
     code = []
     for k in range(n):
         kd = R.choice(kinds); a = rg(); b = rg()

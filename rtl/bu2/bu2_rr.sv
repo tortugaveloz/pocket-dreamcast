@@ -19,7 +19,9 @@ module bu2_rr
   input  logic [31:0] u_imm,
   input  logic [XCW-1:0] u_xc,
   // result of the micro-op in M1
-  input  logic [31:0] m1_r,
+  input  logic [31:0] m1_s, m1_o,            // adder / other results of the micro-op in M1 (the producer's type selects)
+  output logic        m1_add,                 // the micro-op in M1 is an adder result
+  output logic [31:0] m1_r,
   // X stage inputs
   output logic        x_v,
   output logic [31:0] opa, opb, output logic x_cin,
@@ -43,17 +45,17 @@ module bu2_rr
   function automatic logic eq5(input logic [4:0] a, input logic [4:0] b); eq5 = ((a[2:0] == b[2:0]) & (a[4:3] == b[4:3])); endfunction
   assign d_w0_o = d_w0; assign d_w0i_o = d_w0i;
   logic fa0, fb0;                               // wait: the producer is in X
-  (* dont_merge, preserve *) logic [3:0] fa1, fb1, fa_rf, fb_rf;      // take m1_r / take the register file; four copies each (8 data bits per copy)
+  (* dont_merge, preserve *) logic [3:0] fa1s, fa1o, fb1s, fb1o, fa_rf, fb_rf;      // take m1_s / m1_o / take the register file; four copies each (8 data bits per copy)
   wire  stall_nx = ~stall_q & (u_adja | u_adjb);        // (the adjacency flags are registers: compared at the entry of stage B)
   always_ff @(posedge clk) begin
     if (rst | flush) begin stall_q <= 1'b0; sc <= 6'b0; end
     else begin stall_q <= stall_nx; sc <= {6{stall_nx}}; end
     if (stall_q) begin                                       // RR waits: the producer moves on
-      fa0 <= 1'b0; fa1 <= {4{fa0}}; fa_rf <= {4{~fa0}};                      // (what was in M1 is in the register file now)
-      fb0 <= 1'b0; fb1 <= {4{fb0}}; fb_rf <= {4{~fb0 & ~d_xc[XC_BIMM]}};
+      fa0 <= 1'b0; fa1s <= {4{fa0 & x_xc[XC_ADD]}}; fa1o <= {4{fa0 & ~x_xc[XC_ADD]}}; fa_rf <= {4{~fa0}};                      // (what was in M1 is in the register file now)
+      fb0 <= 1'b0; fb1s <= {4{fb0 & x_xc[XC_ADD]}}; fb1o <= {4{fb0 & ~x_xc[XC_ADD]}}; fb_rf <= {4{~fb0 & ~d_xc[XC_BIMM]}};
     end else begin                                           // a new micro-op enters RR
-      fa0 <= u_adja; fa1 <= {4{u_m1a & ~u_adja}}; fa_rf <= {4{~(u_adja | u_m1a)}};
-      fb0 <= u_adjb; fb1 <= {4{u_m1b & ~u_adjb}}; fb_rf <= {4{~(u_adjb | u_m1b) & ~u_xc[XC_BIMM]}};
+      fa0 <= u_adja; fa1s <= {4{u_m1a & ~u_adja & x_xc[XC_ADD]}}; fa1o <= {4{u_m1a & ~u_adja & ~x_xc[XC_ADD]}}; fa_rf <= {4{~(u_adja | u_m1a)}};
+      fb0 <= u_adjb; fb1s <= {4{u_m1b & ~u_adjb & x_xc[XC_ADD]}}; fb1o <= {4{u_m1b & ~u_adjb & ~x_xc[XC_ADD]}}; fb_rf <= {4{~(u_adjb | u_m1b) & ~u_xc[XC_BIMM]}};
     end
   end
   always_ff @(posedge clk) begin
@@ -65,12 +67,14 @@ module bu2_rr
   end
   // ---- register file: read at the RR indices, one write port at the end of M1
   logic [31:0] rfa_q, rfb_q;
+  always_ff @(posedge clk) m1_add <= x_xc[XC_ADD];
+  assign m1_r = m1_add ? m1_s : m1_o;                // (the register file write data)
   bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .ra_data(rfa_q), .rb_data(rfb_q), .we(s1_w), .wi(s1_i), .wd(m1_r));
   assign wb_we = s1_w; assign wb_wi = s1_i;
   always_ff @(posedge clk) begin
     for (int k = 0; k < 4; k++) begin
-      opa[8*k +: 8] <= ({8{fa1[k]}} & m1_r[8*k +: 8]) | ({8{fa_rf[k]}} & rfa_q[8*k +: 8]);
-      opb[8*k +: 8] <= ({8{fb1[k]}} & m1_r[8*k +: 8]) | ({8{fb_rf[k]}} & rfb_q[8*k +: 8]) | d_immg[8*k +: 8];
+      opa[8*k +: 8] <= ({8{fa1s[k]}} & m1_s[8*k +: 8]) | ({8{fa1o[k]}} & m1_o[8*k +: 8]) | ({8{fa_rf[k]}} & rfa_q[8*k +: 8]);
+      opb[8*k +: 8] <= ({8{fb1s[k]}} & m1_s[8*k +: 8]) | ({8{fb1o[k]}} & m1_o[8*k +: 8]) | ({8{fb_rf[k]}} & rfb_q[8*k +: 8]) | d_immg[8*k +: 8];
     end
     x_cin <= d_xc[XC_CIN1];
     x_xc <= d_xc;
