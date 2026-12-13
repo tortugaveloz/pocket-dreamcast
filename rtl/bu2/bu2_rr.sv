@@ -24,7 +24,7 @@ module bu2_rr
   input  logic        seq_nx,                     // the front waits one clock: the decoder re-emits the instruction in stage C (second micro-op)
   input  logic [31:0] sr_img, input logic m4_ser,           // SR image (STC.L SR); a serializing micro-op is in M4: the replay pc is the next instruction
   input  logic u_flt, u_trap, u_nsl, input logic [7:0] u_imm8, input logic [31:0] vec_q,    // faults of the micro-op in stage C (illegal / privileged, TRAPA, illegal in a delay slot); TRAPA number; the exception vector (VBR + 0x100)
-  output logic m4_fv, output logic [1:0] m4_fc, output logic [7:0] m4_t8, output logic [31:0] m4_rpc2_o,   // a faulting micro-op is in M4: code, TRAPA number; its pc + 2
+  input logic ae_r, ae_w, output logic m4_fv, output logic [2:0] m4_fc, output logic [7:0] m4_t8, output logic [31:0] m4_rpc2_o,   // a faulting micro-op is in M4: code, TRAPA number; its pc + 2
   input  logic [31:0] u_pc, output logic [31:0] m4_rpc_o,        // pc of the micro-op in stage C; the replay pc of the micro-op in M4 (a register one stage behind)
   input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_pw5, u_pw4, u_pw3, u_rw4, u_rw3, u_rw2, u_rw1, u_ld, u_pcimm, u_sec,
   input  logic [TSW-1:0] u_ts,
@@ -67,7 +67,7 @@ module bu2_rr
   // ---- fresh hazard flags of the candidate (it enters RR at the end of this clock when ~stall_q): producers at RR time are d (in X: stall), X (in M1: bypass)
   function automatic logic eq5(input logic [4:0] a, input logic [4:0] b); eq5 = ((a[2:0] == b[2:0]) & (a[4:3] == b[4:3])); endfunction
   assign d_w0_o = d_w0; assign d_wt_o = d_wt; assign d_ld_o = d_ld; assign d_w0i_o = d_w0ic;
-  logic d_flt, d_trap, d_nsl; logic [7:0] d_t8; logic [1:0] x_fc, m1_fc, m2_fc, m3_fc; logic [7:0] x_t8, m1_t8, m2_t8, m3_t8; logic m1_fv, m2_fv, m3_fv;
+  logic d_flt, d_trap, d_nsl; logic [7:0] d_t8; logic [2:0] x_fc, m1_fc, m2_fc, m3_fc; logic [7:0] x_t8, m1_t8, m2_t8, m3_t8; logic m1_fv, m2_fv, m3_fv;
   logic [2:0] rem_q;                                      // clocks to wait after this one
   // every source is read from the register file (written at the end of M3): a consumer waits until its producer has been written. No bypass network (yet).
   logic rem_nz;                                           // rem_q != 0 as a register (no compare in the stall cone)
@@ -137,11 +137,11 @@ module bu2_rr
   assign m4_rpc_o = m4_rpc; assign m4_rpc2_o = m4_rpc2;
   // ---- faults: the code is formed from the RR registers in the clock the micro-op issues (2 = illegal in a delay slot, 1 = illegal / privileged, 3 = TRAPA); the micro-op travels
   //      with it and is taken at M4 (its own commits are cancelled there, the ones behind it are squashed like behind a load that missed)
-  wire [1:0] fcode = (slot_is & (d_flt | d_nsl | d_trap)) ? 2'd2 : d_flt ? 2'd1 : d_trap ? 2'd3 : 2'd0;
+  wire [2:0] fcode = (slot_is & (d_flt | d_nsl | d_trap)) ? 3'd2 : d_flt ? 3'd1 : d_trap ? 3'd3 : 3'd0;
   always_ff @(posedge clk) begin
-    x_fc <= (issue & ~d_sec) ? fcode : 2'd0; x_t8 <= d_t8;
-    m1_fc <= sq ? 2'd0 : x_fc; m2_fc <= sq ? 2'd0 : m1_fc; m3_fc <= sq ? 2'd0 : m2_fc; m4_fc <= sq ? 2'd0 : m3_fc; m1_t8 <= x_t8; m2_t8 <= m1_t8; m3_t8 <= m2_t8; m4_t8 <= m3_t8;
-    m4_fv <= ~sq & (m3_fc != 2'd0);
+    x_fc <= (issue & ~d_sec) ? fcode : 3'd0; x_t8 <= d_t8;
+    m1_fc <= sq ? 3'd0 : x_fc; m2_fc <= sq ? 3'd0 : (m1_fc != 3'd0) ? m1_fc : ae_r ? 3'd4 : ae_w ? 3'd5 : 3'd0; m3_fc <= sq ? 3'd0 : m2_fc; m4_fc <= sq ? 3'd0 : m3_fc; m1_t8 <= x_t8; m2_t8 <= m1_t8; m3_t8 <= m2_t8; m4_t8 <= m3_t8;
+    m4_fv <= ~sq & (m3_fc != 3'd0);
   end
   // ---- T: x_wt / x_ts go to bu2_tflag (select and update in M1)
   always_ff @(posedge clk) begin

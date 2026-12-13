@@ -37,6 +37,8 @@ endmodule
 
 module bu2_dc (
   input  logic        clk, rst,
+  input  logic        md,                        // SR.MD (user mode accesses to P1-P4 are address errors)
+  output logic        ae_r, ae_w,                // the load / store in M1 has an address error (misaligned, or a user mode access above 0x7FFFFFFF outside the store queues)
   input  logic        fv4,                       // a faulting micro-op is in M4: its store does not write the array
   input  logic        wb_full,                   // the write buffer is full: a store of M4 is replayed (no array write)
   input  logic        sq,                        // squash: the micro-ops behind a load that missed are cancelled
@@ -87,6 +89,9 @@ module bu2_dc (
     for (int j = 0; j < 4; j++) stp_q[j] <= m2_st & ~sq & (m2_sz == 2'd2 ? 1'b1 : (m2_sz == 2'd1 ? (m2_addr[1] ? (j >= 2) : (j < 2)) : (m2_addr[1:0] == j[1:0])));      // lanes the store of M2 writes (registered for M3)
     for (int j = 0; j < 4; j++) stw_q[j] <= stp_q[j] & tag_hit_s & ~sq;       // the store hit writes lane j in M4 (a register)
   end
+  wire a31 = m1_addr_in[31]; wire sqa = (m1_addr_in[31:26] == 6'b111000);
+  wire ae = (m1_ld | m1_st) & (((m1_sz == 2'd2) & (m1_addr_in[1:0] != 2'd0)) | ((m1_sz == 2'd1) & m1_addr_in[0]) | (~md & a31 & ~sqa));
+  assign ae_r = ae & m1_ld; assign ae_w = ae & m1_st;
   // ---- M1: array read (address registers fed by ix), M2: the M10K output registers hold the word and the tag during M3
   logic [31:0] dq; logic [15:0] tq;
   wire tag_hit = tq[15] & (tq[14:0] == m3_addr[28:14]);

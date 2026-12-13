@@ -14,23 +14,25 @@ def s16(x): x &= 0xFFFF; return x - 0x10000 if x & 0x8000 else x
 def s8(x):  x &= 0xFF;   return x - 0x100 if x & 0x80 else x
 
 class Halt(Exception): pass
+class AddrErr(Halt):
+    def __init__(self, code, addr): self.code = code; self.addr = addr; Halt.__init__(self, 'address error %#x' % addr)
 
 class ISS:
     def __init__(self):
         self.mem = bytearray(64 << 20)
         self.r = [0] * 16
         self.T = self.S = self.M = self.Q = 0
-        self.mach = self.macl = self.pr = self.gbr = 0; self.ssr = self.spc = self.vbr = 0; self.expevt = 0; self.tra = 0; self.faulted = False; self.rte_pending = False; self.bpc = 0; self.sr_hi = 0x400000F0; self.bank = [0] * 8
+        self.mach = self.macl = self.pr = self.gbr = 0; self.ssr = self.spc = self.vbr = 0; self.expevt = 0; self.tra = 0; self.tea = 0; self.faulted = False; self.rte_pending = False; self.bpc = 0; self.sr_hi = 0x400000F0; self.bank = [0] * 8
         self.pc = 0
         self.steps = 0
     # ------------------------------------------------------------ memory
     def rd(self, a, n):
-        a &= 0x1FFFFFFF
-        if n > 1 and a % n: raise Halt(f"address error read {a:#x}")
+        a0 = a & M32; a &= 0x1FFFFFFF
+        if n > 1 and a % n: raise AddrErr(0x0E0, a0)
         return int.from_bytes(self.mem[a:a+n], 'little')
     def wr(self, a, n, v):
-        a &= 0x1FFFFFFF
-        if n > 1 and a % n: raise Halt(f"address error write {a:#x}")
+        a0 = a & M32; a &= 0x1FFFFFFF
+        if n > 1 and a % n: raise AddrErr(0x100, a0)
         if a == 0x1FFF0000: raise Halt("exit")
         self.mem[a:a+n] = (v & ((1 << (8*n)) - 1)).to_bytes(n, 'little')
     def load_elf(self, path):
@@ -70,6 +72,12 @@ class ISS:
         self.spc = spc & M32; self.ssr = self.sr_get(); self.expevt = code
         self.sr_set(self.sr_get() | 0x70000000); self.faulted = True; self.pc = (self.vbr + vec_off) & M32
     def exec(self, op, pc, in_slot=False):
+        snap = (list(self.r), list(self.bank), self.mach, self.macl, self.pr, self.gbr, self.ssr, self.spc, self.vbr, self.sr_hi, self.T, self.S, self.Q, self.M)
+        try: return self._exec(op, pc, in_slot)
+        except AddrErr as e:       # a precise exception: the instruction has no effect, SPC = its address (the branch's in a delay slot)
+            (self.r[:], self.bank[:], self.mach, self.macl, self.pr, self.gbr, self.ssr, self.spc, self.vbr, self.sr_hi, self.T, self.S, self.Q, self.M) = snap
+            self.tea = e.addr; self.take_exc(e.code, self.bpc if in_slot else pc); return None
+    def _exec(self, op, pc, in_slot=False):
         r = self.r
         n = (op >> 8) & 15; m = (op >> 4) & 15
         i8 = op & 0xFF; d4 = op & 15

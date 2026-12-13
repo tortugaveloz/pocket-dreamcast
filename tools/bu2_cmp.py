@@ -118,6 +118,18 @@ def gen7(R, n, step):
     def copop():
         bn = 8 + R.randrange(4); k = R.choice(['mov', 'pref', 'ocbp', 'ocbwb'])
         return [('w', {'mov': 0x00C3, 'pref': 0x0083, 'ocbp': 0x00A3, 'ocbwb': 0x00B3}[k] | bn << 8)]
+    def adrop():
+        bn = 8 + R.randrange(4); dn = R.randrange(8); odd = R.choice([1, 2, 3]); sz = R.choice([1, 2]); k = R.choice(['ld', 'st'])
+        acc = [('w', 0x6000 | dn << 8 | bn << 4 | sz)] if k == 'ld' else [('w', 0x2000 | bn << 8 | dn << 4 | sz)]       # MOV.W / MOV.L @Rb,Rd or Rd,@Rb
+        if sz == 1: odd = 1
+        return [('w', 0x7000 | bn << 8 | odd)] + acc + basereset(bn - 8)
+    def mac2op():
+        bn = 8 + R.randrange(4); k = R.randrange(6); lo = R.choice([0x0, 0x1])
+        if k == 0: return [('w', 0x4002 | lo << 4 | bn << 8)] + basereset(bn - 8)                                    # STS.L MACH / MACL,@-Rb
+        if k == 1: return [('w', 0x4006 | lo << 4 | bn << 8)] + basereset(bn - 8)                                    # LDS.L @Rb+,MACH / MACL
+        if k == 2: return [('w', 0x0028)]                                                                          # CLRMAC
+        if k == 3: return [('w', 0x0028), ('w', 0x001A | R.randrange(8) << 8), ('w', 0x000A | R.randrange(8) << 8)]
+        return [('w', 0x4002 | lo << 4 | bn << 8)] + basereset(bn - 8) + [('w', 0x4006 | (1 - lo) << 4 | bn << 8)] + basereset(bn - 8)
     def rmwop():
         bn = 8 + R.randrange(4); op = R.choice([0xCD00, 0xCF00, 0xCE00, 0xCC00])       # AND.B OR.B XOR.B TST.B #imm,@(R0,GBR)
         return [('w', 0x401E | bn << 8), ('w', 0xE000 | R.randrange(0, 60)), ('w', op | R.randrange(256))] + ([('w', 0x0029 | R.randrange(8) << 8)] if op == 0xCC00 else [])
@@ -137,7 +149,7 @@ def gen7(R, n, step):
             return [('w', R.choice([0x300D, 0x3005, 0x0007, 0x200F]) | n_ << 8 | m_ << 4), ('w', 0x001A | d_ << 8), ('w', 0x000A | R.randrange(8) << 8)]
         return [('w', w[k])]
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['ill'] * 3 if step >= 20 and EXMODE[0] == 0 else []) + (['trapa'] * 3 if step >= 20 and EXMODE[0] == 1 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
+        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['mac2'] * 4 if step >= 21 else []) + (['ill'] * 3 + ['adr'] * 3 if step >= 20 and EXMODE[0] == 0 else []) + (['trapa'] * 3 if step >= 20 and EXMODE[0] == 1 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
         if k == 'alu': items += alu(R.randrange(1, 6))
         elif k == 'st': items += storeop()
         elif k == 'ld': items += loadop()
@@ -147,7 +159,9 @@ def gen7(R, n, step):
         elif k == 'mac': items += macop()
         elif k == 'div': items += divop()
         elif k == 'rmw': items += rmwop()
+        elif k == 'mac2': items += mac2op()
         elif k == 'ill': items += [('w', 0x0001)]
+        elif k == 'adr': items += adrop()
         elif k == 'trapa': items += [('w', 0xC300 | R.randrange(256))]
         elif k == 'cop': items += copop()
         elif k == 'sys2': items += sys2op()
@@ -210,7 +224,7 @@ for seed in range(s0, s1 + 1):
     nreal = N
     exp = []; wlog = []
     _wr = iss.wr
-    def _wr2(a, n, v): wlog.append((len(exp), a, n, v)); _wr(a, n, v)
+    def _wr2(a, n, v): _wr(a, n, v); wlog.append((len(exp), a, n, v))
     iss.wr = _wr2
     try:
         while len(exp) < N + 600:

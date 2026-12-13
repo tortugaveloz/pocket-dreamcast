@@ -163,6 +163,12 @@ for _e in T:
         _e['priv'] = 1
     if _e['name'] in ('BT', 'BF', 'BTS', 'BFS', 'BRA', 'BSR', 'JMP', 'JSR', 'RTS', 'LDLPC', 'LDWPC', 'MOVA', 'TRAPA', 'RTE', 'LDCSR', 'LDCLSR', 'BRAF', 'BSRF'):
         _e['noslot'] = 1
+# ---- step 21: MACH / MACL with the pointer forms, CLRMAC (two micro-ops: MACL <= 0, MACH <= 0)
+E(21, 'STSLMACH', '0100nnnn00000010', a='n', c='h', st=1, sz=2, mod=1, mpre=1, imm='n4', bimm=1, xc=['add'])
+E(21, 'STSLMACL', '0100nnnn00010010', a='n', c='q', st=1, sz=2, mod=1, mpre=1, imm='n4', bimm=1, xc=['add'])
+E(21, 'LDSLMACH', '0100nnnn00000110', a='n', w='h', ld=1, sz=2, mod=1, xc=['add'])
+E(21, 'LDSLMACL', '0100nnnn00010110', a='n', w='q', ld=1, sz=2, mod=1, xc=['add'])
+E(21, 'CLRMAC',   '0000000000101000', w='q', bimm=1, mpre=1, clr=1, xc=['mov'])
 T = [e for e in T if e['step'] <= maxstep]
 if maxstep >= 12:
     for e in T:
@@ -218,7 +224,7 @@ G['ldsame'] = [e['name'] for e in T if e.get('mod') and e.get('ld') and e.get('w
 G['priv'] = [e['name'] for e in T if e.get('priv')]; G['noslot'] = [e['name'] for e in T if e.get('noslot')]; G['trap'] = [e['name'] for e in T if e.get('trap')]; G['known'] = [e['name'] for e in T]
 G['wtm'] = sel('w','t'); G['rmw'] = [e['name'] for e in T if e.get('rmw')]
 for kk in ('and', 'or', 'xor', 'tst'): G['rm' + kk] = [e['name'] for e in T if e.get('rmw') == kk]
-G['sbq'] = sel('b','q'); G['sbh'] = sel('b','h'); G['hbp'] = sel('b','p') + sel('b','q') + sel('b','h'); G['wq'] = sel('w','q'); G['wh'] = sel('w','h'); G['dm'] = [e['name'] for e in T if e.get('dm')]; G['ps'] = [e['name'] for e in T if e.get('dm') or e.get('prw')]
+G['sbq'] = sel('b','q'); G['sbh'] = sel('b','h'); G['hbp'] = sel('b','p') + sel('b','q') + sel('b','h'); G['wq'] = sel('w','q'); G['wh'] = sel('w','h'); G['dm'] = [e['name'] for e in T if e.get('dm')]; G['ps'] = [e['name'] for e in T if e.get('dm') or e.get('prw') or e.get('clr')]; G['clr'] = [e['name'] for e in T if e.get('clr')]; G['scq'] = sel('c', 'q'); G['sch'] = sel('c', 'h')
 G['xp'] = list(dict.fromkeys(sel('a','p') + sel('b','p') + sel('c','p') + sel('b','q') + sel('b','h'))); G['xg'] = list(dict.fromkeys(sel('a','g') + sel('b','g') + sel('c','g')))
 G['scm'] = sel('c', 'm'); G['sc0'] = sel('c', '0'); G['uc'] = [e['name'] for e in T if e.get('c')]; G['st'] = [e['name'] for e in T if e.get('st')]
 for z in (0, 1, 2): G['sz%d' % z] = [e['name'] for e in T if (e.get('st') or e.get('ld')) and e.get('sz') == z]
@@ -291,7 +297,7 @@ for k in 'abc':
     o.append('  wire %s1 = u_w0 & b_v & %s, %s2 = d_w0 & b_v & %s, %s3 = x_w0 & b_v & %s, %s4 = m1_w0 & b_v & %s;' % (k, hit(k, 0, 'eq'), k, hit(k, 0, 'eq2'), k, hit(k, 0, 'eq3'), k, hit(k, 0, 'eq4')))
 pos = [('u_w0', 'u_w0i'), ('d_w0', 'd_w0i'), ('x_w0', 'x_w0i'), ('m1_w0', 'm1_w0i'), ('m2_w0', 'm2_w0i')]
 o.append('  wire ' + ', '.join("any%d = %s & b_v & ((g_ua & (b_sa%s == %s)) | (g_ub & (b_sb%s == %s)) | (g_uc & (b_sc%s == %s)))" % (k + 1, v, '1' if k >= 2 else '', w, '1' if k >= 2 else '', w, '1' if k >= 2 else '', w) for k, (v, w) in enumerate(pos)) + ';')
-o.append("  logic u_prw, u_dm, u_rm, u_ph, u_more, u_serm; logic [3:0] u_rk;")
+o.append("  logic u_prw, u_dm, u_clr, u_rm, u_ph, u_more, u_serm; logic [3:0] u_rk;")
 o.append("  wire inj_now = inj_v & ~b_v & adv_c & ~u_seq;   // (stage B2 is empty: the front is flushed and the refetch has not arrived)")
 o.append("  assign inj_ack = inj_now;")
 o.append("  logic u_mpre; wire seq_c = b_v & b_seqc;   // the instruction in stage B needs a second micro-op (pointer update)")
@@ -299,7 +305,7 @@ o.append("  assign seq_nxo = (adv_c & ~u_seq & seq_c) | (u_seq & ~adv_c) | (u_se
 o.append('  always_ff @(posedge clk) begin')
 o.append("    if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0; u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= 1'b0; u_m2b <= 1'b0; u_m2c <= 1'b0; u_m3a <= 1'b0; u_m3b <= 1'b0; u_m3c <= 1'b0; u_pw5 <= 1'b0; u_pw4 <= 1'b0; u_pw3 <= 1'b0; u_rw4 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0; end")
 o.append('    else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction: ADD #+-size,Rn')
-o.append("      u_seq <= u_more; u_more <= 1'b0; u_ph <= u_rm; u_sec <= 1'b1; u_ua <= u_rm | (~u_prw & ~u_dm); u_ub <= u_rm & u_ph; u_uc <= u_rm & u_ph; u_w0 <= u_rm ? (~u_ph & ~u_rk[3]) : 1'b1; u_ld <= 1'b0; u_wt <= u_rm & ~u_ph & u_rk[3]; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0;")
+o.append("      u_seq <= u_more; u_more <= 1'b0; u_ph <= u_rm; u_sec <= 1'b1; u_ua <= u_rm | (~u_prw & ~u_dm & ~u_clr); u_ub <= u_rm & u_ph; u_uc <= u_rm & u_ph; u_w0 <= u_rm ? (~u_ph & ~u_rk[3]) : 1'b1; u_ld <= 1'b0; u_wt <= u_rm & ~u_ph & u_rk[3]; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0;")
 o.append("      u_m1a <= u_adja & ~u_prw; u_m2a <= u_m1a & ~u_prw; u_m3a <= u_m2a & ~u_prw; u_m1b <= 1'b0; u_m2b <= 1'b0; u_m3b <= 1'b0; u_m1c <= 1'b0; u_m2c <= 1'b0; u_m3c <= 1'b0; u_pw5 <= u_rm; u_pw4 <= 1'b0; u_pw3 <= 1'b0; u_rw4 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0;")
 o.append('    end else if (inj_now) begin                 // exception entry: a synthetic micro-op (SPC / SSR <= value)')
 o.append("      u_seq <= 1'b0; u_sec <= 1'b1; u_v <= 1'b1; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b1; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0; u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= 1'b0; u_m2b <= 1'b0; u_m2c <= 1'b0; u_m3a <= 1'b0; u_m3b <= 1'b0; u_m3c <= 1'b0; u_pw5 <= 1'b0; u_pw4 <= 1'b0; u_pw3 <= 1'b0; u_rw4 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0; u_ph <= 1'b0; u_more <= 1'b0;")
@@ -314,11 +320,11 @@ o.append("    end else begin u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a 
 o.append('  end')
 o.append('  always_ff @(posedge clk) if (adv_c && u_seq) begin')
 o.append("    u_flt <= 1'b0; u_trap <= 1'b0; u_nsl <= 1'b0;")
-o.append("    u_w0i <= u_rm ? 5'd28 : u_prw ? 5'd24 : u_dm ? 5'd27 : u_ra; u_ra <= u_rm ? (u_ph ? 5'd25 : 5'd28) : u_ra; u_rb <= u_rm ? {1'b0, ~rbk, 3'b000} : u_rb; u_rc <= u_rm ? 5'd28 : u_rc; u_imm <= u_rm ? u_imm : u_prw ? u_pc4 : u_mpre ? u_imm : (32'd1 << u_sz); u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_xc <= u_rm ? (u_ph ? (1 << bu2_pkg::XC_ADD) : ((u_rk[0] ? (1 << bu2_pkg::XC_LT3) : 0) | (u_rk[1] ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2) | (1 << bu2_pkg::XC_LT3)) : 0) | (u_rk[2] ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2)) : 0) | (1 << bu2_pkg::XC_BIMM))) : u_dm ? (1 << bu2_pkg::XC_MULH) : ((1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM)); u_bimm <= ~(u_rm & u_ph); u_st <= u_rm & u_ph; u_rt <= 1'b0; u_ts <= (u_rm & ~u_ph & u_rk[3]) ? (1 << 10) : u_serm ? (1 << 18) : '0; u_pcimm <= 1'b0; u_br <= 1'b0;")
+o.append("    u_w0i <= u_rm ? 5'd28 : u_prw ? 5'd24 : (u_dm | u_clr) ? 5'd27 : u_ra; u_ra <= u_rm ? (u_ph ? 5'd25 : 5'd28) : u_ra; u_rb <= u_rm ? {1'b0, ~rbk, 3'b000} : u_rb; u_rc <= u_rm ? 5'd28 : u_rc; u_imm <= u_rm ? u_imm : u_prw ? u_pc4 : u_mpre ? u_imm : (32'd1 << u_sz); u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_xc <= u_rm ? (u_ph ? (1 << bu2_pkg::XC_ADD) : ((u_rk[0] ? (1 << bu2_pkg::XC_LT3) : 0) | (u_rk[1] ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2) | (1 << bu2_pkg::XC_LT3)) : 0) | (u_rk[2] ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2)) : 0) | (1 << bu2_pkg::XC_BIMM))) : u_clr ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3) | (1 << bu2_pkg::XC_BIMM)) : u_dm ? (1 << bu2_pkg::XC_MULH) : ((1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM)); u_bimm <= ~(u_rm & u_ph); u_st <= u_rm & u_ph; u_rt <= 1'b0; u_ts <= (u_rm & ~u_ph & u_rk[3]) ? (1 << 10) : u_serm ? (1 << 18) : '0; u_pcimm <= 1'b0; u_br <= 1'b0;")
 o.append('  end else if (inj_now) begin')
 o.append("    u_w0i <= inj_idx; u_imm <= inj_val; u_bimm <= 1'b1; u_xc <= (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3) | (1 << bu2_pkg::XC_BIMM); u_ts <= '0; u_st <= 1'b0; u_rt <= 1'b0; u_br <= 1'b0; u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_pcimm <= 1'b0; u_rm <= 1'b0; u_dm <= 1'b0; u_prw <= 1'b0; u_serm <= 1'b0; u_mpre <= 1'b0; u_flt <= 1'b0; u_trap <= 1'b0; u_nsl <= 1'b0; u_ra <= 5'd0; u_rb <= 5'd0; u_rc <= 5'd0; u_unk <= 1'b0;")
 o.append('  end else if (adv_c) begin')
-o.append('    u_mpre <= g_mpre; u_prw <= g_prw; u_dm <= g_dm; u_rm <= g_rmw; u_serm <= g_serm; u_rk <= {g_rmtst, g_rmxor, g_rmor, g_rmand};')
+o.append('    u_mpre <= g_mpre; u_prw <= g_prw; u_dm <= g_dm; u_clr <= g_clr; u_rm <= g_rmw; u_serm <= g_serm; u_rk <= {g_rmtst, g_rmxor, g_rmor, g_rmand};')
 o.append('    u_unk <= b_unk; u_flt <= b_v & (b_unk | (g_priv & ~md)); u_trap <= b_v & g_trap; u_nsl <= b_v & g_noslot;')
 o.append("    u_rc  <= b_sc;")
 o.append('    u_st <= b_v & g_st; u_sz <= {g_sz2, g_sz1};')
@@ -364,7 +370,7 @@ for nm in sorted(SRCN):
     k = nm[3]
     if k == 'a': e = "({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sap}} & 5'd24) | ({5{g_sag}} & 5'd25)" + ''.join(" | ({5{g_sa%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]})"
     elif k == 'b': e = "({5{g_sbn}} & bpn) | ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbp}} & 5'd24) | ({5{g_sbg}} & 5'd25) | ({5{g_sbq}} & 5'd26) | ({5{g_sbh}} & 5'd27)" + ''.join(" | ({5{g_sb%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]})"
-    else: e = "({5{g_scm}} & bpm) | ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scp}} & 5'd24) | ({5{g_scg}} & 5'd25)" + ''.join(" | ({5{g_sc%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]})"
+    else: e = "({5{g_scq}} & 5'd26) | ({5{g_sch}} & 5'd27) | ({5{g_scm}} & bpm) | ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scp}} & 5'd24) | ({5{g_scg}} & 5'd25)" + ''.join(" | ({5{g_sc%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]})"
     decl.append('      %s_2 <= %s;' % (nm, e))
 decl.append('    end')
 decl.append('  end')
