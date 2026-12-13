@@ -9,10 +9,12 @@ module bu2_rr
   import bu2_pkg::*;
 (
   input  logic        clk, rst,
-  input  logic        flush,                      // kills d and everything behind (a register of the caller)
+  input  logic        flush,                      // kills d and everything behind (a register: the kill copy of the redirect)
   output logic        stall_q,
   output logic [5:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
   // candidate (decode stage B)
+  input  logic        u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, input logic [31:0] u_tgt, u_pc4,
+  output logic [2:0]  redir_vv, output logic [31:0] redir_pc,          // the redirect of the fetch (three copies of one register)
   input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_adja, u_adjb, u_m1a, u_m1b, u_twa, u_twb, u_twc,
   input  logic [TSW-1:0] u_ts,
   output logic        d_w0_o, d_wt_o, output logic [4:0] d_w0i_o,
@@ -33,12 +35,13 @@ module bu2_rr
   output logic        wb_we, output logic [4:0] wb_wi
 );
   // ---- RR stage registers (enable: no stall)
+  logic        d_br, d_wpr, d_ind, d_rts, d_nbt, d_nbf, d_dun, d_dbt, d_dbf; logic [31:0] d_tgt, d_pc4;     // d_nbt / d_nbf: BT / BF without slot; d_dun: BRA BSR RTS; d_dbt / d_dbf: BT/S BF/S
   logic        d_v, d_w0, d_wt; logic [4:0] d_w0i; logic [TSW-1:0] d_ts; (* dont_merge, preserve *) logic [3:0][4:0] d_rac, d_rbc; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
   // ---- scoreboard: destinations issued 1 / 2 clocks ago (X, M1)
   logic        sx_w, s1_w; logic [4:0] sx_i, s1_i;
   (* dont_merge, preserve *) logic [5:0] sc;
   assign stall_c = sc;
-  wire         issue = d_v & ~stall_q;
+  wire         issue = d_v & ~stall_q & ~flush;        // (a flushed micro-op in RR has no effect)
   always_ff @(posedge clk) begin
     if (rst) sx_w <= 1'b0; else sx_w <= issue & d_w0 & ~flush;       // (a flush kills the micro-op in RR; the older ones stay)
     if (rst) s1_w <= 1'b0; else s1_w <= sx_w;
@@ -68,10 +71,32 @@ module bu2_rr
     if (~stall_c[5]) d_xc <= u_xc;
     if (rst | flush) begin d_v <= 1'b0; d_w0 <= 1'b0; d_wt <= 1'b0; end
     else if (~stall_c[3]) begin d_v <= u_v; d_w0 <= u_w0; d_wt <= u_wt; end
-    if (~stall_c[5]) d_ts <= u_ts;
+    if (~stall_c[5]) begin d_ts <= u_ts; d_tgt <= u_tgt; d_pc4 <= u_pc4; end
+    if (rst | flush) d_br <= 1'b0; else if (~stall_c[3]) d_br <= u_br & u_v;
+    if (~stall_c[3]) begin d_nbt <= u_bt & ~u_dly; d_nbf <= u_bf & ~u_dly; d_dun <= u_dly & ~u_ind & ~u_bt & ~u_bf; d_dbt <= u_bt & u_dly; d_dbf <= u_bf & u_dly; d_wpr <= u_wpr; d_ind <= u_ind; d_rts <= u_rts; end
   end
   // ---- register file: read at the RR indices, one write port at the end of M1
   logic [31:0] rfa_q, rfb_q;
+  // ---- branches: a relative one (and RTS) is resolved at RR (T is final there: the T hazard has waited), a register-indirect one (JMP / JSR) at X (its target is operand a).
+  //      A taken branch without delay slot redirects at once; one with a delay slot redirects when the slot issues. The redirect is a register (three copies): the micro-ops behind
+  //      the branch (and behind its slot) are killed by it (flush) in the clock after.
+  logic [31:0] pr_q; logic slot_pend, x_ind;
+  wire  tkc     = (d_nbt & sr_t) | (d_nbf & ~sr_t) | d_dun | (d_dbt & sr_t) | (d_dbf & ~sr_t);       // the relative / RTS branch in RR is taken (T is final: the T hazard has waited)
+  wire  rel_tk  = issue & d_br & tkc;
+  wire  fire_g  = (d_nbt & sr_t) | (d_nbf & ~sr_t) | slot_pend | x_ind;                              // (non-delayed taken) | the slot of a delayed branch is next
+  wire  fire    = issue & fire_g;
+  (* dont_merge, preserve *) logic [2:0] rvc;
+  assign redir_vv = rvc;
+  always_ff @(posedge clk) begin
+    if (rst) begin rvc <= 3'b000; slot_pend <= 1'b0; x_ind <= 1'b0; end
+    else begin
+      rvc <= {3{fire}};
+      if (fire | flush) slot_pend <= 1'b0; else if (issue & ((d_dun) | (d_dbt & sr_t) | (d_dbf & ~sr_t)) | x_ind) slot_pend <= 1'b1;
+      x_ind <= issue & d_br & d_ind & ~flush;
+    end
+    if (rel_tk) redir_pc <= d_rts ? pr_q : d_tgt; else if (x_ind) redir_pc <= opa;
+    if (issue & d_wpr & d_br) pr_q <= d_pc4;
+  end
   // ---- T: x_wt / x_ts go to bu2_tflag (select and update in M1)
   always_ff @(posedge clk) begin
     if (rst | flush) x_wt <= 1'b0; else x_wt <= d_wt & issue;

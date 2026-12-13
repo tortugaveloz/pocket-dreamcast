@@ -44,6 +44,7 @@ int main(int argc, char** argv) {
     top->eval();
     if (top->rd_valid) { beat++; if (beat == 4) busy = 0; }
     if (!busy && top->rd_req && top->rd_ready) { busy = 1; beat = 0; baddr = top->rd_addr; wait = rlat; }
+    if (getenv("RDBG") && top->dbg_redir) printf("X redirect %08x pr=%08x\n", top->dbg_rpc, top->dbg_pr);
     if (top->dbg_ret) { if (top->wb_we) printf("W %u %08x\n", (unsigned)top->wb_wi, top->wb_wd); printf("R %08x\n", top->dbg_pc); retired++; }
     top->clk = 1; top->eval();
     cyc++;

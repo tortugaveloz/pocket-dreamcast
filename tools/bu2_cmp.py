@@ -10,8 +10,8 @@ tb, step, s0, s1 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv
 N = int(sys.argv[5]) if len(sys.argv) > 5 and not sys.argv[5].startswith('+') else 3000
 extra = [a for a in sys.argv[5:] if a.startswith('+')]
 BASE = 0x400000
-def gen(R, n, step):
-    pool = R.sample(range(16), R.choice([3, 4, 6, 16]))          # a small pool makes dependent pairs frequent
+def gen(R, n, step, pool12=False):
+    pool = R.sample(range(13 if pool12 else 16), R.choice([3, 4, 6, 12] if pool12 else [3, 4, 6, 16]))          # a small pool makes dependent pairs frequent
     def rg(): return R.choice(pool)
     def r8(): return R.randrange(256)
     ops = []
@@ -39,19 +39,78 @@ def gen(R, n, step):
              'shll16': 0x4028 | a << 8, 'shlr16': 0x4029 | a << 8, 'shad': 0x400C | a << 8 | b << 4, 'shld': 0x400D | a << 8 | b << 4}[kd]
         code.append(w)
     return code
+def gen7(R, n, step):
+    """straight-line ALU code with forward / backward branches: items resolved to opcodes after layout. Reserved: R13 (jump address), R14 (scratch), R15 (loop counter)."""
+    items = []     # ('w', word) | ('lab', name) | ('br', base, label, kind) | ('addr', reg, label)
+    cnt = [0]
+    def lab(): cnt[0] += 1; return 'L%d' % cnt[0]
+    def alu(k=1):
+        sub = gen(R, k, min(step, 6), pool12=True)
+        return [('w', w) for w in sub]
+    def cmpop():
+        a, b = R.randrange(13), R.randrange(13)
+        return [('w', R.choice([0x3000, 0x3002, 0x3003, 0x3006, 0x3007, 0x2008, 0x200C]) | a << 8 | b << 4)]
+    subs = []
+    while sum(1 for it in items if it[0] != 'lab') < n:
+        k = R.choice(['alu'] * 6 + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
+        if k == 'alu': items += alu(R.randrange(1, 6))
+        elif k == 'fwd':
+            L = lab(); items += cmpop() + [('br', R.choice([0x8900, 0x8B00]), L, 'cc')] + alu(R.randrange(1, 5)) + [('lab', L)]
+        elif k == 'fwdd':
+            L = lab(); items += cmpop() + [('br', R.choice([0x8D00, 0x8F00]), L, 'dl')] + alu(1) + alu(R.randrange(0, 5)) + [('lab', L)]
+        elif k == 'bra':
+            L = lab(); items += [('br', 0xA000, L, 'dl')] + alu(1) + alu(R.randrange(0, 5)) + [('lab', L)]
+        elif k == 'sub':       # BRA over; sub: body; RTS; slot; over:
+            S, O = lab(), lab(); subs.append(S)
+            items += [('br', 0xA000, O, 'dl')] + alu(1) + [('lab', S)] + alu(R.randrange(1, 5)) + [('w', 0x000B)] + alu(1) + [('lab', O)]
+        elif k == 'call' and subs:
+            items += [('br', 0xB000, R.choice(subs[-12:]), 'dl')] + alu(1)
+        elif k == 'loop':
+            L = lab(); items += [('w', 0xE000 | 15 << 8 | R.randrange(1, 6))] + [('lab', L)] + alu(R.randrange(1, 4)) + [('w', 0x4010 | 15 << 8)]
+            if R.random() < 0.5: items += [('br', 0x8B00, L, 'cc')]
+            else:  items += [('br', 0x8F00, L, 'dl')] + alu(1)
+        elif k == 'jmp':
+            L = lab(); items += [('addr', 13, L), ('w', 0x402B | 13 << 8)] + alu(1) + alu(R.randrange(0, 4)) + [('lab', L)]
+        elif k == 'jcall' and subs:
+            items += [('addr', 13, R.choice(subs[-12:])), ('w', 0x400B | 13 << 8)] + alu(1)
+    # layout
+    pos = {}; i = 0
+    for it in items:
+        if it[0] == 'lab': pos[it[1]] = i
+        elif it[0] == 'addr': i += 6
+        else: i += 1
+    code = []; i = 0
+    for it in items:
+        if it[0] == 'w': code.append(it[1]); i += 1
+        elif it[0] == 'br':
+            d = pos[it[2]] - i - 2
+            lim = 0x800 if it[1] >= 0xA000 else 0x80
+            assert -lim <= d < lim, 'branch out of range'
+            code.append(it[1] | (d & (0xFFF if it[1] >= 0xA000 else 0xFF))); i += 1
+        elif it[0] == 'addr':
+            v = 2 * pos[it[2]]; a, b = divmod(v, 256)
+            if b >= 128: a += 1; b -= 256
+            rn = it[1]
+            code += [0xE000 | rn << 8 | 0x40, 0x4028 | rn << 8, 0xE000 | 14 << 8 | a, 0x4018 | 14 << 8, 0x300C | rn << 8 | 14 << 4, 0x7000 | rn << 8 | (b & 255)]; i += 6
+    return code
 def phys2arch(i): return i - 8 if 8 <= i < 16 else i - 8 if 16 <= i < 24 else None   # bank 1: R0-R7 = 8..15, R8-R15 = 16..23
 fails = 0
 for seed in range(s0, s1 + 1):
     R = random.Random(seed)
-    code = gen(R, N, step)
+    code = gen7(R, N, step) if step >= 7 else gen(R, N, step)
     d = tempfile.mkdtemp(prefix='bu2_', dir=os.environ.get('DC_SCRATCH', '/tmp'))
     binf = d + '/p.bin'
     open(binf, 'wb').write(b''.join(c.to_bytes(2, 'little') for c in code) + b'\x09\x00' * 64)
     iss = ISS(); iss.mem[BASE:BASE + len(code) * 2 + 128] = open(binf, 'rb').read(); iss.pc = BASE
+    nreal = N
     exp = []
     try:
-        for k in range(N):
-            pc = iss.pc; iss.step(); exp.append((pc, list(iss.r), iss.T))
+        while len(exp) < N:
+            pc = iss.pc; op = iss.rd(pc, 2); iss.pc = (pc + 2) & 0xFFFFFFFF
+            dly = iss.exec(op, pc); exp.append((pc, list(iss.r), iss.T))
+            if dly is not None:
+                sp = iss.pc; op2 = iss.rd(sp, 2); iss.pc = (sp + 2) & 0xFFFFFFFF
+                iss.exec(op2, sp, in_slot=True); exp.append((sp, list(iss.r), iss.T)); iss.pc = dly
     except Halt as h:
         print('seed', seed, 'ISS halted', h); fails += 1; continue
     p = subprocess.run([tb, binf, '+base=%x' % BASE, '+n=%d' % N] + extra, capture_output=True, text=True)
@@ -65,7 +124,7 @@ for seed in range(s0, s1 + 1):
             pc = int(t[1], 16); epc, er, et = exp[k]
             arch = [regs[8 + i] for i in range(8)] + [regs[16 + i] for i in range(8)]
             if pc != epc or arch != er:
-                bad = (k, pc, epc, [(i, '%08x' % arch[i], '%08x' % er[i]) for i in range(16) if arch[i] != er[i]][:3], '%04x' % code[k]); break
+                bad = (k, '%x' % pc, '%x' % epc, [(i, '%08x' % arch[i], '%08x' % er[i]) for i in range(16) if arch[i] != er[i]][:3]); break
             k += 1
     if bad is None and k == N: pass
     elif bad is None: bad = ('only %d of %d retired' % (k, N), p.stdout.split('\n')[-3:])
