@@ -18,7 +18,7 @@ module bu2_dec (
   output logic [31:0] u_tgt, u_pc4, // the target of a relative branch, pc + 4
   output logic        u_ld, u_pcimm, u_seq, u_sec, seq_nxo,
   input  logic        d_ld, x_w0, x_ld, m1_w0, m1_ldf, input logic [4:0] x_w0i, m1_w0i,
-  output logic        u_wp11, u_wp13, u_wp2, u_wp3,   // waits: 1 clock for a producer directly in front (data, or an ALU result behind a load) / 3 clocks (a load or a T writer directly in front) / 2 (two in front) / 1 (three in front)
+  output logic        u_pw4, u_pw3, u_rw3, u_rw2, u_rw1,   // waits: 1 clock for a producer directly in front (data, or an ALU result behind a load) / 3 clocks (a load or a T writer directly in front) / 2 (two in front) / 1 (three in front)
   output logic [31:0] u_imm,
   output logic [bu2_pkg::XCW-1:0] u_xc,
   output logic [bu2_pkg::TSW-1:0] u_ts
@@ -245,132 +245,375 @@ module bu2_dec (
       m_STLG <= ((ir & 16'hff00) == 16'hc200);
     end
   end
-  // ---- stage B: group flags
-  logic b_v, b_unk; logic [15:0] b_ir; logic [31:0] b_pc4, b_rel;
   logic g_ua, g_ub, g_w0, g_late, g_bimm, g_wt, g_rt, g_san, g_sam, g_sa0, g_sbn, g_sbm, g_sb0, g_brbt, g_brbf, g_brdly, g_brwpr, g_brind, g_brrts, g_br, g_sap, g_sag, g_sbp, g_sbg, g_scp, g_scg, g_wpr, g_wgb, g_prw, g_xp, g_xg, g_scm, g_sc0, g_uc, g_st, g_sz0, g_sz1, g_sz2, g_mod, g_mpre, g_in1, g_in2, g_in4, g_ld, g_pcimm, g_walu, g_xn, g_xm, g_x0, g_iz2, g_iz4, g_id1, g_id2, g_id4, g_wn, g_w00, g_isx8, g_izx8, g_im1;
   logic [bu2_pkg::XCW-1:0] b_xc; logic [bu2_pkg::TSW-1:0] b_ts;
+  // ---- stage P: partial ORs of the match lines
+  logic p_v; logic [15:0] p_ir; logic [31:0] p_pc4, p_rel;
+  logic p_gua_0, p_gua_1, p_gua_2, p_gua_3, p_gua_4, p_gua_5, p_gua_6, p_gua_7, p_gua_8, p_gua_9, p_gua_10, p_gua_11, p_gua_12, p_gua_13, p_gub_0, p_gub_1, p_gub_2, p_gub_3, p_gub_4, p_gub_5, p_gub_6, p_gw0_0, p_gw0_1, p_gw0_2, p_gw0_3, p_gw0_4, p_gw0_5, p_gw0_6, p_gw0_7, p_gw0_8, p_gw0_9, p_gw0_10, p_gw0_11, p_glate_0, p_gbimm_0, p_gbimm_1, p_gbimm_2, p_gbimm_3, p_gbimm_4, p_gwt_0, p_gwt_1, p_gwt_2, p_gwt_3, p_gwt_4, p_grt_0, p_grt_1, p_gsan_0, p_gsan_1, p_gsan_2, p_gsan_3, p_gsan_4, p_gsan_5, p_gsan_6, p_gsan_7, p_gsan_8, p_gsam_0, p_gsam_1, p_gsam_2, p_gsa0_0, p_gsbn_0, p_gsbm_0, p_gsbm_1, p_gsbm_2, p_gsbm_3, p_gsbm_4, p_gsb0_0, p_gbrbt_0, p_gbrbf_0, p_gbrdly_0, p_gbrdly_1, p_gbrwpr_0, p_gbrind_0, p_gbrrts_0, p_gbr_0, p_gbr_1, p_gsap_0, p_gsag_0, p_gsbp_0, p_gsbg_0, p_gscp_0, p_gscg_0, p_gwpr_0, p_gwgb_0, p_gprw_0, p_gxp_0, p_gxg_0, p_gxg_1, p_gscm_0, p_gscm_1, p_gsc0_0, p_guc_0, p_guc_1, p_guc_2, p_gst_0, p_gst_1, p_gst_2, p_gsz0_0, p_gsz0_1, p_gsz1_0, p_gsz1_1, p_gsz2_0, p_gsz2_1, p_gsz2_2, p_gmod_0, p_gmod_1, p_gmpre_0, p_gin1_0, p_gin2_0, p_gin4_0, p_gld_0, p_gld_1, p_gld_2, p_gld_3, p_gpcimm_0, p_gwalu_0, p_gwalu_1, p_gwalu_2, p_gwalu_3, p_gwalu_4, p_gwalu_5, p_gwalu_6, p_gwalu_7, p_gxn_0, p_gxn_1, p_gxn_2, p_gxn_3, p_gxn_4, p_gxn_5, p_gxn_6, p_gxn_7, p_gxn_8, p_gxn_9, p_gxm_0, p_gxm_1, p_gxm_2, p_gxm_3, p_gxm_4, p_gxm_5, p_gxm_6, p_gxm_7, p_gxm_8, p_gx0_0, p_gx0_1, p_gx0_2, p_giz2_0, p_giz4_0, p_gid1_0, p_gid2_0, p_gid4_0, p_gwn_0, p_gwn_1, p_gwn_2, p_gwn_3, p_gwn_4, p_gwn_5, p_gwn_6, p_gwn_7, p_gwn_8, p_gw00_0, p_gw00_1, p_gisx8_0, p_gizx8_0, p_gim1_0, p_x0_0, p_x0_1, p_x0_2, p_x0_3, p_x0_4, p_x1_0, p_x1_1, p_x1_2, p_x1_3, p_x1_4, p_x1_5, p_x1_6, p_x1_7, p_x2_0, p_x2_1, p_x3_0, p_x4_0, p_x5_0, p_x6_0, p_x7_0, p_x8_0, p_x9_0, p_x10_0, p_x11_0, p_x11_1, p_x12_0, p_x13_0, p_x13_1, p_x14_0, p_x15_0, p_x16_0, p_x17_0, p_x18_0, p_x19_0, p_x20_0, p_x21_0, p_x22_0, p_x23_0, p_x24_0, p_x25_0, p_x26_0, p_x27_0, p_x28_0, p_x29_0, p_x30_0, p_x31_0, p_x32_0, p_x33_0, p_x34_0, p_x35_0, p_x36_0, p_t0_0, p_t1_0, p_t2_0, p_t3_0, p_t4_0, p_t5_0, p_t6_0, p_t7_0, p_t8_0, p_t9_0, p_t10_0, p_t11_0, p_t12_0, p_t13_0, p_t14_0, p_t15_0, p_t16_0, p_t17_0, p_t18_0, p_t19_0;
   always_ff @(posedge clk) begin
-    if (rst | flush) b_v <= 1'b0; else if (adv_b) b_v <= a_v;
+    if (rst | flush) p_v <= 1'b0; else if (adv_b) p_v <= a_v;
     if (adv_b) begin
-      b_pc4 <= {a_pc[31:2], a_pc[1] & ~(a_ir[15:12] == 4'hD || a_ir[15:12] == 4'hC), 1'b0} + 32'd4;      // (MOV.L @(disp,PC) and MOVA use (pc & ~3) + 4)
-      case (a_ir[15:12]) 4'hA, 4'hB: b_rel <= {{19{a_ir[11]}}, a_ir[11:0], 1'b0}; 4'h9: b_rel <= {23'd0, a_ir[7:0], 1'b0}; 4'hD, 4'hC: b_rel <= {22'd0, a_ir[7:0], 2'b00}; default: b_rel <= {{23{a_ir[7]}}, a_ir[7:0], 1'b0}; endcase
-      b_ir <= a_ir; b_unk <= a_v & ~(m_NOP | m_MOVI | m_MOV | m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR | m_NOT | m_ANDI | m_ORI | m_XORI | m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPPZ | m_CMPPL | m_CMPSTR | m_TST | m_TSTI | m_CMPEQI | m_CLRT | m_SETT | m_MOVT | m_DT | m_SHLL | m_SHAL | m_SHLR | m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2 | m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD | m_SHLD | m_BT | m_BF | m_BTS | m_BFS | m_BRA | m_BSR | m_JMP | m_JSR | m_RTS | m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBD | m_STWD | m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_MOVA | m_LDBP | m_LDWP | m_LDLP | m_STBM | m_STWM | m_STLM | m_STSPR | m_LDSPR | m_STCGBR | m_LDCGBR | m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR | m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG | m_STLG);
-      g_ua <= m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR | m_ANDI | m_ORI | m_XORI | m_XTRCT | m_ADDC | m_SUBC | m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPPZ | m_CMPPL | m_CMPSTR | m_TST | m_TSTI | m_CMPEQI | m_DT | m_SHLL | m_SHAL | m_SHLR | m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2 | m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD | m_SHLD | m_JMP | m_JSR | m_RTS | m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBD | m_STWD | m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDBP | m_LDWP | m_LDLP | m_STBM | m_STWM | m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR | m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG | m_STLG;
-      g_ub <= m_MOV | m_ADD | m_SUB | m_AND | m_OR | m_XOR | m_NOT | m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPSTR | m_TST | m_SHAD | m_SHLD | m_STB0 | m_STW0 | m_STL0 | m_LDB0 | m_LDW0 | m_LDL0 | m_STSPR | m_LDSPR | m_STCGBR | m_LDCGBR;
-      g_w0 <= m_MOVI | m_MOV | m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR | m_NOT | m_ANDI | m_ORI | m_XORI | m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_MOVT | m_DT | m_SHLL | m_SHAL | m_SHLR | m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2 | m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD | m_SHLD | m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_MOVA | m_LDBP | m_LDWP | m_LDLP | m_STSPR | m_LDSPR | m_STCGBR | m_LDCGBR | m_LDSLPR | m_LDCLGBR | m_LDBG | m_LDWG | m_LDLG;
-      g_late <= m_SHAD | m_SHLD;
-      g_bimm <= m_MOVI | m_ADDI | m_ANDI | m_ORI | m_XORI | m_TSTI | m_CMPEQI | m_DT | m_STLD | m_STBD | m_STWD | m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_MOVA | m_STBM | m_STWM | m_STLM | m_STSLPR | m_STCLGBR | m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG | m_STLG;
-      g_wt <= m_ADDC | m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPPZ | m_CMPPL | m_CMPSTR | m_TST | m_TSTI | m_CMPEQI | m_CLRT | m_SETT | m_DT | m_SHLL | m_SHAL | m_SHLR | m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR;
-      g_rt <= m_ADDC | m_SUBC | m_NEGC | m_MOVT | m_ROTCL | m_ROTCR | m_BT | m_BF | m_BTS | m_BFS;
-      g_san <= m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR | m_XTRCT | m_ADDC | m_SUBC | m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPPZ | m_CMPPL | m_CMPSTR | m_TST | m_DT | m_SHLL | m_SHAL | m_SHLR | m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2 | m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD | m_SHLD | m_JMP | m_JSR | m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBM | m_STWM | m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR;
-      g_sam <= m_STBD | m_STWD | m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDBP | m_LDWP | m_LDLP;
-      g_sa0 <= m_ANDI | m_ORI | m_XORI | m_TSTI | m_CMPEQI;
-      g_sbn <= m_LDSPR | m_LDCGBR;
-      g_sbm <= m_MOV | m_ADD | m_SUB | m_AND | m_OR | m_XOR | m_NOT | m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPSTR | m_TST | m_SHAD | m_SHLD;
-      g_sb0 <= m_STB0 | m_STW0 | m_STL0 | m_LDB0 | m_LDW0 | m_LDL0;
-      g_brbt <= m_BT | m_BTS;
-      g_brbf <= m_BF | m_BFS;
-      g_brdly <= m_BTS | m_BFS | m_BRA | m_BSR | m_JMP | m_JSR | m_RTS;
-      g_brwpr <= m_BSR | m_JSR;
-      g_brind <= m_JMP | m_JSR | m_RTS;
-      g_brrts <= 1'b0;
-      g_br <= m_BT | m_BF | m_BTS | m_BFS | m_BRA | m_BSR | m_JMP | m_JSR | m_RTS;
-      g_sap <= m_RTS;
-      g_sag <= m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG | m_STLG;
-      g_sbp <= m_STSPR;
-      g_sbg <= m_STCGBR;
-      g_scp <= m_STSLPR;
-      g_scg <= m_STCLGBR;
-      g_wpr <= m_LDSPR | m_LDSLPR;
-      g_wgb <= m_LDCGBR | m_LDCLGBR;
-      g_prw <= m_BSR | m_JSR;
-      g_xp <= m_RTS | m_STSPR | m_STSLPR;
-      g_xg <= m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG | m_STLG | m_STCGBR | m_STCLGBR;
-      g_scm <= m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBM | m_STWM | m_STLM;
-      g_sc0 <= m_STBD | m_STWD | m_STBG | m_STWG | m_STLG;
-      g_uc <= m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBD | m_STWD | m_STBM | m_STWM | m_STLM | m_STSLPR | m_STCLGBR | m_STBG | m_STWG | m_STLG;
-      g_st <= m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBD | m_STWD | m_STBM | m_STWM | m_STLM | m_STSLPR | m_STCLGBR | m_STBG | m_STWG | m_STLG;
-      g_sz0 <= m_STB | m_STB0 | m_STBD | m_LDB | m_LDB0 | m_LDBD | m_LDBP | m_STBM | m_LDBG | m_STBG;
-      g_sz1 <= m_STW | m_STW0 | m_STWD | m_LDW | m_LDW0 | m_LDWD | m_LDWPC | m_LDWP | m_STWM | m_LDWG | m_STWG;
-      g_sz2 <= m_STL | m_STL0 | m_STLD | m_LDL | m_LDL0 | m_LDLD | m_LDLPC | m_LDLP | m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR | m_LDLG | m_STLG;
-      g_mod <= m_LDBP | m_LDWP | m_LDLP | m_STBM | m_STWM | m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR;
-      g_mpre <= m_STBM | m_STWM | m_STLM | m_STSLPR | m_STCLGBR;
-      g_in1 <= m_STBM;
-      g_in2 <= m_STWM;
-      g_in4 <= m_STLM | m_STSLPR | m_STCLGBR;
-      g_ld <= m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_LDBP | m_LDWP | m_LDLP | m_LDSLPR | m_LDCLGBR | m_LDBG | m_LDWG | m_LDLG;
-      g_pcimm <= m_LDLPC | m_LDWPC | m_MOVA;
-      g_walu <= m_MOVI | m_MOV | m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR | m_NOT | m_ANDI | m_ORI | m_XORI | m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_MOVT | m_DT | m_SHLL | m_SHAL | m_SHLR | m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2 | m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD | m_SHLD | m_MOVA | m_STSPR | m_LDSPR | m_STCGBR | m_LDCGBR;
-      g_xn <= m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR | m_XTRCT | m_ADDC | m_SUBC | m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPPZ | m_CMPPL | m_CMPSTR | m_TST | m_DT | m_SHLL | m_SHAL | m_SHLR | m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2 | m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD | m_SHLD | m_JMP | m_JSR | m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBM | m_STWM | m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR | m_LDSPR | m_LDCGBR;
-      g_xm <= m_STBD | m_STWD | m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDBP | m_LDWP | m_LDLP | m_MOV | m_ADD | m_SUB | m_AND | m_OR | m_XOR | m_NOT | m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPSTR | m_TST | m_SHAD | m_SHLD | m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBM | m_STWM | m_STLM;
-      g_x0 <= m_ANDI | m_ORI | m_XORI | m_TSTI | m_CMPEQI | m_STB0 | m_STW0 | m_STL0 | m_LDB0 | m_LDW0 | m_LDL0 | m_STBD | m_STWD | m_STBG | m_STWG | m_STLG;
-      g_iz2 <= m_LDWG | m_STWG;
-      g_iz4 <= m_LDLG | m_STLG;
-      g_id1 <= m_STBD | m_LDBD;
-      g_id2 <= m_STWD | m_LDWD;
-      g_id4 <= m_STLD | m_LDLD;
-      g_wn <= m_MOVI | m_MOV | m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR | m_NOT | m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_MOVT | m_DT | m_SHLL | m_SHAL | m_SHLR | m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2 | m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD | m_SHLD | m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0 | m_LDLD | m_LDLPC | m_LDWPC | m_LDBP | m_LDWP | m_LDLP | m_STSPR | m_STCGBR;
-      g_w00 <= m_ANDI | m_ORI | m_XORI | m_LDBD | m_LDWD | m_MOVA | m_LDBG | m_LDWG | m_LDLG;
-      g_isx8 <= m_MOVI | m_ADDI | m_CMPEQI;
-      g_izx8 <= m_ANDI | m_ORI | m_XORI | m_TSTI | m_LDBG | m_STBG;
-      g_im1 <= m_DT;
-      b_xc[0] <= m_MOVI | m_ADDI | m_ANDI | m_ORI | m_XORI | m_TSTI | m_CMPEQI | m_DT | m_STLD | m_STBD | m_STWD | m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_MOVA | m_STBM | m_STWM | m_STLM | m_STSLPR | m_STCLGBR | m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG | m_STLG;   // bimm
-      b_xc[1] <= m_ADD | m_ADDI | m_SUB | m_NEG | m_ADDC | m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_DT | m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBD | m_STWD | m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_LDBP | m_LDWP | m_LDLP | m_STBM | m_STWM | m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR | m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG | m_STLG;   // add
-      b_xc[2] <= m_SUB | m_NEG | m_SUBC | m_NEGC | m_SUBV | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT;   // inv
-      b_xc[3] <= m_NEG | m_NEGC;   // zero
-      b_xc[4] <= m_SUB | m_NEG | m_SUBV | m_CMPHS | m_CMPGE;   // cin1
-      b_xc[5] <= m_ADDC;   // cint
-      b_xc[6] <= m_SUBC | m_NEGC;   // cinnt
-      b_xc[7] <= 1'b0;   // div
-      b_xc[8] <= m_CMPGE | m_CMPGT;   // sgn
-      b_xc[9] <= 1'b0;   // shpre
-      b_xc[10] <= m_NOT;   // lt0
-      b_xc[11] <= m_MOVI | m_MOV | m_OR | m_XOR | m_ORI | m_XORI | m_MOVA | m_STSPR | m_LDSPR | m_STCGBR | m_LDCGBR;   // lt1
-      b_xc[12] <= m_OR | m_XOR | m_NOT | m_ORI | m_XORI;   // lt2
-      b_xc[13] <= m_MOVI | m_MOV | m_AND | m_OR | m_ANDI | m_ORI | m_MOVA | m_STSPR | m_LDSPR | m_STCGBR | m_LDCGBR;   // lt3
-      b_xc[14] <= m_SHLL | m_SHAL | m_ROTL | m_ROTCL;   // hl1
-      b_xc[15] <= m_SHLR | m_SHAR | m_ROTR | m_ROTCR;   // hr1
-      b_xc[16] <= m_SHLL2;   // hl2
-      b_xc[17] <= m_SHLR2;   // hr2
-      b_xc[18] <= m_SHLL8;   // hl8
-      b_xc[19] <= m_SHLR8;   // hr8
-      b_xc[20] <= m_SHLL16;   // hl16
-      b_xc[21] <= m_SHLR16;   // hr16
-      b_xc[22] <= m_ROTL;   // hf0a31
-      b_xc[23] <= m_ROTCL;   // hf0t
-      b_xc[24] <= m_SHAR;   // hf31a31
-      b_xc[25] <= m_ROTR;   // hf31a0
-      b_xc[26] <= m_ROTCR;   // hf31t
-      b_xc[27] <= m_EXTSB;   // pm0
-      b_xc[28] <= m_EXTSW;   // pm1
-      b_xc[29] <= m_EXTUB;   // pm2
-      b_xc[30] <= m_EXTUW;   // pm3
-      b_xc[31] <= m_SWAPB;   // pm4
-      b_xc[32] <= m_SWAPW;   // pm5
-      b_xc[33] <= m_XTRCT;   // pm6
-      b_xc[34] <= m_MOVT;   // pm7
-      b_xc[35] <= m_SHAD;   // shad
-      b_xc[36] <= m_SHLD;   // shld
-      b_ts[0] <= m_ADDC | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT;
-      b_ts[1] <= m_SUBC | m_NEGC;
-      b_ts[2] <= m_ADDV | m_SUBV;
-      b_ts[3] <= m_DT;
-      b_ts[4] <= m_SHLR | m_SHAR | m_ROTR | m_ROTCR;
-      b_ts[5] <= m_SHLL | m_SHAL | m_ROTL | m_ROTCL;
-      b_ts[6] <= m_CMPEQ | m_CMPEQI;
-      b_ts[7] <= m_CMPPZ;
-      b_ts[8] <= m_CMPPL;
-      b_ts[9] <= m_CMPSTR;
-      b_ts[10] <= m_TST | m_TSTI;
-      b_ts[11] <= m_SETT;
-      b_ts[12] <= 1'b0;
-      b_ts[13] <= 1'b0;
-      b_ts[14] <= 1'b0;
-      b_ts[15] <= 1'b0;
-      b_ts[16] <= 1'b0;
-      b_ts[17] <= 1'b0;
-      b_ts[18] <= 1'b0;
-      b_ts[19] <= 1'b0;
+      p_pc4 <= {a_pc[31:2], a_pc[1] & ~(a_ir[15:12] == 4'hD || a_ir[15:12] == 4'hC), 1'b0} + 32'd4;      // (MOV.L @(disp,PC) and MOVA use (pc & ~3) + 4)
+      case (a_ir[15:12]) 4'hA, 4'hB: p_rel <= {{19{a_ir[11]}}, a_ir[11:0], 1'b0}; 4'h9: p_rel <= {23'd0, a_ir[7:0], 1'b0}; 4'hD, 4'hC: p_rel <= {22'd0, a_ir[7:0], 2'b00}; default: p_rel <= {{23{a_ir[7]}}, a_ir[7:0], 1'b0}; endcase
+      p_ir <= a_ir;
+      p_gua_0 <= m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR;
+      p_gua_1 <= m_ANDI | m_ORI | m_XORI | m_XTRCT | m_ADDC | m_SUBC;
+      p_gua_2 <= m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI;
+      p_gua_3 <= m_CMPGT | m_CMPPZ | m_CMPPL | m_CMPSTR | m_TST | m_TSTI;
+      p_gua_4 <= m_CMPEQI | m_DT | m_SHLL | m_SHAL | m_SHLR | m_SHAR;
+      p_gua_5 <= m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2 | m_SHLR2;
+      p_gua_6 <= m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD | m_SHLD;
+      p_gua_7 <= m_JMP | m_JSR | m_RTS | m_STB | m_STW | m_STL;
+      p_gua_8 <= m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBD | m_STWD;
+      p_gua_9 <= m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0;
+      p_gua_10 <= m_LDLD | m_LDBD | m_LDWD | m_LDBP | m_LDWP | m_LDLP;
+      p_gua_11 <= m_STBM | m_STWM | m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR;
+      p_gua_12 <= m_LDCLGBR | m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG;
+      p_gua_13 <= m_STLG;
+      p_gub_0 <= m_MOV | m_ADD | m_SUB | m_AND | m_OR | m_XOR;
+      p_gub_1 <= m_NOT | m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW;
+      p_gub_2 <= m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC;
+      p_gub_3 <= m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI;
+      p_gub_4 <= m_CMPGT | m_CMPSTR | m_TST | m_SHAD | m_SHLD | m_STB0;
+      p_gub_5 <= m_STW0 | m_STL0 | m_LDB0 | m_LDW0 | m_LDL0 | m_STSPR;
+      p_gub_6 <= m_LDSPR | m_STCGBR | m_LDCGBR;
+      p_gw0_0 <= m_MOVI | m_MOV | m_ADD | m_ADDI | m_SUB | m_AND;
+      p_gw0_1 <= m_OR | m_XOR | m_NOT | m_ANDI | m_ORI | m_XORI;
+      p_gw0_2 <= m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB;
+      p_gw0_3 <= m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC | m_ADDV;
+      p_gw0_4 <= m_SUBV | m_MOVT | m_DT | m_SHLL | m_SHAL | m_SHLR;
+      p_gw0_5 <= m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2;
+      p_gw0_6 <= m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD;
+      p_gw0_7 <= m_SHLD | m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0;
+      p_gw0_8 <= m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC;
+      p_gw0_9 <= m_MOVA | m_LDBP | m_LDWP | m_LDLP | m_STSPR | m_LDSPR;
+      p_gw0_10 <= m_STCGBR | m_LDCGBR | m_LDSLPR | m_LDCLGBR | m_LDBG | m_LDWG;
+      p_gw0_11 <= m_LDLG;
+      p_glate_0 <= m_SHAD | m_SHLD;
+      p_gbimm_0 <= m_MOVI | m_ADDI | m_ANDI | m_ORI | m_XORI | m_TSTI;
+      p_gbimm_1 <= m_CMPEQI | m_DT | m_STLD | m_STBD | m_STWD | m_LDLD;
+      p_gbimm_2 <= m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_MOVA | m_STBM;
+      p_gbimm_3 <= m_STWM | m_STLM | m_STSLPR | m_STCLGBR | m_LDBG | m_LDWG;
+      p_gbimm_4 <= m_LDLG | m_STBG | m_STWG | m_STLG;
+      p_gwt_0 <= m_ADDC | m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_CMPEQ;
+      p_gwt_1 <= m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPPZ | m_CMPPL;
+      p_gwt_2 <= m_CMPSTR | m_TST | m_TSTI | m_CMPEQI | m_CLRT | m_SETT;
+      p_gwt_3 <= m_DT | m_SHLL | m_SHAL | m_SHLR | m_SHAR | m_ROTL;
+      p_gwt_4 <= m_ROTR | m_ROTCL | m_ROTCR;
+      p_grt_0 <= m_ADDC | m_SUBC | m_NEGC | m_MOVT | m_ROTCL | m_ROTCR;
+      p_grt_1 <= m_BT | m_BF | m_BTS | m_BFS;
+      p_gsan_0 <= m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR;
+      p_gsan_1 <= m_XTRCT | m_ADDC | m_SUBC | m_ADDV | m_SUBV | m_CMPEQ;
+      p_gsan_2 <= m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPPZ | m_CMPPL;
+      p_gsan_3 <= m_CMPSTR | m_TST | m_DT | m_SHLL | m_SHAL | m_SHLR;
+      p_gsan_4 <= m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2;
+      p_gsan_5 <= m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD;
+      p_gsan_6 <= m_SHLD | m_JMP | m_JSR | m_STB | m_STW | m_STL;
+      p_gsan_7 <= m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBM | m_STWM;
+      p_gsan_8 <= m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR;
+      p_gsam_0 <= m_STBD | m_STWD | m_LDB | m_LDW | m_LDL | m_LDB0;
+      p_gsam_1 <= m_LDW0 | m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDBP;
+      p_gsam_2 <= m_LDWP | m_LDLP;
+      p_gsa0_0 <= m_ANDI | m_ORI | m_XORI | m_TSTI | m_CMPEQI;
+      p_gsbn_0 <= m_LDSPR | m_LDCGBR;
+      p_gsbm_0 <= m_MOV | m_ADD | m_SUB | m_AND | m_OR | m_XOR;
+      p_gsbm_1 <= m_NOT | m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW;
+      p_gsbm_2 <= m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC;
+      p_gsbm_3 <= m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI;
+      p_gsbm_4 <= m_CMPGT | m_CMPSTR | m_TST | m_SHAD | m_SHLD;
+      p_gsb0_0 <= m_STB0 | m_STW0 | m_STL0 | m_LDB0 | m_LDW0 | m_LDL0;
+      p_gbrbt_0 <= m_BT | m_BTS;
+      p_gbrbf_0 <= m_BF | m_BFS;
+      p_gbrdly_0 <= m_BTS | m_BFS | m_BRA | m_BSR | m_JMP | m_JSR;
+      p_gbrdly_1 <= m_RTS;
+      p_gbrwpr_0 <= m_BSR | m_JSR;
+      p_gbrind_0 <= m_JMP | m_JSR | m_RTS;
+      p_gbrrts_0 <= 1'b0;
+      p_gbr_0 <= m_BT | m_BF | m_BTS | m_BFS | m_BRA | m_BSR;
+      p_gbr_1 <= m_JMP | m_JSR | m_RTS;
+      p_gsap_0 <= m_RTS;
+      p_gsag_0 <= m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG | m_STLG;
+      p_gsbp_0 <= m_STSPR;
+      p_gsbg_0 <= m_STCGBR;
+      p_gscp_0 <= m_STSLPR;
+      p_gscg_0 <= m_STCLGBR;
+      p_gwpr_0 <= m_LDSPR | m_LDSLPR;
+      p_gwgb_0 <= m_LDCGBR | m_LDCLGBR;
+      p_gprw_0 <= m_BSR | m_JSR;
+      p_gxp_0 <= m_RTS | m_STSPR | m_STSLPR;
+      p_gxg_0 <= m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG | m_STLG;
+      p_gxg_1 <= m_STCGBR | m_STCLGBR;
+      p_gscm_0 <= m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0;
+      p_gscm_1 <= m_STLD | m_STBM | m_STWM | m_STLM;
+      p_gsc0_0 <= m_STBD | m_STWD | m_STBG | m_STWG | m_STLG;
+      p_guc_0 <= m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0;
+      p_guc_1 <= m_STLD | m_STBD | m_STWD | m_STBM | m_STWM | m_STLM;
+      p_guc_2 <= m_STSLPR | m_STCLGBR | m_STBG | m_STWG | m_STLG;
+      p_gst_0 <= m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0;
+      p_gst_1 <= m_STLD | m_STBD | m_STWD | m_STBM | m_STWM | m_STLM;
+      p_gst_2 <= m_STSLPR | m_STCLGBR | m_STBG | m_STWG | m_STLG;
+      p_gsz0_0 <= m_STB | m_STB0 | m_STBD | m_LDB | m_LDB0 | m_LDBD;
+      p_gsz0_1 <= m_LDBP | m_STBM | m_LDBG | m_STBG;
+      p_gsz1_0 <= m_STW | m_STW0 | m_STWD | m_LDW | m_LDW0 | m_LDWD;
+      p_gsz1_1 <= m_LDWPC | m_LDWP | m_STWM | m_LDWG | m_STWG;
+      p_gsz2_0 <= m_STL | m_STL0 | m_STLD | m_LDL | m_LDL0 | m_LDLD;
+      p_gsz2_1 <= m_LDLPC | m_LDLP | m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR;
+      p_gsz2_2 <= m_LDCLGBR | m_LDLG | m_STLG;
+      p_gmod_0 <= m_LDBP | m_LDWP | m_LDLP | m_STBM | m_STWM | m_STLM;
+      p_gmod_1 <= m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR;
+      p_gmpre_0 <= m_STBM | m_STWM | m_STLM | m_STSLPR | m_STCLGBR;
+      p_gin1_0 <= m_STBM;
+      p_gin2_0 <= m_STWM;
+      p_gin4_0 <= m_STLM | m_STSLPR | m_STCLGBR;
+      p_gld_0 <= m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0;
+      p_gld_1 <= m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_LDBP;
+      p_gld_2 <= m_LDWP | m_LDLP | m_LDSLPR | m_LDCLGBR | m_LDBG | m_LDWG;
+      p_gld_3 <= m_LDLG;
+      p_gpcimm_0 <= m_LDLPC | m_LDWPC | m_MOVA;
+      p_gwalu_0 <= m_MOVI | m_MOV | m_ADD | m_ADDI | m_SUB | m_AND;
+      p_gwalu_1 <= m_OR | m_XOR | m_NOT | m_ANDI | m_ORI | m_XORI;
+      p_gwalu_2 <= m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB;
+      p_gwalu_3 <= m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC | m_ADDV;
+      p_gwalu_4 <= m_SUBV | m_MOVT | m_DT | m_SHLL | m_SHAL | m_SHLR;
+      p_gwalu_5 <= m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2;
+      p_gwalu_6 <= m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD;
+      p_gwalu_7 <= m_SHLD | m_MOVA | m_STSPR | m_LDSPR | m_STCGBR | m_LDCGBR;
+      p_gxn_0 <= m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR;
+      p_gxn_1 <= m_XTRCT | m_ADDC | m_SUBC | m_ADDV | m_SUBV | m_CMPEQ;
+      p_gxn_2 <= m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPPZ | m_CMPPL;
+      p_gxn_3 <= m_CMPSTR | m_TST | m_DT | m_SHLL | m_SHAL | m_SHLR;
+      p_gxn_4 <= m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2;
+      p_gxn_5 <= m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_SHAD;
+      p_gxn_6 <= m_SHLD | m_JMP | m_JSR | m_STB | m_STW | m_STL;
+      p_gxn_7 <= m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBM | m_STWM;
+      p_gxn_8 <= m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR | m_LDSPR;
+      p_gxn_9 <= m_LDCGBR;
+      p_gxm_0 <= m_STBD | m_STWD | m_LDB | m_LDW | m_LDL | m_LDB0;
+      p_gxm_1 <= m_LDW0 | m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDBP;
+      p_gxm_2 <= m_LDWP | m_LDLP | m_MOV | m_ADD | m_SUB | m_AND;
+      p_gxm_3 <= m_OR | m_XOR | m_NOT | m_NEG | m_EXTUB | m_EXTUW;
+      p_gxm_4 <= m_EXTSB | m_EXTSW | m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC;
+      p_gxm_5 <= m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS;
+      p_gxm_6 <= m_CMPGE | m_CMPHI | m_CMPGT | m_CMPSTR | m_TST | m_SHAD;
+      p_gxm_7 <= m_SHLD | m_STB | m_STW | m_STL | m_STB0 | m_STW0;
+      p_gxm_8 <= m_STL0 | m_STLD | m_STBM | m_STWM | m_STLM;
+      p_gx0_0 <= m_ANDI | m_ORI | m_XORI | m_TSTI | m_CMPEQI | m_STB0;
+      p_gx0_1 <= m_STW0 | m_STL0 | m_LDB0 | m_LDW0 | m_LDL0 | m_STBD;
+      p_gx0_2 <= m_STWD | m_STBG | m_STWG | m_STLG;
+      p_giz2_0 <= m_LDWG | m_STWG;
+      p_giz4_0 <= m_LDLG | m_STLG;
+      p_gid1_0 <= m_STBD | m_LDBD;
+      p_gid2_0 <= m_STWD | m_LDWD;
+      p_gid4_0 <= m_STLD | m_LDLD;
+      p_gwn_0 <= m_MOVI | m_MOV | m_ADD | m_ADDI | m_SUB | m_AND;
+      p_gwn_1 <= m_OR | m_XOR | m_NOT | m_NEG | m_EXTUB | m_EXTUW;
+      p_gwn_2 <= m_EXTSB | m_EXTSW | m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC;
+      p_gwn_3 <= m_SUBC | m_NEGC | m_ADDV | m_SUBV | m_MOVT | m_DT;
+      p_gwn_4 <= m_SHLL | m_SHAL | m_SHLR | m_SHAR | m_ROTL | m_ROTR;
+      p_gwn_5 <= m_ROTCL | m_ROTCR | m_SHLL2 | m_SHLR2 | m_SHLL8 | m_SHLR8;
+      p_gwn_6 <= m_SHLL16 | m_SHLR16 | m_SHAD | m_SHLD | m_LDB | m_LDW;
+      p_gwn_7 <= m_LDL | m_LDB0 | m_LDW0 | m_LDL0 | m_LDLD | m_LDLPC;
+      p_gwn_8 <= m_LDWPC | m_LDBP | m_LDWP | m_LDLP | m_STSPR | m_STCGBR;
+      p_gw00_0 <= m_ANDI | m_ORI | m_XORI | m_LDBD | m_LDWD | m_MOVA;
+      p_gw00_1 <= m_LDBG | m_LDWG | m_LDLG;
+      p_gisx8_0 <= m_MOVI | m_ADDI | m_CMPEQI;
+      p_gizx8_0 <= m_ANDI | m_ORI | m_XORI | m_TSTI | m_LDBG | m_STBG;
+      p_gim1_0 <= m_DT;
+      p_x0_0 <= m_MOVI | m_ADDI | m_ANDI | m_ORI | m_XORI | m_TSTI;
+      p_x0_1 <= m_CMPEQI | m_DT | m_STLD | m_STBD | m_STWD | m_LDLD;
+      p_x0_2 <= m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_MOVA | m_STBM;
+      p_x0_3 <= m_STWM | m_STLM | m_STSLPR | m_STCLGBR | m_LDBG | m_LDWG;
+      p_x0_4 <= m_LDLG | m_STBG | m_STWG | m_STLG;
+      p_x1_0 <= m_ADD | m_ADDI | m_SUB | m_NEG | m_ADDC | m_SUBC;
+      p_x1_1 <= m_NEGC | m_ADDV | m_SUBV | m_DT | m_STB | m_STW;
+      p_x1_2 <= m_STL | m_STB0 | m_STW0 | m_STL0 | m_STLD | m_STBD;
+      p_x1_3 <= m_STWD | m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0;
+      p_x1_4 <= m_LDL0 | m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC;
+      p_x1_5 <= m_LDBP | m_LDWP | m_LDLP | m_STBM | m_STWM | m_STLM;
+      p_x1_6 <= m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR | m_LDBG | m_LDWG;
+      p_x1_7 <= m_LDLG | m_STBG | m_STWG | m_STLG;
+      p_x2_0 <= m_SUB | m_NEG | m_SUBC | m_NEGC | m_SUBV | m_CMPHS;
+      p_x2_1 <= m_CMPGE | m_CMPHI | m_CMPGT;
+      p_x3_0 <= m_NEG | m_NEGC;
+      p_x4_0 <= m_SUB | m_NEG | m_SUBV | m_CMPHS | m_CMPGE;
+      p_x5_0 <= m_ADDC;
+      p_x6_0 <= m_SUBC | m_NEGC;
+      p_x7_0 <= 1'b0;
+      p_x8_0 <= m_CMPGE | m_CMPGT;
+      p_x9_0 <= 1'b0;
+      p_x10_0 <= m_NOT;
+      p_x11_0 <= m_MOVI | m_MOV | m_OR | m_XOR | m_ORI | m_XORI;
+      p_x11_1 <= m_MOVA | m_STSPR | m_LDSPR | m_STCGBR | m_LDCGBR;
+      p_x12_0 <= m_OR | m_XOR | m_NOT | m_ORI | m_XORI;
+      p_x13_0 <= m_MOVI | m_MOV | m_AND | m_OR | m_ANDI | m_ORI;
+      p_x13_1 <= m_MOVA | m_STSPR | m_LDSPR | m_STCGBR | m_LDCGBR;
+      p_x14_0 <= m_SHLL | m_SHAL | m_ROTL | m_ROTCL;
+      p_x15_0 <= m_SHLR | m_SHAR | m_ROTR | m_ROTCR;
+      p_x16_0 <= m_SHLL2;
+      p_x17_0 <= m_SHLR2;
+      p_x18_0 <= m_SHLL8;
+      p_x19_0 <= m_SHLR8;
+      p_x20_0 <= m_SHLL16;
+      p_x21_0 <= m_SHLR16;
+      p_x22_0 <= m_ROTL;
+      p_x23_0 <= m_ROTCL;
+      p_x24_0 <= m_SHAR;
+      p_x25_0 <= m_ROTR;
+      p_x26_0 <= m_ROTCR;
+      p_x27_0 <= m_EXTSB;
+      p_x28_0 <= m_EXTSW;
+      p_x29_0 <= m_EXTUB;
+      p_x30_0 <= m_EXTUW;
+      p_x31_0 <= m_SWAPB;
+      p_x32_0 <= m_SWAPW;
+      p_x33_0 <= m_XTRCT;
+      p_x34_0 <= m_MOVT;
+      p_x35_0 <= m_SHAD;
+      p_x36_0 <= m_SHLD;
+      p_t0_0 <= m_ADDC | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT;
+      p_t1_0 <= m_SUBC | m_NEGC;
+      p_t2_0 <= m_ADDV | m_SUBV;
+      p_t3_0 <= m_DT;
+      p_t4_0 <= m_SHLR | m_SHAR | m_ROTR | m_ROTCR;
+      p_t5_0 <= m_SHLL | m_SHAL | m_ROTL | m_ROTCL;
+      p_t6_0 <= m_CMPEQ | m_CMPEQI;
+      p_t7_0 <= m_CMPPZ;
+      p_t8_0 <= m_CMPPL;
+      p_t9_0 <= m_CMPSTR;
+      p_t10_0 <= m_TST | m_TSTI;
+      p_t11_0 <= m_SETT;
+      p_t12_0 <= 1'b0;
+      p_t13_0 <= 1'b0;
+      p_t14_0 <= 1'b0;
+      p_t15_0 <= 1'b0;
+      p_t16_0 <= 1'b0;
+      p_t17_0 <= 1'b0;
+      p_t18_0 <= 1'b0;
+      p_t19_0 <= 1'b0;
+    end
+  end
+  // ---- stage B: group flags = OR of the partials
+  logic b_v, b_unk; logic [15:0] b_ir; logic [31:0] b_pc4, b_rel;
+  always_ff @(posedge clk) begin
+    if (rst | flush) b_v <= 1'b0; else if (adv_b) b_v <= p_v;
+    if (adv_b) begin
+      b_ir <= p_ir; b_pc4 <= p_pc4; b_rel <= p_rel; b_unk <= 1'b0;
+      g_ua <= p_gua_0 | p_gua_1 | p_gua_2 | p_gua_3 | p_gua_4 | p_gua_5 | p_gua_6 | p_gua_7 | p_gua_8 | p_gua_9 | p_gua_10 | p_gua_11 | p_gua_12 | p_gua_13;
+      g_ub <= p_gub_0 | p_gub_1 | p_gub_2 | p_gub_3 | p_gub_4 | p_gub_5 | p_gub_6;
+      g_w0 <= p_gw0_0 | p_gw0_1 | p_gw0_2 | p_gw0_3 | p_gw0_4 | p_gw0_5 | p_gw0_6 | p_gw0_7 | p_gw0_8 | p_gw0_9 | p_gw0_10 | p_gw0_11;
+      g_late <= p_glate_0;
+      g_bimm <= p_gbimm_0 | p_gbimm_1 | p_gbimm_2 | p_gbimm_3 | p_gbimm_4;
+      g_wt <= p_gwt_0 | p_gwt_1 | p_gwt_2 | p_gwt_3 | p_gwt_4;
+      g_rt <= p_grt_0 | p_grt_1;
+      g_san <= p_gsan_0 | p_gsan_1 | p_gsan_2 | p_gsan_3 | p_gsan_4 | p_gsan_5 | p_gsan_6 | p_gsan_7 | p_gsan_8;
+      g_sam <= p_gsam_0 | p_gsam_1 | p_gsam_2;
+      g_sa0 <= p_gsa0_0;
+      g_sbn <= p_gsbn_0;
+      g_sbm <= p_gsbm_0 | p_gsbm_1 | p_gsbm_2 | p_gsbm_3 | p_gsbm_4;
+      g_sb0 <= p_gsb0_0;
+      g_brbt <= p_gbrbt_0;
+      g_brbf <= p_gbrbf_0;
+      g_brdly <= p_gbrdly_0 | p_gbrdly_1;
+      g_brwpr <= p_gbrwpr_0;
+      g_brind <= p_gbrind_0;
+      g_brrts <= p_gbrrts_0;
+      g_br <= p_gbr_0 | p_gbr_1;
+      g_sap <= p_gsap_0;
+      g_sag <= p_gsag_0;
+      g_sbp <= p_gsbp_0;
+      g_sbg <= p_gsbg_0;
+      g_scp <= p_gscp_0;
+      g_scg <= p_gscg_0;
+      g_wpr <= p_gwpr_0;
+      g_wgb <= p_gwgb_0;
+      g_prw <= p_gprw_0;
+      g_xp <= p_gxp_0;
+      g_xg <= p_gxg_0 | p_gxg_1;
+      g_scm <= p_gscm_0 | p_gscm_1;
+      g_sc0 <= p_gsc0_0;
+      g_uc <= p_guc_0 | p_guc_1 | p_guc_2;
+      g_st <= p_gst_0 | p_gst_1 | p_gst_2;
+      g_sz0 <= p_gsz0_0 | p_gsz0_1;
+      g_sz1 <= p_gsz1_0 | p_gsz1_1;
+      g_sz2 <= p_gsz2_0 | p_gsz2_1 | p_gsz2_2;
+      g_mod <= p_gmod_0 | p_gmod_1;
+      g_mpre <= p_gmpre_0;
+      g_in1 <= p_gin1_0;
+      g_in2 <= p_gin2_0;
+      g_in4 <= p_gin4_0;
+      g_ld <= p_gld_0 | p_gld_1 | p_gld_2 | p_gld_3;
+      g_pcimm <= p_gpcimm_0;
+      g_walu <= p_gwalu_0 | p_gwalu_1 | p_gwalu_2 | p_gwalu_3 | p_gwalu_4 | p_gwalu_5 | p_gwalu_6 | p_gwalu_7;
+      g_xn <= p_gxn_0 | p_gxn_1 | p_gxn_2 | p_gxn_3 | p_gxn_4 | p_gxn_5 | p_gxn_6 | p_gxn_7 | p_gxn_8 | p_gxn_9;
+      g_xm <= p_gxm_0 | p_gxm_1 | p_gxm_2 | p_gxm_3 | p_gxm_4 | p_gxm_5 | p_gxm_6 | p_gxm_7 | p_gxm_8;
+      g_x0 <= p_gx0_0 | p_gx0_1 | p_gx0_2;
+      g_iz2 <= p_giz2_0;
+      g_iz4 <= p_giz4_0;
+      g_id1 <= p_gid1_0;
+      g_id2 <= p_gid2_0;
+      g_id4 <= p_gid4_0;
+      g_wn <= p_gwn_0 | p_gwn_1 | p_gwn_2 | p_gwn_3 | p_gwn_4 | p_gwn_5 | p_gwn_6 | p_gwn_7 | p_gwn_8;
+      g_w00 <= p_gw00_0 | p_gw00_1;
+      g_isx8 <= p_gisx8_0;
+      g_izx8 <= p_gizx8_0;
+      g_im1 <= p_gim1_0;
+      b_xc[0] <= p_x0_0 | p_x0_1 | p_x0_2 | p_x0_3 | p_x0_4;
+      b_xc[1] <= p_x1_0 | p_x1_1 | p_x1_2 | p_x1_3 | p_x1_4 | p_x1_5 | p_x1_6 | p_x1_7;
+      b_xc[2] <= p_x2_0 | p_x2_1;
+      b_xc[3] <= p_x3_0;
+      b_xc[4] <= p_x4_0;
+      b_xc[5] <= p_x5_0;
+      b_xc[6] <= p_x6_0;
+      b_xc[7] <= p_x7_0;
+      b_xc[8] <= p_x8_0;
+      b_xc[9] <= p_x9_0;
+      b_xc[10] <= p_x10_0;
+      b_xc[11] <= p_x11_0 | p_x11_1;
+      b_xc[12] <= p_x12_0;
+      b_xc[13] <= p_x13_0 | p_x13_1;
+      b_xc[14] <= p_x14_0;
+      b_xc[15] <= p_x15_0;
+      b_xc[16] <= p_x16_0;
+      b_xc[17] <= p_x17_0;
+      b_xc[18] <= p_x18_0;
+      b_xc[19] <= p_x19_0;
+      b_xc[20] <= p_x20_0;
+      b_xc[21] <= p_x21_0;
+      b_xc[22] <= p_x22_0;
+      b_xc[23] <= p_x23_0;
+      b_xc[24] <= p_x24_0;
+      b_xc[25] <= p_x25_0;
+      b_xc[26] <= p_x26_0;
+      b_xc[27] <= p_x27_0;
+      b_xc[28] <= p_x28_0;
+      b_xc[29] <= p_x29_0;
+      b_xc[30] <= p_x30_0;
+      b_xc[31] <= p_x31_0;
+      b_xc[32] <= p_x32_0;
+      b_xc[33] <= p_x33_0;
+      b_xc[34] <= p_x34_0;
+      b_xc[35] <= p_x35_0;
+      b_xc[36] <= p_x36_0;
+      b_ts[0] <= p_t0_0;
+      b_ts[1] <= p_t1_0;
+      b_ts[2] <= p_t2_0;
+      b_ts[3] <= p_t3_0;
+      b_ts[4] <= p_t4_0;
+      b_ts[5] <= p_t5_0;
+      b_ts[6] <= p_t6_0;
+      b_ts[7] <= p_t7_0;
+      b_ts[8] <= p_t8_0;
+      b_ts[9] <= p_t9_0;
+      b_ts[10] <= p_t10_0;
+      b_ts[11] <= p_t11_0;
+      b_ts[12] <= p_t12_0;
+      b_ts[13] <= p_t13_0;
+      b_ts[14] <= p_t14_0;
+      b_ts[15] <= p_t15_0;
+      b_ts[16] <= p_t16_0;
+      b_ts[17] <= p_t17_0;
+      b_ts[18] <= p_t18_0;
+      b_ts[19] <= p_t19_0;
     end
   end
   // ---- stage C: the micro-op
@@ -379,26 +622,24 @@ module bu2_dec (
   wire a1 = u_w0 & b_v & ((g_san & eq_n) | (g_sam & eq_m) | (g_sa0 & eq_0) | (g_sap & eqp1) | (g_sag & eqg1)), a2 = d_w0 & b_v & ((g_san & eq2_n) | (g_sam & eq2_m) | (g_sa0 & eq2_0) | (g_sap & eqp2) | (g_sag & eqg2)), a3 = x_w0 & b_v & ((g_san & eq3_n) | (g_sam & eq3_m) | (g_sa0 & eq3_0) | (g_sap & eqp3) | (g_sag & eqg3)), a4 = m1_w0 & b_v & ((g_san & eq4_n) | (g_sam & eq4_m) | (g_sa0 & eq4_0) | (g_sap & eqp4) | (g_sag & eqg4));
   wire b1 = u_w0 & b_v & ((g_sbn & eq_n) | (g_sbm & eq_m) | (g_sb0 & eq_0) | (g_sbp & eqp1) | (g_sbg & eqg1)), b2 = d_w0 & b_v & ((g_sbn & eq2_n) | (g_sbm & eq2_m) | (g_sb0 & eq2_0) | (g_sbp & eqp2) | (g_sbg & eqg2)), b3 = x_w0 & b_v & ((g_sbn & eq3_n) | (g_sbm & eq3_m) | (g_sb0 & eq3_0) | (g_sbp & eqp3) | (g_sbg & eqg3)), b4 = m1_w0 & b_v & ((g_sbn & eq4_n) | (g_sbm & eq4_m) | (g_sb0 & eq4_0) | (g_sbp & eqp4) | (g_sbg & eqg4));
   wire c1 = u_w0 & b_v & ((g_scm & eq_m) | (g_sc0 & eq_0) | (g_scp & eqp1) | (g_scg & eqg1)), c2 = d_w0 & b_v & ((g_scm & eq2_m) | (g_sc0 & eq2_0) | (g_scp & eqp2) | (g_scg & eqg2)), c3 = x_w0 & b_v & ((g_scm & eq3_m) | (g_sc0 & eq3_0) | (g_scp & eqp3) | (g_scg & eqg3)), c4 = m1_w0 & b_v & ((g_scm & eq4_m) | (g_sc0 & eq4_0) | (g_scp & eqp4) | (g_scg & eqg4));
-  wire any1 = u_w0 & b_v & ((g_xn & eq_n) | (g_xm & eq_m) | (g_x0 & eq_0) | (g_xp & eqp1) | (g_xg & eqg1)), any2 = d_w0 & b_v & ((g_xn & eq2_n) | (g_xm & eq2_m) | (g_x0 & eq2_0) | (g_xp & eqp2) | (g_xg & eqg2)), any3 = x_w0 & b_v & ((g_xn & eq3_n) | (g_xm & eq3_m) | (g_x0 & eq3_0) | (g_xp & eqp3) | (g_xg & eqg3));
+  wire any1 = u_w0 & b_v & ((g_xn & eq_n) | (g_xm & eq_m) | (g_x0 & eq_0) | (g_xp & eqp1) | (g_xg & eqg1)), any2 = d_w0 & b_v & ((g_xn & eq2_n) | (g_xm & eq2_m) | (g_x0 & eq2_0) | (g_xp & eqp2) | (g_xg & eqg2)), any3 = x_w0 & b_v & ((g_xn & eq3_n) | (g_xm & eq3_m) | (g_x0 & eq3_0) | (g_xp & eqp3) | (g_xg & eqg3)), any4 = m1_w0 & b_v & ((g_xn & eq4_n) | (g_xm & eq4_m) | (g_x0 & eq4_0) | (g_xp & eqp4) | (g_xg & eqg4));
   logic u_prw;
   logic u_mpre; wire seq_c = b_v & ((g_mod & ~(g_ld & (pn == pm))) | g_prw);   // the instruction in stage B needs a second micro-op (pointer update)
   assign seq_nxo = (adv_c & ~u_seq & seq_c) | (u_seq & ~adv_c);   // the front keeps waiting while step 1 has not left stage C
   always_ff @(posedge clk) begin
-    if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0; u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= 1'b0; u_m2b <= 1'b0; u_m2c <= 1'b0; u_m3a <= 1'b0; u_m3b <= 1'b0; u_m3c <= 1'b0; u_wp11 <= 1'b0; u_wp13 <= 1'b0; u_wp2 <= 1'b0; u_wp3 <= 1'b0; end
+    if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0; u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= 1'b0; u_m2b <= 1'b0; u_m2c <= 1'b0; u_m3a <= 1'b0; u_m3b <= 1'b0; u_m3c <= 1'b0; u_pw4 <= 1'b0; u_pw3 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0; end
     else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction: ADD #+-size,Rn
       u_seq <= 1'b0; u_sec <= 1'b1; u_ua <= ~u_prw; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b1; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0;
-      u_m1a <= u_adja & ~u_prw; u_m2a <= u_m1a & ~u_prw; u_m3a <= u_m2a & ~u_prw; u_m1b <= 1'b0; u_m2b <= 1'b0; u_m3b <= 1'b0; u_m1c <= 1'b0; u_m2c <= 1'b0; u_m3c <= 1'b0; u_wp11 <= 1'b0; u_wp13 <= 1'b0; u_wp2 <= 1'b0; u_wp3 <= 1'b0;
+      u_m1a <= u_adja & ~u_prw; u_m2a <= u_m1a & ~u_prw; u_m3a <= u_m2a & ~u_prw; u_m1b <= 1'b0; u_m2b <= 1'b0; u_m3b <= 1'b0; u_m1c <= 1'b0; u_m2c <= 1'b0; u_m3c <= 1'b0; u_pw4 <= 1'b0; u_pw3 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0;
     end else if (adv_c) begin
       u_seq <= seq_c; u_sec <= 1'b0;
       u_v <= b_v; u_ua <= b_v & g_ua; u_ub <= b_v & g_ub; u_uc <= b_v & g_uc; u_w0 <= b_v & g_w0; u_ld <= b_v & g_ld; u_wt <= b_v & g_wt;
       u_adja <= a1; u_m1a <= a2 & ~a1; u_m2a <= a3 & ~a2 & ~a1; u_m3a <= a4 & ~a3 & ~a2 & ~a1;   // (a load producer sets the flag too: the wait moves it to M3)
       u_adjb <= b1; u_m1b <= b2 & ~b1; u_m2b <= b3 & ~b2 & ~b1; u_m3b <= b4 & ~b3 & ~b2 & ~b1;   // (a load producer sets the flag too: the wait moves it to M3)
       u_adjc <= c1; u_m1c <= c2 & ~c1; u_m2c <= c3 & ~c2 & ~c1; u_m3c <= c4 & ~c3 & ~c2 & ~c1;   // (a load producer sets the flag too: the wait moves it to M3)
-      u_wp11 <= any1 & ~u_ld;
-      u_wp13 <= (any1 & u_ld) | (u_wt & b_v & g_rt);
-      u_wp2  <= (any2 & d_ld) | (d_wt & b_v & g_rt);
-      u_wp3  <= (any3 & x_ld) | (x_wt & b_v & g_rt);
-    end else begin u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= u_m1a; u_m2b <= u_m1b; u_m2c <= u_m1c; u_m3a <= u_m2a; u_m3b <= u_m2b; u_m3c <= u_m2c; u_wp3 <= u_wp2; u_wp2 <= 1'b0; end     // (the front waits: the producers in front move on)
+      u_pw4 <= any1; u_pw3 <= u_wt & b_v & g_rt;
+      u_rw3 <= any2; u_rw2 <= any3 | (d_wt & b_v & g_rt); u_rw1 <= any4 | (x_wt & b_v & g_rt);
+    end else begin u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= u_m1a; u_m2b <= u_m1b; u_m2c <= u_m1c; u_m3a <= u_m2a; u_m3b <= u_m2b; u_m3c <= u_m2c; u_rw2 <= u_rw3; u_rw1 <= u_rw2; u_rw3 <= 1'b0; end     // (the front waits: the producers in front move on)
   end
   always_ff @(posedge clk) if (adv_c && u_seq) begin
     u_w0i <= u_prw ? 5'd24 : u_ra; u_imm <= u_prw ? u_pc4 : u_mpre ? u_imm : (32'd1 << u_sz); u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_xc <= (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); u_bimm <= 1'b1; u_st <= 1'b0; u_rt <= 1'b0; u_ts <= '0; u_pcimm <= 1'b0; u_br <= 1'b0;
