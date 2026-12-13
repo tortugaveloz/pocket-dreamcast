@@ -21,6 +21,7 @@ module bu2_tflag
   output logic        m1_wt_o, m2_wt_o, m3_wt_o                   // a T writer is in M1 / M2 / M3 (for the decoder's hazard flags)
 );
   (* dont_merge, preserve *) logic sr_tb_r;
+  (* preserve *) logic r_rbk; wire md_n = exc_set | (wsr3 & ~sq & ~fv4 ? m4_data[30] : r_md); wire rb_n = exc_set | (wsr3 & ~sq & ~fv4 ? m4_data[29] : r_rb);
   logic r_md, r_rb, r_bl, r_fd, r_s; logic [3:0] r_im; logic m1_ser, wsr1, wsr2, wsr3, wcs1, wcs2, wcs3, wss1, wss2, wss3, tk1, tk2, tk3, ser1, ser2, ser3;
   logic td13b, m3_14, o_qs, qn1, mn1, wq1, wm1, td13, m2_14, qn2, mn2, qn3, mn3, wq2, wq3, wm2, wm3;
   logic m1_wt, m2_wt, m3_wt, m4_wt; logic tn, tn2; logic [TSW-1:0] m1_ts; logic [6:0] q;
@@ -41,6 +42,7 @@ module bu2_tflag
     wsr1 <= m1_ts[15]; wcs1 <= m1_ts[16]; wss1 <= m1_ts[17]; tk1 <= m1_ts[19]; m1_ser <= x_ts[18] & ~sq; ser1 <= m1_ser & ~sq;
     if (rst | sq) begin wsr2 <= 1'b0; wsr3 <= 1'b0; wcs2 <= 1'b0; wcs3 <= 1'b0; wss2 <= 1'b0; wss3 <= 1'b0; tk2 <= 1'b0; tk3 <= 1'b0; ser2 <= 1'b0; ser3 <= 1'b0; end
     else begin wsr2 <= wsr1 & m2_wt; wsr3 <= wsr2; wcs2 <= wcs1 & m2_wt; wcs3 <= wcs2; wss2 <= wss1 & m2_wt; wss3 <= wss2; tk2 <= tk1 & m2_wt; tk3 <= tk2; ser2 <= ser1; ser3 <= ser2; end
+    r_rbk <= rst ? 1'b0 : (md_n & rb_n);
     if (exc_set) begin r_md <= 1'b1; r_rb <= 1'b1; r_bl <= 1'b1; end
     if (rst) begin r_md <= RESET_MD; r_rb <= 1'b0; r_bl <= 1'b0; r_fd <= 1'b0; r_im <= 4'hF; r_s <= 1'b0; end
     else if (~sq & ~fv4) begin
@@ -57,7 +59,7 @@ module bu2_tflag
     q[6] <= m1_ts[3] & azb[3] & azb[2] & azb[1] & alo1;
     if (rst) begin sr_t <= 1'b0; sr_tb_r <= 1'b0; end else if (m4_wt & ~sq & ~tk3 & ~fv4) begin sr_t <= wsr3 ? m4_data[0] : tn2; sr_tb_r <= wsr3 ? m4_data[0] : tn2; end
   end
-  assign sr_tb = sr_tb_r; assign rbk = r_md & r_rb; assign md = r_md; assign fd = r_fd; assign bl = r_bl; assign s_o = r_s; assign imask = r_im; assign m4_ser = ser3;
+  assign sr_tb = sr_tb_r; assign rbk = r_rbk; assign md = r_md; assign fd = r_fd; assign bl = r_bl; assign s_o = r_s; assign imask = r_im; assign m4_ser = ser3;
   assign sr_img = {1'b0, r_md, r_rb, r_bl, 12'd0, r_fd, 5'd0, sr_m, sr_q, r_im, 2'd0, r_s, sr_t};
   assign m1_wt_o = m1_wt; assign m2_wt_o = m2_wt; assign m3_wt_o = m3_wt;
 endmodule

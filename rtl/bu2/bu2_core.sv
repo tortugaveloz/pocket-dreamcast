@@ -44,20 +44,22 @@ module bu2_core
   // exceptions: a faulting micro-op in M4 (illegal / privileged instruction, TRAPA, illegal in a delay slot): squash behind it like behind a load that missed, set SR (MD RB BL),
   // refetch at VBR + 0x100 and enter SPC / SSR through two synthetic micro-ops (decoder injection) once the front is flushed
   wire exc_ev = m4_fv & ~sq;
-  logic [11:0] expevt; logic [7:0] tra; logic [31:0] spc_cap, ssr_cap; logic [2:0] inj_ph; logic [2:0] inj_dly;
+  logic [11:0] expevt; logic [7:0] tra; logic [31:0] spc_cap, ssr_cap; logic [1:0] inj_ph; logic [2:0] inj_dly; logic exc_q;
   always_ff @(posedge clk) begin
     vec_q <= vbr_q + 32'h100; vec6_q <= vbr_q + 32'h600;
     irq_ok <= ~sr_bl & ((irq_req & (irq_lvl > sr_im)) | nmi_req);      // (a register: the decision of the instruction that issues next)
     irq_ack <= exc_ev & (m4_fc == 3'd6);
-    if (rst_c[0]) begin inj_ph <= 3'd0; inj_dly <= 3'd0; expevt <= 12'h000; vbr_q <= 32'd0; end
+    exc_q <= exc_ev;
+    if (wb_we & (wb_wi == 5'd31)) vbr_q <= wb_wd;
+    if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd3) tra <= m4_t8; if (m4_fc[2] && m4_fc != 3'd6) tea <= m4_addr; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; spc_cap <= (m4_fc == 3'd3) ? m4_rpc2_c : m4_rpc; ssr_cap <= sr_img; end
+    if (rst_c[0]) begin inj_ph <= 2'd0; inj_dly <= 3'd0; vbr_q <= 32'd0; end
     else begin
-      if (wb_we & (wb_wi == 5'd31)) vbr_q <= wb_wd;
-      if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd3) tra <= m4_t8; if (m4_fc[2] && m4_fc != 3'd6) tea <= m4_addr; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; spc_cap <= (m4_fc == 3'd3) ? m4_rpc2_c : m4_rpc; ssr_cap <= sr_img; inj_ph <= 3'd1; inj_dly <= 3'd0; end
-      else if (inj_ph != 3'd0 && inj_dly != 3'd4) inj_dly <= inj_dly + 3'd1;                  // wait for the flush of the decoder
-      else if (inj_ph != 3'd0 && inj_ack) inj_ph <= (inj_ph == 3'd1) ? 3'd2 : 3'd0;
+      if (exc_q) begin inj_ph <= 2'd1; inj_dly <= 3'd0; end                                      // (the SPC / SSR micro-ops follow once the decoder has been flushed)
+      else if (inj_ph != 2'd0 && inj_dly != 3'd3) inj_dly <= inj_dly + 3'd1;
+      else if (inj_ph != 2'd0 && inj_ack) inj_ph <= (inj_ph == 2'd1) ? 2'd2 : 2'd0;
     end
   end
-  assign inj_v = (inj_ph != 3'd0) & (inj_dly == 3'd4); assign inj_idx = (inj_ph == 3'd1) ? 5'd30 : 5'd29; assign inj_val = (inj_ph == 3'd1) ? spc_cap : ssr_cap;
+  assign inj_v = (inj_ph != 2'd0) & (inj_dly == 3'd3); assign inj_idx = (inj_ph == 2'd1) ? 5'd30 : 5'd29; assign inj_val = (inj_ph == 2'd1) ? spc_cap : ssr_cap;
   wire st_rep = st_v & wb_full;                                                 // a store of M4 finds the write buffer full: replayed like a missing load
   always_ff @(posedge clk) begin miss_c[3:0] <= {4{(m3_missc[0] | st_rep | ser_ev | exc_ev) & ~miss_c[3] & ~rst}}; miss_c[6:4] <= {3{(m3_missc[1] | st_rep | ser_ev | exc_ev) & ~miss_c[3] & ~rst}}; end
   assign miss_q = miss_c[3]; assign sq = miss_c[0];
