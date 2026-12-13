@@ -4,6 +4,8 @@ module tb_dc;
   logic x_ld = 0, x_st = 0; logic [31:0] x_a = 0, x_b = 0, x_wdata = 0; logic [1:0] x_size = 0;
   logic f_dwe = 0, f_twe = 0; logic [11:0] f_dwa = 0; logic [31:0] f_dwd = 0; logic [8:0] f_twa = 0; logic [15:0] f_twd = 0;
   logic ld_v, ld_hit, st_v, st_hit; logic [31:0] ld_data, st_addr, st_data; logic [1:0] st_size;
+  logic [31:0] m1_addr_in; always_ff @(posedge clk) m1_addr_in <= x_a + x_b;
+  logic [31:0] lv_o;
   bu2_dc dut (.*);
   logic [31:0] model [0:4095]; int errs = 0, n = 0;
   logic [31:0] exp_q [$]; logic [1:0] sz_q [$]; logic [1:0] ea_q [$]; logic hit_q [$];

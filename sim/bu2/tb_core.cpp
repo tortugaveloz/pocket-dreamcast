@@ -29,10 +29,19 @@ int main(int argc, char** argv) {
   uint64_t cyc = 0, retired = 0;
   int busy = 0, beat = 0, wait = 0; uint32_t baddr = 0; uint32_t rd_reg = 0;
   top->clk = 0; top->rst = 1; top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0; top->rd_data = 0;
+  top->f_dwe = 0; top->f_twe = 0;
   for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); }
+  // preload the data cache with the 16 KiB at 0x400000 (every line valid, tag 0x100): the loads of the tests all hit (the miss path is a later slice)
+  for (int i = 0; i < 4096 + 512; i++) {
+    top->clk = 0;
+    if (i < 4096) { uint32_t w; memcpy(&w, &mem[0x400000 + 4 * i], 4); top->f_dwe = 1; top->f_dwa = i; top->f_dwd = w; top->f_twe = 0; }
+    else { top->f_dwe = 0; top->f_twe = 1; top->f_twa = i - 4096; top->f_twd = 0x8000 | 0x100; }
+    top->eval(); top->clk = 1; top->eval();
+  }
+  top->f_dwe = 0; top->f_twe = 0;
   top->rst = 0;
   while (retired < nret && cyc < maxcyc) {
-    top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0; top->dr_data = rd_reg;
+    top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0;
     top->clk = 0; top->eval();
     if (!busy && top->rd_req) top->rd_ready = 1;
     if (busy) {
@@ -44,7 +53,6 @@ int main(int argc, char** argv) {
     top->eval();
     if (top->rd_valid) { beat++; if (beat == 4) busy = 0; }
     if (!busy && top->rd_req && top->rd_ready) { busy = 1; beat = 0; baddr = top->rd_addr; wait = rlat; }
-    if (top->dr_req) { uint32_t a = top->dr_addr & (MEMSZ - 1) & ~3u; memcpy(&rd_reg, &mem[a], 4); }
     if (top->dw_req) { uint32_t a = top->dw_addr & (MEMSZ - 1); int n = 1 << top->dw_size; for (int i = 0; i < n; i++) mem[(a + i) & (MEMSZ - 1)] = (top->dw_data >> (8 * i)) & 0xff; }
     if (getenv("CDBG")) printf("c%llu a=%x b=%x u=%x fl=%02x\n", (unsigned long long)cyc, top->dbg_a, top->dbg_b, top->dbg_u, top->dbg_fl);
     if (getenv("RDBG") && top->dbg_redir) printf("X redirect %08x\n", top->dbg_rpc);
@@ -54,6 +62,6 @@ int main(int argc, char** argv) {
     cyc++;
   }
   printf("cycles=%llu retired=%llu cpi=%.3f\n", (unsigned long long)cyc, (unsigned long long)retired, retired ? (double)cyc / retired : 0.0);
-  { const char* df = getenv("DUMP"); if (df) { FILE* o = fopen(df, "wb"); fwrite(&mem[0x500000], 1, 0x400, o); fclose(o); } }
+  { const char* df = getenv("DUMP"); if (df) { FILE* o = fopen(df, "wb"); fwrite(&mem[0x402800], 1, 0x400, o); fclose(o); } }
   delete top; return retired >= nret ? 0 : 3;
 }

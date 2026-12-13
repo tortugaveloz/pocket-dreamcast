@@ -55,7 +55,7 @@ def gen7(R, n, step):
     subs = []
     def basereset(i):
         rn = 8 + i
-        return [('w', 0xE000 | rn << 8 | 0x50), ('w', 0x4028 | rn << 8), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | (i * 0x20))]
+        return [('w', 0xE000 | rn << 8 | 0x40), ('w', 0x4028 | rn << 8), ('w', 0xE000 | 14 << 8 | 0x28), ('w', 0x4018 | 14 << 8), ('w', 0x300C | rn << 8 | 14 << 4), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | (i * 0x20))]
     if step >= 8:
         for i in range(4): items += basereset(i)
     def modop():
@@ -181,8 +181,8 @@ for seed in range(s0, s1 + 1):
     if bad is None and k == Ne and step >= 8:
         exp_mem = bytearray(0x400)
         for (wi, wa, wn, wv) in wlog:
-            if wi < Ne and 0x500000 <= (wa & 0x1FFFFFFF) < 0x500400:
-                for q in range(wn): exp_mem[(wa & 0x1FFFFFFF) - 0x500000 + q] = (wv >> (8 * q)) & 255
+            if wi < Ne and 0x402800 <= (wa & 0x1FFFFFFF) < 0x402C00:
+                for q in range(wn): exp_mem[(wa & 0x1FFFFFFF) - 0x402800 + q] = (wv >> (8 * q)) & 255
         exp_mem = bytes(exp_mem); got = open(d + '/mem.bin', 'rb').read()
         if exp_mem != got: bad = ('memory differs at', [hex(i) for i in range(0x400) if exp_mem[i] != got[i]][:4])
     if bad is None and k == Ne: pass
