@@ -50,17 +50,17 @@ module bu2_core
                   .f_dwe, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .busy(dc_busy));
   bu2_wb wbuf (.clk, .rst(rst_c[3]), .push(st_v & ~sq & ~wb_full), .p_addr(st_addr), .p_data(st_data), .p_size(st_size), .full(wb_full), .empty(wb_empty), .wr_req, .wr_addr, .wr_data, .wr_size, .wr_ready);     // write-through: every store goes to memory through the write buffer (M4)
   // the pc of the micro-ops (for the replay of a load that missed): the decoder's pc chain, then RR keeps one per stage
-  logic [31:0] ra_pc, rp_pc, rb_pc, ru_pc;
+  logic [31:0] ra_pc, rp_pc, rb_pc, rb2_pc, ru_pc;
   always_ff @(posedge clk) begin
-    if (~stall_c[1]) begin ra_pc <= dq_pc; rp_pc <= ra_pc; rb_pc <= rp_pc; end
-    if (~stall_c[2] & ~u_seq) ru_pc <= rb_pc;
+    if (~stall_c[1]) begin ra_pc <= dq_pc; rp_pc <= ra_pc; rb_pc <= rp_pc; rb2_pc <= rb_pc; end
+    if (~stall_c[2] & ~u_seq) ru_pc <= rb2_pc;
   end
 `ifdef BU2_DBG
   // retire trace: the pc of the micro-op travels with it
-  logic [31:0] a_pc, p_pc, b_pc, u_pc, d_pc, x_pc, m1_pc, m2_pc, m3_pc, m4_pc; logic m1_vv, m2_vv, m3_vv, m4_vv; logic d_s1, x_s1, m1_s1, m2_s1, m3_s1, m4_s1; logic [31:0] sn_c, x_sn, m1_sn, m2_sn, m3_sn, m4_sn;
+  logic [31:0] a_pc, p_pc, b_pc, b2_pc, u_pc, d_pc, x_pc, m1_pc, m2_pc, m3_pc, m4_pc; logic m1_vv, m2_vv, m3_vv, m4_vv; logic d_s1, x_s1, m1_s1, m2_s1, m3_s1, m4_s1; logic [31:0] sn_c, x_sn, m1_sn, m2_sn, m3_sn, m4_sn;
   always_ff @(posedge clk) begin
-    if (~stall_c[1]) begin a_pc <= dq_pc; p_pc <= a_pc; b_pc <= p_pc; end
-    if (~stall_c[2] & ~u_seq) u_pc <= b_pc;
+    if (~stall_c[1]) begin a_pc <= dq_pc; p_pc <= a_pc; b_pc <= p_pc; b2_pc <= b_pc; end
+    if (~stall_c[2] & ~u_seq) u_pc <= b2_pc;
     if (~stall_c[3]) d_pc <= u_pc;
     x_pc <= d_pc; m1_pc <= x_pc;
     if (~stall_c[3]) d_s1 <= u_seq; x_s1 <= d_s1; m1_s1 <= x_s1; m2_s1 <= m1_s1; m3_s1 <= m2_s1; m4_s1 <= m3_s1;

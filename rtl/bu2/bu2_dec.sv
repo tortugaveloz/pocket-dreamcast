@@ -831,23 +831,176 @@ module bu2_dec (
       b_ts[19] <= p_t19_0;
       b_seqc <= p_v & (((p_gmod_0 | p_gmod_1 | p_gmod_2 | p_gmod_3) & ~((p_gldsame_0) & (p_ir[11:8] == p_ir[7:4]))) | (p_gps_0) | (p_grmw_0));       // the instruction needs a second micro-op (registered here: no cone behind the group flags in stage C)
       // the three source indices, resolved at this edge (from the registered partial ORs): the hazard compares of stage C are plain 5-bit compares
-      b_sa <= ({5{(p_gsan_0 | p_gsan_1 | p_gsan_2 | p_gsan_3 | p_gsan_4 | p_gsan_5 | p_gsan_6 | p_gsan_7 | p_gsan_8 | p_gsan_9 | p_gsan_10 | p_gsan_11 | p_gsan_12)}} & {p_ir[11], ~p_ir[11] & ~rbk, p_ir[10:8]}) | ({5{(p_gsam_0 | p_gsam_1 | p_gsam_2)}} & {p_ir[7], ~p_ir[7] & ~rbk, p_ir[6:4]}) | ({5{(p_gsa0_0)}} & {1'b0, ~rbk, 3'b000}) | ({5{(p_gsap_0)}} & 5'd24) | ({5{(p_gsag_0 | p_gsag_1)}} & 5'd25) | ({5{(p_gsaS_0)}} & 5'd29) | ({5{(p_gsaC_0)}} & 5'd30) | ({5{(p_gsaV_0)}} & 5'd31) | ({5{(p_gsaB_0)}} & {2'b00, rbk, p_ir[6:4]});
-      b_sa1 <= ({5{(p_gsan_0 | p_gsan_1 | p_gsan_2 | p_gsan_3 | p_gsan_4 | p_gsan_5 | p_gsan_6 | p_gsan_7 | p_gsan_8 | p_gsan_9 | p_gsan_10 | p_gsan_11 | p_gsan_12)}} & {p_ir[11], ~p_ir[11] & ~rbk, p_ir[10:8]}) | ({5{(p_gsam_0 | p_gsam_1 | p_gsam_2)}} & {p_ir[7], ~p_ir[7] & ~rbk, p_ir[6:4]}) | ({5{(p_gsa0_0)}} & {1'b0, ~rbk, 3'b000}) | ({5{(p_gsap_0)}} & 5'd24) | ({5{(p_gsag_0 | p_gsag_1)}} & 5'd25) | ({5{(p_gsaS_0)}} & 5'd29) | ({5{(p_gsaC_0)}} & 5'd30) | ({5{(p_gsaV_0)}} & 5'd31) | ({5{(p_gsaB_0)}} & {2'b00, rbk, p_ir[6:4]});
-      b_sb <= ({5{(p_gsbn_0 | p_gsbn_1)}} & {p_ir[11], ~p_ir[11] & ~rbk, p_ir[10:8]}) | ({5{(p_gsbm_0 | p_gsbm_1 | p_gsbm_2 | p_gsbm_3 | p_gsbm_4 | p_gsbm_5)}} & {p_ir[7], ~p_ir[7] & ~rbk, p_ir[6:4]}) | ({5{(p_gsb0_0 | p_gsb0_1)}} & {1'b0, ~rbk, 3'b000}) | ({5{(p_gsbp_0)}} & 5'd24) | ({5{(p_gsbg_0)}} & 5'd25) | ({5{(p_gsbq_0)}} & 5'd26) | ({5{(p_gsbh_0)}} & 5'd27) | ({5{(p_gsbS_0)}} & 5'd29) | ({5{(p_gsbC_0)}} & 5'd30) | ({5{(p_gsbV_0)}} & 5'd31) | ({5{(p_gsbB_0)}} & {2'b00, rbk, p_ir[6:4]});
-      b_sb1 <= ({5{(p_gsbn_0 | p_gsbn_1)}} & {p_ir[11], ~p_ir[11] & ~rbk, p_ir[10:8]}) | ({5{(p_gsbm_0 | p_gsbm_1 | p_gsbm_2 | p_gsbm_3 | p_gsbm_4 | p_gsbm_5)}} & {p_ir[7], ~p_ir[7] & ~rbk, p_ir[6:4]}) | ({5{(p_gsb0_0 | p_gsb0_1)}} & {1'b0, ~rbk, 3'b000}) | ({5{(p_gsbp_0)}} & 5'd24) | ({5{(p_gsbg_0)}} & 5'd25) | ({5{(p_gsbq_0)}} & 5'd26) | ({5{(p_gsbh_0)}} & 5'd27) | ({5{(p_gsbS_0)}} & 5'd29) | ({5{(p_gsbC_0)}} & 5'd30) | ({5{(p_gsbV_0)}} & 5'd31) | ({5{(p_gsbB_0)}} & {2'b00, rbk, p_ir[6:4]});
-      b_sc <= ({5{(p_gscm_0 | p_gscm_1)}} & {p_ir[7], ~p_ir[7] & ~rbk, p_ir[6:4]}) | ({5{(p_gsc0_0)}} & {1'b0, ~rbk, 3'b000}) | ({5{(p_gscp_0)}} & 5'd24) | ({5{(p_gscg_0)}} & 5'd25) | ({5{(p_gscS_0)}} & 5'd29) | ({5{(p_gscC_0)}} & 5'd30) | ({5{(p_gscV_0)}} & 5'd31) | ({5{(p_gscB_0)}} & {2'b00, rbk, p_ir[6:4]});
-      b_sc1 <= ({5{(p_gscm_0 | p_gscm_1)}} & {p_ir[7], ~p_ir[7] & ~rbk, p_ir[6:4]}) | ({5{(p_gsc0_0)}} & {1'b0, ~rbk, 3'b000}) | ({5{(p_gscp_0)}} & 5'd24) | ({5{(p_gscg_0)}} & 5'd25) | ({5{(p_gscS_0)}} & 5'd29) | ({5{(p_gscC_0)}} & 5'd30) | ({5{(p_gscV_0)}} & 5'd31) | ({5{(p_gscB_0)}} & {2'b00, rbk, p_ir[6:4]});
+    end
+  end
+  // ---- stage B2: the registers stage C reads (a copy of stage B) and the resolved source indices
+  logic [15:0] b_ir_2;
+  logic [31:0] b_pc4_2;
+  logic [31:0] b_rel_2;
+  logic b_seqc_2;
+  logic [bu2_pkg::TSW-1:0] b_ts_2;
+  logic b_unk_2;
+  logic [bu2_pkg::XCW-1:0] b_xc_2;
+  logic g_bimm_2;
+  logic g_br_2;
+  logic g_brbf_2;
+  logic g_brbt_2;
+  logic g_brdly_2;
+  logic g_brind_2;
+  logic g_brrts_2;
+  logic g_brwpr_2;
+  logic g_dm_2;
+  logic g_hbp_2;
+  logic g_id1_2;
+  logic g_id2_2;
+  logic g_id4_2;
+  logic g_im1_2;
+  logic g_in1_2;
+  logic g_in2_2;
+  logic g_in4_2;
+  logic g_isx8_2;
+  logic g_iz2_2;
+  logic g_iz4_2;
+  logic g_izx8_2;
+  logic g_late_2;
+  logic g_ld_2;
+  logic g_mpre_2;
+  logic g_pcimm_2;
+  logic g_prw_2;
+  logic g_rmand_2;
+  logic g_rmor_2;
+  logic g_rmtst_2;
+  logic g_rmw_2;
+  logic g_rmxor_2;
+  logic g_rt_2;
+  logic g_sa0_2;
+  logic g_sag_2;
+  logic g_sam_2;
+  logic g_san_2;
+  logic g_sap_2;
+  logic g_sb0_2;
+  logic g_sbg_2;
+  logic g_sbm_2;
+  logic g_sbn_2;
+  logic g_sc0_2;
+  logic g_scg_2;
+  logic g_scm_2;
+  logic g_scp_2;
+  logic g_serm_2;
+  logic g_st_2;
+  logic g_sz1_2;
+  logic g_sz2_2;
+  logic g_ua_2;
+  logic g_ub_2;
+  logic g_uc_2;
+  logic g_w0_2;
+  logic g_w00_2;
+  logic g_wB_2;
+  logic g_wC_2;
+  logic g_wS_2;
+  logic g_wV_2;
+  logic g_wgb_2;
+  logic g_wh_2;
+  logic g_wn_2;
+  logic g_wpr_2;
+  logic g_wq_2;
+  logic g_wt_2;
+  logic g_wtm_2;
+  logic b_v_2;
+  (* dont_merge, preserve *) logic [4:0] b_sa1_2, b_sa_2, b_sb1_2, b_sb_2, b_sc1_2, b_sc_2;
+  wire [4:0] bpn = {b_ir[11], ~b_ir[11] & ~rbk, b_ir[10:8]}, bpm = {b_ir[7], ~b_ir[7] & ~rbk, b_ir[6:4]};
+  always_ff @(posedge clk) begin
+    if (rst | flush) b_v_2 <= 1'b0; else if (adv_b) b_v_2 <= b_v;
+    if (adv_b) begin
+      b_ir_2 <= b_ir;
+      b_pc4_2 <= b_pc4;
+      b_rel_2 <= b_rel;
+      b_seqc_2 <= b_seqc;
+      b_ts_2 <= b_ts;
+      b_unk_2 <= b_unk;
+      b_xc_2 <= b_xc;
+      g_bimm_2 <= g_bimm;
+      g_br_2 <= g_br;
+      g_brbf_2 <= g_brbf;
+      g_brbt_2 <= g_brbt;
+      g_brdly_2 <= g_brdly;
+      g_brind_2 <= g_brind;
+      g_brrts_2 <= g_brrts;
+      g_brwpr_2 <= g_brwpr;
+      g_dm_2 <= g_dm;
+      g_hbp_2 <= g_hbp;
+      g_id1_2 <= g_id1;
+      g_id2_2 <= g_id2;
+      g_id4_2 <= g_id4;
+      g_im1_2 <= g_im1;
+      g_in1_2 <= g_in1;
+      g_in2_2 <= g_in2;
+      g_in4_2 <= g_in4;
+      g_isx8_2 <= g_isx8;
+      g_iz2_2 <= g_iz2;
+      g_iz4_2 <= g_iz4;
+      g_izx8_2 <= g_izx8;
+      g_late_2 <= g_late;
+      g_ld_2 <= g_ld;
+      g_mpre_2 <= g_mpre;
+      g_pcimm_2 <= g_pcimm;
+      g_prw_2 <= g_prw;
+      g_rmand_2 <= g_rmand;
+      g_rmor_2 <= g_rmor;
+      g_rmtst_2 <= g_rmtst;
+      g_rmw_2 <= g_rmw;
+      g_rmxor_2 <= g_rmxor;
+      g_rt_2 <= g_rt;
+      g_sa0_2 <= g_sa0;
+      g_sag_2 <= g_sag;
+      g_sam_2 <= g_sam;
+      g_san_2 <= g_san;
+      g_sap_2 <= g_sap;
+      g_sb0_2 <= g_sb0;
+      g_sbg_2 <= g_sbg;
+      g_sbm_2 <= g_sbm;
+      g_sbn_2 <= g_sbn;
+      g_sc0_2 <= g_sc0;
+      g_scg_2 <= g_scg;
+      g_scm_2 <= g_scm;
+      g_scp_2 <= g_scp;
+      g_serm_2 <= g_serm;
+      g_st_2 <= g_st;
+      g_sz1_2 <= g_sz1;
+      g_sz2_2 <= g_sz2;
+      g_ua_2 <= g_ua;
+      g_ub_2 <= g_ub;
+      g_uc_2 <= g_uc;
+      g_w0_2 <= g_w0;
+      g_w00_2 <= g_w00;
+      g_wB_2 <= g_wB;
+      g_wC_2 <= g_wC;
+      g_wS_2 <= g_wS;
+      g_wV_2 <= g_wV;
+      g_wgb_2 <= g_wgb;
+      g_wh_2 <= g_wh;
+      g_wn_2 <= g_wn;
+      g_wpr_2 <= g_wpr;
+      g_wq_2 <= g_wq;
+      g_wt_2 <= g_wt;
+      g_wtm_2 <= g_wtm;
+      b_sa_2 <= ({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sap}} & 5'd24) | ({5{g_sag}} & 5'd25) | ({5{g_saS}} & 5'd29) | ({5{g_saC}} & 5'd30) | ({5{g_saV}} & 5'd31) | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]});
+      b_sa1_2 <= ({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sap}} & 5'd24) | ({5{g_sag}} & 5'd25) | ({5{g_saS}} & 5'd29) | ({5{g_saC}} & 5'd30) | ({5{g_saV}} & 5'd31) | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]});
+      b_sb_2 <= ({5{g_sbn}} & bpn) | ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbp}} & 5'd24) | ({5{g_sbg}} & 5'd25) | ({5{g_sbq}} & 5'd26) | ({5{g_sbh}} & 5'd27) | ({5{g_sbS}} & 5'd29) | ({5{g_sbC}} & 5'd30) | ({5{g_sbV}} & 5'd31) | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]});
+      b_sb1_2 <= ({5{g_sbn}} & bpn) | ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbp}} & 5'd24) | ({5{g_sbg}} & 5'd25) | ({5{g_sbq}} & 5'd26) | ({5{g_sbh}} & 5'd27) | ({5{g_sbS}} & 5'd29) | ({5{g_sbC}} & 5'd30) | ({5{g_sbV}} & 5'd31) | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]});
+      b_sc_2 <= ({5{g_scm}} & bpm) | ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scp}} & 5'd24) | ({5{g_scg}} & 5'd25) | ({5{g_scS}} & 5'd29) | ({5{g_scC}} & 5'd30) | ({5{g_scV}} & 5'd31) | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]});
+      b_sc1_2 <= ({5{g_scm}} & bpm) | ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scp}} & 5'd24) | ({5{g_scg}} & 5'd25) | ({5{g_scS}} & 5'd29) | ({5{g_scC}} & 5'd30) | ({5{g_scV}} & 5'd31) | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]});
     end
   end
   // ---- stage C: the micro-op
-  wire [4:0] pn = {b_ir[11], ~b_ir[11] & ~rbk, b_ir[10:8]}, pm = {b_ir[7], ~b_ir[7] & ~rbk, b_ir[6:4]};
+  wire [4:0] pn = {b_ir_2[11], ~b_ir_2[11] & ~rbk, b_ir_2[10:8]}, pm = {b_ir_2[7], ~b_ir_2[7] & ~rbk, b_ir_2[6:4]};
   wire eq_n = (pn == u_w0i), eq_m = (pm == u_w0i), eq_0 = (u_w0i == {1'b0, ~rbk, 3'b000}), eq2_n = (pn == d_w0i), eq2_m = (pm == d_w0i), eq2_0 = (d_w0i == {1'b0, ~rbk, 3'b000}), eq3_n = (pn == x_w0i), eq3_m = (pm == x_w0i), eq3_0 = (x_w0i == {1'b0, ~rbk, 3'b000}), eq4_n = (pn == m1_w0i), eq4_m = (pm == m1_w0i), eq4_0 = (m1_w0i == {1'b0, ~rbk, 3'b000}), eq5_n = (pn == m2_w0i), eq5_m = (pm == m2_w0i), eq5_0 = (m2_w0i == {1'b0, ~rbk, 3'b000}), eqp5 = (m2_w0i[4:3] == 2'b11), eqg5 = (m2_w0i == 5'd25), eqp1 = (u_w0i[4:3] == 2'b11), eqp2 = (d_w0i[4:3] == 2'b11), eqp3 = (x_w0i[4:3] == 2'b11), eqp4 = (m1_w0i[4:3] == 2'b11), eqg1 = (u_w0i == 5'd25), eqg2 = (d_w0i == 5'd25), eqg3 = (x_w0i == 5'd25), eqg4 = (m1_w0i == 5'd25);   // the source fields of the instruction in stage B against the destinations of the ones in front (stage C, RR, X, M1)
-  wire a1 = u_w0 & b_v & ((g_san & eq_n) | (g_sam & eq_m) | (g_sa0 & eq_0) | (g_sap & eqp1) | (g_sag & eqg1)), a2 = d_w0 & b_v & ((g_san & eq2_n) | (g_sam & eq2_m) | (g_sa0 & eq2_0) | (g_sap & eqp2) | (g_sag & eqg2)), a3 = x_w0 & b_v & ((g_san & eq3_n) | (g_sam & eq3_m) | (g_sa0 & eq3_0) | (g_sap & eqp3) | (g_sag & eqg3)), a4 = m1_w0 & b_v & ((g_san & eq4_n) | (g_sam & eq4_m) | (g_sa0 & eq4_0) | (g_sap & eqp4) | (g_sag & eqg4));
-  wire b1 = u_w0 & b_v & ((g_sbn & eq_n) | (g_sbm & eq_m) | (g_sb0 & eq_0) | (g_hbp & eqp1) | (g_sbg & eqg1)), b2 = d_w0 & b_v & ((g_sbn & eq2_n) | (g_sbm & eq2_m) | (g_sb0 & eq2_0) | (g_hbp & eqp2) | (g_sbg & eqg2)), b3 = x_w0 & b_v & ((g_sbn & eq3_n) | (g_sbm & eq3_m) | (g_sb0 & eq3_0) | (g_hbp & eqp3) | (g_sbg & eqg3)), b4 = m1_w0 & b_v & ((g_sbn & eq4_n) | (g_sbm & eq4_m) | (g_sb0 & eq4_0) | (g_hbp & eqp4) | (g_sbg & eqg4));
-  wire c1 = u_w0 & b_v & ((g_scm & eq_m) | (g_sc0 & eq_0) | (g_scp & eqp1) | (g_scg & eqg1)), c2 = d_w0 & b_v & ((g_scm & eq2_m) | (g_sc0 & eq2_0) | (g_scp & eqp2) | (g_scg & eqg2)), c3 = x_w0 & b_v & ((g_scm & eq3_m) | (g_sc0 & eq3_0) | (g_scp & eqp3) | (g_scg & eqg3)), c4 = m1_w0 & b_v & ((g_scm & eq4_m) | (g_sc0 & eq4_0) | (g_scp & eqp4) | (g_scg & eqg4));
-  wire any1 = u_w0 & b_v & ((g_ua & (b_sa == u_w0i)) | (g_ub & (b_sb == u_w0i)) | (g_uc & (b_sc == u_w0i))), any2 = d_w0 & b_v & ((g_ua & (b_sa == d_w0i)) | (g_ub & (b_sb == d_w0i)) | (g_uc & (b_sc == d_w0i))), any3 = x_w0 & b_v & ((g_ua & (b_sa1 == x_w0i)) | (g_ub & (b_sb1 == x_w0i)) | (g_uc & (b_sc1 == x_w0i))), any4 = m1_w0 & b_v & ((g_ua & (b_sa1 == m1_w0i)) | (g_ub & (b_sb1 == m1_w0i)) | (g_uc & (b_sc1 == m1_w0i))), any5 = m2_w0 & b_v & ((g_ua & (b_sa1 == m2_w0i)) | (g_ub & (b_sb1 == m2_w0i)) | (g_uc & (b_sc1 == m2_w0i)));
+  wire a1 = u_w0 & b_v_2 & ((g_san_2 & eq_n) | (g_sam_2 & eq_m) | (g_sa0_2 & eq_0) | (g_sap_2 & eqp1) | (g_sag_2 & eqg1)), a2 = d_w0 & b_v_2 & ((g_san_2 & eq2_n) | (g_sam_2 & eq2_m) | (g_sa0_2 & eq2_0) | (g_sap_2 & eqp2) | (g_sag_2 & eqg2)), a3 = x_w0 & b_v_2 & ((g_san_2 & eq3_n) | (g_sam_2 & eq3_m) | (g_sa0_2 & eq3_0) | (g_sap_2 & eqp3) | (g_sag_2 & eqg3)), a4 = m1_w0 & b_v_2 & ((g_san_2 & eq4_n) | (g_sam_2 & eq4_m) | (g_sa0_2 & eq4_0) | (g_sap_2 & eqp4) | (g_sag_2 & eqg4));
+  wire b1 = u_w0 & b_v_2 & ((g_sbn_2 & eq_n) | (g_sbm_2 & eq_m) | (g_sb0_2 & eq_0) | (g_hbp_2 & eqp1) | (g_sbg_2 & eqg1)), b2 = d_w0 & b_v_2 & ((g_sbn_2 & eq2_n) | (g_sbm_2 & eq2_m) | (g_sb0_2 & eq2_0) | (g_hbp_2 & eqp2) | (g_sbg_2 & eqg2)), b3 = x_w0 & b_v_2 & ((g_sbn_2 & eq3_n) | (g_sbm_2 & eq3_m) | (g_sb0_2 & eq3_0) | (g_hbp_2 & eqp3) | (g_sbg_2 & eqg3)), b4 = m1_w0 & b_v_2 & ((g_sbn_2 & eq4_n) | (g_sbm_2 & eq4_m) | (g_sb0_2 & eq4_0) | (g_hbp_2 & eqp4) | (g_sbg_2 & eqg4));
+  wire c1 = u_w0 & b_v_2 & ((g_scm_2 & eq_m) | (g_sc0_2 & eq_0) | (g_scp_2 & eqp1) | (g_scg_2 & eqg1)), c2 = d_w0 & b_v_2 & ((g_scm_2 & eq2_m) | (g_sc0_2 & eq2_0) | (g_scp_2 & eqp2) | (g_scg_2 & eqg2)), c3 = x_w0 & b_v_2 & ((g_scm_2 & eq3_m) | (g_sc0_2 & eq3_0) | (g_scp_2 & eqp3) | (g_scg_2 & eqg3)), c4 = m1_w0 & b_v_2 & ((g_scm_2 & eq4_m) | (g_sc0_2 & eq4_0) | (g_scp_2 & eqp4) | (g_scg_2 & eqg4));
+  wire any1 = u_w0 & b_v_2 & ((g_ua_2 & (b_sa_2 == u_w0i)) | (g_ub_2 & (b_sb_2 == u_w0i)) | (g_uc_2 & (b_sc_2 == u_w0i))), any2 = d_w0 & b_v_2 & ((g_ua_2 & (b_sa_2 == d_w0i)) | (g_ub_2 & (b_sb_2 == d_w0i)) | (g_uc_2 & (b_sc_2 == d_w0i))), any3 = x_w0 & b_v_2 & ((g_ua_2 & (b_sa1_2 == x_w0i)) | (g_ub_2 & (b_sb1_2 == x_w0i)) | (g_uc_2 & (b_sc1_2 == x_w0i))), any4 = m1_w0 & b_v_2 & ((g_ua_2 & (b_sa1_2 == m1_w0i)) | (g_ub_2 & (b_sb1_2 == m1_w0i)) | (g_uc_2 & (b_sc1_2 == m1_w0i))), any5 = m2_w0 & b_v_2 & ((g_ua_2 & (b_sa1_2 == m2_w0i)) | (g_ub_2 & (b_sb1_2 == m2_w0i)) | (g_uc_2 & (b_sc1_2 == m2_w0i)));
   logic u_prw, u_dm, u_rm, u_ph, u_more, u_serm; logic [3:0] u_rk;
-  logic u_mpre; wire seq_c = b_v & b_seqc;   // the instruction in stage B needs a second micro-op (pointer update)
+  logic u_mpre; wire seq_c = b_v_2 & b_seqc_2;   // the instruction in stage B needs a second micro-op (pointer update)
   assign seq_nxo = (adv_c & ~u_seq & seq_c) | (u_seq & ~adv_c) | (u_seq & u_more);   // the front keeps waiting while step 1 has not left stage C
   always_ff @(posedge clk) begin
     if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0; u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= 1'b0; u_m2b <= 1'b0; u_m2c <= 1'b0; u_m3a <= 1'b0; u_m3b <= 1'b0; u_m3c <= 1'b0; u_pw5 <= 1'b0; u_pw4 <= 1'b0; u_pw3 <= 1'b0; u_rw4 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0; end
@@ -855,29 +1008,29 @@ module bu2_dec (
       u_seq <= u_more; u_more <= 1'b0; u_ph <= u_rm; u_sec <= 1'b1; u_ua <= u_rm | (~u_prw & ~u_dm); u_ub <= u_rm & u_ph; u_uc <= u_rm & u_ph; u_w0 <= u_rm ? (~u_ph & ~u_rk[3]) : 1'b1; u_ld <= 1'b0; u_wt <= u_rm & ~u_ph & u_rk[3]; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0;
       u_m1a <= u_adja & ~u_prw; u_m2a <= u_m1a & ~u_prw; u_m3a <= u_m2a & ~u_prw; u_m1b <= 1'b0; u_m2b <= 1'b0; u_m3b <= 1'b0; u_m1c <= 1'b0; u_m2c <= 1'b0; u_m3c <= 1'b0; u_pw5 <= u_rm; u_pw4 <= 1'b0; u_pw3 <= 1'b0; u_rw4 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0;
     end else if (adv_c) begin
-      u_seq <= seq_c; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= b_v & g_rmw & ~g_rmtst;
-      u_v <= b_v; u_ua <= b_v & g_ua; u_ub <= b_v & g_ub; u_uc <= b_v & g_uc; u_w0 <= b_v & g_w0; u_ld <= b_v & g_ld; u_wt <= b_v & g_wt;
+      u_seq <= seq_c; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= b_v_2 & g_rmw_2 & ~g_rmtst_2;
+      u_v <= b_v_2; u_ua <= b_v_2 & g_ua_2; u_ub <= b_v_2 & g_ub_2; u_uc <= b_v_2 & g_uc_2; u_w0 <= b_v_2 & g_w0_2; u_ld <= b_v_2 & g_ld_2; u_wt <= b_v_2 & g_wt_2;
       u_adja <= a1; u_m1a <= a2 & ~a1; u_m2a <= a3 & ~a2 & ~a1; u_m3a <= a4 & ~a3 & ~a2 & ~a1;   // (a load producer sets the flag too: the wait moves it to M3)
       u_adjb <= b1; u_m1b <= b2 & ~b1; u_m2b <= b3 & ~b2 & ~b1; u_m3b <= b4 & ~b3 & ~b2 & ~b1;   // (a load producer sets the flag too: the wait moves it to M3)
       u_adjc <= c1; u_m1c <= c2 & ~c1; u_m2c <= c3 & ~c2 & ~c1; u_m3c <= c4 & ~c3 & ~c2 & ~c1;   // (a load producer sets the flag too: the wait moves it to M3)
-      u_pw5 <= any1 | (u_wt & b_v & g_rt); u_pw4 <= 1'b0; u_pw3 <= u_st & b_v & g_ld;                      // (T is written at the end of M4 like a register; a load behind a store: the array is written at the end of M4)
-      u_rw4 <= any2 | (d_wt & b_v & g_rt); u_rw3 <= any3 | (x_wt & b_v & g_rt); u_rw2 <= any4 | (m1_wt & b_v & g_rt) | (d_st & b_v & g_ld); u_rw1 <= any5 | (m2_wt & b_v & g_rt) | (x_st & b_v & g_ld);
+      u_pw5 <= any1 | (u_wt & b_v_2 & g_rt_2); u_pw4 <= 1'b0; u_pw3 <= u_st & b_v_2 & g_ld_2;                      // (T is written at the end of M4 like a register; a load behind a store: the array is written at the end of M4)
+      u_rw4 <= any2 | (d_wt & b_v_2 & g_rt_2); u_rw3 <= any3 | (x_wt & b_v_2 & g_rt_2); u_rw2 <= any4 | (m1_wt & b_v_2 & g_rt_2) | (d_st & b_v_2 & g_ld_2); u_rw1 <= any5 | (m2_wt & b_v_2 & g_rt_2) | (x_st & b_v_2 & g_ld_2);
     end else begin u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= u_m1a; u_m2b <= u_m1b; u_m2c <= u_m1c; u_m3a <= u_m2a; u_m3b <= u_m2b; u_m3c <= u_m2c; u_rw1 <= u_rw2; u_rw2 <= u_rw3; u_rw3 <= u_rw4; u_rw4 <= 1'b0; end     // (the front waits: the producers in front move on)
   end
   always_ff @(posedge clk) if (adv_c && u_seq) begin
     u_w0i <= u_rm ? 5'd28 : u_prw ? 5'd24 : u_dm ? 5'd27 : u_ra; u_ra <= u_rm ? (u_ph ? 5'd25 : 5'd28) : u_ra; u_rb <= u_rm ? {1'b0, ~rbk, 3'b000} : u_rb; u_rc <= u_rm ? 5'd28 : u_rc; u_imm <= u_rm ? u_imm : u_prw ? u_pc4 : u_mpre ? u_imm : (32'd1 << u_sz); u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_xc <= u_rm ? (u_ph ? (1 << bu2_pkg::XC_ADD) : ((u_rk[0] ? (1 << bu2_pkg::XC_LT3) : 0) | (u_rk[1] ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2) | (1 << bu2_pkg::XC_LT3)) : 0) | (u_rk[2] ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2)) : 0) | (1 << bu2_pkg::XC_BIMM))) : u_dm ? (1 << bu2_pkg::XC_MULH) : ((1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM)); u_bimm <= ~(u_rm & u_ph); u_st <= u_rm & u_ph; u_rt <= 1'b0; u_ts <= (u_rm & ~u_ph & u_rk[3]) ? (1 << 10) : u_serm ? (1 << 18) : '0; u_pcimm <= 1'b0; u_br <= 1'b0;
   end else if (adv_c) begin
-    u_mpre <= g_mpre; u_prw <= g_prw; u_dm <= g_dm; u_rm <= g_rmw; u_serm <= g_serm; u_rk <= {g_rmtst, g_rmxor, g_rmor, g_rmand};
-    u_unk <= b_unk;
-    u_rc  <= b_sc;
-    u_st <= b_v & g_st; u_sz <= {g_sz2, g_sz1};
-    u_ra  <= b_sa;
-    u_rb  <= b_sb;
-    u_w0i <= ({5{g_wn}} & pn) | ({5{g_w00}} & {1'b0, ~rbk, 3'b000}) | ({5{g_wpr}} & 5'd24) | ({5{g_wgb}} & 5'd25) | ({5{g_wq}} & 5'd26) | ({5{g_wh}} & 5'd27) | ({5{g_wtm}} & 5'd28) | ({5{g_wS}} & 5'd29) | ({5{g_wC}} & 5'd30) | ({5{g_wV}} & 5'd31) | ({5{g_wB}} & {2'b00, rbk, b_ir[6:4]});
-    u_late <= g_late; u_bimm <= g_bimm; u_rt <= g_rt;
-    u_imm <= ({32{g_isx8}} & {{24{b_ir[7]}}, b_ir[7:0]}) | ({32{g_izx8}} & {24'd0, b_ir[7:0]}) | ({32{g_im1}} & 32'hFFFFFFFF) | ({32{g_id1}} & {28'd0, b_ir[3:0]}) | ({32{g_id2}} & {27'd0, b_ir[3:0], 1'b0}) | ({32{g_id4}} & {26'd0, b_ir[3:0], 2'b00}) | ({32{g_in1}} & 32'hFFFFFFFF) | ({32{g_in2}} & 32'hFFFFFFFE) | ({32{g_in4}} & 32'hFFFFFFFC) | ({32{g_iz2}} & {23'd0, b_ir[7:0], 1'b0}) | ({32{g_iz4}} & {22'd0, b_ir[7:0], 2'b00});
-    u_xc <= b_xc; u_ts <= b_ts;
-    u_br <= g_br; u_bt <= g_brbt; u_bf <= g_brbf; u_dly <= g_brdly; u_wpr <= g_brwpr; u_ind <= g_brind; u_rts <= g_brrts;
-    u_tgt <= b_pc4 + b_rel; u_pc4 <= b_pc4; u_pcimm <= g_pcimm;
+    u_mpre <= g_mpre_2; u_prw <= g_prw_2; u_dm <= g_dm_2; u_rm <= g_rmw_2; u_serm <= g_serm_2; u_rk <= {g_rmtst_2, g_rmxor_2, g_rmor_2, g_rmand_2};
+    u_unk <= b_unk_2;
+    u_rc  <= b_sc_2;
+    u_st <= b_v_2 & g_st_2; u_sz <= {g_sz2_2, g_sz1_2};
+    u_ra  <= b_sa_2;
+    u_rb  <= b_sb_2;
+    u_w0i <= ({5{g_wn_2}} & pn) | ({5{g_w00_2}} & {1'b0, ~rbk, 3'b000}) | ({5{g_wpr_2}} & 5'd24) | ({5{g_wgb_2}} & 5'd25) | ({5{g_wq_2}} & 5'd26) | ({5{g_wh_2}} & 5'd27) | ({5{g_wtm_2}} & 5'd28) | ({5{g_wS_2}} & 5'd29) | ({5{g_wC_2}} & 5'd30) | ({5{g_wV_2}} & 5'd31) | ({5{g_wB_2}} & {2'b00, rbk, b_ir_2[6:4]});
+    u_late <= g_late_2; u_bimm <= g_bimm_2; u_rt <= g_rt_2;
+    u_imm <= ({32{g_isx8_2}} & {{24{b_ir_2[7]}}, b_ir_2[7:0]}) | ({32{g_izx8_2}} & {24'd0, b_ir_2[7:0]}) | ({32{g_im1_2}} & 32'hFFFFFFFF) | ({32{g_id1_2}} & {28'd0, b_ir_2[3:0]}) | ({32{g_id2_2}} & {27'd0, b_ir_2[3:0], 1'b0}) | ({32{g_id4_2}} & {26'd0, b_ir_2[3:0], 2'b00}) | ({32{g_in1_2}} & 32'hFFFFFFFF) | ({32{g_in2_2}} & 32'hFFFFFFFE) | ({32{g_in4_2}} & 32'hFFFFFFFC) | ({32{g_iz2_2}} & {23'd0, b_ir_2[7:0], 1'b0}) | ({32{g_iz4_2}} & {22'd0, b_ir_2[7:0], 2'b00});
+    u_xc <= b_xc_2; u_ts <= b_ts_2;
+    u_br <= g_br_2; u_bt <= g_brbt_2; u_bf <= g_brbf_2; u_dly <= g_brdly_2; u_wpr <= g_brwpr_2; u_ind <= g_brind_2; u_rts <= g_brrts_2;
+    u_tgt <= b_pc4_2 + b_rel_2; u_pc4 <= b_pc4_2; u_pcimm <= g_pcimm_2;
   end
 endmodule

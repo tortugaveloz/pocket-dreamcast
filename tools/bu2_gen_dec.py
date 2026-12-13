@@ -256,12 +256,6 @@ def dist(t, field):      # (OR of partials) & field, as an OR of (partial & fiel
 def physp(hi, lo): return "{p_ir[%d], ~p_ir[%d] & ~rbk, p_ir[%d:%d]}" % (hi, hi, hi-1, lo)
 o.append("      b_seqc <= p_v & ((%s & ~(%s & (p_ir[11:8] == p_ir[7:4]))) | %s | %s);       // the instruction needs a second micro-op (registered here: no cone behind the group flags in stage C)" % (GR['g_mod'], GR['g_ldsame'], GR['g_ps'], GR['g_rmw']))
 o.append("      // the three source indices, resolved at this edge (from the registered partial ORs): the hazard compares of stage C are plain 5-bit compares")
-o.append("      b_sa <= ({5{%s}} & %s) | ({5{%s}} & %s) | ({5{%s}} & {1'b0, ~rbk, 3'b000}) | ({5{%s}} & 5'd24) | ({5{%s}} & 5'd25);" % (GR['g_san'], physp(11, 8), GR['g_sam'], physp(7, 4), GR['g_sa0'], GR['g_sap'], GR['g_sag']))
-o.append("      b_sa1 <= ({5{%s}} & %s) | ({5{%s}} & %s) | ({5{%s}} & {1'b0, ~rbk, 3'b000}) | ({5{%s}} & 5'd24) | ({5{%s}} & 5'd25);" % (GR['g_san'], physp(11, 8), GR['g_sam'], physp(7, 4), GR['g_sa0'], GR['g_sap'], GR['g_sag']))
-o.append("      b_sb <= ({5{%s}} & %s) | ({5{%s}} & %s) | ({5{%s}} & {1'b0, ~rbk, 3'b000}) | ({5{%s}} & 5'd24) | ({5{%s}} & 5'd25) | ({5{%s}} & 5'd26) | ({5{%s}} & 5'd27);" % (GR['g_sbn'], physp(11, 8), GR['g_sbm'], physp(7, 4), GR['g_sb0'], GR['g_sbp'], GR['g_sbg'], GR['g_sbq'], GR['g_sbh']))
-o.append("      b_sb1 <= ({5{%s}} & %s) | ({5{%s}} & %s) | ({5{%s}} & {1'b0, ~rbk, 3'b000}) | ({5{%s}} & 5'd24) | ({5{%s}} & 5'd25) | ({5{%s}} & 5'd26) | ({5{%s}} & 5'd27);" % (GR['g_sbn'], physp(11, 8), GR['g_sbm'], physp(7, 4), GR['g_sb0'], GR['g_sbp'], GR['g_sbg'], GR['g_sbq'], GR['g_sbh']))
-o.append("      b_sc <= ({5{%s}} & %s) | ({5{%s}} & {1'b0, ~rbk, 3'b000}) | ({5{%s}} & 5'd24) | ({5{%s}} & 5'd25);" % (GR['g_scm'], physp(7, 4), GR['g_sc0'], GR['g_scp'], GR['g_scg']))
-o.append("      b_sc1 <= ({5{%s}} & %s) | ({5{%s}} & {1'b0, ~rbk, 3'b000}) | ({5{%s}} & 5'd24) | ({5{%s}} & 5'd25);" % (GR['g_scm'], physp(7, 4), GR['g_sc0'], GR['g_scp'], GR['g_scg']))
 
 for idx, l in enumerate(o):
     for nm, k in (('b_sa', 'a'), ('b_sa1', 'a'), ('b_sb', 'b'), ('b_sb1', 'b'), ('b_sc', 'c'), ('b_sc1', 'c')):
@@ -269,6 +263,9 @@ for idx, l in enumerate(o):
             o[idx] = l[:-1] + ''.join(" | ({5{%s}} & 5'd%d)" % (GR['g_s%s%s' % (k, L)], v) for L, v in SYSX.items()) + " | ({5{%s}} & {2'b00, rbk, p_ir[6:4]});" % GR['g_s%sB' % k]
 o.append('    end')
 o.append('  end')
+
+# ---- stage B2: a copy of stage B (all registers C reads) plus the three source indices, resolved from the registered group flags
+C_START = len(o)
 o.append('  // ---- stage C: the micro-op')
 def phys(hi, lo): return "{b_ir[%d], ~b_ir[%d] & ~rbk, b_ir[%d:%d]}" % (hi, hi, hi-1, lo)
 o.append('  wire [4:0] pn = %s, pm = %s;' % (phys(11, 8), phys(7, 4)))
@@ -316,6 +313,43 @@ o.append('    u_br <= g_br; u_bt <= g_brbt; u_bf <= g_brbf; u_dly <= g_brdly; u_
 o.append('    u_tgt <= b_pc4 + b_rel; u_pc4 <= b_pc4; u_pcimm <= g_pcimm;')
 o.append('  end')
 o.append('endmodule')
+
+import re as _re
+NAMES = set(); WID = {'b_ir': 16, 'b_pc4': 32, 'b_rel': 32, 'b_xc': 'XCW', 'b_ts': 'TSW'}
+RX = _re.compile(r'\b(g_[A-Za-z0-9_]+|b_v|b_unk|b_ir|b_pc4|b_rel|b_xc|b_ts|b_seqc|b_pneq)\b')
+for i in range(C_START, len(o)):
+    for m in RX.finditer(o[i]): NAMES.add(m.group(1))
+SRC = _re.compile(r'\b(b_s[abc]1?)\b')
+SRCN = set()
+for i in range(C_START, len(o)):
+    for m in SRC.finditer(o[i]): SRCN.add(m.group(1))
+for i in range(C_START, len(o)):
+    o[i] = RX.sub(r'\1_2', o[i]); o[i] = SRC.sub(r'\1_2', o[i])
+decl = ['  // ---- stage B2: the registers stage C reads (a copy of stage B) and the resolved source indices']
+for nme in sorted(NAMES):
+    if nme == 'b_v': continue
+    w = WID.get(nme)
+    if w is None: decl.append('  logic %s_2;' % nme)
+    elif isinstance(w, int): decl.append('  logic [%d:0] %s_2;' % (w - 1, nme))
+    else: decl.append('  logic [bu2_pkg::%s-1:0] %s_2;' % (w, nme))
+decl.append('  logic b_v_2;')
+decl.append('  (* dont_merge, preserve *) logic [4:0] ' + ', '.join(sorted(n + '_2' for n in SRCN)) + ';')
+decl.append('  wire [4:0] bpn = {b_ir[11], ~b_ir[11] & ~rbk, b_ir[10:8]}, bpm = {b_ir[7], ~b_ir[7] & ~rbk, b_ir[6:4]};')
+decl.append('  always_ff @(posedge clk) begin')
+decl.append("    if (rst | flush) b_v_2 <= 1'b0; else if (adv_b) b_v_2 <= b_v;")
+decl.append('    if (adv_b) begin')
+for nme in sorted(NAMES):
+    if nme == 'b_v': continue
+    decl.append('      %s_2 <= %s;' % (nme, nme))
+for nm in sorted(SRCN):
+    k = nm[3]
+    if k == 'a': e = "({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sap}} & 5'd24) | ({5{g_sag}} & 5'd25)" + ''.join(" | ({5{g_sa%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]})"
+    elif k == 'b': e = "({5{g_sbn}} & bpn) | ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbp}} & 5'd24) | ({5{g_sbg}} & 5'd25) | ({5{g_sbq}} & 5'd26) | ({5{g_sbh}} & 5'd27)" + ''.join(" | ({5{g_sb%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]})"
+    else: e = "({5{g_scm}} & bpm) | ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scp}} & 5'd24) | ({5{g_scg}} & 5'd25)" + ''.join(" | ({5{g_sc%s}} & 5'd%d)" % (L, v) for L, v in SYSX.items()) + " | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]})"
+    decl.append('      %s_2 <= %s;' % (nm, e))
+decl.append('    end')
+decl.append('  end')
+o[C_START:C_START] = decl
 open(out, 'w').write('\n'.join(o) + '\n')
 pk = ['// generated by tools/bu2_gen_dec.py (do not edit)', 'package bu2_pkg;', '  localparam int XCW = %d;' % max(len(used), 1), '  localparam int TSW = %d;' % TSW]
 for i, x in enumerate(used): pk.append('  localparam int XC_%s = %d;' % (x.upper(), i))

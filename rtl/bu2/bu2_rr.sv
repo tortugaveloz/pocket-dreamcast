@@ -67,10 +67,12 @@ module bu2_rr
   assign d_w0_o = d_w0; assign d_wt_o = d_wt; assign d_ld_o = d_ld; assign d_w0i_o = d_w0ic;
   logic [2:0] rem_q;                                      // clocks to wait after this one
   // every source is read from the register file (written at the end of M3): a consumer waits until its producer has been written. No bypass network (yet).
-  wire  stall_nx = stall_q ? (rem_q != 3'd0) : (u_pw5 | u_pw4 | u_pw3 | u_rw4 | u_rw3 | u_rw2 | u_rw1);        // (the dependency flags are registers: compared at the entry of stage C)
+  logic rem_nz;                                           // rem_q != 0 as a register (no compare in the stall cone)
+  wire  stall_nx = stall_q ? rem_nz : (u_pw5 | u_pw4 | u_pw3 | u_rw4 | u_rw3 | u_rw2 | u_rw1);        // (the dependency flags are registers: compared at the entry of stage C)
   always_ff @(posedge clk) begin
-    if (rst) begin stall_q <= 1'b0; sc <= 6'b0; rem_q <= 3'd0; end       // (a flush does not clear the stall state: a stale wait of at most 5 clocks ends by itself before the refetched code arrives)
-    else begin stall_q <= stall_nx; sc <= {{4{stall_nx}}, {2{stall_nx | seq_nx}}}; rem_q <= stall_q ? (rem_q - {2'b0, rem_q != 3'd0}) : (u_pw5 ? 3'd4 : (u_pw4 | u_rw4) ? 3'd3 : (u_pw3 | u_rw3) ? 3'd2 : u_rw2 ? 3'd1 : 3'd0); end
+    if (rst) begin stall_q <= 1'b0; sc <= 6'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 5 clocks ends by itself before the refetched code arrives)
+    else begin stall_q <= stall_nx; sc <= {{4{stall_nx}}, {2{stall_nx | seq_nx}}}; rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_pw5 ? 3'd4 : (u_pw4 | u_rw4) ? 3'd3 : (u_pw3 | u_rw3) ? 3'd2 : u_rw2 ? 3'd1 : 3'd0);
+      rem_nz <= stall_q ? (rem_q > 3'd1) : (u_pw5 | u_pw4 | u_rw4 | u_pw3 | u_rw3 | u_rw2); end
   end
   always_ff @(posedge clk) begin
     if (~stall_c[3]) begin for (int k = 0; k < 4; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; d_rcc[k] <= u_rc; end d_ubq <= u_ub; d_uaq <= u_ua; d_ucq <= u_uc; d_st <= u_st; d_sz <= u_sz; d_w0i <= u_w0i; d_w0ic <= u_w0i; end
