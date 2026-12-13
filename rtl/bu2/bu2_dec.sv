@@ -670,7 +670,7 @@ module bu2_dec (
     end
   end
   // ---- stage B: group flags = OR of the partials
-  (* dont_merge, preserve *) logic [4:0] b_sa, b_sb, b_sc, b_sa1, b_sb1, b_sc1; logic b_v, b_unk, b_pneq; logic [15:0] b_ir; logic [31:0] b_pc4, b_rel;
+  logic b_seqc; (* dont_merge, preserve *) logic [4:0] b_sa, b_sb, b_sc, b_sa1, b_sb1, b_sc1; logic b_v, b_unk, b_pneq; logic [15:0] b_ir; logic [31:0] b_pc4, b_rel;
   always_ff @(posedge clk) begin
     if (rst | flush) b_v <= 1'b0; else if (adv_b) b_v <= p_v;
     if (adv_b) begin
@@ -829,6 +829,7 @@ module bu2_dec (
       b_ts[17] <= p_t17_0;
       b_ts[18] <= p_t18_0;
       b_ts[19] <= p_t19_0;
+      b_seqc <= p_v & (((p_gmod_0 | p_gmod_1 | p_gmod_2 | p_gmod_3) & ~((p_gldsame_0) & (p_ir[11:8] == p_ir[7:4]))) | (p_gps_0) | (p_grmw_0));       // the instruction needs a second micro-op (registered here: no cone behind the group flags in stage C)
       // the three source indices, resolved at this edge (from the registered partial ORs): the hazard compares of stage C are plain 5-bit compares
       b_sa <= ({5{(p_gsan_0 | p_gsan_1 | p_gsan_2 | p_gsan_3 | p_gsan_4 | p_gsan_5 | p_gsan_6 | p_gsan_7 | p_gsan_8 | p_gsan_9 | p_gsan_10 | p_gsan_11 | p_gsan_12)}} & {p_ir[11], ~p_ir[11] & ~rbk, p_ir[10:8]}) | ({5{(p_gsam_0 | p_gsam_1 | p_gsam_2)}} & {p_ir[7], ~p_ir[7] & ~rbk, p_ir[6:4]}) | ({5{(p_gsa0_0)}} & {1'b0, ~rbk, 3'b000}) | ({5{(p_gsap_0)}} & 5'd24) | ({5{(p_gsag_0 | p_gsag_1)}} & 5'd25) | ({5{(p_gsaS_0)}} & 5'd29) | ({5{(p_gsaC_0)}} & 5'd30) | ({5{(p_gsaV_0)}} & 5'd31) | ({5{(p_gsaB_0)}} & {2'b00, rbk, p_ir[6:4]});
       b_sa1 <= ({5{(p_gsan_0 | p_gsan_1 | p_gsan_2 | p_gsan_3 | p_gsan_4 | p_gsan_5 | p_gsan_6 | p_gsan_7 | p_gsan_8 | p_gsan_9 | p_gsan_10 | p_gsan_11 | p_gsan_12)}} & {p_ir[11], ~p_ir[11] & ~rbk, p_ir[10:8]}) | ({5{(p_gsam_0 | p_gsam_1 | p_gsam_2)}} & {p_ir[7], ~p_ir[7] & ~rbk, p_ir[6:4]}) | ({5{(p_gsa0_0)}} & {1'b0, ~rbk, 3'b000}) | ({5{(p_gsap_0)}} & 5'd24) | ({5{(p_gsag_0 | p_gsag_1)}} & 5'd25) | ({5{(p_gsaS_0)}} & 5'd29) | ({5{(p_gsaC_0)}} & 5'd30) | ({5{(p_gsaV_0)}} & 5'd31) | ({5{(p_gsaB_0)}} & {2'b00, rbk, p_ir[6:4]});
@@ -846,7 +847,7 @@ module bu2_dec (
   wire c1 = u_w0 & b_v & ((g_scm & eq_m) | (g_sc0 & eq_0) | (g_scp & eqp1) | (g_scg & eqg1)), c2 = d_w0 & b_v & ((g_scm & eq2_m) | (g_sc0 & eq2_0) | (g_scp & eqp2) | (g_scg & eqg2)), c3 = x_w0 & b_v & ((g_scm & eq3_m) | (g_sc0 & eq3_0) | (g_scp & eqp3) | (g_scg & eqg3)), c4 = m1_w0 & b_v & ((g_scm & eq4_m) | (g_sc0 & eq4_0) | (g_scp & eqp4) | (g_scg & eqg4));
   wire any1 = u_w0 & b_v & ((g_ua & (b_sa == u_w0i)) | (g_ub & (b_sb == u_w0i)) | (g_uc & (b_sc == u_w0i))), any2 = d_w0 & b_v & ((g_ua & (b_sa == d_w0i)) | (g_ub & (b_sb == d_w0i)) | (g_uc & (b_sc == d_w0i))), any3 = x_w0 & b_v & ((g_ua & (b_sa1 == x_w0i)) | (g_ub & (b_sb1 == x_w0i)) | (g_uc & (b_sc1 == x_w0i))), any4 = m1_w0 & b_v & ((g_ua & (b_sa1 == m1_w0i)) | (g_ub & (b_sb1 == m1_w0i)) | (g_uc & (b_sc1 == m1_w0i))), any5 = m2_w0 & b_v & ((g_ua & (b_sa1 == m2_w0i)) | (g_ub & (b_sb1 == m2_w0i)) | (g_uc & (b_sc1 == m2_w0i)));
   logic u_prw, u_dm, u_rm, u_ph, u_more, u_serm; logic [3:0] u_rk;
-  logic u_mpre; wire seq_c = b_v & ((g_mod & ~(g_ldsame & b_pneq)) | g_ps | g_rmw);   // the instruction in stage B needs a second micro-op (pointer update)
+  logic u_mpre; wire seq_c = b_v & b_seqc;   // the instruction in stage B needs a second micro-op (pointer update)
   assign seq_nxo = (adv_c & ~u_seq & seq_c) | (u_seq & ~adv_c) | (u_seq & u_more);   // the front keeps waiting while step 1 has not left stage C
   always_ff @(posedge clk) begin
     if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0; u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= 1'b0; u_m2b <= 1'b0; u_m2c <= 1'b0; u_m3a <= 1'b0; u_m3b <= 1'b0; u_m3c <= 1'b0; u_pw5 <= 1'b0; u_pw4 <= 1'b0; u_pw3 <= 1'b0; u_rw4 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0; end

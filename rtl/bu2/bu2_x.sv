@@ -9,7 +9,8 @@ module bu2_x
   import bu2_pkg::*;
 (
   input  logic        clk,
-  input  logic [31:0] a, b,
+  input  logic [31:0] a, b,                       // the adder's operands
+  input  logic [31:0] ao, bo, ah, ap, bp,         // copies of the operand registers for the other groups (logic + flags, shifts, permutations): fewer loads per register
   input  logic        cin,                        // carry in (a register: prepared at RR)
   input  logic        t_in,
   input  logic [31:0] sr_img,                     // SR (STC SR,Rn)
@@ -24,34 +25,34 @@ module bu2_x
   wire [32:0] sum = sum2[33:1];
   logic [31:0] lg, sh, pm;
   always_comb begin
-    for (int i = 0; i < 32; i++) lg[i] = xc[XC_LT0 + {a[i], b[i]}];                           // f(a_i, b_i) from the 4 truth-table bits
+    for (int i = 0; i < 32; i++) lg[i] = xc[XC_LT0 + {ao[i], bo[i]}];                           // f(a_i, b_i) from the 4 truth-table bits
     sh = '0;
     for (int i = 0; i < 32; i++) begin
-      if (i >= 1)  sh[i] |= xc[XC_HL1] & a[i-1];
-      if (i <= 30) sh[i] |= xc[XC_HR1] & a[i+1];
-      if (i >= 2)  sh[i] |= xc[XC_HL2] & a[i-2];
-      if (i <= 29) sh[i] |= xc[XC_HR2] & a[i+2];
-      if (i >= 8)  sh[i] |= xc[XC_HL8] & a[i-8];
-      if (i <= 23) sh[i] |= xc[XC_HR8] & a[i+8];
-      if (i >= 16) sh[i] |= xc[XC_HL16] & a[i-16];
-      if (i <= 15) sh[i] |= xc[XC_HR16] & a[i+16];
+      if (i >= 1)  sh[i] |= xc[XC_HL1] & ah[i-1];
+      if (i <= 30) sh[i] |= xc[XC_HR1] & ah[i+1];
+      if (i >= 2)  sh[i] |= xc[XC_HL2] & ah[i-2];
+      if (i <= 29) sh[i] |= xc[XC_HR2] & ah[i+2];
+      if (i >= 8)  sh[i] |= xc[XC_HL8] & ah[i-8];
+      if (i <= 23) sh[i] |= xc[XC_HR8] & ah[i+8];
+      if (i >= 16) sh[i] |= xc[XC_HL16] & ah[i-16];
+      if (i <= 15) sh[i] |= xc[XC_HR16] & ah[i+16];
     end
-    sh[0]  |= (xc[XC_HF0A31] & a[31]) | (xc[XC_HF0T] & t_in);
-    sh[31] |= (xc[XC_HF31A31] & a[31]) | (xc[XC_HF31A0] & a[0]) | (xc[XC_HF31T] & t_in);
-    pm = ({32{xc[XC_PM0]}} & {{24{b[7]}}, b[7:0]}) | ({32{xc[XC_PM1]}} & {{16{b[15]}}, b[15:0]}) | ({32{xc[XC_PM2]}} & {24'd0, b[7:0]}) | ({32{xc[XC_PM3]}} & {16'd0, b[15:0]})
-       | ({32{xc[XC_PM4]}} & {b[31:16], b[7:0], b[15:8]}) | ({32{xc[XC_PM5]}} & {b[15:0], b[31:16]}) | ({32{xc[XC_PM6]}} & {b[15:0], a[31:16]}) | ({32{xc[XC_PM7]}} & {31'd0, t_in}) | ({32{xc[XC_SRRD]}} & sr_img);
+    sh[0]  |= (xc[XC_HF0A31] & ah[31]) | (xc[XC_HF0T] & t_in);
+    sh[31] |= (xc[XC_HF31A31] & ah[31]) | (xc[XC_HF31A0] & ah[0]) | (xc[XC_HF31T] & t_in);
+    pm = ({32{xc[XC_PM0]}} & {{24{bp[7]}}, bp[7:0]}) | ({32{xc[XC_PM1]}} & {{16{bp[15]}}, bp[15:0]}) | ({32{xc[XC_PM2]}} & {24'd0, bp[7:0]}) | ({32{xc[XC_PM3]}} & {16'd0, bp[15:0]})
+       | ({32{xc[XC_PM4]}} & {bp[31:16], bp[7:0], bp[15:8]}) | ({32{xc[XC_PM5]}} & {bp[15:0], bp[31:16]}) | ({32{xc[XC_PM6]}} & {bp[15:0], ap[31:16]}) | ({32{xc[XC_PM7]}} & {31'd0, t_in}) | ({32{xc[XC_SRRD]}} & sr_img);
   end
   always_ff @(posedge clk) begin
     res_s <= sum[31:0];
     res_o <= lg; res_h <= sh; res_p <= pm;
     t_c <= sum[32];
     o_ax31 <= ax[31]; o_bx31 <= bx[31];                        // (the overflow of the adder is formed in the T unit from these and res_s[31])
-    o_a31 <= a[31]; o_a0 <= a[0];
+    o_a31 <= ao[31]; o_a0 <= ao[0];
     for (int k = 0; k < 4; k++) begin
-      eqb[k]  <= (a[8*k +: 8] == b[8*k +: 8]);
-      tstb[k] <= ((a[8*k +: 8] & b[8*k +: 8]) == 8'd0);
-      azb[k]  <= (a[8*k +: 8] == 8'd0);
+      eqb[k]  <= (ao[8*k +: 8] == bo[8*k +: 8]);
+      tstb[k] <= ((ao[8*k +: 8] & bo[8*k +: 8]) == 8'd0);
+      azb[k]  <= (ao[8*k +: 8] == 8'd0);
     end
-    alo1 <= (a[7:0] == 8'd1);
+    alo1 <= (ao[7:0] == 8'd1);
   end
 endmodule

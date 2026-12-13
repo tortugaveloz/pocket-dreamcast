@@ -22,7 +22,7 @@ one() {
     for f in *pkg.sv; do [ -f $f ] && echo "set_global_assignment -name SYSTEMVERILOG_FILE $f"; done
     for f in *.sv; do case $f in *pkg.sv) ;; *) echo "set_global_assignment -name SYSTEMVERILOG_FILE $f" ;; esac; done
     python3 $T/tools/vpins.py $tp . 
-    echo 'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"'; echo "set_global_assignment -name SEED $seed"
+    echo 'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"'; echo 'set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED'; echo "set_global_assignment -name SEED $seed"
     echo 'set_global_assignment -name FITTER_EFFORT "STANDARD FIT"'; echo 'set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM'
     echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON'; echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON'
     echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON'; echo 'set_global_assignment -name FINAL_PLACEMENT_OPTIMIZATION ALWAYS'

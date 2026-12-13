@@ -18,7 +18,7 @@ module bu2_rr
   output logic [5:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
   // candidate (decode stage B)
   input  logic        u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, input logic [31:0] u_tgt, u_pc4,
-  output logic [2:0]  redir_vv, output logic [31:0] redir_pc,          // the redirect of the fetch (three copies of one register)
+  output logic [2:0]  redir_vv, output logic [31:0] redir_pc,                       // (registered a second time: the fetch redirects one clock after the RR decision)          // the redirect of the fetch (three copies of one register)
   input  logic        u_uc, u_st, input logic [1:0] u_sz, input logic [4:0] u_rc,
   output logic        x_st, output logic [1:0] x_sz, output logic [31:0] opc, output logic [4:0][13:0] x_ia, x_ib,
   input  logic        seq_nx,                     // the front waits one clock: the decoder re-emits the instruction in stage C (second micro-op)
@@ -41,7 +41,7 @@ module bu2_rr
   // X stage inputs
   output logic        x_v,
   input logic sr_q, sr_m, output logic x_qs,      // Q and M (DIV1); x_qs: Rn[31] of DIV1 (the bit shifted out at RR)
-  (* preserve *) output logic [31:0] opa, opb, (* preserve *) output logic x_cin,
+  (* preserve *) output logic [31:0] opa, opb, output logic [31:0] opa_o, opb_o, opa_h, opa_p, opb_p, (* preserve *) output logic x_cin,
   output logic [XCW-1:0] x_xc,
   // register file write (end of M1)
   output logic [31:0] mul_lo, mul_hi, output logic mul_sl, mul_sh,   // the multiplier (bu2_mulu): results for M3
@@ -86,6 +86,9 @@ module bu2_rr
   bu2_shd shd (.clk, .ra(rfa_q), .rb(rfb_q), .c_shad(d_xc[XC_SHAD]), .c_shld(d_xc[XC_SHLD]), .res(shres));       // SHAD / SHLD: valid in M2
   bu2_mulu mu (.clk, .sq(sqv), .ra(rfa_q), .rb(rfb_q), .mw(d_xc[XC_MMW]), .shi(d_xc[XC_MSHI]), .slo(d_xc[XC_MSLO]), .v0(d_xc[XC_MUL] & d_v & ~stall_q & ~flush_i & ~flush_x), .h0(d_xc[XC_MULH] & d_v & ~stall_q & ~flush_i & ~flush_x), .lo(mul_lo), .hi(mul_hi), .sl_q(mul_sl), .sh_q(mul_sh));
   wire dsub = d_xc[XC_DIV] & ~(sr_q ^ sr_m);
+  wire [31:0] opa_n = d_xc[XC_DIV] ? {rfa_q[30:0], sr_t} : (rfa_q & {32{d_uaq}});
+  wire [31:0] opb_n = ((rfb_q & {32{d_ubq}}) | d_immg) ^ {32{dsub}};
+  assign opa_o = opa; assign opb_o = opb; assign opa_h = opa; assign opa_p = opa; assign opb_p = opb;
   // ---- register file: read at the RR indices, one write port at the end of M1
   logic [31:0] rfa_q, rfb_q, rfc_q;
   (* dont_merge, preserve *) logic [2:0][13:0] iar, ibr; assign x_ia = {iar[2], iar[1], iar[1], iar[0], iar[0]}; assign x_ib = {ibr[2], ibr[1], ibr[1], ibr[0], ibr[0]};
@@ -100,7 +103,9 @@ module bu2_rr
   (* dont_merge, preserve *) logic [3:0] rvc; (* dont_merge, preserve *) logic [1:0] rvx;     // rvc[2:0]: fetch; rvc[3]: the same-clock copy for the RR issue; rvx: the delayed flush (decoder / RR registers)
   wire flush_i = rvc[3], flush_x = rvx[1]; assign flush_dec = rvx[0];
   wire flush = flush_x;
-  assign redir_vv = rvc[2:0];
+  (* dont_merge, preserve *) logic [2:0] rvf; logic [31:0] redir_pc_q;
+  always_ff @(posedge clk) begin rvf <= rst ? 3'b000 : {3{rvc[3]}}; redir_pc <= redir_pc_q; end
+  assign redir_vv = rvf;
   always_ff @(posedge clk) begin
     if (rst) begin rvc <= 4'b0000; rvx <= 2'b00; slot_pend <= 1'b0; x_ind <= 1'b0; end
     else begin
@@ -108,7 +113,7 @@ module bu2_rr
       if (fire | flush | sq) slot_pend <= 1'b0; else if (issue & ((d_dun) | (d_dbt & sr_t) | (d_dbf & ~sr_t)) | x_ind) slot_pend <= 1'b1;
       x_ind <= issue & d_br & d_ind & ~sq;
     end
-    if (sqr) redir_pc <= ser5 ? m5_rpc2 : m5_rpc; else if (d_v & ~stall_q & d_br & ~d_ind) redir_pc <= d_tgt; else if (x_ind) redir_pc <= opa;      // (loaded for every relative branch in RR, taken or not: only used when it fires)
+    if (sqr) redir_pc_q <= ser5 ? m5_rpc2 : m5_rpc; else if (d_v & ~stall_q & d_br & ~d_ind) redir_pc_q <= d_tgt; else if (x_ind) redir_pc_q <= opa;      // (loaded for every relative branch in RR, taken or not: only used when it fires)
   end
   // ---- the replay pc: the pc of the micro-op, or the pc of its delayed branch when it is the delay slot (a replay re-executes the branch)
   logic [31:0] d_pc, bpc_q, x_rpc, m1_rpc, m2_rpc, m3_rpc, m4_rpc, m5_rpc, m5_rpc2;
@@ -135,8 +140,8 @@ module bu2_rr
   bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .rc_idx(d_rcc), .ra_data(rfa_q), .rb_data(rfb_q), .rc_data(rfc_q), .we(s4_w & ~sq & ~ldmiss), .wi(s4_i), .wd(wd4));
   assign wb_we = s4_w & ~sq & ~ldmiss; assign wb_wi = s4_i; assign wb_wd = wd4;
   always_ff @(posedge clk) begin
-    opa <= d_xc[XC_DIV] ? {rfa_q[30:0], sr_t} : (rfa_q & {32{d_uaq}});                 // (an unused source is zero) DIV1: Rn << 1 | T
-    opb <= ((rfb_q & {32{d_ubq}}) | d_immg) ^ {32{dsub}};                                // DIV1: subtract (invert) when Q == M
+    opa <= opa_n;                                                                       // (an unused source is zero) DIV1: Rn << 1 | T
+    opb <= opb_n;                                                                       // DIV1: subtract (invert) when Q == M
     x_qs <= rfa_q[31];
     opc <= (rfc_q & {32{d_ucq}}) | ({32{d_xc[XC_CSR]}} & sr_img);
     for (int k = 0; k < 3; k++) begin iar[k] <= rfa_q[13:0] & {14{d_uaq}}; ibr[k] <= (rfb_q[13:0] & {14{d_ubq}}) | d_immg[13:0]; end    // operand copies of the data cache index adders (one pair per RAM lane / tags)
