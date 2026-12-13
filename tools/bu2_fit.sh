@@ -26,8 +26,9 @@ one() {
     echo 'set_global_assignment -name FITTER_EFFORT "STANDARD FIT"'; echo 'set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM'
     echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON'; echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON'
     echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON'; echo 'set_global_assignment -name FINAL_PLACEMENT_OPTIMIZATION ALWAYS'
-    echo 'set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS ON'; echo 'set_global_assignment -name OPTIMIZE_HOLD_TIMING "ALL PATHS"'; echo "set_global_assignment -name NUM_PARALLEL_PROCESSORS ${NPROC:-4}"
+    echo 'set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS ON'; echo 'set_global_assignment -name OPTIMIZE_HOLD_TIMING "ALL PATHS"'; echo 'set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF'; echo "set_global_assignment -name NUM_PARALLEL_PROCESSORS ${NPROC:-4}"
   } > p.qsf
+  [ -n "$BU2_QSF" ] && cat $BU2_QSF >> p.qsf
   echo 'PROJECT_REVISION = "p"' > p.qpf
   printf "create_clock -name clk -period $per [get_ports clk]\nderive_clock_uncertainty\n" > p.sdc
   $Q/quartus_map p > syn.log 2>&1 || { grep "Error (" syn.log | head -5 > $OUT/s$seed.err; echo "$tag s$seed MAP FAILED"; return; }

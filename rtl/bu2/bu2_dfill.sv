@@ -1,0 +1,58 @@
+// Data cache line fill of the incremental 200 MHz SH-4 (write-through, no write allocate: only loads fill): on a miss (`miss_q`: a load missed in M3, it is replayed by the core) the
+// line is read from the bus (8 words in order) into a line buffer (one enable per word, a one-hot ring selects the word), and written into the arrays through a register
+// (`wd_q`) in the clocks the store port is free; the tag is invalidated before the first word is written and set valid after the last one, unless a store hit the line meanwhile
+// (then the line stays invalid and the next access fills it again).
+module bu2_dfill (
+  input  logic        clk, rst,
+  input  logic        miss_q, input logic [31:0] miss_addr,       // a load missed (its address; only the line matters)
+  input  logic        st_v, input logic [31:0] st_addr,           // the stores that go to memory (dirty check)
+  input  logic        store_busy,                                 // the array write port is used by a store of the core this clock (a register)
+  output logic        dd_req, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,
+  output logic        f_dwe, output logic [11:0] f_dwa, output logic [31:0] f_dwd,
+  output logic        f_twe, output logic [8:0] f_twa, output logic [15:0] f_twd,
+  output logic        busy
+);
+  typedef enum logic [3:0] {S_IDLE, S_REQ, S_FILL, S_INV, S_WR, S_SET, S_SET2, S_TAG} st_t;
+  st_t st;
+  logic [31:0] lw [0:7]; logic [7:0] wsel, rsel; logic [8:0] lidx; logic [14:0] ltag; logic [3:0] sent; logic dirty;
+  logic [31:0] wd_q; logic [11:0] wa_q; logic wv_q;
+  assign busy = (st != S_IDLE);
+  assign dd_req = (st == S_REQ);
+  assign dd_addr = {3'b000, ltag, lidx, 5'd0};
+  assign f_dwe = wv_q & ~store_busy;
+  assign f_dwa = wa_q; assign f_dwd = wd_q;
+  assign f_twe = (st == S_INV) | (st == S_TAG);
+  assign f_twa = lidx;
+  assign f_twd = (st == S_TAG) ? {~dirty, ltag} : 16'd0;
+  wire  accept = ~wv_q | f_dwe;                                    // the write register is free (or is written now)
+  genvar i;
+  generate for (i = 0; i < 8; i++) begin : g_w
+    always_ff @(posedge clk) if ((st == S_FILL) & dd_valid & wsel[i]) lw[i] <= dd_data;
+  end endgenerate
+  logic [31:0] rd;
+  always_comb begin rd = '0; for (int k = 0; k < 8; k++) rd |= {32{rsel[k]}} & lw[k]; end
+  logic st_eq_hi, st_eq_lo, st_v1, st_hit_line;                    // the dirty compare in two registered steps
+  always_ff @(posedge clk) begin st_eq_hi <= (st_addr[28:14] == ltag); st_eq_lo <= (st_addr[13:5] == lidx); st_v1 <= st_v; end
+  always_ff @(posedge clk) st_hit_line <= st_v1 & st_eq_hi & st_eq_lo;
+  always_ff @(posedge clk) begin
+    if (rst) begin st <= S_IDLE; wv_q <= 1'b0; dirty <= 1'b0; wsel <= 8'd1; rsel <= 8'd1; sent <= 4'd0; end
+    else begin
+      if (st != S_IDLE && st_hit_line) dirty <= 1'b1;
+      case (st)
+        S_IDLE: if (miss_q) begin lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; dirty <= 1'b0; st <= S_REQ; wsel <= 8'd1; end
+        S_REQ:  if (dd_ready) st <= S_FILL;
+        S_FILL: if (dd_valid) begin wsel <= {wsel[6:0], wsel[7]}; if (dd_last) begin st <= S_INV; rsel <= 8'd1; sent <= 4'd0; end end
+        S_INV:  st <= S_WR;
+        S_WR:   begin
+          if (f_dwe) wv_q <= 1'b0;
+          if (accept && sent != 4'd8) begin wd_q <= rd; wa_q <= {lidx, sent[2:0]}; wv_q <= 1'b1; rsel <= {rsel[6:0], rsel[7]}; sent <= sent + 4'd1; end
+          if (sent == 4'd8 && (accept || !wv_q)) begin if (!wv_q || f_dwe) st <= S_SET; end
+        end
+        S_SET:  st <= S_SET2;
+        S_SET2: st <= S_TAG;                                  // (one clock for the dirty compare of a store of the last moment)
+        S_TAG:  st <= S_IDLE;
+        default: st <= S_IDLE;
+      endcase
+    end
+  end
+endmodule

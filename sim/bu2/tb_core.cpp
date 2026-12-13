@@ -27,18 +27,9 @@ int main(int argc, char** argv) {
   if (fread(&mem[base], 1, n, f) != (size_t)n) { perror("read"); return 2; } fclose(f);
   Vbu2_core* top = new Vbu2_core;
   uint64_t cyc = 0, retired = 0;
-  int busy = 0, beat = 0, wait = 0; uint32_t baddr = 0; uint32_t rd_reg = 0;
+  int busy = 0, beat = 0, wait = 0; uint32_t baddr = 0; uint32_t rd_reg = 0; int dbusy = 0, dbeat = 0, dwait = 0; uint32_t dbaddr = 0; top->dd_ready = 0; top->dd_valid = 0; top->dd_last = 0; top->dd_data = 0;
   top->clk = 0; top->rst = 1; top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0; top->rd_data = 0;
-  top->f_dwe = 0; top->f_twe = 0;
   for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); }
-  // preload the data cache with the 16 KiB at 0x400000 (every line valid, tag 0x100): the loads of the tests all hit (the miss path is a later slice)
-  for (int i = 0; i < 4096 + 512; i++) {
-    top->clk = 0;
-    if (i < 4096) { uint32_t w; memcpy(&w, &mem[0x400000 + 4 * i], 4); top->f_dwe = 1; top->f_dwa = i; top->f_dwd = w; top->f_twe = 0; }
-    else { top->f_dwe = 0; top->f_twe = 1; top->f_twa = i - 4096; top->f_twd = 0x8000 | 0x100; }
-    top->eval(); top->clk = 1; top->eval();
-  }
-  top->f_dwe = 0; top->f_twe = 0;
   top->rst = 0;
   while (retired < nret && cyc < maxcyc) {
     top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0;
@@ -50,7 +41,12 @@ int main(int argc, char** argv) {
         top->rd_valid = 1; top->rd_data = d; top->rd_last = (beat == 3);
       }
     }
+    top->dd_ready = 0; top->dd_valid = 0; top->dd_last = 0;
+    if (!dbusy && top->dd_req) top->dd_ready = 1;
+    if (dbusy) { if (dwait > 0) dwait--; else { uint32_t a = (dbaddr + dbeat * 4) & (MEMSZ - 1); memcpy(&rd_reg, &mem[a], 4); top->dd_valid = 1; top->dd_data = rd_reg; top->dd_last = (dbeat == 7); } }
     top->eval();
+    if (top->dd_valid) { dbeat++; if (dbeat == 8) dbusy = 0; }
+    if (!dbusy && top->dd_req && top->dd_ready) { dbusy = 1; dbeat = 0; dbaddr = top->dd_addr; dwait = rlat; }
     if (top->rd_valid) { beat++; if (beat == 4) busy = 0; }
     if (!busy && top->rd_req && top->rd_ready) { busy = 1; beat = 0; baddr = top->rd_addr; wait = rlat; }
     if (top->dw_req) { uint32_t a = top->dw_addr & (MEMSZ - 1); int n = 1 << top->dw_size; for (int i = 0; i < n; i++) mem[(a + i) & (MEMSZ - 1)] = (top->dw_data >> (8 * i)) & 0xff; }

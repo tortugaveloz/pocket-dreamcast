@@ -17,8 +17,8 @@ module bu2_dec (
   input  logic [31:1] ir_pc,        // pc of the instruction
   output logic [31:0] u_tgt, u_pc4, // the target of a relative branch, pc + 4
   output logic        u_ld, u_pcimm, u_seq, u_sec, seq_nxo,
-  input  logic        d_ld, d_st, x_st, x_w0, x_ld, m1_w0, m1_ldf, m2_w0, input logic [4:0] x_w0i, m1_w0i, m2_w0i,
-  output logic        u_pw5, u_pw3, u_rw4, u_rw3, u_rw2, u_rw1,   // waits: 1 clock for a producer directly in front (data, or an ALU result behind a load) / 3 clocks (a load or a T writer directly in front) / 2 (two in front) / 1 (three in front)
+  input  logic        m1_wt, m2_wt, m3_wt, d_ld, d_st, x_st, x_w0, x_ld, m1_w0, m1_ldf, m2_w0, input logic [4:0] x_w0i, m1_w0i, m2_w0i,
+  output logic        u_pw5, u_pw4, u_pw3, u_rw4, u_rw3, u_rw2, u_rw1,   // waits: 1 clock for a producer directly in front (data, or an ALU result behind a load) / 3 clocks (a load or a T writer directly in front) / 2 (two in front) / 1 (three in front)
   output logic [31:0] u_imm,
   output logic [bu2_pkg::XCW-1:0] u_xc,
   output logic [bu2_pkg::TSW-1:0] u_ts
@@ -627,18 +627,18 @@ module bu2_dec (
   logic u_mpre; wire seq_c = b_v & ((g_mod & ~(g_ld & (pn == pm))) | g_prw);   // the instruction in stage B needs a second micro-op (pointer update)
   assign seq_nxo = (adv_c & ~u_seq & seq_c) | (u_seq & ~adv_c);   // the front keeps waiting while step 1 has not left stage C
   always_ff @(posedge clk) begin
-    if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0; u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= 1'b0; u_m2b <= 1'b0; u_m2c <= 1'b0; u_m3a <= 1'b0; u_m3b <= 1'b0; u_m3c <= 1'b0; u_pw5 <= 1'b0; u_pw3 <= 1'b0; u_rw4 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0; end
+    if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0; u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= 1'b0; u_m2b <= 1'b0; u_m2c <= 1'b0; u_m3a <= 1'b0; u_m3b <= 1'b0; u_m3c <= 1'b0; u_pw5 <= 1'b0; u_pw4 <= 1'b0; u_pw3 <= 1'b0; u_rw4 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0; end
     else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction: ADD #+-size,Rn
       u_seq <= 1'b0; u_sec <= 1'b1; u_ua <= ~u_prw; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b1; u_ld <= 1'b0; u_wt <= 1'b0; u_adja <= 1'b0; u_adjb <= 1'b0; u_adjc <= 1'b0;
-      u_m1a <= u_adja & ~u_prw; u_m2a <= u_m1a & ~u_prw; u_m3a <= u_m2a & ~u_prw; u_m1b <= 1'b0; u_m2b <= 1'b0; u_m3b <= 1'b0; u_m1c <= 1'b0; u_m2c <= 1'b0; u_m3c <= 1'b0; u_pw5 <= 1'b0; u_pw3 <= 1'b0; u_rw4 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0;
+      u_m1a <= u_adja & ~u_prw; u_m2a <= u_m1a & ~u_prw; u_m3a <= u_m2a & ~u_prw; u_m1b <= 1'b0; u_m2b <= 1'b0; u_m3b <= 1'b0; u_m1c <= 1'b0; u_m2c <= 1'b0; u_m3c <= 1'b0; u_pw5 <= 1'b0; u_pw4 <= 1'b0; u_pw3 <= 1'b0; u_rw4 <= 1'b0; u_rw3 <= 1'b0; u_rw2 <= 1'b0; u_rw1 <= 1'b0;
     end else if (adv_c) begin
       u_seq <= seq_c; u_sec <= 1'b0;
       u_v <= b_v; u_ua <= b_v & g_ua; u_ub <= b_v & g_ub; u_uc <= b_v & g_uc; u_w0 <= b_v & g_w0; u_ld <= b_v & g_ld; u_wt <= b_v & g_wt;
       u_adja <= a1; u_m1a <= a2 & ~a1; u_m2a <= a3 & ~a2 & ~a1; u_m3a <= a4 & ~a3 & ~a2 & ~a1;   // (a load producer sets the flag too: the wait moves it to M3)
       u_adjb <= b1; u_m1b <= b2 & ~b1; u_m2b <= b3 & ~b2 & ~b1; u_m3b <= b4 & ~b3 & ~b2 & ~b1;   // (a load producer sets the flag too: the wait moves it to M3)
       u_adjc <= c1; u_m1c <= c2 & ~c1; u_m2c <= c3 & ~c2 & ~c1; u_m3c <= c4 & ~c3 & ~c2 & ~c1;   // (a load producer sets the flag too: the wait moves it to M3)
-      u_pw5 <= any1; u_pw3 <= (u_wt & b_v & g_rt) | (u_st & b_v & g_ld);                      // (a load behind a store: the array is written at the end of M4)
-      u_rw4 <= any2; u_rw3 <= any3; u_rw2 <= any4 | (d_wt & b_v & g_rt) | (d_st & b_v & g_ld); u_rw1 <= any5 | (x_wt & b_v & g_rt) | (x_st & b_v & g_ld);
+      u_pw5 <= any1 | (u_wt & b_v & g_rt); u_pw4 <= 1'b0; u_pw3 <= u_st & b_v & g_ld;                      // (T is written at the end of M4 like a register; a load behind a store: the array is written at the end of M4)
+      u_rw4 <= any2 | (d_wt & b_v & g_rt); u_rw3 <= any3 | (x_wt & b_v & g_rt); u_rw2 <= any4 | (m1_wt & b_v & g_rt) | (d_st & b_v & g_ld); u_rw1 <= any5 | (m2_wt & b_v & g_rt) | (x_st & b_v & g_ld);
     end else begin u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= u_m1a; u_m2b <= u_m1b; u_m2c <= u_m1c; u_m3a <= u_m2a; u_m3b <= u_m2b; u_m3c <= u_m2c; u_rw1 <= u_rw2; u_rw2 <= u_rw3; u_rw3 <= u_rw4; u_rw4 <= 1'b0; end     // (the front waits: the producers in front move on)
   end
   always_ff @(posedge clk) if (adv_c && u_seq) begin

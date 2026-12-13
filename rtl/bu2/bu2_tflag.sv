@@ -1,6 +1,7 @@
 // The T bit of the incremental 200 MHz SH-4, in two stages after X: the writer's flags are registered at the end of X (bu2_x); M1: every term "select & flag" of the 12 T sources
 // (ts = one-hot class from decode) is formed into one of 7 registers (<= 6 inputs each); M2: OR of the 7 registers updates T (at the end of M2: T is visible from M3 on, a reader
-// that needs T waits for that, see bu2_rr).
+// that needs T waits for that, see bu2_rr). T is written at the END OF M4 (the same stage as the register file): the micro-ops behind a load that missed are squashed
+// in the clock after the miss was seen, and a T write of a squashed micro-op must not happen).
 module bu2_tflag
   import bu2_pkg::*;
 (
@@ -10,13 +11,15 @@ module bu2_tflag
   input  logic [3:0]  eqb, tstb, azb,
   input  logic        s31,                                        // res_s[31] of the micro-op in M1 (registered)
   output logic        sr_t, sr_tb,                            // T, and a copy for the branch logic (fewer loads on the nets that reach the redirect)
-  output logic        m1_wt_o                                     // a T writer is in M1 / M2 (for the decoder's hazard flags)
+  input  logic        sq,                                         // squash: the micro-ops behind a load that missed are cancelled
+  output logic        m1_wt_o, m2_wt_o, m3_wt_o                   // a T writer is in M1 / M2 / M3 (for the decoder's hazard flags)
 );
   (* dont_merge, preserve *) logic sr_tb_r;
-  logic m1_wt, m2_wt; logic [TSW-1:0] m1_ts; logic [6:0] q;
+  logic m1_wt, m2_wt, m3_wt, m4_wt; logic tn, tn2; logic [TSW-1:0] m1_ts; logic [6:0] q;
   wire  tv = (o_ax31 == o_bx31) & (s31 != o_ax31);
   always_ff @(posedge clk) begin
-    if (rst) begin m1_wt <= 1'b0; m2_wt <= 1'b0; end else begin m1_wt <= x_wt; m2_wt <= m1_wt; end
+    if (rst) begin m1_wt <= 1'b0; m2_wt <= 1'b0; m3_wt <= 1'b0; m4_wt <= 1'b0; end else begin m1_wt <= x_wt & ~sq; m2_wt <= m1_wt & ~sq; m3_wt <= m2_wt & ~sq; m4_wt <= m3_wt & ~sq; end
+    tn <= |q; tn2 <= tn;
     m1_ts <= x_ts;
     q[0] <= (m1_ts[0] & t_c) | (m1_ts[1] & ~t_c) | (m1_ts[4] & o_a0);
     q[1] <= (m1_ts[5] & o_a31) | (m1_ts[7] & ~o_a31) | m1_ts[11];
@@ -25,8 +28,8 @@ module bu2_tflag
     q[4] <= m1_ts[10] & (&tstb);
     q[5] <= m1_ts[8] & ~o_a31 & ~(&azb);
     q[6] <= m1_ts[3] & azb[3] & azb[2] & azb[1] & alo1;
-    if (rst) begin sr_t <= 1'b0; sr_tb_r <= 1'b0; end else if (m2_wt) begin sr_t <= |q; sr_tb_r <= |q; end
+    if (rst) begin sr_t <= 1'b0; sr_tb_r <= 1'b0; end else if (m4_wt & ~sq) begin sr_t <= tn2; sr_tb_r <= tn2; end
   end
   assign sr_tb = sr_tb_r;
-  assign m1_wt_o = m1_wt;
+  assign m1_wt_o = m1_wt; assign m2_wt_o = m2_wt; assign m3_wt_o = m3_wt;
 endmodule

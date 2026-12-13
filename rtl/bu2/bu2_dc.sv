@@ -37,29 +37,34 @@ endmodule
 
 module bu2_dc (
   input  logic        clk, rst,
+  input  logic        sq,                        // squash: the micro-ops behind a load that missed are cancelled
   input  logic        x_ld, x_st,                // the micro-op in X
-  input  logic [31:0] x_a, x_b, x_wdata,         // its operand registers (address = a + b) and the store data
+  input  logic [4:0][13:0] x_ia, x_ib,           // copies of the low 14 bits of its operands (address = a + b), one pair per RAM lane / tags
+  input  logic [31:0] x_wdata,                   // the store data
   input  logic [1:0]  x_size,
   input  logic [31:0] m1_addr_in,                // the full address (the adder's result register of M1, from the caller)
   input  logic [31:0] m3_r,                      // the result register of M3 (everything that is not a load)
-  output logic [31:0] m4_nx,                     // the value for the register in front of the register file write (M4): the aligned load word when M3 holds a load, else m3_r
+  output logic [31:0] m4_nx, output logic sx_sgn, sx8_q4, sx16_q4,   // sign fill of the load in M4: bit 31:8 (byte) / 31:16 (half) = sx_sgn when set                     // the value for the register in front of the register file write (M4): the aligned load word when M3 holds a load, else m3_r
   // line fill (from the bus side, ideal here): data words, then the tag with the valid bit
   input  logic        f_dwe, input logic [11:0] f_dwa, input logic [31:0] f_dwd,
   input  logic        f_twe, input logic [8:0] f_twa, input logic [15:0] f_twd,
-  output logic        m3_hit,                    // the hit of the access in M3 (combinational: the miss slice registers it)
+  output logic        m3_miss,                   // the load in M4 missed (two registers)
+  output logic        m4_ldmiss,                 // = m3_miss (for the register file write gating)
+  output logic        m4_st_busy,                // a store hit writes the array this clock (the fill waits)
+  output logic [31:0] m4_addr_o,                 // the address of the access that was in M3
   output logic        st_v, st_hit,
   output logic [31:0] st_addr, st_data, output logic [1:0] st_size       // the store for the write path (write buffer): always, hit or not
 );
   // ---- X: the RAM index (bits 13:2) from small adders next to the RAM blocks they drive (4 lanes + tags), registered at the end of X
   (* dont_merge, preserve *) logic [4:0][13:0] ix;
-  always_ff @(posedge clk) for (int k = 0; k < 5; k++) ix[k] <= x_a[13:0] + x_b[13:0];
-  logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_st; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
+  always_ff @(posedge clk) for (int k = 0; k < 5; k++) ix[k] <= x_ia[k] + x_ib[k];
+  logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_ld, m4_st, m4_hit; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
   // select flags of the load, registered at the end of M2 (computed from the address bits and the size)
-  logic [1:0] sa_q; logic se8_q, se24_q, sew_q, sed_q, sesg_q, spass_q; logic [1:0] sgsel_q; logic sgh_q;
+  logic [1:0] sa_q; logic se8_q, se24_q, sew_q, sed_q, sesg_q, spass_q; logic sx_sgn_r; logic [3:0] sg_q;
   logic [3:0] wbe_q, wbe4;
   always_ff @(posedge clk) begin
-    if (rst) begin m1_ld <= 1'b0; m1_st <= 1'b0; m2_ld <= 1'b0; m2_st <= 1'b0; m3_ld <= 1'b0; m3_st <= 1'b0; m4_st <= 1'b0; end
-    else begin m1_ld <= x_ld; m1_st <= x_st; m2_ld <= m1_ld; m2_st <= m1_st; m3_ld <= m2_ld; m3_st <= m2_st; m4_st <= m3_st & tag_hit; end
+    if (rst) begin m4_ld <= 1'b0; m1_ld <= 1'b0; m1_st <= 1'b0; m2_ld <= 1'b0; m2_st <= 1'b0; m3_ld <= 1'b0; m3_st <= 1'b0; m4_st <= 1'b0; end
+    else begin m1_ld <= x_ld & ~sq; m1_st <= x_st & ~sq; m2_ld <= m1_ld & ~sq; m2_st <= m1_st & ~sq; m3_ld <= m2_ld & ~sq; m4_ld <= m3_ld & ~sq; m3_st <= m2_st & ~sq; m4_st <= m3_st & ~sq; end
     m2_addr <= m1_addr_in; m3_addr <= m2_addr; m4_addr <= m3_addr; m1_wd <= x_wdata; m2_wd <= m1_wd; m3_wd <= m2_wd; m4_wd <= m3_wd;
     m1_sz <= x_size; m2_sz <= m1_sz; m3_sz <= m2_sz; m4_sz <= m3_sz;
     sa_q <= (m2_sz == 2'd0) ? m2_addr[1:0] : (m2_sz == 2'd1) ? {m2_addr[1], 1'b0} : 2'd0;
@@ -69,7 +74,7 @@ module bu2_dc (
     sew_q  <= m2_ld & (m2_sz == 2'd2);
     sed_q  <= m2_ld & (m2_sz != 2'd2);
     spass_q <= ~m2_ld;
-    sgsel_q <= m2_addr[1:0]; sgh_q <= (m2_sz == 2'd1);
+    sg_q <= (m2_sz == 2'd0) ? (4'b0001 << m2_addr[1:0]) : (m2_sz == 2'd1) ? (m2_addr[1] ? 4'b1000 : 4'b0010) : 4'b0000;     // the lane whose bit 7 is the sign
     case (m3_sz)                                                                  // byte enables of the store in M3, registered for M4
       2'd0:    wbe4 <= 4'b0001 << m3_addr[1:0];
       2'd1:    wbe4 <= m3_addr[1] ? 4'b1100 : 4'b0011;
@@ -78,8 +83,11 @@ module bu2_dc (
   end
   // ---- M1: array read (address registers fed by ix), M2: the M10K output registers hold the word and the tag during M3
   logic [31:0] dq; logic [15:0] tq;
-  assign m3_hit = tq[15] & (tq[14:0] == m3_addr[28:14]);
-  wire tag_hit = m3_hit;
+  wire tag_hit = tq[15] & (tq[14:0] == m3_addr[28:14]);        // (M3: the tag and the word arrive together)
+  (* preserve *) logic hit_q; always_ff @(posedge clk) hit_q <= tag_hit;       // (M4)
+  assign m3_miss = m4_ld & ~hit_q;                              // the load in M4 missed (two registers)
+  assign m4_ldmiss = m3_miss;
+  assign m4_st_busy = m4_st & hit_q & ~sq; assign m4_addr_o = m4_addr;
   logic [31:0] swd;
   always_comb begin
     case (m4_sz)
@@ -90,19 +98,20 @@ module bu2_dc (
   end
   genvar k;
   generate for (k = 0; k < 4; k++) begin : g_l
-    wire we_k = f_dwe | (m4_st & wbe4[k]);
+    wire we_k = f_dwe | (m4_st & hit_q & ~sq & wbe4[k]);
     bu2_dcbyte lane (.clk, .we(we_k), .wa(f_dwe ? f_dwa : m4_addr[13:2]), .wd(f_dwe ? f_dwd[8*k +: 8] : swd[8*k +: 8]), .ra(ix[k][13:2]), .q(dq[8*k +: 8]));
   end endgenerate
   bu2_dctag tgs (.clk, .we(f_twe), .wa(f_twa), .wd(f_twd), .ra(ix[4][13:5]), .q(tq));
-  // ---- M3: the aligned load word (two LUT levels from the RAM output registers and the registered selects) merged with the ALU result
-  wire [7:0] sgb = dq[8*sgsel_q +: 8];
-  wire sgn = sgh_q ? (sgsel_q[1] ? dq[31] : dq[15]) : sgb[7];
+  // ---- M3: the aligned (zero-extended) load word, two LUT levels at most from the RAM output registers and the registered selects, merged with the ALU result; the sign
+  //      fill is applied behind the register (m4_r | sign) so that the sign bit of the word has a register of its own
   always_comb begin
     m4_nx[7:0]   = ({8{spass_q}} & m3_r[7:0]) | ({8{~spass_q}} & dq[8*sa_q +: 8]);
-    m4_nx[15:8]  = ({8{spass_q}} & m3_r[15:8]) | ({8{se8_q}} & dq[15:8]) | ({8{se24_q}} & dq[31:24]) | ({8{sesg_q & sgn}});
-    m4_nx[31:16] = ({16{spass_q}} & m3_r[31:16]) | ({16{sew_q}} & dq[31:16]) | ({16{sed_q & sgn}});
+    m4_nx[15:8]  = ({8{spass_q}} & m3_r[15:8]) | ({8{se8_q}} & dq[15:8]) | ({8{se24_q}} & dq[31:24]);
+    m4_nx[31:16] = ({16{spass_q}} & m3_r[31:16]) | ({16{sew_q}} & dq[31:16]);
   end
+  wire sgn_nx = (sg_q[0] & dq[7]) | (sg_q[1] & dq[15]) | (sg_q[2] & dq[23]) | (sg_q[3] & dq[31]);
+  always_ff @(posedge clk) begin sx_sgn <= sgn_nx; sx8_q4 <= sesg_q; sx16_q4 <= sesg_q | sed_q; end
   always_ff @(posedge clk) begin
-    st_v <= m3_st; st_hit <= m3_st & tag_hit; st_addr <= m3_addr; st_data <= m3_wd; st_size <= m3_sz;
+    st_v <= m3_st & ~sq; st_hit <= m3_st & tag_hit; st_addr <= m3_addr; st_data <= m3_wd; st_size <= m3_sz;
   end
 endmodule
