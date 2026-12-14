@@ -13,6 +13,7 @@ module bu2_tflag
   input  logic        fv4, exc_set,                               // a faulting micro-op is in M4 (its writes are cancelled); an exception is taken: MD = RB = BL = 1
   input  logic [31:0] m4_data,                                    // the result of the micro-op in M4 (SR written from a register / a load)
   output logic        rbk, md, fd, bl, s_o, output logic [3:0] imask, output logic [31:0] sr_img,   // SR bits: rbk = MD & RB
+  input  logic        ser_dyn,                                            // a serializing micro-op found by its address (CCR write with OCI / ICI), in M2
   output logic        m4_ser, m3_ser,                                     // the micro-op in M4 serializes (SR write): the core squashes and refetches behind it
   input  logic        x_qs,                                       // Rn[31] of DIV1 (registered at RR)
   output logic        sr_q, sr_m,                                 // Q and M (SR bits 8 and 9)
@@ -41,7 +42,7 @@ module bu2_tflag
     // SR (MD RB BL FD IMASK S): written at the end of M4 from the result (LDC Rm,SR / LDC.L @Rm+,SR), CLRS / SETS; the chains are the T chain's (valid in M2 / M3 / M4)
     wsr1 <= m1_ts[15]; wcs1 <= m1_ts[16]; wss1 <= m1_ts[17]; tk1 <= m1_ts[19]; m1_ser <= x_ts[18]; ser1 <= m1_ser;
     if (rst) begin wsr2 <= 1'b0; wsr3 <= 1'b0; wcs2 <= 1'b0; wcs3 <= 1'b0; wss2 <= 1'b0; wss3 <= 1'b0; tk2 <= 1'b0; tk3 <= 1'b0; ser2 <= 1'b0; ser3 <= 1'b0; end
-    else begin wsr2 <= wsr1 & m2_wt; wsr3 <= wsr2; wcs2 <= wcs1 & m2_wt; wcs3 <= wcs2; wss2 <= wss1 & m2_wt; wss3 <= wss2; tk2 <= tk1 & m2_wt; tk3 <= tk2; ser2 <= ser1; ser3 <= ser2; end
+    else begin wsr2 <= wsr1 & m2_wt; wsr3 <= wsr2; wcs2 <= wcs1 & m2_wt; wcs3 <= wcs2; wss2 <= wss1 & m2_wt; wss3 <= wss2; tk2 <= tk1 & m2_wt; tk3 <= tk2; ser2 <= ser1 | ser_dyn; ser3 <= ser2; end
     r_rbk <= rst ? 1'b0 : (md_n & rb_n);
     if (exc_set) begin r_md <= 1'b1; r_rb <= 1'b1; r_bl <= 1'b1; end
     if (rst) begin r_md <= RESET_MD; r_rb <= RESET_RB; r_bl <= RESET_BL; r_fd <= 1'b0; r_im <= 4'hF; r_s <= 1'b0; end

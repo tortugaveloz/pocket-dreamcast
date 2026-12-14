@@ -63,7 +63,7 @@ module bu2_top #(
     .wb_we(wb_we_u), .wb_wi(wb_wi_u), .wb_wd(wb_wd_u),
     .dd_req, .dd_single, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
     .wr_req(c_wr_req), .wr_addr(c_wr_addr), .wr_data(c_wr_data), .wr_size(c_wr_size), .wr_ready(c_wr_ready), .halt(1'b0),
-    .irq_req, .nmi_req, .irq_lvl, .irq_code, .irq_ack(c_ack), .u_unk_o(c_unk), .sleeping, .ext_v, .ext_all, .ext_idx, .ext_ack,
+    .irq_req, .nmi_req, .irq_lvl, .irq_code, .irq_ack(c_ack), .u_unk_o(c_unk), .sleeping, .ext_v, .ext_all, .ext_idx, .ext_ack, .oc_flip(oc_inv),
     .o_expevt(expevt), .o_intevt(intevt), .o_tra(tra), .o_tea(tea)
 `ifdef BU2_DBG
     , .dbg_ret(d_ret), .dbg_pc(d_pc), .dbg_redir(d_redir), .dbg_rpc(d_rpc), .dbg_pr0(d_pr0), .dbg_sn_r(d_snr), .dbg_sn_w(d_snw), .dbg_a(d_a), .dbg_b(d_b), .dbg_u(d_u), .dbg_fl(d_fl)
@@ -166,16 +166,14 @@ module bu2_top #(
   // data cache invalidation: (a store to the address array, 0xF4000000 + 32 * entry, is handled inside the core like OCBI); CCR.OCI and oc_inv drop all lines (the requests wait for the fill FSM to be idle)
   wire  w_aa = (c_wr_addr[31:24] == 8'hF4);
   logic oci_p;
-  assign ext_all = 1'b1; assign ext_idx = 9'd0; assign ext_v = oci_p;
+  assign ext_all = 1'b1; assign ext_idx = 9'd0; assign ext_v = 1'b0;
   assign c_wr_ready = sq_busy ? 1'b0 : ((w_loc | w_pref) ? 1'b1 : wr_ready);
   always_ff @(posedge clk) begin
     if (rst) begin sq_st <= SQ_IDLE; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; oci_p <= 1'b0; end
     else begin
-      if (ext_ack & oci_p) oci_p <= 1'b0;
-      if (oc_inv) oci_p <= 1'b1;
       if (c_wr_req & c_wr_ready & w_p4 & ~w_oc & ~w_pref & w_pg & (c_wr_size == 2'd2)) begin
         case (c_wr_addr[7:2])
-          6'h07: begin ccr <= c_wr_data & ~32'h0000_0808; if (c_wr_data[3]) oci_p <= 1'b1; end       // (CCR: the bits are kept; OCI / ICI read 0 and are pulses)
+          6'h07: ccr <= c_wr_data & ~32'h0000_0808;       // (CCR: the bits are kept; OCI / ICI read 0 and are pulses)
           6'h0E: qacr0 <= c_wr_data[4:2];
           6'h0F: qacr1 <= c_wr_data[4:2];
           default: ;
