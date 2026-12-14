@@ -987,6 +987,12 @@ module bu2_dec0 (
   logic b_v_2;
   (* dont_merge, preserve *) logic [4:0] b_sa1_2, b_sa_2, b_sb1_2, b_sb_2, b_sc1_2, b_sc_2;
   wire [4:0] bpn = {b_ir[11], ~b_ir[11] & ~rbk, b_ir[10:8]}, bpm = {b_ir[7], ~b_ir[7] & ~rbk, b_ir[6:4]};
+  (* keep *) wire [4:0] b_sa_2d = ({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]}) | b_spa;     // a private last LUT for every register (a LUT that feeds two registers leaves one with the slow asdata input)
+  (* keep *) wire [4:0] b_sa1_2d = ({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]}) | b_spa;     // a private last LUT for every register (a LUT that feeds two registers leaves one with the slow asdata input)
+  (* keep *) wire [4:0] b_sb_2d = ({5{g_sbn}} & bpn) | ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]}) | b_spb;     // a private last LUT for every register (a LUT that feeds two registers leaves one with the slow asdata input)
+  (* keep *) wire [4:0] b_sb1_2d = ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]}) | b_spb | ({5{g_sbn}} & bpn);     // a private last LUT for every register (a LUT that feeds two registers leaves one with the slow asdata input)
+  (* keep *) wire [4:0] b_sc_2d = ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]}) | b_spc | ({5{g_scm}} & bpm);     // a private last LUT for every register (a LUT that feeds two registers leaves one with the slow asdata input)
+  (* keep *) wire [4:0] b_sc1_2d = ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]}) | b_spc | ({5{g_scm}} & bpm);     // a private last LUT for every register (a LUT that feeds two registers leaves one with the slow asdata input)
   always_ff @(posedge clk) begin
     if (rst | flush) b_v_2 <= 1'b0; else if (adv_b) b_v_2 <= b_v;
     if (adv_b) begin
@@ -1038,12 +1044,12 @@ module bu2_dec0 (
       g_wn_2 <= g_wn;
       g_wsx_2 <= g_wsx;
       g_wt_2 <= g_wt;
-      b_sa_2 <= ({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]}) | b_spa;
-      b_sa1_2 <= ({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]}) | b_spa;
-      b_sb_2 <= ({5{g_sbn}} & bpn) | ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]}) | b_spb;
-      b_sb1_2 <= ({5{g_sbn}} & bpn) | ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]}) | b_spb;
-      b_sc_2 <= ({5{g_scm}} & bpm) | ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]}) | b_spc;
-      b_sc1_2 <= ({5{g_scm}} & bpm) | ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]}) | b_spc;
+      b_sa_2 <= b_sa_2d;
+      b_sa1_2 <= b_sa1_2d;
+      b_sb_2 <= b_sb_2d;
+      b_sb1_2 <= b_sb1_2d;
+      b_sc_2 <= b_sc_2d;
+      b_sc1_2 <= b_sc1_2d;
     end
   end
   // ---- stage C: the micro-op

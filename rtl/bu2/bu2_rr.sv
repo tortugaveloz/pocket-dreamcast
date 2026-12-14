@@ -234,9 +234,10 @@ module bu2_rr
   // the register file is written at the end of M5: the write (enable, index, data) is staged in registers at the end of M4 (the cancel terms of M4 -- squash, fault, load that missed -- are folded in
   // there, two LUT levels; the 96 write-enable pins of the MLABs then come from registers: four copies)
   (* keep *) wire [3:0] wf_d; assign wf_d[0] = s4_w & ~sqp[0] & ~sqx[0] & ~br_q & ~m4_fv & ~(ldc_i & ~hit_i); assign wf_d[1] = ~(ldc_i & ~hit_i) & s4_w & ~m4_fv & ~sqp[1] & ~sqx[1] & ~br_q; assign wf_d[2] = ~m4_fv & ~(ldc_i & ~hit_i) & ~sqp[2] & ~sqx[2] & s4_w & ~br_q; assign wf_d[3] = ~sqp[3] & ~sqx[3] & ~m4_fv & s4_w & ~(ldc_i & ~hit_i) & ~br_q;
+  (* keep *) wire [3:0][4:0] wf_wi_d; assign wf_wi_d[0] = inj_we ? inj_wi : s4_i; assign wf_wi_d[1] = ~inj_we ? s4_i : inj_wi; assign wf_wi_d[2] = ({5{inj_we}} & inj_wi) | ({5{~inj_we}} & s4_i); assign wf_wi_d[3] = inj_we ? inj_wi : (s4_i & {5{~inj_we}});
   (* dont_merge, preserve *) logic [3:0] wf_we; (* dont_merge, preserve *) logic [3:0][4:0] wf_wi; logic [31:0] wf_wd;
   wire [31:0] wf_wd_nx = inj_we ? inj_wd : {wd4[31:16] | ({16{mul_sl[1]}} & mul_lo[31:16]) | ({16{mul_sh[1]}} & mul_hi[31:16]), wd4[15:0] | ({16{mul_sl[0]}} & mul_lo[15:0]) | ({16{mul_sh[0]}} & mul_hi[15:0])};
-  always_ff @(posedge clk) begin wf_we <= rst ? 4'b0 : (wf_d | {4{inj_we}}); for (int k = 0; k < 4; k++) wf_wi[k] <= inj_we ? inj_wi : s4_i;
+  always_ff @(posedge clk) begin wf_we <= rst ? 4'b0 : (wf_d | {4{inj_we}}); for (int k = 0; k < 4; k++) wf_wi[k] <= wf_wi_d[k];
     wf_wd <= wf_wd_nx; end       // (the multiplier result joins here: the ALU result of a MUL micro-op is zero)
   // ---- operand bypass: the operands come from the register file (a producer written at the end of M5 or older) or from the result register of the youngest bypassable producer that is still in the pipeline:
   //      d_sa / d_sb / d_sc: one-hot position k = 1 .. 6 (X, M1, M2, M3, M4, M5) of that producer in the clock the micro-op issues (they shift one stage in every clock the micro-op waits in RR), d_sr*: read the register file.
@@ -246,19 +247,28 @@ module bu2_rr
   (* dont_merge, preserve *) logic [1:0] sa2, sa3, sa4, sa5, sra, sdv, sb2, sb3, sb4, sb5, srb, sc2, sc3, sc4, sc5, src;
   wire [5:0] sh_a = {d_sa[4:0], 1'b0}, sh_b = {d_sb[4:0], 1'b0}, sh_c = {d_sc[4:0], 1'b0};
   wire hold_a = sc_s[0], hold_b = sc_s[1], hold_c = sc_s[2], hold_i = sc_s[3];
-  wire [5:0] nsa = (hold_a | u_inh) ? sh_a : u_sa;
-  wire [5:0] nsb = hold_b ? sh_b : u_sb;
-  wire [5:0] nsc = hold_c ? sh_c : u_sc;
-  wire nra = (hold_a | u_inh) ? (d_srfa | d_sa[5]) : (u_ua & ~(|u_sa));
-  wire nrb = hold_b ? (d_srfb | d_sb[5]) : (u_ub & ~(|u_sb));
-  wire nrc = hold_c ? (d_srfc | d_sc[5]) : (u_uc & ~(|u_sc));
-  wire ndv = hold_a ? d_sdv : u_xc[XC_DIV];
+  (* keep *) wire [5:0] nsa = (hold_a | u_inh) ? sh_a : u_sa;
+  (* keep *) wire [5:0] nsb = hold_b ? sh_b : u_sb;
+  (* keep *) wire [5:0] nsc = hold_c ? sh_c : u_sc;
+  (* keep *) wire nra = (hold_a | u_inh) ? (d_srfa | d_sa[5]) : (u_ua & ~(|u_sa));
+  (* keep *) wire nrb = hold_b ? (d_srfb | d_sb[5]) : (u_ub & ~(|u_sb));
+  (* keep *) wire nrc = hold_c ? (d_srfc | d_sc[5]) : (u_uc & ~(|u_sc));
+  // private cones for the two half-word copies (a LUT that feeds two registers leaves one of them with the slow `asdata` input, tools/bu2_pack.py)
+  (* keep *) wire [5:2] nsa_h0, nsa_h1, nsb_h0, nsb_h1, nsc_h0, nsc_h1; (* keep *) wire nra_h0, nra_h1, nrb_h0, nrb_h1, nrc_h0, nrc_h1, ndv_h0, ndv_h1;
+  assign nsa_h0 = (hold_a | u_inh) ? sh_a[5:2] : u_sa[5:2];   assign nsa_h1 = (u_inh | hold_a) ? sh_a[5:2] : u_sa[5:2];
+  assign nsb_h0 = hold_b ? sh_b[5:2] : u_sb[5:2];             assign nsb_h1 = ~hold_b ? u_sb[5:2] : sh_b[5:2];
+  assign nsc_h0 = hold_c ? sh_c[5:2] : u_sc[5:2];             assign nsc_h1 = ~hold_c ? u_sc[5:2] : sh_c[5:2];
+  assign nra_h0 = (hold_a | u_inh) ? (d_srfa | d_sa[5]) : (u_ua & ~(|u_sa));   assign nra_h1 = (u_inh | hold_a) ? (d_sa[5] | d_srfa) : (~(|u_sa) & u_ua);
+  assign nrb_h0 = hold_b ? (d_srfb | d_sb[5]) : (u_ub & ~(|u_sb));             assign nrb_h1 = ~hold_b ? (~(|u_sb) & u_ub) : (d_sb[5] | d_srfb);
+  assign nrc_h0 = hold_c ? (d_srfc | d_sc[5]) : (u_uc & ~(|u_sc));             assign nrc_h1 = ~hold_c ? (~(|u_sc) & u_uc) : (d_sc[5] | d_srfc);
+  (* keep *) wire ndv = hold_a ? d_sdv : u_xc[XC_DIV];
+  assign ndv_h0 = hold_a ? d_sdv : u_xc[XC_DIV];  assign ndv_h1 = ~hold_a ? u_xc[XC_DIV] : d_sdv;
   wire xadd = x_xc[XC_ADD];
   always_ff @(posedge clk) begin
     d_sa <= nsa; d_sb <= nsb; d_sc <= nsc; d_srfa <= nra; d_srfb <= nrb; d_srfc <= nrc; d_sdv <= ndv;
-    sa2 <= {2{nsa[2]}}; sa3 <= {2{nsa[3]}}; sa4 <= {2{nsa[4]}}; sa5 <= {2{nsa[5]}}; sra <= {2{nra}}; sdv <= {2{ndv}};
-    sb2 <= {2{nsb[2]}}; sb3 <= {2{nsb[3]}}; sb4 <= {2{nsb[4]}}; sb5 <= {2{nsb[5]}}; srb <= {2{nrb}};
-    sc2 <= {2{nsc[2]}}; sc3 <= {2{nsc[3]}}; sc4 <= {2{nsc[4]}}; sc5 <= {2{nsc[5]}}; src <= {2{nrc}};
+    sa2 <= {nsa_h1[2], nsa_h0[2]}; sa3 <= {nsa_h1[3], nsa_h0[3]}; sa4 <= {nsa_h1[4], nsa_h0[4]}; sa5 <= {nsa_h1[5], nsa_h0[5]}; sra <= {nra_h1, nra_h0}; sdv <= {ndv_h1, ndv_h0};
+    sb2 <= {nsb_h1[2], nsb_h0[2]}; sb3 <= {nsb_h1[3], nsb_h0[3]}; sb4 <= {nsb_h1[4], nsb_h0[4]}; sb5 <= {nsb_h1[5], nsb_h0[5]}; srb <= {nrb_h1, nrb_h0};
+    sc2 <= {nsc_h1[2], nsc_h0[2]}; sc3 <= {nsc_h1[3], nsc_h0[3]}; sc4 <= {nsc_h1[4], nsc_h0[4]}; sc5 <= {nsc_h1[5], nsc_h0[5]}; src <= {nrc_h1, nrc_h0};
   end
   (* keep *) wire [31:0] t1a, t2a, t1b, t2b, t1c, t2c;
   wire [31:0] dsv = {32{dsub}};
@@ -279,6 +289,11 @@ module bu2_rr
   end
   wire [13:0] t1ai = (m2_ri & {14{sai[2]}}) | (m3_ri & {14{sai[3]}}), t2ai = (m4_ri & {14{sai[4]}}) | (wf_wdi & {14{sai[5]}});
   wire [13:0] t1bi = (m2_ri & {14{sbi[2]}}) | (m3_ri & {14{sbi[3]}}) | d_immi, t2bi = (m4_ri & {14{sbi[4]}}) | (wf_wdi & {14{sbi[5]}});
+  // a private last LUT per register copy: two registers on one LUT make the second one take its data through the `asdata` input of its ALM (about +1 ns, tools/bu2_pack.py)
+  (* keep *) wire [2:0][13:0] iar_d, ibr_d;
+  wire [13:0] rfai = rfa_q[13:0] & {14{sra[0]}}, rfbi = rfb_q[13:0] & {14{srb[0]}};
+  assign iar_d[0] = rfai | t1ai | t2ai;  assign iar_d[1] = t2ai | rfai | t1ai;  assign iar_d[2] = t1ai | t2ai | rfai;
+  assign ibr_d[0] = rfbi | t1bi | t2bi;  assign ibr_d[1] = t2bi | rfbi | t1bi;  assign ibr_d[2] = t1bi | t2bi | rfbi;
   genvar bi;
   generate for (bi = 0; bi < 32; bi++) begin : g_by
     localparam int c = bi / 16;
@@ -302,7 +317,7 @@ module bu2_rr
     opb <= opb_n;                                                                       // DIV1: subtract (invert) when Q == M
     x_qs <= rfa_q[31];
     opc <= opc_n;       // (a conditional branch carries its target down the store data chain: the replay pc of a wrong 'not taken')
-    for (int k = 0; k < 3; k++) begin iar[k] <= (rfa_q[13:0] & {14{sra[0]}}) | t1ai | t2ai; ibr[k] <= (rfb_q[13:0] & {14{srb[0]}}) | t1bi | t2bi; end    // operand copies of the data cache index adders (one pair per RAM lane / tags)
+    for (int k = 0; k < 3; k++) begin iar[k] <= iar_d[k]; ibr[k] <= ibr_d[k]; end    // operand copies of the data cache index adders (one pair per RAM lane / tags)
     x_cin <= d_xc[XC_CIN1] | (d_xc[XC_CINT] & sr_t) | (d_xc[XC_CINNT] & ~sr_t) | dsub;       // T is final when RR reads it (the T hazard waits for the writer to leave M1)
     x_xc <= d_xc;
     if (rst) begin x_v <= 1'b0; x_st <= 1'b0; end else begin x_v <= issue; x_st <= issue & d_st; end

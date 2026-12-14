@@ -64,21 +64,19 @@ module bu2_dc (
 );
   // ---- X: the RAM index (bits 13:2) from small adders next to the RAM blocks they drive (4 lanes + tags), registered at the end of X
   (* dont_merge, preserve *) logic [4:0][13:0] ix;
-  always_ff @(posedge clk) for (int k = 0; k < 5; k++) ix[k] <= x_ia[k] + x_ib[k];
+  (* keep *) wire [4:0][13:0] ix_d;       // one adder per copy (an adder shared by two copies would leave one register on the slow asdata input)
+  assign ix_d[0] = x_ia[0] + x_ib[0]; assign ix_d[1] = x_ib[1] + x_ia[1]; assign ix_d[2] = x_ia[2] + x_ib[2]; assign ix_d[3] = x_ib[3] + x_ia[3]; assign ix_d[4] = x_ia[4] + x_ib[4];
+  always_ff @(posedge clk) for (int k = 0; k < 5; k++) ix[k] <= ix_d[k];
   logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_ld, m4_st, m4_hit; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
   // select flags of the load, registered at the end of M2 (computed from the address bits and the size)
   logic [31:0] dq; logic [15:0] tq;
   // the tag compare in two registered steps: M3: six partial equalities (each 6 LUT inputs: valid + 2 / 3 / 3 / 3 / 3 / 1 bit pairs) -> hp (registers), M4: hit = AND of the six (one LUT)
   wire [14:0] ta = m3_addr[28:14];
   (* dont_merge, preserve *) logic [1:0][5:0] hp;
-  always_ff @(posedge clk) for (int k = 0; k < 2; k++) begin
-    hp[k][0] <= tq[15] & (tq[1:0] == ta[1:0]);
-    hp[k][1] <= (tq[4:2] == ta[4:2]);
-    hp[k][2] <= (tq[7:5] == ta[7:5]);
-    hp[k][3] <= (tq[10:8] == ta[10:8]);
-    hp[k][4] <= (tq[13:11] == ta[13:11]);
-    hp[k][5] <= (tq[14] == ta[14]);
-  end
+  (* keep *) wire [1:0][5:0] hp_d;
+  assign hp_d[0] = {(tq[14] == ta[14]), (tq[13:11] == ta[13:11]), (tq[10:8] == ta[10:8]), (tq[7:5] == ta[7:5]), (tq[4:2] == ta[4:2]), tq[15] & (tq[1:0] == ta[1:0])};
+  assign hp_d[1] = {(ta[14] == tq[14]), (ta[13:11] == tq[13:11]), (ta[10:8] == tq[10:8]), (ta[7:5] == tq[7:5]), (ta[4:2] == tq[4:2]), (ta[1:0] == tq[1:0]) & tq[15]};
+  always_ff @(posedge clk) for (int k = 0; k < 2; k++) hp[k] <= hp_d[k];
   wire hit_l = &hp[1], hit_s = &hp[0];
   logic [1:0] sa_q; logic se8_q, se24_q, sew_q, sed_q, sesg_q, spass_q; logic [3:0] sg_q, sg8_q, sg16_q;
   logic [3:0] wbe_q, wbe4, stw_q, stp_q, stp3_q; logic stb_q;

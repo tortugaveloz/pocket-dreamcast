@@ -365,6 +365,13 @@ for nme in sorted(NAMES):
 decl.append('  logic b_v_2;')
 decl.append('  (* dont_merge, preserve *) logic [4:0] ' + ', '.join(sorted(n + '_2' for n in SRCN)) + ';')
 decl.append('  wire [4:0] bpn = {b_ir[11], ~b_ir[11] & ~rbk, b_ir[10:8]}, bpm = {b_ir[7], ~b_ir[7] & ~rbk, b_ir[6:4]};')
+for _i, nm in enumerate(sorted(SRCN)):
+    k = nm[3]
+    if k == 'a': t = ["({5{g_san}} & bpn)", "({5{g_sam}} & bpm)", "({5{g_sa0}} & {1'b0, ~rbk, 3'b000})", "({5{g_saB}} & {2'b00, rbk, b_ir[6:4]})", "b_spa"]
+    elif k == 'b': t = ["({5{g_sbn}} & bpn)", "({5{g_sbm}} & bpm)", "({5{g_sb0}} & {1'b0, ~rbk, 3'b000})", "({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]})", "b_spb"]
+    else: t = ["({5{g_scm}} & bpm)", "({5{g_sc0}} & {1'b0, ~rbk, 3'b000})", "({5{g_scB}} & {2'b00, rbk, b_ir[6:4]})", "b_spc"]
+    r = (_i // 3) % len(t); t = t[r:] + t[:r]
+    decl.append('  (* keep *) wire [4:0] %s_2d = %s;     // a private last LUT for every register (a LUT that feeds two registers leaves one with the slow asdata input)' % (nm, ' | '.join(t)))
 decl.append('  always_ff @(posedge clk) begin')
 decl.append("    if (rst | flush) b_v_2 <= 1'b0; else if (adv_b) b_v_2 <= b_v;")
 decl.append('    if (adv_b) begin')
@@ -372,11 +379,7 @@ for nme in sorted(NAMES):
     if nme == 'b_v': continue
     decl.append('      %s_2 <= %s;' % (nme, COMP.get(nme, nme)))
 for nm in sorted(SRCN):
-    k = nm[3]
-    if k == 'a': e = "({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]}) | b_spa"
-    elif k == 'b': e = "({5{g_sbn}} & bpn) | ({5{g_sbm}} & bpm) | ({5{g_sb0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_sbB}} & {2'b00, rbk, b_ir[6:4]}) | b_spb"
-    else: e = "({5{g_scm}} & bpm) | ({5{g_sc0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_scB}} & {2'b00, rbk, b_ir[6:4]}) | b_spc"
-    decl.append('      %s_2 <= %s;' % (nm, e))
+    decl.append('      %s_2 <= %s_2d;' % (nm, nm))
 decl.append('    end')
 decl.append('  end')
 o[C_START:C_START] = decl
