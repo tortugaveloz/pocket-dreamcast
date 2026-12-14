@@ -187,15 +187,16 @@ module bu2_top #(
   logic d_single_q, d_half_q;                                        // the data side request in flight: a single word, which half of the 64-bit beat
   wire  q_iss_fx  = dq_v & dq_fx & dd_ok & ~fx_pend;                                 // the request is issued: to the FPU window, to the on-chip registers / the RAM, to the bus
   wire  q_iss_loc = dq_v & dq_loc & ~dq_fx & dd_ok & ~loc_p;
-  wire  dq_done   = q_iss_fx | q_iss_loc | d_rd_ready;
+  wire  dq_done   = q_iss_fx | q_iss_loc | d_rd_ready; logic dq_done_q;
   always_ff @(posedge clk) begin
-    if (rst) begin rd_busy <= 1'b0; da_v <= 1'b0; dq_v <= 1'b0; ia_v <= 1'b0; end
+    if (rst) begin rd_busy <= 1'b0; da_v <= 1'b0; dq_v <= 1'b0; ia_v <= 1'b0; dq_done_q <= 1'b0; end
     else begin
       if (rd_req && rd_ready) begin rd_busy <= 1'b1; rd_own_i <= grant_i; d_single_q <= dq_single; d_half_q <= dq_addr[2]; end
       if (rd_valid && rd_last) rd_busy <= 1'b0;
       if (i_rd_req & ~ia_v) ia_v <= 1'b1; else if (grant_i & rd_ready) ia_v <= 1'b0;
       if (dd_req & ~da_v) da_v <= 1'b1; else if (da_mv) da_v <= 1'b0;
-      if (da_mv) dq_v <= 1'b1; else if (dq_done) dq_v <= 1'b0;
+      if (da_mv) dq_v <= 1'b1; else if (dq_done_q) dq_v <= 1'b0;                     // (cleared one clock after the issue: the busy / pending flags it set block a second issue meanwhile)
+      dq_done_q <= dq_done;
     end
     if (i_rd_req & ~ia_v) ia_addr <= i_rd_addr;
     if (dd_req & ~da_v) begin da_addr <= dd_addr; da_single <= dd_single; end

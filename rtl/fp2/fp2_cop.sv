@@ -169,7 +169,8 @@ module fp2_cop (
   logic [4:0] d2_fn, d2_fm; logic [1:0] d2_fvn, d2_fvm; logic [31:0] d2_d; logic [2:0] d2_fc; logic d2_rn, d2_rm, d2_r0, d2_wn, d2_ru, d2_wu, d2_mac; logic [2:0] d2_ws; logic [19:0] d2_ri;
   logic d2_fma, d2_flt; logic d2_ov; logic [1:0] d2_vx; logic d2_old;                  // d2_old: D2 has held the micro-op for a clock (the scoreboard look-up of the FPU is registered)
   // two-phase hand-offs (the decision is a register; the act, a clock later, is one AND of registers: nothing else can take D2 in between)
-  logic d2_ld;
+  logic d2_ld; logic d2_chg;                                                 // the issue register holds an FRCHG / FSCHG
+  always_ff @(posedge clk) d2_chg <= (d2_fop == F_SCHG) | (d2_fop == F_RCHG);
   logic d2_cq, d2_cp, d2_cx, d2_cd, d2_uf; logic [3:0] d2_wsh; logic [15:0] d2_hm;                 // the issue register's class, write slot and hazard mask in the forms the FPU's issue decision wants
   function automatic logic [15:0] hmask(input logic rn, input logic rm, input logic r0, input logic [3:0] fn, input logic [3:0] fm);
     for (int k = 0; k < 16; k++) hmask[k] = (rn & (fn == 4'(k))) | (rm & (fm == 4'(k))) | (r0 & (k == 0));
@@ -233,11 +234,11 @@ module fp2_cop (
     g_ov <= d2_ov;
     ld_vv[0] <= i_iss & (d2_fop == F_LD) & ~rst; ld_fd[0] <= d2_fn; ld_dd[0] <= d2_d;
     ld_vv[1] <= ld_vv[0]; ld_fd[1] <= ld_fd[0]; ld_dd[1] <= ld_dd[0];
-    blk_z <= ~rst & ~((i_iss & ((d2_fop == F_SCHG) | (d2_fop == F_RCHG))) | fpscr_wr_i) & (blk[1] == 1'b0);
+    blk_z <= ~rst & ~((i_iss & d2_chg) | fpscr_wr_i) & (blk[1] == 1'b0);
     if (rst) begin blk <= 2'd0; qq <= 3'd0; end
     else begin
       if (blk != 2'd0) blk <= blk - 2'd1;
-      if (i_iss & ((d2_fop == F_SCHG) | (d2_fop == F_RCHG))) blk <= 2'd3;
+      if (i_iss & d2_chg) blk <= 2'd3;
       if (fpscr_wr_i) blk <= 2'd3;
       if (e_v | busy_q | fpu_tpend | t_we | d2_v | ctl_go | fpscr_wr | fpul_wr) qq <= 3'd0;
       else if (qq != 3'd7) qq <= qq + 3'd1;
