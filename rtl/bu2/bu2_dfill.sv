@@ -4,7 +4,7 @@
 // (then the line stays invalid and the next access fills it again). The state is one-hot (one register per state: no decode in front of the enables).
 module bu2_dfill (
   input  logic        clk, rst,
-  input  logic        miss_q, miss_inv, output logic ocb_acc, input logic [31:0] miss_addr,   // miss_inv: not a line fill, only the invalidation of the tag of the index (OCBI / OCBP); ocb_acc: such a request was accepted
+  input  logic        miss_q, miss_inv, input logic [31:0] miss_addr,   // miss_inv: not a line fill, only the invalidation of the tag of the index (OCBI / OCBP); 
          // a load missed (registers: its address; only the line matters)
   input  logic        st_v, input logic [31:0] st_addr,           // the stores that go to memory (dirty check)
   input  logic        wb_empty,                                   // the write buffer is empty (a line is read only after the stores in front of it have been written)
@@ -20,7 +20,7 @@ module bu2_dfill (
   logic [31:0] wd_q; logic [11:0] wa_q; logic wv_q;
   logic st_eq_hi, st_eq_lo, st_v1, st_hit_line;                    // the dirty compare in two registered steps
   assign busy = ~s[I];
-  logic inv_r; assign ocb_acc = s[I] & miss_q & miss_inv;
+  logic inv_r; wire ocb_acc = s[I] & miss_q & miss_inv;
   assign dd_req = s[Q] & wb_empty;
   assign dd_addr = {3'b000, ltag, lidx, 5'd0};
   logic fwq; (* dont_merge, preserve *) logic [3:0] fwc; assign f_dwe = fwq; assign f_dwe_c = fwc;                                   // (a register: the clock in which a word is written into the array; fan-out of the write multiplexers of the four lanes)

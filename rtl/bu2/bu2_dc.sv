@@ -43,7 +43,6 @@ module bu2_dc (
   input  logic        wb_full,                   // the write buffer is full: a store of M4 is replayed (no array write)
   input  logic        sq,                        // squash: the micro-ops behind a load that missed are cancelled
   input  logic        x_ld, x_st, x_cop,         // the micro-op in X; x_cop: a cache maintenance micro-op (OCBI / OCBP: a store that writes nothing, it invalidates the line of its address)
-  input  logic        ocb_acc, ocb_clr,          // the fill FSM accepted an invalidate request (token set); an event of any kind (token cleared)
   input  logic [4:0][13:0] x_ia, x_ib,           // copies of the low 14 bits of its operands (address = a + b), one pair per RAM lane / tags
   input  logic [31:0] x_wdata,                   // the store data
   input  logic [1:0]  x_size,
@@ -68,7 +67,7 @@ module bu2_dc (
   (* keep *) wire [4:0][13:0] ix_d;       // one adder per copy (an adder shared by two copies would leave one register on the slow asdata input)
   assign ix_d[0] = x_ia[0] + x_ib[0]; assign ix_d[1] = x_ib[1] + x_ia[1]; assign ix_d[2] = x_ia[2] + x_ib[2]; assign ix_d[3] = x_ib[3] + x_ia[3]; assign ix_d[4] = x_ia[4] + x_ib[4];
   always_ff @(posedge clk) for (int k = 0; k < 5; k++) ix[k] <= ix_d[k];
-  logic m1_cop, m2_cop, m3_cop, tok; logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_ld, m4_st, m4_hit; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
+  logic m1_cop, m2_cop, m3_cop; logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_ld, m4_st, m4_hit; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
   // select flags of the load, registered at the end of M2 (computed from the address bits and the size)
   logic [31:0] dq; logic [15:0] tq;
   // the tag compare in two registered steps: M3: six partial equalities (each 6 LUT inputs: valid + 2 / 3 / 3 / 3 / 3 / 1 bit pairs) -> hp (registers), M4: hit = AND of the six (one LUT)
@@ -104,11 +103,10 @@ module bu2_dc (
     for (int j = 0; j < 4; j++) stp_q[j] <= m2_st & ~m2_cop & (m2_sz == 2'd2 ? 1'b1 : (m2_sz == 2'd1 ? (m2_addr[1] ? (j >= 2) : (j < 2)) : (m2_addr[1:0] == j[1:0])));      // lanes the store of M2 writes (registered for M3)
     stp3_q <= stp_q & {4{~sq}};
     for (int j = 0; j < 4; j++) stw_q[j] <= stp3_q[j] & hit_s & ~sq & ~wb_full & ~fv4;       // the store (in M4: committed) hits: it writes lane j in M5 (a register); the tag compare is in two registered steps
-    // cache maintenance (OCBI / OCBP): the micro-op raises an event in M4 (replay of itself, like a store that finds the write buffer full) unless the token is set; the event also asks the fill FSM to invalidate
-    // the line of its index (no compare: a write-through cache holds no dirty data, dropping another line is harmless); when the FSM accepted (ocb_acc) the token is set, the replayed micro-op consumes it and passes.
-    // Any event clears the token (a request that was accepted for a micro-op that never replays must not let the next one pass).
-    oc_ev <= m3_cop & ~tok & ~sq;
-    tok <= ocb_acc | (tok & ~(ocb_clr | (m3_cop & ~sq)));
+    // cache maintenance (OCBI / OCBP): when the line of the index is valid (tq[15], in M3) the micro-op raises an event in M4 (replay of itself, like a store that finds the write buffer full) and asks the
+    // fill FSM to invalidate the tag of its index (no compare: a write-through cache holds no dirty data, dropping another line is harmless). The replay finds the entry invalid and passes. When the FSM is busy
+    // the request is not accepted and the micro-op replays again, like a load that misses.
+    oc_ev <= m3_cop & tq[15] & ~sq;
     stb_q <= m4_st;                                                           // the array write port may be used by a store in M5 (conservative: any store of M4)
   end
   wire a31 = m1_addr_in[31]; wire sqa = (m1_addr_in[31:26] == 6'b111000);
