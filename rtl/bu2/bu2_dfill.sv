@@ -13,16 +13,18 @@ module bu2_dfill (
   output logic        f_twe, output logic [8:0] f_twa, output logic [15:0] f_twd,
   output logic        busy
 );
-  typedef enum logic [3:0] {S_IDLE, S_REQ, S_FILL, S_INV, S_WR, S_SET, S_SET2, S_TAG} st_t;
+  typedef enum logic [4:0] {S_IDLE, S_REQ, S_FILL, S_INV, S_INV2, S_WR, S_SET, S_SET2, S_TAG, S_W1, S_W2, S_W3, S_W4, S_W5} st_t;
   st_t st;
   logic [31:0] lw [0:7]; logic [7:0] wsel, rsel; logic [8:0] lidx; logic [14:0] ltag; logic [3:0] sent; logic dirty;
   logic [31:0] wd_q; logic [11:0] wa_q; logic wv_q;
+  logic st_eq_hi, st_eq_lo, st_v1, st_hit_line;                    // the dirty compare in two registered steps
   assign busy = (st != S_IDLE);
   assign dd_req = (st == S_REQ) & wb_empty;
   assign dd_addr = {3'b000, ltag, lidx, 5'd0};
   assign f_dwe = wv_q & ~store_busy;
   assign f_dwa = wa_q; assign f_dwd = wd_q;
-  assign f_twe = (st == S_INV) | (st == S_TAG);
+  wire  watch = (st == S_W1) | (st == S_W2) | (st == S_W3) | (st == S_W4) | (st == S_W5);
+  assign f_twe = (st == S_INV) | (st == S_TAG) | (watch & st_hit_line);          // (watch: a store whose tag read came before the tag was set valid and that reached the write path after the dirty check: the line is invalidated again)
   assign f_twa = lidx;
   assign f_twd = (st == S_TAG) ? {~dirty, ltag} : 16'd0;
   wire  accept = ~wv_q | f_dwe;                                    // the write register is free (or is written now)
@@ -34,7 +36,6 @@ module bu2_dfill (
   end endgenerate
   logic [31:0] rd;
   always_comb begin rd = '0; for (int k = 0; k < 8; k++) rd |= {32{rsel[k]}} & lw[k]; end
-  logic st_eq_hi, st_eq_lo, st_v1, st_hit_line;                    // the dirty compare in two registered steps
   always_ff @(posedge clk) begin st_eq_hi <= (st_addr[28:14] == ltag); st_eq_lo <= (st_addr[13:5] == lidx); st_v1 <= st_v; end
   always_ff @(posedge clk) st_hit_line <= st_v1 & st_eq_hi & st_eq_lo;
   // control: only the state, the write valid and the dirty flag are reset; the data path registers (index, tag, word selects, counters, write register) are not
@@ -46,7 +47,8 @@ module bu2_dfill (
         S_IDLE: if (miss_q) begin dirty <= 1'b0; st <= S_REQ; end
         S_REQ:  if (dd_ready && wb_empty) st <= S_FILL;
         S_FILL: if (dv_q & dl_q) st <= S_INV;
-        S_INV:  st <= S_WR;
+        S_INV:  st <= S_INV2;                                 // (a store that read the old tag may still write the array two clocks later: the first fill word waits for it)
+        S_INV2: st <= S_WR;
         S_WR:   begin
           if (f_dwe) wv_q <= 1'b0;
           if (accept && sent != 4'd8) wv_q <= 1'b1;
@@ -54,7 +56,12 @@ module bu2_dfill (
         end
         S_SET:  st <= S_SET2;
         S_SET2: st <= S_TAG;                                  // (one clock for the dirty compare of a store of the last moment)
-        S_TAG:  st <= S_IDLE;
+        S_TAG:  st <= S_W1;
+        S_W1:   st <= st_hit_line ? S_IDLE : S_W2;
+        S_W2:   st <= st_hit_line ? S_IDLE : S_W3;
+        S_W3:   st <= st_hit_line ? S_IDLE : S_W4;
+        S_W4:   st <= st_hit_line ? S_IDLE : S_W5;
+        S_W5:   st <= S_IDLE;
         default: st <= S_IDLE;
       endcase
     end

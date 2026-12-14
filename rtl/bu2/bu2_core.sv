@@ -38,7 +38,7 @@ module bu2_core
   logic [4:0][13:0] x_ia, x_ib;
   logic wb_full, wb_empty;
   logic [2:0] m3_missc; logic m3_miss, st_busy, miss_q, sq; logic [31:0] m4_addr; logic f_dwe, f_twe, dc_busy; logic [11:0] f_dwa; logic [31:0] f_dwd; logic [8:0] f_twa; logic [15:0] f_twd;
-  logic st_v, st_hit; logic [31:0] st_addr, st_data; logic [1:0] st_size;
+  logic st_v, m1_st; logic [31:0] st_addr, st_data; logic [1:0] st_size;
   (* dont_merge, preserve *) logic [6:0] miss_c;                                   // copies of miss_q (squash: about 60 loads): [0] RR, [1] RR flags / redirect, [2] cache + T, [3] fill
   wire ser_ev = m4_ser & ~sq;                                                  // a serializing micro-op (SR write) is in M4: squash behind it, refetch at the next instruction
   // exceptions: a faulting micro-op in M4 (illegal / privileged instruction, TRAPA, illegal in a delay slot): squash behind it like behind a load that missed, set SR (MD RB BL),
@@ -64,7 +64,7 @@ module bu2_core
   always_ff @(posedge clk) begin miss_c[3:0] <= {4{(m3_missc[0] | st_rep | ser_ev | exc_ev) & ~miss_c[3] & ~rst}}; miss_c[6:4] <= {3{(m3_missc[1] | st_rep | ser_ev | exc_ev) & ~miss_c[3] & ~rst}}; end
   assign miss_q = miss_c[3]; assign sq = miss_c[0];
   bu2_dc dc (.md(sr_md), .ae_r, .ae_w, .fv4(m4_fv), .mul_lo, .mul_hi, .mul_sl, .mul_sh, .clk, .rst(rst_c[3]), .wb_full, .sq(miss_c[2]), .x_ld(x_ldv), .x_st, .x_ia, .x_ib, .x_wdata(opc), .x_size(x_sz), .m1_addr_in(m1_s), .m3_r(m3_r_o), .m4_nx, .sx_sgn, .sx8_q4, .sx16_q4,
-             .f_dwe, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .m3_miss, .m3_missc, .m4_st_busy(st_busy), .m4_addr_o(m4_addr), .st_v, .st_hit, .st_addr, .st_data, .st_size);
+             .f_dwe, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .m3_miss, .m3_missc, .m4_st_busy(st_busy), .m4_addr_o(m4_addr), .st_v, .m1_st_o(m1_st), .st_addr, .st_data, .st_size);
   bu2_dfill fill (.clk, .rst(rst_c[3]), .miss_q(m3_missc[2] & ~miss_c[3] & ~m4_fv), .miss_addr(m4_addr), .st_v(st_v & ~sq), .st_addr, .wb_empty, .store_busy(st_busy), .dd_req, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
                   .f_dwe, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .busy(dc_busy));
   bu2_wb wbuf (.clk, .rst(rst_c[3]), .push(st_v & ~sq & ~wb_full & ~m4_fv), .p_addr(st_addr), .p_data(st_data), .p_size(st_size), .full(wb_full), .empty(wb_empty), .wr_req, .wr_addr, .wr_data, .wr_size, .wr_ready);     // write-through: every store goes to memory through the write buffer (M4)

@@ -8,7 +8,7 @@ module bu2_dec (
                   // SR.MD & SR.RB: the banked registers R0-R7 are the second bank
   input  logic flush,               // registered: clears the valid bits
   input  logic [15:0] ir, input logic ir_v,
-  input  logic        d_w0, d_wt, x_wt, input logic [4:0] d_w0i,   // the micro-ops in RR / X
+  input  logic        d_w0, d_wt, x_wt, m1_st, input logic [4:0] d_w0i,   // the micro-ops in RR / X
   output logic        u_v,
   output logic [4:0]  u_ra, u_rb, u_w0i,
   output logic        u_uc, u_st, u_adjc, u_m1c,
@@ -1071,8 +1071,8 @@ module bu2_dec (
       u_adja <= a1; u_m1a <= a2 & ~a1; u_m2a <= a3 & ~a2 & ~a1; u_m3a <= a4 & ~a3 & ~a2 & ~a1;   // (a load producer sets the flag too: the wait moves it to M3)
       u_adjb <= b1; u_m1b <= b2 & ~b1; u_m2b <= b3 & ~b2 & ~b1; u_m3b <= b4 & ~b3 & ~b2 & ~b1;   // (a load producer sets the flag too: the wait moves it to M3)
       u_adjc <= c1; u_m1c <= c2 & ~c1; u_m2c <= c3 & ~c2 & ~c1; u_m3c <= c4 & ~c3 & ~c2 & ~c1;   // (a load producer sets the flag too: the wait moves it to M3)
-      u_pw5 <= any1 | (u_wt & b_v_2 & g_rt_2); u_pw4 <= 1'b0; u_pw3 <= u_st & b_v_2 & g_ld_2;                      // (T is written at the end of M4 like a register; a load behind a store: the array is written at the end of M4)
-      u_rw4 <= any2 | (d_wt & b_v_2 & g_rt_2); u_rw3 <= any3 | (x_wt & b_v_2 & g_rt_2); u_rw2 <= any4 | (m1_wt & b_v_2 & g_rt_2) | (d_st & b_v_2 & g_ld_2); u_rw1 <= any5 | (m2_wt & b_v_2 & g_rt_2) | (x_st & b_v_2 & g_ld_2);
+      u_pw5 <= any1 | (u_wt & b_v_2 & g_rt_2); u_pw4 <= u_st & b_v_2 & g_ld_2; u_pw3 <= 1'b0;                      // (T is written at the end of M4 like a register; a load behind a store: the array is written at the end of M4)
+      u_rw4 <= any2 | (d_wt & b_v_2 & g_rt_2); u_rw3 <= any3 | (x_wt & b_v_2 & g_rt_2) | (d_st & b_v_2 & g_ld_2); u_rw2 <= any4 | (m1_wt & b_v_2 & g_rt_2) | (x_st & b_v_2 & g_ld_2); u_rw1 <= any5 | (m2_wt & b_v_2 & g_rt_2) | (m1_st & b_v_2 & g_ld_2);
     end else begin u_m1a <= 1'b0; u_m1b <= 1'b0; u_m1c <= 1'b0; u_m2a <= u_m1a; u_m2b <= u_m1b; u_m2c <= u_m1c; u_m3a <= u_m2a; u_m3b <= u_m2b; u_m3c <= u_m2c; u_rw1 <= u_rw2; u_rw2 <= u_rw3; u_rw3 <= u_rw4; u_rw4 <= 1'b0; end     // (the front waits: the producers in front move on)
   end
   always_ff @(posedge clk) if (adv_cd && u_seq) begin
