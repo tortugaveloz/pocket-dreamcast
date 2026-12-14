@@ -63,7 +63,8 @@ module bu2_top #(
 `ifdef BU2_DBG
   logic        d_ret, d_redir; logic [31:0] d_pc, d_rpc, d_pr0, d_snr, d_snw, d_a, d_b, d_u; logic [5:0] d_fl;
 `endif
-  bu2_core #(.RESET_PC(32'hA0000000), .RESET_MD(1'b1), .RESET_RB(1'b1), .RESET_BL(1'b1)) core (.clk, .rst,
+  (* dont_merge, preserve *) logic rst_core = 1'b1; always_ff @(posedge clk) rst_core <= ~rst_n | ~man_rst_n;           // (the core's own copy of the reset)
+  bu2_core #(.RESET_PC(32'hA0000000), .RESET_MD(1'b1), .RESET_RB(1'b1), .RESET_BL(1'b1)) core (.clk, .rst(rst_core),
     .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_ready(i_rd_ready), .rd_valid(i_rd_valid), .rd_data, .rd_last(i_rd_last),
     .wb_we(wb_we_u), .wb_wi(wb_wi_u), .wb_wd(wb_wd_u),
     .dd_req, .dd_single, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
@@ -161,22 +162,13 @@ module bu2_top #(
   wire         dd_ok = wr_idle;                                                       // the core's earlier writes have all left the write stages
   logic        loc_p, loc_ora; logic [31:0] loc_d;
   logic [31:0] creg_rd;
-  always_comb begin
-    creg_rd = 32'd0;
-    if (dq_pg) case (dq_addr[7:2])
-      6'h03: creg_rd = tea;
-      6'h07: creg_rd = ccr;
-      6'h08: creg_rd = {22'd0, tra, 2'b00};
-      6'h09: creg_rd = {20'd0, expevt};
-      6'h0A: creg_rd = {20'd0, intevt};
-      6'h0E: creg_rd = {27'd0, qacr0, 2'd0};
-      6'h0F: creg_rd = {27'd0, qacr1, 2'd0};
-      default: creg_rd = 32'd0;
-    endcase
-  end
+  logic [6:0] dq_cs;                                                                  // which on-chip register the request reads (one-hot, registered with the flags)
+  assign creg_rd = ({32{dq_cs[0]}} & tea) | ({32{dq_cs[1]}} & ccr) | ({32{dq_cs[2]}} & {22'd0, tra, 2'b00}) | ({32{dq_cs[3]}} & {20'd0, expevt}) | ({32{dq_cs[4]}} & {20'd0, intevt})
+                 | ({32{dq_cs[5]}} & {27'd0, qacr0, 2'd0}) | ({32{dq_cs[6]}} & {27'd0, qacr1, 2'd0});
   // ---------------------------------------------------------------- read arbiter (as sh4_top): the data side's request is the stage-2 register
   logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid; logic [28:0] d_rd_addr;
-  assign d_rd_req   = dq_v & dq_rd & dd_ok;
+  logic cand_d; always_ff @(posedge clk) cand_d <= dq_v & dq_rd & dd_ok & ~rst;          // (one clock stale: harmless, the request in flight keeps rd_busy up until it is answered)
+  assign d_rd_req   = cand_d;
   assign d_rd_addr  = dq_addr[28:0];
   assign d_rd_burst = ~dq_single;
   logic rd_busy, rd_own_i, grant_d, grant_i;
@@ -214,6 +206,7 @@ module bu2_top #(
       dq_loc <= (da_single & (da_addr[31:29] == 3'b111) & ~(da_addr[31:23] == 9'h1FF)) | (da_single & (da_addr[31:26] == 6'b011111) & ccr[5]);
       dq_rd  <= ~((da_single & (da_addr[31:29] == 3'b111) & ~(da_addr[31:23] == 9'h1FF)) | (da_single & (da_addr[31:26] == 6'b011111) & ccr[5]));
       dq_pg  <= (da_addr[31:16] == 16'hFF00);
+      dq_cs  <= {7{da_addr[31:16] == 16'hFF00}} & {da_addr[7:2] == 6'h0F, da_addr[7:2] == 6'h0E, da_addr[7:2] == 6'h0A, da_addr[7:2] == 6'h09, da_addr[7:2] == 6'h08, da_addr[7:2] == 6'h07, da_addr[7:2] == 6'h03};
       dq_oi  <= {ccr[7] ? da_addr[25] : da_addr[13], da_addr[11:2]};
     end
   end
@@ -255,7 +248,7 @@ module bu2_top #(
   wire  w_p4   = f_p4;
   wire  w_ora  = f_ora;
   wire  w_loc  = f_loc;                                                                       // consumed here (store queue, registers, dropped)
-  logic sq_busy, sq_sel; logic [1:0] sq_kk; logic [28:5] sq_dest; logic [255:0] sq_sh;
+  logic sq_busy, sq_sel, sq_pre; logic [1:0] sq_kk; logic [28:5] sq_dest; logic [255:0] sq_sh;
   // store queue storage: two queues of eight words, written by byte; a PREF copies the selected queue into a shift register that leaves as four beats
   logic [31:0] sq_m [0:15];
   wire [3:0] w_bem = f_bem;
@@ -284,7 +277,7 @@ module bu2_top #(
   assign ext_all = 1'b1; assign ext_idx = 9'd0; assign ext_v = 1'b0;
   assign c_wr_ready = ~sq_busy & (f_lp | wr_ready);
   always_ff @(posedge clk) begin
-    if (rst) begin sq_busy <= 1'b0; sq_kk <= 2'd0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; oci_p <= 1'b0; end
+    if (rst) begin sq_busy <= 1'b0; sq_pre <= 1'b0; sq_kk <= 2'd0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; oci_p <= 1'b0; end
     else begin
       if (k_wr_req & c_wr_ready & f_ccrw) begin
         case (c_wr_addr[7:2])
@@ -294,9 +287,12 @@ module bu2_top #(
           default: ;
         endcase
       end
-      if (!sq_busy) begin
-        if (pref_sq) begin sq_sel <= c_wr_addr[5]; sq_dest <= {(c_wr_addr[5] ? qacr1 : qacr0), c_wr_addr[25:5]}; sq_busy <= 1'b1; sq_kk <= 2'd0;
-          sq_sh <= c_wr_addr[5] ? {sq_m[15], sq_m[14], sq_m[13], sq_m[12], sq_m[11], sq_m[10], sq_m[9], sq_m[8]} : {sq_m[7], sq_m[6], sq_m[5], sq_m[4], sq_m[3], sq_m[2], sq_m[1], sq_m[0]}; end
+      sq_pre <= 1'b0;
+      if (sq_pre) begin                                                               // (the queue is copied into the shift register one clock after the PREF was consumed)
+        sq_busy <= 1'b1; sq_kk <= 2'd0;
+        sq_sh <= sq_sel ? {sq_m[15], sq_m[14], sq_m[13], sq_m[12], sq_m[11], sq_m[10], sq_m[9], sq_m[8]} : {sq_m[7], sq_m[6], sq_m[5], sq_m[4], sq_m[3], sq_m[2], sq_m[1], sq_m[0]};
+      end else if (!sq_busy) begin
+        if (pref_sq) begin sq_sel <= c_wr_addr[5]; sq_dest <= {(c_wr_addr[5] ? qacr1 : qacr0), c_wr_addr[25:5]}; sq_pre <= 1'b1; end
       end else if (wr_ready) begin
         sq_kk <= sq_kk + 2'd1; sq_sh <= {64'd0, sq_sh[255:64]};
         if (sq_kk == 2'd3) sq_busy <= 1'b0;

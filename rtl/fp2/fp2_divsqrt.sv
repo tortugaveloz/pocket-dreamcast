@@ -29,24 +29,26 @@ module fp2_divsqrt
   endfunction
   logic [2:0] ka_q, kb_q; logic sq_c, sg_c, s_q, cls_p, sq, rm_r;
   logic [1:0] sp_c; logic [5:0] sp_fl;
+  // the operand classes as flags (registers, one clock after the kinds: state P3), the special case from the flags
+  logic k4, k3, k5, k00, a2, b2, b0, a0, a4, a3, a5;
   always_comb begin
     sp_c = 2'd0; sp_fl = 6'd0;
     if (!sq_c) begin
-      if (ka_q == 3'd4 || kb_q == 3'd4) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
-      else if (ka_q == 3'd3 || kb_q == 3'd3) sp_c = 2'd1;
-      else if (ka_q == 3'd5 || kb_q == 3'd5) begin sp_c = 2'd3; sp_fl[FE] = 1'b1; end
-      else if ((ka_q == 3'd0 && kb_q == 3'd0) || (ka_q == 3'd2 && kb_q == 3'd2)) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
-      else if (ka_q == 3'd2) sp_c = 2'd2;
-      else if (kb_q == 3'd2) sp_c = 2'd3;
-      else if (kb_q == 3'd0) begin sp_c = 2'd2; sp_fl[FZ] = 1'b1; end
-      else if (ka_q == 3'd0) sp_c = 2'd3;
+      if (k4) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
+      else if (k3) sp_c = 2'd1;
+      else if (k5) begin sp_c = 2'd3; sp_fl[FE] = 1'b1; end
+      else if (k00) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
+      else if (a2) sp_c = 2'd2;
+      else if (b2) sp_c = 2'd3;
+      else if (b0) begin sp_c = 2'd2; sp_fl[FZ] = 1'b1; end
+      else if (a0) sp_c = 2'd3;
     end else begin
-      if (ka_q == 3'd4) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
-      else if (ka_q == 3'd3) sp_c = 2'd1;
-      else if (ka_q == 3'd5) begin sp_c = 2'd3; sp_fl[FE] = 1'b1; end
-      else if (ka_q == 3'd0) sp_c = 2'd3;                           // sqrt(+-0) = +-0
+      if (a4) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
+      else if (a3) sp_c = 2'd1;
+      else if (a5) begin sp_c = 2'd3; sp_fl[FE] = 1'b1; end
+      else if (a0) sp_c = 2'd3;                           // sqrt(+-0) = +-0
       else if (sg_c) begin sp_c = 2'd1; sp_fl[FV] = 1'b1; end
-      else if (ka_q == 3'd2) sp_c = 2'd2;                           // sqrt(+inf)
+      else if (a2) sp_c = 2'd2;                           // sqrt(+inf)
     end
   end
   logic [1:0]  spc; logic [5:0] spf; logic spc_v;
@@ -103,6 +105,9 @@ module fp2_divsqrt
       end
       P2: begin
         ka_q <= kind_f(fa1, dn1); kb_q <= kind_f(fb1, dn1);
+        k4 <= (kind_f(fa1, dn1) == 3'd4) | (kind_f(fb1, dn1) == 3'd4); k3 <= (kind_f(fa1, dn1) == 3'd3) | (kind_f(fb1, dn1) == 3'd3); k5 <= (kind_f(fa1, dn1) == 3'd5) | (kind_f(fb1, dn1) == 3'd5);
+        k00 <= ((kind_f(fa1, dn1) == 3'd0) & (kind_f(fb1, dn1) == 3'd0)) | ((kind_f(fa1, dn1) == 3'd2) & (kind_f(fb1, dn1) == 3'd2));
+        a2 <= (kind_f(fa1, dn1) == 3'd2); b2 <= (kind_f(fb1, dn1) == 3'd2); b0 <= (kind_f(fb1, dn1) == 3'd0); a0 <= (kind_f(fa1, dn1) == 3'd0); a4 <= (kind_f(fa1, dn1) == 3'd4); a3 <= (kind_f(fa1, dn1) == 3'd3); a5 <= (kind_f(fa1, dn1) == 3'd5);
         ex_r <= sq ? $signed(ex_t) : $signed(ex_t) - $signed({2'b00, ib[30:23]});
         rad <= {rad[23:0], 2'b00};
         q <= 27'd0;
