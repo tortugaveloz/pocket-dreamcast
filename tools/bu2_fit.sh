@@ -29,10 +29,25 @@ one() {
     echo 'set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS ON'; echo 'set_global_assignment -name OPTIMIZE_HOLD_TIMING "ALL PATHS"'; echo 'set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF'; echo "set_global_assignment -name NUM_PARALLEL_PROCESSORS ${NPROC:-4}"
   } > p.qsf
   [ -n "$BU2_QSF" ] && cat $BU2_QSF >> p.qsf
+  # BU2_PART=1: design partitions core_part (u|core) and cop_part (u|g_fpw.g_cop2.fpw) of the whole design (bu2_top); BU2_IMPORT="core_part=<qxp> cop_part=<qxp>": imported (placement and routing kept);
+  # BU2_EXPORT="core_part cop_part": the partitions' post-fit netlists go to $QXPDIR/<tag>_s<seed>_<partition>.qxp (a later fit can import them)
+  if [ -n "$BU2_PART" ]; then
+    echo 'set_instance_assignment -name PARTITION_HIERARCHY core_part -to "u|core" -section_id core_part' >> p.qsf
+    echo 'set_instance_assignment -name PARTITION_HIERARCHY cop_part -to "u|g_fpw.g_cop2.fpw" -section_id cop_part' >> p.qsf
+    for im in $BU2_IMPORT; do pn=${im%%=*}; pf=${im#*=}; cp $pf ./$pn.qxp; echo "set_global_assignment -name PARTITION_IMPORT_FILE $pn.qxp -section_id $pn" >> p.qsf
+      echo "set_global_assignment -name PARTITION_IMPORT_EXISTING_ASSIGNMENTS REPLACE_CONFLICTING -section_id $pn" >> p.qsf; echo "set_global_assignment -name PARTITION_IMPORT_PROMOTE_ASSIGNMENTS ON -section_id $pn" >> p.qsf; done
+  fi
   echo 'PROJECT_REVISION = "p"' > p.qpf
   printf "create_clock -name clk -period ${BU2_FIT_PERIOD:-$per} [get_ports clk]\n" > p.sdc; [ -n "$BU2_SDC" ] && cat $BU2_SDC >> p.sdc; printf "derive_clock_uncertainty\n" >> p.sdc     # (BU2_SDC: extra constraints, e.g. a generated clock)
   # (BU2_FIT_PERIOD: the clock the fitter works against; the analysis below is done with $per: an over-constrained fit)
   $Q/quartus_map p > syn.log 2>&1 || { grep "Error (" syn.log | head -5 > $OUT/s$seed.err; echo "$tag s$seed MAP FAILED"; return; }
+  if [ -n "$BU2_PART" ]; then
+    $Q/quartus_cdb p --merge > merge.log 2>&1 || { grep "Error (" merge.log | head -3 > $OUT/s$seed.err; echo "$tag s$seed MERGE FAILED"; return; }
+    if [ -n "$BU2_IMPORT" ]; then
+      $Q/quartus_cdb p --incremental_compilation_import > imp.log 2>&1 || { grep "Error (" imp.log | head -3 > $OUT/s$seed.err; echo "$tag s$seed IMPORT FAILED"; return; }
+      $Q/quartus_cdb p --merge > merge2.log 2>&1 || { echo "$tag s$seed MERGE2 FAILED"; return; }     # (the netlist types the import sets only take effect after a second merge)
+    fi
+  fi
   $Q/quartus_fit p > fit.log 2>&1 || { grep "Error (" fit.log | head -3 > $OUT/s$seed.err; echo "$tag s$seed FIT FAILED"; return; }
   if [ -n "$BU2_FIT_PERIOD" ]; then printf "create_clock -name clk -period $per [get_ports clk]\n" > p.sdc; [ -n "$BU2_SDC" ] && cat $BU2_SDC >> p.sdc; printf "derive_clock_uncertainty\n" >> p.sdc; fi
   cat > rep.tcl <<'EOT'
@@ -51,6 +66,12 @@ foreach m {slow fast} {
     foreach_in_collection p $h { set hs [get_path_info $p -slack] }
     puts "COND $c setup $ss hold $hs"
     if {$hs != "n/a" && $hs < 0.05} { report_timing -hold -npaths 4 -nworst 1 -detail summary -panel_name "h$m" -file hold_${m}_[string map {" " _} $c].txt }
+    if {$m == "slow" && [info exists ::env(BU2_PART)] && $::env(BU2_PART) != ""} {
+      foreach {nm pat} {core *bu2_core:core|* cop *fp2_cop*} {
+        set pp [get_timing_paths -setup -npaths 1 -from [get_registers $pat] -to [get_registers $pat]]
+        foreach_in_collection q $pp { puts "PART $c $nm [get_path_info $q -slack]" }
+      }
+    }
     if {$m == "slow" && [string match "*slow*85c*" $c]} {
       report_timing -setup -npaths 3000 -nworst 1 -detail summary -panel_name "s85" -file paths85.txt
     }
@@ -64,11 +85,13 @@ foreach m {slow fast} {
 EOT
   $Q/quartus_sta -t rep.tcl > sta.log 2>&1
   $Q/quartus_sta p > sta2.log 2>&1
+  pcore=$(grep '^PART .* core ' sta.log | awk '{print $4}' | sort -g | head -1); pcop=$(grep '^PART .* cop ' sta.log | awk '{print $4}' | sort -g | head -1)
+  if [ -n "$BU2_EXPORT" ]; then mkdir -p ${QXPDIR:-$S/qxp}; for pn in $BU2_EXPORT; do $Q/quartus_cdb p --incremental_compilation_export=${QXPDIR:-$S/qxp}/${tag}_s${seed}_$pn.qxp --incremental_compilation_export_partition_name=$pn --incremental_compilation_export_post_fit=on --incremental_compilation_export_routing=on > exp_$pn.log 2>&1; done; fi
   alm=$(grep -h "Logic utilization" out/p.fit.summary | sed 's/.*: *//; s/ .*//'); m10=$(grep -h "Total RAM Blocks" out/p.fit.summary | sed 's/.*: *//; s/ .*//'); dsp=$(grep -h "Total DSP Blocks" out/p.fit.summary | sed 's/.*: *//; s/ .*//')
   mp=$(grep -hi "worst-case minimum pulse width slack" sta2.log | grep -oE -- "-?[0-9]+\.[0-9]+$" | sort -g | head -1)
   s85=$(grep "^COND .*slow_1100mv_85c" sta.log | awk '{print $4}' | head -1); s0=$(grep "^COND .*slow_1100mv_0c" sta.log | awk '{print $4}' | head -1)
   hs=$(grep "^COND" sta.log | awk '{print $6}' | sort -g | head -1); fs=$(grep "^COND" sta.log | awk '{print $4}' | sort -g | head -1)
-  echo "$tag s$seed T=$per: ALM $alm M10K $m10 DSP $dsp  setup85 $s85 setup0 $s0 worst-all $fs hold $hs minpulse $mp" | tee -a $S/results.txt > $OUT/s$seed.txt
+  echo "$tag s$seed T=$per: ALM $alm M10K $m10 DSP $dsp  setup85 $s85 setup0 $s0 worst-all $fs hold $hs minpulse $mp ${pcore:+core $pcore cop $pcop}" | tee -a $S/results.txt > $OUT/s$seed.txt
   for hf in hold_*.txt; do [ -f $hf ] && head -14 $hf > $OUT/${hf%.txt}_s$seed.txt; done 2>/dev/null
   cp full0.txt $OUT/full0_s$seed.txt 2>/dev/null; head -80 paths85.txt > $OUT/paths85_s$seed.txt 2>/dev/null; head -80 paths0.txt > $OUT/paths0_s$seed.txt 2>/dev/null; grep -E '^COND' sta.log > $OUT/sta_s$seed.log
   cat $OUT/s$seed.txt

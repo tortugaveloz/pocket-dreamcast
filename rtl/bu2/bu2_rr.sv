@@ -296,7 +296,7 @@ module bu2_rr
   //      The selects the operand multiplexers use are registers (two copies, one per half word), the adder / other split of the M1 result is formed with them (the add flag of the producer in X);
   //      every operand bit is two LUT levels behind the result registers: three terms (M1; M2 M3 M4; M5 + immediate / DIV shift), then the final OR with the register file term.
   logic [5:0] d_sa, d_sb, d_sc; logic d_srfa, d_srfb, d_srfc, d_sdv;
-  (* dont_merge, preserve *) logic [1:0] sa2, sa3, sa4, sa5, sra, sdv, sb2, sb3, sb4, sb5, srb, sc2, sc3, sc4, sc5, src;
+  (* dont_merge, preserve *) logic [3:0] sa2, sa3, sa4, sa5, sra, sdv, sb2, sb3, sb4, sb5, srb, sc2, sc3, sc4, sc5, src;      // four copies, one per byte of the operand
   wire [5:0] sh_a = {d_sa[4:0], 1'b0}, sh_b = {d_sb[4:0], 1'b0}, sh_c = {d_sc[4:0], 1'b0};
   wire hold_a = sc_s[0], hold_b = sc_s[1], hold_c = sc_s[2], hold_i = sc_s[3];
   (* keep *) wire [5:0] nsa = (hold_a | u_inh) ? sh_a : u_sa;
@@ -306,21 +306,27 @@ module bu2_rr
   (* keep *) wire nrb = hold_b ? (d_srfb | d_sb[5]) : (u_ub & ~(|u_sb));
   (* keep *) wire nrc = hold_c ? (d_srfc | d_sc[5]) : (u_uc & ~(|u_sc));
   // private cones for the two half-word copies (a LUT that feeds two registers leaves one of them with the slow `asdata` input, tools/bu2_pack.py)
-  (* keep *) wire [5:2] nsa_h0, nsa_h1, nsb_h0, nsb_h1, nsc_h0, nsc_h1; (* keep *) wire nra_h0, nra_h1, nrb_h0, nrb_h1, nrc_h0, nrc_h1, ndv_h0, ndv_h1;
+  (* keep *) wire [5:2] nsa_h0, nsa_h1, nsa_h2, nsa_h3, nsb_h0, nsb_h1, nsb_h2, nsb_h3, nsc_h0, nsc_h1, nsc_h2, nsc_h3; (* keep *) wire nra_h0, nra_h1, nra_h2, nra_h3, nrb_h0, nrb_h1, nrb_h2, nrb_h3, nrc_h0, nrc_h1, nrc_h2, nrc_h3, ndv_h0, ndv_h1, ndv_h2, ndv_h3;
   assign nsa_h0 = (hold_a | u_inh) ? sh_a[5:2] : u_sa[5:2];   assign nsa_h1 = (u_inh | hold_a) ? sh_a[5:2] : u_sa[5:2];
   assign nsb_h0 = hold_b ? sh_b[5:2] : u_sb[5:2];             assign nsb_h1 = ~hold_b ? u_sb[5:2] : sh_b[5:2];
   assign nsc_h0 = hold_c ? sh_c[5:2] : u_sc[5:2];             assign nsc_h1 = ~hold_c ? u_sc[5:2] : sh_c[5:2];
   assign nra_h0 = (hold_a | u_inh) ? (d_srfa | d_sa[5]) : (u_ua & ~(|u_sa));   assign nra_h1 = (u_inh | hold_a) ? (d_sa[5] | d_srfa) : (~(|u_sa) & u_ua);
   assign nrb_h0 = hold_b ? (d_srfb | d_sb[5]) : (u_ub & ~(|u_sb));             assign nrb_h1 = ~hold_b ? (~(|u_sb) & u_ub) : (d_sb[5] | d_srfb);
   assign nrc_h0 = hold_c ? (d_srfc | d_sc[5]) : (u_uc & ~(|u_sc));             assign nrc_h1 = ~hold_c ? (~(|u_sc) & u_uc) : (d_sc[5] | d_srfc);
+  assign nsa_h2 = (hold_a | u_inh) ? sh_a[5:2] : u_sa[5:2];   assign nsa_h3 = (u_inh | hold_a) ? sh_a[5:2] : u_sa[5:2];
+  assign nsb_h2 = hold_b ? sh_b[5:2] : u_sb[5:2];             assign nsb_h3 = ~hold_b ? u_sb[5:2] : sh_b[5:2];
+  assign nsc_h2 = hold_c ? sh_c[5:2] : u_sc[5:2];             assign nsc_h3 = ~hold_c ? u_sc[5:2] : sh_c[5:2];
+  assign nra_h2 = (hold_a | u_inh) ? (d_srfa | d_sa[5]) : (u_ua & ~(|u_sa));   assign nra_h3 = (u_inh | hold_a) ? (d_sa[5] | d_srfa) : (~(|u_sa) & u_ua);
+  assign nrb_h2 = hold_b ? (d_srfb | d_sb[5]) : (u_ub & ~(|u_sb));             assign nrb_h3 = ~hold_b ? (~(|u_sb) & u_ub) : (d_sb[5] | d_srfb);
+  assign nrc_h2 = hold_c ? (d_srfc | d_sc[5]) : (u_uc & ~(|u_sc));             assign nrc_h3 = ~hold_c ? (~(|u_sc) & u_uc) : (d_sc[5] | d_srfc);
   (* keep *) wire ndv = hold_a ? d_sdv : u_xc[XC_DIV];
-  assign ndv_h0 = hold_a ? d_sdv : u_xc[XC_DIV];  assign ndv_h1 = ~hold_a ? u_xc[XC_DIV] : d_sdv;
+  assign ndv_h0 = hold_a ? d_sdv : u_xc[XC_DIV];  assign ndv_h1 = ~hold_a ? u_xc[XC_DIV] : d_sdv;  assign ndv_h2 = hold_a ? d_sdv : u_xc[XC_DIV];  assign ndv_h3 = ~hold_a ? u_xc[XC_DIV] : d_sdv;
   wire xadd = x_xc[XC_ADD];
   always_ff @(posedge clk) begin
     d_sa <= nsa; d_sb <= nsb; d_sc <= nsc; d_srfa <= nra; d_srfb <= nrb; d_srfc <= nrc; d_sdv <= ndv;
-    sa2 <= {nsa_h1[2], nsa_h0[2]}; sa3 <= {nsa_h1[3], nsa_h0[3]}; sa4 <= {nsa_h1[4], nsa_h0[4]}; sa5 <= {nsa_h1[5], nsa_h0[5]}; sra <= {nra_h1, nra_h0}; sdv <= {ndv_h1, ndv_h0};
-    sb2 <= {nsb_h1[2], nsb_h0[2]}; sb3 <= {nsb_h1[3], nsb_h0[3]}; sb4 <= {nsb_h1[4], nsb_h0[4]}; sb5 <= {nsb_h1[5], nsb_h0[5]}; srb <= {nrb_h1, nrb_h0};
-    sc2 <= {nsc_h1[2], nsc_h0[2]}; sc3 <= {nsc_h1[3], nsc_h0[3]}; sc4 <= {nsc_h1[4], nsc_h0[4]}; sc5 <= {nsc_h1[5], nsc_h0[5]}; src <= {nrc_h1, nrc_h0};
+    sa2 <= {nsa_h3[2], nsa_h2[2], nsa_h1[2], nsa_h0[2]}; sa3 <= {nsa_h3[3], nsa_h2[3], nsa_h1[3], nsa_h0[3]}; sa4 <= {nsa_h3[4], nsa_h2[4], nsa_h1[4], nsa_h0[4]}; sa5 <= {nsa_h3[5], nsa_h2[5], nsa_h1[5], nsa_h0[5]}; sra <= {nra_h3, nra_h2, nra_h1, nra_h0}; sdv <= {ndv_h3, ndv_h2, ndv_h1, ndv_h0};
+    sb2 <= {nsb_h3[2], nsb_h2[2], nsb_h1[2], nsb_h0[2]}; sb3 <= {nsb_h3[3], nsb_h2[3], nsb_h1[3], nsb_h0[3]}; sb4 <= {nsb_h3[4], nsb_h2[4], nsb_h1[4], nsb_h0[4]}; sb5 <= {nsb_h3[5], nsb_h2[5], nsb_h1[5], nsb_h0[5]}; srb <= {nrb_h3, nrb_h2, nrb_h1, nrb_h0};
+    sc2 <= {nsc_h3[2], nsc_h2[2], nsc_h1[2], nsc_h0[2]}; sc3 <= {nsc_h3[3], nsc_h2[3], nsc_h1[3], nsc_h0[3]}; sc4 <= {nsc_h3[4], nsc_h2[4], nsc_h1[4], nsc_h0[4]}; sc5 <= {nsc_h3[5], nsc_h2[5], nsc_h1[5], nsc_h0[5]}; src <= {nrc_h3, nrc_h2, nrc_h1, nrc_h0};
   end
   (* keep *) wire [31:0] t1a, t2a, t1b, t2b, t1c, t2c;
   // DIV1 subtracts when Q == M: a register per half word (and one for the carry in), formed one clock ahead from Q / M (the decoder makes a DIV1 wait one clock longer for them)
@@ -347,12 +353,12 @@ module bu2_rr
   wire [13:0] t1bi = (m2_ri & {14{sbi[2]}}) | (m3_ri & {14{sbi[3]}}) | d_immi, t2bi = (m4_ri & {14{sbi[4]}}) | (wf_wdi & {14{sbi[5]}});
   // a private last LUT per register copy: two registers on one LUT make the second one take its data through the `asdata` input of its ALM (about +1 ns, tools/bu2_pack.py)
   (* keep *) wire [2:0][13:0] iar_d, ibr_d;
-  wire [13:0] rfai = rfa_q[13:0] & {14{sra[0]}}, rfbi = rfb_q[13:0] & {14{srb[0]}};
+  wire [13:0] rfai = rfa_q[13:0] & {{6{sra[1]}}, {8{sra[0]}}}, rfbi = rfb_q[13:0] & {{6{srb[1]}}, {8{srb[0]}}};
   assign iar_d[0] = rfai | t1ai | t2ai;  assign iar_d[1] = t2ai | rfai | t1ai;  assign iar_d[2] = t1ai | t2ai | rfai;
   assign ibr_d[0] = rfbi | t1bi | t2bi;  assign ibr_d[1] = t2bi | rfbi | t1bi;  assign ibr_d[2] = t1bi | t2bi | rfbi;
   genvar bi;
   generate for (bi = 0; bi < 32; bi++) begin : g_by
-    localparam int c = bi / 16;
+    localparam int c = bi / 8;
     if (bi == 0) begin : g0 assign t1a[bi] = (m2_r[bi] & sa2[c]) | (m3_r[bi] & sa3[c]) | (sr_tb & sdv[c]); end
     else begin : gn assign t1a[bi] = (m2_r[bi] & sa2[c]) | (m3_r[bi] & sa3[c]) | (rfa_q[bi-1] & sdv[c]); end
     assign t2a[bi] = (w4[bi] & sa4[c]) | (wf_wd[bi] & sa5[c]);
@@ -361,9 +367,9 @@ module bu2_rr
     assign t1c[bi] = (m2_r[bi] & sc2[c]) | (m3_r[bi] & sc3[c]) | cdat[bi];
     assign t2c[bi] = (w4[bi] & sc4[c]) | (wf_wd[bi] & sc5[c]) | d_tgc[bi];
   end endgenerate
-  wire [31:0] opa_n = (rfa_q & {{16{sra[1] & ~sdv[1]}}, {16{sra[0] & ~sdv[0]}}}) | t1a | t2a;
-  wire [31:0] opb_n = ((rfb_q ^ dsv) & {{16{srb[1]}}, {16{srb[0]}}}) | t1b | t2b;
-  wire [31:0] opc_n = (rfc_q & {{16{src[1]}}, {16{src[0]}}}) | t1c | t2c;
+  wire [31:0] opa_n = (rfa_q & {{8{sra[3] & ~sdv[3]}}, {8{sra[2] & ~sdv[2]}}, {8{sra[1] & ~sdv[1]}}, {8{sra[0] & ~sdv[0]}}}) | t1a | t2a;
+  wire [31:0] opb_n = ((rfb_q ^ dsv) & {{8{srb[3]}}, {8{srb[2]}}, {8{srb[1]}}, {8{srb[0]}}}) | t1b | t2b;
+  wire [31:0] opc_n = (rfc_q & {{8{src[3]}}, {8{src[2]}}, {8{src[1]}}, {8{src[0]}}}) | t1c | t2c;
   bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .rc_idx(d_rcc), .ra_data(rfa_q), .rb_data(rfb_q), .rc_data(rfc_q), .we(wf_we), .wi(wf_wi), .wd(wf_wd));
   logic wf_i31; always_ff @(posedge clk) wf_i31 <= (s4_i == 5'd31) | (inj_wi == 5'd31 & inj_we);     // (the index of the write in M5 is VBR (entry 31): a register)
   wire wf_vbr = wf_we[1] & wf_i31;
