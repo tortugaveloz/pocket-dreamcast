@@ -13,7 +13,7 @@ module bu2_tflag
   input  logic        fv4, exc_set,                               // a faulting micro-op is in M4 (its writes are cancelled); an exception is taken: MD = RB = BL = 1
   input  logic [31:0] m4_data,                                    // the result of the micro-op in M4 (SR written from a register / a load)
   output logic        rbk, md, fd, bl, s_o, output logic [3:0] imask, output logic [31:0] sr_img,   // SR bits: rbk = MD & RB
-  output logic        m4_ser,                                     // the micro-op in M4 serializes (SR write): the core squashes and refetches behind it
+  output logic        m4_ser, m3_ser,                                     // the micro-op in M4 serializes (SR write): the core squashes and refetches behind it
   input  logic        x_qs,                                       // Rn[31] of DIV1 (registered at RR)
   output logic        sr_q, sr_m,                                 // Q and M (SR bits 8 and 9)
   output logic        sr_t, sr_tb,                            // T, and a copy for the branch logic (fewer loads on the nets that reach the redirect)
@@ -59,7 +59,7 @@ module bu2_tflag
     q[6] <= m1_ts[3] & azb[3] & azb[2] & azb[1] & alo1;
     if (rst) begin sr_t <= 1'b0; sr_tb_r <= 1'b0; end else if (m4_wt & ~sq & ~tk3 & ~fv4) begin sr_t <= wsr3 ? m4_data[0] : tn2; sr_tb_r <= wsr3 ? m4_data[0] : tn2; end
   end
-  assign sr_tb = sr_tb_r; assign rbk = r_rbk; assign md = r_md; assign fd = r_fd; assign bl = r_bl; assign s_o = r_s; assign imask = r_im; assign m4_ser = ser3;
+  assign sr_tb = sr_tb_r; assign rbk = r_rbk; assign md = r_md; assign fd = r_fd; assign bl = r_bl; assign s_o = r_s; assign imask = r_im; assign m4_ser = ser3; assign m3_ser = ser2;
   assign sr_img = {1'b0, r_md, r_rb, r_bl, 12'd0, r_fd, 5'd0, sr_m, sr_q, r_im, 2'd0, r_s, sr_t};
   assign m1_wt_o = m1_wt; assign m2_wt_o = m2_wt; assign m3_wt_o = m3_wt;
 endmodule

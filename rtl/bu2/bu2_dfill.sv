@@ -40,6 +40,10 @@ module bu2_dfill (
   always_ff @(posedge clk) begin st_eq_hi <= (st_addr[28:14] == ltag); st_eq_lo <= (st_addr[13:5] == lidx); st_v1 <= st_v; end
   always_ff @(posedge clk) st_hit_line <= st_v1 & st_eq_hi & st_eq_lo;
   wire wv_d = s[W] ? ((accept && !sent[3]) ? 1'b1 : (f_dwe ? 1'b0 : wv_q)) : wv_q;               // (the next value of wv_q)
+  (* keep *) wire [4:0] fw_d;                                      // one private cone per copy of the fill write enable
+  genvar kq; generate for (kq = 0; kq < 5; kq++) begin : g_fwd
+    assign fw_d[kq] = (s[W] ? ((accept && !sent[3]) ? 1'b1 : (f_dwe ? 1'b0 : wv_q)) : wv_q) & ~store_busy_nx;
+  end endgenerate
   wire go_req = s[Q] & dd_ready & wb_empty, wr_done = s[W] & sent[3] & accept;
   // control: only the state, the write valid and the dirty flag are reset; the data path registers (index, tag, word selects, counters, write register) are not
   always_ff @(posedge clk) begin
@@ -62,7 +66,7 @@ module bu2_dfill (
         if (f_dwe) wv_q <= 1'b0;
         if (accept && !sent[3]) wv_q <= 1'b1;
       end
-      fwq <= wv_d & ~store_busy_nx; fwc <= {4{wv_d & ~store_busy_nx}};
+      fwq <= fw_d[4]; fwc <= fw_d[3:0];
     end
   end
   always_ff @(posedge clk) begin
