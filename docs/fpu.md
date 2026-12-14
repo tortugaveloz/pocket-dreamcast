@@ -170,3 +170,10 @@ registers, dt_x/dt_y: about 1100 flops); now the issue-stage read is held in E a
 101-bit datapath became 53 bits (enough for one correct rounding: exact where the exponents differ by 0 or 1, guard and
 sticky bits otherwise), and every unit carried a 38-bit special result through its pipeline (Quartus put those shift
 registers into M10K blocks); now an 8-bit summary of the special operands is carried and decided at the end.
+
+
+## 200 MHz FPU (rtl/fp2): deviations from the reference FPU (2026-12-14)
+
+* **Double -> single conversion of the PR = 1 operands is lossy (user decision: "casi nunca se usara").** `d2s_l` in `rtl/sh4_fp_pkg.sv`: sign, exponent rebiased by field pick ({~e[7], e[6:0]}), the top 23 fraction bits TRUNCATED. Exponent 0x7FF -> 255 with the top 23 fraction bits (a NaN whose top 23 bits are zero becomes an infinity); exponent <= 896 (below the single range, double denormals included) -> signed zero; exponent >= 1151 -> infinity. No rounding-mode dependence and NO flags from the narrowing (no inexact / underflow / overflow / unimplemented-denormal, no invalid for a signalling NaN). The widening single -> double (`s2d`, FCNVSD and the results of PR = 1 operations) is unchanged (exact); FCMP on doubles stays exact (64 bits). The conversion is one stage at the start of the operation (state S_CVA copies it into the operand registers): the old two-stage classify / round / pack (`d2s_a`, `d2s_b`) is only used by the 100 MHz `sh4_fpu`.
+* The reference for comparisons: `sim/build_s1l` = the single-issue core with `-DFPU_LOSSY -GFIPR_SER=1` (the macro makes `d2s_a` / `d2s_b` of the package compute `d2s_l`); `REFSIM=sim/build_s1l/Vsh4_core fpcmp.sh` for the PR = 1 mixes. The random programs of `tools/gen_fp.py` without the `p` mix are PR = 0 and unchanged; tests/asm fmovd1 / fpe1 / fpovl1 use no double arithmetic and did not change.
+* FIPR / FTRV run on the FMA unit (FIPR_SER = 1, as on the Pocket), FDIV / FSQRT are exclusive and take about 65 clocks (two-clock iteration of the bit-serial engine, 27 iterations), FMA latency 22, FTRV chain 14, FP issue cadence >= 3 clocks.
