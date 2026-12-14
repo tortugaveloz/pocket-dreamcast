@@ -55,6 +55,7 @@ module bu2_dc (
   input  logic        f_twe, input logic [8:0] f_twa, input logic [15:0] f_twd,
   output logic        m3_miss, output logic [2:0] m3_missc,   // (copies for the squash registers, the register file write gating and the fill FSM)
                    // the load in M4 missed (two registers)
+  output logic        hit_o, output logic [1:0] ldc_o,      // the tag compare result (M4) and the load flags (two copies): the caller forms the miss / the register file write cancel with its own terms
   output logic        m4_ldmiss,                 // = m3_miss (for the register file write gating)
   output logic        m4_st_busy,                // a store hit writes the array this clock (the fill waits)
   output logic [31:0] m4_addr_o,                 // the address of the access that was in M3
@@ -83,7 +84,7 @@ module bu2_dc (
   logic [3:0] wbe_q, wbe4, stw_q, stp_q, stp3_q; logic stb_q;
   always_ff @(posedge clk) begin
     if (rst) begin m4_ld <= 1'b0; m1_ld <= 1'b0; m1_st <= 1'b0; m2_ld <= 1'b0; m2_st <= 1'b0; m3_ld <= 1'b0; m3_st <= 1'b0; m4_st <= 1'b0; end
-    else begin m1_ld <= x_ld & ~sq; m1_st <= x_st & ~sq; m2_ld <= m1_ld & ~sq; m2_st <= m1_st & ~sq; m3_ld <= m2_ld & ~sq; m4_ld <= m3_ld & ~sq; m3_st <= m2_st & ~sq; m4_st <= m3_st & ~sq; end
+    else begin m1_ld <= x_ld; m1_st <= x_st; m2_ld <= m1_ld; m2_st <= m1_st; m3_ld <= m2_ld; m4_ld <= m3_ld; m3_st <= m2_st; m4_st <= m3_st; end       // (a squashed micro-op flows on: it is dropped at the commit gates by `sq`, the kill window)
     m2_addr <= m1_addr_in; m3_addr <= m2_addr; m4_addr <= m3_addr; m1_wd <= x_wdata; m2_wd <= m1_wd; m3_wd <= m2_wd; m4_wd <= m3_wd;
     m1_sz <= x_size; m2_sz <= m1_sz; m3_sz <= m2_sz; m4_sz <= m3_sz;
     sa_q <= (m2_sz == 2'd0) ? m2_addr[1:0] : (m2_sz == 2'd1) ? {m2_addr[1], 1'b0} : 2'd0;
@@ -99,7 +100,7 @@ module bu2_dc (
       2'd1:    wbe4 <= m3_addr[1] ? 4'b1100 : 4'b0011;
       default: wbe4 <= 4'b1111;
     endcase
-    for (int j = 0; j < 4; j++) stp_q[j] <= m2_st & ~sq & (m2_sz == 2'd2 ? 1'b1 : (m2_sz == 2'd1 ? (m2_addr[1] ? (j >= 2) : (j < 2)) : (m2_addr[1:0] == j[1:0])));      // lanes the store of M2 writes (registered for M3)
+    for (int j = 0; j < 4; j++) stp_q[j] <= m2_st & (m2_sz == 2'd2 ? 1'b1 : (m2_sz == 2'd1 ? (m2_addr[1] ? (j >= 2) : (j < 2)) : (m2_addr[1:0] == j[1:0])));      // lanes the store of M2 writes (registered for M3)
     stp3_q <= stp_q & {4{~sq}};
     for (int j = 0; j < 4; j++) stw_q[j] <= stp3_q[j] & hit_s & ~sq & ~wb_full & ~fv4;       // the store (in M4: committed) hits: it writes lane j in M5 (a register); the tag compare is in two registered steps
     stb_q <= m4_st;                                                           // the array write port may be used by a store in M5 (conservative: any store of M4)
@@ -109,9 +110,9 @@ module bu2_dc (
   assign ae_r = ae & m1_ld; assign ae_w = ae & m1_st;
   // ---- M1: array read (address registers fed by ix), M2: the M10K output registers hold the word and the tag during M3
   (* dont_merge, preserve *) logic [1:0] ldc; always_ff @(posedge clk) ldc <= {2{m3_ld & ~sq}};
-  assign m3_missc = {ldc[1] & ~hit_l, ldc[1] & ~hit_l, ldc[0] & ~hit_l};       // (M4) the load in M4 missed: [0] the squash registers [3:0] and the debug trace, [1] the rest
+  assign m3_missc = {ldc[1] & ~hit_l & ~sq, ldc[1] & ~hit_l & ~sq, ldc[0] & ~hit_l & ~sq};        // (~sq: the load of M3 in the clock of the event was registered into ldc before the window was known)       // (M4) the load in M4 missed: [0] the squash registers [3:0] and the debug trace, [1] the rest
   assign m3_miss = m3_missc[0];                              // the load in M4 missed (two registers)
-  assign m4_ldmiss = m3_miss;
+  assign m4_ldmiss = m3_miss; assign hit_o = hit_l; assign ldc_o = ldc;
   assign m4_st_busy = stb_q; assign m4_addr_o = m4_addr; assign m1_st_o = m1_st;
   logic [31:0] swd, swd5;                                       // the store data replicated over the lanes (registers, valid in M4 / M5)
   always_ff @(posedge clk) swd5 <= swd;

@@ -19,31 +19,33 @@ module bu2_core
   always_ff @(posedge clk) rst_c <= {4{rst}};
   logic [2:0]  redir_vv; logic [31:0] redir_pc;                 // from RR (taken branches)
   logic        dq_v; logic [15:0] dq_ir; logic [31:0] dq_pc;
-  logic        stall_q; logic [6:0] stall_c;
+  logic        stall_q; logic [7:0] stall_c;
   bu2_ifq #(.ISETB(ISETB), .RESET_PC(RESET_PC)) u_if (.clk, .rst(rst_c[0]), .redir_vv, .redir_pc, .dq_v, .dq_ir, .dq_pc, .dq_pop(~stall_c[0]), .rd_req, .rd_addr, .rd_ready, .rd_valid, .rd_data, .rd_last);
+  logic u_n6, u_n5, u_n4, u_s5, u_s4, u_s3, u_s2, u_s1; logic [31:0] m4_wd;
   logic        u_v, u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk, u_adja, u_adjb, u_m1a, u_m1b, u_pw5, u_pw4, u_pw3, u_rw4, u_rw3, u_rw2, u_rw1, u_ld, u_pcimm, u_seq, u_sec, seq_nxo, d_ld, x_w0, x_ld, x_ldv, d_w0, d_wt, sr_t, d_st, sr_tb, u_m2a, u_m2b, u_m3a, u_m3b, u_m2c, u_m3c, m1_w0, m1_ldf, u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, u_uc, u_st, u_adjc, u_m1c; logic [31:0] u_tgt, u_pc4; logic [1:0] u_sz; logic [4:0] u_rc; logic [4:0] d_w0i, x_w0i, m1_w0i, m2_w0i; logic m2_w0; logic [31:0] m3_r_o, m4_nx; logic [4:0] u_ra, u_rb, u_w0i; logic [31:0] u_imm; logic [XCW-1:0] u_xc; logic [bu2_pkg::TSW-1:0] u_ts;
-  bu2_dec dec (.rbk(sr_rbk), .md(sr_md), .inj_v, .inj_val, .inj_idx, .inj_ack, .u_flt, .u_trap, .u_nsl, .clk, .rst(rst_c[1]), .adv_a(~stall_c[1]), .adv_b(~stall_c[1]), .adv_c(~stall_c[2]), .adv_cd(~stall_c[6]), .flush(flush_dec), .ir(dq_ir), .ir_v(dq_v), .ir_pc(dq_pc[31:1]), .*);
+  bu2_dec dec (.rbk(sr_rbk), .md(sr_md), .inj_v, .inj_val, .inj_idx, .inj_ack, .u_flt, .u_trap, .u_nsl, .clk, .rst(rst_c[1]), .adv_a(~stall_c[1]), .adv_b(~stall_c[1]), .adv_c(~stall_c[2]), .adv_cd(~stall_c[6]), .adv_cc(~stall_c[7]), .flush(flush_dec), .ir(dq_ir), .ir_v(dq_v), .ir_pc(dq_pc[31:1]), .*);
   assign u_unk_o = u_unk;
   logic        x_st; logic [1:0] x_sz; logic [31:0] opc;
   logic        x_v, x_cin; logic [31:0] opa_o, opb_o, opa_h, opa_p, opb_p; logic [31:0] opa, opb, m1_r, m1_s, m1_o; logic m1_add; logic [XCW-1:0] x_xc;
   logic        t_c, o_ax31, o_bx31, o_a31, o_a0, alo1; logic [3:0] eqb, tstb, azb; logic [31:0] m1_h, m1_p;
   logic [31:0] mul_lo, mul_hi; logic [1:0] mul_sl, mul_sh;
   logic sr_q, sr_m, x_qs, flush_dec, sr_rbk, sr_md, sr_fd, sr_bl, sr_s, m4_ser, m4_fv, u_flt, u_trap, u_nsl, inj_v, inj_ack; logic [2:0] m4_fc; logic ae_r, ae_w, irq_ok; logic [31:0] tea, vec6_q; logic [11:0] intevt; logic [7:0] m4_t8; logic [31:0] vec_q, m4_rpc2_c, inj_val, m4_rpc; logic [4:0] inj_idx; logic [31:0] vbr_q; logic [3:0] sr_im; logic [31:0] sr_img;
-  bu2_rr rr (.irq_ok, .vec6_q, .ae_r, .ae_w, .opa_o, .opb_o, .opa_h, .opa_p, .opb_p, .sr_img, .m4_ser, .u_flt, .u_trap, .u_nsl, .vec_q, .m4_fv, .m4_fc, .u_imm8(u_imm[7:0]), .m4_t8, .m4_rpc2_o(m4_rpc2_c), .sr_q, .sr_m, .x_qs, .mul_lo, .mul_hi, .mul_sl, .mul_sh, .sqr(miss_c[4]), .sqv(miss_c[5]), .sqb(miss_c[6]), .halt, .x_ia, .x_ib, .ldmiss(m3_missc[2]), .sq, .u_pc(ru_pc), .m4_rpc_o(m4_rpc), .seq_nx(seq_nxo), .u_uc, .u_st, .u_sz, .u_rc, .x_st, .x_sz, .opc, .clk, .rst(rst_c[2]), .flush_dec, .redir_vv, .redir_pc, .u_br, .u_bt, .u_bf, .u_dly, .u_wpr, .u_ind, .u_rts, .u_tgt, .u_pc4, .stall_q, .stall_c, .u_v, .u_ua, .u_ub, .u_w0, .u_bimm, .u_pw5, .u_pw4, .u_pw3, .u_rw4, .u_rw3, .u_rw2, .u_rw1, .u_ld, .u_pcimm, .u_sec, .u_wt, .u_ts, .d_w0_o(d_w0), .d_wt_o(d_wt), .d_ld_o(d_ld), .x_w0_o(x_w0), .x_ld_o(x_ld), .x_w0i_o(x_w0i), .m1_w0_o(m1_w0), .m1_ld_o(m1_ldf), .m1_w0i_o(m1_w0i), .x_ldv, .d_st_o(d_st), .m2_w0_o(m2_w0), .m2_w0i_o(m2_w0i), .m3_r_o, .m4_nx, .sx_sgn, .sx8_q4, .sx16_q4, .d_w0i_o(d_w0i), .sr_t, .sr_tb, .x_wt, .x_ts, .u_ra, .u_rb, .u_w0i, .u_imm, .u_xc, .m1_s, .m1_o, .m1_h, .m1_p, .m1_add, .m1_r, .x_v, .opa, .opb, .x_cin, .x_xc, .wb_we, .wb_wi, .wb_wd);
+  bu2_rr rr (.irq_ok, .vec6_q, .ae_r, .ae_w, .opa_o, .opb_o, .opa_h, .opa_p, .opb_p, .sr_img, .m4_ser, .u_flt, .u_trap, .u_nsl, .vec_q, .m4_fv, .m4_fc, .u_imm8(u_imm[7:0]), .m4_t8, .m4_rpc2_o(m4_rpc2_c), .sr_q, .sr_m, .x_qs, .mul_lo, .mul_hi, .mul_sl, .mul_sh, .sqr(miss_c[4]), .sqv(miss_c[5]), .sqb(miss_c[6]), .halt, .x_ia, .x_ib, .ldc_i(ldc_o[1]), .hit_i(hit_o), .sq, .sqp(miss_c[3:0]), .sqx, .u_pc(rc_pc), .m4_rpc_o(m4_rpc), .seq_nx(seq_nxo), .u_uc, .u_st, .u_sz, .u_rc, .x_st, .x_sz, .opc, .clk, .rst(rst_c[2]), .flush_dec, .redir_vv, .redir_pc, .u_br, .u_bt, .u_bf, .u_dly, .u_wpr, .u_ind, .u_rts, .u_tgt, .u_pc4, .stall_q, .stall_c, .u_v, .u_ua, .u_ub, .u_w0, .u_bimm, .u_n6, .u_n5, .u_n4, .u_s5, .u_s4, .u_s3, .u_s2, .u_s1, .u_ld, .u_pcimm, .u_sec, .u_wt, .u_ts, .d_w0_o(d_w0), .d_wt_o(d_wt), .d_ld_o(d_ld), .x_w0_o(x_w0), .x_ld_o(x_ld), .x_w0i_o(x_w0i), .m1_w0_o(m1_w0), .m1_ld_o(m1_ldf), .m1_w0i_o(m1_w0i), .x_ldv, .d_st_o(d_st), .m2_w0_o(m2_w0), .m2_w0i_o(m2_w0i), .m3_r_o, .m4_nx, .sx_sgn, .sx8_q4, .sx16_q4, .d_w0i_o(d_w0i), .sr_t, .sr_tb, .x_wt, .x_ts, .u_ra, .u_rb, .u_w0i, .u_imm, .u_xc, .m1_s, .m1_o, .m1_h, .m1_p, .m1_add, .m1_r, .x_v, .opa, .opb, .x_cin, .x_xc, .wb_we, .wb_wi, .wb_wd, .m4_wd);
   logic x_wt, m1_wt, m2_wt, m3_wt; logic [bu2_pkg::TSW-1:0] x_ts;
-  bu2_tflag #(.RESET_MD(RESET_MD)) tf (.fv4(m4_fv), .exc_set(exc_ev),.m4_data(wb_wd), .rbk(sr_rbk), .md(sr_md), .fd(sr_fd), .bl(sr_bl), .s_o(sr_s), .imask(sr_im), .sr_img, .m4_ser, .x_qs, .sr_q, .sr_m, .clk, .rst(rst_c[3]), .x_wt, .x_ts, .t_c, .o_ax31, .o_bx31, .o_a31, .o_a0, .alo1, .eqb, .tstb, .azb, .s31(m1_s[31]), .sr_t, .sr_tb, .sq(miss_c[1]), .m1_wt_o(m1_wt), .m2_wt_o(m2_wt), .m3_wt_o(m3_wt));
+  bu2_tflag #(.RESET_MD(RESET_MD)) tf (.fv4(m4_fv), .exc_set(exc_ev),.m4_data(m4_wd), .rbk(sr_rbk), .md(sr_md), .fd(sr_fd), .bl(sr_bl), .s_o(sr_s), .imask(sr_im), .sr_img, .m4_ser, .x_qs, .sr_q, .sr_m, .clk, .rst(rst_c[3]), .x_wt, .x_ts, .t_c, .o_ax31, .o_bx31, .o_a31, .o_a0, .alo1, .eqb, .tstb, .azb, .s31(m1_s[31]), .sr_t, .sr_tb, .sq(sqk[1]), .m1_wt_o(m1_wt), .m2_wt_o(m2_wt), .m3_wt_o(m3_wt));
   bu2_x  alu (.sr_img, .clk, .a(opa), .b(opb), .ao(opa_o), .bo(opb_o), .ah(opa_h), .ap(opa_p), .bp(opb_p), .cin(x_cin), .t_in(sr_t), .xc(x_xc), .res_s(m1_s), .res_o(m1_o), .res_h(m1_h), .res_p(m1_p), .*);
   // loads: the data cache (bu2_dc): index adders on the operand registers of X, the aligned word is merged into the result pipeline in M3 (write at the end of M4)
   logic sx_sgn, sx8_q4, sx16_q4;
   logic [4:0][13:0] x_ia, x_ib;
   logic wb_full, wb_empty;
-  logic [2:0] m3_missc; logic m3_miss, st_busy, miss_q, sq; logic [31:0] m4_addr; logic f_dwe, f_twe, dc_busy; logic [11:0] f_dwa; logic [31:0] f_dwd; logic [8:0] f_twa; logic [15:0] f_twd;
+  logic [2:0] m3_missc; logic m3_miss, st_busy, miss_q, sq; (* dont_merge, preserve *) logic [3:0] sqx; logic [2:0] sqw_cnt; logic wend; logic hit_o; logic [1:0] ldc_o; logic [31:0] m4_addr; logic f_dwe, f_twe, dc_busy; logic [11:0] f_dwa; logic [31:0] f_dwd; logic [8:0] f_twa; logic [15:0] f_twd;
   logic st_v, m1_st; logic [31:0] st_addr, st_data; logic [1:0] st_size;
   (* dont_merge, preserve *) logic [6:0] miss_c;                                   // copies of miss_q (squash: about 60 loads): [0] RR, [1] RR flags / redirect, [2] cache + T, [3] fill
-  wire ser_ev = m4_ser & ~sq;                                                  // a serializing micro-op (SR write) is in M4: squash behind it, refetch at the next instruction
+  wire [3:0] sqk = miss_c[3:0] | sqx;      // the kill window (the consumers' LUTs absorb the OR)
+  wire ser_ev = m4_ser & ~sqk[0];                                                  // a serializing micro-op (SR write) is in M4: squash behind it, refetch at the next instruction
   // exceptions: a faulting micro-op in M4 (illegal / privileged instruction, TRAPA, illegal in a delay slot): squash behind it like behind a load that missed, set SR (MD RB BL),
   // refetch at VBR + 0x100 and enter SPC / SSR through two synthetic micro-ops (decoder injection) once the front is flushed
-  wire exc_ev = m4_fv & ~sq;
+  wire exc_ev = m4_fv & ~sqk[0];
   logic [11:0] expevt; logic [7:0] tra; logic [31:0] spc_cap, ssr_cap; logic [1:0] inj_ph; logic [2:0] inj_dly; logic exc_q;
   always_ff @(posedge clk) begin
     vec_q <= vbr_q + 32'h100; vec6_q <= vbr_q + 32'h600;
@@ -56,39 +58,77 @@ module bu2_core
     else begin
       if (exc_q) begin inj_ph <= 2'd1; inj_dly <= 3'd0; end                                      // (the SPC / SSR micro-ops follow once the decoder has been flushed)
       else if (inj_ph != 2'd0 && inj_dly != 3'd3) inj_dly <= inj_dly + 3'd1;
-      else if (inj_ph != 2'd0 && inj_ack) inj_ph <= (inj_ph == 2'd1) ? 2'd2 : 2'd0;
+      else if (inj_ph != 2'd0 && inj_ack) begin inj_ph <= (inj_ph == 2'd1) ? 2'd2 : 2'd0; inj_dly <= 3'd2; end        // (the second micro-op: one clock later, its value is a register)
     end
   end
-  assign inj_v = (inj_ph != 2'd0) & (inj_dly == 3'd3); assign inj_idx = (inj_ph == 2'd1) ? 5'd30 : 5'd29; assign inj_val = (inj_ph == 2'd1) ? spc_cap : ssr_cap;
-  wire st_rep = st_v & wb_full;                                                 // a store of M4 finds the write buffer full: replayed like a missing load
-  always_ff @(posedge clk) begin miss_c[3:0] <= {4{(m3_missc[0] | st_rep | ser_ev | exc_ev) & ~miss_c[3] & ~rst}}; miss_c[6:4] <= {3{(m3_missc[1] | st_rep | ser_ev | exc_ev) & ~miss_c[3] & ~rst}}; end
+  // inj_v: an injected micro-op is ready (registers: three clocks after the exception, and again one clock after the first was taken)
+  always_ff @(posedge clk) begin
+    if (rst_c[0] | exc_q) begin inj_v <= 1'b0; end
+    else if (inj_ph != 2'd0 && inj_dly == 3'd2) inj_v <= 1'b1;
+    else if (inj_ack) inj_v <= 1'b0;
+    inj_val <= (inj_ph == 2'd1) ? spc_cap : ssr_cap; inj_idx <= (inj_ph == 2'd1) ? 5'd30 : 5'd29;
+  end
+  wire st_rep = st_v & wb_full & ~sqk[0];                                                 // a store of M4 finds the write buffer full: replayed like a missing load
+  (* keep *) wire [6:0] miss_d;                        // one private cone per copy (see bu2_rr: sc_d): a load that missed (ldc & ~hit) or another event (store replay, SR write, fault), not in the kill window
+  wire eo = (st_v & wb_full) | m4_ser | m4_fv;
+  assign miss_d[0] = ((ldc_o[0] & ~hit_o) | eo) & ~(miss_c[0] | sqx[0]) & ~rst;
+  assign miss_d[1] = ((ldc_o[0] & ~hit_o) | eo) & ~(miss_c[1] | sqx[1]) & ~rst;
+  assign miss_d[2] = ((ldc_o[1] & ~hit_o) | eo) & ~(miss_c[2] | sqx[2]) & ~rst;
+  assign miss_d[3] = ((ldc_o[1] & ~hit_o) | eo) & ~(miss_c[3] | sqx[3]) & ~rst;
+  assign miss_d[4] = ((ldc_o[0] & ~hit_o) | eo) & ~(miss_c[0] | sqx[0]) & ~rst;
+  assign miss_d[5] = ((ldc_o[1] & ~hit_o) | eo) & ~(miss_c[1] | sqx[1]) & ~rst;
+  assign miss_d[6] = ((ldc_o[1] & ~hit_o) | eo) & ~(miss_c[2] | sqx[2]) & ~rst;
+  always_ff @(posedge clk) miss_c <= miss_d;
+  // the kill window: the micro-ops behind the one that was squashed (at most 5 clocks of them reach M4 after the event) are dropped at the commit gates of M4 (register file write staging, T / SR, the store push,
+  // the array write, the cache miss / fault events); nothing before M5 has an effect, so no distributed clear is needed. In 5 clocks after the event nothing else can have arrived (the front is refetched).
+  // The window is the pulse (miss_c, in the clock after the event) and four more clocks (sqx).
+  always_ff @(posedge clk) begin
+    if (rst) begin sqw_cnt <= 3'd0; wend <= 1'b0; sqx <= 4'b0; end
+    else begin
+      if (miss_c[0]) sqw_cnt <= 3'd3; else if (sqw_cnt != 3'd0) sqw_cnt <= sqw_cnt - 3'd1;
+      wend <= (sqw_cnt == 3'd1);
+      sqx <= miss_c[3:0] | (sqx & ~{4{wend}});
+    end
+  end
   assign miss_q = miss_c[3]; assign sq = miss_c[0];
-  bu2_dc dc (.md(sr_md), .ae_r, .ae_w, .fv4(m4_fv), .mul_lo, .mul_hi, .mul_sl, .mul_sh, .clk, .rst(rst_c[3]), .wb_full, .sq(miss_c[2]), .x_ld(x_ldv), .x_st, .x_ia, .x_ib, .x_wdata(opc), .x_size(x_sz), .m1_addr_in(m1_s), .m3_r(m3_r_o), .m4_nx, .sx_sgn, .sx8_q4, .sx16_q4,
-             .f_dwe, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .m3_miss, .m3_missc, .m4_st_busy(st_busy), .m4_addr_o(m4_addr), .st_v, .m1_st_o(m1_st), .st_addr, .st_data, .st_size);
-  bu2_dfill fill (.clk, .rst(rst_c[3]), .miss_q(m3_missc[2] & ~miss_c[3] & ~m4_fv), .miss_addr(m4_addr), .st_v(st_v & ~sq), .st_addr, .wb_empty, .store_busy(st_busy), .dd_req, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
+  bu2_dc dc (.md(sr_md), .ae_r, .ae_w, .fv4(m4_fv), .mul_lo, .mul_hi, .mul_sl, .mul_sh, .clk, .rst(rst_c[3]), .wb_full, .sq(sqk[2]), .x_ld(x_ldv), .x_st, .x_ia, .x_ib, .x_wdata(opc), .x_size(x_sz), .m1_addr_in(m1_s), .m3_r(m3_r_o), .m4_nx, .sx_sgn, .sx8_q4, .sx16_q4,
+             .f_dwe, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .m3_miss, .m3_missc, .hit_o, .ldc_o, .m4_st_busy(st_busy), .m4_addr_o(m4_addr), .st_v, .m1_st_o(m1_st), .st_addr, .st_data, .st_size);
+  bu2_dfill fill (.clk, .rst(rst_c[3]), .miss_q(m3_missc[2] & ~sqk[3] & ~m4_fv), .miss_addr(m4_addr), .st_v(st_v & ~sqk[3]), .st_addr, .wb_empty, .store_busy(st_busy), .dd_req, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
                   .f_dwe, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .busy(dc_busy));
-  bu2_wb wbuf (.clk, .rst(rst_c[3]), .push(st_v & ~sq & ~wb_full & ~m4_fv), .p_addr(st_addr), .p_data(st_data), .p_size(st_size), .full(wb_full), .empty(wb_empty), .wr_req, .wr_addr, .wr_data, .wr_size, .wr_ready);     // write-through: every store goes to memory through the write buffer (M4)
+  bu2_wb wbuf (.clk, .rst(rst_c[3]), .push(st_v & ~sqk[3] & ~wb_full & ~m4_fv), .p_addr(st_addr), .p_data(st_data), .p_size(st_size), .full(wb_full), .empty(wb_empty), .wr_req, .wr_addr, .wr_data, .wr_size, .wr_ready);     // write-through: every store goes to memory through the write buffer (M4)
   // the pc of the micro-ops (for the replay of a load that missed): the decoder's pc chain, then RR keeps one per stage
-  logic [31:0] ra_pc, rp_pc, rb_pc, rb2_pc, ru_pc; logic u_injd;
+  logic [31:0] ra_pc, rp_pc, rb_pc, rb2_pc, ru_pc, rc_pc; logic u_injd, c_injd;
   always_ff @(posedge clk) if (~stall_c[2]) u_injd <= inj_ack;       // the micro-op in stage C was injected (exception entry): not an instruction of the program
   always_ff @(posedge clk) begin
     if (~stall_c[1]) begin ra_pc <= dq_pc; rp_pc <= ra_pc; rb_pc <= rp_pc; rb2_pc <= rb_pc; end
     if (~stall_c[2] & ~u_seq) ru_pc <= rb2_pc;
+    if (~stall_c[7]) rc_pc <= ru_pc;
   end
 `ifdef BU2_DBG
   // retire trace: the pc of the micro-op travels with it
-  logic [31:0] a_pc, p_pc, b_pc, b2_pc, u_pc, d_pc, x_pc, m1_pc, m2_pc, m3_pc, m4_pc; logic m1_vv, m2_vv, m3_vv, m4_vv; logic d_s1, x_s1, m1_s1, m2_s1, m3_s1, m4_s1; logic [31:0] sn_c, x_sn, m1_sn, m2_sn, m3_sn, m4_sn;
+  logic [31:0] c_pc; logic c_s1; logic [31:0] a_pc, p_pc, b_pc, b2_pc, u_pc, d_pc, x_pc, m1_pc, m2_pc, m3_pc, m4_pc; logic m1_vv, m2_vv, m3_vv, m4_vv; logic d_s1, x_s1, m1_s1, m2_s1, m3_s1, m4_s1; logic [31:0] sn_c, x_sn, m1_sn, m2_sn, m3_sn, m4_sn;
   always_ff @(posedge clk) begin
     if (~stall_c[1]) begin a_pc <= dq_pc; p_pc <= a_pc; b_pc <= p_pc; b2_pc <= b_pc; end
     if (~stall_c[2] & ~u_seq) u_pc <= b2_pc;
-    if (~stall_c[3]) d_pc <= u_pc;
+    if (~stall_c[7]) c_pc <= u_pc;
+    if (~stall_c[3]) d_pc <= c_pc;
     x_pc <= d_pc; m1_pc <= x_pc;
-    if (~stall_c[3]) d_s1 <= u_seq | u_injd; x_s1 <= d_s1; m1_s1 <= x_s1; m2_s1 <= m1_s1; m3_s1 <= m2_s1; m4_s1 <= m3_s1;
-    m1_vv <= x_v & ~sq; m2_vv <= m1_vv & ~sq; m2_pc <= m1_pc; m3_vv <= m2_vv & ~sq; m3_pc <= m2_pc; m4_vv <= m3_vv & ~sq; m4_pc <= m3_pc;
+    if (~stall_c[7]) c_s1 <= u_seq | u_injd;
+    if (~stall_c[3]) d_s1 <= c_s1; x_s1 <= d_s1; m1_s1 <= x_s1; m2_s1 <= m1_s1; m3_s1 <= m2_s1; m4_s1 <= m3_s1;
+    m1_vv <= x_v; m2_vv <= m1_vv; m2_pc <= m1_pc; m3_vv <= m2_vv; m3_pc <= m2_pc; m4_vv <= m3_vv; m4_pc <= m3_pc;
     if (rst) sn_c <= 32'd0; else if (x_v) sn_c <= sn_c + 32'd1;
     m1_sn <= sn_c; m2_sn <= m1_sn; m3_sn <= m2_sn; m4_sn <= m3_sn;
   end
-  assign dbg_a = a_pc; assign dbg_b = b_pc; assign dbg_u = u_pc; assign dbg_fl = {u_seq, u_v, stall_c[1], stall_c[2], dec.b_v, dec.a_v};
-  assign dbg_ret = m4_vv & ~m4_s1 & ~sq & ~m3_miss & ~st_rep & ~m4_fv; assign dbg_pc = m4_pc; assign dbg_sn_r = m4_sn; assign dbg_sn_w = m4_sn; assign dbg_redir = redir_vv[0]; assign dbg_rpc = redir_pc;
+  assign dbg_a = a_pc; assign dbg_b = b_pc; assign dbg_u = u_pc; assign dbg_fl = {u_seq, u_v, stall_c[1], stall_c[2], dec.g.b_v, dec.g.a_v};
+  logic m5_ret; logic [31:0] m5_pc, m5_sn;      // (the register file is written at the end of M5: the retire trace is one clock later)
+  always_ff @(posedge clk) begin m5_ret <= m4_vv & ~m4_s1 & ~sqk[3] & ~m3_miss & ~st_rep & ~m4_fv; m5_pc <= m4_pc; m5_sn <= m4_sn; end
+`ifdef BU2_EVT
+  integer cy = 0; always @(posedge clk) begin cy <= cy + 1;
+    if (miss_d[0]) $display("EVT %0d ld=%b st_rep=%b ser=%b exc=%b m4pc=%h", cy, m3_missc[0], st_rep, ser_ev, exc_ev, m4_pc);
+    if (m5_ret) $display("RET %0d %h", cy, m5_pc);
+    if (redir_vv[0]) $display("RED %0d %h", cy, redir_pc);
+  end
+`endif
+  assign dbg_ret = m5_ret; assign dbg_pc = m5_pc; assign dbg_sn_r = m5_sn; assign dbg_sn_w = m5_sn; assign dbg_redir = redir_vv[0]; assign dbg_rpc = redir_pc;
 `endif
 endmodule

@@ -11,11 +11,12 @@ module bu2_rr
   input  logic        clk, rst,
   output logic        flush_dec,                  // the decoder's flush: the redirect, one clock later (a register: wrong-path micro-ops are only gated at the RR issue in the clock of the redirect)
   input  logic        halt,                       // (simulation) stop issuing: the micro-ops in flight complete, the write buffer drains
-  input  logic        ldmiss,                     // the load in M4 missed (its register file write is cancelled)
+  input  logic        ldc_i, hit_i,               // the load flag and the tag compare result of M4: the load in M4 missed when ldc_i & ~hit_i (its register file write is cancelled)
   input  logic        sqr, sqv, sqb,                   // copies of sq for the redirect register and the redirect valid copies
-  input  logic        sq,                         // a load missed (register): everything behind it is squashed in this clock, the load is replayed
+  input  logic        sq,                         // a load missed (a one-clock pulse, register): state of the branch logic is cleared, RR does not issue in this clock
+  input  logic [3:0]  sqp, sqx,                   // the kill window (registers): the pulse of the squash and the 4 clocks after it; the micro-ops behind the one that was squashed are dropped at the commit gates of M4 (nothing before M5 has an effect)
   output logic        stall_q,
-  output logic [6:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
+  output logic [7:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
   // candidate (decode stage B)
   input  logic        u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, input logic [31:0] u_tgt, u_pc4,
   output logic [2:0]  redir_vv, output logic [31:0] redir_pc,                       // (registered a second time: the fetch redirects one clock after the RR decision)          // the redirect of the fetch (three copies of one register)
@@ -26,7 +27,7 @@ module bu2_rr
   input  logic u_flt, u_trap, u_nsl, input logic [7:0] u_imm8, input logic [31:0] vec_q,    // faults of the micro-op in stage C (illegal / privileged, TRAPA, illegal in a delay slot); TRAPA number; the exception vector (VBR + 0x100)
   input logic ae_r, ae_w, irq_ok, input logic [31:0] vec6_q, output logic m4_fv, output logic [2:0] m4_fc, output logic [7:0] m4_t8, output logic [31:0] m4_rpc2_o,   // a faulting micro-op is in M4: code, TRAPA number; its pc + 2
   input  logic [31:0] u_pc, output logic [31:0] m4_rpc_o,        // pc of the micro-op in stage C; the replay pc of the micro-op in M4 (a register one stage behind)
-  input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_pw5, u_pw4, u_pw3, u_rw4, u_rw3, u_rw2, u_rw1, u_ld, u_pcimm, u_sec,
+  input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_n6, u_n5, u_n4, u_s5, u_s4, u_s3, u_s2, u_s1, u_ld, u_pcimm, u_sec,
   input  logic [TSW-1:0] u_ts,
   output logic        d_w0_o, d_wt_o, d_ld_o, x_w0_o, x_ld_o, m1_w0_o, m1_ld_o, output logic [4:0] d_w0i_o, x_w0i_o, m1_w0i_o,
   output logic        x_ldv,                                  // load in X
@@ -47,7 +48,7 @@ module bu2_rr
   output logic [XCW-1:0] x_xc,
   // register file write (end of M1)
   output logic [31:0] mul_lo, mul_hi, output logic [1:0] mul_sl, mul_sh,   // the multiplier (bu2_mulu): results for M3
-  output logic        wb_we, output logic [4:0] wb_wi, output logic [31:0] wb_wd
+  output logic        wb_we, output logic [4:0] wb_wi, output logic [31:0] wb_wd, output logic [31:0] m4_wd     // register file write (end of M5), the value of the micro-op in M4 (SR write)
 );
   // ---- RR stage registers (enable: no stall)
   logic        d_br, d_wpr, d_ind, d_rts, d_nbt, d_nbf, d_dun, d_dbt, d_dbf; logic [31:0] d_tgt, d_pc4;     // d_nbt / d_nbf: BT / BF without slot; d_dun: BRA BSR RTS; d_dbt / d_dbf: BT/S BF/S
@@ -55,12 +56,12 @@ module bu2_rr
   // ---- scoreboard: destinations issued 1 / 2 clocks ago (X, M1)
   (* dont_merge, preserve *) logic [4:0] d_w0ic, sx_ic, s1_ic, s2_ic;     // copies of the destination indices for the decoder's compares
   logic        sx_w, s1_w, s2_w, s3_w, s4_w, sxl, s1l, s2l; logic [4:0] sx_i, s1_i, s2_i, s3_i, s4_i;   // every writer is written to the register file at the end of M4 (program order, one port)
-  (* dont_merge, preserve *) logic [6:0] sc;
+  (* dont_merge, preserve *) logic [7:0] sc;
   assign stall_c = sc;
   wire         issue = d_v & ~stall_q & ~flush_i & ~flush_x & ~sq;        // (a flushed micro-op in RR has no effect)
   always_ff @(posedge clk) begin
     if (rst) begin sx_w <= 1'b0; s1_w <= 1'b0; s2_w <= 1'b0; s3_w <= 1'b0; s4_w <= 1'b0; sxl <= 1'b0; s1l <= 1'b0; s2l <= 1'b0; end
-    else begin sx_w <= issue & d_w0; sxl <= issue & d_ld; s1_w <= sx_w & ~sq; s1l <= sxl & ~sq; s2_w <= s1_w & ~sq; s2l <= s1l & ~sq; s3_w <= s2_w & ~sq; s4_w <= s3_w & ~sq; end
+    else begin sx_w <= issue & d_w0; sxl <= issue & d_ld; s1_w <= sx_w; s1l <= sxl; s2_w <= s1_w; s2l <= s1l; s3_w <= s2_w; s4_w <= s3_w; end
     sx_i <= d_w0i; s1_i <= sx_i; s2_i <= s1_i; s3_i <= s2_i; s4_i <= s3_i; sx_ic <= d_w0i; s1_ic <= sx_i; s2_ic <= s1_i;
   end
   assign x_w0_o = sx_w; assign x_ld_o = sxl; assign x_w0i_o = sx_ic; assign x_ldv = sxl; assign m1_w0_o = s1_w; assign m1_ld_o = s1l; assign m1_w0i_o = s1_ic;
@@ -71,11 +72,21 @@ module bu2_rr
   logic [2:0] rem_q;                                      // clocks to wait after this one
   // every source is read from the register file (written at the end of M3): a consumer waits until its producer has been written. No bypass network (yet).
   logic rem_nz;                                           // rem_q != 0 as a register (no compare in the stall cone)
-  wire  stall_nx = stall_q ? rem_nz : (u_pw5 | u_pw4 | u_pw3 | u_rw4 | u_rw3 | u_rw2 | u_rw1);        // (the dependency flags are registers: compared at the entry of stage C)
+  wire  any_w = u_n6 | u_n5 | u_n4 | u_s5 | u_s4 | u_s3 | u_s2 | u_s1;
+  wire  stall_nx = stall_q ? rem_nz : any_w;        // (the wait flags are registers of stage C: the hazard compare was finished at its entry)
+  (* keep *) wire [7:0] sc_d;                                // one private copy of the cone per stall copy (a shared cone puts its output far from some of its flops)
+  assign sc_d[0] = (stall_q ? rem_nz : ((u_n6 | u_n5) | (u_n4 | u_s5) | (u_s4 | u_s3 | u_s2 | u_s1))) | seq_nx;
+  assign sc_d[1] = (stall_q ? rem_nz : ((u_s1 | u_s2) | (u_s3 | u_s4) | (u_s5 | u_n4 | u_n5 | u_n6))) | seq_nx;
+  assign sc_d[2] = stall_q ? rem_nz : ((u_s2 | u_s3) | (u_s4 | u_s5) | (u_n4 | u_n5 | u_n6 | u_s1));
+  assign sc_d[3] = stall_q ? rem_nz : ((u_s3 | u_s4) | (u_s5 | u_n4) | (u_n5 | u_n6 | u_s1 | u_s2));
+  assign sc_d[4] = stall_q ? rem_nz : ((u_s4 | u_s5) | (u_n4 | u_n5) | (u_n6 | u_s1 | u_s2 | u_s3));
+  assign sc_d[5] = stall_q ? rem_nz : ((u_s5 | u_n4) | (u_n5 | u_n6) | (u_s1 | u_s2 | u_s3 | u_s4));
+  assign sc_d[6] = stall_q ? rem_nz : ((u_n4 | u_n5) | (u_n6 | u_s1) | (u_s2 | u_s3 | u_s4 | u_s5));
+  assign sc_d[7] = stall_q ? rem_nz : ((u_n5 | u_n6) | (u_s1 | u_s2) | (u_s3 | u_s4 | u_s5 | u_n4));
   always_ff @(posedge clk) begin
-    if (rst) begin stall_q <= 1'b0; sc <= 7'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 5 clocks ends by itself before the refetched code arrives)
-    else begin stall_q <= stall_nx; sc <= {{5{stall_nx}}, {2{stall_nx | seq_nx}}}; rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_pw5 ? 3'd4 : (u_pw4 | u_rw4) ? 3'd3 : (u_pw3 | u_rw3) ? 3'd2 : u_rw2 ? 3'd1 : 3'd0);
-      rem_nz <= stall_q ? (rem_q > 3'd1) : (u_pw5 | u_pw4 | u_rw4 | u_pw3 | u_rw3 | u_rw2); end
+    if (rst) begin stall_q <= 1'b0; sc <= 8'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 6 clocks ends by itself before the refetched code arrives)
+    else begin stall_q <= stall_nx; sc <= sc_d; rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_n6 ? 3'd5 : (u_n5 | u_s5) ? 3'd4 : (u_n4 | u_s4) ? 3'd3 : u_s3 ? 3'd2 : u_s2 ? 3'd1 : 3'd0);
+      rem_nz <= stall_q ? (rem_q > 3'd1) : (u_n6 | u_n5 | u_n4 | u_s5 | u_s4 | u_s3 | u_s2); end
   end
   always_ff @(posedge clk) begin
     if (~stall_c[3]) begin d_flt <= u_flt; d_trap <= u_trap; d_nsl <= u_nsl; d_t8 <= u_imm8; for (int k = 0; k < 4; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; d_rcc[k] <= u_rc; end d_ubq <= u_ub; d_uaq <= u_ua; d_ucq <= u_uc; d_st <= u_st; d_sz <= u_sz; d_w0i <= u_w0i; d_w0ic <= u_w0i; end
@@ -122,6 +133,7 @@ module bu2_rr
   end
   // ---- the replay pc: the pc of the micro-op, or the pc of its delayed branch when it is the delay slot (a replay re-executes the branch)
   logic [31:0] d_pc, bpc_q, x_rpc, m1_rpc, m2_rpc, m3_rpc, m4_rpc, m5_rpc, m4_rpc2, rp5;
+  logic [31:0] fvec;
   logic slot_any;                                                     // the next micro-op is a delay slot (of a taken or a not taken delayed branch)
   always_ff @(posedge clk) begin
     if (rst | sq | flush) slot_any <= 1'b0;
@@ -132,7 +144,8 @@ module bu2_rr
     if (~stall_c[5]) d_pc <= u_pc;
     if (d_v & ~stall_q & ~sqb & d_br) bpc_q <= d_pc;
     x_rpc <= slot_is ? bpc_q : d_pc; m1_rpc <= x_rpc; m2_rpc <= m1_rpc; m3_rpc <= m2_rpc; m4_rpc <= m3_rpc; m5_rpc <= m4_rpc; m4_rpc2 <= m3_rpc + 32'd2;
-    rp5 <= m4_fv ? ((m4_fc == 3'd6) ? vec6_q : vec_q) : (m4_ser ? m4_rpc2 : m4_rpc);                          // the pc the fetch goes to behind a squash: the vector, the next instruction (SR write) or the micro-op itself (a load that missed)
+    fvec <= (m3_fc == 3'd6) ? vec6_q : vec_q;                   // (the exception vector of the micro-op that will be in M4: a register)
+    rp5 <= m4_fv ? fvec : (m4_ser ? m4_rpc2 : m4_rpc);                          // the pc the fetch goes to behind a squash: the vector, the next instruction (SR write) or the micro-op itself (a load that missed)
   end
   assign m4_rpc_o = m4_rpc; assign m4_rpc2_o = m4_rpc2;
   // ---- faults: the code is formed from the RR registers in the clock the micro-op issues (2 = illegal in a delay slot, 1 = illegal / privileged, 3 = TRAPA); the micro-op travels
@@ -140,13 +153,13 @@ module bu2_rr
   wire [2:0] fcode = (slot_is & (d_flt | d_nsl | d_trap)) ? 3'd2 : d_flt ? 3'd1 : d_trap ? 3'd3 : (irq_ok & ~slot_is) ? 3'd6 : 3'd0;       // 6: an interrupt is taken instead of this micro-op (it is executed again after the RTE)
   always_ff @(posedge clk) begin
     x_fc <= (issue & ~d_sec) ? fcode : 3'd0; x_t8 <= d_t8;
-    m1_fc <= sq ? 3'd0 : x_fc; m2_fc <= sq ? 3'd0 : (m1_fc != 3'd0) ? m1_fc : ae_r ? 3'd4 : ae_w ? 3'd5 : 3'd0; m3_fc <= sq ? 3'd0 : m2_fc; m4_fc <= sq ? 3'd0 : m3_fc; m1_t8 <= x_t8; m2_t8 <= m1_t8; m3_t8 <= m2_t8; m4_t8 <= m3_t8;
-    m4_fv <= ~sq & (m3_fc != 3'd0);
+    m1_fc <= x_fc; m2_fc <= (m1_fc != 3'd0) ? m1_fc : ae_r ? 3'd4 : ae_w ? 3'd5 : 3'd0; m3_fc <= m2_fc; m4_fc <= m3_fc; m1_t8 <= x_t8; m2_t8 <= m1_t8; m3_t8 <= m2_t8; m4_t8 <= m3_t8;
+    m4_fv <= ~sqp[0] & ~sqx[0] & (m3_fc != 3'd0);
   end
   // ---- T: x_wt / x_ts go to bu2_tflag (select and update in M1)
   always_ff @(posedge clk) begin
-    if (rst | flush | sq) x_wt <= 1'b0; else x_wt <= d_wt & issue;
-    x_ts <= {d_ts[19:15] & {5{issue}}, d_ts[14:0]};
+    if (rst | flush) x_wt <= 1'b0; else x_wt <= d_wt & issue;
+    x_ts <= {d_ts[19], d_ts[18] & issue, d_ts[17:15], d_ts[14:0]};       // (only the serializing flag is not qualified by the T writer flag later)
   end
   always_ff @(posedge clk) m1_add <= x_xc[XC_ADD];
   wire [31:0] m1_x = m1_o | m1_h | m1_p;
@@ -156,8 +169,13 @@ module bu2_rr
   wire [31:0] wd4 = {m4_r[31:16] | {16{sxs16}}, m4_r[15:8] | {8{sxs8}}, m4_r[7:0]};
   always_ff @(posedge clk) begin m2_r <= m1_r; m3_r <= m2_r | shres; m4_r <= m4_nx; end        // (M3: the data cache merges the aligned load word into the value for M4)
   assign m3_r_o = m3_r; assign d_st_o = d_st; assign m2_w0_o = s2_w; assign m2_w0i_o = s2_ic;
-  bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .rc_idx(d_rcc), .ra_data(rfa_q), .rb_data(rfb_q), .rc_data(rfc_q), .we(s4_w & ~sq & ~ldmiss & ~m4_fv), .wi(s4_i), .wd(wd4));
-  assign wb_we = s4_w & ~sq & ~ldmiss & ~m4_fv; assign wb_wi = s4_i; assign wb_wd = wd4;
+  // the register file is written at the end of M5: the write (enable, index, data) is staged in registers at the end of M4 (the cancel terms of M4 -- squash, fault, load that missed -- are folded in
+  // there, two LUT levels; the 96 write-enable pins of the MLABs then come from registers: four copies)
+  (* keep *) wire [3:0] wf_d; assign wf_d[0] = s4_w & ~sqp[0] & ~sqx[0] & ~m4_fv & ~(ldc_i & ~hit_i); assign wf_d[1] = ~(ldc_i & ~hit_i) & s4_w & ~m4_fv & ~sqp[1] & ~sqx[1]; assign wf_d[2] = ~m4_fv & ~(ldc_i & ~hit_i) & ~sqp[2] & ~sqx[2] & s4_w; assign wf_d[3] = ~sqp[3] & ~sqx[3] & ~m4_fv & s4_w & ~(ldc_i & ~hit_i);
+  (* dont_merge, preserve *) logic [3:0] wf_we; (* dont_merge, preserve *) logic [3:0][4:0] wf_wi; logic [31:0] wf_wd;
+  always_ff @(posedge clk) begin wf_we <= rst ? 4'b0 : wf_d; for (int k = 0; k < 4; k++) wf_wi[k] <= s4_i; wf_wd <= wd4; end
+  bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .rc_idx(d_rcc), .ra_data(rfa_q), .rb_data(rfb_q), .rc_data(rfc_q), .we(wf_we), .wi(wf_wi), .wd(wf_wd));
+  assign wb_we = wf_we[0]; assign wb_wi = wf_wi[0]; assign wb_wd = wf_wd; assign m4_wd = wd4;
   always_ff @(posedge clk) begin
     opa <= opa_n;                                                                       // (an unused source is zero) DIV1: Rn << 1 | T
     opb <= opb_n;                                                                       // DIV1: subtract (invert) when Q == M
@@ -166,7 +184,7 @@ module bu2_rr
     for (int k = 0; k < 3; k++) begin iar[k] <= rfa_q[13:0] & {14{d_uaq}}; ibr[k] <= (rfb_q[13:0] & {14{d_ubq}}) | d_immg[13:0]; end    // operand copies of the data cache index adders (one pair per RAM lane / tags)
     x_cin <= d_xc[XC_CIN1] | (d_xc[XC_CINT] & sr_t) | (d_xc[XC_CINNT] & ~sr_t) | dsub;       // T is final when RR reads it (the T hazard waits for the writer to leave M1)
     x_xc <= d_xc;
-    if (rst | sq) begin x_v <= 1'b0; x_st <= 1'b0; end else begin x_v <= issue; x_st <= issue & d_st; end
+    if (rst) begin x_v <= 1'b0; x_st <= 1'b0; end else begin x_v <= issue; x_st <= issue & d_st; end
     x_sz <= d_sz;
   end
 endmodule

@@ -27,20 +27,20 @@ module bu2_tflag
   logic m1_wt, m2_wt, m3_wt, m4_wt; logic tn, tn2; logic [TSW-1:0] m1_ts; logic [6:0] q;
   wire  tv = (o_ax31 == o_bx31) & (s31 != o_ax31);
   always_ff @(posedge clk) begin
-    if (rst) begin m1_wt <= 1'b0; m2_wt <= 1'b0; m3_wt <= 1'b0; m4_wt <= 1'b0; end else begin m1_wt <= x_wt & ~sq; m2_wt <= m1_wt & ~sq; m3_wt <= m2_wt & ~sq; m4_wt <= m3_wt & ~sq; end
+    if (rst) begin m1_wt <= 1'b0; m2_wt <= 1'b0; m3_wt <= 1'b0; m4_wt <= 1'b0; end else begin m1_wt <= x_wt; m2_wt <= m1_wt; m3_wt <= m2_wt; m4_wt <= m3_wt; end
     tn <= |q; tn2 <= tn | td13b | (m3_14 & ~(qn2 ^ sr_m)); td13b <= td13; m3_14 <= m2_14;
     o_qs <= x_qs;
     // Q / M (DIV0U, DIV0S, DIV1): computed in M1 / M2, written at the end of M4 with T
     qn1 <= (m1_ts[13] & o_ax31) | (m1_ts[14] & (o_qs ^ t_c ^ ~sr_q)); mn1 <= m1_ts[13] & o_bx31;
     wq1 <= m1_ts[12] | m1_ts[13] | m1_ts[14]; wm1 <= m1_ts[12] | m1_ts[13]; td13 <= m1_ts[13] & (o_ax31 ^ o_bx31); m2_14 <= m1_ts[14];
     qn2 <= qn1; mn2 <= mn1; qn3 <= qn2; mn3 <= mn2;
-    if (rst | sq) begin wq2 <= 1'b0; wq3 <= 1'b0; wm2 <= 1'b0; wm3 <= 1'b0; end
+    if (rst) begin wq2 <= 1'b0; wq3 <= 1'b0; wm2 <= 1'b0; wm3 <= 1'b0; end
     else begin wq2 <= wq1 & m2_wt; wq3 <= wq2; wm2 <= wm1 & m2_wt; wm3 <= wm2; end                   // (valid in M3 / M4; squashed with the T chain)
     if (rst) begin sr_q <= 1'b0; sr_m <= 1'b0; end else begin if (wq3 & ~sq & ~fv4) sr_q <= qn3; if (wm3 & ~sq & ~fv4) sr_m <= mn3; if (wsr3 & ~sq & ~fv4) begin sr_q <= m4_data[8]; sr_m <= m4_data[9]; end end
     m1_ts <= x_ts;
     // SR (MD RB BL FD IMASK S): written at the end of M4 from the result (LDC Rm,SR / LDC.L @Rm+,SR), CLRS / SETS; the chains are the T chain's (valid in M2 / M3 / M4)
-    wsr1 <= m1_ts[15]; wcs1 <= m1_ts[16]; wss1 <= m1_ts[17]; tk1 <= m1_ts[19]; m1_ser <= x_ts[18] & ~sq; ser1 <= m1_ser & ~sq;
-    if (rst | sq) begin wsr2 <= 1'b0; wsr3 <= 1'b0; wcs2 <= 1'b0; wcs3 <= 1'b0; wss2 <= 1'b0; wss3 <= 1'b0; tk2 <= 1'b0; tk3 <= 1'b0; ser2 <= 1'b0; ser3 <= 1'b0; end
+    wsr1 <= m1_ts[15]; wcs1 <= m1_ts[16]; wss1 <= m1_ts[17]; tk1 <= m1_ts[19]; m1_ser <= x_ts[18]; ser1 <= m1_ser;
+    if (rst) begin wsr2 <= 1'b0; wsr3 <= 1'b0; wcs2 <= 1'b0; wcs3 <= 1'b0; wss2 <= 1'b0; wss3 <= 1'b0; tk2 <= 1'b0; tk3 <= 1'b0; ser2 <= 1'b0; ser3 <= 1'b0; end
     else begin wsr2 <= wsr1 & m2_wt; wsr3 <= wsr2; wcs2 <= wcs1 & m2_wt; wcs3 <= wcs2; wss2 <= wss1 & m2_wt; wss3 <= wss2; tk2 <= tk1 & m2_wt; tk3 <= tk2; ser2 <= ser1; ser3 <= ser2; end
     r_rbk <= rst ? 1'b0 : (md_n & rb_n);
     if (exc_set) begin r_md <= 1'b1; r_rb <= 1'b1; r_bl <= 1'b1; end
