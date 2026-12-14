@@ -240,9 +240,12 @@ module bu2_ifq #(
     else if (sw_en) begin sw_a <= sw_a + 1'b1; if (&sw_a) sw_act <= 1'b0; end
   end
   assign isw_busy = sw_act | ic_flip;
-  assign wt_v = (wd_v & rd_last) | sw_en;
-  assign wt_a = nf_q ? sw_a : mix;
-  assign wt_d = nf_q ? {TW{1'b0}} : {ep_f, 1'b1, maddr[25:ISETB+2]};
+  // the tag RAM write port in registers next to the RAM (a mux in front of the M10K address pins was the worst path of the fits: kill_q -> maddr -> wt_a): the tag is written one clock behind the last beat
+  always_ff @(posedge clk) begin
+    wt_v <= ((wd_v & rd_last) | sw_en) & ~rst;
+    wt_a <= nf_q ? sw_a : mix;
+    wt_d <= nf_q ? {TW{1'b0}} : {ep_f, 1'b1, maddr[25:ISETB+2]};
+  end
   always_ff @(posedge clk) begin
     if (rst) begin st <= S_RUN; run_q <= 1'b1; ref_q <= 1'b0; rpend <= 1'b0; beat <= 2'd0; soft_q <= 1'b0; kill_q <= 1'b0; sw <= 1'b0; refx_q <= 1'b0; end
     else begin
