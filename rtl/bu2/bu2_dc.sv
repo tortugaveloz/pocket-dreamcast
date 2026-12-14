@@ -57,7 +57,7 @@ module bu2_dc (
                    // the load in M4 missed (two registers)
   output logic        hit_o, output logic [1:0] ldc_o,      // the tag compare result (M4) and the load flags (two copies): the caller forms the miss / the register file write cancel with its own terms
   output logic        m4_ldmiss,                 // = m3_miss (for the register file write gating)
-  output logic        m4_st_busy, m4_st_o,                // a store hit writes the array this clock (the fill waits)
+  output logic        m4_st_busy, m4_st_o, output logic [31:0] m4_wd_o,                // a store hit writes the array this clock (the fill waits)
   output logic [31:0] m4_addr_o,                 // the address of the access that was in M3
   output logic        st_v, output logic m1_st_o,
   output logic [31:0] st_addr, st_data, output logic [1:0] st_size       // the store for the write path (write buffer): always, hit or not
@@ -114,7 +114,7 @@ module bu2_dc (
   assign m3_missc = {ldc[1] & ~hit_l & ~sq, ldc[1] & ~hit_l & ~sq, ldc[0] & ~hit_l & ~sq};        // (~sq: the load of M3 in the clock of the event was registered into ldc before the window was known)       // (M4) the load in M4 missed: [0] the squash registers [3:0] and the debug trace, [1] the rest
   assign m3_miss = m3_missc[0];                              // the load in M4 missed (two registers)
   assign m4_ldmiss = m3_miss; assign hit_o = hit_l; assign ldc_o = ldc;
-  assign m4_st_busy = stb_q; assign m4_st_o = m4_st; assign m4_addr_o = m4_addr; assign m1_st_o = m1_st;
+  assign m4_wd_o = m4_wd; assign m4_st_busy = stb_q; assign m4_st_o = m4_st; assign m4_addr_o = m4_addr; assign m1_st_o = m1_st;
   logic [31:0] swd, swd5;                                       // the store data replicated over the lanes (registers, valid in M4 / M5)
   always_ff @(posedge clk) swd5 <= swd;
   always_ff @(posedge clk) begin

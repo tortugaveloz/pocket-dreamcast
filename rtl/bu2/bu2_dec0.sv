@@ -7,7 +7,7 @@ module bu2_dec0 (
   output logic u_flt, u_trap, u_nsl,
                   // SR.MD & SR.RB: the banked registers R0-R7 are the second bank
   input  logic flush,               // registered: clears the valid bits
-  input  logic [15:0] ir, input logic ir_v,
+  input  logic [15:0] ir, input logic ir_pt, input logic ir_v,
   input  logic        c_w0, c_wt, c_st, input logic [4:0] c_w0i,   // the micro-ops in stage C (the copy of this stage), RR, X, M1, M2: the producers the hazard compare looks at
   input  logic        d_w0, d_wt, d_st, input logic [4:0] d_w0i,
   input  logic        x_w0, x_wt, x_st, input logic [4:0] x_w0i,
@@ -26,8 +26,9 @@ module bu2_dec0 (
   output logic [2:0][5:0] h_lo, h_hi, output logic [4:0] h_t, output logic [3:0] h_st, output logic h_ov6,   // hazard compare, step 1 (registered at the entry of this stage): see bu2_decw
   output logic [31:0] u_imm,
   output logic [bu2_pkg::XCW-1:0] u_xc,
-  output logic [bu2_pkg::TSW-1:0] u_ts
+  output logic [bu2_pkg::TSW-1:0] u_ts, output logic u_pt, u_spec
 );
+  logic a_pt, p_pt, b_pt, b_pt_2, b_spec_2;
   // ---- stage A
   logic [15:0] a_ir; logic a_v; logic [31:1] a_pc;
   logic m_NOP;
@@ -191,7 +192,7 @@ module bu2_dec0 (
   always_ff @(posedge clk) begin
     if (rst | flush) a_v <= 1'b0; else if (adv_a) a_v <= ir_v;
     if (adv_a) begin
-      a_ir <= ir; a_pc <= ir_pc;
+      a_ir <= ir; a_pc <= ir_pc; a_pt <= ir_pt;
       m_NOP <= ((ir & 16'hffff) == 16'h0009);
       m_MOVI <= ((ir & 16'hf000) == 16'he000);
       m_MOV <= ((ir & 16'hf00f) == 16'h6003);
@@ -356,13 +357,13 @@ module bu2_dec0 (
   logic [bu2_pkg::XCW-1:0] b_xc; logic [bu2_pkg::TSW-1:0] b_ts;
   // ---- stage P: partial ORs of the match lines
   logic p_v; logic [15:0] p_ir; logic [31:0] p_pc4, p_rel;
-  logic p_gua_0, p_gua_1, p_gua_2, p_gua_3, p_gua_4, p_gua_5, p_gua_6, p_gua_7, p_gua_8, p_gua_9, p_gua_10, p_gua_11, p_gua_12, p_gua_13, p_gua_14, p_gua_15, p_gua_16, p_gua_17, p_gua_18, p_gub_0, p_gub_1, p_gub_2, p_gub_3, p_gub_4, p_gub_5, p_gub_6, p_gub_7, p_gub_8, p_gub_9, p_gub_10, p_gw0_0, p_gw0_1, p_gw0_2, p_gw0_3, p_gw0_4, p_gw0_5, p_gw0_6, p_gw0_7, p_gw0_8, p_gw0_9, p_gw0_10, p_gw0_11, p_gw0_12, p_gw0_13, p_gw0_14, p_gw0_15, p_gw0_16, p_glate_0, p_gbimm_0, p_gbimm_1, p_gbimm_2, p_gbimm_3, p_gbimm_4, p_gbimm_5, p_gwt_0, p_gwt_1, p_gwt_2, p_gwt_3, p_gwt_4, p_gwt_5, p_grt_0, p_grt_1, p_grt_2, p_gsan_0, p_gsan_1, p_gsan_2, p_gsan_3, p_gsan_4, p_gsan_5, p_gsan_6, p_gsan_7, p_gsan_8, p_gsan_9, p_gsan_10, p_gsan_11, p_gsan_12, p_gsam_0, p_gsam_1, p_gsam_2, p_gsa0_0, p_gsbn_0, p_gsbn_1, p_gsbm_0, p_gsbm_1, p_gsbm_2, p_gsbm_3, p_gsbm_4, p_gsbm_5, p_gsb0_0, p_gsb0_1, p_gbrbt_0, p_gbrbf_0, p_gbrdly_0, p_gbrdly_1, p_gbrwpr_0, p_gbrind_0, p_gbrrts_0, p_gbr_0, p_gbr_1, p_gsap_0, p_gsag_0, p_gsag_1, p_gsbp_0, p_gsbg_0, p_gscp_0, p_gscg_0, p_gwpr_0, p_gwgb_0, p_gprw_0, p_gsaS_0, p_gsbS_0, p_gscS_0, p_gwS_0, p_gsaC_0, p_gsbC_0, p_gscC_0, p_gwC_0, p_gsaV_0, p_gsbV_0, p_gscV_0, p_gwV_0, p_gsaB_0, p_gsbB_0, p_gscB_0, p_gwB_0, p_gserm_0, p_gldsame_0, p_gpriv_0, p_gpriv_1, p_gpriv_2, p_gpriv_3, p_gnoslot_0, p_gnoslot_1, p_gnoslot_2, p_gtrap_0, p_gknown_0, p_gknown_1, p_gknown_2, p_gknown_3, p_gknown_4, p_gknown_5, p_gknown_6, p_gknown_7, p_gknown_8, p_gknown_9, p_gknown_10, p_gknown_11, p_gknown_12, p_gknown_13, p_gknown_14, p_gknown_15, p_gknown_16, p_gknown_17, p_gknown_18, p_gknown_19, p_gknown_20, p_gknown_21, p_gknown_22, p_gknown_23, p_gknown_24, p_gknown_25, p_gknown_26, p_gwtm_0, p_grmw_0, p_grmand_0, p_grmor_0, p_grmxor_0, p_grmtst_0, p_gsbq_0, p_gsbh_0, p_ghbp_0, p_gwq_0, p_gwq_1, p_gwh_0, p_gdm_0, p_gps_0, p_gclr_0, p_gscq_0, p_gsch_0, p_gxp_0, p_gxg_0, p_gxg_1, p_gscm_0, p_gscm_1, p_gsc0_0, p_guc_0, p_guc_1, p_guc_2, p_guc_3, p_gst_0, p_gst_1, p_gst_2, p_gst_3, p_gst_4, p_gsz0_0, p_gsz0_1, p_gsz0_2, p_gsz1_0, p_gsz1_1, p_gsz2_0, p_gsz2_1, p_gsz2_2, p_gsz2_3, p_gsz2_4, p_gmod_0, p_gmod_1, p_gmod_2, p_gmod_3, p_gmpre_0, p_gmpre_1, p_gmpre_2, p_gin1_0, p_gin2_0, p_gin4_0, p_gin4_1, p_gld_0, p_gld_1, p_gld_2, p_gld_3, p_gld_4, p_gpcimm_0, p_gwalu_0, p_gwalu_1, p_gwalu_2, p_gwalu_3, p_gwalu_4, p_gwalu_5, p_gwalu_6, p_gwalu_7, p_gwalu_8, p_gwalu_9, p_gwalu_10, p_gwalu_11, p_gxn_0, p_gxn_1, p_gxn_2, p_gxn_3, p_gxn_4, p_gxn_5, p_gxn_6, p_gxn_7, p_gxn_8, p_gxn_9, p_gxn_10, p_gxn_11, p_gxn_12, p_gxn_13, p_gxn_14, p_gxm_0, p_gxm_1, p_gxm_2, p_gxm_3, p_gxm_4, p_gxm_5, p_gxm_6, p_gxm_7, p_gxm_8, p_gxm_9, p_gx0_0, p_gx0_1, p_gx0_2, p_gx0_3, p_giz2_0, p_giz4_0, p_gid1_0, p_gid2_0, p_gid4_0, p_gwn_0, p_gwn_1, p_gwn_2, p_gwn_3, p_gwn_4, p_gwn_5, p_gwn_6, p_gwn_7, p_gwn_8, p_gwn_9, p_gwn_10, p_gw00_0, p_gw00_1, p_gisx8_0, p_gizx8_0, p_gizx8_1, p_gim1_0, p_x0_0, p_x0_1, p_x0_2, p_x0_3, p_x0_4, p_x0_5, p_x1_0, p_x1_1, p_x1_2, p_x1_3, p_x1_4, p_x1_5, p_x1_6, p_x1_7, p_x1_8, p_x1_9, p_x1_10, p_x2_0, p_x2_1, p_x3_0, p_x4_0, p_x5_0, p_x6_0, p_x7_0, p_x8_0, p_x9_0, p_x10_0, p_x11_0, p_x11_1, p_x11_2, p_x11_3, p_x11_4, p_x12_0, p_x13_0, p_x13_1, p_x13_2, p_x13_3, p_x13_4, p_x14_0, p_x15_0, p_x16_0, p_x17_0, p_x18_0, p_x19_0, p_x20_0, p_x21_0, p_x22_0, p_x23_0, p_x24_0, p_x25_0, p_x26_0, p_x27_0, p_x28_0, p_x29_0, p_x30_0, p_x31_0, p_x32_0, p_x33_0, p_x34_0, p_x35_0, p_x36_0, p_x37_0, p_x38_0, p_x39_0, p_x40_0, p_x41_0, p_x42_0, p_x43_0, p_t0_0, p_t1_0, p_t2_0, p_t3_0, p_t4_0, p_t5_0, p_t6_0, p_t7_0, p_t8_0, p_t9_0, p_t10_0, p_t11_0, p_t12_0, p_t13_0, p_t14_0, p_t15_0, p_t16_0, p_t17_0, p_t18_0, p_t19_0;
+  logic p_gua_0, p_gua_1, p_gua_2, p_gua_3, p_gua_4, p_gua_5, p_gua_6, p_gua_7, p_gua_8, p_gua_9, p_gua_10, p_gua_11, p_gua_12, p_gua_13, p_gua_14, p_gua_15, p_gua_16, p_gua_17, p_gua_18, p_gub_0, p_gub_1, p_gub_2, p_gub_3, p_gub_4, p_gub_5, p_gub_6, p_gub_7, p_gub_8, p_gub_9, p_gub_10, p_gw0_0, p_gw0_1, p_gw0_2, p_gw0_3, p_gw0_4, p_gw0_5, p_gw0_6, p_gw0_7, p_gw0_8, p_gw0_9, p_gw0_10, p_gw0_11, p_gw0_12, p_gw0_13, p_gw0_14, p_gw0_15, p_gw0_16, p_glate_0, p_gbimm_0, p_gbimm_1, p_gbimm_2, p_gbimm_3, p_gbimm_4, p_gbimm_5, p_gwt_0, p_gwt_1, p_gwt_2, p_gwt_3, p_gwt_4, p_gwt_5, p_grt_0, p_grt_1, p_gsan_0, p_gsan_1, p_gsan_2, p_gsan_3, p_gsan_4, p_gsan_5, p_gsan_6, p_gsan_7, p_gsan_8, p_gsan_9, p_gsan_10, p_gsan_11, p_gsan_12, p_gsam_0, p_gsam_1, p_gsam_2, p_gsa0_0, p_gsbn_0, p_gsbn_1, p_gsbm_0, p_gsbm_1, p_gsbm_2, p_gsbm_3, p_gsbm_4, p_gsbm_5, p_gsb0_0, p_gsb0_1, p_gbrbt_0, p_gbrbf_0, p_gbrdly_0, p_gbrdly_1, p_gbrwpr_0, p_gbrind_0, p_gbrrts_0, p_gbr_0, p_gbr_1, p_gsap_0, p_gsag_0, p_gsag_1, p_gsbp_0, p_gsbg_0, p_gscp_0, p_gscg_0, p_gwpr_0, p_gwgb_0, p_gprw_0, p_gsaS_0, p_gsbS_0, p_gscS_0, p_gwS_0, p_gsaC_0, p_gsbC_0, p_gscC_0, p_gwC_0, p_gsaV_0, p_gsbV_0, p_gscV_0, p_gwV_0, p_gsaB_0, p_gsbB_0, p_gscB_0, p_gwB_0, p_gserm_0, p_gldsame_0, p_gpriv_0, p_gpriv_1, p_gpriv_2, p_gpriv_3, p_gnoslot_0, p_gnoslot_1, p_gnoslot_2, p_gtrap_0, p_gknown_0, p_gknown_1, p_gknown_2, p_gknown_3, p_gknown_4, p_gknown_5, p_gknown_6, p_gknown_7, p_gknown_8, p_gknown_9, p_gknown_10, p_gknown_11, p_gknown_12, p_gknown_13, p_gknown_14, p_gknown_15, p_gknown_16, p_gknown_17, p_gknown_18, p_gknown_19, p_gknown_20, p_gknown_21, p_gknown_22, p_gknown_23, p_gknown_24, p_gknown_25, p_gknown_26, p_gwtm_0, p_grmw_0, p_grmand_0, p_grmor_0, p_grmxor_0, p_grmtst_0, p_gsbq_0, p_gsbh_0, p_ghbp_0, p_gwq_0, p_gwq_1, p_gwh_0, p_gdm_0, p_gps_0, p_gclr_0, p_gscq_0, p_gsch_0, p_gxp_0, p_gxg_0, p_gxg_1, p_gscm_0, p_gscm_1, p_gsc0_0, p_guc_0, p_guc_1, p_guc_2, p_guc_3, p_gst_0, p_gst_1, p_gst_2, p_gst_3, p_gst_4, p_gsz0_0, p_gsz0_1, p_gsz0_2, p_gsz1_0, p_gsz1_1, p_gsz2_0, p_gsz2_1, p_gsz2_2, p_gsz2_3, p_gsz2_4, p_gmod_0, p_gmod_1, p_gmod_2, p_gmod_3, p_gmpre_0, p_gmpre_1, p_gmpre_2, p_gin1_0, p_gin2_0, p_gin4_0, p_gin4_1, p_gld_0, p_gld_1, p_gld_2, p_gld_3, p_gld_4, p_gpcimm_0, p_gwalu_0, p_gwalu_1, p_gwalu_2, p_gwalu_3, p_gwalu_4, p_gwalu_5, p_gwalu_6, p_gwalu_7, p_gwalu_8, p_gwalu_9, p_gwalu_10, p_gwalu_11, p_gxn_0, p_gxn_1, p_gxn_2, p_gxn_3, p_gxn_4, p_gxn_5, p_gxn_6, p_gxn_7, p_gxn_8, p_gxn_9, p_gxn_10, p_gxn_11, p_gxn_12, p_gxn_13, p_gxn_14, p_gxm_0, p_gxm_1, p_gxm_2, p_gxm_3, p_gxm_4, p_gxm_5, p_gxm_6, p_gxm_7, p_gxm_8, p_gxm_9, p_gx0_0, p_gx0_1, p_gx0_2, p_gx0_3, p_giz2_0, p_giz4_0, p_gid1_0, p_gid2_0, p_gid4_0, p_gwn_0, p_gwn_1, p_gwn_2, p_gwn_3, p_gwn_4, p_gwn_5, p_gwn_6, p_gwn_7, p_gwn_8, p_gwn_9, p_gwn_10, p_gw00_0, p_gw00_1, p_gisx8_0, p_gizx8_0, p_gizx8_1, p_gim1_0, p_x0_0, p_x0_1, p_x0_2, p_x0_3, p_x0_4, p_x0_5, p_x1_0, p_x1_1, p_x1_2, p_x1_3, p_x1_4, p_x1_5, p_x1_6, p_x1_7, p_x1_8, p_x1_9, p_x1_10, p_x2_0, p_x2_1, p_x3_0, p_x4_0, p_x5_0, p_x6_0, p_x7_0, p_x8_0, p_x9_0, p_x10_0, p_x11_0, p_x11_1, p_x11_2, p_x11_3, p_x11_4, p_x12_0, p_x13_0, p_x13_1, p_x13_2, p_x13_3, p_x13_4, p_x14_0, p_x15_0, p_x16_0, p_x17_0, p_x18_0, p_x19_0, p_x20_0, p_x21_0, p_x22_0, p_x23_0, p_x24_0, p_x25_0, p_x26_0, p_x27_0, p_x28_0, p_x29_0, p_x30_0, p_x31_0, p_x32_0, p_x33_0, p_x34_0, p_x35_0, p_x36_0, p_x37_0, p_x38_0, p_x39_0, p_x40_0, p_x41_0, p_x42_0, p_x43_0, p_t0_0, p_t1_0, p_t2_0, p_t3_0, p_t4_0, p_t5_0, p_t6_0, p_t7_0, p_t8_0, p_t9_0, p_t10_0, p_t11_0, p_t12_0, p_t13_0, p_t14_0, p_t15_0, p_t16_0, p_t17_0, p_t18_0, p_t19_0;
   always_ff @(posedge clk) begin
     if (rst | flush) p_v <= 1'b0; else if (adv_b) p_v <= a_v;
     if (adv_b) begin
       p_pc4 <= {a_pc[31:2], a_pc[1] & ~(a_ir[15:12] == 4'hD || a_ir[15:12] == 4'hC), 1'b0} + 32'd4;      // (MOV.L @(disp,PC) and MOVA use (pc & ~3) + 4)
       case (a_ir[15:12]) 4'hA, 4'hB: p_rel <= {{19{a_ir[11]}}, a_ir[11:0], 1'b0}; 4'h9: p_rel <= {23'd0, a_ir[7:0], 1'b0}; 4'hD, 4'hC: p_rel <= {22'd0, a_ir[7:0], 2'b00}; default: p_rel <= {{23{a_ir[7]}}, a_ir[7:0], 1'b0}; endcase
-      p_ir <= a_ir;
+      p_ir <= a_ir; p_pt <= a_pt;
       p_gua_0 <= m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR;
       p_gua_1 <= m_ANDI | m_ORI | m_XORI | m_XTRCT | m_ADDC | m_SUBC;
       p_gua_2 <= m_ADDV | m_SUBV | m_CMPEQ | m_CMPHS | m_CMPGE | m_CMPHI;
@@ -424,8 +425,7 @@ module bu2_dec0 (
       p_gwt_4 <= m_ROTR | m_ROTCL | m_ROTCR | m_DIV0U | m_DIV0S | m_DIV1;
       p_gwt_5 <= m_LDCSR | m_LDCLSR | m_CLRS | m_SETS | m_RTE;
       p_grt_0 <= m_ADDC | m_SUBC | m_NEGC | m_MOVT | m_ROTCL | m_ROTCR;
-      p_grt_1 <= m_BT | m_BF | m_BTS | m_BFS | m_DIV1 | m_STCSR;
-      p_grt_2 <= m_STCLSR;
+      p_grt_1 <= m_DIV1 | m_STCSR | m_STCLSR;
       p_gsan_0 <= m_ADD | m_ADDI | m_SUB | m_AND | m_OR | m_XOR;
       p_gsan_1 <= m_XTRCT | m_ADDC | m_SUBC | m_ADDV | m_SUBV | m_CMPEQ;
       p_gsan_2 <= m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT | m_CMPPZ | m_CMPPL;
@@ -742,14 +742,14 @@ module bu2_dec0 (
   always_ff @(posedge clk) begin
     if (rst | flush) b_v <= 1'b0; else if (adv_b) b_v <= p_v;
     if (adv_b) begin
-      b_pneq <= (p_ir[11:8] == p_ir[7:4]); b_ir <= p_ir; b_pc4 <= p_pc4; b_rel <= p_rel; b_unk <= 1'b0;
+      b_pneq <= (p_ir[11:8] == p_ir[7:4]); b_ir <= p_ir; b_pt <= p_pt; b_pc4 <= p_pc4; b_rel <= p_rel; b_unk <= 1'b0;
       g_ua <= p_gua_0 | p_gua_1 | p_gua_2 | p_gua_3 | p_gua_4 | p_gua_5 | p_gua_6 | p_gua_7 | p_gua_8 | p_gua_9 | p_gua_10 | p_gua_11 | p_gua_12 | p_gua_13 | p_gua_14 | p_gua_15 | p_gua_16 | p_gua_17 | p_gua_18;
       g_ub <= p_gub_0 | p_gub_1 | p_gub_2 | p_gub_3 | p_gub_4 | p_gub_5 | p_gub_6 | p_gub_7 | p_gub_8 | p_gub_9 | p_gub_10;
       g_w0 <= p_gw0_0 | p_gw0_1 | p_gw0_2 | p_gw0_3 | p_gw0_4 | p_gw0_5 | p_gw0_6 | p_gw0_7 | p_gw0_8 | p_gw0_9 | p_gw0_10 | p_gw0_11 | p_gw0_12 | p_gw0_13 | p_gw0_14 | p_gw0_15 | p_gw0_16;
       g_late <= p_glate_0;
       g_bimm <= p_gbimm_0 | p_gbimm_1 | p_gbimm_2 | p_gbimm_3 | p_gbimm_4 | p_gbimm_5;
       g_wt <= p_gwt_0 | p_gwt_1 | p_gwt_2 | p_gwt_3 | p_gwt_4 | p_gwt_5;
-      g_rt <= p_grt_0 | p_grt_1 | p_grt_2;
+      g_rt <= p_grt_0 | p_grt_1;
       g_san <= p_gsan_0 | p_gsan_1 | p_gsan_2 | p_gsan_3 | p_gsan_4 | p_gsan_5 | p_gsan_6 | p_gsan_7 | p_gsan_8 | p_gsan_9 | p_gsan_10 | p_gsan_11 | p_gsan_12;
       g_sam <= p_gsam_0 | p_gsam_1 | p_gsam_2;
       g_sa0 <= p_gsa0_0;
@@ -966,7 +966,7 @@ module bu2_dec0 (
     if (rst | flush) b_v_2 <= 1'b0; else if (adv_b) b_v_2 <= b_v;
     if (adv_b) begin
       b_imm_2 <= ({32{g_isx8}} & {{24{b_ir[7]}}, b_ir[7:0]}) | ({32{g_izx8}} & {24'd0, b_ir[7:0]}) | ({32{g_im1}} & 32'hFFFFFFFF) | ({32{g_id1}} & {28'd0, b_ir[3:0]}) | ({32{g_id2}} & {27'd0, b_ir[3:0], 1'b0}) | ({32{g_id4}} & {26'd0, b_ir[3:0], 2'b00}) | ({32{g_in1}} & 32'hFFFFFFFF) | ({32{g_in2}} & 32'hFFFFFFFE) | ({32{g_in4}} & 32'hFFFFFFFC) | ({32{g_iz2}} & {23'd0, b_ir[7:0], 1'b0}) | ({32{g_iz4}} & {22'd0, b_ir[7:0], 2'b00});
-      b_ir_2 <= b_ir;
+      b_ir_2 <= b_ir; b_pt_2 <= b_pt; b_spec_2 <= g_brdly ? (p_pt & p_v) : b_pt;
       b_pc4_2 <= b_pc4;
       b_seqc_2 <= b_seqc;
       b_spw_2 <= b_spw;
@@ -1096,5 +1096,11 @@ module bu2_dec0 (
       h_st[3] <= x_st & b_v_2 & g_ld_2;
       h_ov6 <= 1'b0;
     end
+  end
+  always_ff @(posedge clk) begin
+    if (rst | flush) u_pt <= 1'b0; else if (adv_c && u_seq) u_pt <= 1'b0; else if (inj_now) u_pt <= 1'b0; else if (adv_c) u_pt <= b_pt_2 & b_v_2;
+  end
+  always_ff @(posedge clk) begin
+    if (rst | flush) u_spec <= 1'b0; else if (adv_c && u_seq) u_spec <= 1'b0; else if (inj_now) u_spec <= 1'b0; else if (adv_c) u_spec <= b_spec_2 & b_v_2;
   end
 endmodule

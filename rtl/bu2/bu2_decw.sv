@@ -12,7 +12,7 @@ module bu2_dec
   input  logic rbk, md,
   input  logic inj_v, input logic [31:0] inj_val, input logic [4:0] inj_idx, output logic inj_ack,
   input  logic flush,
-  input  logic [15:0] ir, input logic ir_v, input logic [31:1] ir_pc,
+  input  logic [15:0] ir, input logic ir_pt, input logic ir_v, input logic [31:1] ir_pc,
   input  logic d_w0, d_wt, d_st, input logic [4:0] d_w0i,
   input  logic x_w0, x_wt, x_st, input logic [4:0] x_w0i,
   input  logic m1_w0, m1_wt, input logic [4:0] m1_w0i,
@@ -29,18 +29,18 @@ module bu2_dec
   output logic        u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts,
   output logic [31:0] u_tgt, u_pc4, u_imm,
   output logic [XCW-1:0] u_xc,
-  output logic [TSW-1:0] u_ts,
+  output logic [TSW-1:0] u_ts, output logic u_pt, u_spec,
   output logic        u_n6, u_n5, u_n4, u_s5, u_s4, u_s3, u_s2, u_s1
 );
   logic g_v, g_flt, g_trap, g_nsl, g_uc, g_st, g_ua, g_ub, g_w0, g_bimm, g_wt, g_ld, g_pcimm, g_sec, g_br, g_bt, g_bf, g_dly, g_wpr, g_ind, g_rts;
   logic [4:0] g_ra, g_rb, g_rc, g_w0i; logic [1:0] g_sz; logic [31:0] g_tgt, g_pc4, g_imm; logic [XCW-1:0] g_xc; logic [TSW-1:0] g_ts;
-  logic g_late, g_rt, g_sq; logic [2:0][5:0] h_lo, h_hi; logic [4:0] h_t; logic [3:0] h_st; logic h_ov6;
-  bu2_dec0 g (.clk, .rst, .adv_a, .adv_b, .adv_c, .adv_cd, .rbk, .md, .inj_v, .inj_val, .inj_idx, .inj_ack, .flush, .ir, .ir_v, .ir_pc,
+  logic g_late, g_rt, g_sq, g_pt, g_spec; logic [2:0][5:0] h_lo, h_hi; logic [4:0] h_t; logic [3:0] h_st; logic h_ov6;
+  bu2_dec0 g (.clk, .rst, .adv_a, .adv_b, .adv_c, .adv_cd, .rbk, .md, .inj_v, .inj_val, .inj_idx, .inj_ack, .flush, .ir, .ir_pt, .ir_v, .ir_pc,
               .c_w0(u_w0), .c_wt(u_wt), .c_st(u_st), .c_w0i(u_w0i), .d_w0, .d_wt, .d_st, .d_w0i, .x_w0, .x_wt, .x_st, .x_w0i, .m1_w0, .m1_wt, .m1_w0i, .m2_w0, .m2_w0i,
               .u_flt(g_flt), .u_trap(g_trap), .u_nsl(g_nsl), .u_v(g_v), .u_ra(g_ra), .u_rb(g_rb), .u_w0i(g_w0i), .u_uc(g_uc), .u_st(g_st), .u_sz(g_sz), .u_rc(g_rc),
               .u_ua(g_ua), .u_ub(g_ub), .u_w0(g_w0), .u_late(g_late), .u_bimm(g_bimm), .u_wt(g_wt), .u_rt(g_rt), .u_unk,
               .u_br(g_br), .u_bt(g_bt), .u_bf(g_bf), .u_dly(g_dly), .u_wpr(g_wpr), .u_ind(g_ind), .u_rts(g_rts), .u_tgt(g_tgt), .u_pc4(g_pc4),
-              .u_ld(g_ld), .u_pcimm(g_pcimm), .u_seq, .u_sec(g_sec), .seq_nxo, .h_lo, .h_hi, .h_t, .h_st, .h_ov6, .u_imm(g_imm), .u_xc(g_xc), .u_ts(g_ts));
+              .u_ld(g_ld), .u_pcimm(g_pcimm), .u_seq, .u_sec(g_sec), .seq_nxo, .h_lo, .h_hi, .h_t, .h_st, .h_ov6, .u_imm(g_imm), .u_xc(g_xc), .u_ts(g_ts), .u_pt(g_pt), .u_spec(g_spec));
   // ---- stage C: a copy of G, and the wait flags (step 2 of the hazard compare)
   wire [5:0] anyj;
   genvar k;
@@ -57,7 +57,7 @@ module bu2_dec
     if (adv_cc) begin
       u_flt <= g_flt; u_trap <= g_trap; u_nsl <= g_nsl; u_ra <= g_ra; u_rb <= g_rb; u_rc <= g_rc; u_w0i <= g_w0i; u_uc <= g_uc; u_st <= g_st; u_sz <= g_sz;
       u_ua <= g_ua; u_ub <= g_ub; u_w0 <= g_w0; u_bimm <= g_bimm; u_wt <= g_wt; u_ld <= g_ld; u_pcimm <= g_pcimm; u_sec <= g_sec;
-      u_br <= g_br; u_bt <= g_bt; u_bf <= g_bf; u_dly <= g_dly; u_wpr <= g_wpr; u_ind <= g_ind; u_rts <= g_rts; u_tgt <= g_tgt; u_pc4 <= g_pc4; u_imm <= g_imm; u_xc <= g_xc; u_ts <= g_ts;
+      u_br <= g_br; u_bt <= g_bt; u_bf <= g_bf; u_dly <= g_dly; u_wpr <= g_wpr; u_ind <= g_ind; u_rts <= g_rts; u_tgt <= g_tgt; u_pc4 <= g_pc4; u_imm <= g_imm; u_xc <= g_xc; u_ts <= g_ts; u_pt <= g_pt; u_spec <= g_spec;
     end
   end
 endmodule
