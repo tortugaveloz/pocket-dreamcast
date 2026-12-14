@@ -9,7 +9,7 @@ module bu2_dfill (
   input  logic        wb_empty,                                   // the write buffer is empty (a line is read only after the stores in front of it have been written)
   input  logic        store_busy_nx,                              // the array write port will be used by a store of the core in the next clock (a register: any store in M4)
   output logic        dd_req, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,
-  output logic        f_dwe, output logic [11:0] f_dwa, output logic [31:0] f_dwd,
+  output logic        f_dwe, output logic [3:0] f_dwe_c, output logic [11:0] f_dwa, output logic [31:0] f_dwd,
   output logic        f_twe, output logic [8:0] f_twa, output logic [15:0] f_twd,
   output logic        busy
 );
@@ -21,7 +21,7 @@ module bu2_dfill (
   assign busy = ~s[I];
   assign dd_req = s[Q] & wb_empty;
   assign dd_addr = {3'b000, ltag, lidx, 5'd0};
-  logic fwq; assign f_dwe = fwq;                                   // (a register: the clock in which a word is written into the array; fan-out of the write multiplexers of the four lanes)
+  logic fwq; (* dont_merge, preserve *) logic [3:0] fwc; assign f_dwe = fwq; assign f_dwe_c = fwc;                                   // (a register: the clock in which a word is written into the array; fan-out of the write multiplexers of the four lanes)
   assign f_dwa = wa_q; assign f_dwd = wd_q;
   wire  watch = s[W1] | s[W2] | s[W3] | s[W4] | s[W5];
   assign f_twe = s[V] | s[T] | (watch & st_hit_line);              // (watch: a store whose tag read came before the tag was set valid and that reached the write path after the dirty check: the line is invalidated again)
@@ -43,7 +43,7 @@ module bu2_dfill (
   wire go_req = s[Q] & dd_ready & wb_empty, wr_done = s[W] & sent[3] & accept;
   // control: only the state, the write valid and the dirty flag are reset; the data path registers (index, tag, word selects, counters, write register) are not
   always_ff @(posedge clk) begin
-    if (rst) begin s <= 14'd1; wv_q <= 1'b0; dirty <= 1'b0; fwq <= 1'b0; end
+    if (rst) begin s <= 14'd1; wv_q <= 1'b0; dirty <= 1'b0; fwq <= 1'b0; fwc <= 4'b0; end
     else begin
       if (~s[I] && st_hit_line) dirty <= 1'b1;
       if (s[I] && miss_q) dirty <= 1'b0;
@@ -62,7 +62,7 @@ module bu2_dfill (
         if (f_dwe) wv_q <= 1'b0;
         if (accept && !sent[3]) wv_q <= 1'b1;
       end
-      fwq <= wv_d & ~store_busy_nx;
+      fwq <= wv_d & ~store_busy_nx; fwc <= {4{wv_d & ~store_busy_nx}};
     end
   end
   always_ff @(posedge clk) begin

@@ -17,7 +17,7 @@ module bu2_core
   // reset: registered copies, one per block (the reset input of a block has 100+ loads)
   (* dont_merge, preserve *) logic [3:0] rst_c;
   always_ff @(posedge clk) rst_c <= {4{rst}};
-  logic [2:0]  redir_vv; logic [31:0] redir_pc;                 // from RR (taken branches)
+  logic [4:0]  redir_vv; logic [31:0] redir_pc;                 // from RR (taken branches)
   logic        wb_vbr; logic        br_ev; logic [31:0] m4_wdq; logic u_spec; logic        u_pt, dq_v, dq_pt, bt_we, bt_v; logic [31:1] bt_pc, bt_tgt; logic [15:0] dq_ir; logic [31:0] dq_pc;
   logic        stall_q; logic [7:0] stall_c;
   bu2_ifq #(.ISETB(ISETB), .RESET_PC(RESET_PC)) u_if (.clk, .rst(rst_c[0]), .redir_vv, .redir_pc, .dq_v, .dq_pt, .dq_ir, .dq_pc, .bt_we, .bt_v, .bt_pc, .bt_tgt, .dq_pop(~stall_c[0]), .rd_req, .rd_addr, .rd_ready, .rd_valid, .rd_data, .rd_last);
@@ -38,7 +38,7 @@ module bu2_core
   logic fill8_r, fill16_r, m4_st_o;
   logic [4:0][13:0] x_ia, x_ib;
   logic wb_full, wb_empty;
-  logic [2:0] m3_missc; logic m3_miss, st_busy, miss_q, sq; (* dont_merge, preserve *) logic [3:0] sqx; logic [2:0] sqw_cnt; logic wend; logic hit_o; logic [1:0] ldc_o; logic [31:0] m4_addr; logic f_dwe, f_twe, dc_busy; logic [11:0] f_dwa; logic [31:0] f_dwd; logic [8:0] f_twa; logic [15:0] f_twd;
+  logic [2:0] m3_missc; logic m3_miss, st_busy, miss_q, sq; (* dont_merge, preserve *) logic [3:0] sqx; logic [2:0] sqw_cnt; logic wend; logic hit_o; logic [1:0] ldc_o; logic [31:0] m4_addr; logic f_dwe, f_twe, dc_busy; logic [3:0] f_dwe_c; logic [11:0] f_dwa; logic [31:0] f_dwd; logic [8:0] f_twa; logic [15:0] f_twd;
   logic st_v, m1_st; logic [31:0] st_addr, st_data; logic [1:0] st_size;
   (* dont_merge, preserve *) logic [6:0] miss_c;                                   // copies of miss_q (squash: about 60 loads): [0] RR, [1] RR flags / redirect, [2] cache + T, [3] fill
   wire [3:0] sqk = miss_c[3:0] | sqx | {4{br_ev}};      // the kill window (the consumers' LUTs absorb the OR)
@@ -85,10 +85,10 @@ module bu2_core
   end
   assign miss_q = miss_c[3]; assign sq = miss_c[0];
   bu2_dc dc (.md(sr_md), .ae_r, .ae_w, .fv4(m4_fv), .mul_lo, .mul_hi, .mul_sl, .mul_sh, .clk, .rst(rst_c[3]), .wb_full, .sq(sqk[2]), .x_ld(x_ldv), .x_st, .x_ia, .x_ib, .x_wdata(opc), .x_size(x_sz), .m1_addr_in(m1_s), .m3_r(m3_r_o), .m4_nx, .fill8_r, .fill16_r,
-             .f_dwe, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .m3_miss, .m3_missc, .hit_o, .ldc_o, .m4_st_busy(st_busy), .m4_st_o, .m4_wd_o(m4_wdq), .m4_addr_o(m4_addr), .st_v, .m1_st_o(m1_st), .st_addr, .st_data, .st_size);
+             .f_dwe, .f_dwe_c, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .m3_miss, .m3_missc, .hit_o, .ldc_o, .m4_st_busy(st_busy), .m4_st_o, .m4_wd_o(m4_wdq), .m4_addr_o(m4_addr), .st_v, .m1_st_o(m1_st), .st_addr, .st_data, .st_size);
   logic miss_qr; logic [31:0] m5_addr; always_ff @(posedge clk) begin miss_qr <= m3_missc[2] & ~sqk[3] & ~m4_fv & ~rst; m5_addr <= m4_addr; end       // (the line fill starts one clock after the miss was seen: registers into the fill FSM)
   bu2_dfill fill (.clk, .rst(rst_c[3]), .miss_q(miss_qr), .miss_addr(m5_addr), .st_v(st_v & ~sqk[3]), .st_addr, .wb_empty, .store_busy_nx(m4_st_o), .dd_req, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
-                  .f_dwe, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .busy(dc_busy));
+                  .f_dwe, .f_dwe_c, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .busy(dc_busy));
   bu2_wb wbuf (.clk, .rst(rst_c[3]), .push(st_v & ~sqk[3] & ~wb_full & ~m4_fv), .p_addr(st_addr), .p_data(st_data), .p_size(st_size), .full(wb_full), .empty(wb_empty), .wr_req, .wr_addr, .wr_data, .wr_size, .wr_ready);     // write-through: every store goes to memory through the write buffer (M4)
   // the pc of the micro-ops (for the replay of a load that missed): the decoder's pc chain, then RR keeps one per stage
   logic [31:0] ra_pc, rp_pc, rb_pc, rb2_pc, ru_pc, rc_pc;

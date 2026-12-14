@@ -51,7 +51,7 @@ module bu2_dc (
   input  logic [31:0] m3_r,                      // the result register of M3 (everything that is not a load)
   output logic [31:0] m4_nx, output logic fill8_r, fill16_r,   // sign fill of the load in M4: bit 31:8 (byte) / 31:16 (half) = sx_sgn when set                     // the value for the register in front of the register file write (M4): the aligned load word when M3 holds a load, else m3_r
   // line fill (from the bus side, ideal here): data words, then the tag with the valid bit
-  input  logic        f_dwe, input logic [11:0] f_dwa, input logic [31:0] f_dwd,
+  input  logic        f_dwe, input logic [3:0] f_dwe_c, input logic [11:0] f_dwa, input logic [31:0] f_dwd,
   input  logic        f_twe, input logic [8:0] f_twa, input logic [15:0] f_twd,
   output logic        m3_miss, output logic [2:0] m3_missc,   // (copies for the squash registers, the register file write gating and the fill FSM)
                    // the load in M4 missed (two registers)
@@ -127,8 +127,8 @@ module bu2_dc (
   (* dont_merge, preserve *) logic [3:0][11:0] wa4, wa5; always_ff @(posedge clk) for (int j = 0; j < 4; j++) begin wa4[j] <= m3_addr[13:2]; wa5[j] <= wa4[j]; end       // the store address of M5, one copy per lane (RAM write address)
   genvar k;
   generate for (k = 0; k < 4; k++) begin : g_l
-    wire we_k = f_dwe | stw_q[k];
-    bu2_dcbyte lane (.clk, .we(we_k), .wa(f_dwe ? f_dwa : wa5[k]), .wd(f_dwe ? f_dwd[8*k +: 8] : swd5[8*k +: 8]), .ra(ix[k][13:2]), .q(dq[8*k +: 8]));
+    wire we_k = f_dwe_c[k] | stw_q[k];
+    bu2_dcbyte lane (.clk, .we(we_k), .wa(f_dwe_c[k] ? f_dwa : wa5[k]), .wd(f_dwe_c[k] ? f_dwd[8*k +: 8] : swd5[8*k +: 8]), .ra(ix[k][13:2]), .q(dq[8*k +: 8]));
   end endgenerate
   bu2_dctag tgs (.clk, .we(f_twe), .wa(f_twa), .wd(f_twd), .ra(ix[4][13:5]), .q(tq));
   // ---- M3: the aligned (zero-extended) load word, two LUT levels at most from the RAM output registers and the registered selects, merged with the ALU result; the sign

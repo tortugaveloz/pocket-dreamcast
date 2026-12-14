@@ -19,7 +19,7 @@ module bu2_rr
   output logic [7:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
   // candidate (decode stage B)
   input  logic        u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, input logic [31:0] u_tgt, u_pc4,
-  output logic [2:0]  redir_vv, output logic [31:0] redir_pc,                       // (registered a second time: the fetch redirects one clock after the RR decision)          // the redirect of the fetch (three copies of one register)
+  output logic [4:0]  redir_vv, output logic [31:0] redir_pc,                       // (registered a second time: the fetch redirects one clock after the RR decision)          // the redirect of the fetch (three copies of one register)
   input  logic        u_uc, u_st, input logic [1:0] u_sz, input logic [4:0] u_rc,
   output logic        x_st, output logic [1:0] x_sz, output logic [31:0] opc, output logic [4:0][13:0] x_ia, x_ib,
   input  logic        seq_nx,                     // the front waits one clock: the decoder re-emits the instruction in stage C (second micro-op)
@@ -134,9 +134,9 @@ module bu2_rr
   (* dont_merge, preserve *) logic [3:0] rvc; (* dont_merge, preserve *) logic [1:0] rvx;     // rvc[2:0]: fetch; rvc[3]: the same-clock copy for the RR issue; rvx: the delayed flush (decoder / RR registers)
   wire flush_i = rvc[3], flush_x = rvx[1]; assign flush_dec = rvx[0];
   wire flush = flush_x;
-  (* dont_merge, preserve *) logic [2:0] rvf; logic [31:0] redir_pc_q;
+  (* dont_merge, preserve *) logic [4:0] rvf; logic [31:0] redir_pc_q;
   logic ftq; logic [31:0] pcnq, d_pcn;
-  always_ff @(posedge clk) begin rvf <= rst ? 3'b000 : {3{rvc[3]}}; ftq <= fire_ft; pcnq <= d_pcn; redir_pc <= ftq ? pcnq : redir_pc_q; end        // (a fall-through redirect: the pc of the micro-op + 2, registered with the decision)
+  always_ff @(posedge clk) begin rvf <= rst ? 5'b00000 : {5{rvc[3]}}; ftq <= fire_ft; pcnq <= d_pcn; redir_pc <= ftq ? pcnq : redir_pc_q; end        // (a fall-through redirect: the pc of the micro-op + 2, registered with the decision)
   assign redir_vv = rvf;
   always_ff @(posedge clk) begin
     if (rst) begin rvc <= 4'b0000; rvx <= 2'b00; slot_pend <= 1'b0; x_ind <= 1'b0; slot_rel <= 1'b0; end
@@ -168,7 +168,7 @@ module bu2_rr
     x_rpc <= slot_is ? bpc_q : d_pc; m1_rpc <= x_rpc; m2_rpc <= m1_rpc; m3_rpc <= m2_rpc; m4_rpc <= m3_rpc; m5_rpc <= m4_rpc; m4_rpc2 <= m3_rpc + 32'd2;
     fvec <= (m3_fc == 3'd6) ? vec6_q : vec_q;                   // (the exception vector of the micro-op that will be in M4: a register)
     m4_ft <= m3_isl ? m3_rpc + 32'd4 : m3_rpc + 32'd2; m4_epc <= m3_isl ? m3_rpc + 32'd2 : m3_rpc;      // (the pc behind the last micro-op of the segment, the pc of that micro-op: the slot is one behind its branch)
-    rp5 <= br_q ? (br_tgq ? (br_ndq ? br_tgaq : br_tgbq) : br_ftq) : m4_fv ? fvec : (m4_ser ? m4_rpc2 : m4_rpc);                          // the pc the fetch goes to behind a squash: the vector, the next instruction (SR write) or the micro-op itself (a load that missed)
+    rp5 <= qA ? br_tgaq : qB ? br_tgbq : qF ? br_ftq : m4_fv ? fvec : (m4_ser ? m4_rpc2 : m4_rpc);                          // the pc the fetch goes to behind a squash: the vector, the next instruction (SR write) or the micro-op itself (a load that missed)
   end
   assign m4_rpc_o = m4_rpc; assign m4_rpc2_o = m4_rpc2;
   // ---- verification of the conditional branches at M4 (T is final there: every older T writer has written it)
@@ -186,9 +186,10 @@ module bu2_rr
   logic pend_mis, pend_spec; logic [31:0] pend_tgt;
   wire  ev_nd   = m4_mis & ~m4_dly, slot_ev = pend_mis & m4_isl;
   wire  br_c0   = (ev_nd | slot_ev) & nsq;                                        // the decision of M4, registered: the event is raised one clock later (br_ev), the micro-ops behind are dropped from that clock on (the caller adds br_ev to the kill window)
-  logic br_q, br_tgq, br_ndq; logic [31:0] br_ftq, br_tgaq, br_tgbq, br_epcq; logic br_spq;
+  logic br_q, br_tgq, br_ndq, qA, qB, qF; logic [31:0] br_ftq, br_tgaq, br_tgbq, br_epcq; logic br_spq;
   always_ff @(posedge clk) begin
-    br_q <= br_c0 & ~rst; br_tgq <= ev_nd ? ~m4_spec : ~pend_spec; br_ndq <= ev_nd; br_ftq <= m4_ft; br_tgaq <= m4_wdq; br_tgbq <= pend_tgt; br_epcq <= m4_epc; br_spq <= ev_nd ? m4_spec : pend_spec;       // (both target candidates are registered: the select, which depends on T, comes a clock later)
+    br_q <= br_c0 & ~rst; br_tgq <= ev_nd ? ~m4_spec : ~pend_spec; br_ndq <= ev_nd;
+    qA <= br_c0 & ~rst & ev_nd & ~m4_spec; qB <= br_c0 & ~rst & ~ev_nd & ~pend_spec; qF <= br_c0 & ~rst & (ev_nd ? m4_spec : pend_spec); br_ftq <= m4_ft; br_tgaq <= m4_wdq; br_tgbq <= pend_tgt; br_epcq <= m4_epc; br_spq <= ev_nd ? m4_spec : pend_spec;       // (both target candidates are registered: the select, which depends on T, comes a clock later)
   end
   wire  br_evl  = br_q;
   assign br_ev  = br_q;
