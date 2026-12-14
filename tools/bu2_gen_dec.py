@@ -153,8 +153,6 @@ E(19, 'LDCSR',  '0100nnnn00001110', b='n', xc=['mov'], wt=1, ts=[15, 18])
 E(19, 'STCSR',  '0000nnnn00000010', w='n', xc=['srrd'], rt=1)
 E(19, 'LDCLSR', '0100nnnn00000111', a='n', ld=1, sz=2, mod=1, xc=['add'], wt=1, ts=[15], serm=1)
 E(19, 'STCLSR', '0100nnnn00000011', a='n', st=1, sz=2, mod=1, mpre=1, imm='n4', bimm=1, xc=['add', 'csr'], rt=1)
-E(19, 'STCSGR', '0000nnnn00111010', w='n', xc=['sgrd'])                         # STC SGR,Rn / STC.L SGR,@-Rn: SGR = R15 at the last exception (a register of the core, bu2_core `sgr_q`)
-E(19, 'STCLSGR', '0100nnnn00110010', a='n', st=1, sz=2, mod=1, mpre=1, imm='n4', bimm=1, xc=['add', 'csg'])
 E(19, 'CLRS',   '0000000001001000', wt=1, ts=[16, 18, 19])
 E(19, 'SETS',   '0000000001011000', wt=1, ts=[17, 18, 19])
 E(19, 'LDCBK',  '0100nnnn1mmm1110', b='n', w='B', xc=['mov'])
@@ -167,7 +165,7 @@ E(20, 'TRAPA',  '11000011iiiiiiii', imm='zx8', trap=1)
 E(20, 'SLEEP',  '0000000000011011', st=1, sz=1, xc=['add', 'cop'])      # a store-like micro-op with size 1 (cop): replays itself until an interrupt can be taken (bu2_dc `slp`)
 E(20, 'LDTLB',  '0000000000111000')
 for _e in T:
-    if _e['name'] in ('RTE', 'SLEEP', 'LDTLB', 'LDCSR', 'STCSR', 'LDCLSR', 'STCLSR', 'LDCBK', 'STCBK', 'LDCLBK', 'STCLBK') or _e['name'][:3] in ('LDC', 'STC') and _e['name'][3:].lstrip('L') in ('SSR', 'SPC', 'VBR', 'SGR'):
+    if _e['name'] in ('RTE', 'SLEEP', 'LDTLB', 'LDCSR', 'STCSR', 'LDCLSR', 'STCLSR', 'LDCBK', 'STCBK', 'LDCLBK', 'STCLBK') or _e['name'][:3] in ('LDC', 'STC') and _e['name'][3:].lstrip('L') in ('SSR', 'SPC', 'VBR'):
         _e['priv'] = 1
     if _e['name'] in ('BT', 'BF', 'BTS', 'BFS', 'BRA', 'BSR', 'JMP', 'JSR', 'RTS', 'LDLPC', 'LDWPC', 'MOVA', 'TRAPA', 'RTE', 'LDCSR', 'LDCLSR', 'BRAF', 'BSRF'):
         _e['noslot'] = 1
@@ -184,7 +182,7 @@ if maxstep >= 12:
         if e['name'] in ('BSR', 'JSR', 'BSRF', 'BRAF'): e['prw'] = 1       # (the second micro-op of BRAF writes the scratch register: it only delays the slot by one clock, the target comes from the adder of X)
 for e in T:
     if e.get('bimm'): e['xc'] = list(e.get('xc', [])) + ['bimm']
-XC = ['bimm','add','inv','zero','cin1','cint','cinnt','div','sgn','shpre','lt0','lt1','lt2','lt3','hl1','hr1','hl2','hr2','hl8','hr8','hl16','hr16','hf0a31','hf0t','hf31a31','hf31a0','hf31t'] + ['pm%d' % i for i in range(8)] + ['shad', 'shld', 'mul', 'mulh', 'mmw', 'mshi', 'mslo', 'srrd', 'csr', 'cop', 'sgrd', 'csg']
+XC = ['bimm','add','inv','zero','cin1','cint','cinnt','div','sgn','shpre','lt0','lt1','lt2','lt3','hl1','hr1','hl2','hr2','hl8','hr8','hl16','hr16','hf0a31','hf0t','hf31a31','hf31a0','hf31t'] + ['pm%d' % i for i in range(8)] + ['shad', 'shld', 'mul', 'mulh', 'mmw', 'mshi', 'mslo', 'srrd', 'csr', 'cop']
 # the table's short names -> the X control bits: the logic group is one 4-bit truth table (lt0..lt3 = f(a,b) for {a,b} = 00, 01, 10, 11), the shifters are premerged by source position
 XMAP = {'and': ['lt3'], 'or': ['lt1', 'lt2', 'lt3'], 'xor': ['lt1', 'lt2'], 'not': ['lt0', 'lt2'], 'mov': ['lt1', 'lt3'],
         'sh0': ['hl1'], 'sh1': ['hr1'], 'sh2': ['hr1', 'hf31a31'], 'sh3': ['hl1', 'hf0a31'], 'sh4': ['hr1', 'hf31a0'], 'sh5': ['hl1', 'hf0t'], 'sh6': ['hr1', 'hf31t'],

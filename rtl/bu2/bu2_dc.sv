@@ -81,10 +81,10 @@ module bu2_dc (
   (* dont_merge, preserve *) logic [1:0][5:0] hp;
   (* keep *) wire [1:0][5:0] hp_d;
   // an uncached load (P2 / P4) hits only with the token (the word was read from the bus and written into the array at its index and word); its tag entry is {invalid, tag}: the valid bit is replaced by the token
-  wire oc_d = m3_cop & (m3_sz == 2'd0) & v_t & ~sq;         // OCBI / OCBP: the line of the index is valid: invalidate it (event + request to the fill FSM)
+  wire oc_d = ((m3_cop & (m3_sz == 2'd0)) | m3_aa) & v_t & ~sq;         // OCBI / OCBP: the line of the index is valid: invalidate it (event + request to the fill FSM)
   wire sl_d = m3_cop & (m3_sz == 2'd1) & ~irq_ok & ~sq;        // SLEEP: replays itself until an interrupt can be taken
   wire rf_d = (m3_oci | m3_ici) & sw_busy & ~sq;                // a second epoch flip before the sweep of the first is done: the CCR store replays
-  logic m2_ccr; assign m2_ccrx = m2_ccr & (m2_wd[3] | m2_wd[11]);
+  logic m3_aa; assign m2_ccrx = m3_oci | m3_ici;
   logic m2_uc, m3_uc, m3_tm, m4_uc_q, tok, m2_us, m3_us; logic [11:0] tk_i;
   wire v_t = tq[15] & (tq[16] == ep_d);
   wire v_ld = m3_uc ? m3_tm : v_t;
@@ -97,10 +97,10 @@ module bu2_dc (
   always_ff @(posedge clk) begin
     if (rst) begin m4_ld <= 1'b0; m1_ld <= 1'b0; m1_st <= 1'b0; m2_ld <= 1'b0; m2_st <= 1'b0; m3_ld <= 1'b0; m3_st <= 1'b0; m4_st <= 1'b0; end
     else begin m1_ld <= x_ld; m1_st <= x_st; m2_ld <= m1_ld; m2_st <= m1_st; m3_ld <= m2_ld; m4_ld <= m3_ld; m3_st <= m2_st; m4_st <= m3_st; end       // (a squashed micro-op flows on: it is dropped at the commit gates by `sq`, the kill window)
-    m1_cop <= x_cop & x_st; m2_cop <= m1_cop | (m1_st & (m1_addr_in[31:24] == 8'hF4));       // (a store to the address array of the operand cache, 0xF4000000 + 32 * entry, invalidates the line of its index: the same micro-op as OCBI)
+    m1_cop <= x_cop & x_st; m2_cop <= m1_cop;
      m3_cop <= m2_cop;
     m2_addr <= m1_addr_in; m3_addr <= m2_addr; m4_addr <= m3_addr; m1_wd <= x_wdata; m2_wd <= m1_wd; m3_wd <= m2_wd; m4_wd <= m3_wd;
-    m1_sz <= x_size; m2_sz <= (m1_st && m1_addr_in[31:24] == 8'hF4) ? 2'd0 : m1_sz; m3_sz <= m2_sz; m4_sz <= m3_sz;
+    m1_sz <= x_size; m2_sz <= m1_sz; m3_sz <= m2_sz; m4_sz <= m3_sz;
     sa_q <= (m2_sz == 2'd0) ? m2_addr[1:0] : (m2_sz == 2'd1) ? {m2_addr[1], 1'b0} : 2'd0;
     se8_q  <= m2_ld & ((m2_sz == 2'd2) | ((m2_sz == 2'd1) & ~m2_addr[1]));
     se24_q <= m2_ld & (m2_sz == 2'd1) & m2_addr[1];
@@ -116,7 +116,7 @@ module bu2_dc (
       default: wbe4 <= 4'b1111;
     endcase
     for (int j = 0; j < 4; j++) stp_q[j] <= m2_st & ~m2_cop & (m2_sz == 2'd2 ? 1'b1 : (m2_sz == 2'd1 ? (m2_addr[1] ? (j >= 2) : (j < 2)) : (m2_addr[1:0] == j[1:0])));      // lanes the store of M2 writes (registered for M3)
-    stp3_q <= stp_q & {4{~sq}};
+    stp3_q <= stp_q & {4{~sq & ~m3_aa}};
     for (int j = 0; j < 4; j++) stw_q[j] <= stp3_q[j] & hit_s & ~sq & ~wb_full & ~fv4;       // the store (in M4: committed) hits: it writes lane j in M5 (a register); the tag compare is in two registered steps
     // cache maintenance (OCBI / OCBP): when the line of the index is valid (tq[15], in M3) the micro-op raises an event in M4 (replay of itself, like a store that finds the write buffer full) and asks the
     // fill FSM to invalidate the tag of its index (no compare: a write-through cache holds no dirty data, dropping another line is harmless). The replay finds the entry invalid and passes. When the FSM is busy
@@ -124,7 +124,9 @@ module bu2_dc (
     oc_ev <= oc_d; ev2 <= oc_d | sl_d | rf_d; slp <= sl_d; m4_sl <= m3_cop & (m3_sz == 2'd1);      // (size 0 = OCBI / OCBP, 1 = SLEEP, 3 = PREF)
     m2_uc <= m1_ld & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111));          // (M2: the load is uncached)
     m2_us <= m1_st & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111)); m3_us <= m2_us;       // (a store to P2 / P4 does not update a cached line)
-    m2_ccr <= m1_st & (m1_addr_in == 32'hFF00001C) & ~m1_cop; m3_oci <= m2_ccr & m2_wd[3]; m3_ici <= m2_ccr & m2_wd[11]; m4_oci <= m3_oci; m4_ici <= m3_ici;
+    // stores found by their address in M2 (from the registers of M2, not from the adder's result register): the address array of the operand cache (0xF4000000 + 32 * entry: invalidates the line of its index, the same micro-op as OCBI),
+    // CCR (0xFF00001C) with OCI / ICI (serializes, flips the epoch of the cache at M4)
+    m3_aa <= m2_st & ~m2_cop & (m2_addr[31:24] == 8'hF4); m3_oci <= m2_st & ~m2_cop & (m2_addr == 32'hFF00001C) & m2_wd[3]; m3_ici <= m2_st & ~m2_cop & (m2_addr == 32'hFF00001C) & m2_wd[11]; m4_oci <= m3_oci; m4_ici <= m3_ici;
     m3_uc <= m2_uc; m4_uc_q <= m3_uc & ~sq;
     m3_tm <= tok & ~(m3_uc & m3_tm) & (m2_addr[13:2] == tk_i);      // (the micro-op in M3 consumes the token at the end of this clock: the one behind it does not see it)
     tok <= uc_done | (tok & ~tok_clr & ~(m3_uc & m3_tm & ~sq));
@@ -168,7 +170,7 @@ module bu2_dc (
     fill16_r <= (sg16_q[0] & dq[7]) | (sg16_q[1] & dq[15]) | (sg16_q[2] & dq[23]) | (sg16_q[3] & dq[31]);
   end
   always_ff @(posedge clk) begin
-    st_v <= m3_st & ~sq; st_cop <= m3_cop & ~(m3_sz[1] & m3_sz[0]); st_addr <= m3_addr; st_data <= m3_wd; st_size <= m3_sz;           // (st_cop: OCBI / OCBP write nothing to the bus; PREF (size 3) goes to the write buffer: the burst request of the store queues)
+    st_v <= m3_st & ~sq; st_cop <= (m3_cop & ~(m3_sz[1] & m3_sz[0])) | m3_aa; st_addr <= m3_addr; st_data <= m3_wd; st_size <= m3_sz;           // (st_cop: OCBI / OCBP write nothing to the bus; PREF (size 3) goes to the write buffer: the burst request of the store queues)
   end
 `ifdef BU2_TOPDBG
   integer cyc3 = 0; always @(posedge clk) begin cyc3 <= cyc3 + 1; if (m3_ld & ~sq & cyc3 > 700 & cyc3 < 900) $display("LD3 %0d addr %08x tq %05x ep %b hp %b uc %b", cyc3, m3_addr, tq, ep_d, hp_d[1], m3_uc); end

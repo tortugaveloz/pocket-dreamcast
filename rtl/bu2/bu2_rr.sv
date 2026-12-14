@@ -23,7 +23,7 @@ module bu2_rr
   input  logic        u_uc, u_st, input logic [1:0] u_sz, input logic [4:0] u_rc,
   output logic        x_st, output logic [1:0] x_sz, output logic [31:0] opc, output logic [4:0][13:0] x_ia, x_ib,
   input  logic        seq_nx,                     // the front waits one clock: the decoder re-emits the instruction in stage C (second micro-op)
-  input  logic [31:0] sr_img, sgr_i, input logic m4_ser, m3_ser,           // SR image (STC.L SR); a serializing micro-op is in M4: the replay pc is the next instruction
+  input  logic [31:0] sr_img, input logic m4_ser, m3_ser,           // SR image (STC.L SR); a serializing micro-op is in M4: the replay pc is the next instruction
   input  logic u_flt, u_trap, u_nsl, input logic [7:0] u_imm8, input logic [31:0] vec_q,    // faults of the micro-op in stage C (illegal / privileged, TRAPA, illegal in a delay slot); TRAPA number; the exception vector (VBR + 0x100)
   input logic ae_r, ae_w, irq_ok, input logic [31:0] vec6_q, output logic m4_fv, output logic [2:0] m4_fc, output logic [7:0] m4_t8, output logic [31:0] m4_rpc2_o,   // a faulting micro-op is in M4: code, TRAPA number; its pc + 2
   input  logic [31:0] u_pc, output logic [31:0] m4_rpc_o,        // pc of the micro-op in stage C; the replay pc of the micro-op in M4 (a register one stage behind)
@@ -323,7 +323,7 @@ module bu2_rr
   wire [31:0] w4 = m4_r;                                   // (class L producers are long loads: no sign fill)
   logic [31:0] d_tgc;       // the target of a conditional branch (it travels down the store data chain), registered at the entry of RR
   always_ff @(posedge clk) if (~stall_c[3]) d_tgc <= u_tgt & {32{(u_bt | u_bf) & u_v}};
-  wire [31:0] cdat = ({32{d_xc[XC_CSR]}} & sr_img) | ({32{d_xc[XC_CSG]}} & sgr_i);
+  wire [31:0] cdat = ({32{d_xc[XC_CSR]}} & sr_img);
   // the cache index copies (iar / ibr) have their own island: copies of the result registers, selects and the immediate (the operand copies of the data cache sit next to its RAM, far from the ALU)
   logic [13:0] m2_ri, m3_ri, m4_ri, wf_wdi, d_immi;
   wire [5:2] nsai = (hold_i | u_inh) ? sh_a[5:2] : u_sa[5:2];
