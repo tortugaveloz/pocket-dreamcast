@@ -102,3 +102,39 @@ module fp2_misc
     endcase
   end
 endmodule
+
+// 200 MHz FCMP/EQ and FCMP/GT: sh4_fpu_cmp split in two: the heavy part (the magnitude compare, the zero / NaN tests) is registered (A), the result is formed from the registers (B, combinational).
+// The operands must be held for the clock after the one in which they are applied (as qr is during E and the start clock of an exclusive operation).
+module fp2_cmp (
+  input  logic        clk,
+  input  logic        dbl,
+  input  logic [63:0] a,
+  input  logic [63:0] b,
+  input  logic        gt,
+  output logic        t,
+  output logic        v
+);
+  logic lt_q, em_q, za_q, zb_q, na_q, nb_q, sa_q, sb_q, a63_q, b63_q, gt_q;
+  logic [62:0] ma, mb; logic [63:0] dfx;
+  always_comb begin ma = a[62:0]; mb = b[62:0]; dfx = {1'b0, ma} - {1'b0, mb}; end
+  always_ff @(posedge clk) begin
+    lt_q <= dfx[63]; em_q <= (ma == mb); za_q <= (ma == 63'd0); zb_q <= (mb == 63'd0);
+    if (dbl) begin
+      na_q <= (a[62:52] == 11'h7FF) && (a[51:0] != 52'd0); nb_q <= (b[62:52] == 11'h7FF) && (b[51:0] != 52'd0);
+      sa_q <= (a[62:52] == 11'h7FF) && (a[51:0] != 52'd0) && a[51]; sb_q <= (b[62:52] == 11'h7FF) && (b[51:0] != 52'd0) && b[51];
+    end else begin
+      na_q <= (a[62:55] == 8'hFF) && (a[54:32] != 23'd0); nb_q <= (b[62:55] == 8'hFF) && (b[54:32] != 23'd0);
+      sa_q <= (a[62:55] == 8'hFF) && (a[54:32] != 23'd0) && a[54]; sb_q <= (b[62:55] == 8'hFF) && (b[54:32] != 23'd0) && b[54];
+    end
+    a63_q <= a[63]; b63_q <= b[63]; gt_q <= gt;
+  end
+  logic eq, g;
+  always_comb begin
+    eq = (za_q & zb_q) | (em_q & (a63_q == b63_q));
+    if (a63_q != b63_q) g = ~a63_q & ~(za_q & zb_q);
+    else if (!a63_q)    g = ~lt_q & ~em_q;
+    else                g = lt_q;
+    t = (gt_q ? g : eq) & ~(na_q | nb_q);
+    v = sa_q | sb_q;
+  end
+endmodule

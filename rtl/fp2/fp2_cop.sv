@@ -2,16 +2,15 @@
 //   FIFO -> hd (head register) -> D1 (opcode decode: operation, registers, SZ expansion) -> D2 (issue class, flags, FPR read indices) -> issue (fp2_fpu, hazards / calendar)
 // Commands: cw_* (a store of the core to the magic window: an FP instruction, or the data of LDS Rm,FPUL / FPSCR and of an FMOV load), sw_* (the data of an FMOV store: size 3 write buffer entry), fx_* (an uncached
 // load of the window: STS FPUL / FPSCR, or an FP operation executed by the read, answered with {exception, ~T}).  All in program order; the sw / fx requests wait until everything in front has executed.
-module fp2_cop
-  import sh4_pkg::*;
-  import sh4_fp_pkg::*;
-(
+module fp2_cop (
   input  logic        clk, rst,
   input  logic        cw_v, input logic [15:0] cw_ir, input logic [31:0] cw_d, output logic cw_ready,
   input  logic        sw_v, input logic [7:0] sw_info, output logic sw_have, output logic [31:0] sw_data, input logic sw_ack,
   input  logic        fx_v, input logic [15:0] fx_ir, output logic fx_have, output logic [31:0] fx_data,
   output logic        fpe_v
 );
+  import sh4_pkg::*;
+  import sh4_fp_pkg::*;
   // ---------------------------------------------------------------- command FIFO and its head register
   localparam int FD = 8;
   logic [15:0] q_ir [0:FD-1]; logic [31:0] q_d [0:FD-1]; logic [3:0] q_n; logic [2:0] q_w, q_r;
@@ -107,9 +106,10 @@ module fp2_cop
   wire        fop_vec1 = (d1_fop == F_IPR) | (d1_fop == F_TRV);
   logic [4:0] sy_fm;
   logic [4:0] d2_fop, d2_fn, d2_fm; logic [1:0] d2_fvn, d2_fvm; logic [31:0] d2_d; logic [2:0] d2_fc; logic d2_rn, d2_rm, d2_r0, d2_wn, d2_ru, d2_wu, d2_mac; logic [2:0] d2_ws; logic [19:0] d2_ri;
-  logic d2_fma, d2_flt; logic d2_ov; logic [1:0] d2_vx;
+  logic d2_fma, d2_flt; logic d2_ov; logic [1:0] d2_vx; logic d2_old;                  // d2_old: D2 has held the micro-op for a clock (the scoreboard look-up of the FPU is registered)
   assign d2_take = ~d2_v & d1_f & ~d2_sy;                                     // D2 is free
   always_ff @(posedge clk) begin
+    d2_old <= d2_v & ~(d2_take | d2_sy_set);
     if (rst) d2_v <= 1'b0;
     else if (d2_take | (d2_sy_set)) begin
       d2_v <= 1'b1;
@@ -130,7 +130,7 @@ module fp2_cop
   assign i_cls = d2_fc; assign i_rn = d2_rn; assign i_rm = d2_rm; assign i_r0 = d2_r0; assign i_wn = d2_wn; assign i_ru = d2_ru; assign i_wu = d2_wu; assign i_ws = d2_ws;
   assign i_ov = d2_ov; assign i_vx = d2_vx; assign i_fvn = d2_fvn; assign i_fvm = d2_fvm; assign i_fn = d2_fn; assign i_fm = d2_fm; assign i_ri = d2_ri;
   logic [1:0] blk;                                                           // clocks without issue after an FRCHG / FSCHG / FPSCR write (the bank select and the modes reach the FPU)
-  assign i_iss = d2_v & ~hz & (blk == 2'd0);
+  assign i_iss = d2_v & d2_old & ~hz & (blk == 2'd0);
   // ---------------------------------------------------------------- issue -> E (the issue bundle one clock later), the load data, the control register writes
   logic [31:0] ld_dd [0:1]; logic [4:0] ld_fd [0:1]; logic ld_vv [0:1];
   logic [2:0] qq;                                                              // clocks without activity (settling of the FPU's busy / T results)

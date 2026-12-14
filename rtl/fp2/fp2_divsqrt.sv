@@ -1,5 +1,6 @@
-// 200 MHz FDIV and FSQRT (single precision): the bit-serial restoring engine of sh4_fpu_divsqrt (27 (26) iterations of one 28-bit subtract and select), with the operand classes registered when the
-// operation is taken (the special result is decided in the first clock of the run from those registers), and the zero test of the remainder in a state of its own.  Bit-for-bit the same results.
+// 200 MHz FDIV and FSQRT (single precision): the bit-serial restoring engine of sh4_fpu_divsqrt (27 (26) iterations of one 28-bit subtract and select), bit-for-bit the same results.
+//   The iteration: both operands of the subtractor are registers (ax_r, trial_r: the next ones are formed from the borrow with one LUT each); the operation is taken into registers (IDLE), classified
+//   (P1: class flags, P2: kinds, exponent, first values), iterated (RUN), the remainder tested (FIN0) and rounded in four registered steps (FIN1 .. FIN4).
 // Not pipelined: 'busy' is high from the cycle after in_v until the result.
 module fp2_divsqrt
   import sh4_fp_pkg::*;
@@ -17,8 +18,16 @@ module fp2_divsqrt
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
-  // classes of the operands, registered when the operation is taken
-  logic [2:0] ka_q, kb_q; logic sq_c, sg_c, s_q, cls_p;
+  typedef enum logic [3:0] {IDLE, P1, P2, RUN, FIN0, FIN1, FIN2, FIN3, FIN4} st_t;
+  st_t st;
+  logic [31:0] ia, ib; logic isq, irm, idn;
+  logic [3:0]  fa1, fb1; logic dn1;                                                // class flags {e0, e255, f0, f22} of the operands (P1)
+  function automatic logic [2:0] kind_f(input logic [3:0] f, input logic dn);
+    if (f[2])      kind_f = f[1] ? 3'd2 : (f[0] ? 3'd4 : 3'd3);
+    else if (f[3]) kind_f = f[1] ? 3'd0 : (dn ? 3'd0 : 3'd5);
+    else           kind_f = 3'd1;
+  endfunction
+  logic [2:0] ka_q, kb_q; logic sq_c, sg_c, s_q, cls_p, sq, rm_r;
   logic [1:0] sp_c; logic [5:0] sp_fl;
   always_comb begin
     sp_c = 2'd0; sp_fl = 6'd0;
@@ -40,70 +49,93 @@ module fp2_divsqrt
       else if (ka_q == 3'd2) sp_c = 2'd2;                           // sqrt(+inf)
     end
   end
-  typedef enum logic [2:0] {IDLE, RUN, FIN0, FIN} st_t;
-  st_t st;
-  logic        sq, rm_r, rem_nz;
-  logic [1:0]  spc; logic [5:0] spf;
+  logic [1:0]  spc; logic [5:0] spf; logic spc_v;
   logic [4:0]  cnt;
-  logic [27:0] rem;
+  logic [27:0] rem, ax_r, trial_r;
   logic [26:0] q;                    // quotient (FDIV) or root (FSQRT, bits 25:0)
   logic [23:0] dv;
   logic [25:0] rad;                  // the radicand bits not consumed yet (two per iteration)
   logic signed [9:0] ex_r;
+  logic        rem_nz; logic [9:0] ex_t;
   assign busy = (st != IDLE);
-  // one 28-bit subtractor for both operations (its borrow is the compare): FDIV subtracts the divisor from the remainder, FSQRT the trial root 4q + 1 from the remainder with the next two radicand bits shifted in
-  logic [27:0] ax, trial, df, pre, rem_n;
-  logic        ge, bo;
+  // the iteration: ax_r - trial_r; the borrow decides
+  logic [27:0] df; logic bo, ge;
+  // an iteration takes two clocks: phase A subtracts into dfr / ger (registers), phase B selects and shifts (one LUT level)
+  logic [27:0] dfr; logic ger, ph;
+  always_comb begin {bo, df} = {1'b0, ax_r} - {1'b0, trial_r}; ge = ~bo; end
+  wire  [27:0] pre   = ger ? dfr : ax_r;
+  // the next ax_r: one LUT after the subtractor (the borrow, the difference bits and registered terms only): A is the no-subtract choice (also the first value), selected when the run is not on (runq = 0)
+  logic        p2q, runq;
+  logic [27:0] ax_a, ax_d, ax_n, tr_n;
   always_comb begin
-    if (!sq) begin ax = rem;                         trial = {4'd0, dv}; end
-    else     begin ax = {rem[25:0], rad[25:24]};     trial = {q[25:0], 2'b01}; end
-    {bo, df} = {1'b0, ax} - {1'b0, trial};
-    ge    = ~bo;
-    pre   = ge ? df : ax;                              // the new remainder (FDIV: before the shift)
-    rem_n = sq ? pre : {pre[26:0], 1'b0};
+    ax_a = p2q ? (sq ? {26'd0, rad[25:24]} : {4'd0, 1'b1, ia[22:0]}) : (sq ? {ax_r[25:0], rad[25:24]} : {ax_r[26:0], 1'b0});
+    ax_d = sq ? {dfr[25:0], rad[25:24]} : {dfr[26:0], 1'b0};
+    ax_n = (ger & runq) ? ax_d : ax_a;
+    tr_n = p2q ? (sq ? 28'd1 : {4'd0, dv}) : (sq ? {q[24:0], ger, 2'b01} : {4'd0, dv});
   end
-  logic [37:0] rp;
-  logic        guard, sticky; logic [23:0] m24; logic signed [9:0] ex_f;
-  always_comb begin
-    if (!sq) begin
-      if (q[26]) begin m24 = q[26:3]; guard = q[2]; sticky = |q[1:0] | rem_nz; ex_f = ex_r; end
-      else       begin m24 = q[25:2]; guard = q[1]; sticky = q[0]    | rem_nz; ex_f = ex_r - 10'sd1; end
-    end else begin
-      m24 = q[25:2]; guard = q[1]; sticky = q[0] | rem_nz; ex_f = ex_r;
-    end
-    rp = rnd_pack(s_q, ex_f, m24, guard, sticky, rm_r);
+  // rounding in registered steps (FIN1: the mantissa choice, round-up, range flags / FIN2: increment / FIN3: overflow, underflow / FIN4: pack)
+  logic        up1, inx1, gt1, e254_1, neg1, e0_1; logic [23:0] m1; logic [7:0] ex8_1;
+  logic        up2, inx2, gt2, e254_2, neg2, e0_2; logic [30:0] sm2;
+  logic        ovf3, unf3, inx3; logic [30:0] sm3;
+  // the iteration registers run in every state but P2 (the values after RUN are only read in FIN0: rem; no enable on them)
+  always_ff @(posedge clk) begin
+    dfr <= df; ger <= ge; ph <= runq & ~ph & ~rst;
+    if (~runq | ph) begin ax_r <= ax_n; trial_r <= tr_n; rem <= pre; end
+    p2q <= (st == P1) & ~rst;
+    if (rst | (st == IDLE)) runq <= 1'b0;
+    else if (st == P2) runq <= 1'b1;
+    else if (st == RUN && ((ph && cnt == 5'd1) || (cls_p && sp_c != 2'd0))) runq <= 1'b0;
   end
   always_ff @(posedge clk) begin
     out_v <= 1'b0;
     if (rst) st <= IDLE;
     else case (st)
-      IDLE: if (in_v) begin
-        sq <= in_sqrt; rm_r <= in_rm; s_q <= in_sqrt ? in_a[31] : (in_a[31] ^ in_b[31]);
-        ka_q <= kind(in_a, in_dn); kb_q <= kind(in_b, in_dn); sq_c <= in_sqrt; sg_c <= in_a[31]; cls_p <= 1'b1;
-        cnt <= in_sqrt ? 5'd26 : 5'd27;
-        rem <= in_sqrt ? 28'd0 : {4'd0, 1'b1, in_a[22:0]};
-        q <= 27'd0;
-        dv <= {1'b1, in_b[22:0]};
-        rad <= in_a[23] ? {2'b01, in_a[22:0], 1'b0} : {1'b1, in_a[22:0], 2'b00};
+      IDLE: if (in_v) begin ia <= in_a; ib <= in_b; isq <= in_sqrt; irm <= in_rm; idn <= in_dn; st <= P1; end
+      P1: begin
+        fa1 <= {ia[30:23] == 8'h00, ia[30:23] == 8'hFF, ia[22:0] == 23'd0, ia[22]}; fb1 <= {ib[30:23] == 8'h00, ib[30:23] == 8'hFF, ib[22:0] == 23'd0, ib[22]}; dn1 <= idn;
+        sq <= isq; rm_r <= irm; s_q <= isq ? ia[31] : (ia[31] ^ ib[31]); sq_c <= isq; sg_c <= ia[31]; cls_p <= 1'b1;
+        cnt <= isq ? 5'd26 : 5'd27;
+        dv <= {1'b1, ib[22:0]};
+        rad <= ia[23] ? {2'b01, ia[22:0], 1'b0} : {1'b1, ia[22:0], 2'b00};
         // sqrt: biased result exponent k + 127 = (ea + 127) >> 1 (E' = ea - 127 = 2k or 2k+1)
-        if (in_sqrt) ex_r <= $signed({2'b00, ({1'b0, in_a[30:23]} + 9'd127) >> 1});
-        else         ex_r <= $signed({2'b00, in_a[30:23]}) - $signed({2'b00, in_b[30:23]}) + 10'sd127;
+        ex_t <= isq ? {2'b00, 8'(({1'b0, ia[30:23]} + 9'd127) >> 1)} : ({2'b00, ia[30:23]} + 10'd127);
+        st <= P2;
+      end
+      P2: begin
+        ka_q <= kind_f(fa1, dn1); kb_q <= kind_f(fb1, dn1);
+        ex_r <= sq ? $signed(ex_t) : $signed(ex_t) - $signed({2'b00, ib[30:23]});
+        rad <= {rad[23:0], 2'b00};
+        q <= 27'd0;
         st <= RUN;
       end
       RUN: begin
-        rem <= rem_n; q <= {q[25:0], ge}; rad <= {rad[23:0], 2'b00};
-        cnt <= cnt - 5'd1;
-        if (cnt == 5'd1) st <= FIN0;
+        if (ph) begin q <= {q[25:0], ger}; rad <= {rad[23:0], 2'b00}; cnt <= cnt - 5'd1; end
+        if (ph && cnt == 5'd1) st <= FIN0;
         if (cls_p) begin                          // the first clock: the special result (if any) is decided from the registered classes, and ends the run
           cls_p <= 1'b0; spc <= sp_c; spf <= sp_fl;
-          if (sp_c != 2'd0) st <= FIN;
+          if (sp_c != 2'd0) st <= FIN4;
         end
       end
-      FIN0: begin rem_nz <= (rem != 28'd0); st <= FIN; end
-      FIN: begin                        // round and pack (or the special result)
+      FIN0: begin rem_nz <= (rem != 28'd0); st <= FIN1; end
+      FIN1: begin
+        if (!sq) begin
+          if (q[26]) begin m1 <= q[26:3]; up1 <= ~rm_r & q[2] & ((|q[1:0]) | rem_nz | q[3]); inx1 <= q[2] | (|q[1:0]) | rem_nz; ex8_1 <= ex_r[7:0]; gt1 <= (ex_r > 10'sd254); e254_1 <= (ex_r == 10'sd254); neg1 <= ex_r[9]; e0_1 <= (ex_r == 10'sd0); end
+          else       begin m1 <= q[25:2]; up1 <= ~rm_r & q[1] & (q[0] | rem_nz | q[2]); inx1 <= q[1] | q[0] | rem_nz; ex8_1 <= (ex_r - 10'sd1); gt1 <= ((ex_r - 10'sd1) > 10'sd254); e254_1 <= ((ex_r - 10'sd1) == 10'sd254); neg1 <= (ex_r - 10'sd1) < 10'sd0; e0_1 <= ((ex_r - 10'sd1) == 10'sd0); end
+        end else begin
+          m1 <= q[25:2]; up1 <= ~rm_r & q[1] & (q[0] | rem_nz | q[2]); inx1 <= q[1] | q[0] | rem_nz; ex8_1 <= ex_r[7:0]; gt1 <= (ex_r > 10'sd254); e254_1 <= (ex_r == 10'sd254); neg1 <= ex_r[9]; e0_1 <= (ex_r == 10'sd0);
+        end
+        st <= FIN2;
+      end
+      FIN2: begin sm2 <= {ex8_1, m1[22:0]} + {30'd0, up1}; inx2 <= inx1; gt2 <= gt1; e254_2 <= e254_1; neg2 <= neg1; e0_2 <= e0_1; st <= FIN3; end
+      FIN3: begin sm3 <= sm2; inx3 <= inx2; ovf3 <= gt2 | (e254_2 & (sm2[30:23] == 8'hFF)); unf3 <= neg2 | (e0_2 & (sm2[30:23] == 8'h00)); st <= FIN4; end
+      FIN4: begin                        // pack (or the special result)
         out_v <= 1'b1; st <= IDLE;
         case (spc)
-          2'd0: begin out_res <= rp[31:0]; out_flags <= rp[37:32]; end
+          2'd0: begin
+            if (unf3)      begin out_res <= {s_q, 31'd0}; out_flags <= 6'b000011; end
+            else if (ovf3) begin out_res <= rm_r ? {s_q, 31'h7F7FFFFF} : {s_q, 31'h7F800000}; out_flags <= 6'b000101; end
+            else           begin out_res <= {s_q, sm3}; out_flags <= {5'd0, inx3}; end
+          end
           2'd1: begin out_res <= QNAN; out_flags <= spf; end
           2'd2: begin out_res <= {s_q, 31'h7F800000}; out_flags <= spf; end
           default: begin out_res <= {s_q, 31'd0}; out_flags <= spf; end

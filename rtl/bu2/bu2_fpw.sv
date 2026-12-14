@@ -90,7 +90,9 @@ module bu2_fpw
   assign i_vx = {cu.fop == F_TRV, fop_vec};
   assign i_fvn = cu.fvn; assign i_fvm = cu.fvm; assign i_fn = fn_e; assign i_fm = fm_e;
   assign i_ri = fp_ri(cu.fop == F_ST, fop_dbl, fop_vec, mac_, fn_e, fm_e, cu.fvn);
-  wire        iss_c = (h_valid | sy_rd) & ~hz;                                    // the micro-op is issued in this clock
+  logic [18:0] sig_q; wire [18:0] sig = {cu.fop, fn_e, fm_e, mu[0], sy_rd};
+  always_ff @(posedge clk) sig_q <= sig;
+  wire        iss_c = (h_valid | sy_rd) & (sig_q == sig) & ~hz;                                // (the micro-op has been presented for a clock: the scoreboard look-up of fp2_fpu is registered)                                    // the micro-op is issued in this clock
   assign i_iss = iss_c;
   // pop the FIFO when its last micro-op issues, or when a control register command / a no-op is done
   logic       c_done;                                                          // a control-register command of the head executes now
@@ -183,7 +185,7 @@ module bu2_fpw
  `endif
   integer cy = 0; always @(posedge clk) begin cy <= cy + 1;
     if (cw_v & cw_ready) $display("FPW %0d CMD ir=%04x d=%08x", cy, cw_ir, cw_d);
-    if (i_iss) $display("FPW %0d ISS fop=%0d fn=%0d fm=%0d cls=%0d sy_rd=%b", cy, cu.fop, fn_e, fm_e, c_fc, sy_rd);
+    if (i_iss) $display("FPW %0d ISS fop=%0d fn=%0d fm=%0d cls=%0d sy_rd=%b pend=%08x ws=%0d pser=%b", cy, cu.fop, fn_e, fm_e, c_fc, sy_rd, `FPU_H.pend, ws_, pser);
     if (ld_v) $display("FPW %0d LD fn=%0d data=%08x", cy, ld_fn, ld_data);
     if (`FPU_H.we) $display("FPW %0d FPRW %0d <= %08x", cy, `FPU_H.wi, `FPU_H.wd);
     if (sw_have & ~sw_ack) ; 
