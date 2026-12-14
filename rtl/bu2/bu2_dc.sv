@@ -42,6 +42,7 @@ module bu2_dc (
   input  logic        fv4,                       // a faulting micro-op is in M4: its store does not write the array
   input  logic        wb_full,                   // the write buffer is full: a store of M4 is replayed (no array write)
   input  logic        sq,                        // squash: the micro-ops behind a load that missed are cancelled
+  input  logic        uc_done, tok_clr, input logic [11:0] uc_i,   // uncached loads: the fill FSM has read the word and written it into the array at {index, word} = uc_i (token set); any request it accepts clears the token
   input  logic        x_ld, x_st, x_cop,         // the micro-op in X; x_cop: a cache maintenance micro-op (OCBI / OCBP: a store that writes nothing, it invalidates the line of its address)
   input  logic [4:0][13:0] x_ia, x_ib,           // copies of the low 14 bits of its operands (address = a + b), one pair per RAM lane / tags
   input  logic [31:0] x_wdata,                   // the store data
@@ -59,7 +60,7 @@ module bu2_dc (
   output logic        m4_ldmiss,                 // = m3_miss (for the register file write gating)
   output logic        m4_st_busy, m4_st_o, output logic [31:0] m4_wd_o,                // a store hit writes the array this clock (the fill waits)
   output logic [31:0] m4_addr_o,                 // the address of the access that was in M3
-  output logic        st_v, st_cop, oc_ev, output logic m1_st_o,
+  output logic        st_v, st_cop, oc_ev, m4_uc, output logic m1_st_o,
   output logic [31:0] st_addr, st_data, output logic [1:0] st_size       // the store for the write path (write buffer): always, hit or not
 );
   // ---- X: the RAM index (bits 13:2) from small adders next to the RAM blocks they drive (4 lanes + tags), registered at the end of X
@@ -74,8 +75,11 @@ module bu2_dc (
   wire [14:0] ta = m3_addr[28:14];
   (* dont_merge, preserve *) logic [1:0][5:0] hp;
   (* keep *) wire [1:0][5:0] hp_d;
-  assign hp_d[0] = {(tq[14] == ta[14]), (tq[13:11] == ta[13:11]), (tq[10:8] == ta[10:8]), (tq[7:5] == ta[7:5]), (tq[4:2] == ta[4:2]), tq[15] & (tq[1:0] == ta[1:0])};
-  assign hp_d[1] = {(ta[14] == tq[14]), (ta[13:11] == tq[13:11]), (ta[10:8] == tq[10:8]), (ta[7:5] == tq[7:5]), (ta[4:2] == tq[4:2]), (ta[1:0] == tq[1:0]) & tq[15]};
+  // an uncached load (P2 / P4) hits only with the token (the word was read from the bus and written into the array at its index and word); its tag entry is {invalid, tag}: the valid bit is replaced by the token
+  logic m2_uc, m3_uc, m3_tm, m4_uc_q, tok; logic [11:0] tk_i;
+  wire v_ld = m3_uc ? m3_tm : tq[15];
+  assign hp_d[0] = {(tq[14] == ta[14]) & (tq[1:0] == ta[1:0]), (tq[13:11] == ta[13:11]), (tq[10:8] == ta[10:8]), (tq[7:5] == ta[7:5]), (tq[4:2] == ta[4:2]), tq[15]};
+  assign hp_d[1] = {(ta[14] == tq[14]) & (ta[1:0] == tq[1:0]), (ta[13:11] == tq[13:11]), (ta[10:8] == tq[10:8]), (ta[7:5] == tq[7:5]), (ta[4:2] == tq[4:2]), v_ld};
   always_ff @(posedge clk) for (int k = 0; k < 2; k++) hp[k] <= hp_d[k];
   wire hit_l = &hp[1], hit_s = &hp[0];
   logic [1:0] sa_q; logic se8_q, se24_q, sew_q, sed_q, sesg_q, spass_q; logic [3:0] sg_q, sg8_q, sg16_q;
@@ -107,6 +111,11 @@ module bu2_dc (
     // fill FSM to invalidate the tag of its index (no compare: a write-through cache holds no dirty data, dropping another line is harmless). The replay finds the entry invalid and passes. When the FSM is busy
     // the request is not accepted and the micro-op replays again, like a load that misses.
     oc_ev <= m3_cop & tq[15] & ~sq;
+    m2_uc <= m1_ld & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111));          // (M2: the load is uncached)
+    m3_uc <= m2_uc; m4_uc_q <= m3_uc & ~sq;
+    m3_tm <= tok & ~(m3_uc & m3_tm) & (m2_addr[13:2] == tk_i);      // (the micro-op in M3 consumes the token at the end of this clock: the one behind it does not see it)
+    tok <= uc_done | (tok & ~tok_clr & ~(m3_uc & m3_tm & ~sq));
+    if (uc_done) tk_i <= uc_i;
     stb_q <= m4_st;                                                           // the array write port may be used by a store in M5 (conservative: any store of M4)
   end
   wire a31 = m1_addr_in[31]; wire sqa = (m1_addr_in[31:26] == 6'b111000);
@@ -117,7 +126,7 @@ module bu2_dc (
   assign m3_missc = {ldc[1] & ~hit_l & ~sq, ldc[1] & ~hit_l & ~sq, ldc[0] & ~hit_l & ~sq};        // (~sq: the load of M3 in the clock of the event was registered into ldc before the window was known)       // (M4) the load in M4 missed: [0] the squash registers [3:0] and the debug trace, [1] the rest
   assign m3_miss = m3_missc[0];                              // the load in M4 missed (two registers)
   assign m4_ldmiss = m3_miss; assign hit_o = hit_l; assign ldc_o = ldc;
-  assign m4_wd_o = m4_wd; assign m4_st_busy = stb_q; assign m4_st_o = m4_st; assign m4_addr_o = m4_addr; assign m1_st_o = m1_st;
+  assign m4_uc = m4_uc_q; assign m4_wd_o = m4_wd; assign m4_st_busy = stb_q; assign m4_st_o = m4_st; assign m4_addr_o = m4_addr; assign m1_st_o = m1_st;
   logic [31:0] swd, swd5;                                       // the store data replicated over the lanes (registers, valid in M4 / M5)
   always_ff @(posedge clk) swd5 <= swd;
   always_ff @(posedge clk) begin

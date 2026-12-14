@@ -6,7 +6,7 @@ module bu2_core
   input  logic        clk, rst,
   output logic        rd_req, output logic [28:0] rd_addr, input logic rd_ready, rd_valid, input logic [63:0] rd_data, input logic rd_last,
   output logic        wb_we, output logic [4:0] wb_wi, output logic [31:0] wb_wd,
-  output logic        dd_req, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,        // data cache line fill bus (8 words)
+  output logic        dd_req, dd_single, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,        // data cache line fill bus (8 words)
   output logic        wr_req, output logic [31:0] wr_addr, wr_data, output logic [1:0] wr_size, input logic wr_ready, input logic halt,       // write bus; halt: simulation only (stop issuing) (write buffer)
   input  logic        irq_req, nmi_req, input logic [3:0] irq_lvl, input logic [11:0] irq_code, output logic irq_ack,       // interrupts (level, INTEVT code): taken at an instruction boundary when SR.BL = 0 and level > IMASK (NMI: always)
   output logic        u_unk_o
@@ -39,7 +39,7 @@ module bu2_core
   logic [4:0][13:0] x_ia, x_ib;
   logic wb_full, wb_empty;
   logic [2:0] m3_missc; logic m3_miss, st_busy, miss_q, sq; (* dont_merge, preserve *) logic [3:0] sqx; logic [2:0] sqw_cnt; logic wend; logic hit_o; logic [1:0] ldc_o; logic [31:0] m4_addr; logic f_dwe, f_twe, dc_busy; logic [3:0] f_dwe_c; logic [11:0] f_dwa; logic [31:0] f_dwd; logic [8:0] f_twa; logic [15:0] f_twd;
-  logic st_v, st_cop, oc_ev, m1_st, miss_inv; logic [31:0] st_addr, st_data; logic [1:0] st_size;
+  logic st_v, st_cop, oc_ev, m1_st, miss_inv, miss_uc, m4_uc, uc_done, tok_clr; logic [11:0] uc_i; logic [31:0] st_addr, st_data; logic [1:0] st_size;
   (* dont_merge, preserve *) logic [6:0] miss_c;                                   // copies of miss_q (squash: about 60 loads): [0] RR, [1] RR flags / redirect, [2] cache + T, [3] fill
   wire [3:0] sqk = miss_c[3:0] | sqx | {4{br_ev}};      // the kill window (the consumers' LUTs absorb the OR)
   wire ser_ev = m4_ser & ~sqk[0];                                                  // a serializing micro-op (SR write) is in M4: squash behind it, refetch at the next instruction
@@ -85,10 +85,10 @@ module bu2_core
     end
   end
   assign miss_q = miss_c[3]; assign sq = miss_c[0];
-  bu2_dc dc (.md(sr_md), .ae_r, .ae_w, .fv4(m4_fv), .mul_lo, .mul_hi, .mul_sl, .mul_sh, .clk, .rst(rst_c[3]), .wb_full, .sq(sqk[2]), .x_ld(x_ldv), .x_st, .x_cop(x_xc[XC_COP]), .oc_ev, .x_ia, .x_ib, .x_wdata(opc), .x_size(x_sz), .m1_addr_in(m1_s), .m3_r(m3_r_o), .m4_nx, .fill8_r, .fill16_r,
+  bu2_dc dc (.md(sr_md), .ae_r, .ae_w, .fv4(m4_fv), .mul_lo, .mul_hi, .mul_sl, .mul_sh, .clk, .rst(rst_c[3]), .wb_full, .sq(sqk[2]), .x_ld(x_ldv), .x_st, .x_cop(x_xc[XC_COP]), .uc_done, .tok_clr, .uc_i, .m4_uc, .oc_ev, .x_ia, .x_ib, .x_wdata(opc), .x_size(x_sz), .m1_addr_in(m1_s), .m3_r(m3_r_o), .m4_nx, .fill8_r, .fill16_r,
              .f_dwe, .f_dwe_c, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .m3_miss, .m3_missc, .hit_o, .ldc_o, .m4_st_busy(st_busy), .m4_st_o, .m4_wd_o(m4_wdq), .m4_addr_o(m4_addr), .st_v, .st_cop, .m1_st_o(m1_st), .st_addr, .st_data, .st_size);
-  logic miss_qr; logic [31:0] m5_addr; always_ff @(posedge clk) begin miss_qr <= (m3_missc[2] | oc_ev) & ~sqk[3] & ~m4_fv & ~rst; miss_inv <= oc_ev; m5_addr <= m4_addr; end       // (the line fill starts one clock after the miss was seen: registers into the fill FSM)
-  bu2_dfill fill (.clk, .rst(rst_c[3]), .miss_q(miss_qr), .miss_inv, .miss_addr(m5_addr), .st_v(st_v & ~sqk[3]), .st_addr, .wb_empty, .store_busy_nx(m4_st_o), .dd_req, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
+  logic miss_qr; logic [31:0] m5_addr; always_ff @(posedge clk) begin miss_qr <= (m3_missc[2] | oc_ev) & ~sqk[3] & ~m4_fv & ~rst; miss_inv <= oc_ev; miss_uc <= m4_uc; m5_addr <= m4_addr; end       // (the line fill starts one clock after the miss was seen: registers into the fill FSM)
+  bu2_dfill fill (.clk, .rst(rst_c[3]), .miss_q(miss_qr), .miss_inv, .miss_uc, .dd_single, .uc_done, .tok_clr, .uc_i, .miss_addr(m5_addr), .st_v(st_v & ~sqk[3]), .st_addr, .wb_empty, .store_busy_nx(m4_st_o), .dd_req, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
                   .f_dwe, .f_dwe_c, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .busy(dc_busy));
   bu2_wb wbuf (.clk, .rst(rst_c[3]), .push(st_v & ~sqk[3] & ~wb_full & ~m4_fv & ~st_cop), .p_addr(st_addr), .p_data(st_data), .p_size(st_size), .full(wb_full), .empty(wb_empty), .wr_req, .wr_addr, .wr_data, .wr_size, .wr_ready);     // write-through: every store goes to memory through the write buffer (M4)
   // the pc of the micro-ops (for the replay of a load that missed): the decoder's pc chain, then RR keeps one per stage

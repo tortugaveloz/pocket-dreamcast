@@ -41,6 +41,9 @@ def gen(R, n, step, pool12=False):
         code.append(w)
     return code
 EXMODE = [0]
+UCP = [0.0]
+def UC_SEQ(rn):      # the base register gets the P2 alias (0xA0000000 | address): uncached loads, the same data
+    return [('w', 0xE000 | 14 << 8 | 0x0A), ('w', 0x4028 | 14 << 8), ('w', 0x4018 | 14 << 8), ('w', 0x4008 | 14 << 8), ('w', 0x4008 | 14 << 8), ('w', 0x200B | rn << 8 | 14 << 4)]
 def gen7(R, n, step):
     """straight-line ALU code with forward / backward branches: items resolved to opcodes after layout. Reserved: R13 (jump address), R14 (scratch), R15 (loop counter)."""
     if step >= 8: PRLIM[0] = 8
@@ -56,7 +59,7 @@ def gen7(R, n, step):
     subs = []
     def basereset(i):
         rn = 8 + i
-        return [('w', 0xE000 | rn << 8 | 0x40), ('w', 0x4028 | rn << 8), ('w', 0xE000 | 14 << 8 | 0x28), ('w', 0x4018 | 14 << 8), ('w', 0x300C | rn << 8 | 14 << 4), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | (i * 0x20))]
+        return [('w', 0xE000 | rn << 8 | 0x40), ('w', 0x4028 | rn << 8), ('w', 0xE000 | 14 << 8 | 0x28), ('w', 0x4018 | 14 << 8), ('w', 0x300C | rn << 8 | 14 << 4), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | 0x40), ('w', 0x7000 | rn << 8 | (i * 0x20))] + (UC_SEQ(rn) if R.random() < UCP[0] else [])
     if step >= 20:
         items += [('w', 0xE000 | 14 << 8 | 0x40), ('w', 0x4028 | 14 << 8), ('w', 0xE000 | 13 << 8 | 0x7F), ('w', 0x4018 | 13 << 8), ('w', 0x300C | 14 << 8 | 13 << 4), ('w', 0x402E | 14 << 8)]      # VBR = 0x407F00: the handler is at 0x408000
     if step >= 8:
@@ -219,7 +222,7 @@ def gen7(R, n, step):
 def phys2arch(i): return i - 8 if 8 <= i < 16 else i - 8 if 16 <= i < 24 else None   # bank 1: R0-R7 = 8..15, R8-R15 = 16..23
 fails = 0
 for seed in range(s0, s1 + 1):
-    R = random.Random(seed); EXMODE[0] = seed % 3 if step >= 20 else 0
+    R = random.Random(seed); UCP[0] = 0.5 if seed % 4 in (1, 2) else 0.0; EXMODE[0] = seed % 3 if step >= 20 else 0
     try: code = gen7(R, N, step) if step >= 7 else gen(R, N, step)
     except AssertionError: continue                        # (a generated branch out of range: this seed is skipped)
     d = tempfile.mkdtemp(prefix='bu2_', dir=os.environ.get('DC_SCRATCH', '/tmp'))
@@ -245,6 +248,12 @@ for seed in range(s0, s1 + 1):
     _wr = iss.wr
     def _wr2(a, n, v): _wr(a, n, v); wlog.append((len(exp), a, n, v))
     iss.wr = _wr2
+    ucl = []; _rd = iss.rd
+    def _rd2(a, n):
+        v = _rd(a, n)
+        if (a & 0xFFFFFFFF) >> 29 in (5, 7) and (a & 0xFFFFFFFF) < 0xFF000000: ucl.append((len(exp), a & 0xFFFFFFFF))
+        return v
+    iss.rd = _rd2
     try:
         while len(exp) < N + 600:
             if len(exp) == irq_at:
@@ -270,6 +279,9 @@ for seed in range(s0, s1 + 1):
     mm = _re.search(r'retired=(\d+)', p.stdout)
     Ne = N
     exp = exp[:Ne]
+    nret = int(mm.group(1)) if mm else Ne; ucn = sum(1 for x in ucl if x[0] < nret); ucr = p.stdout.count('\nU ') + (1 if p.stdout.startswith('U ') else 0)
+    if os.environ.get("UCDBG"): open("/tmp/uc_dbg.txt","w").write("\n".join(l for l in p.stdout.split("\n") if l.startswith("U ") or l.startswith("EVT")) + "\nISS " + " ".join("%x" % x[1] for x in ucl))
+    if step < 22 and abs(ucn - ucr) > 2: print('seed', seed, 'uncached reads: ISS', ucn, 'RTL single reads', ucr); fails += 1; continue
     regs = [0] * 32; k = 0; bad = None; pend = []
     for l in p.stdout.split('\n'):
         t = l.split()

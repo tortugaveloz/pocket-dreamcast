@@ -4,12 +4,12 @@
 // (then the line stays invalid and the next access fills it again). The state is one-hot (one register per state: no decode in front of the enables).
 module bu2_dfill (
   input  logic        clk, rst,
-  input  logic        miss_q, miss_inv, input logic [31:0] miss_addr,   // miss_inv: not a line fill, only the invalidation of the tag of the index (OCBI / OCBP); 
+  input  logic        miss_q, miss_inv, miss_uc, input logic [31:0] miss_addr,   // miss_inv: not a line fill, only the invalidation of the tag of the index (OCBI / OCBP); 
          // a load missed (registers: its address; only the line matters)
   input  logic        st_v, input logic [31:0] st_addr,           // the stores that go to memory (dirty check)
   input  logic        wb_empty,                                   // the write buffer is empty (a line is read only after the stores in front of it have been written)
   input  logic        store_busy_nx,                              // the array write port will be used by a store of the core in the next clock (a register: any store in M4)
-  output logic        dd_req, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,
+  output logic        dd_req, dd_single, uc_done, tok_clr, output logic [11:0] uc_i, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,
   output logic        f_dwe, output logic [3:0] f_dwe_c, output logic [11:0] f_dwa, output logic [31:0] f_dwd,
   output logic        f_twe, output logic [8:0] f_twa, output logic [15:0] f_twd,
   output logic        busy
@@ -20,15 +20,18 @@ module bu2_dfill (
   logic [31:0] wd_q; logic [11:0] wa_q; logic wv_q;
   logic st_eq_hi, st_eq_lo, st_v1, st_hit_line;                    // the dirty compare in two registered steps
   assign busy = ~s[I];
-  logic inv_r; wire ocb_acc = s[I] & miss_q & miss_inv;
+  logic inv_r, uc_r; logic [2:0] uw; logic [2:0] ltop; wire ocb_acc = s[I] & miss_q & miss_inv;
+  // uncached load (P2 / P4): ONE word is read from the bus (dd_single, the address keeps bits 31:29 and the word) into the line buffer position of its word, all eight words are written into the array at the
+  // index of the load (the others are junk: the tag stays invalid), and the token (uc_done) is raised in the watch state W1, when a load that reads the array sees the new content; the load replays and passes.
+  assign dd_single = uc_r; assign uc_i = {lidx, uw}; assign uc_done = s[W1] & uc_r; assign tok_clr = s[I] & miss_q;
   assign dd_req = s[Q] & wb_empty;
-  assign dd_addr = {3'b000, ltag, lidx, 5'd0};
+  assign dd_addr = {uc_r ? ltop : 3'b000, ltag, lidx, uc_r ? uw : 3'd0, 2'b00};
   logic fwq; (* dont_merge, preserve *) logic [3:0] fwc; assign f_dwe = fwq; assign f_dwe_c = fwc;                                   // (a register: the clock in which a word is written into the array; fan-out of the write multiplexers of the four lanes)
   assign f_dwa = wa_q; assign f_dwd = wd_q;
   wire  watch = s[W1] | s[W2] | s[W3] | s[W4] | s[W5];
   assign f_twe = s[V] | s[T] | (watch & st_hit_line);              // (watch: a store whose tag read came before the tag was set valid and that reached the write path after the dirty check: the line is invalidated again)
   assign f_twa = lidx;
-  assign f_twd = s[T] ? {~dirty, ltag} : 16'd0;
+  assign f_twd = s[T] ? {~dirty & ~uc_r, ltag} : 16'd0;
   wire  accept = ~wv_q | f_dwe;                                    // the write register is free (or is written now)
   // the bus data in two registered steps (the enables of the line buffer words come from registers)
   logic dv_q, dl_q; logic [31:0] dr_q, dr2; logic fv2, fl2;
@@ -72,7 +75,7 @@ module bu2_dfill (
     end
   end
   always_ff @(posedge clk) begin
-    if (s[I] && miss_q) begin inv_r <= miss_inv; lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; wsel <= 8'd1; end
+    if (s[I] && miss_q) begin inv_r <= miss_inv; uc_r <= miss_uc; uw <= miss_addr[4:2]; ltop <= miss_addr[31:29]; lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; wsel <= miss_uc ? (8'd1 << miss_addr[4:2]) : 8'd1; end
     if (fv2) begin wsel <= {wsel[6:0], wsel[7]}; if (fl2) begin rsel <= 8'd1; sent <= 4'd0; end end
     if (s[W] && accept && !sent[3]) begin wd_q <= rd; wa_q <= {lidx, sent[2:0]}; rsel <= {rsel[6:0], rsel[7]}; sent <= sent + 4'd1; end
   end
