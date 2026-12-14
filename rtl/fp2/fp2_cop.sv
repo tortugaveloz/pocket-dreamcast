@@ -11,6 +11,7 @@ module fp2_cop (
 );
   import sh4_pkg::*;
   import sh4_fp_pkg::*;
+  `include "fp2_funcs.svh"
   (* dont_merge, preserve *) logic rst_p; (* dont_merge, preserve *) logic [3:0] rstv; initial begin rstv = 4'hF; rst_p = 1'b1; end always_ff @(posedge clk) begin rstv <= {4{rst_in}}; rst_p <= rst_in; end      // (the coprocessor's own copies of the reset: rstv spread over the uses of the front end, rst_p for the unit)
   // ---------------------------------------------------------------- command FIFO and its head register
   localparam int FD = 8;

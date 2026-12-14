@@ -8,12 +8,12 @@ S=${DC_SCRATCH:-/tmp/pocket-dreamcast}/bu2; OUT=${BU2_OUT:-$T/study/bu2}/$tag; m
 export LM_LICENSE_FILE=${LM_LICENSE_FILE:-$HOME/LR-217485_License.dat}
 Q=${QB:-$HOME/altera_std/quartus/bin}
 SRCDIR=$S/src_$tag; rm -rf $SRCDIR; mkdir -p $SRCDIR
-cp ${BU2_SRC:-$T/rtl/bu2}/*.sv $SRCDIR/; for f in $BU2_EXTRA; do cp $f $SRCDIR/; done
+cp ${BU2_SRC:-$T/rtl/bu2}/*.sv $SRCDIR/; cp ${BU2_SRC:-$T/rtl/bu2}/*.svh $SRCDIR/ 2>/dev/null; for f in $BU2_EXTRA; do cp $f $SRCDIR/; done
 modf=$(grep -l "^module $top\b" $SRCDIR/*.sv | head -1)
 python3 $T/tools/bu_wrap.py $top $modf $SRCDIR/${top}_top.sv || exit 1
 tp=${top}_top
 one() {
-  seed=$1; D=$S/${tag}_s$seed; rm -rf $D; mkdir -p $D; cd $D; cp $SRCDIR/*.sv .
+  seed=$1; D=$S/${tag}_s$seed; rm -rf $D; mkdir -p $D; cd $D; cp $SRCDIR/*.sv .; cp $SRCDIR/*.svh . 2>/dev/null
   {
     echo 'set_global_assignment -name FAMILY "Cyclone V"'; echo 'set_global_assignment -name DEVICE 5CEBA4F23C8'
     echo "set_global_assignment -name TOP_LEVEL_ENTITY $tp"; echo 'set_global_assignment -name PROJECT_OUTPUT_DIRECTORY out'

@@ -16,6 +16,7 @@ module fp2_misc
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
+  `include "fp2_funcs.svh"
   // ---------------------------------------------------------------- R0: the inputs registered (the operand multiplexers of the controller end here)
   logic        r0_v, r0_op, r0_rm; logic [31:0] r0_a;
   always_ff @(posedge clk) begin r0_v <= in_v & ~rst; r0_op <= in_op; r0_a <= in_a; r0_rm <= in_rm; end

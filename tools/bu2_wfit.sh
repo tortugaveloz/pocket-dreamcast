@@ -4,7 +4,7 @@
 #   Results: study/bu2/<tag>_b*/ ; summary line on stdout; tools/bu2_closed.sh <tag> counts the seeds that close in setup, hold and pulse width.
 T=$(cd "$(dirname "$0")/.." && pwd); R=${SRCROOT:-$T}
 D=${DC_SCRATCH:-/tmp/pocket-dreamcast}/w_src_$1; rm -rf $D; mkdir -p $D
-cp $R/rtl/bu2/*.sv $D/; cp $R/rtl/fp2/*.sv $D/; cp $T/rtl/sh4_pkg.sv $T/rtl/sh4_fp_pkg.sv $T/rtl/sh4_fpu_trigrom.sv $D/
+cp $R/rtl/bu2/*.sv $D/; cp $R/rtl/fp2/*.sv $R/rtl/fp2/*.svh $D/; cp $T/rtl/sh4_pkg.sv $T/rtl/sh4_fp_pkg.sv $T/rtl/sh4_fpu_trigrom.sv $D/
 cat > $D/bu2_fpw.sv <<'EOS'
 module bu2_fpw #(parameter int FIPR_SER = 1, parameter bit FP2 = 1'b0) (
   input  logic clk, rst, input logic cw_v, input logic [15:0] cw_ir, input logic [31:0] cw_d, output logic cw_ready,

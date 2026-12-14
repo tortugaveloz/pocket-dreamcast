@@ -3,7 +3,7 @@
 #   slack per seed (worst corner), ALM, and the worst path (start -> end) of every seed below +0.05
 top=$1; tag=$2; n=${3:-16}; s0=${4:-1}
 T=$(cd "$(dirname "$0")/.." && pwd)
-SNAP=${DC_SCRATCH:-/tmp/pocket-dreamcast}/bu2/snap_$tag; rm -rf $SNAP; mkdir -p $SNAP; cp ${BU2_FROM:-$T/rtl/bu2}/*.sv $SNAP/; [ "$top" = bu2_core ] && rm -f $SNAP/bu2_fpw.sv $SNAP/bu2_top.sv; export BU2_SRC=$SNAP     # (the sources are copied once: the working tree may change while the fits run)
+SNAP=${DC_SCRATCH:-/tmp/pocket-dreamcast}/bu2/snap_$tag; rm -rf $SNAP; mkdir -p $SNAP; cp ${BU2_FROM:-$T/rtl/bu2}/*.sv $SNAP/; cp ${BU2_FROM:-$T/rtl/bu2}/*.svh $SNAP/ 2>/dev/null; [ "$top" = bu2_core ] && rm -f $SNAP/bu2_fpw.sv $SNAP/bu2_top.sv; export BU2_SRC=$SNAP     # (the sources are copied once: the working tree may change while the fits run)
 for ((b=0; b<n; b+=8)); do
   seeds=""; for ((k=b; k<b+8 && k<n; k++)); do seeds="$seeds $((s0+k))"; done
   $T/tools/bu2_fit.sh $top "$seeds" ${BU2_PERIOD:-5.0} ${tag}_b$((b/8)) > /dev/null 2>&1

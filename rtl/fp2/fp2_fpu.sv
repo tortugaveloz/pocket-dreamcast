@@ -94,6 +94,7 @@ module fp2_fpu #(
   (* dont_merge, preserve *) logic [5:0] rstv = {6{1'b1}}; always_ff @(posedge clk) rstv <= {6{rst}};      // bu2_rstsplit.py: 6 private copies of the reset for the uses of this module (fan-out)
   import sh4_pkg::*;
   import sh4_fp_pkg::*;
+  `include "fp2_funcs.svh"
   import fp2_pkg::*;
   // the units' resets: registers of their own (the reset net of the whole design has hundreds of loads)
   (* dont_merge, preserve *) logic rst_fma, rst_u; always_ff @(posedge clk) begin rst_fma <= rstv[0]; rst_u <= rstv[0]; end

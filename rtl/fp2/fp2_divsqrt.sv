@@ -18,6 +18,7 @@ module fp2_divsqrt
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
+  `include "fp2_funcs.svh"
   typedef enum logic [3:0] {IDLE, P1, P2, RUN, FIN0, FIN1, FIN2, FIN3, FIN4} st_t;
   st_t st;
   logic [31:0] ia, ib; logic isq, irm, idn;
