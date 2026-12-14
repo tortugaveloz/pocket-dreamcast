@@ -1,7 +1,7 @@
 // 200 MHz FLOAT and FTRC (single precision): the algorithm of sh4_fpu_misc (non-FPUSHARE), cut into stages of about two LUT levels or one carry chain. One operation per clock, latency FLT_LAT.
 //   R1 magnitude / mantissa, class compares      R2 byte groups (FLOAT) / coarse right shift (FTRC)      R3 first byte (FLOAT) / fine right shift (FTRC)
 //   R4 coarse left shift (FLOAT) / negate (FTRC) R5 leading zeros of the top byte                        R6 fine left shift, exponent
-//   R7 round decision, range flags    R8 increment    R9 overflow / underflow    R10 pack, saturation
+//   R7 round decision, range flags    R8 increment    R9 overflow / underflow    R10 pack, saturation  (R0: the inputs registered: latency 11)
 module fp2_misc
   import sh4_fp_pkg::*;
 (
@@ -15,14 +15,17 @@ module fp2_misc
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
+  // ---------------------------------------------------------------- R0: the inputs registered (the operand multiplexers of the controller end here)
+  logic        r0_v, r0_op, r0_rm; logic [31:0] r0_a;
+  always_ff @(posedge clk) begin r0_v <= in_v & ~rst; r0_op <= in_op; r0_a <= in_a; r0_rm <= in_rm; end
   // ---------------------------------------------------------------- R1
   logic        v1, op1, fs1, rm1, z1, c0_1, c1_1, c2_1, c3_1; logic [31:0] m1; logic [4:0] sa1;
-  wire  [30:0] mg = in_a[30:0];
+  wire  [30:0] mg = r0_a[30:0];
   always_ff @(posedge clk) begin
-    v1 <= in_v & ~rst; op1 <= in_op; rm1 <= in_rm; fs1 <= in_a[31]; z1 <= (in_a == 32'd0);
-    m1  <= in_op ? {1'b1, in_a[22:0], 8'd0} : (in_a[31] ? (~in_a + 32'd1) : in_a);
-    sa1 <= 5'(8'd158 - in_a[30:23]);
-    c0_1 <= (mg > 31'h7F800000); c1_1 <= (mg > 31'h4EFFFFFF); c2_1 <= (mg > 31'h4F000000); c3_1 <= (in_a[30:23] < 8'd127);
+    v1 <= r0_v & ~rst; op1 <= r0_op; rm1 <= r0_rm; fs1 <= r0_a[31]; z1 <= (r0_a == 32'd0);
+    m1  <= r0_op ? {1'b1, r0_a[22:0], 8'd0} : (r0_a[31] ? (~r0_a + 32'd1) : r0_a);
+    sa1 <= 5'(8'd158 - r0_a[30:23]);
+    c0_1 <= (mg > 31'h7F800000); c1_1 <= (mg > 31'h4EFFFFFF); c2_1 <= (mg > 31'h4F000000); c3_1 <= (r0_a[30:23] < 8'd127);
   end
   // ---------------------------------------------------------------- R2
   logic        v2, op2, fs2, rm2, z2; logic [31:0] m2, tc2; logic [4:0] sa2; logic [2:0] cls2; logic [3:0] an2;
