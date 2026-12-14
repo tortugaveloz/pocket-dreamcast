@@ -20,10 +20,11 @@ module bu2_mulu (
   logic signed [36:0] mid;
   logic x_l, m1_l, m2_l, x_h, m1_h, m2_h;
   logic [31:0] hA, q11b; logic lo_c;
+  (* keep *) wire sg_al = slo_r & ra_r[15], sg_bl = slo_r & rb_r[15], sg_ah = shi_r & ra_r[31], sg_bh = shi_r & rb_r[31];     // the sign bits of the operands: a LUT of their own, so that the DSP-side registers have two LUTs behind the select flags (hold, fast corner)
   always_ff @(posedge clk) begin
     mg_r <= v0 | h0; ra_r <= ra; rb_r <= rb; mw_r <= mw; shi_r <= shi; slo_r <= slo; v0_r <= v0; h0_r <= h0;
-    al <= {{2{slo_r & ra_r[15]}}, ra_r[15:0]} & {18{mg_r}};                bl <= {{2{slo_r & rb_r[15]}}, rb_r[15:0]} & {18{mg_r}};          // (the operands are zero when no multiply is in the stage: a real LUT in front of the DSP-side registers, so that their hold check has a LUT's delay behind it)
-    ah <= (mw_r ? 18'sd0 : {{2{shi_r & ra_r[31]}}, ra_r[31:16]}) & {18{mg_r}}; bh <= (mw_r ? 18'sd0 : {{2{shi_r & rb_r[31]}}, rb_r[31:16]}) & {18{mg_r}};
+    al <= {{2{sg_al}}, ra_r[15:0]} & {18{mg_r}};                bl <= {{2{sg_bl}}, rb_r[15:0]} & {18{mg_r}};          // (the operands are zero when no multiply is in the stage: a real LUT in front of the DSP-side registers, so that their hold check has a LUT's delay behind it)
+    ah <= (mw_r ? 18'sd0 : {{2{sg_ah}}, ra_r[31:16]}) & {18{mg_r}}; bh <= (mw_r ? 18'sd0 : {{2{sg_bh}}, rb_r[31:16]}) & {18{mg_r}};
     pp00 <= al * bl; pp01 <= al * bh; pp10 <= ah * bl; pp11 <= ah * bh;
     mid <= pp01 + pp10; q00 <= pp00; q11 <= pp11;
     {lo_c, lo} <= {1'b0, q00[31:0]} + {1'b0, mid[15:0], 16'd0};

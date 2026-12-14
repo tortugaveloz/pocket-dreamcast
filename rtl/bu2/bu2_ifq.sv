@@ -73,7 +73,9 @@ module bu2_ifq #(
   wire  [ISETB+1:0] ra_d = {npc_lnr, npc_wr};
   (* dont_merge, preserve *) logic [ISETB+1:0] ra_q; (* dont_merge, preserve *) logic [ISETB-1:0] rt_q;     // the RAM addresses are registers next to the RAM blocks (the M10K address setup is long: no logic in front of the pins)
   always_ff @(posedge clk) begin ra_q <= ra_d; rt_q <= npc_lnt; end
-  bu2_ram #(.AW(ISETB+2), .DW(64), .OREG(1)) u_d (.clk, .we(wdq_v), .wa(wdq_a), .wd(wdq_d), .ra(ra_q), .q(dq_data));
+  (* dont_merge, preserve *) logic wdq_vh;       // a copy of wdq_v that gates the RAM data: a real LUT in front of the RAM data input (hold margin of register -> RAM, fast corner)
+  always_ff @(posedge clk) wdq_vh <= wd_v & ~rstv[2];
+  bu2_ram #(.AW(ISETB+2), .DW(64), .OREG(1)) u_d (.clk, .we(wdq_v), .wa(wdq_a), .wd(wdq_d & {64{wdq_vh}}), .ra(ra_q), .q(dq_data));
   bu2_ram #(.AW(ISETB),   .DW(TW), .OREG(1)) u_t (.clk, .we(wt_v), .wa(wt_a), .wd(wt_d), .ra(rt_q), .q(tq));
   // valid / start halfword with the window address
   logic        fv0, fvm, fv1, fv2, miss3;

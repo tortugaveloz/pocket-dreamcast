@@ -26,7 +26,7 @@ module bu2_dec
   output logic [1:0]  u_sz,
   output logic        u_ua, u_ub, u_w0, u_bimm, u_wt, u_ld, u_pcimm, u_sec,
   output logic        u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, u_brf,
-  output logic [31:0] u_tgt, u_pc4, u_imm,
+  output logic [31:0] u_tgt, u_pc4, u_imm, u_immg,
   output logic [XCW-1:0] u_xc,
   output logic [TSW-1:0] u_ts, output logic u_pt, u_pk, u_spec,
   output logic        u_n6, u_n5, u_n4, u_s5, u_s4, u_s3, u_s2, u_s1, u_n2,
@@ -81,7 +81,7 @@ module bu2_dec
     if (adv_cc) begin
       u_fd <= g_fd; u_fi <= fs_act ? fs_fi : g_fi; u_flt <= g_flt; u_trap <= g_trap; u_nsl <= g_nsl; u_ra <= fs_act ? fs_ra : g_ra; u_rb <= fs_act ? fs_rb : g_rb; u_rc <= fs_act ? fs_rc : g_rc; u_w0i <= g_w0i; u_uc <= g_uc; u_st <= g_st; u_sz <= fs_act ? fs_sz : g_sz;
       u_ua <= g_ua; u_ub <= g_ub; u_w0 <= g_w0; u_bimm <= fs_act ? fs_bimm : g_bimm; u_wt <= g_wt; u_ld <= g_ld; u_pcimm <= g_pcimm; u_sec <= g_sec;
-      u_br <= g_br; u_bt <= g_bt; u_bf <= g_bf; u_dly <= g_dly; u_wpr <= g_wpr; u_ind <= g_ind; u_rts <= g_rts; u_brf <= g_brf; u_tgt <= g_tgt; u_pc4 <= g_pc4; u_imm <= fs_act ? fs_imm : g_imm; u_xc <= fs_act ? fs_xc : g_xc; u_ts <= fs_act ? fs_ts : g_ts; u_pt <= g_pt; u_pk <= g_pk; u_spec <= g_spec;
+      u_br <= g_br; u_bt <= g_bt; u_bf <= g_bf; u_dly <= g_dly; u_wpr <= g_wpr; u_ind <= g_ind; u_rts <= g_rts; u_brf <= g_brf; u_tgt <= g_tgt; u_pc4 <= g_pc4; u_imm <= fs_act ? fs_imm : g_imm; u_immg <= (fs_act ? fs_imm : (g_imm & {32{g_bimm}})) | (g_tgt & {32{g_pcimm}}); /* (bu2_fsdec gives imm = 0 whenever bimm = 0: the FP steps need no gating) */ u_xc <= fs_act ? fs_xc : g_xc; u_ts <= fs_act ? fs_ts : g_ts; u_pt <= g_pt; u_pk <= g_pk; u_spec <= g_spec;
     end
   end
 endmodule

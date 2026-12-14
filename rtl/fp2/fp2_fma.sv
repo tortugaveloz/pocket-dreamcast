@@ -60,7 +60,7 @@ module fp2_fma
     v2 <= v1 & ~rst; ch2 <= ch1; rm2 <= rm1; dn2 <= dn1; hc2 <= hc1;
     sp2 <= pa1[31] ^ pb1[31]; sc2 <= cc1[31];
     fa2 <= fa1; fb2 <= fb1; fc2 <= fc1;
-    ep2 <= {2'b00, pa1[30:23]} + {2'b00, pb1[30:23]} - 10'd127;
+    ep2 <= {2'b00, pa1[30:23]} + {2'b00, pb1[30:23]};     // (the bias 127 is taken off in R5, together with the carry of the product normalisation: a plain two-operand add here)
     ec2 <= cc1[30:23];
     ma2 <= fa1[3] ? 24'd0 : {1'b1, pa1[22:0]};
     mb2 <= fb1[3] ? 24'd0 : {1'b1, pb1[22:0]};
@@ -98,7 +98,7 @@ module fp2_fma
   always_ff @(posedge clk) begin
     v5 <= v4 & ~rst; ch5 <= ch4; rm5 <= rm4; sp5 <= sp4; pz5 <= pz4;
     pn5 <= pm4[47] ? pm4 : {pm4[46:0], 1'b0};
-    ep5 <= ep4 + $signed({9'd0, pm4[47]});
+    ep5 <= ep4 + $signed({8'b11100000, pm4[47], ~pm4[47]});       // = ep4 - 127 + pm4[47]
     if (useacc) begin cn5 <= acc_m; ec5 <= acc_e; sc5 <= acc_s; cz5 <= acc_z; end
     else        begin cn5 <= {mc4, 24'd0}; ec5 <= $signed({2'b00, ec4}); sc5 <= sc4; cz5 <= cz4; end
     in5 <= info_merge(info_merge(tp4, tc4), ain);

@@ -356,10 +356,10 @@ module fp2_fpu #(
   end
   // the results of the exclusive operations pass through a register stage (rx: the result of a scalar unit or an immediate result, vq: the result of a step of an inner product) before they are consumed
   // (stage 1: rx_*, the flags; stage 2: rx2_*, with the exception decision: the state machine waits a clock in S_RES2 for it)
-  logic        rx_v, rx_t, rx2_v, rx2_ex, rx2_t; logic [31:0] rx_res, rx2_res; logic [5:0] rx_fl;
+  logic        rx_v, rx_t, rx2_v, rx2_ex, rx2_t; logic [31:0] rx_res, rx2_res; logic [5:0] rx_fl; logic rx2_e0, rx2_eF;       // (rx2_e0 / rx2_eF: the exponent of rx2_res is 0 / 255, decided a stage earlier for the widening)
   always_ff @(posedge clk) begin
     rx_v <= dv & ~rstv[1]; rx_res <= dres; rx_fl <= dfl; rx_t <= cmp_tr;
-    rx2_v <= rx_v & ~rstv[1]; rx2_res <= rx_res; rx2_t <= rx_t; rx2_ex <= rx_fl[FE] | (|(rx_fl[4:0] & enable));
+    rx2_v <= rx_v & ~rstv[1]; rx2_res <= rx_res; rx2_e0 <= (rx_res[30:23] == 8'd0); rx2_eF <= (rx_res[30:23] == 8'hFF); rx2_t <= rx_t; rx2_ex <= rx_fl[FE] | (|(rx_fl[4:0] & enable));
   end
   logic        vq_v; logic [31:0] vq_res; logic [5:0] vq_fl;
   always_ff @(posedge clk) begin vq_v <= vres_v & ~rstv[1]; vq_res <= vres; vq_fl <= vfl; end
@@ -372,8 +372,14 @@ module fp2_fpu #(
   logic res_fpr;                                                                // the result goes to FRn / DRn
   assign res_fpr = c_resf;
 
-  logic [63:0] wide_r;  always_ff @(posedge clk) wide_r <= s2d(rx2_res);          // (a PR = 1 result is written in two clocks after the result stage, the high word first)
-  assign wide  = s2d(rx2_res);
+  function automatic logic [63:0] s2d_f(input logic [31:0] x, input logic e0, input logic eF);     // s2d with the exponent class given
+    logic [10:0] ed; ed = {3'b000, x[30:23]} + 11'd896;
+    if (eF) s2d_f = {x[31], 11'h7FF, x[22:0], 29'd0};
+    else if (e0) s2d_f = {x[31], 63'd0};
+    else s2d_f = {x[31], ed, x[22:0], 29'd0};
+  endfunction
+  logic [63:0] wide_r;  always_ff @(posedge clk) wide_r <= s2d_f(rx2_res, rx2_e0, rx2_eF);          // (a PR = 1 result is written in two clocks after the result stage, the high word first)
+  assign wide  = s2d_f(rx2_res, rx2_e0, rx2_eF);
   assign wfpul = s2d(fpul);
 
   // ------------------------------------------------------------ overlap: scoreboard, write calendar, quick operations, pipelined results

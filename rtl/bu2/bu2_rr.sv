@@ -44,7 +44,7 @@ module bu2_rr
   input  logic        sr_t, sr_tb,                 // T (bu2_tflag), a copy for the branch logic
   output logic        x_wt, output logic [TSW-1:0] x_ts,
   input  logic [4:0]  u_ra, u_rb, u_w0i,
-  input  logic [31:0] u_imm,
+  input  logic [31:0] u_imm, u_immg,
   input  logic [XCW-1:0] u_xc,
   // result of the micro-op in M1
   input  logic [31:0] m1_s, m1_o, m1_h, m1_p, m1_sb, m1_ob, m1_hb, m1_pb,   // adder / logic / shift / permutation results of the micro-op in M1 (the groups that are not selected are 0; the producer's type selects adder or not)
@@ -113,7 +113,7 @@ module bu2_rr
   always_ff @(posedge clk) begin
     if (~stall_c[3]) begin d_pt <= u_pt; d_pk <= u_pk; d_spec <= u_spec; end
     if (~stall_c[3]) begin d_flt <= u_flt; d_trap <= u_trap; d_nsl <= u_nsl; d_fd <= u_fd; d_t8 <= u_imm8; for (int k = 0; k < 4; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; d_rcc[k] <= u_rc; end d_ubq <= u_ub; d_uaq <= u_ua; d_ucq <= u_uc; d_st <= u_st; d_sz <= u_sz; d_w0i <= u_w0i; d_w0ic <= u_w0i; end
-    if (~stall_c[4]) d_immg <= (u_imm & {32{u_bimm}}) | (u_tgt & {32{u_pcimm}});
+    if (~stall_c[4]) d_immg <= u_immg;    // (u_immg: the operand-select merge of the immediate / pc-relative target, formed in the decoder's stage C)
     if (~stall_c[5]) d_xc <= u_xc;
     if (rstv[0] | flush) begin d_v <= 1'b0; d_w0 <= 1'b0; d_wt <= 1'b0; d_ld <= 1'b0; d_ws <= 1'b0; d_wl <= 1'b0; end
     else if (~stall_c[3]) begin d_v <= u_v; d_w0 <= u_w0; d_ws <= u_cws; d_wl <= u_cwl; d_wt <= u_wt; d_ld <= u_ld; d_sec <= u_sec; end
@@ -347,7 +347,7 @@ module bu2_rr
   always_ff @(posedge clk) begin
     m2_ri <= m1_r[13:0]; m3_ri <= m2_r[13:0] | shres[13:0]; m4_ri <= m4_nx[13:0]; wf_wdi <= wf_wd_nx[13:0];
     sai <= nsai; sbi <= nsbi;
-    if (~stall_c[4]) d_immi <= (u_imm[13:0] & {14{u_bimm}}) | (u_tgt[13:0] & {14{u_pcimm}});
+    if (~stall_c[4]) d_immi <= u_immg[13:0];
   end
   wire [13:0] t1ai = (m2_ri & {14{sai[2]}}) | (m3_ri & {14{sai[3]}}), t2ai = (m4_ri & {14{sai[4]}}) | (wf_wdi & {14{sai[5]}});
   wire [13:0] t1bi = (m2_ri & {14{sbi[2]}}) | (m3_ri & {14{sbi[3]}}) | d_immi, t2bi = (m4_ri & {14{sbi[4]}}) | (wf_wdi & {14{sbi[5]}});

@@ -26,7 +26,7 @@ one() {
     echo 'set_global_assignment -name FITTER_EFFORT "STANDARD FIT"'; echo 'set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM'
     echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON'; echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON'
     echo 'set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON'; echo 'set_global_assignment -name FINAL_PLACEMENT_OPTIMIZATION ALWAYS'
-    echo 'set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS ON'; echo 'set_global_assignment -name OPTIMIZE_HOLD_TIMING "ALL PATHS"'; echo 'set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF'; echo "set_global_assignment -name NUM_PARALLEL_PROCESSORS ${NPROC:-4}"
+    echo 'set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS ON'; echo "set_global_assignment -name OPTIMIZE_HOLD_TIMING \"${BU2_HOLD:-IO PATHS AND MINIMUM TPD PATHS}\""; echo 'set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF'; echo "set_global_assignment -name NUM_PARALLEL_PROCESSORS ${NPROC:-4}"
   } > p.qsf
   [ -n "$BU2_QSF" ] && cat $BU2_QSF >> p.qsf
   # BU2_PART=1: design partitions core_part (u|core) and cop_part (u|g_fpw.g_cop2.fpw) of the whole design (bu2_top); BU2_IMPORT="core_part=<qxp> cop_part=<qxp>": imported (placement and routing kept);
@@ -48,7 +48,7 @@ one() {
       $Q/quartus_cdb p --merge > merge2.log 2>&1 || { echo "$tag s$seed MERGE2 FAILED"; return; }     # (the netlist types the import sets only take effect after a second merge)
     fi
   fi
-  $Q/quartus_fit p > fit.log 2>&1 || { grep "Error (" fit.log | head -3 > $OUT/s$seed.err; echo "$tag s$seed FIT FAILED"; return; }
+  $Q/quartus_fit p $BU2_FITOPT > fit.log 2>&1 || { grep "Error (" fit.log | head -3 > $OUT/s$seed.err; echo "$tag s$seed FIT FAILED"; return; }
   if [ -n "$BU2_FIT_PERIOD" ]; then printf "create_clock -name clk -period $per [get_ports clk]\n" > p.sdc; [ -n "$BU2_SDC" ] && cat $BU2_SDC >> p.sdc; printf "derive_clock_uncertainty\n" >> p.sdc; fi
   cat > rep.tcl <<'EOT'
 project_open p

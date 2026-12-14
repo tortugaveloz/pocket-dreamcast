@@ -129,7 +129,7 @@ module fp2_divsqrt
         rem_nz <= (rem != 28'd0);
         // the exponent range tests for both cases of the quotient's first bit (ex_r, ex_r - 1), a stage before they are chosen
         gtA <= (ex_r > 10'sd254); e254A <= (ex_r == 10'sd254); negA <= ex_r[9]; e0A <= (ex_r == 10'sd0); exA <= ex_r[7:0];
-        gtB <= ((ex_r - 10'sd1) > 10'sd254); e254B <= ((ex_r - 10'sd1) == 10'sd254); negB <= ((ex_r - 10'sd1) < 10'sd0); e0B <= ((ex_r - 10'sd1) == 10'sd0); exB <= (ex_r - 10'sd1);
+        gtB <= (ex_r > 10'sd255); e254B <= (ex_r == 10'sd255); negB <= (ex_r < 10'sd1); e0B <= (ex_r == 10'sd1); exB <= (ex_r - 10'sd1);      // (compares against shifted constants: no subtract in front of them)
         st <= FIN1;
       end
       FIN1: begin
