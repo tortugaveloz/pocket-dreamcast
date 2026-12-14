@@ -7,7 +7,7 @@
 //   R8  larger / smaller operand                             R9..R11  align the smaller (coarse, fine, sticky)
 //   R12..R13  add / subtract (two chunks)                    R14..R18  leading zeros, normalise (the accumulator leaves here)
 //   R19..R22  round, increment, overflow / underflow, pack, special results
-// FMA_CD: the clocks between two steps of one inner product (R5 .. R18) = 14; FMA_LAT = 22.
+// FMA_CD: the clocks between two steps of one inner product (R5 .. R18) = 14; FMA_LAT = 23 (R0 .. R22).
 
 
 module fp2_fma
@@ -27,15 +27,18 @@ module fp2_fma
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
+  // ---------------------------------------------------------------- R0: the inputs registered (the operand multiplexers of the controller end here)
+  logic r0_v, r0_rm, r0_dn; logic [1:0] r0_op, r0_chain; logic [31:0] r0_a, r0_b, r0_c;
+  always_ff @(posedge clk) begin r0_v <= in_v & ~rst; r0_op <= in_op; r0_chain <= in_chain; r0_a <= in_a; r0_b <= in_b; r0_c <= in_c; r0_rm <= in_rm; r0_dn <= in_dn; end
   // ---------------------------------------------------------------- R1: operand selection
   logic        v1, rm1, dn1, hc1; logic [1:0] ch1; logic [31:0] pa1, pb1, cc1;
   always_ff @(posedge clk) begin
-    v1 <= in_v & ~rst; ch1 <= in_chain; rm1 <= in_rm; dn1 <= in_dn;
-    pa1 <= in_a; pb1 <= in_b; cc1 <= in_c; hc1 <= 1'b1;
-    if (in_chain != 2'd0) hc1 <= 1'b0;
-    else case (in_op)
-      2'd0:    begin pa1 <= in_b;                    pb1 <= 32'h3F800000; cc1 <= in_a; end
-      2'd1:    begin pa1 <= {~in_b[31], in_b[30:0]}; pb1 <= 32'h3F800000; cc1 <= in_a; end
+    v1 <= r0_v & ~rst; ch1 <= r0_chain; rm1 <= r0_rm; dn1 <= r0_dn;
+    pa1 <= r0_a; pb1 <= r0_b; cc1 <= r0_c; hc1 <= 1'b1;
+    if (r0_chain != 2'd0) hc1 <= 1'b0;
+    else case (r0_op)
+      2'd0:    begin pa1 <= r0_b;                    pb1 <= 32'h3F800000; cc1 <= r0_a; end
+      2'd1:    begin pa1 <= {~r0_b[31], r0_b[30:0]}; pb1 <= 32'h3F800000; cc1 <= r0_a; end
       2'd2:    hc1 <= 1'b0;
       default: ;
     endcase
@@ -92,17 +95,17 @@ module fp2_fma
     in5 <= info_merge(info_merge(tp4, tc4), ain);
   end
   // ---------------------------------------------------------------- R6: exponent differences, magnitude compare
-  logic        v6, rm6, sp6, sc6, pz6, cz6, cgt6; logic [1:0] ch6; logic [7:0] in6; logic [47:0] pn6, cn6; logic signed [9:0] ep6, ec6, ecp6, epc6;
+  logic        v6, rm6, sp6, sc6, pz6, cz6, gh6, eh6, gl6; logic [1:0] ch6; logic [7:0] in6; logic [47:0] pn6, cn6; logic signed [9:0] ep6, ec6, ecp6, epc6;
   always_ff @(posedge clk) begin
     v6 <= v5 & ~rst; ch6 <= ch5; rm6 <= rm5; sp6 <= sp5; sc6 <= sc5; pz6 <= pz5; cz6 <= cz5; in6 <= in5; pn6 <= pn5; cn6 <= cn5; ep6 <= ep5; ec6 <= ec5;
-    ecp6 <= ec5 - ep5; epc6 <= ep5 - ec5; cgt6 <= (cn5 > pn5);
+    ecp6 <= ec5 - ep5; epc6 <= ep5 - ec5; gh6 <= (cn5[47:24] > pn5[47:24]); eh6 <= (cn5[47:24] == pn5[47:24]); gl6 <= (cn5[23:0] > pn5[23:0]);   // (the 48-bit compare in two halves, combined in the next stage)
   end
   // ---------------------------------------------------------------- R7: swap decision (the addend is the larger operand), alignment shift
   logic        v7, rm7, sp7, sc7, sw7; logic [1:0] ch7; logic [7:0] in7; logic [47:0] pn7, cn7; logic signed [9:0] ep7, ec7; logic [5:0] d7;
   wire  signed [9:0] dd6 = ecp6[9] ? epc6 : ecp6;
   always_ff @(posedge clk) begin
     v7 <= v6 & ~rst; ch7 <= ch6; rm7 <= rm6; sp7 <= sp6; sc7 <= sc6; in7 <= in6; pn7 <= pn6; cn7 <= cn6; ep7 <= ep6; ec7 <= ec6;
-    sw7 <= pz6 | (~cz6 & ((~ecp6[9] & (ecp6 != 10'sd0)) | ((ecp6 == 10'sd0) & cgt6)));
+    sw7 <= pz6 | (~cz6 & ((~ecp6[9] & (ecp6 != 10'sd0)) | ((ecp6 == 10'sd0) & (gh6 | (eh6 & gl6)))));
     d7  <= (dd6 > 10'sd63) ? 6'd63 : dd6[5:0];
   end
   // ---------------------------------------------------------------- R8: the larger and the smaller operand
@@ -130,12 +133,12 @@ module fp2_fma
   wire         stk10 = ((d10[5:3] != 3'd0) ? prc10[d10[5:3]] : 1'b0) | ((d10[2:0] != 3'd0) ? prf10[d10[2:0]] : 1'b0);
   always_ff @(posedge clk) begin
     v11 <= v10 & ~rst; ch11 <= ch10; rm11 <= rm10; in11 <= in10; lo11 <= lo10; sl11 <= sl10; eff11 <= eff10; el11 <= el10;
-    ss11 <= {1'b0, xf10[51:1], xf10[0] | stk10};
+    ss11 <= {1'b0, xf10[51:1], xf10[0] | stk10} ^ {53{eff10}};                    // (the complement for a subtraction is formed here: the adder's input is a register)
   end
   // ---------------------------------------------------------------- R12 .. R13: add / subtract (the larger operand first: no sign change), two chunks
   logic        v12, rm12, sl12, eff12, c12; logic [1:0] ch12; logic [7:0] in12; logic signed [9:0] el12; logic [26:0] slo12; logic [25:0] llh12, sbh12;
   wire  [52:0] ll11 = {1'b0, lo11, 4'd0};
-  wire  [52:0] sb11 = ss11 ^ {53{eff11}};
+  wire  [52:0] sb11 = ss11;
   logic [27:0] lo_sum;
   always_comb lo_sum = {1'b0, ll11[26:0]} + {1'b0, sb11[26:0]} + {27'd0, eff11};
   always_ff @(posedge clk) begin

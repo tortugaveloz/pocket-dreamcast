@@ -114,19 +114,35 @@ module fp2_cmp (
   output logic        t,
   output logic        v
 );
-  logic lt_q, em_q, za_q, zb_q, na_q, nb_q, sa_q, sb_q, a63_q, b63_q, gt_q;
-  logic [62:0] ma, mb; logic [63:0] dfx;
-  always_comb begin ma = a[62:0]; mb = b[62:0]; dfx = {1'b0, ma} - {1'b0, mb}; end
+  // two register stages: slices of 8 bits (compare, equal, zero, NaN pieces), then their combination; t / v are formed from the second stage's registers
+  logic [7:0] lt1, eq1, za1, zb1;
+  logic       emd_a1, ems_a1, emd_b1, ems_b1, nzlo_a1, nzd_a1, nzs_a1, nzlo_b1, nzd_b1, nzs_b1, qd_a1, qs_a1, qd_b1, qs_b1, a63_1, b63_1, gt1, dbl1;
+  logic [63:0] am, bm;
+  always_comb begin am = a; bm = b; am[63] = 1'b0; bm[63] = 1'b0; end
   always_ff @(posedge clk) begin
-    lt_q <= dfx[63]; em_q <= (ma == mb); za_q <= (ma == 63'd0); zb_q <= (mb == 63'd0);
-    if (dbl) begin
-      na_q <= (a[62:52] == 11'h7FF) && (a[51:0] != 52'd0); nb_q <= (b[62:52] == 11'h7FF) && (b[51:0] != 52'd0);
-      sa_q <= (a[62:52] == 11'h7FF) && (a[51:0] != 52'd0) && a[51]; sb_q <= (b[62:52] == 11'h7FF) && (b[51:0] != 52'd0) && b[51];
-    end else begin
-      na_q <= (a[62:55] == 8'hFF) && (a[54:32] != 23'd0); nb_q <= (b[62:55] == 8'hFF) && (b[54:32] != 23'd0);
-      sa_q <= (a[62:55] == 8'hFF) && (a[54:32] != 23'd0) && a[54]; sb_q <= (b[62:55] == 8'hFF) && (b[54:32] != 23'd0) && b[54];
+    for (int k = 0; k < 8; k++) begin
+      lt1[k] <= (am[8*k +: 8] < bm[8*k +: 8]); eq1[k] <= (am[8*k +: 8] == bm[8*k +: 8]); za1[k] <= (am[8*k +: 8] == 8'd0); zb1[k] <= (bm[8*k +: 8] == 8'd0);
     end
-    a63_q <= a[63]; b63_q <= b[63]; gt_q <= gt;
+    emd_a1 <= (a[62:52] == 11'h7FF); ems_a1 <= (a[62:55] == 8'hFF); emd_b1 <= (b[62:52] == 11'h7FF); ems_b1 <= (b[62:55] == 8'hFF);
+    nzlo_a1 <= (a[31:0] != 32'd0); nzd_a1 <= (a[51:32] != 20'd0); nzs_a1 <= (a[54:32] != 23'd0);
+    nzlo_b1 <= (b[31:0] != 32'd0); nzd_b1 <= (b[51:32] != 20'd0); nzs_b1 <= (b[54:32] != 23'd0);
+    qd_a1 <= a[51]; qs_a1 <= a[54]; qd_b1 <= b[51]; qs_b1 <= b[54];
+    a63_1 <= a[63]; b63_1 <= b[63]; gt1 <= gt; dbl1 <= dbl;
+  end
+  logic lt_q, em_q, za_q, zb_q, na_q, nb_q, sa_q, sb_q, a63_q, b63_q, gt_q;
+  logic lt_c;
+  always_comb begin
+    lt_c = lt1[0];
+    for (int k = 1; k < 8; k++) lt_c = lt1[k] | (eq1[k] & lt_c);
+  end
+  always_ff @(posedge clk) begin
+    lt_q <= lt_c;
+    em_q <= &eq1; za_q <= &za1; zb_q <= &zb1;
+    na_q <= dbl1 ? (emd_a1 & (nzlo_a1 | nzd_a1)) : (ems_a1 & nzs_a1);
+    nb_q <= dbl1 ? (emd_b1 & (nzlo_b1 | nzd_b1)) : (ems_b1 & nzs_b1);
+    sa_q <= (dbl1 ? (emd_a1 & (nzlo_a1 | nzd_a1)) : (ems_a1 & nzs_a1)) & (dbl1 ? qd_a1 : qs_a1);
+    sb_q <= (dbl1 ? (emd_b1 & (nzlo_b1 | nzd_b1)) : (ems_b1 & nzs_b1)) & (dbl1 ? qd_b1 : qs_b1);
+    a63_q <= a63_1; b63_q <= b63_1; gt_q <= gt1;
   end
   logic eq, g;
   always_comb begin

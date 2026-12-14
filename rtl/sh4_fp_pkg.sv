@@ -89,11 +89,18 @@ package sh4_fp_pkg;
   function automatic logic [39:0] d2s_a(input logic [63:0] d, input logic rm);
     logic [10:0] e; logic [51:0] f;
     e = d[62:52]; f = d[51:0];
+`ifdef FPU_LOSSY
+    d2s_a = {5'd0, d[63:29]};                                 // (the lossy conversion of the 200 MHz FPU, for the reference core of the comparison runs)
+`else
     // {s, e==7FF, f==0, e==0, e>=1151, e<=896, up, inexact, ~e[7] e[6:0], f[51:29], fnan(f[51:29]==0)}
     d2s_a = {d[63], (e == 11'h7FF), (f == 52'd0), (e == 11'd0), (e >= 11'd1151), (e <= 11'd896),
              ~rm & f[28] & ((|f[27:0]) | f[29]), f[28] | (|f[27:0]), ~e[7], e[6:0], f[51:29], (f[51:29] == 23'd0)};
+`endif
   endfunction
   function automatic logic [37:0] d2s_b(input logic [39:0] p, input logic rm, input logic dn);
+`ifdef FPU_LOSSY
+    d2s_b = {6'd0, d2s_l({p[34:0], 29'd0})};
+`else
     logic s, emax, fz, ez, ebig, esml, up, inx, nz23; logic [30:0] sm; logic [31:0] r; logic [5:0] fl;
     {s, emax, fz, ez, ebig, esml, up, inx} = p[39:32];
     nz23 = p[0];
@@ -112,6 +119,7 @@ package sh4_fp_pkg;
       else begin r = {s, sm}; fl[FI] = inx; end
     end
     d2s_b = {fl, r};
+`endif
   endfunction
 
   // Double to single, LOSSY and cheap (the 200 MHz FPU, user decision 2026-12-14): the sign, the rebiased exponent and the top 23 fraction bits, truncated;
