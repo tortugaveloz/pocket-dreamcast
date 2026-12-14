@@ -263,8 +263,11 @@ module fp2_fpu #(
   logic        tr_on;                                                          // oh[S_TRG], a register (it selects the FMA's 32-bit operands)
   // (st_n == S_TRG written out: FSCA starts it from IDLE and the state waits there until the unit is done; the next-state chain is deeper)
   always_ff @(posedge clk) tr_on <= ~rst & ((start & c_sca) | (oh[S_TRG] & ~tr_done));
-  fp2_fma fma (.clk, .rst, .in_v(fma_v | tr_v), .in_op(tr_on ? 2'd3 : g_sf ? g_fmaop : fma_op), .in_chain(tr_on ? 2'd0 : fma_ch),
-                   .in_a(tr_on ? tr_a : qr[0]), .in_b(tr_on ? tr_b : qr[1]), .in_c(tr_on ? tr_c : qr[2]),
+  // the sine / cosine unit's operands are registered once more on their way to the FMA (FSCA is rare: a clock more per step)
+  logic tr_vq; logic [31:0] tr_aq, tr_bq, tr_cq;
+  always_ff @(posedge clk) begin tr_vq <= tr_v & ~rst; tr_aq <= tr_a; tr_bq <= tr_b; tr_cq <= tr_c; end
+  fp2_fma fma (.clk, .rst, .in_v(fma_v | tr_vq), .in_op(tr_on ? 2'd3 : g_sf ? g_fmaop : fma_op), .in_chain(tr_on ? 2'd0 : fma_ch),
+                   .in_a(tr_on ? tr_aq : qr[0]), .in_b(tr_on ? tr_bq : qr[1]), .in_c(tr_on ? tr_cq : qr[2]),
                    .in_rm(rm[0] & ~tr_on), .in_dn(dn),
 `ifdef FPUSHARE_FLOAT
                    .in_fl(~tr_on & (g_sf ? g_kind[0] : c_fl)), .in_i(fpul),      // (g_kind: FLOAT, FTRC of a pipelined FMA-unit op)
@@ -429,8 +432,10 @@ module fp2_fpu #(
   always_ff @(posedge clk) p_set_c <= (((i_cls == 3'd1) | ((i_cls == 3'd2) & ~pser)) & i_wn) ? (32'd1 << i_phn) : 32'd0;
   assign p_set  = p_set_c;
   logic dw_v, dg_v; logic [4:0] dw_i, dg_i;                                  // the scoreboard entry falls when the (registered) write lands
-  always_ff @(posedge clk) begin dw_v <= (ldw_v | qw_v | p_wr) & ~rst; dw_i <= ldw_v ? ldw_i : qw_v ? qw_i : p_wi; dg_v <= bg_wr & ~rst; dg_i <= bg_wi; end
-  assign p_hold = pend & ~(dw_v ? (32'd1 << dw_i) : 32'd0) & ~({32{dg_v}} & (32'd1 << dg_i)) & ~clr_k;
+  logic [31:0] dw_m;                                                        // (the landing write's register as a one-hot mask, registered)
+  always_ff @(posedge clk) begin dw_v <= (ldw_v | qw_v | p_wr) & ~rst; dw_i <= ldw_v ? ldw_i : qw_v ? qw_i : p_wi; dg_v <= bg_wr & ~rst; dg_i <= bg_wi;
+    dw_m <= ldw_v ? (32'd1 << ldw_i) : qw_v ? (32'd1 << qw_i) : (p_wr ? (32'd1 << p_wi) : 32'd0); end
+  assign p_hold = pend & ~dw_m & ~({32{dg_v}} & (32'd1 << dg_i)) & ~clr_k;
   always_comb begin
     clr_k = 32'd0;
     clr_k = ({32{c1}} & s1m) | ({32{c2}} & s2m) | ({32{c3}} & s3m);
@@ -506,20 +511,20 @@ module fp2_fpu #(
   end
 `endif
 
+  logic sl_ld, sl_q, sl_p, sl_i, sl_h, sl_2, sl_t0, sl_t1, sl_v, sl_r;
   // the write port: data and index chosen by registered state only (the load data is registered: ld_v only enables
   // the write in the next cycle); flags and the comparator only decide the enable
   always_comb begin
-    we = ldw_v | qw_v | p_wr | (start & c_imm) | (rx_v & ~rx_ex & res_fpr & ~c_pr) | (oh[S_WH]) | (oh[S_WR2]) | (oh[S_TW0]) | (oh[S_TW1]) | (vq_v & (v_trv ? wr_on : ~vex));
-    if (ldw_v) begin wi = ldw_i; wd = ldw_d; end
-    else if (qw_v) begin wi = qw_i; wd = qw_d; end
-    else if (p_fv | p_mv) begin wi = p_wi; wd = p_wd; end
-    else if (oh[S_IDLE]) begin wi = phys({c_fn[4:1], c_fn[0] & (~c_cnvsd)}, fr); wd = imm_wd; end
-    else if (oh[S_WH])   begin wi = phys({c_fn[4:1], 1'b0}, fr); wd = wide_r[63:32]; end
-    else if (oh[S_WR2])  begin wi = phys({c_fn[4:1], 1'b1}, fr); wd = {lo3, 29'd0}; end
-    else if (oh[S_TW0])  begin wi = phys({c_fn[4:1], 1'b0}, fr); wd = tr_sin; end
-    else if (oh[S_TW1])  begin wi = phys({c_fn[4:1], 1'b1}, fr); wd = tr_cos; end
-    else if (oh[S_VEC])  begin wi = phys({1'b0, v_fvn, v_trv ? vgot[1:0] : 2'd3}, fr); wd = vq_res; end
-    else                 begin wi = phys(c_fn, fr); wd = rx_res; end
+    // one select per source (the sources never write in the same clock: the assertions above), the data and the index are an AND-OR of them
+    sl_ld = ldw_v; sl_q = qw_v; sl_p = p_fv | p_mv; sl_i = start & c_imm; sl_h = oh[S_WH]; sl_2 = oh[S_WR2]; sl_t0 = oh[S_TW0]; sl_t1 = oh[S_TW1];
+    sl_v = vq_v & (v_trv ? wr_on : ~vex); sl_r = rx_v & ~rx_ex & res_fpr & ~c_pr;
+    we = sl_ld | sl_q | p_wr | sl_i | sl_r | sl_h | sl_2 | sl_t0 | sl_t1 | sl_v;
+    wi = ({5{sl_ld}} & ldw_i) | ({5{sl_q}} & qw_i) | ({5{sl_p}} & p_wi)
+       | ({5{sl_i}} & phys({c_fn[4:1], c_fn[0] & (~c_cnvsd)}, fr)) | ({5{sl_h}} & phys({c_fn[4:1], 1'b0}, fr)) | ({5{sl_2}} & phys({c_fn[4:1], 1'b1}, fr))
+       | ({5{sl_t0}} & phys({c_fn[4:1], 1'b0}, fr)) | ({5{sl_t1}} & phys({c_fn[4:1], 1'b1}, fr))
+       | ({5{sl_v}} & phys({1'b0, v_fvn, v_trv ? vgot[1:0] : 2'd3}, fr)) | ({5{sl_r}} & phys(c_fn, fr));
+    wd = ({32{sl_ld}} & ldw_d) | ({32{sl_q}} & qw_d) | ({32{sl_p}} & p_wd) | ({32{sl_i}} & imm_wd) | ({32{sl_h}} & wide_r[63:32]) | ({32{sl_2}} & {lo3, 29'd0})
+       | ({32{sl_t0}} & tr_sin) | ({32{sl_t1}} & tr_cos) | ({32{sl_v}} & vq_res) | ({32{sl_r}} & rx_res);
   end
 
   // next state, one-hot (nx): written per source state; st_n (the encoded one, below) is only compared in the simulation
