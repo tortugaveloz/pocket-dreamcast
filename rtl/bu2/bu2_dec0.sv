@@ -12,17 +12,19 @@ module bu2_dec0 (
   input  logic        x_w0, x_wt, x_st, input logic [4:0] x_w0i,
   input  logic        m1_w0, m1_wt, input logic [4:0] m1_w0i,
   input  logic        m2_w0, input logic [4:0] m2_w0i,
+  input  logic        c_ws, c_wl, d_ws, d_wl, x_ws, x_wl, m1_ws, m1_wl, m2_ws, m2_wl,       // class flags (valid and bypassable, valid and a load) of the producers
+
   output logic        u_v,
   output logic [4:0]  u_ra, u_rb, u_w0i,
   output logic        u_uc, u_st,
   output logic [1:0]  u_sz,
   output logic [4:0]  u_rc,
-  output logic        u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk,
+  output logic        u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk, u_nbp, u_ws, u_wl, u_inh,
   output logic        u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts,   // branch kind (a conditional branch has u_bt or u_bf, an unconditional one neither)
   input  logic [31:1] ir_pc,        // pc of the instruction
   output logic [31:0] u_tgt, u_pc4, // the target of a relative branch, pc + 4
   output logic        u_ld, u_pcimm, u_seq, u_sec, seq_nxo,
-  output logic [2:0][5:0] h_lo, h_hi, output logic [4:0] h_t, output logic [3:0] h_st, output logic h_ov6,   // hazard compare, step 1 (registered at the entry of this stage): see bu2_decw
+  output logic [2:0][5:0] h_lo, h_hm, h_hs, h_hl, output logic [4:0] h_t, output logic [3:0] h_st, output logic h_ov6,   // hazard compare, step 1 (registered at the entry of this stage): see bu2_decw
   output logic [31:0] u_imm,
   output logic [bu2_pkg::XCW-1:0] u_xc,
   output logic [bu2_pkg::TSW-1:0] u_ts, output logic u_pt, u_spec
@@ -352,11 +354,11 @@ module bu2_dec0 (
       m_CLRMAC <= ((ir & 16'hffff) == 16'h0028);
     end
   end
-  logic g_ua, g_ub, g_w0, g_late, g_bimm, g_wt, g_rt, g_san, g_sam, g_sa0, g_sbn, g_sbm, g_sb0, g_brbt, g_brbf, g_brdly, g_brwpr, g_brind, g_brrts, g_br, g_sap, g_sag, g_sbp, g_sbg, g_scp, g_scg, g_wpr, g_wgb, g_prw, g_saS, g_sbS, g_scS, g_wS, g_saC, g_sbC, g_scC, g_wC, g_saV, g_sbV, g_scV, g_wV, g_saB, g_sbB, g_scB, g_wB, g_serm, g_ldsame, g_priv, g_noslot, g_trap, g_known, g_wtm, g_rmw, g_rmand, g_rmor, g_rmxor, g_rmtst, g_sbq, g_sbh, g_hbp, g_wq, g_wh, g_dm, g_ps, g_clr, g_scq, g_sch, g_xp, g_xg, g_scm, g_sc0, g_uc, g_st, g_sz0, g_sz1, g_sz2, g_mod, g_mpre, g_in1, g_in2, g_in4, g_ld, g_pcimm, g_walu, g_xn, g_xm, g_x0, g_iz2, g_iz4, g_id1, g_id2, g_id4, g_wn, g_w00, g_isx8, g_izx8, g_im1;
+  logic g_ua, g_ub, g_w0, g_late, g_bimm, g_wt, g_rt, g_san, g_sam, g_sa0, g_sbn, g_sbm, g_sb0, g_brbt, g_brbf, g_brdly, g_brwpr, g_brind, g_brrts, g_br, g_sap, g_sag, g_sbp, g_sbg, g_scp, g_scg, g_wpr, g_wgb, g_prw, g_saS, g_sbS, g_scS, g_wS, g_saC, g_sbC, g_scC, g_wC, g_saV, g_sbV, g_scV, g_wV, g_saB, g_sbB, g_scB, g_wB, g_serm, g_ldsame, g_priv, g_noslot, g_trap, g_known, g_wtm, g_rmw, g_rmand, g_rmor, g_rmxor, g_rmtst, g_sbq, g_sbh, g_hbp, g_wq, g_wh, g_dm, g_ps, g_clr, g_scq, g_sch, g_xp, g_xg, g_scm, g_sc0, g_uc, g_st, g_sz0, g_sz1, g_sz2, g_mod, g_mpre, g_in1, g_in2, g_in4, g_nbp, g_wl, g_wsx, g_ld, g_pcimm, g_walu, g_xn, g_xm, g_x0, g_iz2, g_iz4, g_id1, g_id2, g_id4, g_wn, g_w00, g_isx8, g_izx8, g_im1;
   logic [bu2_pkg::XCW-1:0] b_xc; logic [bu2_pkg::TSW-1:0] b_ts;
   // ---- stage P: partial ORs of the match lines
   logic p_v; logic [15:0] p_ir; logic [31:0] p_pc4, p_rel;
-  logic p_gua_0, p_gua_1, p_gua_2, p_gua_3, p_gua_4, p_gua_5, p_gua_6, p_gua_7, p_gua_8, p_gua_9, p_gua_10, p_gua_11, p_gua_12, p_gua_13, p_gua_14, p_gua_15, p_gua_16, p_gua_17, p_gua_18, p_gub_0, p_gub_1, p_gub_2, p_gub_3, p_gub_4, p_gub_5, p_gub_6, p_gub_7, p_gub_8, p_gub_9, p_gub_10, p_gw0_0, p_gw0_1, p_gw0_2, p_gw0_3, p_gw0_4, p_gw0_5, p_gw0_6, p_gw0_7, p_gw0_8, p_gw0_9, p_gw0_10, p_gw0_11, p_gw0_12, p_gw0_13, p_gw0_14, p_gw0_15, p_gw0_16, p_glate_0, p_gbimm_0, p_gbimm_1, p_gbimm_2, p_gbimm_3, p_gbimm_4, p_gbimm_5, p_gwt_0, p_gwt_1, p_gwt_2, p_gwt_3, p_gwt_4, p_gwt_5, p_grt_0, p_grt_1, p_gsan_0, p_gsan_1, p_gsan_2, p_gsan_3, p_gsan_4, p_gsan_5, p_gsan_6, p_gsan_7, p_gsan_8, p_gsan_9, p_gsan_10, p_gsan_11, p_gsan_12, p_gsam_0, p_gsam_1, p_gsam_2, p_gsa0_0, p_gsbn_0, p_gsbn_1, p_gsbm_0, p_gsbm_1, p_gsbm_2, p_gsbm_3, p_gsbm_4, p_gsbm_5, p_gsb0_0, p_gsb0_1, p_gbrbt_0, p_gbrbf_0, p_gbrdly_0, p_gbrdly_1, p_gbrwpr_0, p_gbrind_0, p_gbrrts_0, p_gbr_0, p_gbr_1, p_gsap_0, p_gsag_0, p_gsag_1, p_gsbp_0, p_gsbg_0, p_gscp_0, p_gscg_0, p_gwpr_0, p_gwgb_0, p_gprw_0, p_gsaS_0, p_gsbS_0, p_gscS_0, p_gwS_0, p_gsaC_0, p_gsbC_0, p_gscC_0, p_gwC_0, p_gsaV_0, p_gsbV_0, p_gscV_0, p_gwV_0, p_gsaB_0, p_gsbB_0, p_gscB_0, p_gwB_0, p_gserm_0, p_gldsame_0, p_gpriv_0, p_gpriv_1, p_gpriv_2, p_gpriv_3, p_gnoslot_0, p_gnoslot_1, p_gnoslot_2, p_gtrap_0, p_gknown_0, p_gknown_1, p_gknown_2, p_gknown_3, p_gknown_4, p_gknown_5, p_gknown_6, p_gknown_7, p_gknown_8, p_gknown_9, p_gknown_10, p_gknown_11, p_gknown_12, p_gknown_13, p_gknown_14, p_gknown_15, p_gknown_16, p_gknown_17, p_gknown_18, p_gknown_19, p_gknown_20, p_gknown_21, p_gknown_22, p_gknown_23, p_gknown_24, p_gknown_25, p_gknown_26, p_gwtm_0, p_grmw_0, p_grmand_0, p_grmor_0, p_grmxor_0, p_grmtst_0, p_gsbq_0, p_gsbh_0, p_ghbp_0, p_gwq_0, p_gwq_1, p_gwh_0, p_gdm_0, p_gps_0, p_gclr_0, p_gscq_0, p_gsch_0, p_gxp_0, p_gxg_0, p_gxg_1, p_gscm_0, p_gscm_1, p_gsc0_0, p_guc_0, p_guc_1, p_guc_2, p_guc_3, p_gst_0, p_gst_1, p_gst_2, p_gst_3, p_gst_4, p_gsz0_0, p_gsz0_1, p_gsz0_2, p_gsz1_0, p_gsz1_1, p_gsz2_0, p_gsz2_1, p_gsz2_2, p_gsz2_3, p_gsz2_4, p_gmod_0, p_gmod_1, p_gmod_2, p_gmod_3, p_gmpre_0, p_gmpre_1, p_gmpre_2, p_gin1_0, p_gin2_0, p_gin4_0, p_gin4_1, p_gld_0, p_gld_1, p_gld_2, p_gld_3, p_gld_4, p_gpcimm_0, p_gwalu_0, p_gwalu_1, p_gwalu_2, p_gwalu_3, p_gwalu_4, p_gwalu_5, p_gwalu_6, p_gwalu_7, p_gwalu_8, p_gwalu_9, p_gwalu_10, p_gwalu_11, p_gxn_0, p_gxn_1, p_gxn_2, p_gxn_3, p_gxn_4, p_gxn_5, p_gxn_6, p_gxn_7, p_gxn_8, p_gxn_9, p_gxn_10, p_gxn_11, p_gxn_12, p_gxn_13, p_gxn_14, p_gxm_0, p_gxm_1, p_gxm_2, p_gxm_3, p_gxm_4, p_gxm_5, p_gxm_6, p_gxm_7, p_gxm_8, p_gxm_9, p_gx0_0, p_gx0_1, p_gx0_2, p_gx0_3, p_giz2_0, p_giz4_0, p_gid1_0, p_gid2_0, p_gid4_0, p_gwn_0, p_gwn_1, p_gwn_2, p_gwn_3, p_gwn_4, p_gwn_5, p_gwn_6, p_gwn_7, p_gwn_8, p_gwn_9, p_gwn_10, p_gw00_0, p_gw00_1, p_gisx8_0, p_gizx8_0, p_gizx8_1, p_gim1_0, p_x0_0, p_x0_1, p_x0_2, p_x0_3, p_x0_4, p_x0_5, p_x1_0, p_x1_1, p_x1_2, p_x1_3, p_x1_4, p_x1_5, p_x1_6, p_x1_7, p_x1_8, p_x1_9, p_x1_10, p_x2_0, p_x2_1, p_x3_0, p_x4_0, p_x5_0, p_x6_0, p_x7_0, p_x8_0, p_x9_0, p_x10_0, p_x11_0, p_x11_1, p_x11_2, p_x11_3, p_x11_4, p_x12_0, p_x13_0, p_x13_1, p_x13_2, p_x13_3, p_x13_4, p_x14_0, p_x15_0, p_x16_0, p_x17_0, p_x18_0, p_x19_0, p_x20_0, p_x21_0, p_x22_0, p_x23_0, p_x24_0, p_x25_0, p_x26_0, p_x27_0, p_x28_0, p_x29_0, p_x30_0, p_x31_0, p_x32_0, p_x33_0, p_x34_0, p_x35_0, p_x36_0, p_x37_0, p_x38_0, p_x39_0, p_x40_0, p_x41_0, p_x42_0, p_x43_0, p_t0_0, p_t1_0, p_t2_0, p_t3_0, p_t4_0, p_t5_0, p_t6_0, p_t7_0, p_t8_0, p_t9_0, p_t10_0, p_t11_0, p_t12_0, p_t13_0, p_t14_0, p_t15_0, p_t16_0, p_t17_0, p_t18_0, p_t19_0;
+  logic p_gua_0, p_gua_1, p_gua_2, p_gua_3, p_gua_4, p_gua_5, p_gua_6, p_gua_7, p_gua_8, p_gua_9, p_gua_10, p_gua_11, p_gua_12, p_gua_13, p_gua_14, p_gua_15, p_gua_16, p_gua_17, p_gua_18, p_gub_0, p_gub_1, p_gub_2, p_gub_3, p_gub_4, p_gub_5, p_gub_6, p_gub_7, p_gub_8, p_gub_9, p_gub_10, p_gw0_0, p_gw0_1, p_gw0_2, p_gw0_3, p_gw0_4, p_gw0_5, p_gw0_6, p_gw0_7, p_gw0_8, p_gw0_9, p_gw0_10, p_gw0_11, p_gw0_12, p_gw0_13, p_gw0_14, p_gw0_15, p_gw0_16, p_glate_0, p_gbimm_0, p_gbimm_1, p_gbimm_2, p_gbimm_3, p_gbimm_4, p_gbimm_5, p_gwt_0, p_gwt_1, p_gwt_2, p_gwt_3, p_gwt_4, p_gwt_5, p_grt_0, p_grt_1, p_gsan_0, p_gsan_1, p_gsan_2, p_gsan_3, p_gsan_4, p_gsan_5, p_gsan_6, p_gsan_7, p_gsan_8, p_gsan_9, p_gsan_10, p_gsan_11, p_gsan_12, p_gsam_0, p_gsam_1, p_gsam_2, p_gsa0_0, p_gsbn_0, p_gsbn_1, p_gsbm_0, p_gsbm_1, p_gsbm_2, p_gsbm_3, p_gsbm_4, p_gsbm_5, p_gsb0_0, p_gsb0_1, p_gbrbt_0, p_gbrbf_0, p_gbrdly_0, p_gbrdly_1, p_gbrwpr_0, p_gbrind_0, p_gbrrts_0, p_gbr_0, p_gbr_1, p_gsap_0, p_gsag_0, p_gsag_1, p_gsbp_0, p_gsbg_0, p_gscp_0, p_gscg_0, p_gwpr_0, p_gwgb_0, p_gprw_0, p_gsaS_0, p_gsbS_0, p_gscS_0, p_gwS_0, p_gsaC_0, p_gsbC_0, p_gscC_0, p_gwC_0, p_gsaV_0, p_gsbV_0, p_gscV_0, p_gwV_0, p_gsaB_0, p_gsbB_0, p_gscB_0, p_gwB_0, p_gserm_0, p_gldsame_0, p_gpriv_0, p_gpriv_1, p_gpriv_2, p_gpriv_3, p_gnoslot_0, p_gnoslot_1, p_gnoslot_2, p_gtrap_0, p_gknown_0, p_gknown_1, p_gknown_2, p_gknown_3, p_gknown_4, p_gknown_5, p_gknown_6, p_gknown_7, p_gknown_8, p_gknown_9, p_gknown_10, p_gknown_11, p_gknown_12, p_gknown_13, p_gknown_14, p_gknown_15, p_gknown_16, p_gknown_17, p_gknown_18, p_gknown_19, p_gknown_20, p_gknown_21, p_gknown_22, p_gknown_23, p_gknown_24, p_gknown_25, p_gknown_26, p_gwtm_0, p_grmw_0, p_grmand_0, p_grmor_0, p_grmxor_0, p_grmtst_0, p_gsbq_0, p_gsbh_0, p_ghbp_0, p_gwq_0, p_gwq_1, p_gwh_0, p_gdm_0, p_gps_0, p_gclr_0, p_gscq_0, p_gsch_0, p_gxp_0, p_gxg_0, p_gxg_1, p_gscm_0, p_gscm_1, p_gsc0_0, p_guc_0, p_guc_1, p_guc_2, p_guc_3, p_gst_0, p_gst_1, p_gst_2, p_gst_3, p_gst_4, p_gsz0_0, p_gsz0_1, p_gsz0_2, p_gsz1_0, p_gsz1_1, p_gsz2_0, p_gsz2_1, p_gsz2_2, p_gsz2_3, p_gsz2_4, p_gmod_0, p_gmod_1, p_gmod_2, p_gmod_3, p_gmpre_0, p_gmpre_1, p_gmpre_2, p_gin1_0, p_gin2_0, p_gin4_0, p_gin4_1, p_gnbp_0, p_gnbp_1, p_gwl_0, p_gwl_1, p_gwl_2, p_gwsx_0, p_gwsx_1, p_gwsx_2, p_gwsx_3, p_gwsx_4, p_gwsx_5, p_gwsx_6, p_gwsx_7, p_gwsx_8, p_gwsx_9, p_gwsx_10, p_gwsx_11, p_gwsx_12, p_gld_0, p_gld_1, p_gld_2, p_gld_3, p_gld_4, p_gpcimm_0, p_gwalu_0, p_gwalu_1, p_gwalu_2, p_gwalu_3, p_gwalu_4, p_gwalu_5, p_gwalu_6, p_gwalu_7, p_gwalu_8, p_gwalu_9, p_gwalu_10, p_gwalu_11, p_gxn_0, p_gxn_1, p_gxn_2, p_gxn_3, p_gxn_4, p_gxn_5, p_gxn_6, p_gxn_7, p_gxn_8, p_gxn_9, p_gxn_10, p_gxn_11, p_gxn_12, p_gxn_13, p_gxn_14, p_gxm_0, p_gxm_1, p_gxm_2, p_gxm_3, p_gxm_4, p_gxm_5, p_gxm_6, p_gxm_7, p_gxm_8, p_gxm_9, p_gx0_0, p_gx0_1, p_gx0_2, p_gx0_3, p_giz2_0, p_giz4_0, p_gid1_0, p_gid2_0, p_gid4_0, p_gwn_0, p_gwn_1, p_gwn_2, p_gwn_3, p_gwn_4, p_gwn_5, p_gwn_6, p_gwn_7, p_gwn_8, p_gwn_9, p_gwn_10, p_gw00_0, p_gw00_1, p_gisx8_0, p_gizx8_0, p_gizx8_1, p_gim1_0, p_x0_0, p_x0_1, p_x0_2, p_x0_3, p_x0_4, p_x0_5, p_x1_0, p_x1_1, p_x1_2, p_x1_3, p_x1_4, p_x1_5, p_x1_6, p_x1_7, p_x1_8, p_x1_9, p_x1_10, p_x2_0, p_x2_1, p_x3_0, p_x4_0, p_x5_0, p_x6_0, p_x7_0, p_x8_0, p_x9_0, p_x10_0, p_x11_0, p_x11_1, p_x11_2, p_x11_3, p_x11_4, p_x12_0, p_x13_0, p_x13_1, p_x13_2, p_x13_3, p_x13_4, p_x14_0, p_x15_0, p_x16_0, p_x17_0, p_x18_0, p_x19_0, p_x20_0, p_x21_0, p_x22_0, p_x23_0, p_x24_0, p_x25_0, p_x26_0, p_x27_0, p_x28_0, p_x29_0, p_x30_0, p_x31_0, p_x32_0, p_x33_0, p_x34_0, p_x35_0, p_x36_0, p_x37_0, p_x38_0, p_x39_0, p_x40_0, p_x41_0, p_x42_0, p_x43_0, p_t0_0, p_t1_0, p_t2_0, p_t3_0, p_t4_0, p_t5_0, p_t6_0, p_t7_0, p_t8_0, p_t9_0, p_t10_0, p_t11_0, p_t12_0, p_t13_0, p_t14_0, p_t15_0, p_t16_0, p_t17_0, p_t18_0, p_t19_0;
   always_ff @(posedge clk) begin
     if (rst | flush) p_v <= 1'b0; else if (adv_b) p_v <= a_v;
     if (adv_b) begin
@@ -577,6 +579,24 @@ module bu2_dec0 (
       p_gin2_0 <= m_STWM;
       p_gin4_0 <= m_STLM | m_STSLPR | m_STCLGBR | m_STCLSSR | m_STCLSPC | m_STCLVBR;
       p_gin4_1 <= m_STCLSR | m_STCLBK | m_STSLMACH | m_STSLMACL;
+      p_gnbp_0 <= m_SHAD | m_SHLD | m_MULL | m_MULSW | m_MULUW | m_DMULSL;
+      p_gnbp_1 <= m_DMULUL | m_DIV1;
+      p_gwl_0 <= m_LDL | m_LDL0 | m_LDLD | m_LDLPC | m_LDLP | m_LDSLPR;
+      p_gwl_1 <= m_LDCLGBR | m_LDLG | m_LDCLSSR | m_LDCLSPC | m_LDCLVBR | m_LDCLBK;
+      p_gwl_2 <= m_LDSLMACH | m_LDSLMACL;
+      p_gwsx_0 <= m_MOVI | m_MOV | m_ADD | m_ADDI | m_SUB | m_AND;
+      p_gwsx_1 <= m_OR | m_XOR | m_NOT | m_ANDI | m_ORI | m_XORI;
+      p_gwsx_2 <= m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB;
+      p_gwsx_3 <= m_SWAPW | m_XTRCT | m_ADDC | m_SUBC | m_NEGC | m_ADDV;
+      p_gwsx_4 <= m_SUBV | m_MOVT | m_DT | m_SHLL | m_SHAL | m_SHLR;
+      p_gwsx_5 <= m_SHAR | m_ROTL | m_ROTR | m_ROTCL | m_ROTCR | m_SHLL2;
+      p_gwsx_6 <= m_SHLR2 | m_SHLL8 | m_SHLR8 | m_SHLL16 | m_SHLR16 | m_LDL;
+      p_gwsx_7 <= m_LDL0 | m_LDLD | m_LDLPC | m_MOVA | m_LDLP | m_STSPR;
+      p_gwsx_8 <= m_LDSPR | m_STCGBR | m_LDCGBR | m_LDSLPR | m_LDCLGBR | m_LDLG;
+      p_gwsx_9 <= m_STSMACH | m_STSMACL | m_LDSMACH | m_LDSMACL | m_DIV1 | m_LDCSSR;
+      p_gwsx_10 <= m_STCSSR | m_LDCLSSR | m_LDCSPC | m_STCSPC | m_LDCLSPC | m_LDCVBR;
+      p_gwsx_11 <= m_STCVBR | m_LDCLVBR | m_STCSR | m_LDCBK | m_STCBK | m_LDCLBK;
+      p_gwsx_12 <= m_LDSLMACH | m_LDSLMACL | m_CLRMAC;
       p_gld_0 <= m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0;
       p_gld_1 <= m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_LDBP;
       p_gld_2 <= m_LDWP | m_LDLP | m_LDSLPR | m_LDCLGBR | m_LDBG | m_LDWG;
@@ -823,6 +843,9 @@ module bu2_dec0 (
       g_in1 <= p_gin1_0;
       g_in2 <= p_gin2_0;
       g_in4 <= p_gin4_0 | p_gin4_1;
+      g_nbp <= p_gnbp_0 | p_gnbp_1;
+      g_wl <= p_gwl_0 | p_gwl_1 | p_gwl_2;
+      g_wsx <= p_gwsx_0 | p_gwsx_1 | p_gwsx_2 | p_gwsx_3 | p_gwsx_4 | p_gwsx_5 | p_gwsx_6 | p_gwsx_7 | p_gwsx_8 | p_gwsx_9 | p_gwsx_10 | p_gwsx_11 | p_gwsx_12;
       g_ld <= p_gld_0 | p_gld_1 | p_gld_2 | p_gld_3 | p_gld_4;
       g_pcimm <= p_gpcimm_0;
       g_walu <= p_gwalu_0 | p_gwalu_1 | p_gwalu_2 | p_gwalu_3 | p_gwalu_4 | p_gwalu_5 | p_gwalu_6 | p_gwalu_7 | p_gwalu_8 | p_gwalu_9 | p_gwalu_10 | p_gwalu_11;
@@ -935,6 +958,7 @@ module bu2_dec0 (
   logic g_late_2;
   logic g_ld_2;
   logic g_mpre_2;
+  logic g_nbp_2;
   logic g_noslot_2;
   logic g_pcimm_2;
   logic g_priv_2;
@@ -956,7 +980,9 @@ module bu2_dec0 (
   logic g_w0_2;
   logic g_w00_2;
   logic g_wB_2;
+  logic g_wl_2;
   logic g_wn_2;
+  logic g_wsx_2;
   logic g_wt_2;
   logic b_v_2;
   (* dont_merge, preserve *) logic [4:0] b_sa1_2, b_sa_2, b_sb1_2, b_sb_2, b_sc1_2, b_sc_2;
@@ -986,6 +1012,7 @@ module bu2_dec0 (
       g_late_2 <= g_late;
       g_ld_2 <= g_ld;
       g_mpre_2 <= g_mpre;
+      g_nbp_2 <= g_nbp;
       g_noslot_2 <= g_noslot;
       g_pcimm_2 <= g_pcimm;
       g_priv_2 <= g_priv;
@@ -1007,7 +1034,9 @@ module bu2_dec0 (
       g_w0_2 <= g_w0;
       g_w00_2 <= g_w00;
       g_wB_2 <= g_wB;
+      g_wl_2 <= g_wl;
       g_wn_2 <= g_wn;
+      g_wsx_2 <= g_wsx;
       g_wt_2 <= g_wt;
       b_sa_2 <= ({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]}) | b_spa;
       b_sa1_2 <= ({5{g_san}} & bpn) | ({5{g_sam}} & bpm) | ({5{g_sa0}} & {1'b0, ~rbk, 3'b000}) | ({5{g_saB}} & {2'b00, rbk, b_ir[6:4]}) | b_spa;
@@ -1024,10 +1053,10 @@ module bu2_dec0 (
   logic u_mpre; wire seq_c = b_v_2 & b_seqc_2;   // the instruction in stage B needs a second micro-op (pointer update)
   assign seq_nxo = (adv_c & ~u_seq & seq_c) | (u_seq & ~adv_c) | (u_seq & u_more);   // the front keeps waiting while step 1 has not left stage C
   always_ff @(posedge clk) begin
-    if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; end
+    if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_inh <= 1'b0; u_ws <= 1'b0; u_wl <= 1'b0; u_nbp <= 1'b0; end
     else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction: ADD #+-size,Rn
-      u_seq <= u_more; u_more <= 1'b0; u_ph <= u_rm; u_sec <= 1'b1; u_ua <= u_rm | (~u_prw & ~u_dm & ~u_clr); u_ub <= u_rm & u_ph; u_uc <= u_rm & u_ph; u_w0 <= u_rm ? (~u_ph & ~u_rk[3]) : 1'b1; u_ld <= 1'b0; u_wt <= u_rm & ~u_ph & u_rk[3]; end else if (adv_c) begin
-      u_seq <= seq_c; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= b_v_2 & g_rmw_2 & ~g_rmtst_2;
+      u_seq <= u_more; u_more <= 1'b0; u_ph <= u_rm; u_sec <= 1'b1; u_inh <= ~u_rm & ~u_prw & ~u_dm & ~u_clr; u_ws <= (u_rm ? (~u_ph & ~u_rk[3]) : 1'b1) & ~u_dm; u_wl <= 1'b0; u_nbp <= 1'b0; u_ua <= u_rm | (~u_prw & ~u_dm & ~u_clr); u_ub <= u_rm & u_ph; u_uc <= u_rm & u_ph; u_w0 <= u_rm ? (~u_ph & ~u_rk[3]) : 1'b1; u_ld <= 1'b0; u_wt <= u_rm & ~u_ph & u_rk[3]; end else if (adv_c) begin
+      u_seq <= seq_c; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= b_v_2 & g_rmw_2 & ~g_rmtst_2; u_inh <= 1'b0; u_ws <= b_v_2 & g_wsx_2; u_wl <= b_v_2 & g_wl_2; u_nbp <= g_nbp_2;
       u_v <= b_v_2; u_ua <= b_v_2 & g_ua_2; u_ub <= b_v_2 & g_ub_2; u_uc <= b_v_2 & g_uc_2; u_w0 <= b_v_2 & g_w0_2; u_ld <= b_v_2 & g_ld_2; u_wt <= b_v_2 & g_wt_2;
       // (a load producer sets the flag too: the wait moves it to M3)
       // (a load producer sets the flag too: the wait moves it to M3)
@@ -1054,29 +1083,30 @@ module bu2_dec0 (
     u_tgt <= b_tgt_2; u_pc4 <= b_pc4_2; u_pcimm <= g_pcimm_2;
   end
   // ---- hazard compare, step 1: the sources of the instruction in stage B2 against the destinations of the micro-ops ahead (stage C0 = this stage, C, RR, X, M1, M2), as partial equalities
-  //      (registered at the entry of this stage; step 2 forms the wait flags in bu2_decw). Valid / use flags are folded in: every register is one LUT of at most 6 inputs.
+  //      (registered at the entry of this stage; step 2 forms the wait flags and the bypass positions in bu2_decw). Valid / use / class flags are folded in: every register is one LUT of at most 6 inputs.
+  //      h_lo: low 3 index bits equal; h_hm: high 2 bits equal, producer valid, source used (any match); h_hs: ... and the producer's result can be bypassed and the consumer reads the operand registers; h_hl: ... a class L producer
   always_ff @(posedge clk) begin
-    if (rst | flush) begin h_lo <= '0; h_hi <= '0; h_t <= '0; h_st <= '0; h_ov6 <= 1'b0; end
-    else if (adv_c && u_seq) begin h_lo <= '0; h_hi <= '0; h_t <= '0; h_st <= '0; h_ov6 <= u_rm; end
+    if (rst | flush) begin h_lo <= '0; h_hm <= '0; h_hs <= '0; h_hl <= '0; h_t <= '0; h_st <= '0; h_ov6 <= 1'b0; end
+    else if (adv_c && u_seq) begin h_lo <= '0; h_hm <= '0; h_hs <= '0; h_hl <= '0; h_t <= '0; h_st <= '0; h_ov6 <= u_rm; end
     else if (adv_c) begin
-      h_lo[0][0] <= (b_sa_2[2:0] == u_w0i[2:0]); h_hi[0][0] <= (b_sa_2[4:3] == u_w0i[4:3]) & u_w0 & b_v_2 & g_ua_2;
-      h_lo[0][1] <= (b_sa_2[2:0] == c_w0i[2:0]); h_hi[0][1] <= (b_sa_2[4:3] == c_w0i[4:3]) & c_w0 & b_v_2 & g_ua_2;
-      h_lo[0][2] <= (b_sa1_2[2:0] == d_w0i[2:0]); h_hi[0][2] <= (b_sa1_2[4:3] == d_w0i[4:3]) & d_w0 & b_v_2 & g_ua_2;
-      h_lo[0][3] <= (b_sa1_2[2:0] == x_w0i[2:0]); h_hi[0][3] <= (b_sa1_2[4:3] == x_w0i[4:3]) & x_w0 & b_v_2 & g_ua_2;
-      h_lo[0][4] <= (b_sa1_2[2:0] == m1_w0i[2:0]); h_hi[0][4] <= (b_sa1_2[4:3] == m1_w0i[4:3]) & m1_w0 & b_v_2 & g_ua_2;
-      h_lo[0][5] <= (b_sa1_2[2:0] == m2_w0i[2:0]); h_hi[0][5] <= (b_sa1_2[4:3] == m2_w0i[4:3]) & m2_w0 & b_v_2 & g_ua_2;
-      h_lo[1][0] <= (b_sb_2[2:0] == u_w0i[2:0]); h_hi[1][0] <= (b_sb_2[4:3] == u_w0i[4:3]) & u_w0 & b_v_2 & g_ub_2;
-      h_lo[1][1] <= (b_sb_2[2:0] == c_w0i[2:0]); h_hi[1][1] <= (b_sb_2[4:3] == c_w0i[4:3]) & c_w0 & b_v_2 & g_ub_2;
-      h_lo[1][2] <= (b_sb1_2[2:0] == d_w0i[2:0]); h_hi[1][2] <= (b_sb1_2[4:3] == d_w0i[4:3]) & d_w0 & b_v_2 & g_ub_2;
-      h_lo[1][3] <= (b_sb1_2[2:0] == x_w0i[2:0]); h_hi[1][3] <= (b_sb1_2[4:3] == x_w0i[4:3]) & x_w0 & b_v_2 & g_ub_2;
-      h_lo[1][4] <= (b_sb1_2[2:0] == m1_w0i[2:0]); h_hi[1][4] <= (b_sb1_2[4:3] == m1_w0i[4:3]) & m1_w0 & b_v_2 & g_ub_2;
-      h_lo[1][5] <= (b_sb1_2[2:0] == m2_w0i[2:0]); h_hi[1][5] <= (b_sb1_2[4:3] == m2_w0i[4:3]) & m2_w0 & b_v_2 & g_ub_2;
-      h_lo[2][0] <= (b_sc_2[2:0] == u_w0i[2:0]); h_hi[2][0] <= (b_sc_2[4:3] == u_w0i[4:3]) & u_w0 & b_v_2 & g_uc_2;
-      h_lo[2][1] <= (b_sc_2[2:0] == c_w0i[2:0]); h_hi[2][1] <= (b_sc_2[4:3] == c_w0i[4:3]) & c_w0 & b_v_2 & g_uc_2;
-      h_lo[2][2] <= (b_sc1_2[2:0] == d_w0i[2:0]); h_hi[2][2] <= (b_sc1_2[4:3] == d_w0i[4:3]) & d_w0 & b_v_2 & g_uc_2;
-      h_lo[2][3] <= (b_sc1_2[2:0] == x_w0i[2:0]); h_hi[2][3] <= (b_sc1_2[4:3] == x_w0i[4:3]) & x_w0 & b_v_2 & g_uc_2;
-      h_lo[2][4] <= (b_sc1_2[2:0] == m1_w0i[2:0]); h_hi[2][4] <= (b_sc1_2[4:3] == m1_w0i[4:3]) & m1_w0 & b_v_2 & g_uc_2;
-      h_lo[2][5] <= (b_sc1_2[2:0] == m2_w0i[2:0]); h_hi[2][5] <= (b_sc1_2[4:3] == m2_w0i[4:3]) & m2_w0 & b_v_2 & g_uc_2;
+      h_lo[0][0] <= (b_sa_2[2:0] == u_w0i[2:0]); h_hm[0][0] <= (b_sa_2[4:3] == u_w0i[4:3]) & u_w0 & b_v_2 & g_ua_2; h_hs[0][0] <= (b_sa_2[4:3] == u_w0i[4:3]) & u_ws & b_v_2 & g_ua_2 & ~g_nbp_2; h_hl[0][0] <= (b_sa_2[4:3] == u_w0i[4:3]) & u_wl & b_v_2 & g_ua_2 & ~g_nbp_2;
+      h_lo[0][1] <= (b_sa_2[2:0] == c_w0i[2:0]); h_hm[0][1] <= (b_sa_2[4:3] == c_w0i[4:3]) & c_w0 & b_v_2 & g_ua_2; h_hs[0][1] <= (b_sa_2[4:3] == c_w0i[4:3]) & c_ws & b_v_2 & g_ua_2 & ~g_nbp_2; h_hl[0][1] <= (b_sa_2[4:3] == c_w0i[4:3]) & c_wl & b_v_2 & g_ua_2 & ~g_nbp_2;
+      h_lo[0][2] <= (b_sa1_2[2:0] == d_w0i[2:0]); h_hm[0][2] <= (b_sa1_2[4:3] == d_w0i[4:3]) & d_w0 & b_v_2 & g_ua_2; h_hs[0][2] <= (b_sa1_2[4:3] == d_w0i[4:3]) & d_ws & b_v_2 & g_ua_2 & ~g_nbp_2; h_hl[0][2] <= (b_sa1_2[4:3] == d_w0i[4:3]) & d_wl & b_v_2 & g_ua_2 & ~g_nbp_2;
+      h_lo[0][3] <= (b_sa1_2[2:0] == x_w0i[2:0]); h_hm[0][3] <= (b_sa1_2[4:3] == x_w0i[4:3]) & x_w0 & b_v_2 & g_ua_2; h_hs[0][3] <= (b_sa1_2[4:3] == x_w0i[4:3]) & x_ws & b_v_2 & g_ua_2 & ~g_nbp_2; h_hl[0][3] <= (b_sa1_2[4:3] == x_w0i[4:3]) & x_wl & b_v_2 & g_ua_2 & ~g_nbp_2;
+      h_lo[0][4] <= (b_sa1_2[2:0] == m1_w0i[2:0]); h_hm[0][4] <= (b_sa1_2[4:3] == m1_w0i[4:3]) & m1_w0 & b_v_2 & g_ua_2; h_hs[0][4] <= (b_sa1_2[4:3] == m1_w0i[4:3]) & m1_ws & b_v_2 & g_ua_2 & ~g_nbp_2; h_hl[0][4] <= (b_sa1_2[4:3] == m1_w0i[4:3]) & m1_wl & b_v_2 & g_ua_2 & ~g_nbp_2;
+      h_lo[0][5] <= (b_sa1_2[2:0] == m2_w0i[2:0]); h_hm[0][5] <= (b_sa1_2[4:3] == m2_w0i[4:3]) & m2_w0 & b_v_2 & g_ua_2; h_hs[0][5] <= (b_sa1_2[4:3] == m2_w0i[4:3]) & m2_ws & b_v_2 & g_ua_2 & ~g_nbp_2; h_hl[0][5] <= (b_sa1_2[4:3] == m2_w0i[4:3]) & m2_wl & b_v_2 & g_ua_2 & ~g_nbp_2;
+      h_lo[1][0] <= (b_sb_2[2:0] == u_w0i[2:0]); h_hm[1][0] <= (b_sb_2[4:3] == u_w0i[4:3]) & u_w0 & b_v_2 & g_ub_2; h_hs[1][0] <= (b_sb_2[4:3] == u_w0i[4:3]) & u_ws & b_v_2 & g_ub_2 & ~g_nbp_2; h_hl[1][0] <= (b_sb_2[4:3] == u_w0i[4:3]) & u_wl & b_v_2 & g_ub_2 & ~g_nbp_2;
+      h_lo[1][1] <= (b_sb_2[2:0] == c_w0i[2:0]); h_hm[1][1] <= (b_sb_2[4:3] == c_w0i[4:3]) & c_w0 & b_v_2 & g_ub_2; h_hs[1][1] <= (b_sb_2[4:3] == c_w0i[4:3]) & c_ws & b_v_2 & g_ub_2 & ~g_nbp_2; h_hl[1][1] <= (b_sb_2[4:3] == c_w0i[4:3]) & c_wl & b_v_2 & g_ub_2 & ~g_nbp_2;
+      h_lo[1][2] <= (b_sb1_2[2:0] == d_w0i[2:0]); h_hm[1][2] <= (b_sb1_2[4:3] == d_w0i[4:3]) & d_w0 & b_v_2 & g_ub_2; h_hs[1][2] <= (b_sb1_2[4:3] == d_w0i[4:3]) & d_ws & b_v_2 & g_ub_2 & ~g_nbp_2; h_hl[1][2] <= (b_sb1_2[4:3] == d_w0i[4:3]) & d_wl & b_v_2 & g_ub_2 & ~g_nbp_2;
+      h_lo[1][3] <= (b_sb1_2[2:0] == x_w0i[2:0]); h_hm[1][3] <= (b_sb1_2[4:3] == x_w0i[4:3]) & x_w0 & b_v_2 & g_ub_2; h_hs[1][3] <= (b_sb1_2[4:3] == x_w0i[4:3]) & x_ws & b_v_2 & g_ub_2 & ~g_nbp_2; h_hl[1][3] <= (b_sb1_2[4:3] == x_w0i[4:3]) & x_wl & b_v_2 & g_ub_2 & ~g_nbp_2;
+      h_lo[1][4] <= (b_sb1_2[2:0] == m1_w0i[2:0]); h_hm[1][4] <= (b_sb1_2[4:3] == m1_w0i[4:3]) & m1_w0 & b_v_2 & g_ub_2; h_hs[1][4] <= (b_sb1_2[4:3] == m1_w0i[4:3]) & m1_ws & b_v_2 & g_ub_2 & ~g_nbp_2; h_hl[1][4] <= (b_sb1_2[4:3] == m1_w0i[4:3]) & m1_wl & b_v_2 & g_ub_2 & ~g_nbp_2;
+      h_lo[1][5] <= (b_sb1_2[2:0] == m2_w0i[2:0]); h_hm[1][5] <= (b_sb1_2[4:3] == m2_w0i[4:3]) & m2_w0 & b_v_2 & g_ub_2; h_hs[1][5] <= (b_sb1_2[4:3] == m2_w0i[4:3]) & m2_ws & b_v_2 & g_ub_2 & ~g_nbp_2; h_hl[1][5] <= (b_sb1_2[4:3] == m2_w0i[4:3]) & m2_wl & b_v_2 & g_ub_2 & ~g_nbp_2;
+      h_lo[2][0] <= (b_sc_2[2:0] == u_w0i[2:0]); h_hm[2][0] <= (b_sc_2[4:3] == u_w0i[4:3]) & u_w0 & b_v_2 & g_uc_2; h_hs[2][0] <= (b_sc_2[4:3] == u_w0i[4:3]) & u_ws & b_v_2 & g_uc_2 & ~g_nbp_2; h_hl[2][0] <= (b_sc_2[4:3] == u_w0i[4:3]) & u_wl & b_v_2 & g_uc_2 & ~g_nbp_2;
+      h_lo[2][1] <= (b_sc_2[2:0] == c_w0i[2:0]); h_hm[2][1] <= (b_sc_2[4:3] == c_w0i[4:3]) & c_w0 & b_v_2 & g_uc_2; h_hs[2][1] <= (b_sc_2[4:3] == c_w0i[4:3]) & c_ws & b_v_2 & g_uc_2 & ~g_nbp_2; h_hl[2][1] <= (b_sc_2[4:3] == c_w0i[4:3]) & c_wl & b_v_2 & g_uc_2 & ~g_nbp_2;
+      h_lo[2][2] <= (b_sc1_2[2:0] == d_w0i[2:0]); h_hm[2][2] <= (b_sc1_2[4:3] == d_w0i[4:3]) & d_w0 & b_v_2 & g_uc_2; h_hs[2][2] <= (b_sc1_2[4:3] == d_w0i[4:3]) & d_ws & b_v_2 & g_uc_2 & ~g_nbp_2; h_hl[2][2] <= (b_sc1_2[4:3] == d_w0i[4:3]) & d_wl & b_v_2 & g_uc_2 & ~g_nbp_2;
+      h_lo[2][3] <= (b_sc1_2[2:0] == x_w0i[2:0]); h_hm[2][3] <= (b_sc1_2[4:3] == x_w0i[4:3]) & x_w0 & b_v_2 & g_uc_2; h_hs[2][3] <= (b_sc1_2[4:3] == x_w0i[4:3]) & x_ws & b_v_2 & g_uc_2 & ~g_nbp_2; h_hl[2][3] <= (b_sc1_2[4:3] == x_w0i[4:3]) & x_wl & b_v_2 & g_uc_2 & ~g_nbp_2;
+      h_lo[2][4] <= (b_sc1_2[2:0] == m1_w0i[2:0]); h_hm[2][4] <= (b_sc1_2[4:3] == m1_w0i[4:3]) & m1_w0 & b_v_2 & g_uc_2; h_hs[2][4] <= (b_sc1_2[4:3] == m1_w0i[4:3]) & m1_ws & b_v_2 & g_uc_2 & ~g_nbp_2; h_hl[2][4] <= (b_sc1_2[4:3] == m1_w0i[4:3]) & m1_wl & b_v_2 & g_uc_2 & ~g_nbp_2;
+      h_lo[2][5] <= (b_sc1_2[2:0] == m2_w0i[2:0]); h_hm[2][5] <= (b_sc1_2[4:3] == m2_w0i[4:3]) & m2_w0 & b_v_2 & g_uc_2; h_hs[2][5] <= (b_sc1_2[4:3] == m2_w0i[4:3]) & m2_ws & b_v_2 & g_uc_2 & ~g_nbp_2; h_hl[2][5] <= (b_sc1_2[4:3] == m2_w0i[4:3]) & m2_wl & b_v_2 & g_uc_2 & ~g_nbp_2;
       h_t[0] <= u_wt & b_v_2 & g_rt_2;
       h_t[1] <= c_wt & b_v_2 & g_rt_2;
       h_t[2] <= d_wt & b_v_2 & g_rt_2;
@@ -1087,6 +1117,9 @@ module bu2_dec0 (
       h_st[2] <= d_st & b_v_2 & g_ld_2;
       h_st[3] <= x_st & b_v_2 & g_ld_2;
       h_ov6 <= 1'b0;
+    end
+    else begin       // stage G holds (the front waits behind a stalled RR): C and RR stay, the producers in X and beyond move on one stage (the flags follow them)
+      for (int si = 0; si < 3; si++) begin h_lo[si][2] <= 1'b0; h_hm[si][2] <= 1'b0; h_hs[si][2] <= 1'b0; h_hl[si][2] <= 1'b0; for (int k = 3; k < 6; k++) begin h_lo[si][k] <= h_lo[si][k-1]; h_hm[si][k] <= h_hm[si][k-1]; h_hs[si][k] <= h_hs[si][k-1]; h_hl[si][k] <= h_hl[si][k-1]; end end
     end
   end
   always_ff @(posedge clk) begin

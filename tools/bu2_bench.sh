@@ -8,7 +8,7 @@ declare -A IPI=( [alu_dep]=7 [alu_ind]=7 [loop]=3 [memcpy_s]=7 [sumload_s]=5 [ca
 printf "%-10s %10s %8s %8s\n" kernel cyc/iter instr/it CPI
 for src in $T/sim/bu2/bench/*.S; do
   n=$(basename $src .S); [ $n = inc ] && continue
-  $SH4-gcc -x assembler-with-cpp -c $src -o $W/$n.o -m4 -I$T/sim/bu2/bench && $SH4-ld -Ttext=0x400000 -Tdata=0x500000 -e _start -static $W/$n.o -o $W/$n.elf && $SH4-objcopy -O binary $W/$n.elf $W/$n.bin
+  $SH4-gcc -x assembler-with-cpp -c $src -o $W/$n.o -m4 -I$T/sim/bu2/bench && $SH4-ld -Ttext=0x400000 -Tdata=0x500400 -e _start -static $W/$n.o -o $W/$n.elf && $SH4-objcopy -O binary $W/$n.elf $W/$n.bin
   r1=$($SIM $W/$n.bin +base=400000 +n=${N1:-5000} +maxcyc=20000000 "$@" | tail -1)
   r2=$($SIM $W/$n.bin +base=400000 +n=${N2:-15000} +maxcyc=20000000 "$@" | tail -1)
   python3 - "$n" "$r1" "$r2" "${IPI[$n]:-1}" <<'PY'
