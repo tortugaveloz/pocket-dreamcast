@@ -9,7 +9,7 @@ module bu2_core
   output logic        dd_req, dd_single, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,        // data cache line fill bus (8 words)
   output logic        wr_req, output logic [31:0] wr_addr, wr_data, output logic [1:0] wr_size, input logic wr_ready, input logic halt,       // write bus; halt: simulation only (stop issuing) (write buffer)
   input  logic        irq_req, nmi_req, input logic [3:0] irq_lvl, input logic [11:0] irq_code, output logic irq_ack,       // interrupts (level, INTEVT code): taken at an instruction boundary when SR.BL = 0 and level > IMASK (NMI: always)
-  output logic        u_unk_o, sleeping, input logic ext_v, ext_all, input logic [8:0] ext_idx, output logic ext_ack, input logic oc_flip,       // data cache invalidate requests from the bus side
+  output logic        u_unk_o, sleeping, input logic ext_v, ext_all, input logic [8:0] ext_idx, output logic ext_ack, input logic oc_flip, output logic isw_busy_o,       // data cache invalidate requests from the bus side
   
   output logic [11:0] o_expevt, o_intevt, output logic [7:0] o_tra, output logic [31:0] o_tea       // the exception registers of the P4 window (read by the bus side)
 `ifdef BU2_DBG
@@ -21,8 +21,8 @@ module bu2_core
   always_ff @(posedge clk) rst_c <= {4{rst}};
   logic [4:0]  redir_vv; logic [31:0] redir_pc;                 // from RR (taken branches)
   logic        wb_vbr; logic        br_ev; logic [31:0] m4_wdq; logic u_spec; logic        u_pt, u_pk, dq_v, dq_pt, dq_pk, bt_we, bt_v; logic [2:0] bt_kind; logic ptq_pop; logic [30:0] ptq_hd; logic [31:1] bt_pc, bt_tgt; logic [15:0] dq_ir; logic [31:0] dq_pc;
-  logic        stall_q; logic [7:0] stall_c;
-  bu2_ifq #(.ISETB(ISETB), .RESET_PC(RESET_PC)) u_if (.clk, .rst(rst_c[0]), .redir_vv, .redir_pc, .dq_v, .dq_pt, .dq_pk, .dq_ir, .dq_pc, .bt_we, .bt_v, .bt_kind, .bt_pc, .bt_tgt, .ptq_pop, .ptq_hd, .dq_pop(~stall_c[0]), .rd_req, .rd_addr, .rd_ready, .rd_valid, .rd_data, .rd_last);
+  logic        stall_q; logic [7:0] stall_c; logic ep_i, ic_flip, isw_busy;
+  bu2_ifq #(.ISETB(ISETB), .RESET_PC(RESET_PC)) u_if (.clk, .rst(rst_c[0]), .redir_vv, .redir_pc, .dq_v, .dq_pt, .dq_pk, .dq_ir, .dq_pc, .bt_we, .bt_v, .bt_kind, .bt_pc, .bt_tgt, .ptq_pop, .ptq_hd, .dq_pop(~stall_c[0]), .ep_i, .ic_flip, .isw_busy, .rd_req, .rd_addr, .rd_ready, .rd_valid, .rd_data, .rd_last);
   logic u_n6, u_n5, u_n4, u_s5, u_s4, u_s3, u_s2, u_s1, u_n2, u_inh, u_cws, u_cwl, d_ws, d_wl, x_ws, x_wl, m1_ws, m1_wl, m2_ws, m2_wl; logic [5:0] u_sa, u_sb, u_sc; logic [31:0] m4_wd;
   logic        u_v, u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk, u_adja, u_adjb, u_m1a, u_m1b, u_pw5, u_pw4, u_pw3, u_rw4, u_rw3, u_rw2, u_rw1, u_ld, u_pcimm, u_seq, u_sec, seq_nxo, d_ld, x_w0, x_ld, x_ldv, d_w0, d_wt, sr_t, d_st, sr_tb, u_m2a, u_m2b, u_m3a, u_m3b, u_m2c, u_m3c, m1_w0, m1_ldf, u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, u_brf, u_uc, u_st, u_adjc, u_m1c; logic [31:0] u_tgt, u_pc4; logic [1:0] u_sz; logic [4:0] u_rc; logic [4:0] d_w0i, x_w0i, m1_w0i, m2_w0i; logic m2_w0; logic [31:0] m3_r_o, m4_nx; logic [4:0] u_ra, u_rb, u_w0i; logic [31:0] u_imm; logic [XCW-1:0] u_xc; logic [bu2_pkg::TSW-1:0] u_ts;
   bu2_dec dec (.rbk(sr_rbk), .md(sr_md), .u_flt, .u_trap, .u_nsl, .clk, .rst(rst_c[1]), .adv_a(~stall_c[1]), .adv_b(~stall_c[1]), .adv_c(~stall_c[2]), .adv_cd(~stall_c[6]), .adv_cc(~stall_c[7]), .flush(flush_dec), .ir(dq_ir), .ir_pt(dq_pt), .ir_pk(dq_pk), .ir_v(dq_v), .ir_pc(dq_pc[31:1]), .*);
@@ -68,7 +68,8 @@ module bu2_core
   assign sleeping = slp;
   // data cache epoch: a CCR write with OCI (found by its address in M1, serializing like an SR write: the micro-ops behind it are refetched) flips the epoch at M4; oc_inv (from outside) flips it at once.
   // The lines of the old epoch are invalid; the sweep (ext request to the fill FSM) clears them before the next flip can happen (a second flip replays its CCR write until then)
-  logic ep_d, swp_p, ext_ack_f, ext_v_c, ext_all_c; wire flip_d = m4_oci & ~sqk[0] & ~m4_fv;
+  logic ep_d, swp_p, ext_ack_f, ext_v_c, ext_all_c; wire ic_flip_d = m4_ici & ~sqk[0] & ~m4_fv; assign ic_flip = ic_flip_d | oc_flip; assign isw_busy_o = isw_busy;
+  always_ff @(posedge clk) if (rst_c[3]) ep_i <= 1'b0; else if (ic_flip) ep_i <= ~ep_i; wire flip_d = m4_oci & ~sqk[0] & ~m4_fv;
   always_ff @(posedge clk) begin
     if (rst_c[3]) begin ep_d <= 1'b0; swp_p <= 1'b0; end
     else begin
@@ -79,7 +80,7 @@ module bu2_core
 `ifdef BU2_TOPDBG
   integer cyc2 = 0; always @(posedge clk) begin cyc2 <= cyc2 + 1; if (flip_d | oc_flip) $display("FLIP %0d flip_d=%b oc_flip=%b ep_d=%b", cyc2, flip_d, oc_flip, ep_d); if (m3_oci) $display("M3OCI %0d", cyc2); if (ser_ev) $display("SER %0d", cyc2); end
 `endif
-  assign ext_v_c = ext_v | swp_p; assign ext_all_c = ext_all | swp_p; assign ext_ack = ext_ack_f; wire sw_busy = swp_p | dc_busy;
+  assign ext_v_c = ext_v | swp_p; assign ext_all_c = ext_all | swp_p; assign ext_ack = ext_ack_f; wire sw_busy = swp_p | dc_busy | isw_busy;
   assign o_expevt = expevt; assign o_intevt = intevt; assign o_tra = tra; assign o_tea = tea;
   wire st_rep = st_v & wb_full & ~sqk[0];                                                 // a store of M4 finds the write buffer full: replayed like a missing load
   (* keep *) wire [6:0] miss_d;                        // one private cone per copy (see bu2_rr: sc_d): a load that missed (ldc & ~hit) or another event (store replay, SR write, fault), not in the kill window

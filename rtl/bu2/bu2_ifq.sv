@@ -21,6 +21,8 @@ module bu2_ifq #(
   input  logic        dq_pop,                   // the consumer takes dq_* this clock (from a register)
   input  logic        bt_we, bt_v, input logic [2:0] bt_kind, input logic [31:1] bt_pc, bt_tgt,   // bt_kind = {call, ret, indirect}
   input  logic        ptq_pop, output logic [30:0] ptq_hd,   // predicted indirect targets (in program order): the core pops one when the slot of a predicted indirect branch issues (a registered signal)   // training of the branch target buffer: the pc of the last micro-op of a taken segment (the delay slot, or the branch itself) and the target; bt_v = 0 invalidates
+  input  logic        ep_i, ic_flip,         // the epoch of the instruction cache (a line whose epoch differs is invalid: CCR.ICI / oc_inv flips it); a flip starts the sweep of the stale lines
+  output logic        isw_busy,              // the sweep is pending or running (a second flip waits)
   output logic        rd_req,
   output logic [28:0] rd_addr,
   input  logic        rd_ready,
@@ -28,7 +30,7 @@ module bu2_ifq #(
   input  logic [63:0] rd_data,
   input  logic        rd_last
 );
-  localparam int TW = 28 - ISETB - 5 + 2;       // tag bits + valid
+  localparam int TW = 28 - ISETB - 5 + 3;       // tag bits + valid + epoch
   localparam int NS = 4;                        // FIFO slots
   typedef enum logic [2:0] {S_RUN, S_REQ, S_FILL, S_CHK, S_REF} st_t;
   st_t st;
@@ -87,7 +89,7 @@ module bu2_ifq #(
   end
   // ---- S1: compare (two LUT levels), stage the window
   logic        hit_q; logic [63:0] w2_d;
-  wire         hit = tq[TW-1] & (tq[TW-2:0] == pc1[25:ISETB+2]);
+  wire         hit = tq[TW-2] & (tq[TW-1] == ep_i) & (tq[TW-3:0] == pc1[25:ISETB+2]);
   always_ff @(posedge clk) begin
     hit_q <= hit; w2_d <= dq_data; pc2 <= pc1;
   end
@@ -228,9 +230,19 @@ module bu2_ifq #(
   assign wd_v = (st == S_FILL) & rd_valid;
   assign wd_a = {mix, beat};
   assign wd_d = rd_data;
-  assign wt_v = wd_v & rd_last;
-  assign wt_a = mix;
-  assign wt_d = {1'b1, maddr[25:ISETB+2]};
+  // the sweep after an epoch flip: invalid tags are written at every index (a fill's tag write has priority; a sweep write that meets a fill write at the same clock cannot happen: the sweep waits for S_FILL to end)
+  logic ep_f, sw_act, nf_q; logic [ISETB-1:0] sw_a; wire sw_en = sw_act & nf_q;
+  always_ff @(posedge clk) begin
+    nf_q <= (st != S_FILL) & ~rst;
+    if (st == S_RUN) ep_f <= ep_i;                                                      // (the epoch of a line fill is the one of the clock the fill started)
+    if (rst) begin sw_act <= 1'b0; sw_a <= '0; end
+    else if (ic_flip) begin sw_act <= 1'b1; sw_a <= '0; end
+    else if (sw_en) begin sw_a <= sw_a + 1'b1; if (&sw_a) sw_act <= 1'b0; end
+  end
+  assign isw_busy = sw_act | ic_flip;
+  assign wt_v = (wd_v & rd_last) | sw_en;
+  assign wt_a = nf_q ? sw_a : mix;
+  assign wt_d = nf_q ? {TW{1'b0}} : {ep_f, 1'b1, maddr[25:ISETB+2]};
   always_ff @(posedge clk) begin
     if (rst) begin st <= S_RUN; run_q <= 1'b1; ref_q <= 1'b0; rpend <= 1'b0; beat <= 2'd0; soft_q <= 1'b0; kill_q <= 1'b0; sw <= 1'b0; refx_q <= 1'b0; end
     else begin
