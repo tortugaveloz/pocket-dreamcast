@@ -59,7 +59,7 @@ module fp2_trig (
     end
     always_ff @(posedge clk) begin
         done <= tF & ~rst;
-        if (tR2) begin sac <= sa; cac <= ca; saz <= (sa[30:23] == 8'd0); caz <= (ca[30:23] == 8'd0); end
+        sac <= sa; cac <= ca; saz <= (sa[30:23] == 8'd0); caz <= (ca[30:23] == 8'd0);        // (every clock: the table's output is stable while the angle is)
         if (tR3) begin sde <= sac[30:23] - 8'd1; cde <= cac[30:23] - 8'd1; end
         if (tR4) begin nhs <= saz ? 32'd0 : {~sac[31], sde, sac[22:0]}; nhc <= caz ? 32'd0 : {~cac[31], cde, cac[22:0]}; end
         if (tI & start) begin qd <= angle[15:14]; ph <= 2'd0; end
