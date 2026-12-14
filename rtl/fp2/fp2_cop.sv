@@ -65,7 +65,7 @@ module fp2_cop (
   wire         fm_ld = is_f & ((fir[3:0] == 4'h6) | (fir[3:0] == 4'h8) | (fir[3:0] == 4'h9));
   wire         fm_rr = is_f & (fir[3:0] == 4'hC);
   logic        d1_v, d1_mu, d1_two; logic [4:0] d1_fop, d1_fn, d1_fm; logic [1:0] d1_fvn, d1_fvm; logic [31:0] d1_d; logic d1_ctl; logic [15:0] d1_ir;
-  logic        d2_v; logic d2_take, d2_sy_set, d2_sy, ctl_go;
+  logic        d2_v; logic d2_take, d2_sy_set, d2_sy, ctl_go; logic d1_f, d2_sy_q;
   wire         d1_free = ~d1_v;
   wire         ctl_idle;                                                     // everything in front of a control register command has executed
   // a control register command (LDS ...,FPUL / FPSCR): kept in D1 until the FPU is quiet, then executed
@@ -78,7 +78,16 @@ module fp2_cop (
     if (fm_ld & a_sz) fn0 = {fir[8], fir[11:9], 1'b0} | {4'd0, hi_w};
     if (fm_rr & a_sz) begin fn0 = {fir[8], fir[11:9], 1'b0}; fm0 = {fir[4], fir[7:5], 1'b0}; end
   end
+  logic d1_vn, d1_cn;
+  always_comb begin
+    d1_vn = d1_v; d1_cn = d1_ctl;
+    if (hd_take) begin d1_vn = hd_ok; d1_cn = is_lds; end
+    else if (d1_v & d2_take) begin if (d1_two & ~d1_mu) d1_vn = 1'b1; else d1_vn = 1'b0; end
+    else if (d1_v & d1_ctl & ctl_go) d1_vn = 1'b0;
+  end
   always_ff @(posedge clk) begin
+    d1_f <= d1_vn & ~d1_cn & ~rst;
+    d2_sy_q <= (d2_sy_set | (d2_sy_q & ~i_iss)) & ~rst;
     if (rst) begin d1_v <= 1'b0; a_sz <= 1'b0; a_pr <= 1'b0; d1_mu <= 1'b0; end
     else begin
       if (hd_take) begin
@@ -91,7 +100,7 @@ module fp2_cop (
       end else if (d1_v & d1_ctl & ctl_go) d1_v <= 1'b0;
     end
   end
-  wire         d1_f = d1_v & ~d1_ctl;
+  // d1_f is a register (the valid and not-control flags of D1 as they become), d2_sy_q too: the take of D2 is one AND of registers
   // the register numbers of the second micro-op of an FMOV register move with SZ = 1
   wire [4:0]   d1_fn_u = d1_two & d1_mu ? (d1_fn | 5'd1) : d1_fn;
   wire [4:0]   d1_fm_u = d1_two & d1_mu ? (d1_fm | 5'd1) : d1_fm;
@@ -107,7 +116,7 @@ module fp2_cop (
   logic [4:0] sy_fm;
   logic [4:0] d2_fop, d2_fn, d2_fm; logic [1:0] d2_fvn, d2_fvm; logic [31:0] d2_d; logic [2:0] d2_fc; logic d2_rn, d2_rm, d2_r0, d2_wn, d2_ru, d2_wu, d2_mac; logic [2:0] d2_ws; logic [19:0] d2_ri;
   logic d2_fma, d2_flt; logic d2_ov; logic [1:0] d2_vx; logic d2_old;                  // d2_old: D2 has held the micro-op for a clock (the scoreboard look-up of the FPU is registered)
-  assign d2_take = ~d2_v & d1_f & ~d2_sy;                                     // D2 is free
+  assign d2_take = ~d2_v & d1_f & ~d2_sy_q;                                     // D2 is free
   always_ff @(posedge clk) begin
     d2_old <= d2_v & ~(d2_take | d2_sy_set);
     if (rst) d2_v <= 1'b0;
@@ -135,12 +144,14 @@ module fp2_cop (
   logic [31:0] ld_dd [0:1]; logic [4:0] ld_fd [0:1]; logic ld_vv [0:1];
   logic [2:0] qq;                                                              // clocks without activity (settling of the FPU's busy / T results)
   wire        pipe_empty = ~hd_v & ~d1_v & ~d2_v & q_empty;
-  wire        fpu_quiet = ~e_v & ~fpu_busy & ~fpu_tpend & ~t_we & (blk == 2'd0) & (qq >= 3'd3);
+  logic       busy_q;  always_ff @(posedge clk) busy_q <= fpu_busy;                      // (the FPU's busy is a wide OR: registered; qq >= 3 means it was clear for three clocks anyway)
+  wire        fpu_quiet = ~e_v & ~busy_q & ~fpu_tpend & ~t_we & (blk == 2'd0) & (qq >= 3'd3);
   assign ctl_idle = fpu_quiet & ~d2_v;
-  assign ctl_go   = d1_v & d1_ctl & ctl_idle & ~d2_sy;
-  assign fpul_wr  = ctl_go & ~d1_ir[5];
-  assign fpscr_wr = ctl_go & d1_ir[5];
-  assign cw_data  = d1_d;
+  assign ctl_go   = d1_v & d1_ctl & ctl_idle & ~d2_sy_q;
+  // the control register writes reach the FPU one clock later (registers: the write enable and its data come straight from flops; the issue waits blk clocks)
+  logic fpul_wr_i, fpscr_wr_i;
+  always_ff @(posedge clk) begin fpul_wr <= ctl_go & ~d1_ir[5] & ~rst; fpscr_wr <= ctl_go & d1_ir[5] & ~rst; cw_data <= d1_d; end
+  assign fpul_wr_i = ctl_go & ~d1_ir[5];  assign fpscr_wr_i = ctl_go & d1_ir[5];
   always_ff @(posedge clk) begin
     e_v <= i_iss & ~rst;
     g_v <= i_iss & ~rst;
@@ -159,8 +170,8 @@ module fp2_cop (
     else begin
       if (blk != 2'd0) blk <= blk - 2'd1;
       if (i_iss & ((d2_fop == F_SCHG) | (d2_fop == F_RCHG))) blk <= 2'd3;
-      if (fpscr_wr) blk <= 2'd2;
-      if (e_v | fpu_busy | fpu_tpend | t_we | d2_v | i_iss | fpscr_wr | fpul_wr) qq <= 3'd0;
+      if (fpscr_wr_i) blk <= 2'd3;
+      if (e_v | fpu_busy | fpu_tpend | t_we | d2_v | i_iss | fpscr_wr_i | fpul_wr_i | fpscr_wr | fpul_wr) qq <= 3'd0;
       else if (qq != 3'd7) qq <= qq + 3'd1;
     end
   end
