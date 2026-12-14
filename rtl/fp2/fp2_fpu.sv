@@ -215,7 +215,7 @@ module fp2_fpu #(
   assign exc_pc  = c_pc;
 
   // the read addresses are registers: formed a clock ahead from the issue register (stable for a clock before an issue: the adapter's d2_old) and the sequencer's next value (tsel / tri_r, set beside sq_sel / sq_ri)
-  logic [4:0] ra_r [4]; (* dont_merge, preserve *) logic [4:0] ra_s [4][4];      // ra_s: the read address of every port in four copies (one per byte of the data: the address register of an MLAB drives 32 cells otherwise)
+  logic [4:0] ra_r [4]; (* dont_merge *) logic [4:0] ra_s [4][4];      // ra_s: the read address of every port in four copies (one per byte of the data: the address register of an MLAB drives 32 cells otherwise)
   always_comb for (int i = 0; i < 4; i++) ra[i] = ra_r[i];
   // (the sequencer's read: its address is a register (sq_sel / sq_ri) and reaches ra_r one clock later than the old combinational path: the unit start of the read is delayed by a clock (lv2 / lchq2))
 
@@ -712,7 +712,7 @@ module fp2_fpu #(
 
 endmodule
 
-// one read port of the FPR file: a 32 x 32 MLAB array (written identically in every port)
+// one read port of the FPR file: a 32 x 32 MLAB array (written identically in every port), as four byte slices with a read address register of their own each
 module fp2_rfport (
   input  logic        clk,
   input  logic [4:0]  ra [4],        // the read address, one copy per byte
@@ -723,8 +723,19 @@ module fp2_rfport (
 );
   genvar b;
   generate for (b = 0; b < 4; b++) begin : g_b
-    (* ramstyle = "MLAB, no_rw_check" *) logic [7:0] m [0:31];
-    always_ff @(posedge clk) if (we) m[wi] <= wd[8*b +: 8];
-    assign rd[8*b +: 8] = m[ra[b]];
+    fp2_rfbyte s (.clk, .ra(ra[b]), .rd(rd[8*b +: 8]), .we, .wi, .wd(wd[8*b +: 8]));
   end endgenerate
+endmodule
+
+module fp2_rfbyte (
+  input  logic        clk,
+  input  logic [4:0]  ra,
+  output logic [7:0]  rd,
+  input  logic        we,
+  input  logic [4:0]  wi,
+  input  logic [7:0]  wd
+);
+  (* ramstyle = "MLAB, no_rw_check" *) logic [7:0] m [0:31];
+  always_ff @(posedge clk) if (we) m[wi] <= wd;
+  assign rd = m[ra];
 endmodule
