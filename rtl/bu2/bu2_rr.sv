@@ -16,7 +16,7 @@ module bu2_rr
   input  logic        sq,                         // a load missed (a one-clock pulse, register): state of the branch logic is cleared, RR does not issue in this clock
   input  logic [3:0]  sqp, sqx,                   // the kill window (registers): the pulse of the squash and the 4 clocks after it; the micro-ops behind the one that was squashed are dropped at the commit gates of M4 (nothing before M5 has an effect)
   output logic        stall_q,
-  output logic [7:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
+  output logic [8:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
   // candidate (decode stage B)
   input  logic        u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, u_brf, input logic [31:0] u_tgt, u_pc4,
   output logic [4:0]  redir_vv, output logic [31:0] redir_pc,                       // (registered a second time: the fetch redirects one clock after the RR decision)          // the redirect of the fetch (three copies of one register)
@@ -70,7 +70,7 @@ module bu2_rr
   logic        sx_ws, sx_wl, s1_ws, s1_wl, s2_ws, s2_wl;
   assign d_ws_o = d_ws; assign d_wl_o = d_wl; assign x_ws_o = sx_ws; assign x_wl_o = sx_wl; assign m1_ws_o = s1_ws; assign m1_wl_o = s1_wl; assign m2_ws_o = s2_ws; assign m2_wl_o = s2_wl;
   logic        sx_w, s1_w, s2_w, s3_w, s4_w, sxl, s1l, s2l; logic [4:0] sx_i, s1_i, s2_i, s3_i, s4_i;   // every writer is written to the register file at the end of M4 (program order, one port)
-  (* dont_merge, preserve *) logic [7:0] sc; (* dont_merge, preserve *) logic [3:0] sc_s;      // sc_s: a private copy of the stall for the operand bypass state
+  (* dont_merge, preserve *) logic [8:0] sc; (* dont_merge, preserve *) logic [3:0] sc_s;      // sc_s: a private copy of the stall for the operand bypass state
   assign stall_c = sc;
   logic br_q;                                                                 // the branch event is raised (registered decision of M4): the micro-ops that issue in this clock are behind the branch and wrong
   wire         issue = d_v & ~stall_q & ~flush_i & ~flush_x & ~sq;        // (a flushed micro-op in RR has no effect)
@@ -84,13 +84,13 @@ module bu2_rr
   // ---- fresh hazard flags of the candidate (it enters RR at the end of this clock when ~stall_q): producers at RR time are d (in X: stall), X (in M1: bypass)
   function automatic logic eq5(input logic [4:0] a, input logic [4:0] b); eq5 = ((a[2:0] == b[2:0]) & (a[4:3] == b[4:3])); endfunction
   assign d_w0_o = d_w0; assign d_wt_o = d_wt; assign d_ld_o = d_ld; assign d_w0i_o = d_w0ic;
-  logic d_flt, d_trap, d_nsl, d_fd; logic [7:0] d_t8; logic [3:0] x_fc, m1_fc, m2_fc, m3_fc; logic m1_fe, x_fpc, m3_fnz; logic [7:0] x_t8, m1_t8, m2_t8, m3_t8; logic m1_fv, m2_fv, m3_fv;
+  logic d_flt, d_trap, d_nsl, d_fd; logic [7:0] d_t8; logic [3:0] x_fc, m1_fc, m2_fc, m3_fc; logic m2_f1, m2_aer, m2_aew; logic m1_fe, x_fpc, m3_fnz; logic [7:0] x_t8, m1_t8, m2_t8, m3_t8; logic m1_fv, m2_fv, m3_fv;
   logic [2:0] rem_q;                                      // clocks to wait after this one
   // every source is read from the register file (written at the end of M3): a consumer waits until its producer has been written. No bypass network (yet).
   logic rem_nz;                                           // rem_q != 0 as a register (no compare in the stall cone)
   wire  any_w = u_n6 | u_n5 | u_n4 | u_s5 | u_s4 | u_s3 | u_s2 | u_s1 | u_n2;
   wire  stall_nx = stall_q ? rem_nz : any_w;        // (the wait flags are registers of stage C: the hazard compare was finished at its entry)
-  (* keep *) wire [7:0] sc_d;                                // one private copy of the cone per stall copy (a shared cone puts its output far from some of its flops)
+  (* keep *) wire [8:0] sc_d;                                // one private copy of the cone per stall copy (a shared cone puts its output far from some of its flops)
   assign sc_d[0] = (stall_q ? rem_nz : (u_n2 | (u_n6 | u_n5) | (u_n4 | u_s5) | (u_s4 | u_s3 | u_s2 | u_s1))) | seq_nx;
   assign sc_d[1] = (stall_q ? rem_nz : (u_n2 | (u_s1 | u_s2) | (u_s3 | u_s4) | (u_s5 | u_n4 | u_n5 | u_n6))) | seq_nx;
   assign sc_d[2] = stall_q ? rem_nz : (u_n2 | (u_s2 | u_s3) | (u_s4 | u_s5) | (u_n4 | u_n5 | u_n6 | u_s1));
@@ -103,9 +103,10 @@ module bu2_rr
   assign sc_ds[1] = stall_q ? rem_nz : ((u_n2 | u_n5) | (u_s2 | u_s1) | (u_s3 | u_s4 | u_s5 | u_n4 | u_n6));
   assign sc_ds[2] = stall_q ? rem_nz : ((u_s5 | u_n6) | (u_n2 | u_s3) | (u_s1 | u_s2 | u_s4 | u_n4 | u_n5));
   assign sc_ds[3] = stall_q ? rem_nz : ((u_s4 | u_n5) | (u_s2 | u_s3) | (u_n2 | u_s1 | u_s5 | u_n4 | u_n6));
+  assign sc_d[8] = stall_q ? rem_nz : (u_n2 | (u_s2 | u_s1) | (u_n6 | u_s3) | (u_n5 | u_s4 | u_s5 | u_n4));      // (the private copy of sc[2] for the sequencer's own look at the stall: its decision is part of the cone)
   assign sc_d[7] = stall_q ? rem_nz : (u_n2 | (u_n5 | u_n6) | (u_s1 | u_s2) | (u_s3 | u_s4 | u_s5 | u_n4));
   always_ff @(posedge clk) begin
-    if (rstv[0]) begin stall_q <= 1'b0; sc <= 8'b0; sc_s <= 4'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 6 clocks ends by itself before the refetched code arrives)
+    if (rstv[0]) begin stall_q <= 1'b0; sc <= 9'b0; sc_s <= 4'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 6 clocks ends by itself before the refetched code arrives)
     else begin stall_q <= stall_nx; sc <= sc_d; sc_s <= sc_ds; rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_n6 ? 3'd5 : (u_n5 | u_s5) ? 3'd4 : (u_n4 | u_s4) ? 3'd3 : u_s3 ? 3'd2 : (u_s2 | u_n2) ? 3'd1 : 3'd0);
       rem_nz <= stall_q ? (rem_q > 3'd1) : (u_n6 | u_n5 | u_n4 | u_s5 | u_s4 | u_s3 | u_s2 | u_n2); end
   end
@@ -265,7 +266,8 @@ module bu2_rr
   always_ff @(posedge clk) begin
     x_fc <= (issue & ~d_sec) ? fcode : 4'd0; x_t8 <= d_t8; x_fpc <= issue & d_xc[XC_FPC]; m1_fe <= x_fpc & opa[1];
     // (fault code 7: instruction address error = an indirect branch to an odd address; the branch is the faulting micro-op, SPC = TEA = the target)
-    m1_fc <= x_fc; m1_ai <= x_ind & ~x_brf & opa[0]; m2_fc <= (m1_fc != 4'd0) ? m1_fc : ae_r ? 4'd4 : ae_w ? 4'd5 : m1_ai ? 4'd7 : m1_fe ? 4'd10 : 4'd0; m3_fc <= m2_fc; m3_fnz <= (m2_fc != 4'd0); m4_fc <= m3_fc; m1_t8 <= x_t8; m2_t8 <= m1_t8; m3_t8 <= m2_t8; m4_t8 <= m3_t8;
+    m1_fc <= x_fc; m1_ai <= x_ind & ~x_brf & opa[0]; m2_fc <= (m1_fc != 4'd0) ? m1_fc : m1_ai ? 4'd7 : m1_fe ? 4'd10 : 4'd0; m2_f1 <= (m1_fc != 4'd0); m2_aer <= ae_r; m2_aew <= ae_w;      // (the address error is registered here and takes its place in the priority one stage later)
+    m3_fc <= m2_f1 ? m2_fc : m2_aer ? 4'd4 : m2_aew ? 4'd5 : m2_fc; m3_fnz <= (m2_fc != 4'd0) | m2_aer | m2_aew; m4_fc <= m3_fc; m1_t8 <= x_t8; m2_t8 <= m1_t8; m3_t8 <= m2_t8; m4_t8 <= m3_t8;
     m4_fv <= ~sqp[0] & ~sqx[0] & ~br_q & m3_fnz;
   end
   // ---- T: x_wt / x_ts go to bu2_tflag (select and update in M1)
@@ -332,7 +334,7 @@ module bu2_rr
   always_ff @(posedge clk) if (~stall_c[3]) d_tgc <= u_tgt & {32{(u_bt | u_bf) & u_v}};
   wire [31:0] cdat = ({32{d_xc[XC_CSR]}} & sr_img);
   // the cache index copies (iar / ibr) have their own island: copies of the result registers, selects and the immediate (the operand copies of the data cache sit next to its RAM, far from the ALU)
-  logic [13:0] m2_ri, m3_ri, m4_ri, wf_wdi, d_immi;
+  (* dont_merge, preserve *) logic [13:0] m2_ri, m3_ri, m4_ri, wf_wdi, d_immi;
   wire [5:2] nsai = (hold_i | u_inh) ? sh_a[5:2] : u_sa[5:2];
   wire [5:2] nsbi = hold_i ? sh_b[5:2] : u_sb[5:2];
   (* dont_merge, preserve *) logic [5:2] sai, sbi;

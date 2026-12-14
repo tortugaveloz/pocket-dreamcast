@@ -172,15 +172,18 @@ module bu2_top #(
   assign d_rd_req   = cand_d;
   assign d_rd_addr  = dq_addr[28:0];
   assign d_rd_burst = ~dq_single;
-  logic rd_busy, rd_own_i, grant_d, grant_i;
-  assign grant_d = !rd_busy && d_rd_req;
+  logic rd_busy, rd_own_i;
   logic ia_v; logic [28:0] ia_addr;                                                  // the instruction side's request: one register stage too (the core sees `ready` as a register)
-  assign grant_i = !rd_busy && !d_rd_req && ia_v;
-  assign rd_req   = grant_d | grant_i;
-  assign rd_addr  = d_rd_req ? d_rd_addr : ia_addr;                                  // (rd_req needs ~rd_busy as well; the address is only used with it)
-  assign rd_burst = grant_d ? d_rd_burst : 1'b1;
-  assign rd_addr_d = d_rd_addr; assign rd_addr_i = ia_addr; assign rd_burst_d = d_rd_burst; assign rd_burst_i = 1'b1; assign rd_pick_d = grant_d;
-  assign d_rd_ready = grant_d & rd_ready;
+  // the request to the bus is a register stage of its own (rq_*, held until the bus takes it): data first, one request at a time
+  logic rq_v, rq_i, rq_burst, rq_single, rq_half; logic [28:0] rq_addr;
+  wire  rq_free = ~rq_v & ~rd_busy;
+  wire  take_d  = rq_free & d_rd_req;                                                // (the data side request moves into the request register)
+  wire  take_i  = rq_free & ~d_rd_req & ia_v;
+  assign d_rd_ready = take_d;
+  assign rd_req   = rq_v;
+  assign rd_addr  = rq_addr;
+  assign rd_burst = rq_burst;
+  assign rd_addr_d = rq_addr; assign rd_addr_i = rq_addr; assign rd_burst_d = rq_burst; assign rd_burst_i = rq_burst; assign rd_pick_d = ~rq_i;
   assign i_rd_ready = ~ia_v;
   assign d_rd_valid = rd_valid & rd_busy & ~rd_own_i;
   assign i_rd_valid = rd_valid & rd_busy &  rd_own_i;
@@ -190,16 +193,20 @@ module bu2_top #(
   wire  q_iss_loc = dq_v & dq_loc & ~dq_fx & dd_ok & ~loc_p;
   wire  dq_done   = q_iss_fx | q_iss_loc | d_rd_ready; logic dq_done_q;
   always_ff @(posedge clk) begin
-    if (rst_r) begin rd_busy <= 1'b0; da_v <= 1'b0; dq_v <= 1'b0; ia_v <= 1'b0; dq_done_q <= 1'b0; end
+    if (rst_r) begin rd_busy <= 1'b0; rq_v <= 1'b0; da_v <= 1'b0; dq_v <= 1'b0; ia_v <= 1'b0; dq_done_q <= 1'b0; end
     else begin
-      if (rd_req && rd_ready) begin rd_busy <= 1'b1; rd_own_i <= grant_i; d_single_q <= dq_single; d_half_q <= dq_addr[2]; end
+      if (take_d) begin rq_v <= 1'b1; rq_i <= 1'b0; rq_burst <= d_rd_burst; rq_single <= dq_single; rq_half <= dq_addr[2]; end
+      else if (take_i) begin rq_v <= 1'b1; rq_i <= 1'b1; rq_burst <= 1'b1; rq_single <= 1'b0; rq_half <= 1'b0; end
+      else if (rq_v & rd_ready) rq_v <= 1'b0;
+      if (rq_v & rd_ready) begin rd_busy <= 1'b1; rd_own_i <= rq_i; d_single_q <= rq_single; d_half_q <= rq_half; end
       if (rd_valid && rd_last) rd_busy <= 1'b0;
-      if (i_rd_req & ~ia_v) ia_v <= 1'b1; else if (grant_i & rd_ready) ia_v <= 1'b0;
+      if (i_rd_req & ~ia_v) ia_v <= 1'b1; else if (take_i) ia_v <= 1'b0;
       if (dd_req & ~da_v) da_v <= 1'b1; else if (da_mv) da_v <= 1'b0;
       if (da_mv) dq_v <= 1'b1; else if (dq_done_q) dq_v <= 1'b0;                     // (cleared one clock after the issue: the busy / pending flags it set block a second issue meanwhile)
       dq_done_q <= dq_done;
     end
     if (i_rd_req & ~ia_v) ia_addr <= i_rd_addr;
+    if (take_d) rq_addr <= d_rd_addr; else if (take_i) rq_addr <= ia_addr;
     if (dd_req & ~da_v) begin
       da_addr <= dd_addr; da_single <= dd_single;
       da_fx  <= (dd_addr[31:18] == 14'h38FC);
@@ -247,7 +254,8 @@ module bu2_top #(
   wire  w_p4   = f_p4;
   wire  w_ora  = f_ora;
   wire  w_loc  = f_loc;                                                                       // consumed here (store queue, registers, dropped)
-  logic sq_busy, sq_sel, sq_pre; logic [1:0] sq_kk; logic [28:5] sq_dest; logic [63:0] sq_o; logic [7:0] sq_oh;
+  logic sq_busy, sq_pre; (* dont_merge, preserve *) logic [3:0] sq_selv;      // (sq_selv: four private copies of the queue select: the first beat is a 64-bit wide choice)
+  logic [1:0] sq_kk; logic [28:5] sq_dest; logic [63:0] sq_o; logic [7:0] sq_oh;
   // store queue storage: two queues of eight words, written by byte; a PREF copies the selected queue into a shift register that leaves as four beats
   logic [31:0] sq_m [0:15];
   wire [3:0] w_bem = f_bem;
@@ -273,6 +281,7 @@ module bu2_top #(
   assign wr_be    = sq_busy ? 8'hFF : ({4'b0000, w_bem} << (4 * c_wr_addr[2]));
   assign wr_burst = sq_busy; assign wr_last = sq_busy & (sq_kk == 2'd3);
   wire  pref_sq   = c_wr_req & w_pref & w_sq;
+  wire [63:0] sq_b0 = {sq_m[1], sq_m[0]}, sq_b1 = {sq_m[9], sq_m[8]};
   logic [63:0] sq_nd; always_comb begin sq_nd = '0; for (int k = 0; k < 7; k++) sq_nd |= {64{sq_oh[k]}} & {sq_m[2*k+3], sq_m[2*k+2]}; end      // (the next beat of the queue being sent: the beat after the one-hot position)
   // data cache invalidation: (a store to the address array, 0xF4000000 + 32 * entry, is handled inside the core like OCBI); CCR.OCI and oc_inv drop all lines (the requests wait for the fill FSM to be idle)
   logic oci_p;
@@ -292,9 +301,10 @@ module bu2_top #(
       sq_pre <= 1'b0;
       if (sq_pre) begin                                                               // (the queue is copied into the shift register one clock after the PREF was consumed)
         sq_busy <= 1'b1; sq_kk <= 2'd0;
-        sq_o <= sq_sel ? {sq_m[9], sq_m[8]} : {sq_m[1], sq_m[0]}; sq_oh <= sq_sel ? 8'h10 : 8'h01;
+        for (int i = 0; i < 4; i++) sq_o[16*i +: 16] <= sq_selv[i] ? sq_b1[16*i +: 16] : sq_b0[16*i +: 16];
+        sq_oh <= sq_selv[0] ? 8'h10 : 8'h01;
       end else if (!sq_busy) begin
-        if (pref_sq) begin sq_sel <= c_wr_addr[5]; sq_dest <= {(c_wr_addr[5] ? qacr1 : qacr0), c_wr_addr[25:5]}; sq_pre <= 1'b1; end
+        if (pref_sq) begin sq_selv <= {4{c_wr_addr[5]}}; sq_dest <= {(c_wr_addr[5] ? qacr1 : qacr0), c_wr_addr[25:5]}; sq_pre <= 1'b1; end
       end else if (wr_ready) begin
         sq_kk <= sq_kk + 2'd1; sq_o <= sq_nd; sq_oh <= {sq_oh[6:0], 1'b0};
         if (sq_kk == 2'd3) sq_busy <= 1'b0;

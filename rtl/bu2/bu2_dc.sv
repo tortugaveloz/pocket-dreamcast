@@ -137,7 +137,12 @@ module bu2_dc (
     stb_q <= m4_st;                                                           // the array write port may be used by a store in M5 (conservative: any store of M4)
   end
   wire a31 = m1_addr_in[31]; wire sqa = (m1_addr_in[31:26] == 6'b111000);
-  wire ae = (m1_ld | m1_st) & ((~m1_cop & (((m1_sz == 2'd2) & (m1_addr_in[1:0] != 2'd0)) | ((m1_sz == 2'd1) & m1_addr_in[0]))) | (m1_fps & (m1_addr_in[1:0] != 2'd0)) | (~md & a31 & ~sqa));
+  logic m1_a2, m1_a1, m1_af, m1_au;                                  // (the kind of check, registered with the micro-op: only the address bits are left for M1)
+  always_ff @(posedge clk) begin
+    m1_a2 <= (x_ld | x_st) & ~(x_cop & x_st) & (x_size == 2'd2); m1_a1 <= (x_ld | x_st) & ~(x_cop & x_st) & (x_size == 2'd1);
+    m1_af <= (x_ld | x_st) & x_fps & x_st; m1_au <= (x_ld | x_st);
+  end
+  wire ae = (m1_a2 & (m1_addr_in[1:0] != 2'd0)) | (m1_a1 & m1_addr_in[0]) | (m1_af & (m1_addr_in[1:0] != 2'd0)) | (m1_au & ~md & a31 & ~sqa);
   assign ae_r = ae & m1_ld; assign ae_w = ae & m1_st;
   // ---- M1: array read (address registers fed by ix), M2: the M10K output registers hold the word and the tag during M3
   (* dont_merge, preserve *) logic [1:0] ldc; always_ff @(posedge clk) ldc <= {2{m3_ld & ~sq}};
