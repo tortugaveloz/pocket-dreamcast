@@ -1020,7 +1020,7 @@ module bu2_dec0 (
   end
   // ---- stage C: the micro-op
   wire [4:0] pn = {b_ir_2[11], ~b_ir_2[11] & ~rbk, b_ir_2[10:8]}, pm = {b_ir_2[7], ~b_ir_2[7] & ~rbk, b_ir_2[6:4]};
-  logic [4:0] u_w0i2; logic [31:0] u_simm;
+  logic [4:0] u_w0i2; logic [31:0] u_simm; logic [bu2_pkg::XCW-1:0] u_sxc;
   logic u_prw, u_dm, u_clr, u_rm, u_ph, u_more, u_serm; logic [3:0] u_rk;
   wire inj_now = inj_v & ~b_v_2 & adv_c & ~u_seq;   // (stage B2 is empty: the front is flushed and the refetch has not arrived)
   assign inj_ack = inj_now; wire inj_nowd = inj_v & ~b_v_2 & adv_cd & ~u_seq;
@@ -1042,7 +1042,7 @@ module bu2_dec0 (
   end
   always_ff @(posedge clk) if (adv_cd && u_seq) begin
     u_flt <= 1'b0; u_trap <= 1'b0; u_nsl <= 1'b0;
-    u_w0i <= u_w0i2; u_ra <= u_rm ? (u_ph ? 5'd25 : 5'd28) : u_ra; u_rb <= u_rm ? {1'b0, ~rbk, 3'b000} : u_rb; u_rc <= u_rm ? 5'd28 : u_rc; u_imm <= u_simm; u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_xc <= u_rm ? (u_ph ? (1 << bu2_pkg::XC_ADD) : ((u_rk[0] ? (1 << bu2_pkg::XC_LT3) : 0) | (u_rk[1] ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2) | (1 << bu2_pkg::XC_LT3)) : 0) | (u_rk[2] ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2)) : 0) | (1 << bu2_pkg::XC_BIMM))) : u_clr ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3) | (1 << bu2_pkg::XC_BIMM)) : u_dm ? (1 << bu2_pkg::XC_MULH) : ((1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM)); u_bimm <= ~(u_rm & u_ph); u_st <= u_rm & u_ph; u_rt <= 1'b0; u_ts <= (u_rm & ~u_ph & u_rk[3]) ? (1 << 10) : u_serm ? (1 << 18) : '0; u_pcimm <= 1'b0; u_br <= 1'b0;
+    u_w0i <= u_w0i2; u_ra <= u_rm ? (u_ph ? 5'd25 : 5'd28) : u_ra; u_rb <= u_rm ? {1'b0, ~rbk, 3'b000} : u_rb; u_rc <= u_rm ? 5'd28 : u_rc; u_imm <= u_simm; u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_xc <= (u_rm & u_ph) ? (1 << bu2_pkg::XC_ADD) : u_sxc; u_bimm <= ~(u_rm & u_ph); u_st <= u_rm & u_ph; u_rt <= 1'b0; u_ts <= (u_rm & ~u_ph & u_rk[3]) ? (1 << 10) : u_serm ? (1 << 18) : '0; u_pcimm <= 1'b0; u_br <= 1'b0;
   end else if (inj_nowd) begin
     u_w0i <= inj_idx; u_imm <= inj_val; u_bimm <= 1'b1; u_xc <= (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3) | (1 << bu2_pkg::XC_BIMM); u_ts <= '0; u_st <= 1'b0; u_rt <= 1'b0; u_br <= 1'b0; u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_pcimm <= 1'b0; u_rm <= 1'b0; u_dm <= 1'b0; u_prw <= 1'b0; u_serm <= 1'b0; u_mpre <= 1'b0; u_flt <= 1'b0; u_trap <= 1'b0; u_nsl <= 1'b0; u_ra <= 5'd0; u_rb <= 5'd0; u_rc <= 5'd0; u_unk <= 1'b0;
   end else if (adv_cd) begin
@@ -1055,7 +1055,7 @@ module bu2_dec0 (
     u_rb  <= b_sb_2;
     u_w0i <= ({5{g_wn_2}} & pn) | ({5{g_w00_2}} & {1'b0, ~rbk, 3'b000}) | ({5{g_wB_2}} & {2'b00, rbk, b_ir_2[6:4]}) | b_spw_2;
     u_late <= g_late_2; u_bimm <= g_bimm_2; u_rt <= g_rt_2;
-    u_imm <= b_imm_2; u_simm <= g_prw_2 ? b_pc4_2 : (g_rmw_2 | g_mpre_2) ? b_imm_2 : (32'd1 << {g_sz2_2, g_sz1_2});      // (u_simm: the immediate of the second micro-op, prepared a stage ahead)
+    u_imm <= b_imm_2; u_simm <= g_prw_2 ? b_pc4_2 : (g_rmw_2 | g_mpre_2) ? b_imm_2 : (32'd1 << {g_sz2_2, g_sz1_2}); u_sxc <= g_rmw_2 ? ((g_rmand_2 ? (1 << bu2_pkg::XC_LT3) : 0) | (g_rmor_2 ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2) | (1 << bu2_pkg::XC_LT3)) : 0) | (g_rmxor_2 ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2)) : 0) | (1 << bu2_pkg::XC_BIMM)) : g_clr_2 ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3) | (1 << bu2_pkg::XC_BIMM)) : g_dm_2 ? (1 << bu2_pkg::XC_MULH) : ((1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM));      // (u_simm: the immediate of the second micro-op, prepared a stage ahead)
     u_xc <= b_xc_2; u_ts <= b_ts_2;
     u_br <= g_br_2; u_bt <= g_brbt_2; u_bf <= g_brbf_2; u_dly <= g_brdly_2; u_wpr <= g_brwpr_2; u_ind <= g_brind_2; u_rts <= g_brrts_2;
     u_tgt <= b_tgt_2; u_pc4 <= b_pc4_2; u_pcimm <= g_pcimm_2;

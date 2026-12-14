@@ -1,22 +1,28 @@
 // Write buffer of the incremental 200 MHz SH-4 (write-through data cache): the stores of M4 are pushed into a 4-entry FIFO and leave it on the write bus (`wr_*`, one store per
 // handshake). `full` and `empty` are registers (formed from the next count): a store that finds the buffer full is replayed by the core, the line fill waits for `empty`.
+// A free entry takes the store port every clock (its enable is its own valid bit, a register); the entry becomes valid when the store is pushed (one-hot write / read pointers).
 module bu2_wb (
   input  logic        clk, rst,
   input  logic        push, input logic [31:0] p_addr, p_data, input logic [1:0] p_size,       // a store of M4 (the caller has checked `full`)
   output logic        full, empty,
   output logic        wr_req, output logic [31:0] wr_addr, wr_data, output logic [1:0] wr_size, input logic wr_ready
 );
-  (* ramstyle = "logic" *) logic [31:0] ea [0:3]; (* ramstyle = "logic" *) logic [31:0] ed [0:3]; (* ramstyle = "logic" *) logic [1:0] es [0:3];
-  logic [1:0] wp, rp; logic [2:0] cnt;
+  logic [31:0] ea [0:3]; logic [31:0] ed [0:3]; logic [1:0] es [0:3];
+  logic [3:0] ev, wph, rph; logic [2:0] cnt;
   wire  pop = wr_req & wr_ready;
   assign wr_req  = ~empty;
-  assign wr_addr = ea[rp]; assign wr_data = ed[rp]; assign wr_size = es[rp];
+  always_comb begin
+    wr_addr = '0; wr_data = '0; wr_size = '0;
+    for (int k = 0; k < 4; k++) begin wr_addr |= {32{rph[k]}} & ea[k]; wr_data |= {32{rph[k]}} & ed[k]; wr_size |= {2{rph[k]}} & es[k]; end
+  end
   wire [2:0] cnt_nx = cnt + {2'b0, push} - {2'b0, pop};
   always_ff @(posedge clk) begin
-    if (rst) begin wp <= 2'd0; rp <= 2'd0; cnt <= 3'd0; full <= 1'b0; empty <= 1'b1; end
+    for (int k = 0; k < 4; k++) if (~ev[k]) begin ea[k] <= p_addr; ed[k] <= p_data; es[k] <= p_size; end      // (a free entry takes the store port in every clock: it only becomes valid when `push` says so)
+    if (rst) begin ev <= 4'b0; wph <= 4'b0001; rph <= 4'b0001; cnt <= 3'd0; full <= 1'b0; empty <= 1'b1; end
     else begin
-      if (push) begin ea[wp] <= p_addr; ed[wp] <= p_data; es[wp] <= p_size; wp <= wp + 2'd1; end
-      if (pop) rp <= rp + 2'd1;
+      ev <= (ev | ({4{push}} & wph)) & ~({4{pop}} & rph);
+      if (push) wph <= {wph[2:0], wph[3]};
+      if (pop) rph <= {rph[2:0], rph[3]};
       cnt <= cnt_nx; full <= (cnt_nx == 3'd4); empty <= (cnt_nx == 3'd0);
     end
   end

@@ -13,21 +13,23 @@ module bu2_mulu (
   output logic [31:0] lo, hi,
   output logic [1:0]  sl_q, sh_q                // M3: the result of the micro-op is `lo` / `hi` (two copies of each select: 16 bits each)
 );
+  logic [31:0] ra_r, rb_r; logic mw_r, shi_r, slo_r, v0_r, h0_r;          // one more register stage in front of the DSP blocks (they sit far from the register file): the result is valid one clock later (M4)
   logic signed [17:0] al, ah, bl, bh;
   logic signed [35:0] pp00, pp01, pp10, pp11, q00, q11;
   logic signed [36:0] mid;
   logic x_l, m1_l, m2_l, x_h, m1_h, m2_h;
   logic [31:0] hA, q11b; logic lo_c;
   always_ff @(posedge clk) begin
-    al <= {{2{slo & ra[15]}}, ra[15:0]};                              bl <= {{2{slo & rb[15]}}, rb[15:0]};
-    ah <= mw ? 18'sd0 : {{2{shi & ra[31]}}, ra[31:16]};               bh <= mw ? 18'sd0 : {{2{shi & rb[31]}}, rb[31:16]};
+    ra_r <= ra; rb_r <= rb; mw_r <= mw; shi_r <= shi; slo_r <= slo; v0_r <= v0; h0_r <= h0;
+    al <= {{2{slo_r & ra_r[15]}}, ra_r[15:0]};                              bl <= {{2{slo_r & rb_r[15]}}, rb_r[15:0]};
+    ah <= mw_r ? 18'sd0 : {{2{shi_r & ra_r[31]}}, ra_r[31:16]};               bh <= mw_r ? 18'sd0 : {{2{shi_r & rb_r[31]}}, rb_r[31:16]};
     pp00 <= al * bl; pp01 <= al * bh; pp10 <= ah * bl; pp11 <= ah * bh;
     mid <= pp01 + pp10; q00 <= pp00; q11 <= pp11;
     {lo_c, lo} <= {1'b0, q00[31:0]} + {1'b0, mid[15:0], 16'd0};
     hA <= {{28{q00[35]}}, q00[35:32]} + {{11{mid[36]}}, mid[36:16]};
     q11b <= q11[31:0];
     if (sl_q[0]) hi <= hA + q11b + {31'd0, lo_c};
-    x_l <= v0 & ~sq; m1_l <= x_l & ~sq; m2_l <= m1_l & ~sq; sl_q <= {2{m2_l & ~sq}};
-    x_h <= h0 & ~sq; m1_h <= x_h & ~sq; m2_h <= m1_h & ~sq; sh_q <= {2{m2_h & ~sq}};
+    x_l <= v0_r & ~sq; m1_l <= x_l & ~sq; m2_l <= m1_l & ~sq; sl_q <= {2{m2_l & ~sq}};
+    x_h <= h0_r & ~sq; m1_h <= x_h & ~sq; m2_h <= m1_h & ~sq; sh_q <= {2{m2_h & ~sq}};
   end
 endmodule

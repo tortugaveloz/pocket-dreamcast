@@ -31,7 +31,7 @@ module bu2_rr
   input  logic [TSW-1:0] u_ts,
   output logic        d_w0_o, d_wt_o, d_ld_o, x_w0_o, x_ld_o, m1_w0_o, m1_ld_o, output logic [4:0] d_w0i_o, x_w0i_o, m1_w0i_o,
   output logic        x_ldv,                                  // load in X
-  output logic        d_st_o, m2_w0_o, output logic [4:0] m2_w0i_o, output logic [31:0] m3_r_o, input logic [31:0] m4_nx, input logic sx_sgn, sx8_q4, sx16_q4,   // the data cache merges the aligned load word into the value for M4
+  output logic        d_st_o, m2_w0_o, output logic [4:0] m2_w0i_o, output logic [31:0] m3_r_o, input logic [31:0] m4_nx, input logic fill8_r, fill16_r,   // the data cache merges the aligned load word into the value for M4
   input  logic        sr_t, sr_tb,                 // T (bu2_tflag), a copy for the branch logic
   output logic        x_wt, output logic [TSW-1:0] x_ts,
   input  logic [4:0]  u_ra, u_rb, u_w0i,
@@ -165,7 +165,7 @@ module bu2_rr
   wire [31:0] m1_x = m1_o | m1_h | m1_p;
   assign m1_r = m1_add ? m1_s : m1_x;                // (the register file write data)
   logic [31:0] m2_r, m3_r, m4_r;
-  wire  sxs8 = sx8_q4 & sx_sgn, sxs16 = sx16_q4 & sx_sgn;                             // the sign fill of a byte / half load
+  wire  sxs8 = fill8_r, sxs16 = fill16_r;                             // the sign fill of a byte / half load (registers of the data cache)
   wire [31:0] wd4 = {m4_r[31:16] | {16{sxs16}}, m4_r[15:8] | {8{sxs8}}, m4_r[7:0]};
   always_ff @(posedge clk) begin m2_r <= m1_r; m3_r <= m2_r | shres; m4_r <= m4_nx; end        // (M3: the data cache merges the aligned load word into the value for M4)
   assign m3_r_o = m3_r; assign d_st_o = d_st; assign m2_w0_o = s2_w; assign m2_w0i_o = s2_ic;
@@ -173,9 +173,10 @@ module bu2_rr
   // there, two LUT levels; the 96 write-enable pins of the MLABs then come from registers: four copies)
   (* keep *) wire [3:0] wf_d; assign wf_d[0] = s4_w & ~sqp[0] & ~sqx[0] & ~m4_fv & ~(ldc_i & ~hit_i); assign wf_d[1] = ~(ldc_i & ~hit_i) & s4_w & ~m4_fv & ~sqp[1] & ~sqx[1]; assign wf_d[2] = ~m4_fv & ~(ldc_i & ~hit_i) & ~sqp[2] & ~sqx[2] & s4_w; assign wf_d[3] = ~sqp[3] & ~sqx[3] & ~m4_fv & s4_w & ~(ldc_i & ~hit_i);
   (* dont_merge, preserve *) logic [3:0] wf_we; (* dont_merge, preserve *) logic [3:0][4:0] wf_wi; logic [31:0] wf_wd;
-  always_ff @(posedge clk) begin wf_we <= rst ? 4'b0 : wf_d; for (int k = 0; k < 4; k++) wf_wi[k] <= s4_i; wf_wd <= wd4; end
+  always_ff @(posedge clk) begin wf_we <= rst ? 4'b0 : wf_d; for (int k = 0; k < 4; k++) wf_wi[k] <= s4_i;
+    wf_wd <= {wd4[31:16] | ({16{mul_sl[1]}} & mul_lo[31:16]) | ({16{mul_sh[1]}} & mul_hi[31:16]), wd4[15:0] | ({16{mul_sl[0]}} & mul_lo[15:0]) | ({16{mul_sh[0]}} & mul_hi[15:0])}; end       // (the multiplier result joins here: the ALU result of a MUL micro-op is zero)
   bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .rc_idx(d_rcc), .ra_data(rfa_q), .rb_data(rfb_q), .rc_data(rfc_q), .we(wf_we), .wi(wf_wi), .wd(wf_wd));
-  assign wb_we = wf_we[0]; assign wb_wi = wf_wi[0]; assign wb_wd = wf_wd; assign m4_wd = wd4;
+  assign wb_we = wf_we[0]; assign wb_wi = wf_wi[0]; assign wb_wd = wf_wd; assign m4_wd = m4_r;
   always_ff @(posedge clk) begin
     opa <= opa_n;                                                                       // (an unused source is zero) DIV1: Rn << 1 | T
     opb <= opb_n;                                                                       // DIV1: subtract (invert) when Q == M
