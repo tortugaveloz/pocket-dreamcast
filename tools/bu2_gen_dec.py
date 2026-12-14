@@ -72,9 +72,9 @@ E(7, 'BTS',  '10001101dddddddd', br=['bt', 'dly'])
 E(7, 'BFS',  '10001111dddddddd', br=['bf', 'dly'])
 E(7, 'BRA',  '1010dddddddddddd', br=['dly'])
 E(7, 'BSR',  '1011dddddddddddd', br=['dly', 'wpr'])
-E(7, 'JMP',  '0100nnnn00101011', a='n', br=['dly', 'ind'])
-E(7, 'JSR',  '0100nnnn00001011', a='n', br=['dly', 'ind', 'wpr'])
-E(7, 'RTS',  '0000000000001011', br=['dly', 'rts'])
+E(7, 'JMP',  '0100nnnn00101011', a='n', xc=['add'], br=['dly', 'ind'])
+E(7, 'JSR',  '0100nnnn00001011', a='n', xc=['add'], br=['dly', 'ind', 'wpr'])
+E(7, 'RTS',  '0000000000001011', xc=['add'], br=['dly', 'rts'])
 # BRAF / BSRF Rn: delayed branch to pc + 4 + Rn: the adder of X forms the target (operand a + the pc-relative immediate with displacement 0), the redirect takes it from there (`brf`: a late indirect branch)
 E(7, 'BRAF', '0000nnnn00100011', a='n', bimm=1, pcimm=1, xc=['add'], br=['dly', 'ind', 'brf'])
 E(7, 'BSRF', '0000nnnn00000011', a='n', bimm=1, pcimm=1, xc=['add'], br=['dly', 'ind', 'brf', 'wpr'])
@@ -153,6 +153,8 @@ E(19, 'LDCSR',  '0100nnnn00001110', b='n', xc=['mov'], wt=1, ts=[15, 18])
 E(19, 'STCSR',  '0000nnnn00000010', w='n', xc=['srrd'], rt=1)
 E(19, 'LDCLSR', '0100nnnn00000111', a='n', ld=1, sz=2, mod=1, xc=['add'], wt=1, ts=[15], serm=1)
 E(19, 'STCLSR', '0100nnnn00000011', a='n', st=1, sz=2, mod=1, mpre=1, imm='n4', bimm=1, xc=['add', 'csr'], rt=1)
+E(19, 'STCSGR', '0000nnnn00111010', b='F', w='n', xc=['mov'])                       # STC SGR,Rn / STC.L SGR,@-Rn: SGR is read as R15 (the value of R15 at the last exception, as long as the handler has not changed R15)
+E(19, 'STCLSGR', '0100nnnn00110010', a='n', c='F', st=1, sz=2, mod=1, mpre=1, imm='n4', bimm=1, xc=['add'])
 E(19, 'CLRS',   '0000000001001000', wt=1, ts=[16, 18, 19])
 E(19, 'SETS',   '0000000001011000', wt=1, ts=[17, 18, 19])
 E(19, 'LDCBK',  '0100nnnn1mmm1110', b='n', w='B', xc=['mov'])
@@ -165,7 +167,7 @@ E(20, 'TRAPA',  '11000011iiiiiiii', imm='zx8', trap=1)
 E(20, 'SLEEP',  '0000000000011011', st=1, sz=1, xc=['add', 'cop'])      # a store-like micro-op with size 1 (cop): replays itself until an interrupt can be taken (bu2_dc `slp`)
 E(20, 'LDTLB',  '0000000000111000')
 for _e in T:
-    if _e['name'] in ('RTE', 'SLEEP', 'LDTLB', 'LDCSR', 'STCSR', 'LDCLSR', 'STCLSR', 'LDCBK', 'STCBK', 'LDCLBK', 'STCLBK') or _e['name'][:3] in ('LDC', 'STC') and _e['name'][3:].lstrip('L') in ('SSR', 'SPC', 'VBR'):
+    if _e['name'] in ('RTE', 'SLEEP', 'LDTLB', 'LDCSR', 'STCSR', 'LDCLSR', 'STCLSR', 'LDCBK', 'STCBK', 'LDCLBK', 'STCLBK') or _e['name'][:3] in ('LDC', 'STC') and _e['name'][3:].lstrip('L') in ('SSR', 'SPC', 'VBR', 'SGR'):
         _e['priv'] = 1
     if _e['name'] in ('BT', 'BF', 'BTS', 'BFS', 'BRA', 'BSR', 'JMP', 'JSR', 'RTS', 'LDLPC', 'LDWPC', 'MOVA', 'TRAPA', 'RTE', 'LDCSR', 'LDCLSR', 'BRAF', 'BSRF'):
         _e['noslot'] = 1
@@ -225,6 +227,7 @@ for L in SYSX:
     for k in 'abc': G['s%s%s' % (k, L)] = sel(k, L)
     G['w' + L] = sel('w', L)
 for k in 'abc': G['s%sB' % k] = sel(k, 'B')
+for k in 'bc': G['s%sF' % k] = sel(k, 'F')
 G['wB'] = sel('w', 'B'); G['serm'] = [e['name'] for e in T if e.get('serm')]
 G['ldsame'] = [e['name'] for e in T if e.get('mod') and e.get('ld') and e.get('w') == 'n']
 G['priv'] = [e['name'] for e in T if e.get('priv')]; G['noslot'] = [e['name'] for e in T if e.get('noslot')]; G['trap'] = [e['name'] for e in T if e.get('trap')]; G['known'] = [e['name'] for e in T]
@@ -277,7 +280,7 @@ o.append("      b_pneq <= (p_ir[11:8] == p_ir[7:4]); b_ir <= p_ir; b_pc4 <= p_pc
 for t, regs in ORB: o.append('      %s <= %s;' % (t, ' | '.join(regs)))
 GR = {t: '(' + ' | '.join(regs) + ')' for t, regs in ORB}
 GP = {t: regs for t, regs in ORB}
-SPEC = {'a': {'p': 24, 'g': 25, 'S': 29, 'C': 30, 'V': 31}, 'b': {'p': 24, 'g': 25, 'q': 26, 'h': 27, 'S': 29, 'C': 30, 'V': 31}, 'c': {'p': 24, 'g': 25, 'q': 26, 'h': 27, 'S': 29, 'C': 30, 'V': 31}}
+SPEC = {'a': {'p': 24, 'g': 25, 'S': 29, 'C': 30, 'V': 31}, 'b': {'p': 24, 'g': 25, 'q': 26, 'h': 27, 'S': 29, 'C': 30, 'V': 31, 'F': 23}, 'c': {'p': 24, 'g': 25, 'q': 26, 'h': 27, 'S': 29, 'C': 30, 'V': 31, 'F': 23}}
 for _k, _d in SPEC.items():
     _bits = []
     for _i in range(5):

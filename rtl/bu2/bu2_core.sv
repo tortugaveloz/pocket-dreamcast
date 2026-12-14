@@ -60,11 +60,11 @@ module bu2_core
     irq_ack <= exc_ev & (m4_fc == 3'd6);
     exc_q <= exc_ev;
     if (wb_vbr) vbr_q <= wb_wd;
-    if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; end
+    if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : ((m4_fc == 3'd4) | (m4_fc == 3'd7)) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; end
     fcq <= m4_fc; t8q <= m4_t8;
     if (exc_q & fcq[2] & ~(fcq[1] & ~fcq[0])) tea <= m5_addr;                    // (TEA and TRA one clock later from registered copies: the event cone is not an enable of 40 flops)
     if (exc_q & (fcq == 3'd3)) tra <= t8q;
-    if (exc_spc) spc_cap <= ((m4_fc == 3'd3) | ((m4_fc == 3'd6) & m4_sl)) ? m4_rpc2_c : m4_rpc;
+    if (exc_spc) spc_cap <= ((m4_fc == 3'd3) | ((m4_fc == 3'd6) & m4_sl)) ? m4_rpc2_c : (m4_fc == 3'd7) ? m4_addr : m4_rpc;
     if (exc_ssr) ssr_cap <= sr_img;
     if (rst_c[0]) begin vbr_q <= 32'd0; inj_c <= 4'd0; expevt <= 12'h020; end
     else begin
@@ -88,7 +88,7 @@ module bu2_core
     end
   end
 `ifdef BU2_TOPDBG
-  integer cyc2 = 0; always @(posedge clk) begin cyc2 <= cyc2 + 1; if (flip_d | oc_flip) $display("FLIP %0d flip_d=%b oc_flip=%b ep_d=%b", cyc2, flip_d, oc_flip, ep_d); if (m3_oci) $display("M3OCI %0d", cyc2); if (ser_ev) $display("SER %0d", cyc2); end
+  logic md_d; integer cyc2 = 0; always @(posedge clk) begin cyc2 <= cyc2 + 1; if (flip_d | oc_flip) $display("FLIP %0d flip_d=%b oc_flip=%b ep_d=%b", cyc2, flip_d, oc_flip, ep_d); if (m3_oci) $display("M3OCI %0d", cyc2); md_d <= sr_md; if (md_d != sr_md) $display("MD %0d -> %b ser=%b exc=%b", cyc2, sr_md, m4_ser, exc_ev); if (m5_ret) $display("RET %0d %h", cyc2, m5_pc); if (br_ev) $display("BREV %0d", cyc2); if (miss_d[0]) $display("MISS %0d ld=%b", cyc2, m3_missc[0]); if (rr.x_ind) $display("XIND %0d opa=%08x opb=%08x", cyc2, opa, opb); if (wb_we & (wb_wi == 5'd29)) $display("WB29 %0d %08x", cyc2, wb_wd); if (inj_we) $display("INJ %0d wi=%0d wd=%08x", cyc2, inj_wi, inj_wd); if (tf.wsr3) $display("WSR3 %0d data=%08x sq=%b fv=%b", cyc2, m4_wd, sq, m4_fv); if (exc_ev) $display("EXC %0d fc=%0d addr=%08x", cyc2, m4_fc, m4_addr); if (dc.m1_ld & dc.m1_addr_in[31]) $display("LD31 %0d md=%b a=%08x ae=%b", cyc2, sr_md, dc.m1_addr_in, dc.ae); if (dc.ae_r | dc.ae_w) $display("AE %0d r=%b w=%b md=%b a=%08x", cyc2, dc.ae_r, dc.ae_w, sr_md, dc.m1_addr_in); if (ser_ev) $display("SER %0d", cyc2); end
 `endif
   assign ext_v_c = ext_v | swp_p; assign ext_all_c = ext_all | swp_p; assign ext_ack = ext_ack_f; wire sw_busy = swp_p | dc_busy | isw_busy;
   assign o_expevt = expevt; assign o_intevt = intevt; assign o_tra = tra; assign o_tea = tea;

@@ -71,6 +71,7 @@ module bu2_rr
   logic        sx_w, s1_w, s2_w, s3_w, s4_w, sxl, s1l, s2l; logic [4:0] sx_i, s1_i, s2_i, s3_i, s4_i;   // every writer is written to the register file at the end of M4 (program order, one port)
   (* dont_merge, preserve *) logic [7:0] sc; (* dont_merge, preserve *) logic [3:0] sc_s;      // sc_s: a private copy of the stall for the operand bypass state
   assign stall_c = sc;
+  logic br_q;                                                                 // the branch event is raised (registered decision of M4): the micro-ops that issue in this clock are behind the branch and wrong
   wire         issue = d_v & ~stall_q & ~flush_i & ~flush_x & ~sq;        // (a flushed micro-op in RR has no effect)
   always_ff @(posedge clk) begin
     if (rst) begin sx_ws <= 1'b0; sx_wl <= 1'b0; s1_ws <= 1'b0; s1_wl <= 1'b0; s2_ws <= 1'b0; s2_wl <= 1'b0; end else begin sx_ws <= issue & d_ws; sx_wl <= issue & d_wl; s1_ws <= sx_ws; s1_wl <= sx_wl; s2_ws <= s1_ws; s2_wl <= s1_wl; end
@@ -128,7 +129,7 @@ module bu2_rr
   // ---- branches: a relative one (and RTS) is resolved at RR (T is final there: the T hazard has waited), a register-indirect one (JMP / JSR) at X (its target is operand a).
   //      A taken branch without delay slot redirects at once; one with a delay slot redirects when the slot issues. The redirect is a register (three copies): the micro-ops behind
   //      the branch (and behind its slot) are killed by it (flush) in the clock after.
-  logic slot_pend, x_ind, x_brf, xb1, bsel; logic [31:0] redir_pc_m;      // BRAF / BSRF: the target (the adder of X, valid in M1) is captured in redir_pc_m; bsel: the pending target is there
+  logic m1_ai; logic slot_pend, x_ind, x_brf, xb1, bsel; logic [31:0] redir_pc_m;      // BRAF / BSRF: the target (the adder of X, valid in M1) is captured in redir_pc_m; bsel: the pending target is there
   // conditional relative branches do not wait for T: they are speculated in the direction of the prediction (taken = the branch target buffer predicted it: d_pt on BT / BF, d_spec on BT/S / BF/S) and verified at M4,
   // where T is final (br_ev: a wrong direction squashes behind the branch / its slot and refetches the right path)
   wire  cb_nd   = d_nbt | d_nbf, cb_d = d_dbt | d_dbf;
@@ -157,7 +158,8 @@ module bu2_rr
     else begin
       rvc <= {4{fire | fire_ft | sqv}}; rvx <= {2{rvc[3]}};
       if (fire0 | flush | sq) slot_pend <= 1'b0; else if (issue & ((d_dun) | (cb_d & d_spec)) | x_ind) slot_pend <= 1'b1;
-      x_ind <= issue & d_br & d_ind & ~sq; x_brf <= issue & d_br & d_brf & ~sq; xb1 <= x_brf; if (rvc[3] | flush | sq) bsel <= 1'b0; else if (x_brf) bsel <= 1'b1;
+      // (an indirect branch that issues in the clock of a branch event (br_q) is on the wrong path: no redirect from it)
+      x_ind <= issue & d_br & d_ind & ~sq & ~br_q; x_brf <= issue & d_br & d_brf & ~sq; xb1 <= x_brf; if (rvc[3] | flush | sq) bsel <= 1'b0; else if (x_brf) bsel <= 1'b1;
       if (fire0 | flush | sq) begin ictx <= 1'b0; ictv <= 1'b0; end else if (issue & d_br & d_ind) begin ictx <= 1'b1; ictv <= ~busyb[tg] & ~d_brf; end
       if (fire0 | flush | sq) slot_rel <= 1'b0; else if (issue & ((d_dun) | (cb_d & d_spec))) slot_rel <= 1'b1;
     end
@@ -233,7 +235,7 @@ module bu2_rr
   logic pend_mis, pend_spec; logic [31:0] pend_tgt;
   wire  ev_nd   = m4_mis & ~m4_dly, slot_ev = pend_mis & m4_isl;
   wire  br_c0   = (ev_nd | slot_ev | ind_ev) & nsq;                                        // the decision of M4, registered: the event is raised one clock later (br_ev), the micro-ops behind are dropped from that clock on (the caller adds br_ev to the kill window)
-  logic br_q, br_tgq, br_ndq, br_iq0, br_iq1, qA, qB, qF, qI0, qI1;
+  logic br_tgq, br_ndq, br_iq0, br_iq1, qA, qB, qF, qI0, qI1;
   wire fvn = ~sqp[0] & ~sqx[0] & ~br_q & (m3_fc != 3'd0); (* dont_merge, preserve *) logic qV, qS, qD; logic [31:0] br_ftq, br_tgaq, br_tgbq, br_epcq; logic br_spq;      // qV qS qD: one-hot selects of rp5 (registers: the vector, the next instruction, the micro-op itself)
   always_ff @(posedge clk) begin
     br_q <= br_c0 & ~rst; br_tgq <= ev_nd ? ~m4_spec : ~pend_spec; br_ndq <= ev_nd;
@@ -258,7 +260,8 @@ module bu2_rr
   wire [2:0] fcode = (slot_is & (d_flt | d_nsl | d_trap)) ? 3'd2 : d_flt ? 3'd1 : d_trap ? 3'd3 : (irq_ok & ~slot_is) ? 3'd6 : 3'd0;       // 6: an interrupt is taken instead of this micro-op (it is executed again after the RTE)
   always_ff @(posedge clk) begin
     x_fc <= (issue & ~d_sec) ? fcode : 3'd0; x_t8 <= d_t8;
-    m1_fc <= x_fc; m2_fc <= (m1_fc != 3'd0) ? m1_fc : ae_r ? 3'd4 : ae_w ? 3'd5 : 3'd0; m3_fc <= m2_fc; m4_fc <= m3_fc; m1_t8 <= x_t8; m2_t8 <= m1_t8; m3_t8 <= m2_t8; m4_t8 <= m3_t8;
+    // (fault code 7: instruction address error = an indirect branch to an odd address; the branch is the faulting micro-op, SPC = TEA = the target)
+    m1_fc <= x_fc; m1_ai <= x_ind & ~x_brf & opa[0]; m2_fc <= (m1_fc != 3'd0) ? m1_fc : ae_r ? 3'd4 : ae_w ? 3'd5 : m1_ai ? 3'd7 : 3'd0; m3_fc <= m2_fc; m4_fc <= m3_fc; m1_t8 <= x_t8; m2_t8 <= m1_t8; m3_t8 <= m2_t8; m4_t8 <= m3_t8;
     m4_fv <= ~sqp[0] & ~sqx[0] & ~br_q & (m3_fc != 3'd0);
   end
   // ---- T: x_wt / x_ts go to bu2_tflag (select and update in M1)
