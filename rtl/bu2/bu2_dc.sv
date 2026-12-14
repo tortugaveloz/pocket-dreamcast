@@ -85,7 +85,7 @@ module bu2_dc (
   wire sl_d = m3_cop & (m3_sz == 2'd1) & ~irq_ok & ~sq;        // SLEEP: replays itself until an interrupt can be taken
   wire rf_d = (m3_oci | m3_ici) & sw_busy & ~sq;                // a second epoch flip before the sweep of the first is done: the CCR store replays
   logic m3_aa; assign m2_ccrx = m3_oci | m3_ici;
-  logic m2_uc, m3_uc, m3_tm, m4_uc_q, tok, m2_us, m3_us; logic [11:0] tk_i;
+  logic m2_uc, m3_uc, m3_tm, m4_uc_q, m4_ucp, tok, m2_us, m3_us; logic [11:0] tk_i;
   wire v_t = tq[15] & (tq[16] == ep_d);
   wire v_ld = m3_uc ? m3_tm : v_t;
   assign hp_d[0] = {(tq[14] == ta[14]) & (tq[1:0] == ta[1:0]), (tq[13:11] == ta[13:11]), (tq[10:8] == ta[10:8]), (tq[7:5] == ta[7:5]), (tq[4:2] == ta[4:2]), v_t & ~m3_us};
@@ -128,8 +128,9 @@ module bu2_dc (
     // CCR (0xFF00001C) with OCI / ICI (serializes, flips the epoch of the cache at M4)
     m3_aa <= m2_st & ~m2_cop & (m2_addr[31:24] == 8'hF4); m3_oci <= m2_st & ~m2_cop & (m2_addr == 32'hFF00001C) & m2_wd[3]; m3_ici <= m2_st & ~m2_cop & (m2_addr == 32'hFF00001C) & m2_wd[11]; m4_oci <= m3_oci; m4_ici <= m3_ici;
     m3_uc <= m2_uc; m4_uc_q <= m3_uc & ~sq;
-    m3_tm <= tok & ~(m3_uc & m3_tm) & (m2_addr[13:2] == tk_i);      // (the micro-op in M3 consumes the token at the end of this clock: the one behind it does not see it)
-    tok <= uc_done | (tok & ~tok_clr & ~(m3_uc & m3_tm & ~sq));
+    m3_tm <= tok & ~(m3_uc & m3_tm) & ~m4_ucp & (m2_addr[13:2] == tk_i);      // (the loads behind a passing load do not see the token: it is consumed by the passing one)
+    m4_ucp <= m3_uc & m3_tm & ~sq;                                               // a load of the token passes (M4)
+    tok <= uc_done | (tok & ~tok_clr & ~(m4_ucp & ~sq));                        // consumed at M4 only when the passing load is not squashed by an older event (a squashed one replays and finds the token again)
     if (uc_done) tk_i <= uc_i;
     stb_q <= m4_st;                                                           // the array write port may be used by a store in M5 (conservative: any store of M4)
   end
@@ -173,6 +174,6 @@ module bu2_dc (
     st_v <= m3_st & ~sq; st_cop <= (m3_cop & ~(m3_sz[1] & m3_sz[0])) | m3_aa; st_addr <= m3_addr; st_data <= m3_wd; st_size <= m3_sz;           // (st_cop: OCBI / OCBP write nothing to the bus; PREF (size 3) goes to the write buffer: the burst request of the store queues)
   end
 `ifdef BU2_TOPDBG
-  integer cyc3 = 0; always @(posedge clk) begin cyc3 <= cyc3 + 1; if (m3_ld & ~sq & cyc3 > 700 & cyc3 < 900) $display("LD3 %0d addr %08x tq %05x ep %b hp %b uc %b", cyc3, m3_addr, tq, ep_d, hp_d[1], m3_uc); end
+  integer cyc3 = 0; always @(posedge clk) begin cyc3 <= cyc3 + 1; if (m3_uc | uc_done | tok_clr & tok) $display("UC %0d m3uc=%b tm=%b tok=%b done=%b clr=%b tk_i=%h m2a=%h hp=%b tq=%05x ta=%h sq=%b", cyc3, m3_uc, m3_tm, tok, uc_done, tok_clr, tk_i, m2_addr[13:2], hp_d[1], tq, m3_addr[28:14], sq); end
 `endif
 endmodule

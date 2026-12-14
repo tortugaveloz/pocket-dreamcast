@@ -48,6 +48,9 @@ module bu2_core
   // exceptions: a faulting micro-op in M4 (illegal / privileged instruction, TRAPA, illegal in a delay slot): squash behind it like behind a load that missed, set SR (MD RB BL),
   // refetch at VBR + 0x100 and enter SPC / SSR through two synthetic micro-ops (decoder injection) once the front is flushed
   wire exc_ev = m4_fv & ~sqk[0];
+  (* keep *) wire exc_tea = m4_fv & ~sqk[0] & m4_fc[2] & ~(m4_fc[1] & ~m4_fc[0]);      // (private enable cones of the three 32-bit capture registers: each with its own copy of the kill window)
+  (* keep *) wire exc_spc = ~sqk[1] & m4_fv;
+  (* keep *) wire exc_ssr = m4_fv & ~sqk[2];
   logic [4:0] vlo, vlo6; logic [19:0] vup, vup1; logic [7:0] vrest; logic [11:0] expevt; logic [7:0] tra; logic [31:0] spc_cap, ssr_cap; logic [3:0] inj_c; logic inj_s3, inj_s2; logic inj_we; logic [4:0] inj_wi; logic [31:0] inj_wd; logic exc_q;
   always_ff @(posedge clk) begin
     vlo <= {1'b0, vbr_q[11:8]} + 5'd1; vlo6 <= {1'b0, vbr_q[11:8]} + 5'd6; vup <= vbr_q[31:12]; vup1 <= vbr_q[31:12] + 20'd1; vrest <= vbr_q[7:0];
@@ -56,7 +59,10 @@ module bu2_core
     irq_ack <= exc_ev & (m4_fc == 3'd6);
     exc_q <= exc_ev;
     if (wb_vbr) vbr_q <= wb_wd;
-    if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd3) tra <= m4_t8; if (m4_fc[2] && m4_fc != 3'd6) tea <= m4_addr; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; spc_cap <= ((m4_fc == 3'd3) | ((m4_fc == 3'd6) & m4_sl)) ? m4_rpc2_c : m4_rpc; ssr_cap <= sr_img; end
+    if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd3) tra <= m4_t8; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; end
+    if (exc_tea) tea <= m4_addr;
+    if (exc_spc) spc_cap <= ((m4_fc == 3'd3) | ((m4_fc == 3'd6) & m4_sl)) ? m4_rpc2_c : m4_rpc;
+    if (exc_ssr) ssr_cap <= sr_img;
     if (rst_c[0]) begin vbr_q <= 32'd0; inj_c <= 4'd0; expevt <= 12'h020; end
     else begin
       if (exc_q) inj_c <= 4'd8; else if (inj_c != 4'd0) inj_c <= inj_c - 4'd1;       // (SPC and SSR are written into the register file by the exception FSM when the pipeline is drained: no micro-ops are injected)
