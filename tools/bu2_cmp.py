@@ -149,7 +149,7 @@ def gen7(R, n, step):
             return [('w', R.choice([0x300D, 0x3005, 0x0007, 0x200F]) | n_ << 8 | m_ << 4), ('w', 0x001A | d_ << 8), ('w', 0x000A | R.randrange(8) << 8)]
         return [('w', w[k])]
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['mac2'] * 4 if step >= 21 else []) + (['ill'] * 3 + ['adr'] * 3 if step >= 20 and EXMODE[0] == 0 else []) + (['trapa'] * 3 if step >= 20 and EXMODE[0] == 1 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall'])
+        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['mac2'] * 4 if step >= 21 else []) + (['ill'] * 3 + ['adr'] * 3 if step >= 20 and EXMODE[0] == 0 else []) + (['trapa'] * 3 if step >= 20 and EXMODE[0] == 1 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall', 'braf', 'bsrf'])
         if k == 'alu': items += alu(R.randrange(1, 6))
         elif k == 'st': items += storeop()
         elif k == 'ld': items += loadop()
@@ -186,11 +186,15 @@ def gen7(R, n, step):
             L = lab(); items += [('addr', 13, L), ('w', 0x402B | 13 << 8)] + alu(1) + alu(R.randrange(0, 4)) + [('lab', L)]
         elif k == 'jcall' and subs:
             items += [('addr', 13, R.choice(subs[-12:])), ('w', 0x400B | 13 << 8)] + alu(1)
+        elif k == 'braf':
+            L = lab(); items += [('addrr', 13, L), ('w', 0x0023 | 13 << 8)] + alu(1) + alu(R.randrange(0, 4)) + [('lab', L)]
+        elif k == 'bsrf' and subs:
+            items += [('addrr', 13, R.choice(subs[-12:])), ('w', 0x0003 | 13 << 8)] + alu(1)
     # layout
     pos = {}; i = 0
     for it in items:
         if it[0] == 'lab': pos[it[1]] = i
-        elif it[0] == 'addr': i += 6
+        elif it[0] in ('addr', 'addrr'): i += 6
         else: i += 1
     code = []; i = 0
     for it in items:
@@ -200,10 +204,13 @@ def gen7(R, n, step):
             lim = 0x800 if it[1] >= 0xA000 else 0x80
             assert -lim <= d < lim, 'branch out of range'
             code.append(it[1] | (d & (0xFFF if it[1] >= 0xA000 else 0xFF))); i += 1
-        elif it[0] == 'addr':
-            v = 2 * pos[it[2]]; a, b = divmod(v, 256)
+        elif it[0] in ('addr', 'addrr'):
+            v = 2 * pos[it[2]] if it[0] == 'addr' else 2 * pos[it[2]] - 2 * (i + 6) - 4; a, b = divmod(v, 256)
             if b >= 128: a += 1; b -= 256
             rn = it[1]
+            if it[0] == 'addrr':
+                assert -128 <= a < 128
+                code += [0xE000 | rn << 8 | (a & 255), 0x4018 | rn << 8, 0x7000 | rn << 8 | (b & 255), 0x0009, 0x0009, 0x0009]; i += 6; continue
             code += [0xE000 | rn << 8 | 0x40, 0x4028 | rn << 8, 0xE000 | 14 << 8 | a, 0x4018 | 14 << 8, 0x300C | rn << 8 | 14 << 4, 0x7000 | rn << 8 | (b & 255)]; i += 6
     return code
 def phys2arch(i): return i - 8 if 8 <= i < 16 else i - 8 if 16 <= i < 24 else None   # bank 1: R0-R7 = 8..15, R8-R15 = 16..23

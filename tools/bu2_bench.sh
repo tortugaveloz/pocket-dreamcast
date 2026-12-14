@@ -4,7 +4,7 @@
 T=$(cd "$(dirname "$0")/.." && pwd)
 W=${DC_SCRATCH:-/tmp/pocket-dreamcast}/bu2bench; mkdir -p $W
 SIM=${SIM:-$T/sim/bu2/b_core/Vbu2_core}
-declare -A IPI=( [alu_dep]=7 [alu_ind]=7 [loop]=3 [memcpy_s]=7 [sumload_s]=5 [calls_s]=8 )
+declare -A IPI=( [alu_dep]=7 [alu_ind]=7 [loop]=3 [memcpy_s]=7 [sumload_s]=5 [calls_s]=8 [calls_b]=9 [calls_i]=9 )
 printf "%-10s %10s %8s %8s\n" kernel cyc/iter instr/it CPI
 for src in $T/sim/bu2/bench/*.S; do
   n=$(basename $src .S); [ $n = inc ] && continue
