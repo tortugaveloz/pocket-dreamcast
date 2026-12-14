@@ -84,7 +84,7 @@ module bu2_dc (
   wire oc_d = ((m3_cop & (m3_sz == 2'd0)) | m3_aa) & v_t & ~sq;         // OCBI / OCBP: the line of the index is valid: invalidate it (event + request to the fill FSM)
   wire sl_d = m3_cop & (m3_sz == 2'd1) & ~irq_ok & ~sq;        // SLEEP: replays itself until an interrupt can be taken
   wire rf_d = (m3_oci | m3_ici) & sw_busy & ~sq;                // a second epoch flip before the sweep of the first is done: the CCR store replays
-  logic m3_aa; assign m2_ccrx = m3_oci | m3_ici;
+  logic a2_hi, a2_lo, a2_f4; logic m3_aa; assign m2_ccrx = m3_oci | m3_ici;
   logic m2_uc, m3_uc, m3_tm, m4_uc_q, m4_ucp, tok, m2_us, m3_us; logic [11:0] tk_i;
   wire v_t = tq[15] & (tq[16] == ep_d);
   wire v_ld = m3_uc ? m3_tm : v_t;
@@ -126,7 +126,8 @@ module bu2_dc (
     m2_us <= m1_st & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111)); m3_us <= m2_us;       // (a store to P2 / P4 does not update a cached line)
     // stores found by their address in M2 (from the registers of M2, not from the adder's result register): the address array of the operand cache (0xF4000000 + 32 * entry: invalidates the line of its index, the same micro-op as OCBI),
     // CCR (0xFF00001C) with OCI / ICI (serializes, flips the epoch of the cache at M4)
-    m3_aa <= m2_st & ~m2_cop & (m2_addr[31:24] == 8'hF4); m3_oci <= m2_st & ~m2_cop & (m2_addr == 32'hFF00001C) & m2_wd[3]; m3_ici <= m2_st & ~m2_cop & (m2_addr == 32'hFF00001C) & m2_wd[11]; m4_oci <= m3_oci; m4_ici <= m3_ici;
+    a2_hi <= (m1_addr_in[31:16] == 16'hFF00); a2_lo <= (m1_addr_in[15:0] == 16'h001C); a2_f4 <= (m1_addr_in[31:24] == 8'hF4);       // (the address compares in two steps: M1 -> M2 partial flags, M2 -> M3 the flag with the store and the data bit)
+    m3_aa <= m2_st & ~m2_cop & a2_f4; m3_oci <= m2_st & ~m2_cop & a2_hi & a2_lo & m2_wd[3]; m3_ici <= m2_st & ~m2_cop & a2_hi & a2_lo & m2_wd[11]; m4_oci <= m3_oci; m4_ici <= m3_ici;
     m3_uc <= m2_uc; m4_uc_q <= m3_uc & ~sq;
     m3_tm <= tok & ~(m3_uc & m3_tm) & ~m4_ucp & (m2_addr[13:2] == tk_i);      // (the loads behind a passing load do not see the token: it is consumed by the passing one)
     m4_ucp <= m3_uc & m3_tm & ~sq;                                               // a load of the token passes (M4)
