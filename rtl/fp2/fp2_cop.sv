@@ -226,7 +226,7 @@ module fp2_cop (
     g_kind <= d2_fma ? 2'd1 : d2_flt ? 2'd2 : 2'd0;
     g_fmaop <= (d2_fop == F_ADD) ? 2'd0 : (d2_fop == F_SUB) ? 2'd1 : (d2_fop == F_MUL) ? 2'd2 : 2'd3;
     g_ftrc <= (d2_fop == F_FTRC);
-    g_x <= i_iss & ~((d2_fc == 3'd1) | ((d2_fc == 3'd2) & ~pser)); g_xc <= i_iss & ~((d2_fc == 3'd1) | ((d2_fc == 3'd2) & ~pser)); g_xm <= i_iss & ~((d2_fc == 3'd1) | ((d2_fc == 3'd2) & ~pser));
+    g_x <= i_iss & ~((d2_fc == 3'd1) | ((d2_fc == 3'd2) & ~pser)); g_xc <= 1'b0; g_xm <= 1'b0;
     g_sf <= (d2_fc == 3'd2) & ~pser & d2_fma;
     g_sm <= (d2_fc == 3'd2) & ~pser & d2_flt;
     g_ov <= d2_ov;

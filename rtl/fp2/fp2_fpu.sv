@@ -263,9 +263,9 @@ module fp2_fpu #(
     else            cv2f = {c[34], ~c[30], c[29:23], c[22:0]};
   endfunction
   always_ff @(posedge clk) begin
-    if (!g_x) for (int i = 0; i < 4; i++) qr[i] <= q[i];
-    if (!g_xc) for (int i = 0; i < 4; i++) qc[i] <= q[i];
-    if (!g_xm) begin cm_al <= pr_cm ? q[1] : 32'd0; cm_bh <= pr_cm ? q[2] : q[1]; cm_bl <= pr_cm ? q[3] : 32'd0; end                       // (held while an exclusive operation is in E; a flushed one holds it a clock too many: harmless)
+    // (no hold: the issue register keeps its fields for two clocks after an issue and nothing else writes the register file while an exclusive operation is in flight, so the read of the next clock gives the same operands)
+    for (int i = 0; i < 4; i++) begin qr[i] <= q[i]; qc[i] <= q[i]; end
+    begin cm_al <= pr_cm ? q[1] : 32'd0; cm_bh <= pr_cm ? q[2] : q[1]; cm_bl <= pr_cm ? q[3] : 32'd0; end                       // (held while an exclusive operation is in E; a flushed one holds it a clock too many: harmless)
     cv1n <= cv1f({qc[0], qc[1]}); cv1m <= cv1f({qc[2], qc[3]});
     cvn <= cv2f(cv1n); cvm <= cv2f(cv1m);
     if (oh[S_CVB]) begin qr[0] <= cvn; qr[1] <= cvm; end

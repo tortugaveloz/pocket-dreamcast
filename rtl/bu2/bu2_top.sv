@@ -80,9 +80,25 @@ module bu2_top #(
   // stage 2 is empty (so the flags see the on-chip registers as the previous write left them).  Reads from the bus wait until both stages are empty (the core's fill waits for its buffer only).
   logic        s1_v; logic [31:0] s1_a, s1_d; logic [1:0] s1_s;
   assign core_wr_ready = ~s1_v;
-  logic        f_cmd, f_sfp, f_sq, f_pg, f_oc, f_p4, f_ora, f_pref, f_loc, f_lp, f_bus, f_ccrw; logic [3:0] f_bem; logic [31:0] f_d32; logic [10:0] f_oi; logic [31:0] f_ccr_q;
-  wire         s1_mv = s1_v & ~k_wr_req;
+  logic        f_cmd, f_sfp, f_sq, f_pg, f_oc, f_p4, f_ora, f_pref, f_loc, f_lp, f_bus, f_ccrw, f_sqw; logic [3:0] f_bem; logic [31:0] f_d32; logic [10:0] f_oi; logic [15:0] f_wsel;
+  // the decode of stage 1 is formed every clock into registers (s1f_*: independent of the on-chip registers), and copied with the CCR-dependent terms when the write moves to stage 2
+  logic        s1f_cmd, s1f_sfp, s1f_sq, s1f_pg, s1f_p4m, s1f_oraa, s1f_pref, s1f_ccr; logic [3:0] s1f_bem; logic [31:0] s1f_d32; logic [15:0] s1f_wsel; logic s1_rdy;
   always_ff @(posedge clk) begin
+    s1f_cmd  <= FPU & (s1_a[31:18] == 14'h38FC) & (s1_s == 2'd2);
+    s1f_sfp  <= FPU & (s1_s == 2'd3) & s1_d[31];
+    s1f_sq   <= (s1_a[31:26] == 6'b111000);
+    s1f_pg   <= (s1_a[31:16] == 16'hFF00);
+    s1f_p4m  <= (s1_a[31:29] == 3'b111) & ~(s1_a[31:23] == 9'h1FF);
+    s1f_oraa <= (s1_a[31:26] == 6'b011111);
+    s1f_pref <= (s1_s == 2'd3) & ~(FPU & s1_d[31]);
+    s1f_ccr  <= (s1_a[31:16] == 16'hFF00) & (s1_s == 2'd2);
+    s1f_bem  <= (s1_s == 2'd0) ? (4'b0001 << s1_a[1:0]) : (s1_s == 2'd1) ? (4'b0011 << s1_a[1:0]) : 4'b1111;
+    s1f_d32  <= s1_d << (8 * s1_a[1:0]);
+    s1f_wsel <= 16'd1 << s1_a[5:2];
+  end
+  wire         s1_mv = s1_rdy & ~k_wr_req;
+  always_ff @(posedge clk) begin
+    s1_rdy <= s1_v & ~s1_mv & ~rst;
     if (rst) begin s1_v <= 1'b0; k_wr_req <= 1'b0; end
     else begin
       if (core_wr_req & ~s1_v) s1_v <= 1'b1; else if (s1_mv) s1_v <= 1'b0;
@@ -91,23 +107,18 @@ module bu2_top #(
     if (core_wr_req & ~s1_v) begin s1_a <= core_wr_addr; s1_d <= core_wr_data; s1_s <= core_wr_size; end
     if (s1_mv) begin
       c_wr_addr <= s1_a; k_wr_data <= s1_d; k_wr_size <= s1_s;
-      f_cmd  <= FPU & (s1_a[31:18] == 14'h38FC) & (s1_s == 2'd2);
-      f_sfp  <= FPU & (s1_s == 2'd3) & s1_d[31];
-      f_sq   <= (s1_a[31:26] == 6'b111000);
-      f_pg   <= (s1_a[31:16] == 16'hFF00);
-      f_oc   <= (s1_a[31:23] == 9'h1FF);
-      f_p4   <= (s1_a[31:29] == 3'b111);
-      f_ora  <= (s1_a[31:26] == 6'b011111) & ccr[5];
-      f_pref <= (s1_s == 2'd3) & ~(FPU & s1_d[31]);
-      f_loc  <= ((s1_a[31:29] == 3'b111) & ~(s1_a[31:23] == 9'h1FF)) | ((s1_a[31:26] == 6'b011111) & ccr[5]);
-      f_lp   <= ((s1_a[31:29] == 3'b111) & ~(s1_a[31:23] == 9'h1FF)) | ((s1_a[31:26] == 6'b011111) & ccr[5]) | ((s1_s == 2'd3) & ~(FPU & s1_d[31]));
-      f_bus  <= ~(FPU & (s1_a[31:18] == 14'h38FC) & (s1_s == 2'd2)) & ~(((s1_a[31:29] == 3'b111) & ~(s1_a[31:23] == 9'h1FF)) | ((s1_a[31:26] == 6'b011111) & ccr[5])) & ~((s1_s == 2'd3) & ~(FPU & s1_d[31]));
-      f_ccrw <= (s1_a[31:16] == 16'hFF00) & (s1_s == 2'd2);
-      f_bem  <= (s1_s == 2'd0) ? (4'b0001 << s1_a[1:0]) : (s1_s == 2'd1) ? (4'b0011 << s1_a[1:0]) : 4'b1111;
-      f_d32  <= s1_d << (8 * s1_a[1:0]);
+      f_cmd <= s1f_cmd; f_sfp <= s1f_sfp; f_sq <= s1f_sq; f_pg <= s1f_pg; f_pref <= s1f_pref; f_ccrw <= s1f_ccr; f_bem <= s1f_bem; f_d32 <= s1f_d32; f_wsel <= s1f_wsel;
+      f_oc <= 1'b0; f_p4 <= s1f_p4m;
+      f_ora  <= s1f_oraa & ccr[5];
+      f_loc  <= s1f_p4m | (s1f_oraa & ccr[5]);
+      f_lp   <= s1f_p4m | (s1f_oraa & ccr[5]) | s1f_pref;
+      f_bus  <= ~s1f_cmd & ~s1f_p4m & ~(s1f_oraa & ccr[5]) & ~s1f_pref;
+      f_sqw  <= s1f_sq & ~s1f_pref;
       f_oi   <= {ccr[7] ? s1_a[25] : s1_a[13], s1_a[11:2]};
     end
   end
+  logic wr_idle;                                                                    // no write of the core is in the write stages or being offered (a register)
+  always_ff @(posedge clk) wr_idle <= ~s1_v & ~k_wr_req & ~core_wr_req & ~s1_mv & ~rst;
   // ---------------------------------------------------------------- the FPU: commands (stores of the window 0xE3FC0000 | opcode << 2), FP store data (size 3 entries with data[31] = 1), FP reads (uncached loads of the window)
   logic        cw_v, cw_ready, sw_have, sw_ack, fx_pend, fx_have, fpe_v; logic [31:0] sw_data, fx_data; logic [15:0] fx_irq;
   wire  w_cmd = f_cmd;
@@ -142,7 +153,7 @@ module bu2_top #(
   assign dd_ready = ~da_v;                                                            // (a register: one request at a time, taken in the clock the core presents it)
   logic        dq_v, dq_single, dq_fx, dq_loc, dq_ora, dq_pg, dq_rd; logic [31:0] dq_addr; logic [10:0] dq_oi;
   wire         da_mv = da_v & ~dq_v;
-  wire         dd_ok = ~s1_v & ~k_wr_req;                                             // the core's earlier writes have all left the write stages
+  wire         dd_ok = wr_idle;                                                       // the core's earlier writes have all left the write stages
   logic        loc_p, loc_ora; logic [31:0] loc_d;
   logic [31:0] creg_rd;
   always_comb begin
@@ -244,7 +255,9 @@ module bu2_top #(
   logic [31:0] sq_m [0:15];
   wire [3:0] w_bem = f_bem;
   wire [31:0] w_d32 = w_sfp ? sw_data : f_d32;                                       // (an FP store's data comes from the FPU)
-  wire  sq_wr = k_wr_req & ~w_cmd & (~w_sfp | sw_have) & w_sq & ~w_pref & ~sq_busy;
+  wire  sq_go = k_wr_req & f_sqw & ~sq_busy & (~w_sfp | sw_have);
+  logic sqw_v; logic [15:0] sqw_sel; logic [3:0] sqw_be; logic [31:0] sqw_d;              // (the store queue word written one clock after the write is consumed)
+  always_ff @(posedge clk) begin sqw_v <= sq_go & ~rst; sqw_sel <= f_wsel; sqw_be <= w_bem; sqw_d <= w_d32; end
   wire [10:0] w_oi = f_oi;
   always_ff @(posedge clk) begin
     if (c_wr_req & c_wr_ready & w_ora & ~w_pref) begin
@@ -253,7 +266,7 @@ module bu2_top #(
     end
   end
   always_ff @(posedge clk) begin
-    if (sq_wr) for (int b = 0; b < 4; b++) if (w_bem[b]) sq_m[{c_wr_addr[5], c_wr_addr[4:2]}][8*b +: 8] <= w_d32[8*b +: 8];
+    if (sqw_v) for (int k = 0; k < 16; k++) if (sqw_sel[k]) for (int b = 0; b < 4; b++) if (sqw_be[b]) sq_m[k][8*b +: 8] <= sqw_d[8*b +: 8];
   end
   assign wr_req   = sq_busy | (k_wr_req & f_bus & (~w_sfp | sw_have));
   assign wr_addr  = sq_busy ? {sq_dest, sq_kk, 3'b000} : {c_wr_addr[28:3], 3'b000};
