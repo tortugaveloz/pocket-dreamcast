@@ -128,7 +128,7 @@ module bu2_rr
   // ---- branches: a relative one (and RTS) is resolved at RR (T is final there: the T hazard has waited), a register-indirect one (JMP / JSR) at X (its target is operand a).
   //      A taken branch without delay slot redirects at once; one with a delay slot redirects when the slot issues. The redirect is a register (three copies): the micro-ops behind
   //      the branch (and behind its slot) are killed by it (flush) in the clock after.
-  logic slot_pend, x_ind, x_brf, xb1, fbq;
+  logic slot_pend, x_ind, x_brf, xb1, bsel; logic [31:0] redir_pc_m;      // BRAF / BSRF: the target (the adder of X, valid in M1) is captured in redir_pc_m; bsel: the pending target is there
   // conditional relative branches do not wait for T: they are speculated in the direction of the prediction (taken = the branch target buffer predicted it: d_pt on BT / BF, d_spec on BT/S / BF/S) and verified at M4,
   // where T is final (br_ev: a wrong direction squashes behind the branch / its slot and refetches the right path)
   wire  cb_nd   = d_nbt | d_nbf, cb_d = d_dbt | d_dbf;
@@ -150,18 +150,18 @@ module bu2_rr
   (* dont_merge, preserve *) logic [4:0] rvf; logic [31:0] redir_pc_q;
   logic ftq; logic [31:0] pcnq, d_pcn;
   (* keep *) wire [4:0] rvf_d; assign rvf_d[0] = ~rst & rvc[3]; assign rvf_d[1] = rst | rvc[3]; assign rvf_d[2] = rvc[3] & ~rst; assign rvf_d[3] = ~rst & rvc[3]; assign rvf_d[4] = rvc[3] & ~rst;   // (rvf[1], the kill of the fetch FIFO, is also set by the reset: its clear needs no extra reset term; private LUTs)
-  always_ff @(posedge clk) begin rvf <= rvf_d; ftq <= fire_ft; pcnq <= d_pcn; redir_pc <= ftq ? pcnq : fbq ? m1_s : redir_pc_q; end        // (a fall-through redirect: the pc of the micro-op + 2, registered with the decision)
+  always_ff @(posedge clk) begin rvf <= rvf_d; ftq <= fire_ft; pcnq <= d_pcn; redir_pc <= ftq ? pcnq : bsel ? redir_pc_m : redir_pc_q; if (xb1) redir_pc_m <= m1_s; end        // (a fall-through redirect: the pc of the micro-op + 2, registered with the decision)
   assign redir_vv = rvf;
   always_ff @(posedge clk) begin
     if (rst) begin rvc <= 4'b0000; rvx <= 2'b00; slot_pend <= 1'b0; x_ind <= 1'b0; slot_rel <= 1'b0; ictx <= 1'b0; ictv <= 1'b0; end
     else begin
       rvc <= {4{fire | fire_ft | sqv}}; rvx <= {2{rvc[3]}};
       if (fire0 | flush | sq) slot_pend <= 1'b0; else if (issue & ((d_dun) | (cb_d & d_spec)) | x_ind) slot_pend <= 1'b1;
-      x_ind <= issue & d_br & d_ind & ~sq; x_brf <= issue & d_br & d_brf & ~sq; xb1 <= x_brf; fbq <= fire & x_brf;
+      x_ind <= issue & d_br & d_ind & ~sq; x_brf <= issue & d_br & d_brf & ~sq; xb1 <= x_brf; if (rvc[3] | flush | sq) bsel <= 1'b0; else if (x_brf) bsel <= 1'b1;
       if (fire0 | flush | sq) begin ictx <= 1'b0; ictv <= 1'b0; end else if (issue & d_br & d_ind) begin ictx <= 1'b1; ictv <= ~busyb[tg] & ~d_brf; end
       if (fire0 | flush | sq) slot_rel <= 1'b0; else if (issue & ((d_dun) | (cb_d & d_spec))) slot_rel <= 1'b1;
     end
-    if (sqr) redir_pc_q <= rp5; else if (d_v & ~stall_q & d_br & ~d_ind) redir_pc_q <= d_tgt; else if (x_ind & ~x_brf) redir_pc_q <= opa; else if (xb1) redir_pc_q <= m1_s;      // (loaded for every relative branch in RR, taken or not: only used when it fires)
+    if (sqr) redir_pc_q <= rp5; else if (d_v & ~stall_q & d_br & ~d_ind) redir_pc_q <= d_tgt; else if (x_ind) redir_pc_q <= opa;      // (loaded for every relative branch in RR, taken or not: only used when it fires)
   end
   // ---- training of the branch target buffer (registered): a taken relative branch that was not predicted writes its entry (key: the pc of this micro-op, the target); a wrong / stale prediction invalidates it
   // ---- verification of the predicted indirect branches: the actual target (operand a of the branch in X) is captured in one of two buffers (ia0 / ia1, alternating), the predicted one (head of the queue) is compared with it in
@@ -188,7 +188,7 @@ module bu2_rr
     if (rst) begin tg <= 1'b0; tgs <= 1'b0; end
   end
   assign ptq_pop_o = ptq_pop_q2;
-  wire  ind_ev = m4_ick & ~okq;
+  logic ind_ev; always_ff @(posedge clk) ind_ev <= m3_ick & ~(ic2[0] & ic2[1]) & ~rst;       // (the result of the check, one clock ahead of M4: a register)
 `ifdef BU2_EVT
   integer cyr = 0; always @(posedge clk) begin cyr <= cyr + 1; if (vfy) $display("VFY %0d pc=%h tg=%b tgs=%b x_ind=%b pt=%h ia0=%h ia1=%h", cyr, d_pc, tg, tgs, x_ind, {ptq_hd,1'b0}, {ia0,1'b0}, {ia1,1'b0}); if (iv4) $display("OKQ %0d ok=%b", cyr, ic2[0] & ic2[1]); if (ind_ev & nsq) $display("INDEV %0d", cyr); if (fire & ictx) $display("FIREIND %0d pc=%h d_pt=%b d_pk=%b ictv=%b x_brf=%b xb1=%b", cyr, d_pc, d_pt, d_pk, ictv, x_brf, xb1); if (issue & d_br) $display("BRISSUE %0d pc=%h ind=%b brf=%b wpr=%b", cyr, d_pc, d_ind, d_brf, d_wpr); end
 `endif

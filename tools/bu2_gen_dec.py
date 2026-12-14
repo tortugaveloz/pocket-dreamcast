@@ -176,7 +176,7 @@ T = [e for e in T if e['step'] <= maxstep]
 if maxstep >= 12:
     for e in T:
         if e['name'] == 'RTS': e['a'] = 'p'; e['br'] = ['dly', 'ind', 'rts']
-        if e['name'] in ('BSR', 'JSR', 'BSRF'): e['prw'] = 1
+        if e['name'] in ('BSR', 'JSR', 'BSRF', 'BRAF'): e['prw'] = 1       # (the second micro-op of BRAF writes the scratch register: it only delays the slot by one clock, the target comes from the adder of X)
 for e in T:
     if e.get('bimm'): e['xc'] = list(e.get('xc', [])) + ['bimm']
 XC = ['bimm','add','inv','zero','cin1','cint','cinnt','div','sgn','shpre','lt0','lt1','lt2','lt3','hl1','hr1','hl2','hr2','hl8','hr8','hl16','hr16','hf0a31','hf0t','hf31a31','hf31a0','hf31t'] + ['pm%d' % i for i in range(8)] + ['shad', 'shld', 'mul', 'mulh', 'mmw', 'mshi', 'mslo', 'srrd', 'csr']
@@ -329,7 +329,7 @@ o.append("    u_flt <= 1'b0; u_trap <= 1'b0; u_nsl <= 1'b0;")
 o.append("    u_w0i <= u_w0i2; u_ra <= u_rm ? (u_ph ? 5'd25 : 5'd28) : u_ra; u_rb <= u_rm ? {1'b0, ~rbk, 3'b000} : u_rb; u_rc <= u_rm ? 5'd28 : u_rc; u_imm <= u_simm; u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_brf <= 1'b0; u_xc <= (u_rm & u_ph) ? (1 << bu2_pkg::XC_ADD) : u_sxc; u_bimm <= ~(u_rm & u_ph); u_st <= u_rm & u_ph; u_rt <= 1'b0; u_ts <= (u_rm & ~u_ph & u_rk[3]) ? (1 << 10) : u_serm ? (1 << 18) : '0; u_pcimm <= 1'b0; u_br <= 1'b0;")
 o.append('  end else if (adv_cd) begin')
 o.append('    u_mpre <= g_mpre; u_prw <= g_prw; u_dm <= g_dm; u_clr <= g_clr; u_rm <= g_rmw; u_serm <= g_serm; u_rk <= {g_rmtst, g_rmxor, g_rmor, g_rmand};')
-o.append("    u_w0i2 <= g_rmw ? 5'd28 : g_prw ? 5'd24 : (g_dm | g_clr) ? 5'd27 : b_sa;")
+o.append("    u_w0i2 <= g_rmw ? 5'd28 : g_prw ? ((g_brbrf & ~g_brwpr) ? 5'd28 : 5'd24) : (g_dm | g_clr) ? 5'd27 : b_sa;")
 o.append('    u_unk <= b_unk; u_flt <= b_v & (b_unk | (g_priv & ~md)); u_trap <= b_v & g_trap; u_nsl <= b_v & g_noslot;')
 o.append("    u_rc  <= b_sc;")
 o.append('    u_st <= b_v & g_st; u_sz <= {g_sz2, g_sz1};')
