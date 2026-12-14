@@ -8,4 +8,6 @@ for st in 3 5 7 8 10 12 14 15 16 17 18 19 20 21 22; do
   case $((st % 3)) in 0) lat="+rlat=0 +wlat=0";; 1) lat="+rlat=6 +wlat=5";; *) lat="+rlat=15 +wlat=9";; esac
   run $st "$lat" &
   while [ $(jobs -r | wc -l) -ge 8 ]; do sleep 1; done
+  run $st "+rlat=2 +wlat=1" &                       # (a second set: low latencies found a livelock of the uncached token)
+  while [ $(jobs -r | wc -l) -ge 8 ]; do sleep 1; done
 done; wait
