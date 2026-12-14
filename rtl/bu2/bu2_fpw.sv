@@ -39,10 +39,11 @@ module bu2_fpw
   logic        ld_v; logic [4:0] ld_fn; logic [31:0] ld_data;
   logic        fpul_wr, fpscr_wr; logic exc_ack_r;
   logic [2:0]  i_cls; logic i_rn, i_rm, i_r0, i_wn, i_ru, i_wu; logic [2:0] i_ws; logic i_ov; logic [1:0] i_vx, i_fvn, i_fvm; logic [4:0] i_fn, i_fm; logic [19:0] i_ri;
+  logic [15:0] i_hm_w; always_comb for (int k = 0; k < 16; k++) i_hm_w[k] = ((i_rn | i_wn) & (i_fn[3:0] == 4'(k))) | (i_rm & (i_fm[3:0] == 4'(k))) | (i_r0 & (k == 0));   // (the 200 MHz FPU's hazard mask; the golden adapter is not timing-equivalent any more, see the docs)
   generate if (FP2) begin : g_fp2
       fp2_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk, .rst, .flush(1'b0),
     .go(g_v), .g_fop, .g_fn, .g_fm, .g_fvn, .g_fvm, .g_pc(32'd0), .kill(1'b0), .kill_rp(1'b0), .g_cls, .g_kind, .g_fmaop, .g_ftrc, .g_x, .g_sf, .g_sm, .g_ov, .pser_o(pser),
-    .i_fop(cu.fop), .i_cls, .i_rn, .i_rm, .i_r0, .i_wn, .i_ru, .i_wu, .i_ws, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
+    .i_fop(cu.fop), .i_cq(i_cls == 3'd1), .i_cp(i_cls == 3'd2), .i_cx((i_cls == 3'd3) | (i_cls == 3'd5)), .i_cd(i_cls == 3'd4), .i_wn, .i_wu, .i_uf(i_ru | i_wu), .i_wsh({i_ws == 3'd4, i_ws == 3'd3, i_ws == 3'd2, i_ws == 3'd1}), .i_hm(i_hm_w), .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
     .st_data, .ld_v, .ld_fn, .ld_data, .fpul_wr, .fpscr_wr, .cw_data, .fpul_o, .fpscr_o,
     .busy(fpu_busy), .tpend(fpu_tpend), .t_we, .t_val, .ser_needed, .exc_v(fexc_v), .exc_pc, .exc_ack(exc_ack_r), .dbg_f(), .dbg_xf());
   end else begin : g_fp1
