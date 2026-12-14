@@ -124,7 +124,7 @@ module bu2_ifq #(
   //      is being taken (one LUT of registers). The halfwords are taken from `hw` (one 4:1 LUT level, `hc`); `hl` (a register) says that the halfword at `hc` is the last one of the head window: the end of the window, or the end of a
   //      predicted taken segment (the slot is freed when it moves into hw1).
   logic [NS-1:0] vis;                       // a slot can be moved one clock after it was written (sv = occupied): its start halfword is then a stable register value
-  logic [63:0] hw, hw1; logic [28:0] hwp, hw1p; logic hwv, hw1v, hw_pe, hw1_pe, hl, hw1_hl; logic [1:0] hw_li, hw1_li, hw1_ss;
+  logic [63:0] hw, hw1; logic [28:0] hwp, hw1p; logic hwv, hw1v, hw_pe, hw1_pe, hl, hw1_hl; logic [1:0] hw_rem, hw1_rem, hw1_ss;         // *_rem: halfwords left in the window behind the one at hc
   logic [1:0] sll [0:NS-1]; logic [NS-1:0] slhl;                // per slot: the last halfword index (registered from the slot data, stable two clocks after the write), and whether the start halfword is the last one
   always_ff @(posedge clk) for (int k = 0; k < NS; k++) begin sll[k] <= sev[k] ? sei[k] : 2'd3; slhl[k] <= (ssl[k] == (sev[k] ? sei[k] : 2'd3)); end
   (* dont_merge, preserve *) logic [7:0][1:0] rpc;                // copies of rp (each drives about 25 loads)
@@ -143,13 +143,13 @@ module bu2_ifq #(
       vis <= sv & ~({NS{hload}} & (4'b0001 << rpc[7]));
       if (hload) begin sv[rp] <= 1'b0; rp <= rp + 2'd1; for (int k = 0; k < 8; k++) rpc[k] <= rp + 2'd1; hw1v <= 1'b1; end
       else if (mv) hw1v <= 1'b0;
-      if (mv) begin hwv <= 1'b1; hc <= hw1_ss; hl <= hw1_hl; end
+      if (mv) begin hwv <= 1'b1; hc <= hw1_ss; hl <= hw1_hl; hw_rem <= hw1_rem; end
       else if (adv_h) hwv <= 1'b0;
-      else if (ld) begin hc <= hc + 2'd1; hl <= ((hc + 2'd1) == hw_li); end
+      else if (ld) begin hc <= hc + 2'd1; hw_rem <= hw_rem - 2'd1; hl <= (hw_rem == 2'd1); end
       if (ld) dq_v <= 1'b1; else if (dq_pop) dq_v <= 1'b0;
     end
-    if (hload) begin hw1 <= sd[rpc[0]]; hw1p <= sp[rpc[1]]; hw1_pe <= sev[rpc[2]]; hw1_li <= sll[rpc[3]]; hw1_ss <= ssl[rpc[5]]; hw1_hl <= slhl[rpc[6]]; end
-    if (mvw[1]) hw <= hw1; if (mvw[2]) hwp <= hw1p; if (mvw[3]) begin hw_pe <= hw1_pe; hw_li <= hw1_li; end
+    if (hload) begin hw1 <= sd[rpc[0]]; hw1p <= sp[rpc[1]]; hw1_pe <= sev[rpc[2]]; hw1_rem <= sll[rpc[3]] - ssl[rpc[3]]; hw1_ss <= ssl[rpc[5]]; hw1_hl <= slhl[rpc[6]]; end
+    if (mvw[1]) hw <= hw1; if (mvw[2]) hwp <= hw1p; if (mvw[3]) hw_pe <= hw1_pe;
     if (~dq_v | dq_pop) begin dq_ir <= hw[16*hc +: 16]; dq_pc <= {hwp, hc, 1'b0}; dq_pt <= hw_pe & hl; end      // (loaded whenever the register is free or taken: it only counts when dq_v says so)
   end
   // ---- credits: free slots not committed to a window in flight (4 - slots in use - windows in flight); a credit comes back one clock after the slot is freed
