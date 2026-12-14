@@ -14,6 +14,7 @@ module bu2_x
   input  logic        cin,                        // carry in (a register: prepared at RR)
   input  logic        t_in,
   input  logic [31:0] sr_img,                     // SR (STC SR,Rn)
+  input  logic [31:0] sgr_i,                      // SGR (STC SGR,Rn)
   input  logic [XCW-1:0] xc,
   output logic [31:0] res_s, res_o, res_h, res_p,
   (* dont_merge, preserve *) output logic [31:0] res_sb, res_ob, res_hb, res_pb,         // copies of the result registers for the operand bypass (a private fan-out)
@@ -41,7 +42,7 @@ module bu2_x
     sh[0]  |= (xc[XC_HF0A31] & ah[31]) | (xc[XC_HF0T] & t_in);
     sh[31] |= (xc[XC_HF31A31] & ah[31]) | (xc[XC_HF31A0] & ah[0]) | (xc[XC_HF31T] & t_in);
     pm = ({32{xc[XC_PM0]}} & {{24{bp[7]}}, bp[7:0]}) | ({32{xc[XC_PM1]}} & {{16{bp[15]}}, bp[15:0]}) | ({32{xc[XC_PM2]}} & {24'd0, bp[7:0]}) | ({32{xc[XC_PM3]}} & {16'd0, bp[15:0]})
-       | ({32{xc[XC_PM4]}} & {bp[31:16], bp[7:0], bp[15:8]}) | ({32{xc[XC_PM5]}} & {bp[15:0], bp[31:16]}) | ({32{xc[XC_PM6]}} & {bp[15:0], ap[31:16]}) | ({32{xc[XC_PM7]}} & {31'd0, t_in}) | ({32{xc[XC_SRRD]}} & sr_img);
+       | ({32{xc[XC_PM4]}} & {bp[31:16], bp[7:0], bp[15:8]}) | ({32{xc[XC_PM5]}} & {bp[15:0], bp[31:16]}) | ({32{xc[XC_PM6]}} & {bp[15:0], ap[31:16]}) | ({32{xc[XC_PM7]}} & {31'd0, t_in}) | ({32{xc[XC_SRRD]}} & sr_img) | ({32{xc[XC_SGRD]}} & sgr_i);
   end
   always_ff @(posedge clk) begin
     res_s <= sum[31:0];
