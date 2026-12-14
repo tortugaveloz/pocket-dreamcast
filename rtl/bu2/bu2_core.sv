@@ -9,7 +9,7 @@ module bu2_core
   output logic        dd_req, dd_single, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,        // data cache line fill bus (8 words)
   output logic        wr_req, output logic [31:0] wr_addr, wr_data, output logic [1:0] wr_size, input logic wr_ready, input logic halt,       // write bus; halt: simulation only (stop issuing) (write buffer)
   input  logic        irq_req, nmi_req, input logic [3:0] irq_lvl, input logic [11:0] irq_code, output logic irq_ack,       // interrupts (level, INTEVT code): taken at an instruction boundary when SR.BL = 0 and level > IMASK (NMI: always)
-  output logic        u_unk_o, input logic ext_v, ext_all, input logic [8:0] ext_idx, output logic ext_ack,       // data cache invalidate requests from the bus side
+  output logic        u_unk_o, sleeping, input logic ext_v, ext_all, input logic [8:0] ext_idx, output logic ext_ack,       // data cache invalidate requests from the bus side
   
   output logic [11:0] o_expevt, o_intevt, output logic [7:0] o_tra, output logic [31:0] o_tea       // the exception registers of the P4 window (read by the bus side)
 `ifdef BU2_DBG
@@ -41,7 +41,7 @@ module bu2_core
   logic [4:0][13:0] x_ia, x_ib;
   logic wb_full, wb_empty;
   logic [2:0] m3_missc; logic m3_miss, st_busy, miss_q, sq; (* dont_merge, preserve *) logic [3:0] sqx; logic [2:0] sqw_cnt; logic wend; logic hit_o; logic [1:0] ldc_o; logic [31:0] m4_addr; logic f_dwe, f_twe, dc_busy; logic [3:0] f_dwe_c; logic [11:0] f_dwa; logic [31:0] f_dwd; logic [8:0] f_twa; logic [15:0] f_twd;
-  logic st_v, st_cop, oc_ev, m1_st, miss_inv, miss_uc, m4_uc, uc_done, tok_clr; logic [11:0] uc_i; logic [31:0] st_addr, st_data; logic [1:0] st_size;
+  logic st_v, st_cop, oc_ev, ev2, slp, m4_sl, m1_st, miss_inv, miss_uc, m4_uc, uc_done, tok_clr; logic [11:0] uc_i; logic [31:0] st_addr, st_data; logic [1:0] st_size;
   (* dont_merge, preserve *) logic [6:0] miss_c;                                   // copies of miss_q (squash: about 60 loads): [0] RR, [1] RR flags / redirect, [2] cache + T, [3] fill
   wire [3:0] sqk = miss_c[3:0] | sqx | {4{br_ev}};      // the kill window (the consumers' LUTs absorb the OR)
   wire ser_ev = m4_ser & ~sqk[0];                                                  // a serializing micro-op (SR write) is in M4: squash behind it, refetch at the next instruction
@@ -56,7 +56,7 @@ module bu2_core
     irq_ack <= exc_ev & (m4_fc == 3'd6);
     exc_q <= exc_ev;
     if (wb_vbr) vbr_q <= wb_wd;
-    if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd3) tra <= m4_t8; if (m4_fc[2] && m4_fc != 3'd6) tea <= m4_addr; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; spc_cap <= (m4_fc == 3'd3) ? m4_rpc2_c : m4_rpc; ssr_cap <= sr_img; end
+    if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd3) tra <= m4_t8; if (m4_fc[2] && m4_fc != 3'd6) tea <= m4_addr; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; spc_cap <= ((m4_fc == 3'd3) | ((m4_fc == 3'd6) & m4_sl)) ? m4_rpc2_c : m4_rpc; ssr_cap <= sr_img; end
     if (rst_c[0]) begin vbr_q <= 32'd0; inj_c <= 4'd0; expevt <= 12'h020; end
     else begin
       if (exc_q) inj_c <= 4'd8; else if (inj_c != 4'd0) inj_c <= inj_c - 4'd1;       // (SPC and SSR are written into the register file by the exception FSM when the pipeline is drained: no micro-ops are injected)
@@ -65,10 +65,11 @@ module bu2_core
     inj_we <= inj_s3 | inj_s2; inj_wi <= inj_s3 ? 5'd30 : 5'd29; inj_wd <= inj_s3 ? spc_cap : ssr_cap;
   end
   logic [31:0] r15_q, sgr_q; always_ff @(posedge clk) begin if (wb_we & (wb_wi == 5'd23)) r15_q <= wb_wd; if (inj_s3) sgr_q <= r15_q; end       // (SGR: R15 at the exception, taken from a shadow of R15 when the exception FSM writes SPC)
+  assign sleeping = slp;
   assign o_expevt = expevt; assign o_intevt = intevt; assign o_tra = tra; assign o_tea = tea;
   wire st_rep = st_v & wb_full & ~sqk[0];                                                 // a store of M4 finds the write buffer full: replayed like a missing load
   (* keep *) wire [6:0] miss_d;                        // one private cone per copy (see bu2_rr: sc_d): a load that missed (ldc & ~hit) or another event (store replay, SR write, fault), not in the kill window
-  wire eo = (st_v & wb_full) | m4_ser | m4_fv | br_ev | oc_ev;
+  wire eo = (st_v & wb_full) | m4_ser | m4_fv | br_ev | ev2;
   assign miss_d[0] = ((ldc_o[0] & ~hit_o) | eo) & ~(miss_c[0] | sqx[0]) & ~rst;
   assign miss_d[1] = ((ldc_o[0] & ~hit_o) | eo) & ~(miss_c[1] | sqx[1]) & ~rst;
   assign miss_d[2] = ((ldc_o[1] & ~hit_o) | eo) & ~(miss_c[2] | sqx[2]) & ~rst;
@@ -89,7 +90,7 @@ module bu2_core
     end
   end
   assign miss_q = miss_c[3]; assign sq = miss_c[0];
-  bu2_dc dc (.md(sr_md), .ae_r, .ae_w, .fv4(m4_fv), .mul_lo, .mul_hi, .mul_sl, .mul_sh, .clk, .rst(rst_c[3]), .wb_full, .sq(sqk[2]), .x_ld(x_ldv), .x_st, .x_cop(x_xc[XC_COP]), .uc_done, .tok_clr, .uc_i, .m4_uc, .oc_ev, .x_ia, .x_ib, .x_wdata(opc), .x_size(x_sz), .m1_addr_in(m1_s), .m3_r(m3_r_o), .m4_nx, .fill8_r, .fill16_r,
+  bu2_dc dc (.md(sr_md), .ae_r, .ae_w, .fv4(m4_fv), .mul_lo, .mul_hi, .mul_sl, .mul_sh, .clk, .rst(rst_c[3]), .wb_full, .sq(sqk[2]), .x_ld(x_ldv), .x_st, .x_cop(x_xc[XC_COP]), .uc_done, .tok_clr, .uc_i, .m4_uc, .oc_ev, .ev2, .slp, .m4_sl, .irq_ok, .x_ia, .x_ib, .x_wdata(opc), .x_size(x_sz), .m1_addr_in(m1_s), .m3_r(m3_r_o), .m4_nx, .fill8_r, .fill16_r,
              .f_dwe, .f_dwe_c, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .m3_miss, .m3_missc, .hit_o, .ldc_o, .m4_st_busy(st_busy), .m4_st_o, .m4_wd_o(m4_wdq), .m4_addr_o(m4_addr), .st_v, .st_cop, .m1_st_o(m1_st), .st_addr, .st_data, .st_size);
   logic miss_qr; logic [31:0] m5_addr; always_ff @(posedge clk) begin miss_qr <= (m3_missc[2] | oc_ev) & ~sqk[3] & ~m4_fv & ~rst; miss_inv <= oc_ev; miss_uc <= m4_uc; m5_addr <= m4_addr; end       // (the line fill starts one clock after the miss was seen: registers into the fill FSM)
   bu2_dfill fill (.clk, .rst(rst_c[3]), .miss_q(miss_qr), .miss_inv, .miss_uc, .dd_single, .uc_done, .tok_clr, .uc_i, .miss_addr(m5_addr), .st_v(st_v & ~sqk[3]), .st_addr, .wb_empty, .store_busy_nx(m4_st_o), .dd_req, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
@@ -119,7 +120,7 @@ module bu2_core
   end
   assign dbg_a = a_pc; assign dbg_b = b_pc; assign dbg_u = u_pc; assign dbg_fl = {u_seq, u_v, stall_c[1], stall_c[2], dec.g.b_v, dec.g.a_v};
   logic m5_ret; logic [31:0] m5_pc, m5_sn;      // (the register file is written at the end of M5: the retire trace is one clock later)
-  always_ff @(posedge clk) begin m5_ret <= m4_vv & ~m4_s1 & ~sqk[3] & ~m3_miss & ~st_rep & ~m4_fv & ~oc_ev; m5_pc <= m4_pc; m5_sn <= m4_sn; end
+  always_ff @(posedge clk) begin m5_ret <= m4_vv & ~m4_s1 & ~sqk[3] & ~m3_miss & ~st_rep & ~m4_fv & ~ev2; m5_pc <= m4_pc; m5_sn <= m4_sn; end
 `ifdef BU2_EVT
   integer cy = 0; always @(posedge clk) begin cy <= cy + 1;
     if (miss_d[0]) $display("EVT %0d ld=%b st_rep=%b ser=%b exc=%b m4pc=%h", cy, m3_missc[0], st_rep, ser_ev, exc_ev, m4_pc);

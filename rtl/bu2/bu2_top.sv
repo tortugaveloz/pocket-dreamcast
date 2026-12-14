@@ -63,13 +63,13 @@ module bu2_top #(
     .wb_we(wb_we_u), .wb_wi(wb_wi_u), .wb_wd(wb_wd_u),
     .dd_req, .dd_single, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
     .wr_req(c_wr_req), .wr_addr(c_wr_addr), .wr_data(c_wr_data), .wr_size(c_wr_size), .wr_ready(c_wr_ready), .halt(1'b0),
-    .irq_req, .nmi_req, .irq_lvl, .irq_code, .irq_ack(c_ack), .u_unk_o(c_unk), .ext_v, .ext_all, .ext_idx, .ext_ack,
+    .irq_req, .nmi_req, .irq_lvl, .irq_code, .irq_ack(c_ack), .u_unk_o(c_unk), .sleeping, .ext_v, .ext_all, .ext_idx, .ext_ack,
     .o_expevt(expevt), .o_intevt(intevt), .o_tra(tra), .o_tea(tea)
 `ifdef BU2_DBG
     , .dbg_ret(d_ret), .dbg_pc(d_pc), .dbg_redir(d_redir), .dbg_rpc(d_rpc), .dbg_pr0(d_pr0), .dbg_sn_r(d_snr), .dbg_sn_w(d_snw), .dbg_a(d_a), .dbg_b(d_b), .dbg_u(d_u), .dbg_fl(d_fl)
 `endif
   );
-  assign irq_ack = c_ack; assign irq_ack_nmi = c_ack & nmi_req; assign sleeping = 1'b0;
+  assign irq_ack = c_ack; assign irq_ack_nmi = c_ack & nmi_req; 
   // ---------------------------------------------------------------- on-chip registers of the P4 window
   logic [31:0] ccr; logic [4:2] qacr0, qacr1;
   wire  d_pg = (dd_addr[31:16] == 16'hFF00);                                       // 0xFF00xxxx: the on-chip registers of the core and of the cache block

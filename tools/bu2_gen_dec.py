@@ -164,7 +164,7 @@ E(19, 'STCLBK', '0100nnnn1mmm0011', a='n', c='B', st=1, sz=2, mod=1, mpre=1, imm
 # ---- step 20: exceptions: RTE, TRAPA, SLEEP / LDTLB (no effect); `priv`: privileged (illegal in user mode), `noslot`: illegal in a delay slot, `trap`: TRAPA
 E(20, 'RTE',    '0000000000101011', a='C', b='S', xc=['mov'], br=['dly', 'ind'], wt=1, ts=[15])
 E(20, 'TRAPA',  '11000011iiiiiiii', imm='zx8', trap=1)
-E(20, 'SLEEP',  '0000000000011011')
+E(20, 'SLEEP',  '0000000000011011', st=1, sz=1, xc=['add', 'cop'])      # a store-like micro-op with size 1 (cop): replays itself until an interrupt can be taken (bu2_dc `slp`)
 E(20, 'LDTLB',  '0000000000111000')
 for _e in T:
     if _e['name'] in ('RTE', 'SLEEP', 'LDTLB', 'LDCSR', 'STCSR', 'LDCLSR', 'STCLSR', 'LDCBK', 'STCBK', 'LDCLBK', 'STCLBK') or _e['name'][:3] in ('LDC', 'STC') and _e['name'][3:].lstrip('L') in ('SSR', 'SPC', 'VBR', 'SGR'):
