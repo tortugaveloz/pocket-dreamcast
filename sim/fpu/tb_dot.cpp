@@ -19,7 +19,10 @@ int main(int argc, char** argv) {
     if (top->out_v) { fprintf(fo, "%08x %02x\n", top->out_res, top->out_flags); got++; }
   };
 #ifdef CHAIN
-  const int D = 4;     // sh4_fpu_fma CHAIN_D
+#ifndef CDV
+#define CDV 4
+#endif
+  const int D = CDV;     // sh4_fpu_fma CHAIN_D (-DCDV=n: the new unit)
   unsigned seed = 12345;
   while (sent < v.size()) {
     seed = seed * 1103515245u + 12345u;
@@ -38,7 +41,7 @@ int main(int argc, char** argv) {
     sent += n;
   }
   top->in_v = 0;
-  while (got < v.size() && guard++ < 100) tick();
+  while (got < v.size() && guard++ < 300) tick();
 #else
   while (got < v.size() && guard++ < v.size() + 100) {
     if (sent < v.size()) {

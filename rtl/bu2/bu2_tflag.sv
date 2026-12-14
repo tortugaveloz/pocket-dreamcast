@@ -12,6 +12,8 @@ module bu2_tflag
   input  logic        s31,                                        // res_s[31] of the micro-op in M1 (registered)
   input  logic        fv4, exc_set,                               // a faulting micro-op is in M4 (its writes are cancelled); an exception is taken: MD = RB = BL = 1
   input  logic [31:0] m4_data,                                    // the result of the micro-op in M4 (SR written from a register / a load)
+  input  logic [31:0] m4_sd,                                      // the store data of the micro-op in M4 (FPSCR written by a magic store: the SZ bit)
+  output logic        fsz, fser,                                     // FPSCR.SZ as the decoder needs it (FMOV with SZ = 1: two micro-ops); written by FPSCR stores (class 21) and FSCHG (class 22) at the end of M4, serializing
   output logic        rbk, md, fd, bl, s_o, output logic [3:0] imask, output logic [31:0] sr_img,   // SR bits: rbk = MD & RB
   input  logic        ser_dyn,                                            // a serializing micro-op found by its address (CCR write with OCI / ICI), in M3
   output logic        m4_ser, m3_ser,                                     // the micro-op in M4 serializes (SR write): the core squashes and refetches behind it
@@ -23,7 +25,7 @@ module bu2_tflag
 );
   (* dont_merge, preserve *) logic sr_tb_r;
   (* preserve *) logic r_rbk; wire md_n = exc_set | (wsr3 & ~sq & ~fv4 ? m4_data[30] : r_md); wire rb_n = exc_set | (wsr3 & ~sq & ~fv4 ? m4_data[29] : r_rb);
-  logic r_md, r_rb, r_bl, r_fd, r_s; logic [3:0] r_im; logic m1_ser, wsr1, wsr2, wsr3, wcs1, wcs2, wcs3, wss1, wss2, wss3, tk1, tk2, tk3, ser1, ser2, ser3;
+  logic r_md, r_rb, r_bl, r_fd, r_s; logic [3:0] r_im; logic r_fsz, r_fser, wfp1, wfp2, wfp3, wfs1, wfs2, wfs3; logic m1_ser, wsr1, wsr2, wsr3, wcs1, wcs2, wcs3, wss1, wss2, wss3, tk1, tk2, tk3, ser1, ser2, ser3;
   logic td13b, m3_14, o_qs, qn1, mn1, wq1, wm1, td13, m2_14, qn2, mn2, qn3, mn3, wq2, wq3, wm2, wm3;
   logic m1_wt, m2_wt, m3_wt, m4_wt; logic tn, tn2; logic [TSW-1:0] m1_ts; logic [7:0] q;
   wire  tv = (o_ax31 == o_bx31) & (s31 != o_ax31);
@@ -40,14 +42,17 @@ module bu2_tflag
     if (rst) begin sr_q <= 1'b0; sr_m <= 1'b0; end else begin if (wq3 & ~sq & ~fv4) sr_q <= qn3; if (wm3 & ~sq & ~fv4) sr_m <= mn3; if (wsr3 & ~sq & ~fv4) begin sr_q <= m4_data[8]; sr_m <= m4_data[9]; end end
     m1_ts <= x_ts;
     // SR (MD RB BL FD IMASK S): written at the end of M4 from the result (LDC Rm,SR / LDC.L @Rm+,SR), CLRS / SETS; the chains are the T chain's (valid in M2 / M3 / M4)
-    wsr1 <= m1_ts[15]; wcs1 <= m1_ts[16]; wss1 <= m1_ts[17]; tk1 <= m1_ts[19]; m1_ser <= x_ts[18]; ser1 <= m1_ser;
+    wfp1 <= m1_ts[21]; wfs1 <= m1_ts[22]; wsr1 <= m1_ts[15]; wcs1 <= m1_ts[16]; wss1 <= m1_ts[17]; tk1 <= m1_ts[19]; m1_ser <= x_ts[18]; ser1 <= m1_ser;
+    if (rst) begin wfp2 <= 1'b0; wfp3 <= 1'b0; wfs2 <= 1'b0; wfs3 <= 1'b0; end else begin wfp2 <= wfp1 & m2_wt; wfp3 <= wfp2; wfs2 <= wfs1 & m2_wt; wfs3 <= wfs2; end
     if (rst) begin wsr2 <= 1'b0; wsr3 <= 1'b0; wcs2 <= 1'b0; wcs3 <= 1'b0; wss2 <= 1'b0; wss3 <= 1'b0; tk2 <= 1'b0; tk3 <= 1'b0; ser2 <= 1'b0; ser3 <= 1'b0; end
     else begin wsr2 <= wsr1 & m2_wt; wsr3 <= wsr2; wcs2 <= wcs1 & m2_wt; wcs3 <= wcs2; wss2 <= wss1 & m2_wt; wss3 <= wss2; tk2 <= tk1 & m2_wt; tk3 <= tk2; ser2 <= ser1; ser3 <= ser2 | ser_dyn; end
     r_rbk <= rst ? 1'b0 : (md_n & rb_n);
     if (exc_set) begin r_md <= 1'b1; r_rb <= 1'b1; r_bl <= 1'b1; end
-    if (rst) begin r_md <= RESET_MD; r_rb <= RESET_RB; r_bl <= RESET_BL; r_fd <= 1'b0; r_im <= 4'hF; r_s <= 1'b0; end
+    if (rst) begin r_md <= RESET_MD; r_rb <= RESET_RB; r_bl <= RESET_BL; r_fd <= 1'b0; r_im <= 4'hF; r_s <= 1'b0; r_fsz <= 1'b0; r_fser <= 1'b0; end
     else if (~sq & ~fv4) begin
       if (wsr3) begin r_md <= m4_data[30]; r_rb <= m4_data[29]; r_bl <= m4_data[28]; r_fd <= m4_data[15]; r_im <= m4_data[7:4]; r_s <= m4_data[1]; end
+      if (wfp3) begin r_fsz <= m4_data[20]; r_fser <= ~m4_data[18] | (|m4_data[11:7]); end
+      if (wfs3) r_fsz <= ~r_fsz;
       if (wcs3) r_s <= 1'b0;
       if (wss3) r_s <= 1'b1;
     end
@@ -61,6 +66,10 @@ module bu2_tflag
     q[7] <= m1_ts[20] & azb[3] & azb[2] & azb[1] & azb[0];                            // TAS.B: T = (the loaded byte == 0)
     if (rst) begin sr_t <= 1'b0; sr_tb_r <= 1'b0; end else if (m4_wt & ~sq & ~tk3 & ~fv4) begin sr_t <= wsr3 ? m4_data[0] : tn2; sr_tb_r <= wsr3 ? m4_data[0] : tn2; end
   end
+`ifdef BU2_TOPDBG
+  integer cyc4 = 0; always @(posedge clk) begin cyc4 <= cyc4 + 1; if (wfp3 | wfs3) $display("TFLAG %0d fp write wfp3=%b wfs3=%b sd=%08x sq=%b fv4=%b fsz=%b fser=%b", cyc4, wfp3, wfs3, m4_sd, sq, fv4, r_fsz, r_fser); end
+`endif
+  assign fsz = r_fsz; assign fser = r_fser;
   assign sr_tb = sr_tb_r; assign rbk = r_rbk; assign md = r_md; assign fd = r_fd; assign bl = r_bl; assign s_o = r_s; assign imask = r_im; assign m4_ser = ser3; assign m3_ser = ser2 | ser_dyn;
   assign sr_img = {1'b0, r_md, r_rb, r_bl, 12'd0, r_fd, 5'd0, sr_m, sr_q, r_im, 2'd0, r_s, sr_t};
   assign m1_wt_o = m1_wt; assign m2_wt_o = m2_wt; assign m3_wt_o = m3_wt;

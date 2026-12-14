@@ -105,7 +105,7 @@ class ISS:
         # ---- SSR / SPC / VBR (privileged state; no privilege check here)
         for nm, lo in (('ssr', 0x3), ('spc', 0x4), ('vbr', 0x2)):
             if (op & 0xF0FF) == 0x400E | lo << 4: setattr(self, nm, r[n]); return                                   # LDC Rm,xxx
-            if (op & 0xF0FF) == 0x0002 | lo << 4: r[n] = getattr(self, nm); return                                  # STC xxx,Rn
+            if (op & 0xF0FF) == 0x0002 | lo << 4: r[n] = getattr(self, nm) & (0x700083F3 if nm == 'ssr' else M32); return                                  # STC xxx,Rn
             if (op & 0xF0FF) == 0x4007 | lo << 4: setattr(self, nm, self.rd(r[n], 4)); r[n] = (r[n] + 4) & M32; return    # LDC.L @Rm+,xxx
             if (op & 0xF0FF) == 0x4003 | lo << 4: r[n] = (r[n] - 4) & M32; self.wr(r[n], 4, getattr(self, nm)); return    # STC.L xxx,@-Rn
         # ---- 0xxx

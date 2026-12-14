@@ -47,6 +47,7 @@ module bu2_dc (
   output logic        m2_ccrx, m3_oci, m4_oci,   // the store in M2 writes CCR with OCI / ICI (serializes); the micro-op in M3 / M4 flips the data cache epoch
   output logic        m3_ici, m4_ici,
   input  logic        uc_done, tok_clr, input logic [11:0] uc_i,   // uncached loads: the fill FSM has read the word and written it into the array at {index, word} = uc_i (token set); any request it accepts clears the token
+  input  logic        x_fps, input logic [7:0] m3_t8,   // x_fps: the micro-op in X is an FP store (STFP: size 3 + cop: the write buffer entry carries {1, m3_t8}, the wrapper replaces it by the register's value; a valid line of its index is invalidated)
   input  logic        x_ld, x_st, x_cop,         // the micro-op in X; x_cop: a cache maintenance micro-op (OCBI / OCBP: a store that writes nothing, it invalidates the line of its address)
   input  logic [4:0][13:0] x_ia, x_ib,           // copies of the low 14 bits of its operands (address = a + b), one pair per RAM lane / tags
   input  logic [31:0] x_wdata,                   // the store data
@@ -73,7 +74,7 @@ module bu2_dc (
   (* keep *) wire [4:0][13:0] ix_d;       // one adder per copy (an adder shared by two copies would leave one register on the slow asdata input)
   assign ix_d[0] = x_ia[0] + x_ib[0]; assign ix_d[1] = x_ib[1] + x_ia[1]; assign ix_d[2] = x_ia[2] + x_ib[2]; assign ix_d[3] = x_ib[3] + x_ia[3]; assign ix_d[4] = x_ia[4] + x_ib[4];
   always_ff @(posedge clk) for (int k = 0; k < 5; k++) ix[k] <= ix_d[k];
-  logic m1_cop, m2_cop, m3_cop; logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_ld, m4_st, m4_hit; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
+  logic m1_cop, m2_cop, m3_cop, m1_fps, m2_fps, m3_fps; logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_ld, m4_st, m4_hit; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
   // select flags of the load, registered at the end of M2 (computed from the address bits and the size)
   logic [31:0] dq; logic [16:0] tq;
   // the tag compare in two registered steps: M3: six partial equalities (each 6 LUT inputs: valid + 2 / 3 / 3 / 3 / 3 / 1 bit pairs) -> hp (registers), M4: hit = AND of the six (one LUT)
@@ -81,7 +82,7 @@ module bu2_dc (
   (* dont_merge, preserve *) logic [1:0][5:0] hp;
   (* keep *) wire [1:0][5:0] hp_d;
   // an uncached load (P2 / P4) hits only with the token (the word was read from the bus and written into the array at its index and word); its tag entry is {invalid, tag}: the valid bit is replaced by the token
-  wire oc_d = ((m3_cop & (m3_sz == 2'd0)) | m3_aa) & v_t & ~sq;         // OCBI / OCBP: the line of the index is valid: invalidate it (event + request to the fill FSM)
+  wire oc_d = ((m3_cop & (m3_sz == 2'd0)) | m3_aa | m3_fps) & v_t & ~sq;         // OCBI / OCBP: the line of the index is valid: invalidate it (event + request to the fill FSM)
   wire sl_d = m3_cop & (m3_sz == 2'd1) & ~irq_ok & ~sq;        // SLEEP: replays itself until an interrupt can be taken
   wire rf_d = (m3_oci | m3_ici) & sw_busy & ~sq;                // a second epoch flip before the sweep of the first is done: the CCR store replays
   logic a2_hi, a2_lo, a2_f4; logic m3_aa; assign m2_ccrx = m3_oci | m3_ici;
@@ -97,7 +98,7 @@ module bu2_dc (
   always_ff @(posedge clk) begin
     if (rst) begin m4_ld <= 1'b0; m1_ld <= 1'b0; m1_st <= 1'b0; m2_ld <= 1'b0; m2_st <= 1'b0; m3_ld <= 1'b0; m3_st <= 1'b0; m4_st <= 1'b0; end
     else begin m1_ld <= x_ld; m1_st <= x_st; m2_ld <= m1_ld; m2_st <= m1_st; m3_ld <= m2_ld; m4_ld <= m3_ld; m3_st <= m2_st; m4_st <= m3_st; end       // (a squashed micro-op flows on: it is dropped at the commit gates by `sq`, the kill window)
-    m1_cop <= x_cop & x_st; m2_cop <= m1_cop;
+    m1_cop <= x_cop & x_st; m2_cop <= m1_cop; m1_fps <= x_fps & x_st; m2_fps <= m1_fps; m3_fps <= m2_fps;
      m3_cop <= m2_cop;
     m2_addr <= m1_addr_in; m3_addr <= m2_addr; m4_addr <= m3_addr; m1_wd <= x_wdata; m2_wd <= m1_wd; m3_wd <= m2_wd; m4_wd <= m3_wd;
     m1_sz <= x_size; m2_sz <= m1_sz; m3_sz <= m2_sz; m4_sz <= m3_sz;
@@ -136,7 +137,7 @@ module bu2_dc (
     stb_q <= m4_st;                                                           // the array write port may be used by a store in M5 (conservative: any store of M4)
   end
   wire a31 = m1_addr_in[31]; wire sqa = (m1_addr_in[31:26] == 6'b111000);
-  wire ae = (m1_ld | m1_st) & ((~m1_cop & (((m1_sz == 2'd2) & (m1_addr_in[1:0] != 2'd0)) | ((m1_sz == 2'd1) & m1_addr_in[0]))) | (~md & a31 & ~sqa));
+  wire ae = (m1_ld | m1_st) & ((~m1_cop & (((m1_sz == 2'd2) & (m1_addr_in[1:0] != 2'd0)) | ((m1_sz == 2'd1) & m1_addr_in[0]))) | (m1_fps & (m1_addr_in[1:0] != 2'd0)) | (~md & a31 & ~sqa));
   assign ae_r = ae & m1_ld; assign ae_w = ae & m1_st;
   // ---- M1: array read (address registers fed by ix), M2: the M10K output registers hold the word and the tag during M3
   (* dont_merge, preserve *) logic [1:0] ldc; always_ff @(posedge clk) ldc <= {2{m3_ld & ~sq}};
@@ -172,7 +173,7 @@ module bu2_dc (
     fill16_r <= (sg16_q[0] & dq[7]) | (sg16_q[1] & dq[15]) | (sg16_q[2] & dq[23]) | (sg16_q[3] & dq[31]);
   end
   always_ff @(posedge clk) begin
-    st_v <= m3_st & ~sq; st_cop <= (m3_cop & ~(m3_sz[1] & m3_sz[0])) | m3_aa; st_addr <= m3_addr; st_data <= m3_wd; st_size <= m3_sz;           // (st_cop: OCBI / OCBP write nothing to the bus; PREF (size 3) goes to the write buffer: the burst request of the store queues)
+    st_v <= m3_st & ~sq; st_cop <= (m3_cop & ~(m3_sz[1] & m3_sz[0])) | m3_aa; st_addr <= m3_addr; st_data <= m3_fps ? {1'b1, 23'd0, m3_t8} : m3_wd; st_size <= m3_sz;           // (st_cop: OCBI / OCBP write nothing to the bus; PREF (size 3) goes to the write buffer: the burst request of the store queues)
   end
 `ifdef BU2_TOPDBG
   integer cyc3 = 0; always @(posedge clk) begin cyc3 <= cyc3 + 1; if (m3_uc | uc_done | tok_clr & tok) $display("UC %0d m3uc=%b tm=%b tok=%b done=%b clr=%b tk_i=%h m2a=%h hp=%b tq=%05x ta=%h sq=%b", cyc3, m3_uc, m3_tm, tok, uc_done, tok_clr, tk_i, m2_addr[13:2], hp_d[1], tq, m3_addr[28:14], sq); end
