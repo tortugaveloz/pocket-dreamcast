@@ -7,7 +7,7 @@
 //   R8  larger / smaller operand                             R9..R11  align the smaller (coarse, fine, sticky)
 //   R12..R13  add / subtract (two chunks)                    R14..R18  leading zeros, normalise (the accumulator leaves here)
 //   R19..R22  round, increment, overflow / underflow, pack, special results
-// FMA_CD: the clocks between two steps of one inner product (R5 .. R18) = 14; FMA_LAT = 24 (R0, R0b, R1 .. R22).
+// FMA_CD: the clocks between two steps of one inner product (R5 .. R18) = 14; FMA_LAT = 25 (R0, R0b, R1 .. R22, one more for the rounding decision).
 
 
 module fp2_fma
@@ -103,17 +103,17 @@ module fp2_fma
     in5 <= info_merge(info_merge(tp4, tc4), ain);
   end
   // ---------------------------------------------------------------- R6: exponent differences, magnitude compare
-  logic        v6, rm6, sp6, sc6, pz6, cz6, gh6, eh6, gl6; logic [1:0] ch6; logic [7:0] in6; logic [47:0] pn6, cn6; logic signed [9:0] ep6, ec6, ecp6, epc6;
+  logic        v6, rm6, sp6, sc6, pz6, cz6, g2_6, e2_6, g1_6, e1_6, g0_6, ez6; logic [1:0] ch6; logic [7:0] in6; logic [47:0] pn6, cn6; logic signed [9:0] ep6, ec6, ecp6, epc6;
   always_ff @(posedge clk) begin
     v6 <= v5 & ~rst; ch6 <= ch5; rm6 <= rm5; sp6 <= sp5; sc6 <= sc5; pz6 <= pz5; cz6 <= cz5; in6 <= in5; pn6 <= pn5; cn6 <= cn5; ep6 <= ep5; ec6 <= ec5;
-    ecp6 <= ec5 - ep5; epc6 <= ep5 - ec5; gh6 <= (cn5[47:24] > pn5[47:24]); eh6 <= (cn5[47:24] == pn5[47:24]); gl6 <= (cn5[23:0] > pn5[23:0]);   // (the 48-bit compare in two halves, combined in the next stage)
+    ecp6 <= ec5 - ep5; epc6 <= ep5 - ec5; g2_6 <= (cn5[47:32] > pn5[47:32]); e2_6 <= (cn5[47:32] == pn5[47:32]); g1_6 <= (cn5[31:16] > pn5[31:16]); e1_6 <= (cn5[31:16] == pn5[31:16]); g0_6 <= (cn5[15:0] > pn5[15:0]); ez6 <= (ec5 == ep5);   // (the 48-bit compare in three pieces, combined in the next stage)
   end
   // ---------------------------------------------------------------- R7: swap decision (the addend is the larger operand), alignment shift
   logic        v7, rm7, sp7, sc7, sw7; logic [1:0] ch7; logic [7:0] in7; logic [47:0] pn7, cn7; logic signed [9:0] ep7, ec7; logic [5:0] d7;
   wire  signed [9:0] dd6 = ecp6[9] ? epc6 : ecp6;
   always_ff @(posedge clk) begin
     v7 <= v6 & ~rst; ch7 <= ch6; rm7 <= rm6; sp7 <= sp6; sc7 <= sc6; in7 <= in6; pn7 <= pn6; cn7 <= cn6; ep7 <= ep6; ec7 <= ec6;
-    sw7 <= pz6 | (~cz6 & ((~ecp6[9] & (ecp6 != 10'sd0)) | ((ecp6 == 10'sd0) & (gh6 | (eh6 & gl6)))));
+    sw7 <= pz6 | (~cz6 & ((~ecp6[9] & ~ez6) | (ez6 & (g2_6 | (e2_6 & (g1_6 | (e1_6 & g0_6)))))));
     d7  <= (dd6 > 10'sd63) ? 6'd63 : dd6[5:0];
   end
   // ---------------------------------------------------------------- R8: the larger and the smaller operand
@@ -194,23 +194,31 @@ module fp2_fma
     ex18 <= elp17 - $signed({4'd0, lzf17});
   end
   assign acc_m = nm18[52:5]; assign acc_e = ex18; assign acc_s = sl18; assign acc_z = z18; assign acc_i = in18;
-  // ---------------------------------------------------------------- R19: rounding decision, exponent range flags, the special result
-  logic        v19, rm19, sl19, z19, up19, inx19, gt254_19, eq254_19, neg19, eq0_19, chn19; logic [1:0] ch19; logic [23:0] m24_19; logic [7:0] ex8_19; logic [38:0] sr19;
+  // ---------------------------------------------------------------- R19: exponent range flags, the special result, the sticky bits in two pieces
+  logic        v19, rm19, sl19, z19, rd19, l19, stA19, stB19, gt254_19, eq254_19, neg19, eq0_19, chn19; logic [1:0] ch19; logic [23:0] m24_19; logic [7:0] ex8_19; logic [38:0] sr19;
   always_ff @(posedge clk) begin
     v19 <= v18 & ~rst; ch19 <= ch18; rm19 <= rm18; sl19 <= sl18; z19 <= z18; chn19 <= (ch18 != 2'd0);
     m24_19 <= nm18[52:29]; ex8_19 <= ex18[7:0];
-    up19 <= ~rm18 & nm18[28] & ((|nm18[27:0]) | nm18[29]);
-    inx19 <= nm18[28] | (|nm18[27:0]);
+    rd19 <= nm18[28]; l19 <= nm18[29]; stA19 <= |nm18[27:14]; stB19 <= |nm18[13:0];
     gt254_19 <= (ex18 > 10'sd254); eq254_19 <= (ex18 == 10'sd254); neg19 <= ex18[9]; eq0_19 <= (ex18 == 10'sd0);
     sr19 <= info_result(in18);
   end
-  // ---------------------------------------------------------------- R20: round (increment of {exponent, fraction})
+  // ---------------------------------------------------------------- R20: rounding decision
+  logic        v20a, rm20a, sl20a, z20a, up20a, inx20a, gt254_20a, eq254_20a, neg20a, eq0_20a, chn20a; logic [1:0] ch20a; logic [23:0] m24_20a; logic [7:0] ex8_20a; logic [38:0] sr20a;
+  always_ff @(posedge clk) begin
+    v20a <= v19 & ~rst; ch20a <= ch19; rm20a <= rm19; sl20a <= sl19; z20a <= z19; chn20a <= chn19; m24_20a <= m24_19; ex8_20a <= ex8_19;
+    up20a <= ~rm19 & rd19 & (stA19 | stB19 | l19);
+    inx20a <= rd19 | stA19 | stB19;
+    gt254_20a <= gt254_19; eq254_20a <= eq254_19; neg20a <= neg19; eq0_20a <= eq0_19; sr20a <= sr19;
+  end
+  // ---------------------------------------------------------------- R21: round (increment of {exponent, fraction})
   logic        v20, rm20, sl20, z20, inx20, gt254_20, eq254_20, neg20, eq0_20, chn20; logic [1:0] ch20; logic [30:0] sm20; logic [38:0] sr20;
   always_ff @(posedge clk) begin
-    v20 <= v19 & ~rst; ch20 <= ch19; rm20 <= rm19; sl20 <= sl19; z20 <= z19; chn20 <= chn19; inx20 <= inx19; sr20 <= sr19;
-    gt254_20 <= gt254_19; eq254_20 <= eq254_19; neg20 <= neg19; eq0_20 <= eq0_19;
-    sm20 <= {ex8_19, m24_19[22:0]} + {30'd0, up19};
+    v20 <= v20a & ~rst; ch20 <= ch20a; rm20 <= rm20a; sl20 <= sl20a; z20 <= z20a; chn20 <= chn20a; inx20 <= inx20a; sr20 <= sr20a;
+    gt254_20 <= gt254_20a; eq254_20 <= eq254_20a; neg20 <= neg20a; eq0_20 <= eq0_20a;
+    sm20 <= {ex8_20a, m24_20a[22:0]} + {30'd0, up20a};
   end
+
   // ---------------------------------------------------------------- R21: overflow / underflow
   logic        v21, rm21, sl21, z21, inx21, ovf21, unf21, chn21; logic [1:0] ch21; logic [30:0] sm21; logic [38:0] sr21;
   always_ff @(posedge clk) begin

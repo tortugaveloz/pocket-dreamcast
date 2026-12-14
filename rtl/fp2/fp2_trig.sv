@@ -41,10 +41,11 @@ module fp2_trig (
         sc_nsa <= tIB & (ph == 2'd1);
     end
     // stage 2: the operands (an AND-OR of registers)
-    logic [31:0] fma_c1, fma_c2; assign fma_c = fma_c1 | fma_c2;
+    logic [31:0] n6c, s6c; logic [31:0] fma_c1, fma_c2; assign fma_c = fma_c1 | fma_c2;
     always_ff @(posedge clk) begin
         fma_v <= s_v & ~rst; fma_a <= rh;
-        fma_b <= ({32{sb_n6}} & nca6) | ({32{sb_s6}} & sa6) | ({32{sb_ra}} & ra) | ({32{sb_rb}} & rb);
+        n6c <= nca6; s6c <= sa6;
+        fma_b <= ({32{sb_n6}} & n6c) | ({32{sb_s6}} & s6c) | ({32{sb_ra}} & ra) | ({32{sb_rb}} & rb);
         fma_c1 <= ({32{sc_hs}} & nhs) | ({32{sc_hc}} & nhc) | ({32{sc_ca}} & cac);
         fma_c2 <= ({32{sc_sa}} & sac) | ({32{sc_nsa}} & {~sac[31], sac[30:0]});
     end

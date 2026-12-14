@@ -38,6 +38,7 @@ module fp2_fpu #(
   input  logic        flush,          // exception taken: forget a load that will never arrive
   // the FP-class micro-op in the E stage (fields are valid whenever it is there); 'go' once, when it advances
   input  logic        go,
+  input  logic        go2,               // a copy of go for the decode of the starts
   input  logic [4:0]  g_fop,
   input  logic [4:0]  g_fn,
   input  logic [4:0]  g_fm,
@@ -195,7 +196,7 @@ module fp2_fpu #(
   logic go_pf, go_pm;                                                          // a pipelined FMA-class / FLOAT-class operation starts in E (a flush in the same clock stops it)
   // the start of an exclusive operation: registers, formed in E (the issue protocol guarantees the state is idle: xb)
   logic st_f, st_d, st_m, st_vec, st_sca, st_imm, st_cd0; logic [15:0] start_oh;
-  wire  st_pre = go & ~kill & g_isx & ~rst;
+  wire  st_pre = go2 & ~kill & g_isx & ~rst;
   always_ff @(posedge clk) begin
     start <= st_pre;  start_oh <= {15{st_pre}} & pd_c_toh;
     st_f <= st_pre & ~pd_dbl & pd_op_fmu;  st_d <= st_pre & ~pd_dbl & pd_op_ds;  st_m <= st_pre & ~pd_dbl & pd_op_ms;
@@ -537,7 +538,8 @@ module fp2_fpu #(
   // FPUL is written through a register stage (fu_*: the sources are selected one clock before the write)
   logic        fu_cvt, fu_msx, fu_rx; logic [31:0] fu_msd, fu_d;
   assign fu_cvt = oh[S_CVT] & c_cnvds & ~(c_cf[FE] | (|(c_cf[4:0] & enable)));
-  assign fu_rx  = rx2_v & ~rx2_ex & c_ftrc;
+  (* dont_merge, preserve *) logic c_ftrc_f; always_ff @(posedge clk) if (go) c_ftrc_f <= (g_fop == F_FTRC);
+  assign fu_rx  = rx2_v & ~rx2_ex & c_ftrc_f;
 `ifdef FPUSHARE_FTRC
   assign fu_msx = p_fu;  assign fu_msd = fma_res;                               // FTRC through the pipelined path (FMA unit)
 `else

@@ -47,14 +47,14 @@ module fp2_cop (
   end
   // ---------------------------------------------------------------- the FPU and its state tracked in program order (a_sz, a_pr: the decode of the commands behind an FPSCR write / FSCHG must see the new SZ / PR)
   logic [4:0]  d2_fop;
-  logic        e_v, i_iss, g_v; logic [4:0] g_fop, g_fn, g_fm; logic [1:0] g_fvn, g_fvm, g_cls, g_kind, g_fmaop; logic g_ftrc, g_x, g_sf, g_sm, g_ov; (* dont_merge, preserve *) logic g_xc, g_xm;
+  logic        e_v, i_iss, g_v; (* dont_merge, preserve *) logic g_v2; logic [4:0] g_fop, g_fn, g_fm; logic [1:0] g_fvn, g_fvm, g_cls, g_kind, g_fmaop; logic g_ftrc, g_x, g_sf, g_sm, g_ov; (* dont_merge, preserve *) logic g_xc, g_xm;
   logic        pser, hz, fpu_busy, fpu_tpend, t_we, t_val, ser_needed, fexc_v, exc_ack_r;
   logic [31:0] st_data, fpul_o, fpscr_o, cw_data, exc_pc;
   logic        ld_v; logic [4:0] ld_fn; logic [31:0] ld_data;
   logic        fpul_wr, fpscr_wr;
   logic        i_cq, i_cp, i_cx, i_cd, i_wn, i_wu, i_uf; logic [3:0] i_wsh; logic [15:0] i_hm; logic i_ov; logic [1:0] i_vx, i_fvn, i_fvm; logic [4:0] i_fn, i_fm; logic [19:0] i_ri;
   fp2_fpu fpu (.clk, .rst(rst_p), .flush(1'b0),
-    .go(g_v), .g_fop, .g_fn, .g_fm, .g_fvn, .g_fvm, .g_pc(32'd0), .kill(1'b0), .kill_rp(1'b0), .g_cls, .g_kind, .g_fmaop, .g_ftrc, .g_x, .g_xc, .g_xm, .g_sf, .g_sm, .g_ov, .pser_o(pser),
+    .go(g_v), .go2(g_v2), .g_fop, .g_fn, .g_fm, .g_fvn, .g_fvm, .g_pc(32'd0), .kill(1'b0), .kill_rp(1'b0), .g_cls, .g_kind, .g_fmaop, .g_ftrc, .g_x, .g_xc, .g_xm, .g_sf, .g_sm, .g_ov, .pser_o(pser),
     .i_fop(d2_fop), .i_cq, .i_cp, .i_cx, .i_cd, .i_wn, .i_wu, .i_uf, .i_wsh, .i_hm, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
     .st_data, .ld_v, .ld_fn, .ld_data, .fpul_wr, .fpscr_wr, .cw_data, .fpul_o, .fpscr_o,
     .busy(fpu_busy), .tpend(fpu_tpend), .t_we, .t_val, .ser_needed, .exc_v(fexc_v), .exc_pc, .exc_ack(exc_ack_r), .dbg_f(), .dbg_xf());
@@ -221,7 +221,7 @@ module fp2_cop (
   assign fpul_wr_i = ctl_go & ~d1_ir[5];  assign fpscr_wr_i = ctl_go & d1_ir[5];
   always_ff @(posedge clk) begin
     e_v <= i_iss & ~rst;
-    g_v <= i_iss & ~rst;
+    g_v <= i_iss & ~rst; g_v2 <= i_iss & ~rst;
     g_fop <= d2_fop; g_fn <= d2_fn; g_fm <= d2_fm; g_fvn <= d2_fvn; g_fvm <= d2_fvm;
     g_cls <= (d2_fc == 3'd2) ? (pser ? 2'd0 : 2'd2) : (d2_fc == 3'd1) ? 2'd1 : 2'd0;
     g_kind <= d2_fma ? 2'd1 : d2_flt ? 2'd2 : 2'd0;
