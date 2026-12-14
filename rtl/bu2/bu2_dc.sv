@@ -43,7 +43,7 @@ module bu2_dc (
   input  logic        wb_full,                   // the write buffer is full: a store of M4 is replayed (no array write)
   input  logic        sq,                        // squash: the micro-ops behind a load that missed are cancelled
   input  logic        x_ld, x_st, x_cop,         // the micro-op in X; x_cop: a cache maintenance micro-op (OCBI / OCBP: a store that writes nothing, it invalidates the line of its address)
-  input  logic        dc_busy,                   // the line fill FSM is busy (the maintenance micro-op is replayed)
+  input  logic        ocb_acc, ocb_clr,          // the fill FSM accepted an invalidate request (token set); an event of any kind (token cleared)
   input  logic [4:0][13:0] x_ia, x_ib,           // copies of the low 14 bits of its operands (address = a + b), one pair per RAM lane / tags
   input  logic [31:0] x_wdata,                   // the store data
   input  logic [1:0]  x_size,
@@ -60,7 +60,7 @@ module bu2_dc (
   output logic        m4_ldmiss,                 // = m3_miss (for the register file write gating)
   output logic        m4_st_busy, m4_st_o, output logic [31:0] m4_wd_o,                // a store hit writes the array this clock (the fill waits)
   output logic [31:0] m4_addr_o,                 // the address of the access that was in M3
-  output logic        st_v, st_cop, output logic m1_st_o,
+  output logic        st_v, st_cop, oc_ev, output logic m1_st_o,
   output logic [31:0] st_addr, st_data, output logic [1:0] st_size       // the store for the write path (write buffer): always, hit or not
 );
   // ---- X: the RAM index (bits 13:2) from small adders next to the RAM blocks they drive (4 lanes + tags), registered at the end of X
@@ -68,7 +68,7 @@ module bu2_dc (
   (* keep *) wire [4:0][13:0] ix_d;       // one adder per copy (an adder shared by two copies would leave one register on the slow asdata input)
   assign ix_d[0] = x_ia[0] + x_ib[0]; assign ix_d[1] = x_ib[1] + x_ia[1]; assign ix_d[2] = x_ia[2] + x_ib[2]; assign ix_d[3] = x_ib[3] + x_ia[3]; assign ix_d[4] = x_ia[4] + x_ib[4];
   always_ff @(posedge clk) for (int k = 0; k < 5; k++) ix[k] <= ix_d[k];
-  logic m1_cop, m2_cop, m3_cop, cp_q, cp3_q, inv_q; logic [8:0] inv_wa; logic [1:0] ip_v; wire ip_rel = ip_v[0] & ~dc_busy; logic [8:0] ip_a [0:1]; logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_ld, m4_st, m4_hit; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
+  logic m1_cop, m2_cop, m3_cop, tok; logic m1_ld, m1_st, m2_ld, m2_st, m3_ld, m3_st, m4_ld, m4_st, m4_hit; logic [31:0] m2_addr, m3_addr, m4_addr, m1_wd, m2_wd, m3_wd, m4_wd; logic [1:0] m1_sz, m2_sz, m3_sz, m4_sz;
   // select flags of the load, registered at the end of M2 (computed from the address bits and the size)
   logic [31:0] dq; logic [15:0] tq;
   // the tag compare in two registered steps: M3: six partial equalities (each 6 LUT inputs: valid + 2 / 3 / 3 / 3 / 3 / 1 bit pairs) -> hp (registers), M4: hit = AND of the six (one LUT)
@@ -79,7 +79,6 @@ module bu2_dc (
   assign hp_d[1] = {(ta[14] == tq[14]), (ta[13:11] == tq[13:11]), (ta[10:8] == tq[10:8]), (ta[7:5] == tq[7:5]), (ta[4:2] == tq[4:2]), (ta[1:0] == tq[1:0]) & tq[15]};
   always_ff @(posedge clk) for (int k = 0; k < 2; k++) hp[k] <= hp_d[k];
   wire hit_l = &hp[1], hit_s = &hp[0];
-  wire cop_new = cp3_q & ~sq & ~fv4;                            // the maintenance micro-op of M4: the tag of its index is invalidated, hit or not (direct mapped: no compare, registers only)
   logic [1:0] sa_q; logic se8_q, se24_q, sew_q, sed_q, sesg_q, spass_q; logic [3:0] sg_q, sg8_q, sg16_q;
   logic [3:0] wbe_q, wbe4, stw_q, stp_q, stp3_q; logic stb_q;
   always_ff @(posedge clk) begin
@@ -105,12 +104,11 @@ module bu2_dc (
     for (int j = 0; j < 4; j++) stp_q[j] <= m2_st & ~m2_cop & (m2_sz == 2'd2 ? 1'b1 : (m2_sz == 2'd1 ? (m2_addr[1] ? (j >= 2) : (j < 2)) : (m2_addr[1:0] == j[1:0])));      // lanes the store of M2 writes (registered for M3)
     stp3_q <= stp_q & {4{~sq}};
     for (int j = 0; j < 4; j++) stw_q[j] <= stp3_q[j] & hit_s & ~sq & ~wb_full & ~fv4;       // the store (in M4: committed) hits: it writes lane j in M5 (a register); the tag compare is in two registered steps
-    cp_q <= m2_cop; cp3_q <= cp_q & ~sq;     // the invalidate goes into the tag RAM when the fill FSM is idle; while it is busy the request waits in two entries (no load executes behind a fill that is running: the pipeline is replaying the load that missed)
-    if (ip_rel) begin                                                                       // the oldest waiting request is written now
-      if (cop_new) begin if (ip_v[1]) begin ip_a[0] <= ip_a[1]; ip_a[1] <= m4_addr[13:5]; ip_v <= 2'b11; end else begin ip_a[0] <= m4_addr[13:5]; ip_v <= 2'b01; end end
-      else begin ip_a[0] <= ip_a[1]; ip_v <= {1'b0, ip_v[1]}; end
-    end else if (cop_new & dc_busy) begin if (ip_v[0]) begin ip_a[1] <= m4_addr[13:5]; ip_v[1] <= 1'b1; end else begin ip_a[0] <= m4_addr[13:5]; ip_v[0] <= 1'b1; end end
-    inv_q <= ip_rel | (cop_new & ~dc_busy); inv_wa <= ip_rel ? ip_a[0] : m4_addr[13:5];
+    // cache maintenance (OCBI / OCBP): the micro-op raises an event in M4 (replay of itself, like a store that finds the write buffer full) unless the token is set; the event also asks the fill FSM to invalidate
+    // the line of its index (no compare: a write-through cache holds no dirty data, dropping another line is harmless); when the FSM accepted (ocb_acc) the token is set, the replayed micro-op consumes it and passes.
+    // Any event clears the token (a request that was accepted for a micro-op that never replays must not let the next one pass).
+    oc_ev <= m3_cop & ~tok & ~sq;
+    tok <= ocb_acc | (tok & ~(ocb_clr | (m3_cop & ~sq)));
     stb_q <= m4_st;                                                           // the array write port may be used by a store in M5 (conservative: any store of M4)
   end
   wire a31 = m1_addr_in[31]; wire sqa = (m1_addr_in[31:26] == 6'b111000);
@@ -137,7 +135,7 @@ module bu2_dc (
     wire we_k = f_dwe_c[k] | stw_q[k];
     bu2_dcbyte lane (.clk, .we(we_k), .wa(f_dwe_c[k] ? f_dwa : wa5[k]), .wd(f_dwe_c[k] ? f_dwd[8*k +: 8] : swd5[8*k +: 8]), .ra(ix[k][13:2]), .q(dq[8*k +: 8]));
   end endgenerate
-  bu2_dctag tgs (.clk, .we(f_twe | inv_q), .wa(inv_q ? inv_wa : f_twa), .wd(inv_q ? 16'd0 : f_twd), .ra(ix[4][13:5]), .q(tq));
+  bu2_dctag tgs (.clk, .we(f_twe), .wa(f_twa), .wd(f_twd), .ra(ix[4][13:5]), .q(tq));
   // ---- M3: the aligned (zero-extended) load word, two LUT levels at most from the RAM output registers and the registered selects, merged with the ALU result; the sign
   //      fill is applied behind the register (m4_r | sign) so that the sign bit of the word has a register of its own
   always_comb begin

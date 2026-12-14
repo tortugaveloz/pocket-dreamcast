@@ -138,8 +138,8 @@ E(16, 'TASB', '0100nnnn00011011', a='n', w='t', ld=1, sz=0, rmw='or', imm='c80',
 # ---- step 17: MOVCA.L R0,@Rn (a store of the write-through cache), PREF / OCBP / OCBWB @Rn (no effect; the source register is read)
 E(17, 'MOVCA', '0000nnnn11000011', a='n', c='0', st=1, sz=2, xc=['add'])
 E(17, 'PREF',  '0000nnnn10000011', a='n')
-E(17, 'OCBI',  '0000nnnn10010011', a='n')     # NOP for now: the maintenance micro-op (`st=1, c='0', xc=['add','cop']`, bu2_dc `x_cop`) costs 0.1-0.13 ns of closure (docs, session 4)         # cache maintenance: a store-like micro-op that writes no data: it invalidates the line (write-through cache: purge = invalidate)
-E(17, 'OCBP',  '0000nnnn10100011', a='n')
+E(17, 'OCBI',  '0000nnnn10010011', a='n', st=1, sz=0, xc=['add','cop'])     # cache maintenance: a store-like micro-op that writes nothing (bu2_dc: event + invalidate request through the fill FSM, token on the replay)
+E(17, 'OCBP',  '0000nnnn10100011', a='n', st=1, sz=0, xc=['add','cop'])
 E(17, 'OCBWB', '0000nnnn10110011', a='n')
 # ---- step 18: SSR / SPC / VBR (register file entries 29 / 30 / 31): LDC / STC, LDC.L / STC.L
 for nm, L, lo in [('SSR', 'S', '0011'), ('SPC', 'C', '0100'), ('VBR', 'V', '0010')]:

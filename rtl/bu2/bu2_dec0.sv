@@ -571,11 +571,11 @@ module bu2_dec0 (
       p_gst_0 <= m_STB | m_STW | m_STL | m_STB0 | m_STW0 | m_STL0;
       p_gst_1 <= m_STLD | m_STBD | m_STWD | m_STBM | m_STWM | m_STLM;
       p_gst_2 <= m_STSLPR | m_STCLGBR | m_STBG | m_STWG | m_STLG | m_MOVCA;
-      p_gst_3 <= m_STCLSSR | m_STCLSPC | m_STCLVBR | m_STCLSR | m_STCLBK | m_STSLMACH;
-      p_gst_4 <= m_STSLMACL;
+      p_gst_3 <= m_OCBI | m_OCBP | m_STCLSSR | m_STCLSPC | m_STCLVBR | m_STCLSR;
+      p_gst_4 <= m_STCLBK | m_STSLMACH | m_STSLMACL;
       p_gsz0_0 <= m_STB | m_STB0 | m_STBD | m_LDB | m_LDB0 | m_LDBD;
       p_gsz0_1 <= m_LDBP | m_STBM | m_LDBG | m_STBG | m_ANDBG | m_ORBG;
-      p_gsz0_2 <= m_XORBG | m_TSTBG | m_TASB;
+      p_gsz0_2 <= m_XORBG | m_TSTBG | m_TASB | m_OCBI | m_OCBP;
       p_gsz1_0 <= m_STW | m_STW0 | m_STWD | m_LDW | m_LDW0 | m_LDWD;
       p_gsz1_1 <= m_LDWPC | m_LDWP | m_STWM | m_LDWG | m_STWG;
       p_gsz2_0 <= m_STL | m_STL0 | m_STLD | m_LDL | m_LDL0 | m_LDLD;
@@ -699,9 +699,9 @@ module bu2_dec0 (
       p_x1_6 <= m_STWM | m_STLM | m_STSLPR | m_LDSLPR | m_STCLGBR | m_LDCLGBR;
       p_x1_7 <= m_LDBG | m_LDWG | m_LDLG | m_STBG | m_STWG | m_STLG;
       p_x1_8 <= m_DIV1 | m_ANDBG | m_ORBG | m_XORBG | m_TSTBG | m_TASB;
-      p_x1_9 <= m_MOVCA | m_LDCLSSR | m_STCLSSR | m_LDCLSPC | m_STCLSPC | m_LDCLVBR;
-      p_x1_10 <= m_STCLVBR | m_LDCLSR | m_STCLSR | m_LDCLBK | m_STCLBK | m_STSLMACH;
-      p_x1_11 <= m_STSLMACL | m_LDSLMACH | m_LDSLMACL;
+      p_x1_9 <= m_MOVCA | m_OCBI | m_OCBP | m_LDCLSSR | m_STCLSSR | m_LDCLSPC;
+      p_x1_10 <= m_STCLSPC | m_LDCLVBR | m_STCLVBR | m_LDCLSR | m_STCLSR | m_LDCLBK;
+      p_x1_11 <= m_STCLBK | m_STSLMACH | m_STSLMACL | m_LDSLMACH | m_LDSLMACL;
       p_x2_0 <= m_SUB | m_NEG | m_SUBC | m_NEGC | m_SUBV | m_CMPHS;
       p_x2_1 <= m_CMPGE | m_CMPHI | m_CMPGT;
       p_x3_0 <= m_NEG | m_NEGC;
@@ -753,7 +753,7 @@ module bu2_dec0 (
       p_x41_0 <= m_MULSW;
       p_x42_0 <= m_STCSR;
       p_x43_0 <= m_STCLSR;
-      p_x44_0 <= 1'b0;
+      p_x44_0 <= m_OCBI | m_OCBP;
       p_t0_0 <= m_ADDC | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT;
       p_t1_0 <= m_SUBC | m_NEGC;
       p_t2_0 <= m_ADDV | m_SUBV;

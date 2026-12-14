@@ -4,7 +4,8 @@
 // (then the line stays invalid and the next access fills it again). The state is one-hot (one register per state: no decode in front of the enables).
 module bu2_dfill (
   input  logic        clk, rst,
-  input  logic        miss_q, input logic [31:0] miss_addr,       // a load missed (registers: its address; only the line matters)
+  input  logic        miss_q, miss_inv, output logic ocb_acc, input logic [31:0] miss_addr,   // miss_inv: not a line fill, only the invalidation of the tag of the index (OCBI / OCBP); ocb_acc: such a request was accepted
+         // a load missed (registers: its address; only the line matters)
   input  logic        st_v, input logic [31:0] st_addr,           // the stores that go to memory (dirty check)
   input  logic        wb_empty,                                   // the write buffer is empty (a line is read only after the stores in front of it have been written)
   input  logic        store_busy_nx,                              // the array write port will be used by a store of the core in the next clock (a register: any store in M4)
@@ -19,6 +20,7 @@ module bu2_dfill (
   logic [31:0] wd_q; logic [11:0] wa_q; logic wv_q;
   logic st_eq_hi, st_eq_lo, st_v1, st_hit_line;                    // the dirty compare in two registered steps
   assign busy = ~s[I];
+  logic inv_r; assign ocb_acc = s[I] & miss_q & miss_inv;
   assign dd_req = s[Q] & wb_empty;
   assign dd_addr = {3'b000, ltag, lidx, 5'd0};
   logic fwq; (* dont_merge, preserve *) logic [3:0] fwc; assign f_dwe = fwq; assign f_dwe_c = fwc;                                   // (a register: the clock in which a word is written into the array; fan-out of the write multiplexers of the four lanes)
@@ -51,12 +53,12 @@ module bu2_dfill (
     else begin
       if (~s[I] && st_hit_line) dirty <= 1'b1;
       if (s[I] && miss_q) dirty <= 1'b0;
-      s[I]  <= (s[I] & ~miss_q) | (s[W1] & st_hit_line) | (s[W2] & st_hit_line) | (s[W3] & st_hit_line) | (s[W4] & st_hit_line) | s[W5];
-      s[Q]  <= (s[I] & miss_q) | (s[Q] & ~(dd_ready & wb_empty));
+      s[I]  <= (s[I] & ~miss_q) | (s[V2] & inv_r) | (s[W1] & st_hit_line) | (s[W2] & st_hit_line) | (s[W3] & st_hit_line) | (s[W4] & st_hit_line) | s[W5];
+      s[Q]  <= (s[I] & miss_q & ~miss_inv) | (s[Q] & ~(dd_ready & wb_empty));
       s[F]  <= go_req | (s[F] & ~fl2);
-      s[V]  <= s[F] & fl2;
+      s[V]  <= (s[F] & fl2) | ocb_acc;
       s[V2] <= s[V];                                               // (a store that read the old tag may still write the array two clocks later: the first fill word waits for it)
-      s[W]  <= s[V2] | (s[W] & ~(sent[3] & accept));
+      s[W]  <= (s[V2] & ~inv_r) | (s[W] & ~(sent[3] & accept));
       s[S1] <= wr_done;
       s[S2] <= s[S1];                                              // (one clock for the dirty compare of a store of the last moment)
       s[T]  <= s[S2];
@@ -70,7 +72,7 @@ module bu2_dfill (
     end
   end
   always_ff @(posedge clk) begin
-    if (s[I] && miss_q) begin lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; wsel <= 8'd1; end
+    if (s[I] && miss_q) begin inv_r <= miss_inv; lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; wsel <= 8'd1; end
     if (fv2) begin wsel <= {wsel[6:0], wsel[7]}; if (fl2) begin rsel <= 8'd1; sent <= 4'd0; end end
     if (s[W] && accept && !sent[3]) begin wd_q <= rd; wa_q <= {lidx, sent[2:0]}; rsel <= {rsel[6:0], rsel[7]}; sent <= sent + 4'd1; end
   end
