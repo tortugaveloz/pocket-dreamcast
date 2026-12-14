@@ -49,4 +49,5 @@ package bu2_pkg;
   localparam int XC_COP = 44;
   localparam int XC_FPS = 45;
   localparam int XC_FPC = 46;
+  localparam int FSCW = 5;
 endpackage

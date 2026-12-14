@@ -243,7 +243,7 @@ module fp2_fpu #(
   wire         rs1_done = (st == S_DS) & ds_ov & (c_fop == F_SRRA) & ~rs2;
   logic        rs1_q;                                                          // (a clock after: the square root's result is held, and the decode of the state stays off the unit's inputs)
   always_ff @(posedge clk) rs1_q <= rs1_done & ~rst;
-  sh4_fpu_divsqrt dsq (.clk, .rst, .in_v((lau & op_ds) | rs1_q), .in_sqrt((c_fop == F_SQRT) | ((c_fop == F_SRRA) & ~rs2)),
+  fp2_divsqrt dsq (.clk, .rst, .in_v((lau & op_ds) | rs1_q), .in_sqrt((c_fop == F_SQRT) | ((c_fop == F_SRRA) & ~rs2)),
                        .in_a(rs1_q ? 32'h3F800000 : qr[0]), .in_b(rs1_q ? ds_res : qr[1]), .in_rm(rm[0]), .in_dn(dn),
                        .busy(), .out_v(ds_ov), .out_res(ds_res), .out_flags(ds_fl));
   logic        ms_ov; logic [31:0] ms_res; logic [5:0] ms_fl;

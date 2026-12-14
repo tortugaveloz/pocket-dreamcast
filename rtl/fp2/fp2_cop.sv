@@ -1,0 +1,206 @@
+// The FPU coprocessor of the 200 MHz SH-4 wrapper (docs/cpu-200mhz-incremental.md, "The FPU"): the same function as rtl/bu2/bu2_fpw.sv (the golden version with the 100 MHz FPU), cut into registered stages:
+//   FIFO -> hd (head register) -> D1 (opcode decode: operation, registers, SZ expansion) -> D2 (issue class, flags, FPR read indices) -> issue (fp2_fpu, hazards / calendar)
+// Commands: cw_* (a store of the core to the magic window: an FP instruction, or the data of LDS Rm,FPUL / FPSCR and of an FMOV load), sw_* (the data of an FMOV store: size 3 write buffer entry), fx_* (an uncached
+// load of the window: STS FPUL / FPSCR, or an FP operation executed by the read, answered with {exception, ~T}).  All in program order; the sw / fx requests wait until everything in front has executed.
+module fp2_cop
+  import sh4_pkg::*;
+  import sh4_fp_pkg::*;
+(
+  input  logic        clk, rst,
+  input  logic        cw_v, input logic [15:0] cw_ir, input logic [31:0] cw_d, output logic cw_ready,
+  input  logic        sw_v, input logic [7:0] sw_info, output logic sw_have, output logic [31:0] sw_data, input logic sw_ack,
+  input  logic        fx_v, input logic [15:0] fx_ir, output logic fx_have, output logic [31:0] fx_data,
+  output logic        fpe_v
+);
+  // ---------------------------------------------------------------- command FIFO and its head register
+  localparam int FD = 8;
+  logic [15:0] q_ir [0:FD-1]; logic [31:0] q_d [0:FD-1]; logic [3:0] q_n; logic [2:0] q_w, q_r;
+  logic        ipush, hd_take; logic fx_exec;
+  wire         q_empty = (q_n == 4'd0);
+  assign cw_ready = (q_n < 4'd6);
+  logic        hd_v; logic [15:0] hd_ir; logic [31:0] hd_d;
+  wire         q_pop = ~q_empty & (~hd_v | hd_take);
+  always_ff @(posedge clk) begin
+    if (rst) begin q_n <= 4'd0; q_w <= 3'd0; q_r <= 3'd0; hd_v <= 1'b0; end
+    else begin
+      if (ipush) begin q_ir[q_w] <= fx_ir; q_d[q_w] <= 32'd0; q_w <= q_w + 3'd1; end
+      else if (cw_v & cw_ready) begin q_ir[q_w] <= cw_ir; q_d[q_w] <= cw_d; q_w <= q_w + 3'd1; end
+      q_n <= q_n + {3'b0, (cw_v & cw_ready) | ipush} - {3'b0, q_pop};
+      if (q_pop) begin hd_v <= 1'b1; hd_ir <= q_ir[q_r]; hd_d <= q_d[q_r]; q_r <= q_r + 3'd1; end
+      else if (hd_take) hd_v <= 1'b0;
+    end
+  end
+  // ---------------------------------------------------------------- the FPU and its state tracked in program order (a_sz, a_pr: the decode of the commands behind an FPSCR write / FSCHG must see the new SZ / PR)
+  logic        e_v, i_iss, g_v; logic [4:0] g_fop, g_fn, g_fm; logic [1:0] g_fvn, g_fvm, g_cls, g_kind, g_fmaop; logic g_ftrc, g_x, g_sf, g_sm, g_ov;
+  logic        pser, hz, fpu_busy, fpu_tpend, t_we, t_val, ser_needed, fexc_v, exc_ack_r;
+  logic [31:0] st_data, fpul_o, fpscr_o, cw_data, exc_pc;
+  logic        ld_v; logic [4:0] ld_fn; logic [31:0] ld_data;
+  logic        fpul_wr, fpscr_wr;
+  logic [2:0]  i_cls; logic i_rn, i_rm, i_r0, i_wn, i_ru, i_wu; logic [2:0] i_ws; logic i_ov; logic [1:0] i_vx, i_fvn, i_fvm; logic [4:0] i_fn, i_fm; logic [19:0] i_ri;
+  fp2_fpu fpu (.clk, .rst, .flush(1'b0),
+    .go(g_v), .g_fop, .g_fn, .g_fm, .g_fvn, .g_fvm, .g_pc(32'd0), .kill(1'b0), .kill_rp(1'b0), .g_cls, .g_kind, .g_fmaop, .g_ftrc, .g_x, .g_sf, .g_sm, .g_ov, .pser_o(pser),
+    .i_cls, .i_rn, .i_rm, .i_r0, .i_wn, .i_ru, .i_wu, .i_ws, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
+    .st_data, .ld_v, .ld_fn, .ld_data, .fpul_wr, .fpscr_wr, .cw_data, .fpul_o, .fpscr_o,
+    .busy(fpu_busy), .tpend(fpu_tpend), .t_we, .t_val, .ser_needed, .exc_v(fexc_v), .exc_pc, .exc_ack(exc_ack_r), .dbg_f(), .dbg_xf());
+  assign fpe_v = fexc_v;
+  logic a_sz, a_pr; logic cmp_t; logic [1:0] mu;
+  // ---------------------------------------------------------------- D1: the opcode of the head: the operation, the register numbers (SZ = 1: FMOV pairs), the kind of command
+  function automatic logic [4:0] fop_of(input logic [15:0] ir);
+    case (ir[3:0])
+      4'h0: fop_of = F_ADD;  4'h1: fop_of = F_SUB;  4'h2: fop_of = F_MUL;  4'h3: fop_of = F_DIV;  4'h4: fop_of = F_CMPEQ;  4'h5: fop_of = F_CMPGT;
+      4'h6, 4'h8, 4'h9: fop_of = F_LD;  4'h7, 4'hA, 4'hB: fop_of = F_ST;  4'hC: fop_of = F_MOV;  4'hE: fop_of = F_MAC;
+      4'hD: case (ir[7:4])
+        4'h0: fop_of = F_STS;  4'h1: fop_of = F_LDS;  4'h2: fop_of = F_FLOAT;  4'h3: fop_of = F_FTRC;  4'h4: fop_of = F_NEG;  4'h5: fop_of = F_ABS;  4'h6: fop_of = F_SQRT;  4'h7: fop_of = F_SRRA;
+        4'h8: fop_of = F_LDI0; 4'h9: fop_of = F_LDI1; 4'hA: fop_of = F_CNVSD; 4'hB: fop_of = F_CNVDS; 4'hE: fop_of = F_IPR;
+        4'hF: fop_of = (ir[11:8] == 4'b0011) ? F_SCHG : (ir[11:8] == 4'b1011) ? F_RCHG : (ir[9:8] == 2'b01) ? F_TRV : !ir[8] ? F_SCA : F_NONE;
+        default: fop_of = F_NONE;
+      endcase
+      default: fop_of = F_NONE;
+    endcase
+  endfunction
+  wire         hi_w  = ~hd_ir[15];                                         // the high word of an FMOV load with SZ = 1
+  wire  [15:0] fir   = hi_w ? {1'b1, hd_ir[14:0]} : hd_ir;
+  wire         is_f  = (fir[15:12] == 4'hF);
+  wire         is_lds = (hd_ir[15:12] == 4'h4);
+  wire  [4:0]  fop0  = fop_of(fir);
+  wire         fm_ld = is_f & ((fir[3:0] == 4'h6) | (fir[3:0] == 4'h8) | (fir[3:0] == 4'h9));
+  wire         fm_rr = is_f & (fir[3:0] == 4'hC);
+  logic        d1_v, d1_mu, d1_two; logic [4:0] d1_fop, d1_fn, d1_fm; logic [1:0] d1_fvn, d1_fvm; logic [31:0] d1_d; logic d1_ctl; logic [15:0] d1_ir;
+  logic        d2_v; logic d2_take, d2_sy_set, d2_sy, ctl_go;
+  wire         d1_free = ~d1_v;
+  wire         ctl_idle;                                                     // everything in front of a control register command has executed
+  // a control register command (LDS ...,FPUL / FPSCR): kept in D1 until the FPU is quiet, then executed
+  assign hd_take = hd_v & d1_free;
+  wire   hd_ok   = (is_f & (fop0 != F_NONE)) | is_lds;                         // (anything else is dropped)
+  logic [4:0] fn0, fm0;
+  always_comb begin
+    fn0 = {1'b0, fir[11:8]}; fm0 = {1'b0, fir[7:4]};
+    if (fop0 == F_LDS || fop0 == F_FTRC || fop0 == F_CNVDS) fm0 = {1'b0, fir[11:8]};
+    if (fm_ld & a_sz) fn0 = {fir[8], fir[11:9], 1'b0} | {4'd0, hi_w};
+    if (fm_rr & a_sz) begin fn0 = {fir[8], fir[11:9], 1'b0}; fm0 = {fir[4], fir[7:5], 1'b0}; end
+  end
+  always_ff @(posedge clk) begin
+    if (rst) begin d1_v <= 1'b0; a_sz <= 1'b0; a_pr <= 1'b0; d1_mu <= 1'b0; end
+    else begin
+      if (hd_take) begin
+        d1_v <= hd_ok; d1_ir <= fir; d1_d <= hd_d; d1_ctl <= is_lds; d1_fop <= fop0; d1_fn <= fn0; d1_fm <= fm0; d1_fvn <= fir[11:10]; d1_fvm <= fir[9:8];
+        d1_two <= fm_rr & a_sz; d1_mu <= 1'b0;
+        if (is_f & (fop0 == F_SCHG)) a_sz <= ~a_sz;
+        if (is_lds & hd_ir[5]) begin a_sz <= hd_d[20]; a_pr <= hd_d[19]; end             // (LDS Rm,FPSCR / LDS.L @Rm+,FPSCR: the new modes for everything behind it)
+      end else if (d1_v & d2_take) begin
+        if (d1_two & ~d1_mu) begin d1_mu <= 1'b1; end else d1_v <= 1'b0;                  // (the second micro-op of FMOV DRm,DRn follows)
+      end else if (d1_v & d1_ctl & ctl_go) d1_v <= 1'b0;
+    end
+  end
+  wire         d1_f = d1_v & ~d1_ctl;
+  // the register numbers of the second micro-op of an FMOV register move with SZ = 1
+  wire [4:0]   d1_fn_u = d1_two & d1_mu ? (d1_fn | 5'd1) : d1_fn;
+  wire [4:0]   d1_fm_u = d1_two & d1_mu ? (d1_fm | 5'd1) : d1_fm;
+  // ---------------------------------------------------------------- D2: class, flags, FPR read indices
+  logic [2:0] c_fc; logic rn_, rm_, r0_, wn_, ru_, wu_, mac_; logic [2:0] ws_;
+  uop_t u1; always_comb begin u1 = '0; u1.fp = 1'b1; u1.fop = d1_fop; end
+  always_comb begin
+    c_fc = fp_class(u1);
+    {rn_, rm_, r0_, wn_, ru_, wu_, ws_, mac_} = fp_flags(u1);
+  end
+  wire        fop_dbl1 = a_pr & (d1_fop == F_ADD || d1_fop == F_SUB || d1_fop == F_MUL || d1_fop == F_DIV || d1_fop == F_SQRT || d1_fop == F_CMPEQ || d1_fop == F_CMPGT || d1_fop == F_FTRC || d1_fop == F_CNVDS);
+  wire        fop_vec1 = (d1_fop == F_IPR) | (d1_fop == F_TRV);
+  logic [4:0] sy_fm;
+  logic [4:0] d2_fop, d2_fn, d2_fm; logic [1:0] d2_fvn, d2_fvm; logic [31:0] d2_d; logic [2:0] d2_fc; logic d2_rn, d2_rm, d2_r0, d2_wn, d2_ru, d2_wu, d2_mac; logic [2:0] d2_ws; logic [19:0] d2_ri;
+  logic d2_fma, d2_flt; logic d2_ov; logic [1:0] d2_vx;
+  assign d2_take = ~d2_v & d1_f & ~d2_sy;                                     // D2 is free
+  always_ff @(posedge clk) begin
+    if (rst) d2_v <= 1'b0;
+    else if (d2_take | (d2_sy_set)) begin
+      d2_v <= 1'b1;
+      if (d2_sy_set) begin
+        d2_fop <= F_ST; d2_fn <= 5'd0; d2_fm <= sy_fm; d2_fvn <= 2'd0; d2_fvm <= 2'd0; d2_d <= 32'd0;
+        d2_fc <= 3'd1; {d2_rn, d2_rm, d2_r0, d2_wn, d2_ru, d2_wu, d2_ws, d2_mac} <= {1'b0, 1'b1, 1'b0, 1'b0, 1'b0, 1'b0, 3'd0, 1'b0};
+        d2_ri <= fp_ri(1'b1, 1'b0, 1'b0, 1'b0, 5'd0, sy_fm, 2'd0); d2_fma <= 1'b0; d2_flt <= 1'b0; d2_ov <= 1'b0; d2_vx <= 2'd0;
+      end else begin
+        d2_fop <= d1_fop; d2_fn <= d1_fn_u; d2_fm <= d1_fm_u; d2_fvn <= d1_fvn; d2_fvm <= d1_fvm; d2_d <= d1_d;
+        d2_fc <= c_fc; {d2_rn, d2_rm, d2_r0, d2_wn, d2_ru, d2_wu, d2_ws, d2_mac} <= {rn_, rm_, r0_, wn_, ru_, wu_, ws_, mac_};
+        d2_ri <= fp_ri(d1_fop == F_ST, fop_dbl1, fop_vec1, mac_, d1_fn_u, d1_fm_u, d1_fvn);
+        d2_fma <= (d1_fop == F_ADD) | (d1_fop == F_SUB) | (d1_fop == F_MUL) | (d1_fop == F_MAC); d2_flt <= (d1_fop == F_FLOAT) | (d1_fop == F_FTRC);
+        d2_ov <= (d1_fop == F_LD) | (d1_fop == F_LDI0) | (d1_fop == F_LDI1); d2_vx <= {d1_fop == F_TRV, fop_vec1};
+      end
+    end else if (i_iss) d2_v <= 1'b0;
+  end
+  // the issue interface: D2 holds the micro-op until the FPU takes it
+  assign i_cls = d2_fc; assign i_rn = d2_rn; assign i_rm = d2_rm; assign i_r0 = d2_r0; assign i_wn = d2_wn; assign i_ru = d2_ru; assign i_wu = d2_wu; assign i_ws = d2_ws;
+  assign i_ov = d2_ov; assign i_vx = d2_vx; assign i_fvn = d2_fvn; assign i_fvm = d2_fvm; assign i_fn = d2_fn; assign i_fm = d2_fm; assign i_ri = d2_ri;
+  logic [1:0] blk;                                                           // clocks without issue after an FRCHG / FSCHG / FPSCR write (the bank select and the modes reach the FPU)
+  assign i_iss = d2_v & ~hz & (blk == 2'd0);
+  // ---------------------------------------------------------------- issue -> E (the issue bundle one clock later), the load data, the control register writes
+  logic [31:0] ld_dd [0:1]; logic [4:0] ld_fd [0:1]; logic ld_vv [0:1];
+  logic [2:0] qq;                                                              // clocks without activity (settling of the FPU's busy / T results)
+  wire        pipe_empty = ~hd_v & ~d1_v & ~d2_v & q_empty;
+  wire        fpu_quiet = ~e_v & ~fpu_busy & ~fpu_tpend & ~t_we & (blk == 2'd0) & (qq >= 3'd3);
+  assign ctl_idle = fpu_quiet & ~d2_v;
+  assign ctl_go   = d1_v & d1_ctl & ctl_idle & ~d2_sy;
+  assign fpul_wr  = ctl_go & ~d1_ir[5];
+  assign fpscr_wr = ctl_go & d1_ir[5];
+  assign cw_data  = d1_d;
+  always_ff @(posedge clk) begin
+    e_v <= i_iss & ~rst;
+    g_v <= i_iss & ~rst;
+    g_fop <= d2_fop; g_fn <= d2_fn; g_fm <= d2_fm; g_fvn <= d2_fvn; g_fvm <= d2_fvm;
+    g_cls <= (d2_fc == 3'd2) ? (pser ? 2'd0 : 2'd2) : (d2_fc == 3'd1) ? 2'd1 : 2'd0;
+    g_kind <= d2_fma ? 2'd1 : d2_flt ? 2'd2 : 2'd0;
+    g_fmaop <= (d2_fop == F_ADD) ? 2'd0 : (d2_fop == F_SUB) ? 2'd1 : (d2_fop == F_MUL) ? 2'd2 : 2'd3;
+    g_ftrc <= (d2_fop == F_FTRC);
+    g_x <= i_iss & ~((d2_fc == 3'd1) | ((d2_fc == 3'd2) & ~pser));
+    g_sf <= (d2_fc == 3'd2) & ~pser & d2_fma;
+    g_sm <= (d2_fc == 3'd2) & ~pser & d2_flt;
+    g_ov <= d2_ov;
+    ld_vv[0] <= i_iss & (d2_fop == F_LD) & ~rst; ld_fd[0] <= d2_fn; ld_dd[0] <= d2_d;
+    ld_vv[1] <= ld_vv[0]; ld_fd[1] <= ld_fd[0]; ld_dd[1] <= ld_dd[0];
+    if (rst) begin blk <= 2'd0; qq <= 3'd0; end
+    else begin
+      if (blk != 2'd0) blk <= blk - 2'd1;
+      if (i_iss & ((d2_fop == F_SCHG) | (d2_fop == F_RCHG))) blk <= 2'd3;
+      if (fpscr_wr) blk <= 2'd2;
+      if (e_v | fpu_busy | fpu_tpend | t_we | d2_v | i_iss | fpscr_wr | fpul_wr) qq <= 3'd0;
+      else if (qq != 3'd7) qq <= qq + 3'd1;
+    end
+  end
+  assign ld_v = ld_vv[1]; assign ld_fn = ld_fd[1]; assign ld_data = ld_dd[1];
+  // ---------------------------------------------------------------- T of FCMP
+  always_ff @(posedge clk) begin if (t_we) cmp_t <= t_val; end
+  // ---------------------------------------------------------------- register read for a store (F_ST pseudo micro-op), and the reads of the window
+  typedef enum logic [2:0] {S_IDLE, S_ISS, S_E, S_HAVE} sy_t;
+  sy_t sy; logic [4:0] sw_fm;
+  always_comb begin
+    if (a_sz) sw_fm = {sw_info[0], sw_info[3:1], 1'b0} | {4'd0, sw_info[4]};
+    else      sw_fm = {1'b0, sw_info[3:0]};
+  end
+  assign sy_fm = sw_fm;
+  assign d2_sy_set = (sy == S_IDLE) & sw_v & ~sw_have & pipe_empty & fpu_quiet & ~d2_v;
+  assign d2_sy = (sy == S_ISS);
+  always_ff @(posedge clk) begin
+    if (rst) begin sy <= S_IDLE; sw_have <= 1'b0; end
+    else begin
+      case (sy)
+        S_IDLE: if (d2_sy_set) sy <= S_ISS;
+        S_ISS:  if (i_iss) sy <= S_E;
+        S_E:    begin sw_data <= st_data; sw_have <= 1'b1; sy <= S_HAVE; end
+        S_HAVE: if (sw_ack) begin sw_have <= 1'b0; sy <= S_IDLE; end
+        default: sy <= S_IDLE;
+      endcase
+    end
+  end
+  wire fx_go = fx_v & pipe_empty & fpu_quiet & ~d2_v & (sy == S_IDLE) & ~fx_have & ~fx_exec;
+  assign ipush = fx_go & (fx_ir[15:12] == 4'hF);
+  always_ff @(posedge clk) begin
+    fx_have <= 1'b0; exc_ack_r <= 1'b0;
+    if (rst) fx_exec <= 1'b0;
+    if (ipush) fx_exec <= 1'b1;
+    if (fx_exec & pipe_empty & fpu_quiet & ~d2_v) begin
+      fx_exec <= 1'b0; fx_have <= 1'b1; fx_data <= {30'd0, fexc_v, ~cmp_t}; exc_ack_r <= fexc_v;
+    end
+    if (fx_go & (fx_ir[15:12] != 4'hF)) begin
+      fx_have <= 1'b1;
+      fx_data <= fx_ir[5] ? fpscr_o : fpul_o;
+    end
+  end
+endmodule

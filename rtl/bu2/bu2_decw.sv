@@ -36,12 +36,13 @@ module bu2_dec
   output logic [5:0]  u_sa, u_sb, u_sc, output logic u_inh, output logic u_cws, u_cwl
 );
   logic g_nbp, g_ws, g_wl, g_inh;
-  logic g_fd; logic [4:0] g_fi; logic fs_act; logic [4:0] fs_ra, fs_rb, fs_rc, fs_fi; logic [1:0] fs_sz; logic fs_bimm; logic [31:0] fs_imm; logic [XCW-1:0] fs_xc; logic [TSW-1:0] fs_ts; logic g_v, g_flt, g_trap, g_nsl, g_uc, g_st, g_ua, g_ub, g_w0, g_bimm, g_wt, g_ld, g_pcimm, g_sec, g_br, g_bt, g_bf, g_dly, g_wpr, g_ind, g_rts;
+  logic g_fd; logic [4:0] g_fi; logic fs_act; logic [FSCW-1:0] fs_code; logic [15:0] fs_fir; logic [4:0] fs_ra, fs_rb, fs_rc, fs_fi; logic [1:0] fs_sz; logic fs_bimm; logic [31:0] fs_imm; logic [XCW-1:0] fs_xc; logic [TSW-1:0] fs_ts;
+  bu2_fsdec fsd (.u_fir(fs_fir), .rbk, .code(fs_code), .ra(fs_ra), .rb(fs_rb), .rc(fs_rc), .fi(fs_fi), .sz(fs_sz), .bimm(fs_bimm), .imm(fs_imm), .xc(fs_xc), .ts(fs_ts));   // (the fields of the micro-ops 2 .. N of an FP instruction) logic g_v, g_flt, g_trap, g_nsl, g_uc, g_st, g_ua, g_ub, g_w0, g_bimm, g_wt, g_ld, g_pcimm, g_sec, g_br, g_bt, g_bf, g_dly, g_wpr, g_ind, g_rts;
   logic [4:0] g_ra, g_rb, g_rc, g_w0i; logic [1:0] g_sz; logic [31:0] g_tgt, g_pc4, g_imm; logic [XCW-1:0] g_xc; logic [TSW-1:0] g_ts;
   logic g_brf; logic g_late, g_rt, g_sq, g_pt, g_pk, g_spec; logic [2:0][5:0] h_lo, h_hm, h_hs, h_hl; logic [4:0] h_t; logic [5:0] h_q; logic [3:0] h_st; logic h_ov6;
   bu2_dec0 g (.clk, .rst, .adv_a, .adv_b, .adv_c, .adv_cd, .rbk, .md, .fd, .fsz, .fser, .flush, .ir, .ir_pt, .ir_pk, .ir_v, .ir_pc,
               .c_w0(u_w0), .c_wt(u_wt), .c_st(u_st), .c_w0i(u_w0i), .d_w0, .d_wt, .d_st, .d_w0i, .x_w0, .x_wt, .x_st, .x_w0i, .m1_w0, .m1_wt, .m1_w0i, .m2_w0, .m2_wt, .m2_w0i,
-              .fs_act, .fs_ra, .fs_rb, .fs_rc, .fs_fi, .fs_sz, .fs_bimm, .fs_imm, .fs_xc, .fs_ts, .u_flt(g_flt), .u_trap(g_trap), .u_nsl(g_nsl), .u_fd(g_fd), .u_fi(g_fi), .u_v(g_v), .u_ra(g_ra), .u_rb(g_rb), .u_w0i(g_w0i), .u_uc(g_uc), .u_st(g_st), .u_sz(g_sz), .u_rc(g_rc),
+              .fs_act, .fs_code, .fs_fir, .u_flt(g_flt), .u_trap(g_trap), .u_nsl(g_nsl), .u_fd(g_fd), .u_fi(g_fi), .u_v(g_v), .u_ra(g_ra), .u_rb(g_rb), .u_w0i(g_w0i), .u_uc(g_uc), .u_st(g_st), .u_sz(g_sz), .u_rc(g_rc),
               .u_ua(g_ua), .u_ub(g_ub), .u_w0(g_w0), .u_late(g_late), .u_bimm(g_bimm), .u_wt(g_wt), .u_rt(g_rt), .u_unk,
               .u_br(g_br), .u_bt(g_bt), .u_bf(g_bf), .u_dly(g_dly), .u_wpr(g_wpr), .u_ind(g_ind), .u_rts(g_rts), .u_brf(g_brf), .u_tgt(g_tgt), .u_pc4(g_pc4),
               .u_ld(g_ld), .u_pcimm(g_pcimm), .u_seq, .u_sec(g_sec), .seq_nxo, .h_lo, .h_hm, .h_hs, .h_hl, .h_t, .h_q, .h_st, .h_ov6, .u_imm(g_imm), .u_xc(g_xc), .u_ts(g_ts), .u_pt(g_pt), .u_pk(g_pk), .u_spec(g_spec), .u_nbp(g_nbp), .u_ws(g_ws), .u_wl(g_wl), .u_inh(g_inh), .c_ws(u_cws), .c_wl(u_cwl), .d_ws, .d_wl, .x_ws, .x_wl, .m1_ws, .m1_wl, .m2_ws, .m2_wl);

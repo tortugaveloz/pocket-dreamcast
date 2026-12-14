@@ -28,7 +28,7 @@ module bu2_dec0 (
   output logic [31:0] u_imm,
   output logic [bu2_pkg::XCW-1:0] u_xc,
   output logic [bu2_pkg::TSW-1:0] u_ts, output logic u_pt, u_pk, u_spec,
-  output logic fs_act, output logic [4:0] fs_ra, fs_rb, fs_rc, fs_fi, output logic [1:0] fs_sz, output logic fs_bimm, output logic [31:0] fs_imm, output logic [bu2_pkg::XCW-1:0] fs_xc, output logic [bu2_pkg::TSW-1:0] fs_ts   // the fields of an FP micro-op (step >= 2), muxed in stage C
+  output logic fs_act, output logic [bu2_pkg::FSCW-1:0] fs_code, output logic [15:0] fs_fir   // the fields of an FP micro-op (step >= 2), muxed in stage C
 );
   logic a_pt, p_pt, b_pt, b_pt_2, b_spec_2, a_pk, p_pk, b_pk, b_pk_2;
   // ---- stage A
@@ -1402,16 +1402,14 @@ module bu2_dec0 (
   wire [4:0] pn = {b_ir_2[11], ~b_ir_2[11] & ~rbk, b_ir_2[10:8]}, pm = {b_ir_2[7], ~b_ir_2[7] & ~rbk, b_ir_2[6:4]};
   logic [4:0] u_w0i2; logic [31:0] u_simm; logic [bu2_pkg::XCW-1:0] u_sxc;
   logic u_prw, u_dm, u_clr, u_rm, u_ph, u_more, u_serm; logic [4:0] u_rk; logic [4:0] u_rn;
+  assign fs_fir = u_fir;
   logic [15:0] u_fir; wire [4:0] fpn = {u_fir[11], ~u_fir[11] & ~rbk, u_fir[10:8]}, fpm = {u_fir[7], ~u_fir[7] & ~rbk, u_fir[6:4]};
-  logic u_fq, u_fsz2; logic [2:0] u_fk; logic [13:0] u_fcl;
-  // ---- FP sequencer: the micro-op of step u_fk + 1 of the FP instruction in stage G, looked up from registers (the class, SZ, the step, the opcode) into the registers nx_* in the clock after a step was loaded (nx_ok = 0: a bubble),
-  //      so that the G registers take it from registers at the next advance
-  logic f_ua, f_ub, f_uc, f_w0, f_ld, f_st, f_ws, f_wl, f_wt, f_bimm, f_dep;
-  logic [1:0] f_sz;
-  logic [4:0] f_ra, f_rb, f_rc, f_w0i, f_fi;
-  logic [31:0] f_imm;
-  logic [bu2_pkg::XCW-1:0] f_xc; logic [bu2_pkg::TSW-1:0] f_ts; logic f_last, f_more;
-  logic nx_ok; logic nx_ua; logic nx_ub; logic nx_uc; logic nx_w0; logic nx_ld; logic nx_st; logic nx_ws; logic nx_wl; logic nx_wt; logic nx_bimm; logic [4:0] nx_ra; logic [4:0] nx_rb; logic [4:0] nx_rc; logic [4:0] nx_w0i; logic [1:0] nx_sz; logic [31:0] nx_imm; logic nx_dep; logic [4:0] nx_fi; logic [bu2_pkg::XCW-1:0] nx_xc; logic [bu2_pkg::TSW-1:0] nx_ts; logic nx_last, nx_more;
+  logic u_fq; logic [5:0] u_fid;
+  // ---- FP sequencer: the micro-op that follows the one in stage G (u_fid: its entry of the step table, ids of a sequence are consecutive) is looked up into the registers nx_* in the clock after a step was loaded (nx_ok = 0: a bubble),
+  //      so that the G registers take it from registers at the next advance; the wide fields are decoded from the code (nx_code) in stage C (bu2_fsdec)
+  logic f_ua, f_ub, f_uc, f_w0, f_ld, f_st, f_ws, f_wl, f_wt, f_dep, f_last, f_more;
+  logic [1:0] f_w0s; logic [bu2_pkg::FSCW-1:0] f_code;
+  logic nx_ok, nx_last, nx_more; logic nx_ua; logic nx_ub; logic nx_uc; logic nx_w0; logic nx_ld; logic nx_st; logic nx_ws; logic nx_wl; logic nx_wt; logic nx_dep; logic [4:0] nx_w0i; logic [bu2_pkg::FSCW-1:0] nx_code;
   always_comb begin
     f_ua = '0;
     f_ub = '0;
@@ -1422,1191 +1420,57 @@ module bu2_dec0 (
     f_ws = '0;
     f_wl = '0;
     f_wt = '0;
-    f_bimm = '0;
-    f_ra = '0;
-    f_rb = '0;
-    f_rc = '0;
-    f_w0i = '0;
-    f_sz = '0;
-    f_imm = '0;
     f_dep = '0;
-    f_fi = '0;
-    f_xc = '0; f_ts = '0; f_last = 1'b0; f_more = 1'b0;
-    case (1'b1)
-      u_fcl[0]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, u_fir[15:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b0, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = fpn;
-            f_sz = 2'd0;
-            f_imm = 32'd4;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, u_fir[15:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b1, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = fpn;
-            f_sz = 2'd0;
-            f_imm = 32'd4;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[1]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, u_fir[15:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b1;
-          end
-          {1'b0, 3'd2}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd1;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd1;
-            f_bimm = 1'd0;
-            f_ra = 5'd0;
-            f_rb = 5'd28;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3);
-            f_ts = (1 << 21) | (1 << 19);
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b0, 3'd3}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = fpn;
-            f_sz = 2'd0;
-            f_imm = 32'd4;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = (1 << 18);
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, u_fir[15:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b1;
-          end
-          {1'b1, 3'd2}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd1;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd1;
-            f_bimm = 1'd0;
-            f_ra = 5'd0;
-            f_rb = 5'd28;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3);
-            f_ts = (1 << 21) | (1 << 19);
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b1, 3'd3}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = fpn;
-            f_sz = 2'd0;
-            f_imm = 32'd4;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = (1 << 18);
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[2]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd1;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd1;
-            f_bimm = 1'd0;
-            f_ra = 5'd0;
-            f_rb = fpn;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3);
-            f_ts = (1 << 21) | (1 << 19);
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd1;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd1;
-            f_bimm = 1'd0;
-            f_ra = 5'd0;
-            f_rb = fpn;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3);
-            f_ts = (1 << 21) | (1 << 19);
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[3]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd1;
-            f_bimm = 1'd0;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = '0;
-            f_ts = (1 << 22) | (1 << 18) | (1 << 19);
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd1;
-            f_bimm = 1'd0;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = '0;
-            f_ts = (1 << 22) | (1 << 18) | (1 << 19);
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[4]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = 32'hFFFFFFFC;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b0, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = fpn;
-            f_sz = 2'd0;
-            f_imm = 32'd4294967292;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = 32'hFFFFFFFC;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b1, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = fpn;
-            f_sz = 2'd0;
-            f_imm = 32'd4294967292;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[5]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd1;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd1;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_BIMM);
-            f_ts = (1 << 10);
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd1;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd1;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_BIMM);
-            f_ts = (1 << 10);
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[6]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_FPC);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b0, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd1;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd1;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_BIMM);
-            f_ts = (1 << 10);
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_FPC);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b1, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd1;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd1;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_BIMM);
-            f_ts = (1 << 10);
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[7]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, u_fir[15:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, u_fir[15:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b1;
-          end
-          {1'b1, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd1;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd1;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpm;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd28;
-            f_sz = 2'd2;
-            f_imm = 32'd4;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b1, 3'd3}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, 1'b0, u_fir[14:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[8]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, u_fir[15:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b0, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpm;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = fpm;
-            f_sz = 2'd0;
-            f_imm = 32'd4;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, u_fir[15:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b1;
-          end
-          {1'b1, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd1;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd1;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpm;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd28;
-            f_sz = 2'd2;
-            f_imm = 32'd4;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b1;
-          end
-          {1'b1, 3'd3}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, 1'b0, u_fir[14:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b1, 3'd4}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpm;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = fpm;
-            f_sz = 2'd0;
-            f_imm = 32'd8;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[9]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, u_fir[15:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, u_fir[15:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b1;
-          end
-          {1'b1, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd1;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd0;
-            f_ra = fpm;
-            f_rb = {1'b0, ~rbk, 3'b000};
-            f_rc = 5'd0;
-            f_w0i = 5'd28;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b1;
-          end
-          {1'b1, 3'd3}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd1;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd1;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd28;
-            f_sz = 2'd2;
-            f_imm = 32'd4;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b1, 3'd4}: begin
-            f_ua = 1'd0;
-            f_ub = 1'd0;
-            f_uc = 1'd1;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd0;
-            f_rb = 5'd0;
-            f_rc = 5'd28;
-            f_w0i = 5'd0;
-            f_sz = 2'd2;
-            f_imm = {14'h38FC, 1'b0, u_fir[14:0], 2'b00};
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[10]: begin
-        case ({u_fsz2, u_fk})
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd3;
-            f_imm = 32'd4;
-            f_dep = 1'd1;
-            f_fi = {1'b1, u_fir[7:4]};
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[11]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = fpn;
-            f_sz = 2'd0;
-            f_imm = 32'd4294967292;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd3;
-            f_imm = 32'd4294967292;
-            f_dep = 1'd1;
-            f_fi = {1'b1, u_fir[7:4]};
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b1, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd1;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd1;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = fpn;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = fpn;
-            f_sz = 2'd0;
-            f_imm = 32'd4294967288;
-            f_dep = 1'd0;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[12]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd3;
-            f_imm = 32'd0;
-            f_dep = 1'd1;
-            f_fi = {1'b0, u_fir[7:4]};
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd3;
-            f_imm = 32'd0;
-            f_dep = 1'd1;
-            f_fi = {1'b0, u_fir[7:4]};
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS);
-            f_ts = '0;
-            f_last = 1'b0; f_more = 1'b0;
-          end
-          {1'b1, 3'd2}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd1;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd3;
-            f_imm = 32'd4;
-            f_dep = 1'd0;
-            f_fi = {1'b1, u_fir[7:4]};
-            f_xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
-      u_fcl[13]: begin
-        case ({u_fsz2, u_fk})
-          {1'b0, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_FPC);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          {1'b1, 3'd1}: begin
-            f_ua = 1'd1;
-            f_ub = 1'd0;
-            f_uc = 1'd0;
-            f_w0 = 1'd0;
-            f_ld = 1'd0;
-            f_st = 1'd0;
-            f_ws = 1'd0;
-            f_wl = 1'd0;
-            f_wt = 1'd0;
-            f_bimm = 1'd1;
-            f_ra = 5'd28;
-            f_rb = 5'd0;
-            f_rc = 5'd0;
-            f_w0i = 5'd0;
-            f_sz = 2'd0;
-            f_imm = 32'd0;
-            f_dep = 1'd1;
-            f_fi = 5'd0;
-            f_xc = (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_FPC);
-            f_ts = '0;
-            f_last = 1'b1; f_more = 1'b0;
-          end
-          default: ;
-        endcase
-      end
+    f_last = 1'b0; f_more = 1'b0; f_code = '0; f_w0s = 2'd3;
+    case (u_fid)
+      6'd0: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b0; end
+      6'd1: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd1; f_code = 5'd1; f_last = 1'b1; f_more = 1'b0; end
+      6'd2: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b0; end
+      6'd3: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd1; f_code = 5'd1; f_last = 1'b1; f_more = 1'b0; end
+      6'd4: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
+      6'd5: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd2; f_last = 1'b0; f_more = 1'b0; end
+      6'd6: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd1; f_code = 5'd3; f_last = 1'b1; f_more = 1'b0; end
+      6'd7: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
+      6'd8: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd2; f_last = 1'b0; f_more = 1'b0; end
+      6'd9: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd1; f_code = 5'd3; f_last = 1'b1; f_more = 1'b0; end
+      6'd10: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd4; f_last = 1'b1; f_more = 1'b0; end
+      6'd11: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd4; f_last = 1'b1; f_more = 1'b0; end
+      6'd12: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_w0s = 2'd3; f_code = 5'd5; f_last = 1'b1; f_more = 1'b0; end
+      6'd13: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_w0s = 2'd3; f_code = 5'd5; f_last = 1'b1; f_more = 1'b0; end
+      6'd14: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd6; f_last = 1'b0; f_more = 1'b0; end
+      6'd15: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd1; f_code = 5'd7; f_last = 1'b1; f_more = 1'b0; end
+      6'd16: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd6; f_last = 1'b0; f_more = 1'b0; end
+      6'd17: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd1; f_code = 5'd7; f_last = 1'b1; f_more = 1'b0; end
+      6'd18: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
+      6'd19: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
+      6'd20: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd9; f_last = 1'b0; f_more = 1'b0; end
+      6'd21: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_w0s = 2'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
+      6'd22: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd9; f_last = 1'b0; f_more = 1'b0; end
+      6'd23: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_w0s = 2'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
+      6'd24: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd0; f_last = 1'b1; f_more = 1'b0; end
+      6'd25: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
+      6'd26: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b1; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd0; f_code = 5'd10; f_last = 1'b0; f_more = 1'b0; end
+      6'd27: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd11; f_last = 1'b1; f_more = 1'b0; end
+      6'd28: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b0; end
+      6'd29: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd2; f_code = 5'd12; f_last = 1'b1; f_more = 1'b0; end
+      6'd30: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
+      6'd31: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b1; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd0; f_code = 5'd10; f_last = 1'b0; f_more = 1'b1; end
+      6'd32: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd11; f_last = 1'b0; f_more = 1'b0; end
+      6'd33: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd2; f_code = 5'd13; f_last = 1'b1; f_more = 1'b0; end
+      6'd34: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd0; f_last = 1'b1; f_more = 1'b0; end
+      6'd35: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
+      6'd36: begin f_ua = 1'b1; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd0; f_code = 5'd14; f_last = 1'b0; f_more = 1'b1; end
+      6'd37: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b1; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd0; f_code = 5'd15; f_last = 1'b0; f_more = 1'b0; end
+      6'd38: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd11; f_last = 1'b1; f_more = 1'b0; end
+      6'd39: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd16; f_last = 1'b1; f_more = 1'b0; end
+      6'd40: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd1; f_code = 5'd7; f_last = 1'b1; f_more = 1'b0; end
+      6'd41: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd17; f_last = 1'b0; f_more = 1'b0; end
+      6'd42: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd1; f_code = 5'd18; f_last = 1'b1; f_more = 1'b0; end
+      6'd43: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd19; f_last = 1'b1; f_more = 1'b0; end
+      6'd44: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd19; f_last = 1'b0; f_more = 1'b0; end
+      6'd45: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 2'd3; f_code = 5'd20; f_last = 1'b1; f_more = 1'b0; end
+      6'd46: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd9; f_last = 1'b1; f_more = 1'b0; end
+      6'd47: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 2'd3; f_code = 5'd9; f_last = 1'b1; f_more = 1'b0; end
       default: ;
     endcase
   end
@@ -2625,29 +1489,22 @@ module bu2_dec0 (
       nx_ws <= f_ws;
       nx_wl <= f_wl;
       nx_wt <= f_wt;
-      nx_bimm <= f_bimm;
-      nx_ra <= f_ra;
-      nx_rb <= f_rb;
-      nx_rc <= f_rc;
-      nx_w0i <= f_w0i;
-      nx_sz <= f_sz;
-      nx_imm <= f_imm;
       nx_dep <= f_dep;
-      nx_fi <= f_fi;
-      nx_xc <= f_xc; nx_ts <= f_ts; nx_last <= f_last; nx_more <= f_more;
+      nx_w0i <= f_w0s[1] ? (f_w0s[0] ? 5'd0 : fpm) : (f_w0s[0] ? fpn : 5'd28);
+      nx_code <= f_code; nx_last <= f_last; nx_more <= f_more;
     end
   end
   logic u_mpre; wire seq_c = b_v_2 & b_seqc_2;   // the instruction in stage B needs a second micro-op (pointer update)
   assign seq_nxo = (adv_c & ~u_seq & seq_c) | (u_seq & ~adv_c) | (u_seq & u_more) | (u_seq & u_fq & ~nx_ok);   // the front keeps waiting while step 1 has not left stage C
   always_ff @(posedge clk) begin
     if (rst | flush) begin u_fq <= 1'b0; u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_inh <= 1'b0; u_ws <= 1'b0; u_wl <= 1'b0; u_nbp <= 1'b0; end
-    else if (adv_c && u_seq && u_fq) begin        // micro-op u_fk + 1 of an FP sequence (a bubble while the lookahead is not registered)
-      u_v <= nx_ok; if (nx_ok) begin u_seq <= ~nx_last; u_more <= nx_more; u_fq <= ~nx_last; u_fk <= u_fk + 3'd1; end
+    else if (adv_c && u_seq && u_fq) begin        // the next micro-op of an FP sequence (a bubble while the lookahead is not registered)
+      u_v <= nx_ok; if (nx_ok) begin u_seq <= ~nx_last; u_more <= nx_more; u_fq <= ~nx_last; u_fid <= u_fid + 1'b1; end
       u_ph <= 1'b0; u_sec <= 1'b1; u_inh <= 1'b0; u_ws <= nx_ok & nx_ws; u_wl <= nx_ok & nx_wl; u_nbp <= 1'b0; u_ua <= nx_ok & nx_ua; u_ub <= nx_ok & nx_ub; u_uc <= nx_ok & nx_uc; u_w0 <= nx_ok & nx_w0; u_ld <= nx_ok & nx_ld; u_wt <= nx_ok & nx_wt;
     end
     else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction: ADD #+-size,Rn
       u_seq <= u_more; u_more <= 1'b0; u_ph <= u_rm; u_sec <= 1'b1; u_inh <= ~u_rm & ~u_prw & ~u_dm & ~u_clr; u_ws <= (u_rm ? (~u_ph & ~u_rk[3]) : 1'b1) & ~u_dm; u_wl <= 1'b0; u_nbp <= 1'b0; u_ua <= u_rm | (~u_prw & ~u_dm & ~u_clr); u_ub <= u_rm & u_ph & ~u_rk[4]; u_uc <= u_rm & u_ph; u_w0 <= u_rm ? (~u_ph & ~u_rk[3]) : 1'b1; u_ld <= 1'b0; u_wt <= u_rm & ~u_ph & (u_rk[3] | u_rk[4]); end else if (adv_c) begin
-      u_seq <= seq_c; u_fq <= seq_c & g_fqany_2; u_fk <= 3'd1; u_fir <= b_ir_2; u_fcl <= {g_fq_fexs_2, g_fq_fstr0_2, g_fq_fstm_2, g_fq_fst_2, g_fq_fldr0_2, g_fq_fldp_2, g_fq_fld_2, g_fq_fcmps_2, g_fq_fcmp_2, g_fq_stsl_2, g_fq_fsch_2, g_fq_ldsf_2, g_fq_ldslf_2, g_fq_ldsl_2}; u_fsz2 <= fsz; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= (b_v_2 & g_rmw_2 & ~g_rmtst_2) | (b_v_2 & (g_fqn3_2 | (fsz & g_fqn3z_2))); u_inh <= 1'b0; u_ws <= b_v_2 & g_wsx_2; u_wl <= b_v_2 & g_wl_2; u_nbp <= g_nbp_2;
+      u_seq <= seq_c; u_fq <= seq_c & g_fqany_2; u_fid <= {((g_fq_fldr0_2 & ~fsz) | (g_fq_fldr0_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstm_2 & ~fsz) | (g_fq_fstm_2 & fsz) | (g_fq_fstr0_2 & ~fsz) | (g_fq_fstr0_2 & fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_fexs_2 & fsz)), ((g_fq_stsl_2 & fsz) | (g_fq_fcmp_2 & ~fsz) | (g_fq_fcmp_2 & fsz) | (g_fq_fcmps_2 & ~fsz) | (g_fq_fcmps_2 & fsz) | (g_fq_fld_2 & ~fsz) | (g_fq_fld_2 & fsz) | (g_fq_fldp_2 & ~fsz) | (g_fq_fldp_2 & fsz)), ((g_fq_ldsf_2 & ~fsz) | (g_fq_ldsf_2 & fsz) | (g_fq_fsch_2 & ~fsz) | (g_fq_fsch_2 & fsz) | (g_fq_stsl_2 & ~fsz) | (g_fq_fld_2 & ~fsz) | (g_fq_fld_2 & fsz) | (g_fq_fldp_2 & ~fsz) | (g_fq_fldp_2 & fsz) | (g_fq_fstm_2 & ~fsz) | (g_fq_fstm_2 & fsz) | (g_fq_fstr0_2 & ~fsz) | (g_fq_fstr0_2 & fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_fexs_2 & fsz)), ((g_fq_ldslf_2 & ~fsz) | (g_fq_ldslf_2 & fsz) | (g_fq_fsch_2 & ~fsz) | (g_fq_fsch_2 & fsz) | (g_fq_stsl_2 & ~fsz) | (g_fq_fcmps_2 & ~fsz) | (g_fq_fcmps_2 & fsz) | (g_fq_fldp_2 & ~fsz) | (g_fq_fldp_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstr0_2 & fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_fexs_2 & fsz)), ((g_fq_ldsl_2 & fsz) | (g_fq_ldslf_2 & fsz) | (g_fq_ldsf_2 & ~fsz) | (g_fq_ldsf_2 & fsz) | (g_fq_stsl_2 & ~fsz) | (g_fq_fcmp_2 & ~fsz) | (g_fq_fcmp_2 & fsz) | (g_fq_fcmps_2 & fsz) | (g_fq_fldp_2 & fsz) | (g_fq_fldr0_2 & ~fsz) | (g_fq_fldr0_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstr0_2 & ~fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_fexs_2 & fsz)), ((g_fq_ldslf_2 & fsz) | (g_fq_ldsf_2 & fsz) | (g_fq_fsch_2 & fsz) | (g_fq_fcmp_2 & fsz) | (g_fq_fld_2 & fsz) | (g_fq_fldr0_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstm_2 & fsz) | (g_fq_fstr0_2 & ~fsz) | (g_fq_fexs_2 & fsz))}; u_fir <= b_ir_2; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= (b_v_2 & g_rmw_2 & ~g_rmtst_2) | (b_v_2 & (g_fqn3_2 | (fsz & g_fqn3z_2))); u_inh <= 1'b0; u_ws <= b_v_2 & g_wsx_2; u_wl <= b_v_2 & g_wl_2; u_nbp <= g_nbp_2;
       u_v <= b_v_2; u_ua <= b_v_2 & g_ua_2; u_ub <= b_v_2 & g_ub_2; u_uc <= b_v_2 & g_uc_2; u_w0 <= b_v_2 & g_w0_2; u_ld <= b_v_2 & g_ld_2; u_wt <= b_v_2 & g_wt_2;
       // (a load producer sets the flag too: the wait moves it to M3)
       // (a load producer sets the flag too: the wait moves it to M3)
@@ -2657,7 +1514,7 @@ module bu2_dec0 (
   end
   always_ff @(posedge clk) begin
     if (rst | flush) fs_act <= 1'b0;
-    else if (adv_cd && u_seq && u_fq) begin fs_act <= nx_ok; fs_ra <= nx_ra; fs_rb <= nx_rb; fs_rc <= nx_rc; fs_fi <= nx_fi; fs_sz <= nx_sz; fs_bimm <= nx_bimm; fs_imm <= nx_imm; fs_xc <= nx_xc; fs_ts <= nx_ts; end
+    else if (adv_cd && u_seq && u_fq) begin fs_act <= nx_ok; fs_code <= nx_code; end
     else if (adv_cd) fs_act <= 1'b0;
   end
   always_ff @(posedge clk) if (adv_cd && u_seq && u_fq) begin
@@ -2732,5 +1589,36 @@ module bu2_dec0 (
   end
   always_ff @(posedge clk) begin
     if (rst | flush) u_spec <= 1'b0; else if (adv_c && u_seq) u_spec <= 1'b0; else if (adv_c) u_spec <= b_spec_2 & b_v_2;
+  end
+endmodule
+// generated by tools/bu2_gen_dec.py: the fields of the micro-ops 2 .. N of the FP instructions, from the micro-op code (a lookup of the sequencer in bu2_dec0), for the multiplexers of stage C
+module bu2_fsdec import bu2_pkg::*; (input logic [15:0] u_fir, input logic rbk, input logic [FSCW-1:0] code, output logic [4:0] ra, rb, rc, fi, output logic [1:0] sz, output logic bimm, output logic [31:0] imm, output logic [XCW-1:0] xc, output logic [TSW-1:0] ts);
+  wire [4:0] fpn = {u_fir[11], ~u_fir[11] & ~rbk, u_fir[10:8]}, fpm = {u_fir[7], ~u_fir[7] & ~rbk, u_fir[6:4]};
+  always_comb begin
+    ra = '0; rb = '0; rc = '0; fi = '0; sz = '0; bimm = 1'b0; imm = '0; xc = '0; ts = '0;
+    case (code)
+      5'd0: begin ra = 5'd0; rb = 5'd0; rc = 5'd28; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = {14'h38FC, u_fir[15:0], 2'b00}; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd1: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd2: begin ra = 5'd0; rb = 5'd28; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3); ts = (1 << 21) | (1 << 19); end
+      5'd3: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = (1 << 18); end
+      5'd4: begin ra = 5'd0; rb = fpn; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3); ts = (1 << 21) | (1 << 19); end
+      5'd5: begin ra = 5'd0; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = '0; ts = (1 << 22) | (1 << 18) | (1 << 19); end
+      5'd6: begin ra = fpn; rb = 5'd0; rc = 5'd28; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = 32'hFFFFFFFC; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd7: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4294967292; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd8: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd1; xc = (1 << bu2_pkg::XC_BIMM); ts = (1 << 10); end
+      5'd9: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd0; xc = (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_FPC); ts = '0; end
+      5'd10: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd11: begin ra = 5'd0; rb = 5'd0; rc = 5'd28; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = {14'h38FC, 1'b0, u_fir[14:0], 2'b00}; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd12: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd13: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd8; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd14: begin ra = fpm; rb = {1'b0, ~rbk, 3'b000}; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_ADD); ts = '0; end
+      5'd15: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd16: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
+      5'd17: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd4294967292; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
+      5'd18: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4294967288; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd19: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = {1'b0, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd0; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
+      5'd20: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
+      default: ;
+    endcase
   end
 endmodule

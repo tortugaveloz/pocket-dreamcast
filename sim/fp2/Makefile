@@ -13,3 +13,6 @@ $(R)/build_chain/VTOP: $(PKG) $(abspath ../../rtl/fp2/fp2_fma.sv) $(abspath ../f
 misc: $(R)/build_misc/VTOP
 $(R)/build_misc/VTOP: $(PKG) $(abspath ../../rtl/fp2/fp2_misc.sv) $(abspath ../fpu/tb_fpu.cpp)
 	$(VERILATOR) $(VF) -CFLAGS -DMISC --top-module fp2_misc --prefix VTOP --Mdir $(R)/build_misc $(PKG) $(abspath ../../rtl/fp2/fp2_misc.sv) $(abspath ../fpu/tb_fpu.cpp) -o VTOP
+divsqrt: $(R)/build_divsqrt/VTOP
+$(R)/build_divsqrt/VTOP: $(PKG) $(abspath ../../rtl/fp2/fp2_divsqrt.sv) $(abspath ../fpu/tb_fpu.cpp)
+	$(VERILATOR) $(VF) -CFLAGS -DSERIAL --top-module fp2_divsqrt --prefix VTOP --Mdir $(R)/build_divsqrt $(PKG) $(abspath ../../rtl/fp2/fp2_divsqrt.sv) $(abspath ../fpu/tb_fpu.cpp) -o VTOP

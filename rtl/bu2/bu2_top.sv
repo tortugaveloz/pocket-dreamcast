@@ -9,7 +9,8 @@
 module bu2_top #(
   parameter bit FPU = 1'b0,
   parameter bit FIPR_SER = 1'b0,
-  parameter bit FP2 = 1'b0,                  // 1: the 200 MHz FPU (rtl/fp2) instead of the 100 MHz one
+  parameter bit FP2 = 1'b0,
+  parameter bit COP2 = 1'b0,                 // 1: the 200 MHz FPU coprocessor (fp2_cop: pipelined front end + fp2_fpu), the golden bu2_fpw otherwise                  // 1: the 200 MHz FPU (rtl/fp2) instead of the 100 MHz one
   parameter bit OBS = 1'b1
 ) (
   input  logic        clk,
@@ -85,9 +86,15 @@ module bu2_top #(
   assign sw_ack = k_wr_req & w_sfp & sw_have & c_wr_ready;
   wire  d_fx = FPU & dd_single & (dd_addr[31:18] == 14'h38FC);
   generate if (FPU) begin : g_fpw
-    bu2_fpw #(.FIPR_SER(FIPR_SER), .FP2(FP2)) fpw (.clk, .rst, .cw_v, .cw_ir(c_wr_addr[17:2]), .cw_d(k_wr_data), .cw_ready,
+    if (COP2) begin : g_cop2
+      fp2_cop fpw (.clk, .rst, .cw_v, .cw_ir(c_wr_addr[17:2]), .cw_d(k_wr_data), .cw_ready,
+        .sw_v(k_wr_req & w_sfp), .sw_info(k_wr_data[7:0]), .sw_have, .sw_data, .sw_ack,
+        .fx_v(fx_pend), .fx_ir(fx_irq), .fx_have, .fx_data, .fpe_v);
+    end else begin : g_cop1
+      bu2_fpw #(.FIPR_SER(FIPR_SER), .FP2(FP2)) fpw (.clk, .rst, .cw_v, .cw_ir(c_wr_addr[17:2]), .cw_d(k_wr_data), .cw_ready,
       .sw_v(k_wr_req & w_sfp), .sw_info(k_wr_data[7:0]), .sw_have, .sw_data, .sw_ack,
       .fx_v(fx_pend), .fx_ir(fx_irq), .fx_have, .fx_data, .fpe_v);
+    end
   end else begin : g_nofpw
     assign cw_ready = 1'b1; assign sw_have = 1'b1; assign sw_data = 32'd0; assign fx_have = 1'b0; assign fx_data = 32'd0; assign fpe_v = 1'b0;
   end endgenerate
