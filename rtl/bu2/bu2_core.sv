@@ -9,7 +9,8 @@ module bu2_core
   output logic        dd_req, dd_single, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,        // data cache line fill bus (8 words)
   output logic        wr_req, output logic [31:0] wr_addr, wr_data, output logic [1:0] wr_size, input logic wr_ready, input logic halt,       // write bus; halt: simulation only (stop issuing) (write buffer)
   input  logic        irq_req, nmi_req, input logic [3:0] irq_lvl, input logic [11:0] irq_code, output logic irq_ack,       // interrupts (level, INTEVT code): taken at an instruction boundary when SR.BL = 0 and level > IMASK (NMI: always)
-  output logic        u_unk_o,
+  output logic        u_unk_o, input logic ext_v, ext_all, input logic [8:0] ext_idx, output logic ext_ack,       // data cache invalidate requests from the bus side
+  
   output logic [11:0] o_expevt, o_intevt, output logic [7:0] o_tra, output logic [31:0] o_tea       // the exception registers of the P4 window (read by the bus side)
 `ifdef BU2_DBG
   , output logic dbg_ret, output logic [31:0] dbg_pc, output logic dbg_redir, output logic [31:0] dbg_rpc, dbg_pr0, output logic [31:0] dbg_sn_r, dbg_sn_w, output logic [31:0] dbg_a, dbg_b, dbg_u, output logic [5:0] dbg_fl
@@ -91,7 +92,7 @@ module bu2_core
              .f_dwe, .f_dwe_c, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .m3_miss, .m3_missc, .hit_o, .ldc_o, .m4_st_busy(st_busy), .m4_st_o, .m4_wd_o(m4_wdq), .m4_addr_o(m4_addr), .st_v, .st_cop, .m1_st_o(m1_st), .st_addr, .st_data, .st_size);
   logic miss_qr; logic [31:0] m5_addr; always_ff @(posedge clk) begin miss_qr <= (m3_missc[2] | oc_ev) & ~sqk[3] & ~m4_fv & ~rst; miss_inv <= oc_ev; miss_uc <= m4_uc; m5_addr <= m4_addr; end       // (the line fill starts one clock after the miss was seen: registers into the fill FSM)
   bu2_dfill fill (.clk, .rst(rst_c[3]), .miss_q(miss_qr), .miss_inv, .miss_uc, .dd_single, .uc_done, .tok_clr, .uc_i, .miss_addr(m5_addr), .st_v(st_v & ~sqk[3]), .st_addr, .wb_empty, .store_busy_nx(m4_st_o), .dd_req, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
-                  .f_dwe, .f_dwe_c, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .busy(dc_busy));
+                  .f_dwe, .f_dwe_c, .f_dwa, .f_dwd, .f_twe, .f_twa, .f_twd, .ext_v, .ext_all, .ext_idx, .ext_ack, .busy(dc_busy));
   bu2_wb wbuf (.clk, .rst(rst_c[3]), .push(st_v & ~sqk[3] & ~wb_full & ~m4_fv & ~st_cop), .p_addr(st_addr), .p_data(st_data), .p_size(st_size), .full(wb_full), .empty(wb_empty), .wr_req, .wr_addr, .wr_data, .wr_size, .wr_ready);     // write-through: every store goes to memory through the write buffer (M4)
   // the pc of the micro-ops (for the replay of a load that missed): the decoder's pc chain, then RR keeps one per stage
   logic [31:0] ra_pc, rp_pc, rb_pc, rb2_pc, ru_pc, rc_pc;

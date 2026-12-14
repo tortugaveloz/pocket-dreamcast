@@ -222,7 +222,7 @@ def gen7(R, n, step):
 def phys2arch(i): return i - 8 if 8 <= i < 16 else i - 8 if 16 <= i < 24 else None   # bank 1: R0-R7 = 8..15, R8-R15 = 16..23
 fails = 0
 for seed in range(s0, s1 + 1):
-    R = random.Random(seed); UCP[0] = 0.5 if seed % 4 in (1, 2) else 0.0; EXMODE[0] = seed % 3 if step >= 20 else 0
+    R = random.Random(seed); UCP[0] = 1.0 if seed % 4 in (1, 2) else 0.0; EXMODE[0] = seed % 3 if step >= 20 else 0
     try: code = gen7(R, N, step) if step >= 7 else gen(R, N, step)
     except AssertionError: continue                        # (a generated branch out of range: this seed is skipped)
     d = tempfile.mkdtemp(prefix='bu2_', dir=os.environ.get('DC_SCRATCH', '/tmp'))

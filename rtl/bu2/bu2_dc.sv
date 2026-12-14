@@ -76,9 +76,9 @@ module bu2_dc (
   (* dont_merge, preserve *) logic [1:0][5:0] hp;
   (* keep *) wire [1:0][5:0] hp_d;
   // an uncached load (P2 / P4) hits only with the token (the word was read from the bus and written into the array at its index and word); its tag entry is {invalid, tag}: the valid bit is replaced by the token
-  logic m2_uc, m3_uc, m3_tm, m4_uc_q, tok; logic [11:0] tk_i;
+  logic m2_uc, m3_uc, m3_tm, m4_uc_q, tok, m2_us, m3_us; logic [11:0] tk_i;
   wire v_ld = m3_uc ? m3_tm : tq[15];
-  assign hp_d[0] = {(tq[14] == ta[14]) & (tq[1:0] == ta[1:0]), (tq[13:11] == ta[13:11]), (tq[10:8] == ta[10:8]), (tq[7:5] == ta[7:5]), (tq[4:2] == ta[4:2]), tq[15]};
+  assign hp_d[0] = {(tq[14] == ta[14]) & (tq[1:0] == ta[1:0]), (tq[13:11] == ta[13:11]), (tq[10:8] == ta[10:8]), (tq[7:5] == ta[7:5]), (tq[4:2] == ta[4:2]), tq[15] & ~m3_us};
   assign hp_d[1] = {(ta[14] == tq[14]) & (ta[1:0] == tq[1:0]), (ta[13:11] == tq[13:11]), (ta[10:8] == tq[10:8]), (ta[7:5] == tq[7:5]), (ta[4:2] == tq[4:2]), v_ld};
   always_ff @(posedge clk) for (int k = 0; k < 2; k++) hp[k] <= hp_d[k];
   wire hit_l = &hp[1], hit_s = &hp[0];
@@ -87,7 +87,8 @@ module bu2_dc (
   always_ff @(posedge clk) begin
     if (rst) begin m4_ld <= 1'b0; m1_ld <= 1'b0; m1_st <= 1'b0; m2_ld <= 1'b0; m2_st <= 1'b0; m3_ld <= 1'b0; m3_st <= 1'b0; m4_st <= 1'b0; end
     else begin m1_ld <= x_ld; m1_st <= x_st; m2_ld <= m1_ld; m2_st <= m1_st; m3_ld <= m2_ld; m4_ld <= m3_ld; m3_st <= m2_st; m4_st <= m3_st; end       // (a squashed micro-op flows on: it is dropped at the commit gates by `sq`, the kill window)
-    m1_cop <= x_cop & x_st; m2_cop <= m1_cop; m3_cop <= m2_cop;
+    m1_cop <= x_cop & x_st; m2_cop <= m1_cop | (m1_st & (m1_addr_in[31:24] == 8'hF4));       // (a store to the address array of the operand cache, 0xF4000000 + 32 * entry, invalidates the line of its index: the same micro-op as OCBI)
+     m3_cop <= m2_cop;
     m2_addr <= m1_addr_in; m3_addr <= m2_addr; m4_addr <= m3_addr; m1_wd <= x_wdata; m2_wd <= m1_wd; m3_wd <= m2_wd; m4_wd <= m3_wd;
     m1_sz <= x_size; m2_sz <= m1_sz; m3_sz <= m2_sz; m4_sz <= m3_sz;
     sa_q <= (m2_sz == 2'd0) ? m2_addr[1:0] : (m2_sz == 2'd1) ? {m2_addr[1], 1'b0} : 2'd0;
@@ -112,6 +113,7 @@ module bu2_dc (
     // the request is not accepted and the micro-op replays again, like a load that misses.
     oc_ev <= m3_cop & ~m3_sz[0] & tq[15] & ~sq;      // (size 3 = PREF: no invalidation)
     m2_uc <= m1_ld & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111));          // (M2: the load is uncached)
+    m2_us <= m1_st & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111)); m3_us <= m2_us;       // (a store to P2 / P4 does not update a cached line)
     m3_uc <= m2_uc; m4_uc_q <= m3_uc & ~sq;
     m3_tm <= tok & ~(m3_uc & m3_tm) & (m2_addr[13:2] == tk_i);      // (the micro-op in M3 consumes the token at the end of this clock: the one behind it does not see it)
     tok <= uc_done | (tok & ~tok_clr & ~(m3_uc & m3_tm & ~sq));
