@@ -16,7 +16,7 @@ module bu2_ifq #(
                                                 // [0] the PC / address group, [1] the kill group (valid bits, FIFO), [2] the control group (credits, FSM)
   input  logic [31:0] redir_pc,
   output logic        dq_v, output logic dq_pt, dq_pk,       // dq_pt: the halfword is the last one of a taken segment predicted by the branch target buffer
-  output logic [15:0] dq_ir,
+  output logic [15:0] dq_ir, dq_irf,   // dq_irf: a copy (its own index register) for the floating point match lines of the decoder
   output logic [31:0] dq_pc,
   input  logic        dq_pop,                   // the consumer takes dq_* this clock (from a register)
   input  logic        bt_we, bt_v, input logic [2:0] bt_kind, input logic [31:1] bt_pc, bt_tgt,   // bt_kind = {call, ret, indirect}
@@ -94,7 +94,7 @@ module bu2_ifq #(
     hit_q <= hit; w2_d <= dq_data; pc2 <= pc1;
   end
   assign miss3 = fv2 & ~hit_q & ~rv_c & ~killing;
-  logic [NS-1:0] sv; logic [1:0] wp, rp, hc; (* dont_merge, preserve *) logic [1:0] hcm;     // rp: the slot that moves into the head window next; hc: the halfword the next load takes
+  logic [NS-1:0] sv; logic [1:0] wp, rp, hc; (* dont_merge, preserve *) logic [1:0] hcm, hcm2;     // rp: the slot that moves into the head window next; hc: the halfword the next load takes
   wire ge2 = (sv[3] & sv[2]) | (sv[3] & sv[1]) | (sv[3] & sv[0]) | (sv[2] & sv[1]) | (sv[2] & sv[0]) | (sv[1] & sv[0]);                 // at least 2 slots in use
   wire ge3 = (sv[3] & sv[2] & sv[1]) | (sv[3] & sv[2] & sv[0]) | (sv[3] & sv[1] & sv[0]) | (sv[2] & sv[1] & sv[0]);                     // at least 3
   // ---- branch target buffer: 16 entries (MLAB) keyed by the window address of the LAST micro-op of a taken segment (the delay slot, or the branch itself): {tag(25), end halfword(2), target window(29), target halfword(2), valid}.
@@ -157,20 +157,20 @@ module bu2_ifq #(
   assign popw   = hload;
   wire  hld_dat = vis[rpc[4]] & ~hw1v;         // the data registers of hw1 load without the redirect term (a redirect clears hw1v, whatever they took)
   always_ff @(posedge clk) begin
-    if (rv_k) begin sv <= '0; vis <= '0; wp <= 2'd0; rp <= 2'd0; for (int k = 0; k < 8; k++) rpc[k] <= 2'd0; hwv <= 1'b0; hw1v <= 1'b0; hc <= 2'd0; hcm <= 2'd0; hl <= 1'b0; dq_v <= 1'b0; end
+    if (rv_k) begin sv <= '0; vis <= '0; wp <= 2'd0; rp <= 2'd0; for (int k = 0; k < 8; k++) rpc[k] <= 2'd0; hwv <= 1'b0; hw1v <= 1'b0; hc <= 2'd0; hcm <= 2'd0; hcm2 <= 2'd0; hl <= 1'b0; dq_v <= 1'b0; end
     else begin
       if (wr) begin sv[wp] <= 1'b1; wp <= wp + 2'd1; end
       vis <= sv & ~({NS{hload}} & (4'b0001 << rpc[7]));
       if (hload) begin sv[rp] <= 1'b0; rp <= rp + 2'd1; for (int k = 0; k < 8; k++) rpc[k] <= rp + 2'd1; hw1v <= 1'b1; end
       else if (mv) hw1v <= 1'b0;
-      if (mv) begin hwv <= 1'b1; hc <= hw1_ss; hcm <= hw1_ss; hl <= hw1_hl; hw_rem <= hw1_rem; end
+      if (mv) begin hwv <= 1'b1; hc <= hw1_ss; hcm <= hw1_ss; hcm2 <= hw1_ss; hl <= hw1_hl; hw_rem <= hw1_rem; end
       else if (adv_h) hwv <= 1'b0;
-      else if (ld) begin hc <= hc + 2'd1; hcm <= hcm + 2'd1; hw_rem <= hw_rem - 2'd1; hl <= (hw_rem == 2'd1); end
+      else if (ld) begin hc <= hc + 2'd1; hcm <= hcm + 2'd1; hcm2 <= hcm2 + 2'd1; hw_rem <= hw_rem - 2'd1; hl <= (hw_rem == 2'd1); end
       if (ld) dq_v <= 1'b1; else if (dq_pop) dq_v <= 1'b0;
     end
     if (hld_dat) begin hw1 <= sd[rpc[0]]; hw1p <= sp[rpc[1]]; hw1_pe <= sev[rpc[2]]; hw1_pk <= sek[rpc[2]]; hw1_rem <= sll[rpc[3]] - ssl[rpc[3]]; hw1_ss <= ssl[rpc[5]]; hw1_hl <= slhl[rpc[6]]; end
     for (int q = 0; q < 4; q++) if (mvh[q]) hw[16*q +: 16] <= hw1[16*q +: 16]; if (mvw[2]) hwp <= hw1p; if (mvw[3]) begin hw_pe <= hw1_pe; hw_pk <= hw1_pk; end
-    if (~dq_v | dq_pop) begin dq_ir <= hw[16*hcm +: 16]; dq_pc <= {hwp, hc, 1'b0}; dq_pt <= hw_pe & hl; dq_pk <= hw_pk & hl; end      // (loaded whenever the register is free or taken: it only counts when dq_v says so)
+    if (~dq_v | dq_pop) begin dq_ir <= hw[16*hcm +: 16]; dq_irf <= hw[16*hcm2 +: 16]; dq_pc <= {hwp, hc, 1'b0}; dq_pt <= hw_pe & hl; dq_pk <= hw_pk & hl; end      // (loaded whenever the register is free or taken: it only counts when dq_v says so)
   end
   // ---- credits: free slots not committed to a window in flight (4 - slots in use - windows in flight); a credit comes back one clock after the slot is freed
   // cr_t: thermometer code of the credits (cr_t[0] = at least 1 = cr_nz, [1] >= 2, [2] >= 3): no adder in the loop adv -> credits -> adv

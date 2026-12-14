@@ -49,7 +49,8 @@ module bu2_top #(
   output logic        trc_v,
   output logic [31:0] trc_pc
 );
-  logic rst = 1'b1; always_ff @(posedge clk) rst <= ~rst_n | ~man_rst_n;                    // (the reset is a register: the resets of the sources are combined and registered once)
+  logic rst = 1'b1; always_ff @(posedge clk) rst <= ~rst_n | ~man_rst_n;
+  (* dont_merge, preserve *) logic rst_r = 1'b1, rst_t = 1'b1; always_ff @(posedge clk) begin rst_r <= ~rst_n | ~man_rst_n; rst_t <= ~rst_n | ~man_rst_n; end      // (copies for the read side and the write side)                    // (the reset is a register: the resets of the sources are combined and registered once)
   // ---------------------------------------------------------------- the core
   logic        i_rd_req, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
   logic        dd_req, dd_single, dd_ready, dd_valid, dd_last; logic [31:0] dd_addr, dd_data;
@@ -100,8 +101,8 @@ module bu2_top #(
   end
   wire         s1_mv = s1_rdy & ~k_wr_req;
   always_ff @(posedge clk) begin
-    s1_rdy <= s1_v & ~s1_mv & ~rst;
-    if (rst) begin s1_v <= 1'b0; k_wr_req <= 1'b0; end
+    s1_rdy <= s1_v & ~s1_mv & ~rst_t;
+    if (rst_t) begin s1_v <= 1'b0; k_wr_req <= 1'b0; end
     else begin
       if (core_wr_req & ~s1_v) s1_v <= 1'b1; else if (s1_mv) s1_v <= 1'b0;
       if (s1_mv) k_wr_req <= 1'b1; else if (k_wr_req & k_wr_ready) k_wr_req <= 1'b0;
@@ -120,7 +121,7 @@ module bu2_top #(
     end
   end
   logic wr_idle;                                                                    // no write of the core is in the write stages or being offered (a register)
-  always_ff @(posedge clk) wr_idle <= ~s1_v & ~k_wr_req & ~core_wr_req & ~s1_mv & ~rst;
+  always_ff @(posedge clk) wr_idle <= ~s1_v & ~k_wr_req & ~core_wr_req & ~s1_mv & ~rst_t;
   // ---------------------------------------------------------------- the FPU: commands (stores of the window 0xE3FC0000 | opcode << 2), FP store data (size 3 entries with data[31] = 1), FP reads (uncached loads of the window)
   logic        cw_v, cw_ready, sw_have, sw_ack, fx_pend, fx_have, fpe_v; logic [31:0] sw_data, fx_data; logic [15:0] fx_irq;
   wire  w_cmd = f_cmd;
@@ -167,7 +168,7 @@ module bu2_top #(
                  | ({32{dq_cs[5]}} & {27'd0, qacr0, 2'd0}) | ({32{dq_cs[6]}} & {27'd0, qacr1, 2'd0});
   // ---------------------------------------------------------------- read arbiter (as sh4_top): the data side's request is the stage-2 register
   logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid; logic [28:0] d_rd_addr;
-  logic cand_d; always_ff @(posedge clk) cand_d <= dq_v & dq_rd & dd_ok & ~rst;          // (one clock stale: harmless, the request in flight keeps rd_busy up until it is answered)
+  logic cand_d; always_ff @(posedge clk) cand_d <= dq_v & dq_rd & dd_ok & ~rst_r;          // (one clock stale: harmless, the request in flight keeps rd_busy up until it is answered)
   assign d_rd_req   = cand_d;
   assign d_rd_addr  = dq_addr[28:0];
   assign d_rd_burst = ~dq_single;
@@ -189,7 +190,7 @@ module bu2_top #(
   wire  q_iss_loc = dq_v & dq_loc & ~dq_fx & dd_ok & ~loc_p;
   wire  dq_done   = q_iss_fx | q_iss_loc | d_rd_ready; logic dq_done_q;
   always_ff @(posedge clk) begin
-    if (rst) begin rd_busy <= 1'b0; da_v <= 1'b0; dq_v <= 1'b0; ia_v <= 1'b0; dq_done_q <= 1'b0; end
+    if (rst_r) begin rd_busy <= 1'b0; da_v <= 1'b0; dq_v <= 1'b0; ia_v <= 1'b0; dq_done_q <= 1'b0; end
     else begin
       if (rd_req && rd_ready) begin rd_busy <= 1'b1; rd_own_i <= grant_i; d_single_q <= dq_single; d_half_q <= dq_addr[2]; end
       if (rd_valid && rd_last) rd_busy <= 1'b0;
@@ -219,7 +220,7 @@ module bu2_top #(
   wire         w1v_i = d_rd_valid & ~loc_p & ~fx_have & ~d_single_q;
   wire  [32:0] w1d_i = {rd_last, rd_data[63:32]};
   logic        w0v, w1v; logic [32:0] w0d, w1d;                                       // (the words to enter the FIFO, registered once)
-  always_ff @(posedge clk) begin w0v <= w0v_i & ~rst; w1v <= w1v_i & ~rst; w0d <= w0d_i; w1d <= w1d_i; end
+  always_ff @(posedge clk) begin w0v <= w0v_i & ~rst_r; w1v <= w1v_i & ~rst_r; w0d <= w0d_i; w1d <= w1d_i; end
   wire  [7:0]  wf_wh1 = {wf_wh[6:0], wf_wh[7]};
   wire         wf_ge2 = (wf_n[3:1] != 3'd0);
   logic [32:0] wf_o; always_comb begin wf_o = '0; for (int k = 0; k < 8; k++) wf_o |= {33{wf_rh[k]}} & wf[k]; end
@@ -229,7 +230,7 @@ module bu2_top #(
       if (w0v & wf_wh[k])  wf[k] <= w0d;
       if (w1v & wf_wh1[k]) wf[k] <= w1d;
     end
-    if (rst) begin fx_pend <= 1'b0; loc_p <= 1'b0; wf_n <= 4'd0; wf_ne <= 1'b0; wf_rh <= 8'd1; wf_wh <= 8'd1; end
+    if (rst_r) begin fx_pend <= 1'b0; loc_p <= 1'b0; wf_n <= 4'd0; wf_ne <= 1'b0; wf_rh <= 8'd1; wf_wh <= 8'd1; end
     else begin
       loc_p <= q_iss_loc;
       if (w1v) wf_wh <= {wf_wh[5:0], wf_wh[7:6]}; else if (w0v) wf_wh <= wf_wh1;
@@ -256,7 +257,7 @@ module bu2_top #(
   wire [31:0] w_d32 = w_sfp ? sw_data : f_d32;                                       // (an FP store's data comes from the FPU)
   wire  sq_go = k_wr_req & f_sqw & ~sq_busy & (~w_sfp | sw_have);
   logic sqw_v; logic [15:0] sqw_sel; logic [3:0] sqw_be; logic [31:0] sqw_d;              // (the store queue word written one clock after the write is consumed)
-  always_ff @(posedge clk) begin sqw_v <= sq_go & ~rst; sqw_sel <= f_wsel; sqw_be <= w_bem; sqw_d <= w_d32; end
+  always_ff @(posedge clk) begin sqw_v <= sq_go & ~rst_t; sqw_sel <= f_wsel; sqw_be <= w_bem; sqw_d <= w_d32; end
   wire [10:0] w_oi = f_oi;
   always_ff @(posedge clk) begin
     if (c_wr_req & c_wr_ready & w_ora & ~w_pref) begin
@@ -278,7 +279,7 @@ module bu2_top #(
   assign ext_all = 1'b1; assign ext_idx = 9'd0; assign ext_v = 1'b0;
   assign c_wr_ready = ~sq_busy & (f_lp | wr_ready);
   always_ff @(posedge clk) begin
-    if (rst) begin sq_busy <= 1'b0; sq_pre <= 1'b0; sq_kk <= 2'd0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; oci_p <= 1'b0; end
+    if (rst_t) begin sq_busy <= 1'b0; sq_pre <= 1'b0; sq_kk <= 2'd0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; oci_p <= 1'b0; end
     else begin
       if (k_wr_req & c_wr_ready & f_ccrw) begin
         case (c_wr_addr[7:2])
