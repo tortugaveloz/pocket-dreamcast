@@ -75,7 +75,11 @@ module bu2_top #(
   wire  d_pg = (dd_addr[31:16] == 16'hFF00);                                       // 0xFF00xxxx: the on-chip registers of the core and of the cache block
   wire  d_oc = (dd_addr[31:23] == 9'h1FF);                                         // 0xFF800000 and up: the peripherals (on the bus as 0x1F800000...)
   wire  d_p4 = (dd_addr[31:29] == 3'b111);
-  wire  d_loc = dd_single & d_p4 & ~d_oc;                                          // answered here
+  // the operand cache as RAM (CCR.ORA, bit 5): 0x7C000000-0x7FFFFFFF is an 8 KB RAM, offset {addr[13] (OIX = 0) or addr[25] (OIX = 1), addr[11:0]}; the core takes the region as uncached, the RAM is here
+  logic [31:0] ora_m [0:2047];
+  wire  d_ora = dd_single & (dd_addr[31:26] == 6'b011111) & ccr[5];
+  wire  [10:0] d_oi = {ccr[7] ? dd_addr[25] : dd_addr[13], dd_addr[11:2]};
+  wire  d_loc = (dd_single & d_p4 & ~d_oc) | d_ora;                                // answered here
   logic [31:0] creg_rd;
   always_comb begin
     creg_rd = 32'd0;
@@ -135,7 +139,7 @@ module bu2_top #(
       if (outp) begin dd_valid <= 1'b1; dd_data <= wf[wf_r][31:0]; dd_last <= wf[wf_r][32]; wf_r <= wf_r + 3'd1; end
       wf_n <= wf_n + {2'b00, ins} - {3'b000, outp};
     end
-    if (dd_req & d_loc & ~loc_p) loc_d <= d_pg ? creg_rd : 32'd0;
+    if (dd_req & d_loc & ~loc_p) loc_d <= d_ora ? ora_m[d_oi] : d_pg ? creg_rd : 32'd0;
   end
   // ---------------------------------------------------------------- write path: store queues, on-chip registers, bus
   wire  w_pref = (c_wr_size == 2'd3);
@@ -143,7 +147,8 @@ module bu2_top #(
   wire  w_pg   = (c_wr_addr[31:16] == 16'hFF00);
   wire  w_oc   = (c_wr_addr[31:23] == 9'h1FF);
   wire  w_p4   = (c_wr_addr[31:29] == 3'b111);
-  wire  w_loc  = w_p4 & ~w_oc;                                                      // consumed here (store queue, registers, dropped)
+  wire  w_ora  = (c_wr_addr[31:26] == 6'b011111) & ccr[5];
+  wire  w_loc  = (w_p4 & ~w_oc) | w_ora;                                                      // consumed here (store queue, registers, dropped)
   typedef enum logic [2:0] {SQ_IDLE, SQ_B0, SQ_B1, SQ_B2, SQ_B3} sq_t;
   sq_t sq_st; logic sq_sel; logic [28:5] sq_dest;
   wire  sq_busy = (sq_st != SQ_IDLE);
@@ -152,6 +157,10 @@ module bu2_top #(
   wire [3:0] w_bem = (c_wr_size == 2'd0) ? (4'b0001 << c_wr_addr[1:0]) : (c_wr_size == 2'd1) ? (4'b0011 << c_wr_addr[1:0]) : 4'b1111;
   wire [31:0] w_d32 = c_wr_data << (8 * c_wr_addr[1:0]);
   wire  sq_wr = c_wr_req & w_sq & ~w_pref & ~sq_busy;
+  wire [10:0] w_oi = {ccr[7] ? c_wr_addr[25] : c_wr_addr[13], c_wr_addr[11:2]};
+  always_ff @(posedge clk) begin
+    if (c_wr_req & c_wr_ready & w_ora & ~w_pref) for (int b = 0; b < 4; b++) if (w_bem[b]) ora_m[w_oi][8*b +: 8] <= w_d32[8*b +: 8];
+  end
   always_ff @(posedge clk) begin
     if (sq_wr) for (int b = 0; b < 4; b++) if (w_bem[b]) sq_m[{c_wr_addr[5], c_wr_addr[4:2]}][8*b +: 8] <= w_d32[8*b +: 8];
   end

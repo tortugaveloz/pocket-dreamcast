@@ -122,8 +122,8 @@ module bu2_dc (
     // fill FSM to invalidate the tag of its index (no compare: a write-through cache holds no dirty data, dropping another line is harmless). The replay finds the entry invalid and passes. When the FSM is busy
     // the request is not accepted and the micro-op replays again, like a load that misses.
     oc_ev <= oc_d; ev2 <= oc_d | sl_d | rf_d; slp <= sl_d; m4_sl <= m3_cop & (m3_sz == 2'd1);      // (size 0 = OCBI / OCBP, 1 = SLEEP, 3 = PREF)
-    m2_uc <= m1_ld & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111));          // (M2: the load is uncached)
-    m2_us <= m1_st & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111)); m3_us <= m2_us;       // (a store to P2 / P4 does not update a cached line)
+    m2_uc <= m1_ld & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111) | (m1_addr_in[31:26] == 6'b011111));          // (M2: the load is uncached)
+    m2_us <= m1_st & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111) | (m1_addr_in[31:26] == 6'b011111)); m3_us <= m2_us;       // (a store to P2 / P4 does not update a cached line)
     // stores found by their address in M2 (from the registers of M2, not from the adder's result register): the address array of the operand cache (0xF4000000 + 32 * entry: invalidates the line of its index, the same micro-op as OCBI),
     // CCR (0xFF00001C) with OCI / ICI (serializes, flips the epoch of the cache at M4)
     a2_hi <= (m1_addr_in[31:16] == 16'hFF00); a2_lo <= (m1_addr_in[15:0] == 16'h001C); a2_f4 <= (m1_addr_in[31:24] == 8'hF4);       // (the address compares in two steps: M1 -> M2 partial flags, M2 -> M3 the flag with the store and the data bit)
