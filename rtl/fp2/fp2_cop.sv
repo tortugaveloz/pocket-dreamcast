@@ -256,6 +256,7 @@ module fp2_cop (
   end
   assign sy_fm = sw_fm;
   always_ff @(posedge clk) sy_arm <= sy_idle & sw_v & ~sw_have & all_q & ~sy_arm & ~fx_arm & ~rstv[3];
+  logic sw_ack_q; always_ff @(posedge clk) sw_ack_q <= sw_ack & ~rstv[3];                  // (the wrapper's acknowledge is a combinational decision: one register before it reaches the state machine; the wrapper cannot present the next store before sw_have is clear again)
   assign d2_sy_set = sy_arm & ~d2_v & sy_idle;
   assign d2_sy = (sy == S_ISS);
   always_ff @(posedge clk) begin
@@ -265,7 +266,7 @@ module fp2_cop (
         S_IDLE: if (d2_sy_set) begin sy <= S_ISS; sy_idle <= 1'b0; end
         S_ISS:  if (i_iss) sy <= S_E;
         S_E:    begin sw_data <= st_data; sw_have <= 1'b1; sy <= S_HAVE; end
-        S_HAVE: if (sw_ack) begin sw_have <= 1'b0; sy <= S_IDLE; sy_idle <= 1'b1; end
+        S_HAVE: if (sw_ack_q) begin sw_have <= 1'b0; sy <= S_IDLE; sy_idle <= 1'b1; end
         default: sy <= S_IDLE;
       endcase
     end

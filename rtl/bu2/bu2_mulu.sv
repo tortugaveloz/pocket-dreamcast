@@ -13,16 +13,17 @@ module bu2_mulu (
   output logic [31:0] lo, hi,
   output logic [1:0]  sl_q, sh_q                // M3: the result of the micro-op is `lo` / `hi` (two copies of each select: 16 bits each)
 );
-  logic [31:0] ra_r, rb_r; logic mw_r, shi_r, slo_r, v0_r, h0_r;          // one more register stage in front of the DSP blocks (they sit far from the register file): the result is valid one clock later (M4)
+  (* dont_merge, preserve *) logic [3:0] v0_c, h0_c; wire [3:0] mg_r = v0_c | h0_c;      // (v0_c / h0_c: four private copies of the valid flags, each gates the operands of one DSP half)
+   logic [31:0] ra_r, rb_r; logic mw_r, shi_r, slo_r, v0_r, h0_r;          // one more register stage in front of the DSP blocks (they sit far from the register file): the result is valid one clock later (M4)
   logic signed [17:0] al, ah, bl, bh;
   logic signed [35:0] pp00, pp01, pp10, pp11, q00, q11;
   logic signed [36:0] mid;
   logic x_l, m1_l, m2_l, x_h, m1_h, m2_h;
   logic [31:0] hA, q11b; logic lo_c;
   always_ff @(posedge clk) begin
-    ra_r <= ra; rb_r <= rb; mw_r <= mw; shi_r <= shi; slo_r <= slo; v0_r <= v0; h0_r <= h0;
-    al <= {{2{slo_r & ra_r[15]}}, ra_r[15:0]};                              bl <= {{2{slo_r & rb_r[15]}}, rb_r[15:0]};
-    ah <= mw_r ? 18'sd0 : {{2{shi_r & ra_r[31]}}, ra_r[31:16]};               bh <= mw_r ? 18'sd0 : {{2{shi_r & rb_r[31]}}, rb_r[31:16]};
+    v0_c <= {4{v0}}; h0_c <= {4{h0}}; ra_r <= ra; rb_r <= rb; mw_r <= mw; shi_r <= shi; slo_r <= slo; v0_r <= v0; h0_r <= h0;
+    al <= {{2{slo_r & ra_r[15]}}, ra_r[15:0]} & {18{mg_r[0]}};                bl <= {{2{slo_r & rb_r[15]}}, rb_r[15:0]} & {18{mg_r[1]}};          // (the operands are zero when no multiply is in the stage: a real LUT in front of the DSP-side registers, so that their hold check has a LUT's delay behind it)
+    ah <= (mw_r ? 18'sd0 : {{2{shi_r & ra_r[31]}}, ra_r[31:16]}) & {18{mg_r[2]}}; bh <= (mw_r ? 18'sd0 : {{2{shi_r & rb_r[31]}}, rb_r[31:16]}) & {18{mg_r[3]}};
     pp00 <= al * bl; pp01 <= al * bh; pp10 <= ah * bl; pp11 <= ah * bh;
     mid <= pp01 + pp10; q00 <= pp00; q11 <= pp11;
     {lo_c, lo} <= {1'b0, q00[31:0]} + {1'b0, mid[15:0], 16'd0};

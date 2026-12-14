@@ -148,7 +148,8 @@ module fp2_fpu #(
   logic        pser;                                                          // arithmetic cannot overlap: PR = 1 or exceptions possible
   assign pser = pr | ser_q;
   assign pser_o = pser;
-  always_ff @(posedge clk) imm_wd <= wfpul[63:32];                              // FCNVSD FPUL,DRn: high word (FPUL is stable from E to the start clock)
+  logic fz_ef, fz_ez; always_ff @(posedge clk) begin fz_ef <= (fpul[30:23] == 8'hFF); fz_ez <= (fpul[30:23] == 8'd0); end       // (the exponent classes of FPUL as registers: the widening below is one LUT level behind them)
+  always_ff @(posedge clk) imm_wd <= fz_ez ? {fpul[31], 31'd0} : {fpul[31], fz_ef ? 11'h7FF : {fpul[30], ~fpul[30], ~fpul[30], ~fpul[30], fpul[29:23]}, fpul[22:3]};      // FCNVSD FPUL,DRn: high word (s2d: the exponent + 896)
   always_ff @(posedge clk) begin
     go_r <= go & ~rstv[0]; kill_r <= kill;
     if (go) begin
@@ -672,7 +673,7 @@ module fp2_fpu #(
         c_pr <= pr; c_cf <= 6'd0;
         vgot <= 3'd0; facc <= 6'd0; wr_on <= ~ser_q;
         case (c_fop)
-          F_CNVSD: lo3 <= wfpul[31:29];
+          F_CNVSD: lo3 <= fz_ez ? 3'd0 : fpul[2:0];
           default: ;
         endcase
       end

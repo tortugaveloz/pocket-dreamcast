@@ -160,6 +160,7 @@ module bu2_top #(
   assign dd_ready = ~da_v;                                                            // (a register: one request at a time, taken in the clock the core presents it)
   logic        dq_v, dq_single, dq_fx, dq_loc, dq_ora, dq_pg, dq_rd; logic [31:0] dq_addr; logic [10:0] dq_oi;
   wire         da_mv = da_v & ~dq_v;
+  (* dont_merge, preserve *) logic [1:0] da_vc, dq_vc; wire [1:0] da_mvc = da_vc & ~dq_vc;       // (private copies of the two flags for the enables of the 32-bit address register and of the RAM index: da_mvc[0], da_mvc[1])
   wire         dd_ok = wr_idle;                                                       // the core's earlier writes have all left the write stages
   logic        loc_p, loc_ora; logic [31:0] loc_d;
   logic [31:0] creg_rd;
@@ -193,7 +194,7 @@ module bu2_top #(
   wire  q_iss_loc = dq_v & dq_loc & ~dq_fx & dd_ok & ~loc_p;
   wire  dq_done   = q_iss_fx | q_iss_loc | d_rd_ready; logic dq_done_q;
   always_ff @(posedge clk) begin
-    if (rst_r) begin rd_busy <= 1'b0; rq_v <= 1'b0; da_v <= 1'b0; dq_v <= 1'b0; ia_v <= 1'b0; dq_done_q <= 1'b0; end
+    if (rst_r) begin rd_busy <= 1'b0; rq_v <= 1'b0; da_v <= 1'b0; dq_v <= 1'b0; da_vc <= 2'b00; dq_vc <= 2'b00; ia_v <= 1'b0; dq_done_q <= 1'b0; end
     else begin
       if (take_d) begin rq_v <= 1'b1; rq_i <= 1'b0; rq_burst <= d_rd_burst; rq_single <= dq_single; rq_half <= dq_addr[2]; end
       else if (take_i) begin rq_v <= 1'b1; rq_i <= 1'b1; rq_burst <= 1'b1; rq_single <= 1'b0; rq_half <= 1'b0; end
@@ -202,7 +203,8 @@ module bu2_top #(
       if (rd_valid && rd_last) rd_busy <= 1'b0;
       if (i_rd_req & ~ia_v) ia_v <= 1'b1; else if (take_i) ia_v <= 1'b0;
       if (dd_req & ~da_v) da_v <= 1'b1; else if (da_mv) da_v <= 1'b0;
-      if (da_mv) dq_v <= 1'b1; else if (dq_done_q) dq_v <= 1'b0;                     // (cleared one clock after the issue: the busy / pending flags it set block a second issue meanwhile)
+      if (da_mv) dq_v <= 1'b1; else if (dq_done_q) dq_v <= 1'b0;
+      for (int k = 0; k < 2; k++) begin if (dd_req & ~da_v) da_vc[k] <= 1'b1; else if (da_mv) da_vc[k] <= 1'b0; if (da_mv) dq_vc[k] <= 1'b1; else if (dq_done_q) dq_vc[k] <= 1'b0; end                     // (cleared one clock after the issue: the busy / pending flags it set block a second issue meanwhile)
       dq_done_q <= dq_done;
     end
     if (i_rd_req & ~ia_v) ia_addr <= i_rd_addr;
@@ -215,15 +217,15 @@ module bu2_top #(
       da_pgh <= (dd_addr[31:16] == 16'hFF00);
       da_csl <= {dd_addr[7:2] == 6'h0F, dd_addr[7:2] == 6'h0E, dd_addr[7:2] == 6'h0A, dd_addr[7:2] == 6'h09, dd_addr[7:2] == 6'h08, dd_addr[7:2] == 6'h07, dd_addr[7:2] == 6'h03};
     end
+    if (da_mvc[0]) begin dq_addr <= da_addr; dq_single <= da_single; end
+    if (da_mvc[1]) dq_oi <= {ccr[7] ? da_addr[25] : da_addr[13], da_addr[11:2]};
     if (da_mv) begin
-      dq_addr <= da_addr; dq_single <= da_single;
       dq_fx  <= FPU & da_single & da_fx;
       dq_ora <= da_single & da_ora & ccr[5];
       dq_loc <= (da_single & da_p4) | (da_single & da_ora & ccr[5]);
       dq_rd  <= ~((da_single & da_p4) | (da_single & da_ora & ccr[5]));
       dq_pg  <= da_pgh;
       dq_cs  <= {7{da_pgh}} & da_csl;
-      dq_oi  <= {ccr[7] ? da_addr[25] : da_addr[13], da_addr[11:2]};
     end
   end
   // data side: 64-bit beats -> 32-bit words (low word first).  A beat arrives at most every second clock (the 100 MHz bus of the SoC behind the 2:1 crossing, tb_top +bgap=2): the beat register `bt_*` holds it

@@ -109,11 +109,12 @@ module fp2_fma
     ecp6 <= ec5 - ep5; epc6 <= ep5 - ec5; g2_6 <= (cn5[47:32] > pn5[47:32]); e2_6 <= (cn5[47:32] == pn5[47:32]); g1_6 <= (cn5[31:16] > pn5[31:16]); e1_6 <= (cn5[31:16] == pn5[31:16]); g0_6 <= (cn5[15:0] > pn5[15:0]); ez6 <= (ec5 == ep5);   // (the 48-bit compare in three pieces, combined in the next stage)
   end
   // ---------------------------------------------------------------- R7: swap decision (the addend is the larger operand), alignment shift
-  logic        v7, rm7, sp7, sc7, sw7; logic [1:0] ch7; logic [7:0] in7; logic [47:0] pn7, cn7; logic signed [9:0] ep7, ec7; logic [5:0] d7;
+  logic        v7, rm7, sp7, sc7; (* dont_merge, preserve *) logic [5:0] sw7v;      // sw7v: six private copies of the swap decision (each drives a part of the 48 + 48-bit operand muxes)
+  logic [1:0] ch7; logic [7:0] in7; logic [47:0] pn7, cn7; logic signed [9:0] ep7, ec7; logic [5:0] d7;
   wire  signed [9:0] dd6 = ecp6[9] ? epc6 : ecp6;
   always_ff @(posedge clk) begin
     v7 <= v6 & ~rst; ch7 <= ch6; rm7 <= rm6; sp7 <= sp6; sc7 <= sc6; in7 <= in6; pn7 <= pn6; cn7 <= cn6; ep7 <= ep6; ec7 <= ec6;
-    sw7 <= pz6 | (~cz6 & ((~ecp6[9] & ~ez6) | (ez6 & (g2_6 | (e2_6 & (g1_6 | (e1_6 & g0_6)))))));
+    for (int k = 0; k < 6; k++) sw7v[k] <= pz6 | (~cz6 & ((~ecp6[9] & ~ez6) | (ez6 & (g2_6 | (e2_6 & (g1_6 | (e1_6 & g0_6)))))));
     d7  <= (dd6 > 10'sd63) ? 6'd63 : dd6[5:0];
   end
   // ---------------------------------------------------------------- R8: the larger and the smaller operand
@@ -121,8 +122,8 @@ module fp2_fma
   always_ff @(posedge clk) begin
     v8 <= v7 & ~rst; ch8 <= ch7; rm8 <= rm7; in8 <= in7; d8 <= d7;
     d8b <= d7[5:3];
-    lo8 <= sw7 ? cn7 : pn7; so8 <= sw7 ? pn7 : cn7;
-    sl8 <= sw7 ? sc7 : sp7; eff8 <= sp7 ^ sc7; el8 <= sw7 ? ec7 : ep7;
+    for (int k = 0; k < 4; k++) begin lo8[12*k +: 12] <= sw7v[k] ? cn7[12*k +: 12] : pn7[12*k +: 12]; so8[12*k +: 12] <= sw7v[k] ? pn7[12*k +: 12] : cn7[12*k +: 12]; end
+    sl8 <= sw7v[4] ? sc7 : sp7; eff8 <= sp7 ^ sc7; el8 <= sw7v[5] ? ec7 : ep7;
   end
   // ---------------------------------------------------------------- R9 .. R11: shift the smaller operand right by d (coarse: 8 * d[5:3], fine: d[2:0]) with the sticky bit of what falls off
   logic        v9, rm9, sl9, eff9; logic [1:0] ch9; logic [7:0] in9; logic [47:0] lo9; logic signed [9:0] el9; logic [5:0] d9; logic [51:0] xc9; logic [6:0] g9; (* dont_merge, preserve *) logic [2:0] d9b;
