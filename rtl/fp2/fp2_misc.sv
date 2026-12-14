@@ -12,6 +12,7 @@ module fp2_misc
   input  logic [31:0] in_a,
   input  logic        in_rm,
   output logic        out_v,
+  output logic        out_vn,    // the value out_v takes in the next clock
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
@@ -19,15 +20,15 @@ module fp2_misc
   logic        r0_v, r0_op, r0_rm; logic [31:0] r0_a;
   always_ff @(posedge clk) begin r0_v <= in_v & ~rst; r0_op <= in_op; r0_a <= in_a; r0_rm <= in_rm; end
   // ---------------------------------------------------------------- R1
-  logic        v1, op1, fs1, rm1, z1, c0_1, c1_1, c2_1, c3_1; logic [31:0] m1; logic [4:0] sa1;
-  wire  [30:0] mg = r0_a[30:0];
+  logic        v1, op1, fs1, rm1, z1a, z1b, ef1, ge1, gt1, eq1, fa1, fb1, c3_1; logic [31:0] m1; logic [4:0] sa1;       // (the class compares of the operand as pieces: combined in R2)
   always_ff @(posedge clk) begin
-    v1 <= r0_v & ~rst; op1 <= r0_op; rm1 <= r0_rm; fs1 <= r0_a[31]; z1 <= (r0_a == 32'd0);
+    v1 <= r0_v & ~rst; op1 <= r0_op; rm1 <= r0_rm; fs1 <= r0_a[31]; z1a <= (r0_a[31:16] == 16'd0); z1b <= (r0_a[15:0] == 16'd0);
     m1  <= r0_op ? {1'b1, r0_a[22:0], 8'd0} : (r0_a[31] ? (~r0_a + 32'd1) : r0_a);
     sa1 <= 5'(8'd158 - r0_a[30:23]);
-    c0_1 <= (mg > 31'h7F800000); c1_1 <= (mg > 31'h4EFFFFFF); c2_1 <= (mg > 31'h4F000000); c3_1 <= (r0_a[30:23] < 8'd127);
+    ef1 <= (r0_a[30:23] == 8'hFF); ge1 <= (r0_a[30:23] >= 8'h9E); gt1 <= (r0_a[30:23] > 8'h9E); eq1 <= (r0_a[30:23] == 8'h9E); fa1 <= (r0_a[22:11] != 12'd0); fb1 <= (r0_a[10:0] != 11'd0); c3_1 <= (r0_a[30:23] < 8'd127);
   end
   // ---------------------------------------------------------------- R2
+  wire z1 = z1a & z1b; wire c0_1 = ef1 & (fa1 | fb1), c1_1 = ge1, c2_1 = gt1 | (eq1 & (fa1 | fb1));
   logic        v2, op2, fs2, rm2, z2; logic [31:0] m2, tc2; logic [4:0] sa2; logic [2:0] cls2; logic [3:0] an2;
   always_ff @(posedge clk) begin
     v2 <= v1 & ~rst; op2 <= op1; fs2 <= fs1; rm2 <= rm1; z2 <= z1; m2 <= m1; sa2 <= sa1;
@@ -89,8 +90,9 @@ module fp2_misc
     ovf9 <= gt8 | (eq254_8 & (sm8[30:23] == 8'hFF)); unf9 <= neg8 | (eq0_8 & (sm8[30:23] == 8'h00));
   end
   // ---------------------------------------------------------------- R10: pack / saturate
+  assign out_vn = v9 & ~rst;
   always_ff @(posedge clk) begin
-    out_v <= v9 & ~rst;
+    out_v <= out_vn;
     out_flags <= 6'd0;
     if (!op9) begin
       if (z9)        out_res <= 32'd0;

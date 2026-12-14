@@ -209,7 +209,7 @@ module fp2_cop (
   always_ff @(posedge clk) begin pe_r <= pipe_empty; qt_r <= fpu_quiet; end
   wire all_q = pe_r & qt_r & ~ci_p & ~e_v;
   logic       busy_q;  always_ff @(posedge clk) busy_q <= fpu_busy;                      // (the FPU's busy is a wide OR: registered; qq >= 3 means it was clear for three clocks anyway)
-  wire        fpu_quiet = ~e_v & ~busy_q & ~fpu_tpend & ~t_we & blk_z & (qq >= 3'd3);
+  wire        fpu_quiet = ~e_v & ~busy_q & ~fpu_tpend & ~t_we & blk_z & qq[2];
   assign ctl_idle = qt_r & ~e_v & ~d2_v;
   logic ctl_arm;
   always_ff @(posedge clk) ctl_arm <= d1_v & d1_ctl & ctl_idle & ~d2_sy_q & ~ctl_arm & ~rst;
@@ -238,7 +238,7 @@ module fp2_cop (
       if (blk != 2'd0) blk <= blk - 2'd1;
       if (i_iss & ((d2_fop == F_SCHG) | (d2_fop == F_RCHG))) blk <= 2'd3;
       if (fpscr_wr_i) blk <= 2'd3;
-      if (e_v | fpu_busy | fpu_tpend | t_we | d2_v | i_iss | fpscr_wr_i | fpul_wr_i | fpscr_wr | fpul_wr) qq <= 3'd0;
+      if (e_v | busy_q | fpu_tpend | t_we | d2_v | ctl_go | fpscr_wr | fpul_wr) qq <= 3'd0;
       else if (qq != 3'd7) qq <= qq + 3'd1;
     end
   end

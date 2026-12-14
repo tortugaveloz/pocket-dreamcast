@@ -28,6 +28,7 @@ module fp2_trig (
     logic [1:0]  qd;
     logic [31:0] ra, rb;                        // the results of the phase
     logic [31:0] sac, cac, nhs, nhc;            // the table's sa / ca copied (T_R2), then -sa / 2 and -ca / 2 (T_R3)
+    logic        saz, caz;                      // their exponents are zero
     // stage 1: the selects of the operands of the multiply-add issued in this clock (the decision of the original unit)
     wire  wb_go = tWB & fma_ov & (ph != 2'd2);
     logic s_v, sb_n6, sb_s6, sb_ra, sb_rb, sc_hs, sc_hc, sc_ca, sc_sa, sc_nsa;
@@ -56,8 +57,8 @@ module fp2_trig (
     end
     always_ff @(posedge clk) begin
         done <= tF & ~rst;
-        if (tR2) begin sac <= sa; cac <= ca; end
-        if (tR3) begin nhs <= neg_half(sac); nhc <= neg_half(cac); end
+        if (tR2) begin sac <= sa; cac <= ca; saz <= (sa[30:23] == 8'd0); caz <= (ca[30:23] == 8'd0); end
+        if (tR3) begin nhs <= saz ? 32'd0 : {~sac[31], sac[30:23] - 8'd1, sac[22:0]}; nhc <= caz ? 32'd0 : {~cac[31], cac[30:23] - 8'd1, cac[22:0]}; end
         if (tI & start) begin qd <= angle[15:14]; ph <= 2'd0; end
         if (tWA & fma_ov) ra <= fma_res;
         if (tWB & fma_ov) begin rb <= fma_res; if (ph != 2'd2) ph <= ph + 2'd1; end

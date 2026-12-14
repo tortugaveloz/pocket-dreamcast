@@ -24,6 +24,7 @@ module fp2_fma
   input  logic        in_rm,      // 0 nearest even, 1 toward zero
   input  logic        in_dn,
   output logic        out_v,
+  output logic        out_vn,     // the value out_v takes in the next clock (the controller registers its own copy with the tag of the operation)
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
@@ -109,24 +110,28 @@ module fp2_fma
     d7  <= (dd6 > 10'sd63) ? 6'd63 : dd6[5:0];
   end
   // ---------------------------------------------------------------- R8: the larger and the smaller operand
-  logic        v8, rm8, sl8, eff8; logic [1:0] ch8; logic [7:0] in8; logic [47:0] lo8, so8; logic signed [9:0] el8; logic [5:0] d8;
+  logic        v8, rm8, sl8, eff8; logic [1:0] ch8; logic [7:0] in8; logic [47:0] lo8, so8; logic signed [9:0] el8; logic [5:0] d8; (* dont_merge, preserve *) logic [2:0] d8b;
   always_ff @(posedge clk) begin
     v8 <= v7 & ~rst; ch8 <= ch7; rm8 <= rm7; in8 <= in7; d8 <= d7;
+    d8b <= d7[5:3];
     lo8 <= sw7 ? cn7 : pn7; so8 <= sw7 ? pn7 : cn7;
     sl8 <= sw7 ? sc7 : sp7; eff8 <= sp7 ^ sc7; el8 <= sw7 ? ec7 : ep7;
   end
   // ---------------------------------------------------------------- R9 .. R11: shift the smaller operand right by d (coarse: 8 * d[5:3], fine: d[2:0]) with the sticky bit of what falls off
-  logic        v9, rm9, sl9, eff9; logic [1:0] ch9; logic [7:0] in9; logic [47:0] lo9; logic signed [9:0] el9; logic [5:0] d9; logic [51:0] xc9; logic [6:0] g9;
+  logic        v9, rm9, sl9, eff9; logic [1:0] ch9; logic [7:0] in9; logic [47:0] lo9; logic signed [9:0] el9; logic [5:0] d9; logic [51:0] xc9; logic [6:0] g9; (* dont_merge, preserve *) logic [2:0] d9b;
   wire  [51:0] x8 = {so8, 4'd0}; wire [55:0] x8p = {4'd0, x8};
+  wire  [51:0] xs_a = x8 >> {d8[5:3], 3'b000}, xs_b = x8 >> {d8b, 3'b000};          // (the two halves of the coarse shifter have their own copy of the shift amount)
   always_ff @(posedge clk) begin
+    d9b <= d8[2:0];
     v9 <= v8 & ~rst; ch9 <= ch8; rm9 <= rm8; in9 <= in8; d9 <= d8; lo9 <= lo8; sl9 <= sl8; eff9 <= eff8; el9 <= el8;
-    xc9 <= x8 >> {d8[5:3], 3'b000};
+    xc9 <= {xs_a[51:26], xs_b[25:0]};
     for (int j = 0; j < 7; j++) g9[j] <= |x8p[8*j +: 8];
   end
+  wire  [51:0] xf_a = xc9 >> d9[2:0], xf_b = xc9 >> d9b;
   logic        v10, rm10, sl10, eff10; logic [1:0] ch10; logic [7:0] in10; logic [47:0] lo10; logic signed [9:0] el10; logic [5:0] d10; logic [51:0] xf10; logic [7:1] prc10, prf10;
   always_ff @(posedge clk) begin
     v10 <= v9 & ~rst; ch10 <= ch9; rm10 <= rm9; in10 <= in9; d10 <= d9; lo10 <= lo9; sl10 <= sl9; eff10 <= eff9; el10 <= el9;
-    xf10 <= xc9 >> d9[2:0];
+    xf10 <= {xf_a[51:26], xf_b[25:0]};
     for (int k = 1; k < 8; k++) begin prc10[k] <= |(g9 & ((7'd1 << k) - 7'd1)); prf10[k] <= |(xc9 & ((52'd1 << k) - 52'd1)); end
   end
   logic        v11, rm11, sl11, eff11; logic [1:0] ch11; logic [7:0] in11; logic [47:0] lo11; logic signed [9:0] el11; logic [52:0] ss11;
@@ -207,8 +212,9 @@ module fp2_fma
     unf21 <= neg20 | (eq0_20 & (sm20[30:23] == 8'h00));
   end
   // ---------------------------------------------------------------- R22: pack, special results
+  assign out_vn = v21 & ~rst & (ch21 == 2'd0 || ch21 == 2'd3);
   always_ff @(posedge clk) begin
-    out_v <= v21 & ~rst & (ch21 == 2'd0 || ch21 == 2'd3);
+    out_v <= out_vn;
     if (sr21[38])      begin out_res <= sr21[31:0];  out_flags <= sr21[37:32]; end
     else if (z21)      begin out_res <= 32'd0;       out_flags <= {5'd0, chn21}; end
     else if (unf21)    begin out_res <= {sl21, 31'd0}; out_flags <= {1'b0, 1'b0, 1'b0, 1'b0, 1'b1, 1'b1} | {5'd0, chn21}; end                                     // {U, I}
