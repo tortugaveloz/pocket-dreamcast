@@ -42,7 +42,7 @@ module bu2_fpw
   generate if (FP2) begin : g_fp2
       fp2_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk, .rst, .flush(1'b0),
     .go(g_v), .g_fop, .g_fn, .g_fm, .g_fvn, .g_fvm, .g_pc(32'd0), .kill(1'b0), .kill_rp(1'b0), .g_cls, .g_kind, .g_fmaop, .g_ftrc, .g_x, .g_sf, .g_sm, .g_ov, .pser_o(pser),
-    .i_cls, .i_rn, .i_rm, .i_r0, .i_wn, .i_ru, .i_wu, .i_ws, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
+    .i_fop(cu.fop), .i_cls, .i_rn, .i_rm, .i_r0, .i_wn, .i_ru, .i_wu, .i_ws, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
     .st_data, .ld_v, .ld_fn, .ld_data, .fpul_wr, .fpscr_wr, .cw_data, .fpul_o, .fpscr_o,
     .busy(fpu_busy), .tpend(fpu_tpend), .t_we, .t_val, .ser_needed, .exc_v(fexc_v), .exc_pc, .exc_ack(exc_ack_r), .dbg_f(), .dbg_xf());
   end else begin : g_fp1
@@ -90,7 +90,7 @@ module bu2_fpw
   assign i_vx = {cu.fop == F_TRV, fop_vec};
   assign i_fvn = cu.fvn; assign i_fvm = cu.fvm; assign i_fn = fn_e; assign i_fm = fm_e;
   assign i_ri = fp_ri(cu.fop == F_ST, fop_dbl, fop_vec, mac_, fn_e, fm_e, cu.fvn);
-  logic [18:0] sig_q; wire [18:0] sig = {cu.fop, fn_e, fm_e, mu[0], sy_rd};
+  logic [19:0] sig_q; wire [19:0] sig = {h_valid, cu.fop, fn_e, fm_e, mu[0], sy_rd};
   always_ff @(posedge clk) sig_q <= sig;
   wire        iss_c = (h_valid | sy_rd) & (sig_q == sig) & ~hz;                                // (the micro-op has been presented for a clock: the scoreboard look-up of fp2_fpu is registered)                                    // the micro-op is issued in this clock
   assign i_iss = iss_c;

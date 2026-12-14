@@ -13,8 +13,9 @@ module fp2_cop (
   import sh4_fp_pkg::*;
   // ---------------------------------------------------------------- command FIFO and its head register
   localparam int FD = 8;
-  logic [15:0] q_ir [0:FD-1]; logic [31:0] q_d [0:FD-1]; logic [3:0] q_n; logic [2:0] q_w, q_r;
-  logic        ipush, hb_take, hd_mv; logic fx_exec; logic fx_arm;
+  // (MLAB: an M10K here has a minimum period of 5.555 ns in this mode, the clock-enabled read)
+  (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] q_ir [0:FD-1]; (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] q_d [0:FD-1]; logic [3:0] q_n; logic [2:0] q_w, q_r;
+  logic        ipush, hb_take, hd_mv; logic fx_exec, fx_ex2, pe_r, qt_r; logic fx_arm;
   wire         q_empty = (q_n == 4'd0);
   assign cw_ready = (q_n < 4'd6);
   logic        hd_v; logic [15:0] hd_ir; logic [31:0] hd_d;
@@ -30,6 +31,7 @@ module fp2_cop (
     end
   end
   // ---------------------------------------------------------------- the FPU and its state tracked in program order (a_sz, a_pr: the decode of the commands behind an FPSCR write / FSCHG must see the new SZ / PR)
+  logic [4:0]  d2_fop;
   logic        e_v, i_iss, g_v; logic [4:0] g_fop, g_fn, g_fm; logic [1:0] g_fvn, g_fvm, g_cls, g_kind, g_fmaop; logic g_ftrc, g_x, g_sf, g_sm, g_ov;
   logic        pser, hz, fpu_busy, fpu_tpend, t_we, t_val, ser_needed, fexc_v, exc_ack_r;
   logic [31:0] st_data, fpul_o, fpscr_o, cw_data, exc_pc;
@@ -38,7 +40,7 @@ module fp2_cop (
   logic [2:0]  i_cls; logic i_rn, i_rm, i_r0, i_wn, i_ru, i_wu; logic [2:0] i_ws; logic i_ov; logic [1:0] i_vx, i_fvn, i_fvm; logic [4:0] i_fn, i_fm; logic [19:0] i_ri;
   fp2_fpu fpu (.clk, .rst, .flush(1'b0),
     .go(g_v), .g_fop, .g_fn, .g_fm, .g_fvn, .g_fvm, .g_pc(32'd0), .kill(1'b0), .kill_rp(1'b0), .g_cls, .g_kind, .g_fmaop, .g_ftrc, .g_x, .g_sf, .g_sm, .g_ov, .pser_o(pser),
-    .i_cls, .i_rn, .i_rm, .i_r0, .i_wn, .i_ru, .i_wu, .i_ws, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
+    .i_fop(d2_fop), .i_cls, .i_rn, .i_rm, .i_r0, .i_wn, .i_ru, .i_wu, .i_ws, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
     .st_data, .ld_v, .ld_fn, .ld_data, .fpul_wr, .fpscr_wr, .cw_data, .fpul_o, .fpscr_o,
     .busy(fpu_busy), .tpend(fpu_tpend), .t_we, .t_val, .ser_needed, .exc_v(fexc_v), .exc_pc, .exc_ack(exc_ack_r), .dbg_f(), .dbg_xf());
   assign fpe_v = fexc_v;
@@ -70,15 +72,16 @@ module fp2_cop (
   wire         ctl_idle;                                                     // everything in front of a control register command has executed
   // a control register command (LDS ...,FPUL / FPSCR): kept in D1 until the FPU is quiet, then executed
   // HB: the head's decode in registers (the FIFO's RAM output is slow: only the opcode decode sits behind it)
-  logic        hb_v, hb_hiw, hb_isf, hb_islds, hb_fmld, hb_fmrr, hb_ok, hb_ir5; logic [15:0] hb_fir; logic [4:0] hb_fop; logic [31:0] hb_d;
+  logic        hb_v, hb_hiw, hb_isf, hb_islds, hb_fmld, hb_fmrr, hb_ir5; logic [15:0] hb_fir; logic [4:0] hb_fop; logic [31:0] hb_d;
   assign hd_mv   = hd_v & (~hb_v | hb_take);
   always_ff @(posedge clk) begin
     if (rst) hb_v <= 1'b0;
     else if (hd_mv) hb_v <= 1'b1;
     else if (hb_take) hb_v <= 1'b0;
     if (hd_mv) begin hb_fir <= fir; hb_fop <= fop0; hb_isf <= is_f; hb_islds <= is_lds; hb_fmld <= fm_ld; hb_fmrr <= fm_rr; hb_hiw <= hi_w; hb_ir5 <= hd_ir[5]; hb_d <= hd_d;
-                    hb_ok <= (is_f & (fop0 != F_NONE)) | is_lds; end
+                    end
   end
+  wire   hb_ok = (hb_isf & (hb_fop != F_NONE)) | hb_islds;                       // (anything else is dropped)
   assign hb_take = hb_v & d1_free;
   logic [4:0] fn0, fm0;
   always_comb begin
@@ -132,7 +135,7 @@ module fp2_cop (
   wire        fop_dbl1 = a_pr & (d1_fop == F_ADD || d1_fop == F_SUB || d1_fop == F_MUL || d1_fop == F_DIV || d1_fop == F_SQRT || d1_fop == F_CMPEQ || d1_fop == F_CMPGT || d1_fop == F_FTRC || d1_fop == F_CNVDS);
   wire        fop_vec1 = (d1_fop == F_IPR) | (d1_fop == F_TRV);
   logic [4:0] sy_fm;
-  logic [4:0] d2_fop, d2_fn, d2_fm; logic [1:0] d2_fvn, d2_fvm; logic [31:0] d2_d; logic [2:0] d2_fc; logic d2_rn, d2_rm, d2_r0, d2_wn, d2_ru, d2_wu, d2_mac; logic [2:0] d2_ws; logic [19:0] d2_ri;
+  logic [4:0] d2_fn, d2_fm; logic [1:0] d2_fvn, d2_fvm; logic [31:0] d2_d; logic [2:0] d2_fc; logic d2_rn, d2_rm, d2_r0, d2_wn, d2_ru, d2_wu, d2_mac; logic [2:0] d2_ws; logic [19:0] d2_ri;
   logic d2_fma, d2_flt; logic d2_ov; logic [1:0] d2_vx; logic d2_old;                  // d2_old: D2 has held the micro-op for a clock (the scoreboard look-up of the FPU is registered)
   // two-phase hand-offs (the decision is a register; the act, a clock later, is one AND of registers: nothing else can take D2 in between)
   logic d2_ld;
@@ -232,8 +235,10 @@ module fp2_cop (
     fx_have <= 1'b0; exc_ack_r <= 1'b0;
     if (rst) fx_exec <= 1'b0;
     if (ipush) fx_exec <= 1'b1;
-    if (fx_exec & pipe_empty & fpu_quiet & ~d2_v) begin
-      fx_exec <= 1'b0; fx_have <= 1'b1; fx_data <= {30'd0, fexc_v, ~cmp_t}; exc_ack_r <= fexc_v;
+    fx_ex2 <= fx_exec & ~fx_have & ~rst;                                          // (two clocks after the push: the compare of the registered flags below sees the pipeline with the operation in it)
+    pe_r <= pipe_empty; qt_r <= fpu_quiet;
+    if (fx_ex2 & pe_r & qt_r & ~d2_v) begin
+      fx_exec <= 1'b0; fx_ex2 <= 1'b0; fx_have <= 1'b1; fx_data <= {30'd0, fexc_v, ~cmp_t}; exc_ack_r <= fexc_v;
     end
     if (fx_go & (fx_ir[15:12] != 4'hF)) begin
       fx_have <= 1'b1;

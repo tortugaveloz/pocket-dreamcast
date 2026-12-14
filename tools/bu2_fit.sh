@@ -70,7 +70,7 @@ EOT
   for hf in hold_*.txt; do [ -f $hf ] && head -14 $hf > $OUT/${hf%.txt}_s$seed.txt; done 2>/dev/null
   cp full0.txt $OUT/full0_s$seed.txt 2>/dev/null; head -80 paths85.txt > $OUT/paths85_s$seed.txt 2>/dev/null; head -80 paths0.txt > $OUT/paths0_s$seed.txt 2>/dev/null; grep -E '^COND' sta.log > $OUT/sta_s$seed.log
   cat $OUT/s$seed.txt
-  cd /; rm -rf $D
+  cd /; [ -n "$BU2_KEEP" ] || rm -rf $D
 }
 for s in $seeds; do one $s & done
 wait

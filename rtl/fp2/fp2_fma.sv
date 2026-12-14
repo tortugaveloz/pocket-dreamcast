@@ -168,17 +168,18 @@ module fp2_fma
     v16 <= v15 & ~rst; ch16 <= ch15; rm16 <= rm15; in16 <= in15; sl16 <= sl15; el16 <= el15; z16 <= z15; gi16 <= gi15;
     sm16 <= sm15 << {gi15, 3'b000};
   end
-  logic        v17, rm17, sl17, z17; logic [1:0] ch17; logic [7:0] in17; logic signed [9:0] el17; logic [55:0] sm17; logic [2:0] gi17, lz17;
+  logic        v17, rm17, sl17, z17; logic [1:0] ch17; logic [7:0] in17; logic signed [9:0] el17; logic [55:0] sm17; logic [2:0] gi17, lz17; logic [5:0] lzf17; logic signed [9:0] elp17;
   always_ff @(posedge clk) begin
     v17 <= v16 & ~rst; ch17 <= ch16; rm17 <= rm16; in17 <= in16; sl17 <= sl16; el17 <= el16; z17 <= z16; gi17 <= gi16; sm17 <= sm16;
+    elp17 <= el16 + 10'sd1;
+    lzf17 <= z16 ? 6'd53 : {gi16, (sm16[55] ? 3'd0 : sm16[54] ? 3'd1 : sm16[53] ? 3'd2 : sm16[52] ? 3'd3 : sm16[51] ? 3'd4 : sm16[50] ? 3'd5 : sm16[49] ? 3'd6 : 3'd7)};
     lz17 <= sm16[55] ? 3'd0 : sm16[54] ? 3'd1 : sm16[53] ? 3'd2 : sm16[52] ? 3'd3 : sm16[51] ? 3'd4 : sm16[50] ? 3'd5 : sm16[49] ? 3'd6 : 3'd7;
   end
   logic        v18, rm18, sl18, z18; logic [1:0] ch18; logic [7:0] in18; logic signed [9:0] ex18; logic [52:0] nm18;
-  wire  [5:0]  lz17f = z17 ? 6'd53 : {gi17, lz17};
   always_ff @(posedge clk) begin
     v18 <= v17 & ~rst; ch18 <= ch17; rm18 <= rm17; in18 <= in17; sl18 <= sl17; z18 <= z17;
     nm18 <= (sm17 << lz17) >> 3;
-    ex18 <= el17 + 10'sd1 - $signed({4'd0, lz17f});
+    ex18 <= elp17 - $signed({4'd0, lzf17});
   end
   assign acc_m = nm18[52:5]; assign acc_e = ex18; assign acc_s = sl18; assign acc_z = z18; assign acc_i = in18;
   // ---------------------------------------------------------------- R19: rounding decision, exponent range flags, the special result

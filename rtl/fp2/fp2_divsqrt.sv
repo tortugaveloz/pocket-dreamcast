@@ -56,7 +56,7 @@ module fp2_divsqrt
   logic [23:0] dv;
   logic [25:0] rad;                  // the radicand bits not consumed yet (two per iteration)
   logic signed [9:0] ex_r;
-  logic        rem_nz; logic [9:0] ex_t;
+  logic        rem_nz; logic [9:0] ex_t; logic gtA, e254A, negA, e0A, gtB, e254B, negB, e0B; logic [7:0] exA, exB;
   assign busy = (st != IDLE);
   // the iteration: ax_r - trial_r; the borrow decides
   logic [27:0] df; logic bo, ge;
@@ -116,14 +116,17 @@ module fp2_divsqrt
           if (sp_c != 2'd0) st <= FIN4;
         end
       end
-      FIN0: begin rem_nz <= (rem != 28'd0); st <= FIN1; end
+      FIN0: begin
+        rem_nz <= (rem != 28'd0);
+        // the exponent range tests for both cases of the quotient's first bit (ex_r, ex_r - 1), a stage before they are chosen
+        gtA <= (ex_r > 10'sd254); e254A <= (ex_r == 10'sd254); negA <= ex_r[9]; e0A <= (ex_r == 10'sd0); exA <= ex_r[7:0];
+        gtB <= ((ex_r - 10'sd1) > 10'sd254); e254B <= ((ex_r - 10'sd1) == 10'sd254); negB <= ((ex_r - 10'sd1) < 10'sd0); e0B <= ((ex_r - 10'sd1) == 10'sd0); exB <= (ex_r - 10'sd1);
+        st <= FIN1;
+      end
       FIN1: begin
-        if (!sq) begin
-          if (q[26]) begin m1 <= q[26:3]; up1 <= ~rm_r & q[2] & ((|q[1:0]) | rem_nz | q[3]); inx1 <= q[2] | (|q[1:0]) | rem_nz; ex8_1 <= ex_r[7:0]; gt1 <= (ex_r > 10'sd254); e254_1 <= (ex_r == 10'sd254); neg1 <= ex_r[9]; e0_1 <= (ex_r == 10'sd0); end
-          else       begin m1 <= q[25:2]; up1 <= ~rm_r & q[1] & (q[0] | rem_nz | q[2]); inx1 <= q[1] | q[0] | rem_nz; ex8_1 <= (ex_r - 10'sd1); gt1 <= ((ex_r - 10'sd1) > 10'sd254); e254_1 <= ((ex_r - 10'sd1) == 10'sd254); neg1 <= (ex_r - 10'sd1) < 10'sd0; e0_1 <= ((ex_r - 10'sd1) == 10'sd0); end
-        end else begin
-          m1 <= q[25:2]; up1 <= ~rm_r & q[1] & (q[0] | rem_nz | q[2]); inx1 <= q[1] | q[0] | rem_nz; ex8_1 <= ex_r[7:0]; gt1 <= (ex_r > 10'sd254); e254_1 <= (ex_r == 10'sd254); neg1 <= ex_r[9]; e0_1 <= (ex_r == 10'sd0);
-        end
+        if (!sq && !q[26]) begin m1 <= q[25:2]; up1 <= ~rm_r & q[1] & (q[0] | rem_nz | q[2]); inx1 <= q[1] | q[0] | rem_nz; ex8_1 <= exB; gt1 <= gtB; e254_1 <= e254B; neg1 <= negB; e0_1 <= e0B; end
+        else if (!sq)          begin m1 <= q[26:3]; up1 <= ~rm_r & q[2] & ((|q[1:0]) | rem_nz | q[3]); inx1 <= q[2] | (|q[1:0]) | rem_nz; ex8_1 <= exA; gt1 <= gtA; e254_1 <= e254A; neg1 <= negA; e0_1 <= e0A; end
+        else                   begin m1 <= q[25:2]; up1 <= ~rm_r & q[1] & (q[0] | rem_nz | q[2]); inx1 <= q[1] | q[0] | rem_nz; ex8_1 <= exA; gt1 <= gtA; e254_1 <= e254A; neg1 <= negA; e0_1 <= e0A; end
         st <= FIN2;
       end
       FIN2: begin sm2 <= {ex8_1, m1[22:0]} + {30'd0, up1}; inx2 <= inx1; gt2 <= gt1; e254_2 <= e254_1; neg2 <= neg1; e0_2 <= e0_1; st <= FIN3; end
