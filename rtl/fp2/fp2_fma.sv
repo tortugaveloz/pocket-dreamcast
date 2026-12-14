@@ -28,22 +28,23 @@ module fp2_fma
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
+  (* dont_merge, preserve *) logic [2:0] rstv = {3{1'b1}}; always_ff @(posedge clk) rstv <= {3{rst}};      // bu2_rstsplit.py: 3 private copies of the reset for the uses of this module (fan-out)
   // ---------------------------------------------------------------- R0: the inputs registered (the operand multiplexers of the controller end here)
   logic r0_v, r0_rm, r0_dn; logic [1:0] r0_op, r0_chain; logic [31:0] r0_a, r0_b, r0_c;
-  always_ff @(posedge clk) begin r0_v <= in_v & ~rst; r0_op <= in_op; r0_chain <= in_chain; r0_a <= in_a; r0_b <= in_b; r0_c <= in_c; r0_rm <= in_rm; r0_dn <= in_dn; end
+  always_ff @(posedge clk) begin r0_v <= in_v & ~rstv[0]; r0_op <= in_op; r0_chain <= in_chain; r0_a <= in_a; r0_b <= in_b; r0_c <= in_c; r0_rm <= in_rm; r0_dn <= in_dn; end
   // ---------------------------------------------------------------- R0b: the class flags of the three operands ({e == 0, e == 255, f == 0, f[22]}), the operands passed on
   function automatic logic [3:0] flg(input logic [31:0] x);
     flg = {x[30:23] == 8'h00, x[30:23] == 8'hFF, x[22:0] == 23'd0, x[22]};
   endfunction
   logic        r0b_v, r0b_rm, r0b_dn; logic [1:0] r0b_op, r0b_chain; logic [31:0] r0b_a, r0b_b, r0b_c; logic [3:0] f0b_a, f0b_b, f0b_c;
   always_ff @(posedge clk) begin
-    r0b_v <= r0_v & ~rst; r0b_op <= r0_op; r0b_chain <= r0_chain; r0b_rm <= r0_rm; r0b_dn <= r0_dn; r0b_a <= r0_a; r0b_b <= r0_b; r0b_c <= r0_c;
+    r0b_v <= r0_v & ~rstv[0]; r0b_op <= r0_op; r0b_chain <= r0_chain; r0b_rm <= r0_rm; r0b_dn <= r0_dn; r0b_a <= r0_a; r0b_b <= r0_b; r0b_c <= r0_c;
     f0b_a <= flg(r0_a); f0b_b <= flg(r0_b); f0b_c <= flg(r0_c);
   end
   // ---------------------------------------------------------------- R1: operand selection
   logic        v1, rm1, dn1, hc1; logic [1:0] ch1; logic [31:0] pa1, pb1, cc1; logic [3:0] fa1, fb1, fc1;
   always_ff @(posedge clk) begin
-    v1 <= r0b_v & ~rst; ch1 <= r0b_chain; rm1 <= r0b_rm; dn1 <= r0b_dn;
+    v1 <= r0b_v & ~rstv[0]; ch1 <= r0b_chain; rm1 <= r0b_rm; dn1 <= r0b_dn;
     pa1 <= r0b_a; pb1 <= r0b_b; cc1 <= r0b_c; hc1 <= 1'b1; fa1 <= f0b_a; fb1 <= f0b_b; fc1 <= f0b_c;
     if (r0b_chain != 2'd0) hc1 <= 1'b0;
     else case (r0b_op)
@@ -56,7 +57,7 @@ module fp2_fma
   // ---------------------------------------------------------------- R2: signs, class flags, exponent sum, mantissas
   logic        v2, rm2, dn2, hc2, sp2, sc2; logic [1:0] ch2; logic [3:0] fa2, fb2, fc2; logic signed [9:0] ep2; logic [7:0] ec2; logic [23:0] ma2, mb2, mc2;
   always_ff @(posedge clk) begin
-    v2 <= v1 & ~rst; ch2 <= ch1; rm2 <= rm1; dn2 <= dn1; hc2 <= hc1;
+    v2 <= v1 & ~rstv[0]; ch2 <= ch1; rm2 <= rm1; dn2 <= dn1; hc2 <= hc1;
     sp2 <= pa1[31] ^ pb1[31]; sc2 <= cc1[31];
     fa2 <= fa1; fb2 <= fb1; fc2 <= fc1;
     ep2 <= {2'b00, pa1[30:23]} + {2'b00, pb1[30:23]} - 10'd127;
@@ -73,7 +74,7 @@ module fp2_fma
   endfunction
   logic        v3, rm3, hc3, sp3, sc3; logic [1:0] ch3; logic [2:0] ka3, kb3, kc3; logic signed [9:0] ep3; logic [7:0] ec3; logic [23:0] mc3; logic [47:0] pm3;
   always_ff @(posedge clk) begin
-    v3 <= v2 & ~rst; ch3 <= ch2; rm3 <= rm2; hc3 <= hc2; sp3 <= sp2; sc3 <= sc2;
+    v3 <= v2 & ~rstv[0]; ch3 <= ch2; rm3 <= rm2; hc3 <= hc2; sp3 <= sp2; sc3 <= sc2;
     ka3 <= kind_f(fa2, dn2); kb3 <= kind_f(fb2, dn2); kc3 <= kind_f(fc2, dn2);
     ep3 <= ep2; ec3 <= ec2; mc3 <= mc2;
     pm3 <= ma2 * mb2;
@@ -81,7 +82,7 @@ module fp2_fma
   // ---------------------------------------------------------------- R4: term summaries, product (second register)
   logic        v4, rm4, sp4, sc4, pz4, cz4; logic [1:0] ch4; logic [7:0] tp4, tc4; logic signed [9:0] ep4; logic [7:0] ec4; logic [23:0] mc4; logic [47:0] pm4;
   always_ff @(posedge clk) begin
-    v4 <= v3 & ~rst; ch4 <= ch3; rm4 <= rm3; sp4 <= sp3; sc4 <= sc3;
+    v4 <= v3 & ~rstv[0]; ch4 <= ch3; rm4 <= rm3; sp4 <= sp3; sc4 <= sc3;
     pz4 <= (ka3 == 3'd0) || (kb3 == 3'd0);
     cz4 <= ~hc3 || (kc3 == 3'd0);
     tp4 <= term_info(ka3, kb3, sp3);
@@ -95,7 +96,7 @@ module fp2_fma
   wire         useacc = ch4[1];
   wire  [7:0]  ain = useacc ? acc_i : INFO_NONE;
   always_ff @(posedge clk) begin
-    v5 <= v4 & ~rst; ch5 <= ch4; rm5 <= rm4; sp5 <= sp4; pz5 <= pz4;
+    v5 <= v4 & ~rstv[0]; ch5 <= ch4; rm5 <= rm4; sp5 <= sp4; pz5 <= pz4;
     pn5 <= pm4[47] ? pm4 : {pm4[46:0], 1'b0};
     ep5 <= ep4 + $signed({9'd0, pm4[47]});
     if (useacc) begin cn5 <= acc_m; ec5 <= acc_e; sc5 <= acc_s; cz5 <= acc_z; end
@@ -105,21 +106,21 @@ module fp2_fma
   // ---------------------------------------------------------------- R6: exponent differences, magnitude compare
   logic        v6, rm6, sp6, sc6, pz6, cz6, g2_6, e2_6, g1_6, e1_6, g0_6, ez6; logic [1:0] ch6; logic [7:0] in6; logic [47:0] pn6, cn6; logic signed [9:0] ep6, ec6, ecp6, epc6;
   always_ff @(posedge clk) begin
-    v6 <= v5 & ~rst; ch6 <= ch5; rm6 <= rm5; sp6 <= sp5; sc6 <= sc5; pz6 <= pz5; cz6 <= cz5; in6 <= in5; pn6 <= pn5; cn6 <= cn5; ep6 <= ep5; ec6 <= ec5;
+    v6 <= v5 & ~rstv[0]; ch6 <= ch5; rm6 <= rm5; sp6 <= sp5; sc6 <= sc5; pz6 <= pz5; cz6 <= cz5; in6 <= in5; pn6 <= pn5; cn6 <= cn5; ep6 <= ep5; ec6 <= ec5;
     ecp6 <= ec5 - ep5; epc6 <= ep5 - ec5; g2_6 <= (cn5[47:32] > pn5[47:32]); e2_6 <= (cn5[47:32] == pn5[47:32]); g1_6 <= (cn5[31:16] > pn5[31:16]); e1_6 <= (cn5[31:16] == pn5[31:16]); g0_6 <= (cn5[15:0] > pn5[15:0]); ez6 <= (ec5 == ep5);   // (the 48-bit compare in three pieces, combined in the next stage)
   end
   // ---------------------------------------------------------------- R7: swap decision (the addend is the larger operand), alignment shift
   logic        v7, rm7, sp7, sc7, sw7; logic [1:0] ch7; logic [7:0] in7; logic [47:0] pn7, cn7; logic signed [9:0] ep7, ec7; logic [5:0] d7;
   wire  signed [9:0] dd6 = ecp6[9] ? epc6 : ecp6;
   always_ff @(posedge clk) begin
-    v7 <= v6 & ~rst; ch7 <= ch6; rm7 <= rm6; sp7 <= sp6; sc7 <= sc6; in7 <= in6; pn7 <= pn6; cn7 <= cn6; ep7 <= ep6; ec7 <= ec6;
+    v7 <= v6 & ~rstv[0]; ch7 <= ch6; rm7 <= rm6; sp7 <= sp6; sc7 <= sc6; in7 <= in6; pn7 <= pn6; cn7 <= cn6; ep7 <= ep6; ec7 <= ec6;
     sw7 <= pz6 | (~cz6 & ((~ecp6[9] & ~ez6) | (ez6 & (g2_6 | (e2_6 & (g1_6 | (e1_6 & g0_6)))))));
     d7  <= (dd6 > 10'sd63) ? 6'd63 : dd6[5:0];
   end
   // ---------------------------------------------------------------- R8: the larger and the smaller operand
   logic        v8, rm8, sl8, eff8; logic [1:0] ch8; logic [7:0] in8; logic [47:0] lo8, so8; logic signed [9:0] el8; logic [5:0] d8; (* dont_merge, preserve *) logic [2:0] d8b;
   always_ff @(posedge clk) begin
-    v8 <= v7 & ~rst; ch8 <= ch7; rm8 <= rm7; in8 <= in7; d8 <= d7;
+    v8 <= v7 & ~rstv[1]; ch8 <= ch7; rm8 <= rm7; in8 <= in7; d8 <= d7;
     d8b <= d7[5:3];
     lo8 <= sw7 ? cn7 : pn7; so8 <= sw7 ? pn7 : cn7;
     sl8 <= sw7 ? sc7 : sp7; eff8 <= sp7 ^ sc7; el8 <= sw7 ? ec7 : ep7;
@@ -130,22 +131,24 @@ module fp2_fma
   wire  [51:0] xs_a = x8 >> {d8[5:3], 3'b000}, xs_b = x8 >> {d8b, 3'b000};          // (the two halves of the coarse shifter have their own copy of the shift amount)
   always_ff @(posedge clk) begin
     d9b <= d8[2:0];
-    v9 <= v8 & ~rst; ch9 <= ch8; rm9 <= rm8; in9 <= in8; d9 <= d8; lo9 <= lo8; sl9 <= sl8; eff9 <= eff8; el9 <= el8;
+    v9 <= v8 & ~rstv[1]; ch9 <= ch8; rm9 <= rm8; in9 <= in8; d9 <= d8; lo9 <= lo8; sl9 <= sl8; eff9 <= eff8; el9 <= el8;
     xc9 <= {xs_a[51:26], xs_b[25:0]};
     for (int j = 0; j < 7; j++) g9[j] <= |x8p[8*j +: 8];
   end
-  wire  [51:0] xf_a = xc9 >> d9[2:0], xf_b = xc9 >> d9b;
+  wire  [51:0] xf_a = xc9 >> d9[1:0], xf_b = xc9 >> d9b[1:0];                       // (the fine shift is two steps: 0 .. 3 here (one LUT level), 0 or 4 in R11 beside the complement)
   logic        v10, rm10, sl10, eff10; logic [1:0] ch10; logic [7:0] in10; logic [47:0] lo10; logic signed [9:0] el10; logic [5:0] d10; logic [51:0] xf10; logic [7:1] prc10, prf10;
   always_ff @(posedge clk) begin
-    v10 <= v9 & ~rst; ch10 <= ch9; rm10 <= rm9; in10 <= in9; d10 <= d9; lo10 <= lo9; sl10 <= sl9; eff10 <= eff9; el10 <= el9;
+    v10 <= v9 & ~rstv[1]; ch10 <= ch9; rm10 <= rm9; in10 <= in9; d10 <= d9; lo10 <= lo9; sl10 <= sl9; eff10 <= eff9; el10 <= el9;
     xf10 <= {xf_a[51:26], xf_b[25:0]};
     for (int k = 1; k < 8; k++) begin prc10[k] <= |(g9 & ((7'd1 << k) - 7'd1)); prf10[k] <= |(xc9 & ((52'd1 << k) - 52'd1)); end
   end
   logic        v11, rm11, sl11, eff11; logic [1:0] ch11; logic [7:0] in11; logic [47:0] lo11; logic signed [9:0] el11; logic [52:0] ss11;
+  (* dont_merge, preserve *) logic d10c; always_ff @(posedge clk) d10c <= d9b[2];
+  wire  [51:0] xg_a = xf10 >> {d10[2], 2'b00}, xg_b = xf10 >> {d10c, 2'b00}; wire [51:0] xg = {xg_a[51:26], xg_b[25:0]};
   wire         stk10 = ((d10[5:3] != 3'd0) ? prc10[d10[5:3]] : 1'b0) | ((d10[2:0] != 3'd0) ? prf10[d10[2:0]] : 1'b0);
   always_ff @(posedge clk) begin
-    v11 <= v10 & ~rst; ch11 <= ch10; rm11 <= rm10; in11 <= in10; lo11 <= lo10; sl11 <= sl10; eff11 <= eff10; el11 <= el10;
-    ss11 <= {1'b0, xf10[51:1], xf10[0] | stk10} ^ {53{eff10}};                    // (the complement for a subtraction is formed here: the adder's input is a register)
+    v11 <= v10 & ~rstv[1]; ch11 <= ch10; rm11 <= rm10; in11 <= in10; lo11 <= lo10; sl11 <= sl10; eff11 <= eff10; el11 <= el10;
+    ss11 <= {1'b0, xg[51:1], xg[0] | stk10} ^ {53{eff10}};                    // (the complement for a subtraction is formed here: the adder's input is a register)
   end
   // ---------------------------------------------------------------- R12 .. R13: add / subtract (the larger operand first: no sign change), two chunks
   logic        v12, rm12, sl12, eff12, c12; logic [1:0] ch12; logic [7:0] in12; logic signed [9:0] el12; logic [26:0] slo12; logic [25:0] llh12, sbh12;
@@ -154,42 +157,42 @@ module fp2_fma
   logic [27:0] lo_sum;
   always_comb lo_sum = {1'b0, ll11[26:0]} + {1'b0, sb11[26:0]} + {27'd0, eff11};
   always_ff @(posedge clk) begin
-    v12 <= v11 & ~rst; ch12 <= ch11; rm12 <= rm11; in12 <= in11; sl12 <= sl11; eff12 <= eff11; el12 <= el11;
+    v12 <= v11 & ~rstv[1]; ch12 <= ch11; rm12 <= rm11; in12 <= in11; sl12 <= sl11; eff12 <= eff11; el12 <= el11;
     slo12 <= lo_sum[26:0]; c12 <= lo_sum[27]; llh12 <= ll11[52:27]; sbh12 <= sb11[52:27];
   end
   logic        v13, rm13, sl13; logic [1:0] ch13; logic [7:0] in13; logic signed [9:0] el13; logic [52:0] sm13;
   always_ff @(posedge clk) begin
-    v13 <= v12 & ~rst; ch13 <= ch12; rm13 <= rm12; in13 <= in12; sl13 <= sl12; el13 <= el12;
+    v13 <= v12 & ~rstv[1]; ch13 <= ch12; rm13 <= rm12; in13 <= in12; sl13 <= sl12; el13 <= el12;
     sm13 <= {llh12 + sbh12 + {25'd0, c12}, slo12};
   end
   // ---------------------------------------------------------------- R14 .. R18: leading zero count and normalisation (a 56 bit field: three zeros appended at the bottom)
   logic        v14, rm14, sl14; logic [1:0] ch14; logic [7:0] in14; logic signed [9:0] el14; logic [55:0] sm14; logic [6:0] any14;
   wire  [55:0] sm56 = {sm13, 3'b000};
   always_ff @(posedge clk) begin
-    v14 <= v13 & ~rst; ch14 <= ch13; rm14 <= rm13; in14 <= in13; sl14 <= sl13; el14 <= el13; sm14 <= sm56;
+    v14 <= v13 & ~rstv[1]; ch14 <= ch13; rm14 <= rm13; in14 <= in13; sl14 <= sl13; el14 <= el13; sm14 <= sm56;
     for (int g = 0; g < 7; g++) any14[g] <= |sm56[55 - 8*g -: 8];
   end
   logic        v15, rm15, sl15, z15; logic [1:0] ch15; logic [7:0] in15; logic signed [9:0] el15; logic [55:0] sm15; logic [2:0] gi15;
   always_ff @(posedge clk) begin
-    v15 <= v14 & ~rst; ch15 <= ch14; rm15 <= rm14; in15 <= in14; sl15 <= sl14; el15 <= el14; sm15 <= sm14;
+    v15 <= v14 & ~rstv[1]; ch15 <= ch14; rm15 <= rm14; in15 <= in14; sl15 <= sl14; el15 <= el14; sm15 <= sm14;
     z15 <= ~(|any14);
     gi15 <= any14[0] ? 3'd0 : any14[1] ? 3'd1 : any14[2] ? 3'd2 : any14[3] ? 3'd3 : any14[4] ? 3'd4 : any14[5] ? 3'd5 : 3'd6;
   end
   logic        v16, rm16, sl16, z16; logic [1:0] ch16; logic [7:0] in16; logic signed [9:0] el16; logic [55:0] sm16; logic [2:0] gi16;
   always_ff @(posedge clk) begin
-    v16 <= v15 & ~rst; ch16 <= ch15; rm16 <= rm15; in16 <= in15; sl16 <= sl15; el16 <= el15; z16 <= z15; gi16 <= gi15;
+    v16 <= v15 & ~rstv[1]; ch16 <= ch15; rm16 <= rm15; in16 <= in15; sl16 <= sl15; el16 <= el15; z16 <= z15; gi16 <= gi15;
     sm16 <= sm15 << {gi15, 3'b000};
   end
   logic        v17, rm17, sl17, z17; logic [1:0] ch17; logic [7:0] in17; logic signed [9:0] el17; logic [55:0] sm17; logic [2:0] gi17, lz17; logic [5:0] lzf17; logic signed [9:0] elp17;
   always_ff @(posedge clk) begin
-    v17 <= v16 & ~rst; ch17 <= ch16; rm17 <= rm16; in17 <= in16; sl17 <= sl16; el17 <= el16; z17 <= z16; gi17 <= gi16; sm17 <= sm16;
+    v17 <= v16 & ~rstv[2]; ch17 <= ch16; rm17 <= rm16; in17 <= in16; sl17 <= sl16; el17 <= el16; z17 <= z16; gi17 <= gi16; sm17 <= sm16;
     elp17 <= el16 + 10'sd1;
     lzf17 <= z16 ? 6'd53 : {gi16, (sm16[55] ? 3'd0 : sm16[54] ? 3'd1 : sm16[53] ? 3'd2 : sm16[52] ? 3'd3 : sm16[51] ? 3'd4 : sm16[50] ? 3'd5 : sm16[49] ? 3'd6 : 3'd7)};
     lz17 <= sm16[55] ? 3'd0 : sm16[54] ? 3'd1 : sm16[53] ? 3'd2 : sm16[52] ? 3'd3 : sm16[51] ? 3'd4 : sm16[50] ? 3'd5 : sm16[49] ? 3'd6 : 3'd7;
   end
   logic        v18, rm18, sl18, z18; logic [1:0] ch18; logic [7:0] in18; logic signed [9:0] ex18; logic [52:0] nm18;
   always_ff @(posedge clk) begin
-    v18 <= v17 & ~rst; ch18 <= ch17; rm18 <= rm17; in18 <= in17; sl18 <= sl17; z18 <= z17;
+    v18 <= v17 & ~rstv[2]; ch18 <= ch17; rm18 <= rm17; in18 <= in17; sl18 <= sl17; z18 <= z17;
     nm18 <= (sm17 << lz17) >> 3;
     ex18 <= elp17 - $signed({4'd0, lzf17});
   end
@@ -197,7 +200,7 @@ module fp2_fma
   // ---------------------------------------------------------------- R19: exponent range flags, the special result, the sticky bits in two pieces
   logic        v19, rm19, sl19, z19, rd19, l19, stA19, stB19, gt254_19, eq254_19, neg19, eq0_19, chn19; logic [1:0] ch19; logic [23:0] m24_19; logic [7:0] ex8_19; logic [38:0] sr19;
   always_ff @(posedge clk) begin
-    v19 <= v18 & ~rst; ch19 <= ch18; rm19 <= rm18; sl19 <= sl18; z19 <= z18; chn19 <= (ch18 != 2'd0);
+    v19 <= v18 & ~rstv[2]; ch19 <= ch18; rm19 <= rm18; sl19 <= sl18; z19 <= z18; chn19 <= (ch18 != 2'd0);
     m24_19 <= nm18[52:29]; ex8_19 <= ex18[7:0];
     rd19 <= nm18[28]; l19 <= nm18[29]; stA19 <= |nm18[27:14]; stB19 <= |nm18[13:0];
     gt254_19 <= (ex18 > 10'sd254); eq254_19 <= (ex18 == 10'sd254); neg19 <= ex18[9]; eq0_19 <= (ex18 == 10'sd0);
@@ -206,7 +209,7 @@ module fp2_fma
   // ---------------------------------------------------------------- R20: rounding decision
   logic        v20a, rm20a, sl20a, z20a, up20a, inx20a, gt254_20a, eq254_20a, neg20a, eq0_20a, chn20a; logic [1:0] ch20a; logic [23:0] m24_20a; logic [7:0] ex8_20a; logic [38:0] sr20a;
   always_ff @(posedge clk) begin
-    v20a <= v19 & ~rst; ch20a <= ch19; rm20a <= rm19; sl20a <= sl19; z20a <= z19; chn20a <= chn19; m24_20a <= m24_19; ex8_20a <= ex8_19;
+    v20a <= v19 & ~rstv[2]; ch20a <= ch19; rm20a <= rm19; sl20a <= sl19; z20a <= z19; chn20a <= chn19; m24_20a <= m24_19; ex8_20a <= ex8_19;
     up20a <= ~rm19 & rd19 & (stA19 | stB19 | l19);
     inx20a <= rd19 | stA19 | stB19;
     gt254_20a <= gt254_19; eq254_20a <= eq254_19; neg20a <= neg19; eq0_20a <= eq0_19; sr20a <= sr19;
@@ -214,7 +217,7 @@ module fp2_fma
   // ---------------------------------------------------------------- R21: round (increment of {exponent, fraction})
   logic        v20, rm20, sl20, z20, inx20, gt254_20, eq254_20, neg20, eq0_20, chn20; logic [1:0] ch20; logic [30:0] sm20; logic [38:0] sr20;
   always_ff @(posedge clk) begin
-    v20 <= v20a & ~rst; ch20 <= ch20a; rm20 <= rm20a; sl20 <= sl20a; z20 <= z20a; chn20 <= chn20a; inx20 <= inx20a; sr20 <= sr20a;
+    v20 <= v20a & ~rstv[2]; ch20 <= ch20a; rm20 <= rm20a; sl20 <= sl20a; z20 <= z20a; chn20 <= chn20a; inx20 <= inx20a; sr20 <= sr20a;
     gt254_20 <= gt254_20a; eq254_20 <= eq254_20a; neg20 <= neg20a; eq0_20 <= eq0_20a;
     sm20 <= {ex8_20a, m24_20a[22:0]} + {30'd0, up20a};
   end
@@ -222,12 +225,12 @@ module fp2_fma
   // ---------------------------------------------------------------- R21: overflow / underflow
   logic        v21, rm21, sl21, z21, inx21, ovf21, unf21, chn21; logic [1:0] ch21; logic [30:0] sm21; logic [38:0] sr21;
   always_ff @(posedge clk) begin
-    v21 <= v20 & ~rst; ch21 <= ch20; rm21 <= rm20; sl21 <= sl20; z21 <= z20; chn21 <= chn20; inx21 <= inx20; sr21 <= sr20; sm21 <= sm20;
+    v21 <= v20 & ~rstv[2]; ch21 <= ch20; rm21 <= rm20; sl21 <= sl20; z21 <= z20; chn21 <= chn20; inx21 <= inx20; sr21 <= sr20; sm21 <= sm20;
     ovf21 <= gt254_20 | (eq254_20 & (sm20[30:23] == 8'hFF));
     unf21 <= neg20 | (eq0_20 & (sm20[30:23] == 8'h00));
   end
   // ---------------------------------------------------------------- R22: pack, special results
-  assign out_vn = v21 & ~rst & (ch21 == 2'd0 || ch21 == 2'd3);
+  assign out_vn = v21 & ~rstv[2] & (ch21 == 2'd0 || ch21 == 2'd3);
   always_ff @(posedge clk) begin
     out_v <= out_vn;
     if (sr21[38])      begin out_res <= sr21[31:0];  out_flags <= sr21[37:32]; end

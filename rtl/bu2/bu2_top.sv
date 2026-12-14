@@ -49,8 +49,8 @@ module bu2_top #(
   output logic        trc_v,
   output logic [31:0] trc_pc
 );
-  logic rst = 1'b1; always_ff @(posedge clk) rst <= ~rst_n | ~man_rst_n;
-  (* dont_merge, preserve *) logic rst_r = 1'b1, rst_t = 1'b1; always_ff @(posedge clk) begin rst_r <= ~rst_n | ~man_rst_n; rst_t <= ~rst_n | ~man_rst_n; end      // (copies for the read side and the write side)                    // (the reset is a register: the resets of the sources are combined and registered once)
+  (* dont_merge, preserve *) logic [5:0] rstv = 6'h3F; always_ff @(posedge clk) rstv <= {6{~rst_n | ~man_rst_n}};      // (the reset is a vector of registers: one copy per block, the resets of the sources are combined and registered once)
+  wire rst = rstv[2], rst_r = rstv[0], rst_t = rstv[1], rst_q = rstv[3], rst_p = rstv[4];                              // (rst: the coprocessor; rst_r: the read side; rst_t: the write side; rst_q: the response side; rst_p: the data side request stages)
   // ---------------------------------------------------------------- the core
   logic        i_rd_req, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
   logic        dd_req, dd_single, dd_ready, dd_valid, dd_last; logic [31:0] dd_addr, dd_data;
@@ -156,7 +156,7 @@ module bu2_top #(
   (* ramstyle = "M10K, no_rw_check" *) logic [7:0] ora_m2 [0:2047]; (* ramstyle = "M10K, no_rw_check" *) logic [7:0] ora_m3 [0:2047];   // four byte lanes (inferred as block RAM)
   logic [31:0] ora_rd;
   // ---------------------------------------------------------------- the core's data side request: two register stages (raw, then the decoded flags: the address ranges as registers)
-  logic        da_v, da_single; logic [31:0] da_addr;
+  logic        da_v, da_single, da_fx, da_ora, da_p4, da_pgh; logic [6:0] da_csl; logic [31:0] da_addr;      // (da_*: the raw request with its address range flags, formed at the capture)
   assign dd_ready = ~da_v;                                                            // (a register: one request at a time, taken in the clock the core presents it)
   logic        dq_v, dq_single, dq_fx, dq_loc, dq_ora, dq_pg, dq_rd; logic [31:0] dq_addr; logic [10:0] dq_oi;
   wire         da_mv = da_v & ~dq_v;
@@ -200,43 +200,40 @@ module bu2_top #(
       dq_done_q <= dq_done;
     end
     if (i_rd_req & ~ia_v) ia_addr <= i_rd_addr;
-    if (dd_req & ~da_v) begin da_addr <= dd_addr; da_single <= dd_single; end
+    if (dd_req & ~da_v) begin
+      da_addr <= dd_addr; da_single <= dd_single;
+      da_fx  <= (dd_addr[31:18] == 14'h38FC);
+      da_ora <= (dd_addr[31:26] == 6'b011111);
+      da_p4  <= (dd_addr[31:29] == 3'b111) & ~(dd_addr[31:23] == 9'h1FF);
+      da_pgh <= (dd_addr[31:16] == 16'hFF00);
+      da_csl <= {dd_addr[7:2] == 6'h0F, dd_addr[7:2] == 6'h0E, dd_addr[7:2] == 6'h0A, dd_addr[7:2] == 6'h09, dd_addr[7:2] == 6'h08, dd_addr[7:2] == 6'h07, dd_addr[7:2] == 6'h03};
+    end
     if (da_mv) begin
       dq_addr <= da_addr; dq_single <= da_single;
-      dq_fx  <= FPU & da_single & (da_addr[31:18] == 14'h38FC);
-      dq_ora <= da_single & (da_addr[31:26] == 6'b011111) & ccr[5];
-      dq_loc <= (da_single & (da_addr[31:29] == 3'b111) & ~(da_addr[31:23] == 9'h1FF)) | (da_single & (da_addr[31:26] == 6'b011111) & ccr[5]);
-      dq_rd  <= ~((da_single & (da_addr[31:29] == 3'b111) & ~(da_addr[31:23] == 9'h1FF)) | (da_single & (da_addr[31:26] == 6'b011111) & ccr[5]));
-      dq_pg  <= (da_addr[31:16] == 16'hFF00);
-      dq_cs  <= {7{da_addr[31:16] == 16'hFF00}} & {da_addr[7:2] == 6'h0F, da_addr[7:2] == 6'h0E, da_addr[7:2] == 6'h0A, da_addr[7:2] == 6'h09, da_addr[7:2] == 6'h08, da_addr[7:2] == 6'h07, da_addr[7:2] == 6'h03};
+      dq_fx  <= FPU & da_single & da_fx;
+      dq_ora <= da_single & da_ora & ccr[5];
+      dq_loc <= (da_single & da_p4) | (da_single & da_ora & ccr[5]);
+      dq_rd  <= ~((da_single & da_p4) | (da_single & da_ora & ccr[5]));
+      dq_pg  <= da_pgh;
+      dq_cs  <= {7{da_pgh}} & da_csl;
       dq_oi  <= {ccr[7] ? da_addr[25] : da_addr[13], da_addr[11:2]};
     end
   end
-  // data side: 64-bit beats -> 32-bit words (low word first) through a small FIFO of words (a beat may follow the previous one in the next clock: two words per beat in, one word per clock out; a line is at most 8 words);
-  // local answers (one word, the clock after the request was issued) go through the same output.  One-hot pointers, `wf_ne` (not empty) is a register.
-  logic [32:0] wf [0:7]; logic [3:0] wf_n; logic wf_ne; logic [7:0] wf_rh, wf_wh;
+  // data side: 64-bit beats -> 32-bit words (low word first).  A beat arrives at most every second clock (the 100 MHz bus of the SoC behind the 2:1 crossing, tb_top +bgap=2): the beat register `bt_*` holds it
+  // for two clocks and the output register takes the low word, then the high word.  Local answers (one word, the clock after the request was issued) go through the same register.
   wire         w0v_i = loc_p | fx_have | d_rd_valid;
   wire  [32:0] w0d_i = loc_p ? {1'b1, loc_ora ? ora_rd : loc_d} : fx_have ? {1'b1, fx_data} : d_single_q ? {1'b1, d_half_q ? rd_data[63:32] : rd_data[31:0]} : {1'b0, rd_data[31:0]};
   wire         w1v_i = d_rd_valid & ~loc_p & ~fx_have & ~d_single_q;
-  wire  [32:0] w1d_i = {rd_last, rd_data[63:32]};
-  logic        w0v, w1v; logic [32:0] w0d, w1d;                                       // (the words to enter the FIFO, registered once)
-  always_ff @(posedge clk) begin w0v <= w0v_i & ~rst_r; w1v <= w1v_i & ~rst_r; w0d <= w0d_i; w1d <= w1d_i; end
-  wire  [7:0]  wf_wh1 = {wf_wh[6:0], wf_wh[7]};
-  wire         wf_ge2 = (wf_n[3:1] != 3'd0);
-  logic [32:0] wf_o; always_comb begin wf_o = '0; for (int k = 0; k < 8; k++) wf_o |= {33{wf_rh[k]}} & wf[k]; end
+  logic        bt_v, bt_two, bt_last0, bt_lastb, bt_ph; logic [31:0] bt_lo, bt_hi;
   always_ff @(posedge clk) begin
+    bt_v <= w0v_i & ~rst_q; bt_two <= w1v_i & ~rst_q; bt_lo <= w0d_i[31:0]; bt_last0 <= w0d_i[32]; if (w1v_i) begin bt_hi <= rd_data[63:32]; bt_lastb <= rd_last; end
     dd_valid <= 1'b0; dd_last <= 1'b0;
-    for (int k = 0; k < 8; k++) begin
-      if (w0v & wf_wh[k])  wf[k] <= w0d;
-      if (w1v & wf_wh1[k]) wf[k] <= w1d;
-    end
-    if (rst_r) begin fx_pend <= 1'b0; loc_p <= 1'b0; wf_n <= 4'd0; wf_ne <= 1'b0; wf_rh <= 8'd1; wf_wh <= 8'd1; end
+    if (rst_q) begin fx_pend <= 1'b0; loc_p <= 1'b0; bt_ph <= 1'b0; end
     else begin
       loc_p <= q_iss_loc;
-      if (w1v) wf_wh <= {wf_wh[5:0], wf_wh[7:6]}; else if (w0v) wf_wh <= wf_wh1;
-      if (wf_ne) begin dd_valid <= 1'b1; dd_data <= wf_o[31:0]; dd_last <= wf_o[32]; wf_rh <= {wf_rh[6:0], wf_rh[7]}; end
-      wf_n <= wf_n + {3'b000, w0v} + {3'b000, w1v} - {3'b000, wf_ne};
-      wf_ne <= wf_ge2 | w0v;
+      bt_ph <= 1'b0;
+      if (bt_v) begin dd_valid <= 1'b1; dd_data <= bt_lo; dd_last <= bt_last0; bt_ph <= bt_two; end
+      else if (bt_ph) begin dd_valid <= 1'b1; dd_data <= bt_hi; dd_last <= bt_lastb; end
     end
     if (fx_have) fx_pend <= 1'b0; else if (q_iss_fx) begin fx_pend <= 1'b1; fx_irq <= dq_addr[17:2]; end
     ora_rd <= {ora_m3[dq_oi], ora_m2[dq_oi], ora_m1[dq_oi], ora_m0[dq_oi]};                // (a registered read of the RAM every clock: the captured data is the one of the clock before)
@@ -250,7 +247,7 @@ module bu2_top #(
   wire  w_p4   = f_p4;
   wire  w_ora  = f_ora;
   wire  w_loc  = f_loc;                                                                       // consumed here (store queue, registers, dropped)
-  logic sq_busy, sq_sel, sq_pre; logic [1:0] sq_kk; logic [28:5] sq_dest; logic [255:0] sq_sh;
+  logic sq_busy, sq_sel, sq_pre; logic [1:0] sq_kk; logic [28:5] sq_dest; logic [63:0] sq_o; logic [7:0] sq_oh;
   // store queue storage: two queues of eight words, written by byte; a PREF copies the selected queue into a shift register that leaves as four beats
   logic [31:0] sq_m [0:15];
   wire [3:0] w_bem = f_bem;
@@ -259,10 +256,12 @@ module bu2_top #(
   logic sqw_v; logic [15:0] sqw_sel; logic [3:0] sqw_be; logic [31:0] sqw_d;              // (the store queue word written one clock after the write is consumed)
   always_ff @(posedge clk) begin sqw_v <= sq_go & ~rst_t; sqw_sel <= f_wsel; sqw_be <= w_bem; sqw_d <= w_d32; end
   wire [10:0] w_oi = f_oi;
+  logic ow_v; logic [10:0] ow_a; logic [3:0] ow_be; logic [31:0] ow_d;                  // (the RAM write one clock after the write is consumed: a read of the RAM waits for `wr_idle`, which is one clock later still)
   always_ff @(posedge clk) begin
-    if (c_wr_req & c_wr_ready & w_ora & ~w_pref) begin
-      if (w_bem[0]) ora_m0[w_oi] <= w_d32[7:0];   if (w_bem[1]) ora_m1[w_oi] <= w_d32[15:8];
-      if (w_bem[2]) ora_m2[w_oi] <= w_d32[23:16]; if (w_bem[3]) ora_m3[w_oi] <= w_d32[31:24];
+    ow_v <= c_wr_req & c_wr_ready & w_ora & ~w_pref & ~rst_t; ow_a <= w_oi; ow_be <= w_bem; ow_d <= w_d32;
+    if (ow_v) begin
+      if (ow_be[0]) ora_m0[ow_a] <= ow_d[7:0];   if (ow_be[1]) ora_m1[ow_a] <= ow_d[15:8];
+      if (ow_be[2]) ora_m2[ow_a] <= ow_d[23:16]; if (ow_be[3]) ora_m3[ow_a] <= ow_d[31:24];
     end
   end
   always_ff @(posedge clk) begin
@@ -270,10 +269,11 @@ module bu2_top #(
   end
   assign wr_req   = sq_busy | (k_wr_req & f_bus & (~w_sfp | sw_have));
   assign wr_addr  = sq_busy ? {sq_dest, sq_kk, 3'b000} : {c_wr_addr[28:3], 3'b000};
-  assign wr_data  = sq_busy ? sq_sh[63:0] : {w_d32, w_d32};
+  assign wr_data  = sq_busy ? sq_o : {w_d32, w_d32};
   assign wr_be    = sq_busy ? 8'hFF : ({4'b0000, w_bem} << (4 * c_wr_addr[2]));
   assign wr_burst = sq_busy; assign wr_last = sq_busy & (sq_kk == 2'd3);
   wire  pref_sq   = c_wr_req & w_pref & w_sq;
+  logic [63:0] sq_nd; always_comb begin sq_nd = '0; for (int k = 0; k < 7; k++) sq_nd |= {64{sq_oh[k]}} & {sq_m[2*k+3], sq_m[2*k+2]}; end      // (the next beat of the queue being sent: the beat after the one-hot position)
   // data cache invalidation: (a store to the address array, 0xF4000000 + 32 * entry, is handled inside the core like OCBI); CCR.OCI and oc_inv drop all lines (the requests wait for the fill FSM to be idle)
   logic oci_p;
   assign ext_all = 1'b1; assign ext_idx = 9'd0; assign ext_v = 1'b0;
@@ -292,16 +292,17 @@ module bu2_top #(
       sq_pre <= 1'b0;
       if (sq_pre) begin                                                               // (the queue is copied into the shift register one clock after the PREF was consumed)
         sq_busy <= 1'b1; sq_kk <= 2'd0;
-        sq_sh <= sq_sel ? {sq_m[15], sq_m[14], sq_m[13], sq_m[12], sq_m[11], sq_m[10], sq_m[9], sq_m[8]} : {sq_m[7], sq_m[6], sq_m[5], sq_m[4], sq_m[3], sq_m[2], sq_m[1], sq_m[0]};
+        sq_o <= sq_sel ? {sq_m[9], sq_m[8]} : {sq_m[1], sq_m[0]}; sq_oh <= sq_sel ? 8'h10 : 8'h01;
       end else if (!sq_busy) begin
         if (pref_sq) begin sq_sel <= c_wr_addr[5]; sq_dest <= {(c_wr_addr[5] ? qacr1 : qacr0), c_wr_addr[25:5]}; sq_pre <= 1'b1; end
       end else if (wr_ready) begin
-        sq_kk <= sq_kk + 2'd1; sq_sh <= {64'd0, sq_sh[255:64]};
+        sq_kk <= sq_kk + 2'd1; sq_o <= sq_nd; sq_oh <= {sq_oh[6:0], 1'b0};
         if (sq_kk == 2'd3) sq_busy <= 1'b0;
       end
     end
   end
 `ifdef BU2_TOPDBG
+  always @(posedge clk) begin if (dd_valid) $display("DDV %08x last %b", dd_data, dd_last); if (rd_valid) $display("RDV %016x last %b busy %b own_i %b", rd_data, rd_last, rd_busy, rd_own_i); if (dd_req & dd_ready) $display("DDREQ %08x single %b", dd_addr, dd_single); end
   integer cyc = 0; always @(posedge clk) begin cyc <= cyc + 1; if (c_wr_req & c_wr_ready) $display("WR %0d %08x size %0d data %08x ext_v=%b ack=%b", cyc, c_wr_addr, c_wr_size, c_wr_data, ext_v, ext_ack); if (ext_ack) $display("EXTACK %0d idx %0d all %b", cyc, ext_idx, ext_all); if (dd_req & dd_ready) $display("DD %0d %08x single %b", cyc, dd_addr, dd_single); end
 `endif
   // ---------------------------------------------------------------- observation

@@ -27,7 +27,7 @@ module fp2_divsqrt
     else if (f[3]) kind_f = f[1] ? 3'd0 : (dn ? 3'd0 : 3'd5);
     else           kind_f = 3'd1;
   endfunction
-  logic [2:0] ka_q, kb_q; logic sq_c, sg_c, s_q, cls_p, sq, rm_r;
+  logic [2:0] ka_q, kb_q; logic sq_c, sg_c, s_q, cls_p, cls_q, sq, rm_r;
   logic [1:0] sp_c; logic [5:0] sp_fl;
   // the operand classes as flags (registers, one clock after the kinds: state P3), the special case from the flags
   logic k4, k3, k5, k00, a2, b2, b0, a0, a4, a3, a5;
@@ -86,7 +86,7 @@ module fp2_divsqrt
     p2q <= (st == P1) & ~rst;
     if (rst | (st == IDLE)) runq <= 1'b0;
     else if (st == P2) runq <= 1'b1;
-    else if (st == RUN && ((ph && cnt == 5'd1) || (cls_p && sp_c != 2'd0))) runq <= 1'b0;
+    else if (st == RUN && ((ph && cnt == 5'd1) || (cls_q && spc != 2'd0))) runq <= 1'b0;
   end
   always_ff @(posedge clk) begin
     out_v <= 1'b0;
@@ -95,7 +95,7 @@ module fp2_divsqrt
       IDLE: if (in_v) begin ia <= in_a; ib <= in_b; isq <= in_sqrt; irm <= in_rm; idn <= in_dn; st <= P1; end
       P1: begin
         fa1 <= {ia[30:23] == 8'h00, ia[30:23] == 8'hFF, ia[22:0] == 23'd0, ia[22]}; fb1 <= {ib[30:23] == 8'h00, ib[30:23] == 8'hFF, ib[22:0] == 23'd0, ib[22]}; dn1 <= idn;
-        sq <= isq; rm_r <= irm; s_q <= isq ? ia[31] : (ia[31] ^ ib[31]); sq_c <= isq; sg_c <= ia[31]; cls_p <= 1'b1;
+        sq <= isq; rm_r <= irm; s_q <= isq ? ia[31] : (ia[31] ^ ib[31]); sq_c <= isq; sg_c <= ia[31]; cls_p <= 1'b1; cls_q <= 1'b0;
         cnt <= isq ? 5'd26 : 5'd27;
         dv <= {1'b1, ib[22:0]};
         rad <= ia[23] ? {2'b01, ia[22:0], 1'b0} : {1'b1, ia[22:0], 2'b00};
@@ -117,8 +117,11 @@ module fp2_divsqrt
         if (ph) begin q <= {q[25:0], ger}; rad <= {rad[23:0], 2'b00}; cnt <= cnt - 5'd1; end
         if (ph && cnt == 5'd1) st <= FIN0;
         if (cls_p) begin                          // the first clock: the special result (if any) is decided from the registered classes, and ends the run
-          cls_p <= 1'b0; spc <= sp_c; spf <= sp_fl;
-          if (sp_c != 2'd0) st <= FIN4;
+          cls_p <= 1'b0; spc <= sp_c; spf <= sp_fl; cls_q <= 1'b1;
+        end
+        if (cls_q) begin                          // the second clock: the registered decision ends the run (the iteration of the first clocks is dropped)
+          cls_q <= 1'b0;
+          if (spc != 2'd0) st <= FIN4;
         end
       end
       FIN0: begin

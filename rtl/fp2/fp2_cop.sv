@@ -11,7 +11,7 @@ module fp2_cop (
 );
   import sh4_pkg::*;
   import sh4_fp_pkg::*;
-  (* dont_merge, preserve *) logic rst, rst_p; initial begin rst = 1'b1; rst_p = 1'b1; end always_ff @(posedge clk) begin rst <= rst_in; rst_p <= rst_in; end      // (the coprocessor's own copies of the reset)
+  (* dont_merge, preserve *) logic rst_p; (* dont_merge, preserve *) logic [3:0] rstv; initial begin rstv = 4'hF; rst_p = 1'b1; end always_ff @(posedge clk) begin rstv <= {4{rst_in}}; rst_p <= rst_in; end      // (the coprocessor's own copies of the reset: rstv spread over the uses of the front end, rst_p for the unit)
   // ---------------------------------------------------------------- command FIFO and its head register
   localparam int FD = 8;
   // (MLAB: an M10K here has a minimum period of 5.555 ns in this mode, the clock-enabled read)
@@ -23,21 +23,21 @@ module fp2_cop (
   assign cw_ready = rdy_r;
   wire         push_pre = (cw_v & rdy_r) | ipush_pre;
   always_ff @(posedge clk) begin
-    rdy_r <= (q_n < 4'd5) & ~rst; ci_p <= push_pre & ~rst; ipush_r <= ipush_pre & ~rst;
+    rdy_r <= (q_n < 4'd5) & ~rstv[0]; ci_p <= push_pre & ~rstv[0]; ipush_r <= ipush_pre & ~rstv[0];
     ci_ir <= cw_ir; ci_d <= cw_d; fx_ir_q <= fx_ir; fx_isf_q <= (fx_ir[15:12] == 4'hF);
   end
   logic        hd_v; logic [15:0] hd_ir; logic [31:0] hd_d;
   // the FIFO -> head -> HB transfers are two-phase (the decision is a register, the act a clock later): nothing else can change what the decision looked at in between
   logic        pop_arm, mv_arm, hd_v1;
   always_ff @(posedge clk) begin
-    pop_arm <= ~q_empty & ~hd_v & ~pop_arm & ~rst;
-    hd_v1   <= hd_v & ~rst;
-    mv_arm  <= hd_v & hd_v1 & ~hb_v & ~mv_arm & ~rst;
+    pop_arm <= ~q_empty & ~hd_v & ~pop_arm & ~rstv[0];
+    hd_v1   <= hd_v & ~rstv[0];
+    mv_arm  <= hd_v & hd_v1 & ~hb_v & ~mv_arm & ~rstv[0];
   end
   wire         q_pop = pop_arm;
   always_ff @(posedge clk) begin
     if (ci_p) begin q_ir[q_w] <= ipush_r ? fx_ir_q : ci_ir; q_d[q_w] <= ci_d; end         // (the data of an executed-by-read command is not used)
-    if (rst) begin q_n <= 4'd0; q_w <= 3'd0; q_r <= 3'd0; hd_v <= 1'b0; end
+    if (rstv[0]) begin q_n <= 4'd0; q_w <= 3'd0; q_r <= 3'd0; hd_v <= 1'b0; end
     else begin
       if (ci_p) q_w <= q_w + 3'd1;
       q_n <= q_n + {3'b0, ci_p} - {3'b0, q_pop};
@@ -107,7 +107,7 @@ module fp2_cop (
   end
   assign hd_mv   = mv_arm;
   always_ff @(posedge clk) begin
-    if (rst) hb_v <= 1'b0;
+    if (rstv[1]) hb_v <= 1'b0;
     else if (hd_mv) hb_v <= 1'b1;
     else if (hb_take) hb_v <= 1'b0;
     if (hd_mv) begin hb_fir <= hdd_fir; hb_fop <= hdd_fop; hb_isf <= hdd_isf; hb_islds <= hdd_islds; hb_fmld <= hdd_fmld; hb_fmrr <= hdd_fmrr; hb_hiw <= hdd_hiw; hb_ir5 <= hdd_ir5; hb_d <= hd_d; hb_ok <= hdd_ok; hb_sel8 <= hdd_sel8;
@@ -136,9 +136,9 @@ module fp2_cop (
     else if (d1_v & d1_ctl & ctl_go) d1_vn = 1'b0;
   end
   always_ff @(posedge clk) begin
-    d1_f <= d1_vn & ~d1_cn & ~rst;
-    d2_sy_q <= (d2_sy_set | (d2_sy_q & ~i_iss)) & ~rst;
-    if (rst) begin d1_v <= 1'b0; a_sz <= 1'b0; a_pr <= 1'b0; d1_mu <= 1'b0; end
+    d1_f <= d1_vn & ~d1_cn & ~rstv[1];
+    d2_sy_q <= (d2_sy_set | (d2_sy_q & ~i_iss)) & ~rstv[1];
+    if (rstv[1]) begin d1_v <= 1'b0; a_sz <= 1'b0; a_pr <= 1'b0; d1_mu <= 1'b0; end
     else begin
       if (hb_take) begin
         d1_v <= hb_ok; d1_ir <= hb_fir; d1_d <= hb_d; d1_ctl <= hb_islds; d1_fop <= hb_fop; d1_fnu <= fn0; d1_fmu <= fm0; d1_fvn <= hb_fir[11:10]; d1_fvm <= hb_fir[9:8];
@@ -175,11 +175,11 @@ module fp2_cop (
   function automatic logic [15:0] hmask(input logic rn, input logic rm, input logic r0, input logic [3:0] fn, input logic [3:0] fm);
     for (int k = 0; k < 16; k++) hmask[k] = (rn & (fn == 4'(k))) | (rm & (fm == 4'(k))) | (r0 & (k == 0));
   endfunction
-  always_ff @(posedge clk) d2_ld <= d1_f & ~d2_v & ~d2_sy_q & ~d2_ld & ~rst;
+  always_ff @(posedge clk) d2_ld <= d1_f & ~d2_v & ~d2_sy_q & ~d2_ld & ~rstv[1];
   assign d2_take = d2_ld;                                                    // (d2_ld was formed with D2 empty and only this load fills it)
   always_ff @(posedge clk) begin
     d2_old <= d2_v & ~(d2_take | sy_arm | i_iss);
-    if (rst) d2_v <= 1'b0;
+    if (rstv[1]) d2_v <= 1'b0;
     else if (d2_take | sy_arm) begin
       d2_v <= 1'b1;
       if (sy_arm) begin
@@ -214,15 +214,15 @@ module fp2_cop (
   wire        fpu_quiet = ~e_v & ~busy_q & ~fpu_tpend & ~t_we & blk_z & qq[2];
   assign ctl_idle = qt_r & ~e_v & ~d2_v;
   logic ctl_arm;
-  always_ff @(posedge clk) ctl_arm <= d1_v & d1_ctl & ctl_idle & ~d2_sy_q & ~ctl_arm & ~rst;
+  always_ff @(posedge clk) ctl_arm <= d1_v & d1_ctl & ctl_idle & ~d2_sy_q & ~ctl_arm & ~rstv[1];
   assign ctl_go   = ctl_arm & d1_v;
   // the control register writes reach the FPU one clock later (registers: the write enable and its data come straight from flops; the issue waits blk clocks)
   logic fpul_wr_i, fpscr_wr_i;
-  always_ff @(posedge clk) begin fpul_wr <= ctl_go & ~d1_ir[5] & ~rst; fpscr_wr <= ctl_go & d1_ir[5] & ~rst; cw_data <= d1_d; end
+  always_ff @(posedge clk) begin fpul_wr <= ctl_go & ~d1_ir[5] & ~rstv[2]; fpscr_wr <= ctl_go & d1_ir[5] & ~rstv[2]; cw_data <= d1_d; end
   assign fpul_wr_i = ctl_go & ~d1_ir[5];  assign fpscr_wr_i = ctl_go & d1_ir[5];
   always_ff @(posedge clk) begin
-    e_v <= i_iss & ~rst;
-    g_v <= i_iss & ~rst; g_v2 <= i_iss & ~rst;
+    e_v <= i_iss & ~rstv[2];
+    g_v <= i_iss & ~rstv[2]; g_v2 <= i_iss & ~rstv[2];
     g_fop <= d2_fop; g_fn <= d2_fn; g_fm <= d2_fm; g_fvn <= d2_fvn; g_fvm <= d2_fvm;
     g_cls <= (d2_fc == 3'd2) ? (pser ? 2'd0 : 2'd2) : (d2_fc == 3'd1) ? 2'd1 : 2'd0;
     g_kind <= d2_fma ? 2'd1 : d2_flt ? 2'd2 : 2'd0;
@@ -232,10 +232,10 @@ module fp2_cop (
     g_sf <= (d2_fc == 3'd2) & ~pser & d2_fma;
     g_sm <= (d2_fc == 3'd2) & ~pser & d2_flt;
     g_ov <= d2_ov;
-    ld_vv[0] <= i_iss & (d2_fop == F_LD) & ~rst; ld_fd[0] <= d2_fn; ld_dd[0] <= d2_d;
+    ld_vv[0] <= i_iss & (d2_fop == F_LD) & ~rstv[2]; ld_fd[0] <= d2_fn; ld_dd[0] <= d2_d;
     ld_vv[1] <= ld_vv[0]; ld_fd[1] <= ld_fd[0]; ld_dd[1] <= ld_dd[0];
-    blk_z <= ~rst & ~((i_iss & d2_chg) | fpscr_wr_i) & (blk[1] == 1'b0);
-    if (rst) begin blk <= 2'd0; qq <= 3'd0; end
+    blk_z <= ~rstv[2] & ~((i_iss & d2_chg) | fpscr_wr_i) & (blk[1] == 1'b0);
+    if (rstv[3]) begin blk <= 2'd0; qq <= 3'd0; end
     else begin
       if (blk != 2'd0) blk <= blk - 2'd1;
       if (i_iss & d2_chg) blk <= 2'd3;
@@ -255,11 +255,11 @@ module fp2_cop (
     else      sw_fm = {1'b0, sw_info[3:0]};
   end
   assign sy_fm = sw_fm;
-  always_ff @(posedge clk) sy_arm <= sy_idle & sw_v & ~sw_have & all_q & ~sy_arm & ~fx_arm & ~rst;
+  always_ff @(posedge clk) sy_arm <= sy_idle & sw_v & ~sw_have & all_q & ~sy_arm & ~fx_arm & ~rstv[3];
   assign d2_sy_set = sy_arm & ~d2_v & sy_idle;
   assign d2_sy = (sy == S_ISS);
   always_ff @(posedge clk) begin
-    if (rst) begin sy <= S_IDLE; sy_idle <= 1'b1; sw_have <= 1'b0; end
+    if (rstv[3]) begin sy <= S_IDLE; sy_idle <= 1'b1; sw_have <= 1'b0; end
     else begin
       case (sy)
         S_IDLE: if (d2_sy_set) begin sy <= S_ISS; sy_idle <= 1'b0; end
@@ -270,14 +270,14 @@ module fp2_cop (
       endcase
     end
   end
-  always_ff @(posedge clk) fx_arm <= fx_v & all_q & sy_idle & ~fx_have & ~fx_exec & ~fx_arm & ~sy_arm & ~rst;
+  always_ff @(posedge clk) fx_arm <= fx_v & all_q & sy_idle & ~fx_have & ~fx_exec & ~fx_arm & ~sy_arm & ~rstv[3];
   wire fx_go = fx_arm & pe_r & ~ci_p;
   assign ipush_pre = fx_go & fx_isf_q;
   always_ff @(posedge clk) begin
     fx_have <= 1'b0; exc_ack_r <= 1'b0;
-    if (rst) fx_exec <= 1'b0;
+    if (rstv[3]) fx_exec <= 1'b0;
     if (ipush_pre) fx_exec <= 1'b1;
-    fx_ex2 <= fx_exec & ~fx_have & ~rst;                                          // (two clocks after the push: the compare of the registered flags below sees the pipeline with the operation in it)
+    fx_ex2 <= fx_exec & ~fx_have & ~rstv[3];                                          // (two clocks after the push: the compare of the registered flags below sees the pipeline with the operation in it)
     if (fx_ex2 & pe_r & qt_r & ~d2_v) begin
       fx_exec <= 1'b0; fx_ex2 <= 1'b0; fx_have <= 1'b1; fx_data <= {30'd0, fexc_v, ~cmp_t}; exc_ack_r <= fexc_v;
     end

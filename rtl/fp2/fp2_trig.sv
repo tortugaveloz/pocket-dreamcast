@@ -17,7 +17,8 @@ module fp2_trig (
 );
     logic [127:0] rq; logic [31:0] rh;
     sh4_fpu_trigrom rom (.clk, .idx(angle[13:6]), .j(angle[5:0]), .q(rq), .h(rh));
-    wire [31:0] sa = rq[127:96], ca = rq[95:64], sa6 = rq[63:32], nca6 = rq[31:0];
+    logic [127:0] rq_r; logic [31:0] rh_r; always_ff @(posedge clk) begin rq_r <= rq; rh_r <= rh; end        // (the table's output in plain registers: the block RAM's output delay leaves no room for logic behind it)
+    wire [31:0] sa = rq_r[127:96], ca = rq_r[95:64], sa6 = rq_r[63:32], nca6 = rq_r[31:0];
     function automatic logic [31:0] neg_half(input logic [31:0] x);       // -x / 2 (the exponent below 1 at most: x is a table sine or cosine)
         neg_half = x[30:23] == 8'd0 ? 32'd0 : {~x[31], x[30:23] - 8'd1, x[22:0]};
     endfunction
@@ -43,7 +44,7 @@ module fp2_trig (
     // stage 2: the operands (an AND-OR of registers)
     logic [31:0] n6c, s6c; logic [31:0] fma_c1, fma_c2; assign fma_c = fma_c1 | fma_c2;
     always_ff @(posedge clk) begin
-        fma_v <= s_v & ~rst; fma_a <= rh;
+        fma_v <= s_v & ~rst; fma_a <= rh_r;
         n6c <= nca6; s6c <= sa6;
         fma_b <= ({32{sb_n6}} & n6c) | ({32{sb_s6}} & s6c) | ({32{sb_ra}} & ra) | ({32{sb_rb}} & rb);
         fma_c1 <= ({32{sc_hs}} & nhs) | ({32{sc_hc}} & nhc) | ({32{sc_ca}} & cac);
