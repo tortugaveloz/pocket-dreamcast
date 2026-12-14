@@ -115,26 +115,27 @@ module bu2_top #(
       if (rd_valid && rd_last) rd_busy <= 1'b0;
     end
   end
-  // data side: 64-bit beats -> 32-bit words (low word first); local answers (one word, the clock after the request was accepted)
+  // data side: 64-bit beats -> 32-bit words (low word first) through a small FIFO of words (a beat may follow the previous one in the next clock: two words per beat in, one word per clock out; a line is at most 8 words);
+  // local answers (one word, the clock after the request was accepted) go through the same output
   logic loc_p; logic [31:0] loc_d;
   assign dd_ready = d_loc ? ~loc_p : d_rd_ready;
-  logic hi_p, hi_last; logic [31:0] hi_d;
+  logic [32:0] wf [0:7]; logic [3:0] wf_n; logic [2:0] wf_r, wf_w;
+  wire  [1:0] ins = loc_p ? 2'd1 : d_rd_valid ? (d_single_q ? 2'd1 : 2'd2) : 2'd0;
+  wire        outp = (wf_n != 4'd0);
   always_ff @(posedge clk) begin
     dd_valid <= 1'b0; dd_last <= 1'b0;
-    if (rst) begin loc_p <= 1'b0; hi_p <= 1'b0; end
+    if (rst) begin loc_p <= 1'b0; wf_n <= 4'd0; wf_r <= 3'd0; wf_w <= 3'd0; end
     else begin
       loc_p <= dd_req & d_loc & ~loc_p;
-      if (loc_p) begin dd_valid <= 1'b1; dd_last <= 1'b1; dd_data <= loc_d; end
+      if (loc_p) begin wf[wf_w] <= {1'b1, loc_d}; wf_w <= wf_w + 3'd1; end
       else if (d_rd_valid) begin
-        dd_valid <= 1'b1;
-        if (d_single_q) begin dd_data <= d_half_q ? rd_data[63:32] : rd_data[31:0]; dd_last <= 1'b1; end
-        else begin dd_data <= rd_data[31:0]; hi_p <= 1'b1; hi_d <= rd_data[63:32]; hi_last <= rd_last; end
-      end else if (hi_p) begin dd_valid <= 1'b1; dd_data <= hi_d; dd_last <= hi_last; hi_p <= 1'b0; end
+        if (d_single_q) begin wf[wf_w] <= {1'b1, d_half_q ? rd_data[63:32] : rd_data[31:0]}; wf_w <= wf_w + 3'd1; end
+        else begin wf[wf_w] <= {1'b0, rd_data[31:0]}; wf[wf_w + 3'd1] <= {rd_last, rd_data[63:32]}; wf_w <= wf_w + 3'd2; end
+      end
+      if (outp) begin dd_valid <= 1'b1; dd_data <= wf[wf_r][31:0]; dd_last <= wf[wf_r][32]; wf_r <= wf_r + 3'd1; end
+      wf_n <= wf_n + {2'b00, ins} - {3'b000, outp};
     end
     if (dd_req & d_loc & ~loc_p) loc_d <= d_pg ? creg_rd : 32'd0;
-`ifdef VERILATOR
-    if (!rst && d_rd_valid && hi_p) $error("bu2_top: two beats of the data side closer than two clocks");
-`endif
   end
   // ---------------------------------------------------------------- write path: store queues, on-chip registers, bus
   wire  w_pref = (c_wr_size == 2'd3);
