@@ -221,7 +221,8 @@ module bu2_rr
   end
   assign m4_rpc_o = m4_rpc; assign m4_rpc2_o = m4_rpc2;
   // ---- verification of the conditional branches at M4 (T is final there: every older T writer has written it)
-  logic x_cb, x_cbt, x_spec, x_dly, x_isl, m1_cb, m1_cbt, m1_spec, m1_dly, m1_isl, m2_cb, m2_cbt, m2_spec, m2_dly, m2_isl, m3_cb, m3_cbt, m3_spec, m3_dly, m3_isl, m4_cb, m4_cbt, m4_spec, m4_dly, m4_isl;
+  (* preserve *) logic m4_cb, m4_cbt, m4_spec, m4_dly;     // (not retimed backward into the T logic: the event cone `ev_nd` was the worst family of the last fit sets)
+  logic x_cb, x_cbt, x_spec, x_dly, x_isl, m1_cb, m1_cbt, m1_spec, m1_dly, m1_isl, m2_cb, m2_cbt, m2_spec, m2_dly, m2_isl, m3_cb, m3_cbt, m3_spec, m3_dly, m3_isl, m4_isl;
   always_ff @(posedge clk) begin
     x_cb <= issue & (cb_nd | cb_d); x_cbt <= d_nbt | d_dbt; x_spec <= cb_nd ? d_pt : d_spec; x_dly <= cb_d; x_isl <= issue & slot_is;
     m1_cb <= x_cb; m1_cbt <= x_cbt; m1_spec <= x_spec; m1_dly <= x_dly; m1_isl <= x_isl;

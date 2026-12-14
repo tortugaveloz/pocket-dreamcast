@@ -17,7 +17,7 @@ module bu2_tflag
   output logic        m4_ser, m3_ser,                                     // the micro-op in M4 serializes (SR write): the core squashes and refetches behind it
   input  logic        x_qs,                                       // Rn[31] of DIV1 (registered at RR)
   output logic        sr_q, sr_m,                                 // Q and M (SR bits 8 and 9)
-  output logic        sr_t, sr_tb,                            // T, and a copy for the branch logic (fewer loads on the nets that reach the redirect)
+  (* preserve *) output logic sr_t, output logic sr_tb,                            // T, and a copy for the branch logic (fewer loads on the nets that reach the redirect)
   input  logic        sq,                                         // squash: the micro-ops behind a load that missed are cancelled
   output logic        m1_wt_o, m2_wt_o, m3_wt_o                   // a T writer is in M1 / M2 / M3 (for the decoder's hazard flags)
 );
