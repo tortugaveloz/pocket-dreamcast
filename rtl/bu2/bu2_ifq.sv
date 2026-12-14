@@ -149,8 +149,11 @@ module bu2_ifq #(
   assign mvw[0] = hw1v & (~hwv | adv_h) & ~rv_k; assign mvw[1] = hw1v & (~hwv | (dq_pop & hwv & hl) | (~dq_v & hwv & hl)) & ~rv_k;
   assign mvw[2] = hw1v & ~rv_k & (~hwv | adv_h); assign mvw[3] = ~rv_k & hw1v & (~hwv | adv_h);
   wire  mv      = mvw[0];
+  (* keep *) wire [3:0] mvh;                                      // hw (64 flops): one private enable cone per 16-bit slice
+  assign mvh[0] = hw1v & (~hwv | (dq_pop & hwv & hl) | (~dq_v & hwv & hl)) & ~rv_k; assign mvh[1] = ~rv_k & hw1v & (~hwv | (hl & hwv & (dq_pop | ~dq_v))); assign mvh[2] = hw1v & ~rv_k & (~hwv | (hwv & hl & ~dq_v) | (hwv & hl & dq_pop)); assign mvh[3] = (~hwv | (hl & hwv & dq_pop) | (hl & hwv & ~dq_v)) & hw1v & ~rv_k;
   wire  hload   = vis[rpc[4]] & ~hw1v & ~rv_k;
   assign popw   = hload;
+  wire  hld_dat = vis[rpc[4]] & ~hw1v;         // the data registers of hw1 load without the redirect term (a redirect clears hw1v, whatever they took)
   always_ff @(posedge clk) begin
     if (rv_k) begin sv <= '0; vis <= '0; wp <= 2'd0; rp <= 2'd0; for (int k = 0; k < 8; k++) rpc[k] <= 2'd0; hwv <= 1'b0; hw1v <= 1'b0; hc <= 2'd0; hcm <= 2'd0; hl <= 1'b0; dq_v <= 1'b0; end
     else begin
@@ -163,8 +166,8 @@ module bu2_ifq #(
       else if (ld) begin hc <= hc + 2'd1; hcm <= hcm + 2'd1; hw_rem <= hw_rem - 2'd1; hl <= (hw_rem == 2'd1); end
       if (ld) dq_v <= 1'b1; else if (dq_pop) dq_v <= 1'b0;
     end
-    if (hload) begin hw1 <= sd[rpc[0]]; hw1p <= sp[rpc[1]]; hw1_pe <= sev[rpc[2]]; hw1_pk <= sek[rpc[2]]; hw1_rem <= sll[rpc[3]] - ssl[rpc[3]]; hw1_ss <= ssl[rpc[5]]; hw1_hl <= slhl[rpc[6]]; end
-    if (mvw[1]) hw <= hw1; if (mvw[2]) hwp <= hw1p; if (mvw[3]) begin hw_pe <= hw1_pe; hw_pk <= hw1_pk; end
+    if (hld_dat) begin hw1 <= sd[rpc[0]]; hw1p <= sp[rpc[1]]; hw1_pe <= sev[rpc[2]]; hw1_pk <= sek[rpc[2]]; hw1_rem <= sll[rpc[3]] - ssl[rpc[3]]; hw1_ss <= ssl[rpc[5]]; hw1_hl <= slhl[rpc[6]]; end
+    for (int q = 0; q < 4; q++) if (mvh[q]) hw[16*q +: 16] <= hw1[16*q +: 16]; if (mvw[2]) hwp <= hw1p; if (mvw[3]) begin hw_pe <= hw1_pe; hw_pk <= hw1_pk; end
     if (~dq_v | dq_pop) begin dq_ir <= hw[16*hcm +: 16]; dq_pc <= {hwp, hc, 1'b0}; dq_pt <= hw_pe & hl; dq_pk <= hw_pk & hl; end      // (loaded whenever the register is free or taken: it only counts when dq_v says so)
   end
   // ---- credits: free slots not committed to a window in flight (4 - slots in use - windows in flight); a credit comes back one clock after the slot is freed
@@ -189,25 +192,34 @@ module bu2_ifq #(
   logic [30:0] rnext; always_ff @(posedge clk) rnext <= {pc2, bte2} + 31'd1;          // the return address of a call hit (the slot + 2, a halfword address)
   (* ramstyle = "MLAB, no_rw_check" *) logic [30:0] ras [0:7];
   logic [2:0] rsp, rsp2;
-  wire r_push = kill_q & kq_call & ~rv_k, r_pop = kill_q & kq_ret & ~rv_k;
+  wire r_push = kq_call, r_pop = kq_ret;      // (kq_* are the registered kind of the hit that sets kill_q: they imply it; a redirect in the same clock only pollutes the stack)
   always_ff @(posedge clk) begin
     if (r_push) ras[rsp] <= rnext;
-    if (rst) begin rsp <= 3'd0; rsp2 <= 3'd6; rtop <= 31'd0; end
-    else if (r_push) begin rsp <= rsp + 3'd1; rsp2 <= rsp2 + 3'd1; rtop <= rnext; end
+    if (r_push) begin rsp <= rsp + 3'd1; rsp2 <= rsp2 + 3'd1; rtop <= rnext; end
     else if (r_pop) begin rsp <= rsp - 3'd1; rsp2 <= rsp2 - 3'd1; rtop <= ras[rsp2]; end
   end
   (* ramstyle = "MLAB, no_rw_check" *) logic [30:0] ptq [0:7];
   logic [2:0] wpt, rpt;
-  wire q_push = kill_q & kq_ind & ~rv_k;
+  wire q_push = kq_ind;
   always_ff @(posedge clk) begin
     if (q_push) ptq[wpt] <= mtg;
-    if (rst | rv_k) begin wpt <= 3'd0; rpt <= 3'd0; end
+    if (rv_k) begin wpt <= 3'd0; rpt <= 3'd0; end       // (rv_k includes the reset)
     else begin if (q_push) wpt <= wpt + 3'd1; if (ptq_pop) rpt <= rpt + 3'd1; end
   end
   assign ptq_hd = ptq[rpt];
 `ifdef BU2_EVT
   always @(posedge clk) if (kill_q) $display("KILLQ %0d ind=%b ret=%b call=%b mtg=%h rtop=%h rnext=%h wpt=%0d rpt=%0d", cyi, kq_ind, kq_ret, kq_call, {mtg,1'b0}, {rtop,1'b0}, {rnext,1'b0}, wpt, rpt);
 `endif
+  // ---- the window address of the miss / of the soft refetch: its own block with registered state flags (st_run_q / st_chk_q mirror the state register)
+  logic st_run_q, st_chk_q;
+  always_ff @(posedge clk) begin
+    st_run_q <= rst | (st == S_REF) | ((st == S_RUN) & ~miss3);
+    st_chk_q <= ~rst & (((st == S_FILL) & rd_valid & rd_last) | ((st == S_CHK) & rv_c));
+    if (st_run_q) begin
+      if (kill_q) begin maddr <= mtg[30:2]; mss <= mtg[1:0]; end                       // (the target of the branch target buffer, one clock behind the hit: the entry of that window, registered)
+      else if (~(sw | soft_q)) begin maddr <= pc2; mss <= ss2; end                       // (loaded every clock: the value of the clock of the miss stays when the state leaves S_RUN)
+    end else if (st_chk_q & ~rv_c & rpend) begin maddr <= raddr; mss <= rss; end
+  end
   // ---- miss / fill FSM
   logic [1:0] beat;
   assign rd_req  = (st == S_REQ);
@@ -229,8 +241,6 @@ module bu2_ifq #(
       if (rv_c && !(run_q | ref_q)) begin raddr <= redir_pc[31:3]; rss <= redir_pc[2:1]; rpend <= 1'b1; end
       case (st)
         S_RUN: begin
-          if (kill_q) begin maddr <= mtg[30:2]; mss <= mtg[1:0]; end                       // (the target of the branch target buffer, one clock behind the hit: the entry of that window, registered; no hit term in the address mux)
-          else if (~(sw | soft_q)) begin maddr <= pc2; mss <= ss2; end          // (loaded every clock: the value of the clock of the miss stays when the state leaves S_RUN; the target of the branch target buffer when it hits)
           if (miss3) begin st <= S_REQ; run_q <= 1'b0; rpend <= 1'b0; end
         end
         S_REQ: if (rd_ready) begin st <= S_FILL; beat <= 2'd0; end
@@ -239,7 +249,6 @@ module bu2_ifq #(
           if (rd_last) st <= S_CHK;
         end
         S_CHK: if (!rv_c) begin
-          if (rpend) begin maddr <= raddr; mss <= rss; end
           rpend <= 1'b0; st <= S_REF; ref_q <= 1'b1;
         end
         S_REF: begin st <= S_RUN; run_q <= 1'b1; ref_q <= 1'b0; end

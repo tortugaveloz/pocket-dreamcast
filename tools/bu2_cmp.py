@@ -116,8 +116,8 @@ def gen7(R, n, step):
         if k == 3: return [('w', 0x0002 | lo << 4 | d << 8), ('w', 0x2000 | 8 + R.randrange(4) << 8 | d << 4)] if False else [('w', 0x400E | lo << 4 | d << 8), ('w', 0x0002 | lo << 4 | R.randrange(8) << 8)]
         return [('w', 0x4003 | lo << 4 | bn << 8)] + basereset(bn - 8) + [('w', 0x4007 | lo << 4 | bn << 8)] + basereset(bn - 8)
     def copop():
-        bn = 8 + R.randrange(4); k = R.choice(['mov', 'pref', 'ocbp', 'ocbwb'])
-        return [('w', {'mov': 0x00C3, 'pref': 0x0083, 'ocbp': 0x00A3, 'ocbwb': 0x00B3}[k] | bn << 8)]
+        bn = 8 + R.randrange(4); k = R.choice(['mov', 'pref', 'ocbp', 'ocbwb', 'ocbi', 'ocbi', 'ocbp'])
+        return [('w', {'mov': 0x00C3, 'pref': 0x0083, 'ocbp': 0x00A3, 'ocbwb': 0x00B3, 'ocbi': 0x0093}[k] | bn << 8)]
     def adrop():
         bn = 8 + R.randrange(4); dn = R.randrange(8); odd = R.choice([1, 2, 3]); sz = R.choice([1, 2]); k = R.choice(['ld', 'st'])
         acc = [('w', 0x6000 | dn << 8 | bn << 4 | sz)] if k == 'ld' else [('w', 0x2000 | bn << 8 | dn << 4 | sz)]       # MOV.W / MOV.L @Rb,Rd or Rd,@Rb
@@ -131,6 +131,9 @@ def gen7(R, n, step):
         if k == 3: return [('w', 0x0028), ('w', 0x001A | R.randrange(8) << 8), ('w', 0x000A | R.randrange(8) << 8)]
         return [('w', 0x4002 | lo << 4 | bn << 8)] + basereset(bn - 8) + [('w', 0x4006 | (1 - lo) << 4 | bn << 8)] + basereset(bn - 8)
     def rmwop():
+        if R.random() < 0.3:         # TAS.B @Rn (Rn = a base register pointing into the data area), then MOVT to see T
+            bn = 8 + R.randrange(4); dn = R.randrange(8)
+            return [('w', 0x401B | bn << 8), ('w', 0x0029 | dn << 8)]
         bn = 8 + R.randrange(4); op = R.choice([0xCD00, 0xCF00, 0xCE00, 0xCC00])       # AND.B OR.B XOR.B TST.B #imm,@(R0,GBR)
         return [('w', 0x401E | bn << 8), ('w', 0xE000 | R.randrange(0, 60)), ('w', op | R.randrange(256))] + ([('w', 0x0029 | R.randrange(8) << 8)] if op == 0xCC00 else [])
     def divop():

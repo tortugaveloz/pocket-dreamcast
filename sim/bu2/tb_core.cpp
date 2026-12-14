@@ -13,7 +13,7 @@ static const uint32_t MEMSZ = 64u << 20;
 static std::vector<uint8_t> mem(MEMSZ, 0);
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
-  std::string img; uint32_t base = 0x00400000; uint64_t nret = 1000, maxcyc = 2000000; int rlat = 6, wrlat = 0; long irqcyc = -1; int irqlvl = 15, irqcode = 0x200;
+  std::string img; uint32_t base = 0x00400000; uint64_t nret = 1000, maxcyc = 2000000; int rlat = 6, wrlat = 0; long irqcyc = -1; long pokecyc = -1; uint32_t pokeaddr = 0, pokeval = 0; int irqlvl = 15, irqcode = 0x200;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a.rfind("+base=", 0) == 0) base = strtoul(a.c_str() + 6, 0, 16);
@@ -22,6 +22,7 @@ int main(int argc, char** argv) {
     else if (a.rfind("+rlat=", 0) == 0) rlat = atoi(a.c_str() + 6);
     else if (a.rfind("+wlat=", 0) == 0) wrlat = atoi(a.c_str() + 6);
     else if (a.rfind("+irq=", 0) == 0) sscanf(a.c_str() + 5, "%ld:%d:%x", &irqcyc, &irqlvl, &irqcode);
+    else if (a.rfind("+poke=", 0) == 0) sscanf(a.c_str() + 6, "%ld:%x:%x", &pokecyc, &pokeaddr, &pokeval);       // memory behind the cache: at cycle N the word at <addr> becomes <value> (cache coherence tests)
     else if (a[0] != '+') img = a;
   }
   FILE* f = fopen(img.c_str(), "rb"); if (!f) { perror(img.c_str()); return 2; }
@@ -59,6 +60,7 @@ int main(int argc, char** argv) {
     if (getenv("CDBG")) printf("c%llu a=%x b=%x u=%x fl=%02x\n", (unsigned long long)cyc, top->dbg_a, top->dbg_b, top->dbg_u, top->dbg_fl);
     if (getenv("RDBG") && top->dbg_redir) printf("X redirect %08x\n", top->dbg_rpc);
     if (top->wb_we) printf("W %u %08x %u\n", (unsigned)top->wb_wi, top->wb_wd, (unsigned)top->dbg_sn_w);
+    if (pokecyc >= 0 && (long)cyc == pokecyc) memcpy(&mem[pokeaddr & (MEMSZ - 1)], &pokeval, 4);
     if (irqcyc >= 0 && (long)cyc >= irqcyc && !irqdone) top->irq_req = 1;
     if (top->irq_ack) { top->irq_req = 0; irqdone = true; printf("IRQ %llu\n", (unsigned long long)retired); }
     if (top->dbg_ret) { printf("R %08x %u\n", top->dbg_pc, (unsigned)top->dbg_sn_r); retired++; }

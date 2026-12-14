@@ -24,7 +24,7 @@ module bu2_tflag
   (* preserve *) logic r_rbk; wire md_n = exc_set | (wsr3 & ~sq & ~fv4 ? m4_data[30] : r_md); wire rb_n = exc_set | (wsr3 & ~sq & ~fv4 ? m4_data[29] : r_rb);
   logic r_md, r_rb, r_bl, r_fd, r_s; logic [3:0] r_im; logic m1_ser, wsr1, wsr2, wsr3, wcs1, wcs2, wcs3, wss1, wss2, wss3, tk1, tk2, tk3, ser1, ser2, ser3;
   logic td13b, m3_14, o_qs, qn1, mn1, wq1, wm1, td13, m2_14, qn2, mn2, qn3, mn3, wq2, wq3, wm2, wm3;
-  logic m1_wt, m2_wt, m3_wt, m4_wt; logic tn, tn2; logic [TSW-1:0] m1_ts; logic [6:0] q;
+  logic m1_wt, m2_wt, m3_wt, m4_wt; logic tn, tn2; logic [TSW-1:0] m1_ts; logic [7:0] q;
   wire  tv = (o_ax31 == o_bx31) & (s31 != o_ax31);
   always_ff @(posedge clk) begin
     if (rst) begin m1_wt <= 1'b0; m2_wt <= 1'b0; m3_wt <= 1'b0; m4_wt <= 1'b0; end else begin m1_wt <= x_wt; m2_wt <= m1_wt; m3_wt <= m2_wt; m4_wt <= m3_wt; end
@@ -57,6 +57,7 @@ module bu2_tflag
     q[4] <= m1_ts[10] & (&tstb);
     q[5] <= m1_ts[8] & ~o_a31 & ~(&azb);
     q[6] <= m1_ts[3] & azb[3] & azb[2] & azb[1] & alo1;
+    q[7] <= m1_ts[20] & azb[3] & azb[2] & azb[1] & azb[0];                            // TAS.B: T = (the loaded byte == 0)
     if (rst) begin sr_t <= 1'b0; sr_tb_r <= 1'b0; end else if (m4_wt & ~sq & ~tk3 & ~fv4) begin sr_t <= wsr3 ? m4_data[0] : tn2; sr_tb_r <= wsr3 ? m4_data[0] : tn2; end
   end
   assign sr_tb = sr_tb_r; assign rbk = r_rbk; assign md = r_md; assign fd = r_fd; assign bl = r_bl; assign s_o = r_s; assign imask = r_im; assign m4_ser = ser3; assign m3_ser = ser2;
