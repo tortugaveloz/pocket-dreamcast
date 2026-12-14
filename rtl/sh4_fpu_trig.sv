@@ -24,17 +24,18 @@ module sh4_fpu_trig (
         neg_half = x[30:23] == 8'd0 ? 32'd0 : {~x[31], x[30:23] - 8'd1, x[22:0]};
     endfunction
     function automatic logic [31:0] neg(input logic [31:0] x); neg = {~x[31], x[30:0]}; endfunction
-    typedef enum logic [3:0] { T_IDLE, T_ROM, T_A0, T_B0, T_WA, T_WB, T_IB, T_FIN } t_t;
+    typedef enum logic [3:0] { T_IDLE, T_ROM, T_R2, T_A0, T_B0, T_WA, T_WB, T_IB, T_FIN } t_t;
     t_t          t;
     logic [1:0]  ph;                            // the phase whose results are awaited: 0 u, 1 v, 2 the sine and cosine
     logic [1:0]  qd;
     logic [31:0] ra, rb;                        // the results of the phase
     logic        c_v; logic [31:0] c_a, c_b, c_c;
+    logic [31:0] nhs, nhc;                      // -sa / 2 and -ca / 2, registered in T_R2
     always_comb begin
         c_v = 1'b0; c_a = rh; c_b = '0; c_c = '0;
         case (t)
-            T_A0: begin c_v = 1'b1; c_b = nca6; c_c = neg_half(sa); end
-            T_B0: begin c_v = 1'b1; c_b = sa6;  c_c = neg_half(ca); end
+            T_A0: begin c_v = 1'b1; c_b = nca6; c_c = nhs; end
+            T_B0: begin c_v = 1'b1; c_b = sa6;  c_c = nhc; end
             T_WB: if (fma_ov && ph != 2'd2) begin       // B of the phase is arriving: A's result is in ra, the next A goes now
                       c_v = 1'b1; c_b = ra; c_c = ph == 2'd0 ? ca : sa;
                   end
@@ -58,7 +59,8 @@ module sh4_fpu_trig (
         done <= 1'b0;
         case (t)
             T_IDLE: if (start) begin qd <= angle[15:14]; ph <= 2'd0; t <= T_ROM; end
-            T_ROM:  t <= T_A0;                      // (the table's registered read)
+            T_ROM:  t <= T_R2;                      // (the table's registered read)
+            T_R2:   begin nhs <= neg_half(sa); nhc <= neg_half(ca); t <= T_A0; end
             T_A0:   t <= T_B0;
             T_B0:   t <= T_WA;
             T_WA:   if (fma_ov) begin ra <= fma_res; t <= T_WB; end

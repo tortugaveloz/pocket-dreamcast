@@ -306,6 +306,7 @@ module fp2_fpu #(
   // inner products: positions p of the reads (one per cycle, the unit is started in the next cycle)
   //   FIPR_SER = 0: p = 0 (FIPR: FVm) or p = 0..3 (FTRV: row p of XMTRX); the dot unit gets qr and ys (FVn)
   //   FIPR_SER = 1: p = CD * k + r, step k of sum r (r < 1 or 4): port 0 FVn[k] / XF[r + 4k], port 1 FVm[k] / FVn[k]
+  logic rr_lt, rr_end, rr_last, rr_go;                                              // (registered tests of the read counter: prr < 4 (1), prr == 3 (0), prr == CD - 1)
   logic [1:0]  pk; logic [3:0] prr; logic rd_act;                            // the position p = CD * k + r of the read, as two counters (CD is not a power of two)
   logic        vres_v; logic [31:0] vres; logic [5:0] vfl;
   function automatic logic [19:0] vidx(input logic trv, input logic [1:0] fvn, input logic [1:0] fvm, input logic [1:0] k, input logic [1:0] r);
@@ -432,9 +433,10 @@ module fp2_fpu #(
   always_ff @(posedge clk) p_set_c <= (((i_cls == 3'd1) | ((i_cls == 3'd2) & ~pser)) & i_wn) ? (32'd1 << i_phn) : 32'd0;
   assign p_set  = p_set_c;
   logic dw_v, dg_v; logic [4:0] dw_i, dg_i;                                  // the scoreboard entry falls when the (registered) write lands
-  logic [31:0] dw_m;                                                        // (the landing write's register as a one-hot mask, registered)
+  logic [31:0] dw_m, ldw_m, qw_m, ftm_q, mtm_q;                                                        // (the landing write's register as a one-hot mask, registered)
   always_ff @(posedge clk) begin dw_v <= (ldw_v | qw_v | p_wr) & ~rst; dw_i <= ldw_v ? ldw_i : qw_v ? qw_i : p_wi; dg_v <= bg_wr & ~rst; dg_i <= bg_wi;
-    dw_m <= ldw_v ? (32'd1 << ldw_i) : qw_v ? (32'd1 << qw_i) : (p_wr ? (32'd1 << p_wi) : 32'd0); end
+    dw_m <= ({32{ldw_v}} & ldw_m) | ({32{qw_v}} & qw_m) | ({32{p_fv}} & ftm_q) | ({32{p_mv & ~p_fv}} & mtm_q);
+    ldw_m <= 32'd1 << phys(ld_fn, fr); qw_m <= 32'd1 << phys(g_fn, fr); ftm_q <= 32'd1 << ft_i[FMA_LAT-2]; mtm_q <= 32'd1 << mt_i[MISC_LAT-2]; end
   assign p_hold = pend & ~dw_m & ~({32{dg_v}} & (32'd1 << dg_i)) & ~clr_k;
   always_comb begin
     clr_k = 32'd0;
@@ -570,7 +572,7 @@ module fp2_fpu #(
 
   always_ff @(posedge clk) begin
     t_we_x <= 1'b0; lv <= 1'b0; lchq <= 2'd0;
-    tsel = 1'b0; tri_r = sq_ri;
+    tsel = 1'b0; tri_r = sq_ri; rr_go <= 1'b0;
     tw_p0 <= go & g_isp & (g_fop == F_CMPEQ || g_fop == F_CMPGT) & ~rst; tw_p1 <= tw_p0; tw_p <= tw_p1;  tv_p <= cmp_t32;
     ldw_v <= ld_v & ~rst; ldw_i <= phys(ld_fn, fr); ldw_d <= ld_data;
     if (exc_ack) exc_v <= 1'b0;
@@ -647,14 +649,15 @@ module fp2_fpu #(
         end
       end
       // ---- inner products: reads, then the results (FTRV with exceptions possible: a first pass without writes)
+      if (rr_go) begin rd_act <= 1'b1; sq_sel <= 1'b1; sq_ri <= vidx(1'b1, v_fvn, v_fvm, 2'd0, 2'd0); tsel = 1'b1; tri_r = vidx(1'b1, v_fvn, v_fvm, 2'd0, 2'd0); end
       if ((start && op_vec) || (oh[S_VEC] && rd_act)) begin
         logic [1:0] ck, nk; logic [3:0] cr_, nr; logic vv;
         ck = start ? 2'd0 : pk; cr_ = start ? 4'd0 : prr;
-        vv = (cr_ < (v_trv ? 4'd4 : 4'd1));
-        nk = (cr_ == 4'(CD - 1)) ? ck + 2'd1 : ck; nr = (cr_ == 4'(CD - 1)) ? 4'd0 : cr_ + 4'd1;
+        vv = start ? 1'b1 : rr_lt;
+        nk = (~start & rr_last) ? ck + 2'd1 : ck; nr = (~start & rr_last) ? 4'd0 : cr_ + 4'd1;
         lv <= vv; lch <= (ck == 2'd0) ? 2'd1 : (ck == 2'd3) ? 2'd3 : 2'd2; lchq <= vv ? ((ck == 2'd0) ? 2'd1 : (ck == 2'd3) ? 2'd3 : 2'd2) : 2'd0;
-        if (ck == 2'd3 && cr_ == (v_trv ? 4'd3 : 4'd0)) rd_act <= 1'b0;
-        else begin rd_act <= 1'b1; sq_sel <= 1'b1; sq_ri <= vidx(v_trv, v_fvn, v_fvm, nk, nr[1:0]); tsel = 1'b1; tri_r = vidx(v_trv, v_fvn, v_fvm, nk, nr[1:0]); pk <= nk; prr <= nr; end
+        if (ck == 2'd3 && (start ? ~v_trv : rr_end)) rd_act <= 1'b0;
+        else begin rd_act <= 1'b1; sq_sel <= 1'b1; sq_ri <= vidx(v_trv, v_fvn, v_fvm, nk, nr[1:0]); tsel = 1'b1; tri_r = vidx(v_trv, v_fvn, v_fvm, nk, nr[1:0]); pk <= nk; prr <= nr; rr_lt <= (nr < (v_trv ? 4'd4 : 4'd1)); rr_end <= (nr == (v_trv ? 4'd3 : 4'd0)); rr_last <= (nr == 4'(CD - 1)); end
       end
       if (vq_v) begin
         facc <= facc_n; vgot <= vgot + 3'd1;
@@ -662,8 +665,7 @@ module fp2_fpu #(
           cause <= facc_n; flagr <= flagr | facc_n[4:0];
           if (!(v_trv && wr_on) && vex) exc_v <= 1'b1;
           else if (v_trv && !wr_on) begin                                   // no exception: run again, writing
-            wr_on <= 1'b1; vgot <= 3'd0; facc <= 6'd0; pk <= 2'd0; prr <= 4'd0; rd_act <= 1'b1;
-            sq_sel <= 1'b1; sq_ri <= vidx(1'b1, v_fvn, v_fvm, 2'd0, 2'd0); tsel = 1'b1; tri_r = vidx(1'b1, v_fvn, v_fvm, 2'd0, 2'd0);
+            wr_on <= 1'b1; vgot <= 3'd0; facc <= 6'd0; pk <= 2'd0; prr <= 4'd0; rr_lt <= 1'b1; rr_end <= ~v_trv; rr_last <= 1'b0; rr_go <= 1'b1;   // (the first read of the rerun follows in the next clock: rr_go)
           end
         end
       end
