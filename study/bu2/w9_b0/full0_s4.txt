@@ -1,0 +1,580 @@
+----------------
+; Command Info ;
+----------------
+Report Timing: Found 6 setup paths (6 violated).  Worst case slack is -0.158 
+
+Tcl Command:
+    report_timing -setup -file full0.txt -panel_name f0 -nworst 1 -npaths 6 -detail full_path
+
+Options:
+    -setup 
+    -nworst 1 
+    -npaths 6 
+    -detail full_path 
+    -panel_name {f0} 
+    -file {full0.txt} 
+
+Delay Model:
+    Slow 1100mV 0C Model
+
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+; Summary of Paths                                                                                                                                                                                ;
++--------+----------------------------------------------------------------+-------------------------------------------------+--------------+-------------+--------------+------------+------------+
+; Slack  ; From Node                                                      ; To Node                                         ; Launch Clock ; Latch Clock ; Relationship ; Clock Skew ; Data Delay ;
++--------+----------------------------------------------------------------+-------------------------------------------------+--------------+-------------+--------------+------------+------------+
+; -0.158 ; bu2_top:u|bu2_core:core|bu2_rr:rr|d_ts[1]                      ; bu2_top:u|bu2_core:core|bu2_rr:rr|x_cin         ; clk          ; clk         ; 5.000        ; -0.127     ; 4.931      ;
+; -0.128 ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ; bu2_top:u|bu2_core:core|ru_pc[11]               ; clk          ; clk         ; 5.000        ; -0.132     ; 4.896      ;
+; -0.127 ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ; bu2_top:u|bu2_core:core|ru_pc[8]                ; clk          ; clk         ; 5.000        ; -0.140     ; 4.887      ;
+; -0.127 ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ; bu2_top:u|bu2_core:core|ru_pc[21]               ; clk          ; clk         ; 5.000        ; -0.138     ; 4.889      ;
+; -0.127 ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ; bu2_top:u|bu2_core:core|ru_pc[31]               ; clk          ; clk         ; 5.000        ; -0.138     ; 4.889      ;
+; -0.066 ; bu2_top:u|bu2_core:core|bu2_dfill:fill|rsel[6]                 ; bu2_top:u|bu2_core:core|bu2_dfill:fill|wd_q[10] ; clk          ; clk         ; 5.000        ; -0.174     ; 4.792      ;
++--------+----------------------------------------------------------------+-------------------------------------------------+--------------+-------------+--------------+------------+------------+
+
+Path #1: Setup slack is -0.158 (VIOLATED)
+===============================================================================
++----------------------------------------------------------------+
+; Path Summary                                                   ;
++--------------------+-------------------------------------------+
+; Property           ; Value                                     ;
++--------------------+-------------------------------------------+
+; From Node          ; bu2_top:u|bu2_core:core|bu2_rr:rr|d_ts[1] ;
+; To Node            ; bu2_top:u|bu2_core:core|bu2_rr:rr|x_cin   ;
+; Launch Clock       ; clk                                       ;
+; Latch Clock        ; clk                                       ;
+; Data Arrival Time  ; 9.259                                     ;
+; Data Required Time ; 9.101                                     ;
+; Slack              ; -0.158 (VIOLATED)                         ;
++--------------------+-------------------------------------------+
+
++------------------------------------------------------------------------------------+
+; Statistics                                                                         ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Property               ; Value  ; Count ; Total Delay ; % of Total ; Min   ; Max   ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Setup Relationship     ; 5.000  ;       ;             ;            ;       ;       ;
+; Clock Skew             ; -0.127 ;       ;             ;            ;       ;       ;
+; Data Delay             ; 4.931  ;       ;             ;            ;       ;       ;
+; Number of Logic Levels ;        ; 1     ;             ;            ;       ;       ;
+; Physical Delays        ;        ;       ;             ;            ;       ;       ;
+;  Arrival Path          ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.445       ; 56         ; 0.000 ; 2.011 ;
+;    Cell                ;        ; 3     ; 1.883       ; 44         ; 0.538 ; 0.737 ;
+;   Data                 ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 2     ; 3.468       ; 70         ; 1.671 ; 1.797 ;
+;    Cell                ;        ; 3     ; 1.463       ; 30         ; 0.000 ; 0.784 ;
+;    uTco                ;        ; 1     ; 0.000       ; 0          ; 0.000 ; 0.000 ;
+;  Required Path         ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.344       ; 57         ; 0.000 ; 1.930 ;
+;    Cell                ;        ; 3     ; 1.804       ; 43         ; 0.505 ; 0.737 ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+Note: Negative delays are omitted from totals when calculating percentages
+
++----------------------------------------------------------------------------------------------------------+
+; Data Arrival Path                                                                                        ;
++---------+---------+----+------+--------+---------------------+-------------------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location            ; Element                                   ;
++---------+---------+----+------+--------+---------------------+-------------------------------------------+
+; 0.000   ; 0.000   ;    ;      ;        ;                     ; launch edge time                          ;
+; 4.328   ; 4.328   ;    ;      ;        ;                     ; clock path                                ;
+;   0.000 ;   0.000 ;    ;      ;        ;                     ; source latency                            ;
+;   0.000 ;   0.000 ;    ;      ; 1      ; PIN_M16             ; clk                                       ;
+;   0.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61  ; clk~input|i                               ;
+;   0.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61  ; clk~input|o                               ;
+;   1.171 ;   0.434 ; RR ; IC   ; 1      ; CLKCTRL_G9          ; clk~inputCLKENA0|inclk                    ;
+;   1.709 ;   0.538 ; RR ; CELL ; 16584  ; CLKCTRL_G9          ; clk~inputCLKENA0|outclk                   ;
+;   3.720 ;   2.011 ; RR ; IC   ; 1      ; FF_X12_Y21_N46      ; u|core|rr|d_ts[1]|clk                     ;
+;   4.328 ;   0.608 ; RR ; CELL ; 1      ; FF_X12_Y21_N46      ; bu2_top:u|bu2_core:core|bu2_rr:rr|d_ts[1] ;
+; 9.259   ; 4.931   ;    ;      ;        ;                     ; data path                                 ;
+;   4.328 ;   0.000 ;    ; uTco ; 1      ; FF_X12_Y21_N46      ; bu2_top:u|bu2_core:core|bu2_rr:rr|d_ts[1] ;
+;   4.328 ;   0.000 ; FF ; CELL ; 2      ; FF_X12_Y21_N46      ; u|core|rr|d_ts[1]|q                       ;
+;   5.999 ;   1.671 ; FF ; IC   ; 1      ; LABCELL_X12_Y25_N42 ; u|core|rr|x_cin~0|datac                   ;
+;   6.678 ;   0.679 ; FF ; CELL ; 1      ; LABCELL_X12_Y25_N42 ; u|core|rr|x_cin~0|combout                 ;
+;   8.475 ;   1.797 ; FF ; IC   ; 1      ; FF_X13_Y29_N11      ; u|core|rr|x_cin|asdata                    ;
+;   9.259 ;   0.784 ; FF ; CELL ; 1      ; FF_X13_Y29_N11      ; bu2_top:u|bu2_core:core|bu2_rr:rr|x_cin   ;
++---------+---------+----+------+--------+---------------------+-------------------------------------------+
+
++-------------------------------------------------------------------------------------------------------+
+; Data Required Path                                                                                    ;
++---------+---------+----+------+--------+--------------------+-----------------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location           ; Element                                 ;
++---------+---------+----+------+--------+--------------------+-----------------------------------------+
+; 5.000   ; 5.000   ;    ;      ;        ;                    ; latch edge time                         ;
+; 9.201   ; 4.201   ;    ;      ;        ;                    ; clock path                              ;
+;   5.000 ;   0.000 ;    ;      ;        ;                    ; source latency                          ;
+;   5.000 ;   0.000 ;    ;      ; 1      ; PIN_M16            ; clk                                     ;
+;   5.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|i                             ;
+;   5.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|o                             ;
+;   6.151 ;   0.414 ; RR ; IC   ; 1      ; CLKCTRL_G9         ; clk~inputCLKENA0|inclk                  ;
+;   6.656 ;   0.505 ; RR ; CELL ; 16584  ; CLKCTRL_G9         ; clk~inputCLKENA0|outclk                 ;
+;   8.586 ;   1.930 ; RR ; IC   ; 1      ; FF_X13_Y29_N11     ; u|core|rr|x_cin|clk                     ;
+;   9.148 ;   0.562 ; RR ; CELL ; 1      ; FF_X13_Y29_N11     ; bu2_top:u|bu2_core:core|bu2_rr:rr|x_cin ;
+;   9.201 ;   0.053 ;    ;      ;        ;                    ; clock pessimism removed                 ;
+; 9.101   ; -0.100  ;    ;      ;        ;                    ; clock uncertainty                       ;
+; 9.101   ; 0.000   ;    ; uTsu ; 1      ; FF_X13_Y29_N11     ; bu2_top:u|bu2_core:core|bu2_rr:rr|x_cin ;
++---------+---------+----+------+--------+--------------------+-----------------------------------------+
+
+----------------------------
+; Extra Fitter Information ;
+----------------------------
+HTML report is unavailable in plain text report export.
+
+
+Path #2: Setup slack is -0.128 (VIOLATED)
+===============================================================================
++-------------------------------------------------------------------------------------+
+; Path Summary                                                                        ;
++--------------------+----------------------------------------------------------------+
+; Property           ; Value                                                          ;
++--------------------+----------------------------------------------------------------+
+; From Node          ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+; To Node            ; bu2_top:u|bu2_core:core|ru_pc[11]                              ;
+; Launch Clock       ; clk                                                            ;
+; Latch Clock        ; clk                                                            ;
+; Data Arrival Time  ; 9.255                                                          ;
+; Data Required Time ; 9.127                                                          ;
+; Slack              ; -0.128 (VIOLATED)                                              ;
++--------------------+----------------------------------------------------------------+
+
++------------------------------------------------------------------------------------+
+; Statistics                                                                         ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Property               ; Value  ; Count ; Total Delay ; % of Total ; Min   ; Max   ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Setup Relationship     ; 5.000  ;       ;             ;            ;       ;       ;
+; Clock Skew             ; -0.132 ;       ;             ;            ;       ;       ;
+; Data Delay             ; 4.896  ;       ;             ;            ;       ;       ;
+; Number of Logic Levels ;        ; 1     ;             ;            ;       ;       ;
+; Physical Delays        ;        ;       ;             ;            ;       ;       ;
+;  Arrival Path          ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.456       ; 56         ; 0.000 ; 2.022 ;
+;    Cell                ;        ; 3     ; 1.903       ; 44         ; 0.538 ; 0.737 ;
+;   Data                 ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 2     ; 3.485       ; 71         ; 0.983 ; 2.502 ;
+;    Cell                ;        ; 3     ; 1.411       ; 29         ; 0.000 ; 0.797 ;
+;    uTco                ;        ; 1     ; 0.000       ; 0          ; 0.000 ; 0.000 ;
+;  Required Path         ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.328       ; 56         ; 0.000 ; 1.914 ;
+;    Cell                ;        ; 3     ; 1.799       ; 44         ; 0.505 ; 0.737 ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+Note: Negative delays are omitted from totals when calculating percentages
+
++------------------------------------------------------------------------------------------------------------------------------+
+; Data Arrival Path                                                                                                            ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location           ; Element                                                        ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+; 0.000   ; 0.000   ;    ;      ;        ;                    ; launch edge time                                               ;
+; 4.359   ; 4.359   ;    ;      ;        ;                    ; clock path                                                     ;
+;   0.000 ;   0.000 ;    ;      ;        ;                    ; source latency                                                 ;
+;   0.000 ;   0.000 ;    ;      ; 1      ; PIN_M16            ; clk                                                            ;
+;   0.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|i                                                    ;
+;   0.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|o                                                    ;
+;   1.171 ;   0.434 ; RR ; IC   ; 1      ; CLKCTRL_G9         ; clk~inputCLKENA0|inclk                                         ;
+;   1.709 ;   0.538 ; RR ; CELL ; 16584  ; CLKCTRL_G9         ; clk~inputCLKENA0|outclk                                        ;
+;   3.731 ;   2.022 ; RR ; IC   ; 1      ; FF_X6_Y13_N40      ; u|core|dec|g|u_seq~DUPLICATE|clk                               ;
+;   4.359 ;   0.628 ; RR ; CELL ; 1      ; FF_X6_Y13_N40      ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+; 9.255   ; 4.896   ;    ;      ;        ;                    ; data path                                                      ;
+;   4.359 ;   0.000 ;    ; uTco ; 1      ; FF_X6_Y13_N40      ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+;   4.359 ;   0.000 ; RR ; CELL ; 22     ; FF_X6_Y13_N40      ; u|core|dec|g|u_seq~DUPLICATE|q                                 ;
+;   5.342 ;   0.983 ; RR ; IC   ; 1      ; LABCELL_X7_Y15_N42 ; u|core|always7~0|datac                                         ;
+;   5.956 ;   0.614 ; RF ; CELL ; 31     ; LABCELL_X7_Y15_N42 ; u|core|always7~0|combout                                       ;
+;   8.458 ;   2.502 ; FF ; IC   ; 1      ; FF_X14_Y13_N59     ; u|core|ru_pc[11]|ena                                           ;
+;   9.255 ;   0.797 ; FF ; CELL ; 1      ; FF_X14_Y13_N59     ; bu2_top:u|bu2_core:core|ru_pc[11]                              ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+
++-------------------------------------------------------------------------------------------------+
+; Data Required Path                                                                              ;
++---------+---------+----+------+--------+--------------------+-----------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location           ; Element                           ;
++---------+---------+----+------+--------+--------------------+-----------------------------------+
+; 5.000   ; 5.000   ;    ;      ;        ;                    ; latch edge time                   ;
+; 9.227   ; 4.227   ;    ;      ;        ;                    ; clock path                        ;
+;   5.000 ;   0.000 ;    ;      ;        ;                    ; source latency                    ;
+;   5.000 ;   0.000 ;    ;      ; 1      ; PIN_M16            ; clk                               ;
+;   5.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|i                       ;
+;   5.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|o                       ;
+;   6.151 ;   0.414 ; RR ; IC   ; 1      ; CLKCTRL_G9         ; clk~inputCLKENA0|inclk            ;
+;   6.656 ;   0.505 ; RR ; CELL ; 16584  ; CLKCTRL_G9         ; clk~inputCLKENA0|outclk           ;
+;   8.570 ;   1.914 ; RR ; IC   ; 1      ; FF_X14_Y13_N59     ; u|core|ru_pc[11]|clk              ;
+;   9.127 ;   0.557 ; RR ; CELL ; 1      ; FF_X14_Y13_N59     ; bu2_top:u|bu2_core:core|ru_pc[11] ;
+;   9.227 ;   0.100 ;    ;      ;        ;                    ; clock pessimism removed           ;
+; 9.127   ; -0.100  ;    ;      ;        ;                    ; clock uncertainty                 ;
+; 9.127   ; 0.000   ;    ; uTsu ; 1      ; FF_X14_Y13_N59     ; bu2_top:u|bu2_core:core|ru_pc[11] ;
++---------+---------+----+------+--------+--------------------+-----------------------------------+
+
+----------------------------
+; Extra Fitter Information ;
+----------------------------
+HTML report is unavailable in plain text report export.
+
+
+Path #3: Setup slack is -0.127 (VIOLATED)
+===============================================================================
++-------------------------------------------------------------------------------------+
+; Path Summary                                                                        ;
++--------------------+----------------------------------------------------------------+
+; Property           ; Value                                                          ;
++--------------------+----------------------------------------------------------------+
+; From Node          ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+; To Node            ; bu2_top:u|bu2_core:core|ru_pc[8]                               ;
+; Launch Clock       ; clk                                                            ;
+; Latch Clock        ; clk                                                            ;
+; Data Arrival Time  ; 9.246                                                          ;
+; Data Required Time ; 9.119                                                          ;
+; Slack              ; -0.127 (VIOLATED)                                              ;
++--------------------+----------------------------------------------------------------+
+
++------------------------------------------------------------------------------------+
+; Statistics                                                                         ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Property               ; Value  ; Count ; Total Delay ; % of Total ; Min   ; Max   ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Setup Relationship     ; 5.000  ;       ;             ;            ;       ;       ;
+; Clock Skew             ; -0.140 ;       ;             ;            ;       ;       ;
+; Data Delay             ; 4.887  ;       ;             ;            ;       ;       ;
+; Number of Logic Levels ;        ; 1     ;             ;            ;       ;       ;
+; Physical Delays        ;        ;       ;             ;            ;       ;       ;
+;  Arrival Path          ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.456       ; 56         ; 0.000 ; 2.022 ;
+;    Cell                ;        ; 3     ; 1.903       ; 44         ; 0.538 ; 0.737 ;
+;   Data                 ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 2     ; 3.485       ; 71         ; 0.983 ; 2.502 ;
+;    Cell                ;        ; 3     ; 1.402       ; 29         ; 0.000 ; 0.788 ;
+;    uTco                ;        ; 1     ; 0.000       ; 0          ; 0.000 ; 0.000 ;
+;  Required Path         ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.328       ; 57         ; 0.000 ; 1.914 ;
+;    Cell                ;        ; 3     ; 1.791       ; 43         ; 0.505 ; 0.737 ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+Note: Negative delays are omitted from totals when calculating percentages
+
++------------------------------------------------------------------------------------------------------------------------------+
+; Data Arrival Path                                                                                                            ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location           ; Element                                                        ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+; 0.000   ; 0.000   ;    ;      ;        ;                    ; launch edge time                                               ;
+; 4.359   ; 4.359   ;    ;      ;        ;                    ; clock path                                                     ;
+;   0.000 ;   0.000 ;    ;      ;        ;                    ; source latency                                                 ;
+;   0.000 ;   0.000 ;    ;      ; 1      ; PIN_M16            ; clk                                                            ;
+;   0.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|i                                                    ;
+;   0.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|o                                                    ;
+;   1.171 ;   0.434 ; RR ; IC   ; 1      ; CLKCTRL_G9         ; clk~inputCLKENA0|inclk                                         ;
+;   1.709 ;   0.538 ; RR ; CELL ; 16584  ; CLKCTRL_G9         ; clk~inputCLKENA0|outclk                                        ;
+;   3.731 ;   2.022 ; RR ; IC   ; 1      ; FF_X6_Y13_N40      ; u|core|dec|g|u_seq~DUPLICATE|clk                               ;
+;   4.359 ;   0.628 ; RR ; CELL ; 1      ; FF_X6_Y13_N40      ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+; 9.246   ; 4.887   ;    ;      ;        ;                    ; data path                                                      ;
+;   4.359 ;   0.000 ;    ; uTco ; 1      ; FF_X6_Y13_N40      ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+;   4.359 ;   0.000 ; RR ; CELL ; 22     ; FF_X6_Y13_N40      ; u|core|dec|g|u_seq~DUPLICATE|q                                 ;
+;   5.342 ;   0.983 ; RR ; IC   ; 1      ; LABCELL_X7_Y15_N42 ; u|core|always7~0|datac                                         ;
+;   5.956 ;   0.614 ; RF ; CELL ; 31     ; LABCELL_X7_Y15_N42 ; u|core|always7~0|combout                                       ;
+;   8.458 ;   2.502 ; FF ; IC   ; 1      ; FF_X14_Y13_N40     ; u|core|ru_pc[8]|ena                                            ;
+;   9.246 ;   0.788 ; FF ; CELL ; 1      ; FF_X14_Y13_N40     ; bu2_top:u|bu2_core:core|ru_pc[8]                               ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+
++------------------------------------------------------------------------------------------------+
+; Data Required Path                                                                             ;
++---------+---------+----+------+--------+--------------------+----------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location           ; Element                          ;
++---------+---------+----+------+--------+--------------------+----------------------------------+
+; 5.000   ; 5.000   ;    ;      ;        ;                    ; latch edge time                  ;
+; 9.219   ; 4.219   ;    ;      ;        ;                    ; clock path                       ;
+;   5.000 ;   0.000 ;    ;      ;        ;                    ; source latency                   ;
+;   5.000 ;   0.000 ;    ;      ; 1      ; PIN_M16            ; clk                              ;
+;   5.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|i                      ;
+;   5.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|o                      ;
+;   6.151 ;   0.414 ; RR ; IC   ; 1      ; CLKCTRL_G9         ; clk~inputCLKENA0|inclk           ;
+;   6.656 ;   0.505 ; RR ; CELL ; 16584  ; CLKCTRL_G9         ; clk~inputCLKENA0|outclk          ;
+;   8.570 ;   1.914 ; RR ; IC   ; 1      ; FF_X14_Y13_N40     ; u|core|ru_pc[8]|clk              ;
+;   9.119 ;   0.549 ; RR ; CELL ; 1      ; FF_X14_Y13_N40     ; bu2_top:u|bu2_core:core|ru_pc[8] ;
+;   9.219 ;   0.100 ;    ;      ;        ;                    ; clock pessimism removed          ;
+; 9.119   ; -0.100  ;    ;      ;        ;                    ; clock uncertainty                ;
+; 9.119   ; 0.000   ;    ; uTsu ; 1      ; FF_X14_Y13_N40     ; bu2_top:u|bu2_core:core|ru_pc[8] ;
++---------+---------+----+------+--------+--------------------+----------------------------------+
+
+----------------------------
+; Extra Fitter Information ;
+----------------------------
+HTML report is unavailable in plain text report export.
+
+
+Path #4: Setup slack is -0.127 (VIOLATED)
+===============================================================================
++-------------------------------------------------------------------------------------+
+; Path Summary                                                                        ;
++--------------------+----------------------------------------------------------------+
+; Property           ; Value                                                          ;
++--------------------+----------------------------------------------------------------+
+; From Node          ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+; To Node            ; bu2_top:u|bu2_core:core|ru_pc[21]                              ;
+; Launch Clock       ; clk                                                            ;
+; Latch Clock        ; clk                                                            ;
+; Data Arrival Time  ; 9.248                                                          ;
+; Data Required Time ; 9.121                                                          ;
+; Slack              ; -0.127 (VIOLATED)                                              ;
++--------------------+----------------------------------------------------------------+
+
++------------------------------------------------------------------------------------+
+; Statistics                                                                         ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Property               ; Value  ; Count ; Total Delay ; % of Total ; Min   ; Max   ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Setup Relationship     ; 5.000  ;       ;             ;            ;       ;       ;
+; Clock Skew             ; -0.138 ;       ;             ;            ;       ;       ;
+; Data Delay             ; 4.889  ;       ;             ;            ;       ;       ;
+; Number of Logic Levels ;        ; 1     ;             ;            ;       ;       ;
+; Physical Delays        ;        ;       ;             ;            ;       ;       ;
+;  Arrival Path          ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.456       ; 56         ; 0.000 ; 2.022 ;
+;    Cell                ;        ; 3     ; 1.903       ; 44         ; 0.538 ; 0.737 ;
+;   Data                 ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 2     ; 3.485       ; 71         ; 0.983 ; 2.502 ;
+;    Cell                ;        ; 3     ; 1.404       ; 29         ; 0.000 ; 0.790 ;
+;    uTco                ;        ; 1     ; 0.000       ; 0          ; 0.000 ; 0.000 ;
+;  Required Path         ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.328       ; 56         ; 0.000 ; 1.914 ;
+;    Cell                ;        ; 3     ; 1.793       ; 44         ; 0.505 ; 0.737 ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+Note: Negative delays are omitted from totals when calculating percentages
+
++------------------------------------------------------------------------------------------------------------------------------+
+; Data Arrival Path                                                                                                            ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location           ; Element                                                        ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+; 0.000   ; 0.000   ;    ;      ;        ;                    ; launch edge time                                               ;
+; 4.359   ; 4.359   ;    ;      ;        ;                    ; clock path                                                     ;
+;   0.000 ;   0.000 ;    ;      ;        ;                    ; source latency                                                 ;
+;   0.000 ;   0.000 ;    ;      ; 1      ; PIN_M16            ; clk                                                            ;
+;   0.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|i                                                    ;
+;   0.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|o                                                    ;
+;   1.171 ;   0.434 ; RR ; IC   ; 1      ; CLKCTRL_G9         ; clk~inputCLKENA0|inclk                                         ;
+;   1.709 ;   0.538 ; RR ; CELL ; 16584  ; CLKCTRL_G9         ; clk~inputCLKENA0|outclk                                        ;
+;   3.731 ;   2.022 ; RR ; IC   ; 1      ; FF_X6_Y13_N40      ; u|core|dec|g|u_seq~DUPLICATE|clk                               ;
+;   4.359 ;   0.628 ; RR ; CELL ; 1      ; FF_X6_Y13_N40      ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+; 9.248   ; 4.889   ;    ;      ;        ;                    ; data path                                                      ;
+;   4.359 ;   0.000 ;    ; uTco ; 1      ; FF_X6_Y13_N40      ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+;   4.359 ;   0.000 ; RR ; CELL ; 22     ; FF_X6_Y13_N40      ; u|core|dec|g|u_seq~DUPLICATE|q                                 ;
+;   5.342 ;   0.983 ; RR ; IC   ; 1      ; LABCELL_X7_Y15_N42 ; u|core|always7~0|datac                                         ;
+;   5.956 ;   0.614 ; RF ; CELL ; 31     ; LABCELL_X7_Y15_N42 ; u|core|always7~0|combout                                       ;
+;   8.458 ;   2.502 ; FF ; IC   ; 1      ; FF_X14_Y13_N38     ; u|core|ru_pc[21]|ena                                           ;
+;   9.248 ;   0.790 ; FF ; CELL ; 1      ; FF_X14_Y13_N38     ; bu2_top:u|bu2_core:core|ru_pc[21]                              ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+
++-------------------------------------------------------------------------------------------------+
+; Data Required Path                                                                              ;
++---------+---------+----+------+--------+--------------------+-----------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location           ; Element                           ;
++---------+---------+----+------+--------+--------------------+-----------------------------------+
+; 5.000   ; 5.000   ;    ;      ;        ;                    ; latch edge time                   ;
+; 9.221   ; 4.221   ;    ;      ;        ;                    ; clock path                        ;
+;   5.000 ;   0.000 ;    ;      ;        ;                    ; source latency                    ;
+;   5.000 ;   0.000 ;    ;      ; 1      ; PIN_M16            ; clk                               ;
+;   5.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|i                       ;
+;   5.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|o                       ;
+;   6.151 ;   0.414 ; RR ; IC   ; 1      ; CLKCTRL_G9         ; clk~inputCLKENA0|inclk            ;
+;   6.656 ;   0.505 ; RR ; CELL ; 16584  ; CLKCTRL_G9         ; clk~inputCLKENA0|outclk           ;
+;   8.570 ;   1.914 ; RR ; IC   ; 1      ; FF_X14_Y13_N38     ; u|core|ru_pc[21]|clk              ;
+;   9.121 ;   0.551 ; RR ; CELL ; 1      ; FF_X14_Y13_N38     ; bu2_top:u|bu2_core:core|ru_pc[21] ;
+;   9.221 ;   0.100 ;    ;      ;        ;                    ; clock pessimism removed           ;
+; 9.121   ; -0.100  ;    ;      ;        ;                    ; clock uncertainty                 ;
+; 9.121   ; 0.000   ;    ; uTsu ; 1      ; FF_X14_Y13_N38     ; bu2_top:u|bu2_core:core|ru_pc[21] ;
++---------+---------+----+------+--------+--------------------+-----------------------------------+
+
+----------------------------
+; Extra Fitter Information ;
+----------------------------
+HTML report is unavailable in plain text report export.
+
+
+Path #5: Setup slack is -0.127 (VIOLATED)
+===============================================================================
++-------------------------------------------------------------------------------------+
+; Path Summary                                                                        ;
++--------------------+----------------------------------------------------------------+
+; Property           ; Value                                                          ;
++--------------------+----------------------------------------------------------------+
+; From Node          ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+; To Node            ; bu2_top:u|bu2_core:core|ru_pc[31]                              ;
+; Launch Clock       ; clk                                                            ;
+; Latch Clock        ; clk                                                            ;
+; Data Arrival Time  ; 9.248                                                          ;
+; Data Required Time ; 9.121                                                          ;
+; Slack              ; -0.127 (VIOLATED)                                              ;
++--------------------+----------------------------------------------------------------+
+
++------------------------------------------------------------------------------------+
+; Statistics                                                                         ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Property               ; Value  ; Count ; Total Delay ; % of Total ; Min   ; Max   ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Setup Relationship     ; 5.000  ;       ;             ;            ;       ;       ;
+; Clock Skew             ; -0.138 ;       ;             ;            ;       ;       ;
+; Data Delay             ; 4.889  ;       ;             ;            ;       ;       ;
+; Number of Logic Levels ;        ; 1     ;             ;            ;       ;       ;
+; Physical Delays        ;        ;       ;             ;            ;       ;       ;
+;  Arrival Path          ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.456       ; 56         ; 0.000 ; 2.022 ;
+;    Cell                ;        ; 3     ; 1.903       ; 44         ; 0.538 ; 0.737 ;
+;   Data                 ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 2     ; 3.485       ; 71         ; 0.983 ; 2.502 ;
+;    Cell                ;        ; 3     ; 1.404       ; 29         ; 0.000 ; 0.790 ;
+;    uTco                ;        ; 1     ; 0.000       ; 0          ; 0.000 ; 0.000 ;
+;  Required Path         ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.328       ; 56         ; 0.000 ; 1.914 ;
+;    Cell                ;        ; 3     ; 1.793       ; 44         ; 0.505 ; 0.737 ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+Note: Negative delays are omitted from totals when calculating percentages
+
++------------------------------------------------------------------------------------------------------------------------------+
+; Data Arrival Path                                                                                                            ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location           ; Element                                                        ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+; 0.000   ; 0.000   ;    ;      ;        ;                    ; launch edge time                                               ;
+; 4.359   ; 4.359   ;    ;      ;        ;                    ; clock path                                                     ;
+;   0.000 ;   0.000 ;    ;      ;        ;                    ; source latency                                                 ;
+;   0.000 ;   0.000 ;    ;      ; 1      ; PIN_M16            ; clk                                                            ;
+;   0.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|i                                                    ;
+;   0.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|o                                                    ;
+;   1.171 ;   0.434 ; RR ; IC   ; 1      ; CLKCTRL_G9         ; clk~inputCLKENA0|inclk                                         ;
+;   1.709 ;   0.538 ; RR ; CELL ; 16584  ; CLKCTRL_G9         ; clk~inputCLKENA0|outclk                                        ;
+;   3.731 ;   2.022 ; RR ; IC   ; 1      ; FF_X6_Y13_N40      ; u|core|dec|g|u_seq~DUPLICATE|clk                               ;
+;   4.359 ;   0.628 ; RR ; CELL ; 1      ; FF_X6_Y13_N40      ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+; 9.248   ; 4.889   ;    ;      ;        ;                    ; data path                                                      ;
+;   4.359 ;   0.000 ;    ; uTco ; 1      ; FF_X6_Y13_N40      ; bu2_top:u|bu2_core:core|bu2_dec:dec|bu2_dec0:g|u_seq~DUPLICATE ;
+;   4.359 ;   0.000 ; RR ; CELL ; 22     ; FF_X6_Y13_N40      ; u|core|dec|g|u_seq~DUPLICATE|q                                 ;
+;   5.342 ;   0.983 ; RR ; IC   ; 1      ; LABCELL_X7_Y15_N42 ; u|core|always7~0|datac                                         ;
+;   5.956 ;   0.614 ; RF ; CELL ; 31     ; LABCELL_X7_Y15_N42 ; u|core|always7~0|combout                                       ;
+;   8.458 ;   2.502 ; FF ; IC   ; 1      ; FF_X14_Y13_N56     ; u|core|ru_pc[31]|ena                                           ;
+;   9.248 ;   0.790 ; FF ; CELL ; 1      ; FF_X14_Y13_N56     ; bu2_top:u|bu2_core:core|ru_pc[31]                              ;
++---------+---------+----+------+--------+--------------------+----------------------------------------------------------------+
+
++-------------------------------------------------------------------------------------------------+
+; Data Required Path                                                                              ;
++---------+---------+----+------+--------+--------------------+-----------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location           ; Element                           ;
++---------+---------+----+------+--------+--------------------+-----------------------------------+
+; 5.000   ; 5.000   ;    ;      ;        ;                    ; latch edge time                   ;
+; 9.221   ; 4.221   ;    ;      ;        ;                    ; clock path                        ;
+;   5.000 ;   0.000 ;    ;      ;        ;                    ; source latency                    ;
+;   5.000 ;   0.000 ;    ;      ; 1      ; PIN_M16            ; clk                               ;
+;   5.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|i                       ;
+;   5.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|o                       ;
+;   6.151 ;   0.414 ; RR ; IC   ; 1      ; CLKCTRL_G9         ; clk~inputCLKENA0|inclk            ;
+;   6.656 ;   0.505 ; RR ; CELL ; 16584  ; CLKCTRL_G9         ; clk~inputCLKENA0|outclk           ;
+;   8.570 ;   1.914 ; RR ; IC   ; 1      ; FF_X14_Y13_N56     ; u|core|ru_pc[31]|clk              ;
+;   9.121 ;   0.551 ; RR ; CELL ; 1      ; FF_X14_Y13_N56     ; bu2_top:u|bu2_core:core|ru_pc[31] ;
+;   9.221 ;   0.100 ;    ;      ;        ;                    ; clock pessimism removed           ;
+; 9.121   ; -0.100  ;    ;      ;        ;                    ; clock uncertainty                 ;
+; 9.121   ; 0.000   ;    ; uTsu ; 1      ; FF_X14_Y13_N56     ; bu2_top:u|bu2_core:core|ru_pc[31] ;
++---------+---------+----+------+--------+--------------------+-----------------------------------+
+
+----------------------------
+; Extra Fitter Information ;
+----------------------------
+HTML report is unavailable in plain text report export.
+
+
+Path #6: Setup slack is -0.066 (VIOLATED)
+===============================================================================
++----------------------------------------------------------------------+
+; Path Summary                                                         ;
++--------------------+-------------------------------------------------+
+; Property           ; Value                                           ;
++--------------------+-------------------------------------------------+
+; From Node          ; bu2_top:u|bu2_core:core|bu2_dfill:fill|rsel[6]  ;
+; To Node            ; bu2_top:u|bu2_core:core|bu2_dfill:fill|wd_q[10] ;
+; Launch Clock       ; clk                                             ;
+; Latch Clock        ; clk                                             ;
+; Data Arrival Time  ; 9.135                                           ;
+; Data Required Time ; 9.069                                           ;
+; Slack              ; -0.066 (VIOLATED)                               ;
++--------------------+-------------------------------------------------+
+
++------------------------------------------------------------------------------------+
+; Statistics                                                                         ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Property               ; Value  ; Count ; Total Delay ; % of Total ; Min   ; Max   ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+; Setup Relationship     ; 5.000  ;       ;             ;            ;       ;       ;
+; Clock Skew             ; -0.174 ;       ;             ;            ;       ;       ;
+; Data Delay             ; 4.792  ;       ;             ;            ;       ;       ;
+; Number of Logic Levels ;        ; 2     ;             ;            ;       ;       ;
+; Physical Delays        ;        ;       ;             ;            ;       ;       ;
+;  Arrival Path          ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.460       ; 57         ; 0.000 ; 2.026 ;
+;    Cell                ;        ; 3     ; 1.883       ; 43         ; 0.538 ; 0.737 ;
+;   Data                 ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 3.037       ; 63         ; 0.000 ; 2.085 ;
+;    Cell                ;        ; 4     ; 1.755       ; 37         ; 0.000 ; 0.742 ;
+;    uTco                ;        ; 1     ; 0.000       ; 0          ; 0.000 ; 0.000 ;
+;  Required Path         ;        ;       ;             ;            ;       ;       ;
+;   Clock                ;        ;       ;             ;            ;       ;       ;
+;    IC                  ;        ; 3     ; 2.317       ; 56         ; 0.000 ; 1.903 ;
+;    Cell                ;        ; 3     ; 1.799       ; 44         ; 0.505 ; 0.737 ;
++------------------------+--------+-------+-------------+------------+-------+-------+
+Note: Negative delays are omitted from totals when calculating percentages
+
++-----------------------------------------------------------------------------------------------------------------+
+; Data Arrival Path                                                                                               ;
++---------+---------+----+------+--------+----------------------+-------------------------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location             ; Element                                         ;
++---------+---------+----+------+--------+----------------------+-------------------------------------------------+
+; 0.000   ; 0.000   ;    ;      ;        ;                      ; launch edge time                                ;
+; 4.343   ; 4.343   ;    ;      ;        ;                      ; clock path                                      ;
+;   0.000 ;   0.000 ;    ;      ;        ;                      ; source latency                                  ;
+;   0.000 ;   0.000 ;    ;      ; 1      ; PIN_M16              ; clk                                             ;
+;   0.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61   ; clk~input|i                                     ;
+;   0.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61   ; clk~input|o                                     ;
+;   1.171 ;   0.434 ; RR ; IC   ; 1      ; CLKCTRL_G9           ; clk~inputCLKENA0|inclk                          ;
+;   1.709 ;   0.538 ; RR ; CELL ; 16584  ; CLKCTRL_G9           ; clk~inputCLKENA0|outclk                         ;
+;   3.735 ;   2.026 ; RR ; IC   ; 1      ; FF_X26_Y32_N4        ; u|core|fill|rsel[6]|clk                         ;
+;   4.343 ;   0.608 ; RR ; CELL ; 1      ; FF_X26_Y32_N4        ; bu2_top:u|bu2_core:core|bu2_dfill:fill|rsel[6]  ;
+; 9.135   ; 4.792   ;    ;      ;        ;                      ; data path                                       ;
+;   4.343 ;   0.000 ;    ; uTco ; 1      ; FF_X26_Y32_N4        ; bu2_top:u|bu2_core:core|bu2_dfill:fill|rsel[6]  ;
+;   4.343 ;   0.000 ; FF ; CELL ; 33     ; FF_X26_Y32_N4        ; u|core|fill|rsel[6]|q                           ;
+;   6.428 ;   2.085 ; FF ; IC   ; 1      ; MLABCELL_X28_Y35_N18 ; u|core|fill|rd[10]~71|datab                     ;
+;   7.124 ;   0.696 ; FF ; CELL ; 1      ; MLABCELL_X28_Y35_N18 ; u|core|fill|rd[10]~71|combout                   ;
+;   8.076 ;   0.952 ; FF ; IC   ; 1      ; LABCELL_X31_Y34_N42  ; u|core|fill|rd[10]|dataa                        ;
+;   8.818 ;   0.742 ; FF ; CELL ; 1      ; LABCELL_X31_Y34_N42  ; u|core|fill|rd[10]|combout                      ;
+;   8.818 ;   0.000 ; FF ; IC   ; 1      ; FF_X31_Y34_N43       ; u|core|fill|wd_q[10]|d                          ;
+;   9.135 ;   0.317 ; FF ; CELL ; 1      ; FF_X31_Y34_N43       ; bu2_top:u|bu2_core:core|bu2_dfill:fill|wd_q[10] ;
++---------+---------+----+------+--------+----------------------+-------------------------------------------------+
+
++---------------------------------------------------------------------------------------------------------------+
+; Data Required Path                                                                                            ;
++---------+---------+----+------+--------+--------------------+-------------------------------------------------+
+; Total   ; Incr    ; RF ; Type ; Fanout ; Location           ; Element                                         ;
++---------+---------+----+------+--------+--------------------+-------------------------------------------------+
+; 5.000   ; 5.000   ;    ;      ;        ;                    ; latch edge time                                 ;
+; 9.169   ; 4.169   ;    ;      ;        ;                    ; clock path                                      ;
+;   5.000 ;   0.000 ;    ;      ;        ;                    ; source latency                                  ;
+;   5.000 ;   0.000 ;    ;      ; 1      ; PIN_M16            ; clk                                             ;
+;   5.000 ;   0.000 ; RR ; IC   ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|i                                     ;
+;   5.737 ;   0.737 ; RR ; CELL ; 1      ; IOIBUF_X54_Y18_N61 ; clk~input|o                                     ;
+;   6.151 ;   0.414 ; RR ; IC   ; 1      ; CLKCTRL_G9         ; clk~inputCLKENA0|inclk                          ;
+;   6.656 ;   0.505 ; RR ; CELL ; 16584  ; CLKCTRL_G9         ; clk~inputCLKENA0|outclk                         ;
+;   8.559 ;   1.903 ; RR ; IC   ; 1      ; FF_X31_Y34_N43     ; u|core|fill|wd_q[10]|clk                        ;
+;   9.116 ;   0.557 ; RR ; CELL ; 1      ; FF_X31_Y34_N43     ; bu2_top:u|bu2_core:core|bu2_dfill:fill|wd_q[10] ;
+;   9.169 ;   0.053 ;    ;      ;        ;                    ; clock pessimism removed                         ;
+; 9.069   ; -0.100  ;    ;      ;        ;                    ; clock uncertainty                               ;
+; 9.069   ; 0.000   ;    ; uTsu ; 1      ; FF_X31_Y34_N43     ; bu2_top:u|bu2_core:core|bu2_dfill:fill|wd_q[10] ;
++---------+---------+----+------+--------+--------------------+-------------------------------------------------+
+
+----------------------------
+; Extra Fitter Information ;
+----------------------------
+HTML report is unavailable in plain text report export.
+
+
