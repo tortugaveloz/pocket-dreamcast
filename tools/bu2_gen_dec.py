@@ -137,7 +137,7 @@ for nm, pat, k in [('ANDBG', '11001101', 'and'), ('ORBG', '11001111', 'or'), ('X
 E(16, 'TASB', '0100nnnn00011011', a='n', w='t', ld=1, sz=0, rmw='or', imm='c80', xc=['add'], tas=1)
 # ---- step 17: MOVCA.L R0,@Rn (a store of the write-through cache), PREF / OCBP / OCBWB @Rn (no effect; the source register is read)
 E(17, 'MOVCA', '0000nnnn11000011', a='n', c='0', st=1, sz=2, xc=['add'])
-E(17, 'PREF',  '0000nnnn10000011', a='n')
+E(17, 'PREF',  '0000nnnn10000011', a='n', st=1, sz=3, xc=['add','cop'])     # a store-like micro-op with size 3 (cop: no array write, no alignment check): the write buffer entry is the store-queue burst request of the bus side
 E(17, 'OCBI',  '0000nnnn10010011', a='n', st=1, sz=0, xc=['add','cop'])     # cache maintenance: a store-like micro-op that writes nothing (bu2_dc: event + invalidate request through the fill FSM, token on the replay)
 E(17, 'OCBP',  '0000nnnn10100011', a='n', st=1, sz=0, xc=['add','cop'])
 E(17, 'OCBWB', '0000nnnn10110011', a='n')
@@ -233,7 +233,7 @@ for kk in ('and', 'or', 'xor', 'tst'): G['rm' + kk] = [e['name'] for e in T if e
 G['sbq'] = sel('b','q'); G['sbh'] = sel('b','h'); G['hbp'] = sel('b','p') + sel('b','q') + sel('b','h'); G['wq'] = sel('w','q'); G['wh'] = sel('w','h'); G['dm'] = [e['name'] for e in T if e.get('dm')]; G['ps'] = [e['name'] for e in T if e.get('dm') or e.get('prw') or e.get('clr')]; G['clr'] = [e['name'] for e in T if e.get('clr')]; G['scq'] = sel('c', 'q'); G['sch'] = sel('c', 'h')
 G['xp'] = list(dict.fromkeys(sel('a','p') + sel('b','p') + sel('c','p') + sel('b','q') + sel('b','h'))); G['xg'] = list(dict.fromkeys(sel('a','g') + sel('b','g') + sel('c','g')))
 G['scm'] = sel('c', 'm'); G['sc0'] = sel('c', '0'); G['uc'] = [e['name'] for e in T if e.get('c')]; G['st'] = [e['name'] for e in T if e.get('st')]
-for z in (0, 1, 2): G['sz%d' % z] = [e['name'] for e in T if (e.get('st') or e.get('ld')) and e.get('sz') == z]
+for z in (0, 1, 2): G['sz%d' % z] = [e['name'] for e in T if (e.get('st') or e.get('ld')) and (e.get('sz') == z or (e.get('sz') == 3 and z in (1, 2)))]       # (sz 3 = PREF: the write buffer entry carries size 3, the bus side recognizes the store-queue burst request)
 G['mod'] = [e['name'] for e in T if e.get('mod')]; G['mpre'] = [e['name'] for e in T if e.get('mpre')]; G['in1'] = sel('imm', 'n1'); G['in2'] = sel('imm', 'n2'); G['in4'] = sel('imm', 'n4')
 G['nbp'] = [e['name'] for e in T if any(x in e.get('xc', []) for x in ('div', 'shad', 'shld', 'mul', 'mulh'))]        # consumers that read the register file ports directly (no operand bypass)
 G['wl'] = [e['name'] for e in T if e.get('w') and e.get('ld') and e.get('sz') == 2]                                         # producers of class L (long loads: the result is a register at M4, no sign fill; byte / word loads are class N)

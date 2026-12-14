@@ -1,0 +1,197 @@
+// SoC wrapper of the incremental 200 MHz SH-4 (bu2_core): the port list of sh4_top (rtl/sh4_top.sv), so that the system tests (tests/asm, tools/run_sys.sh with sim/tb_top.cpp) and the SoC can use it
+// in place of the 100 MHz core. Little endian only (big_endian is ignored).
+//   * the read channel: the instruction fetch of the core (4 x 64 bit lines) and its data cache fill (8 x 32 bit words, or ONE word for an uncached access) share it as in sh4_top: data first, one request
+//     at a time; the 64-bit beats of the data side are split into two 32-bit words (the bus gives a beat at most every second clock)
+//   * on-chip registers of the P4 window (CCR, QACR0/1, TEA, TRA, EXPEVT, INTEVT) are answered here (an uncached read of 0xFF00xxxx is not sent to the bus), the other P4 addresses outside the on-chip
+//     peripherals (0xFF800000 and up, which go to the bus as 0x1F800000...) read 0 and drop their writes
+//   * stores: the write buffer of the core delivers 8 / 16 / 32 bit writes (data right aligned) which are put on the 64-bit write channel with byte enables; the store queues (0xE0000000-0xE3FFFFFF:
+//     two queues of 32 bytes) are kept here, a PREF (a write of size 3) at a store queue address sends the queue as a burst of four 64-bit beats to the address {QACRn.AREA, address[25:5]}
+module bu2_top #(
+  parameter bit FPU = 1'b0,
+  parameter bit FIPR_SER = 1'b0,
+  parameter bit OBS = 1'b1
+) (
+  input  logic        clk,
+  input  logic        rst_n,
+  input  logic        man_rst_n,
+  input  logic        oc_inv,
+  input  logic        big_endian,
+  input  logic        irq_req,
+  input  logic [3:0]  irq_lvl,
+  input  logic [11:0] irq_code,
+  input  logic        nmi_req,
+  input  logic        nmi_bl_en,
+  output logic        irq_ack,
+  output logic        irq_ack_nmi,
+  output logic        sleeping,
+  output logic        rd_req,
+  output logic [28:0] rd_addr,
+  output logic [28:0] rd_addr_d, rd_addr_i,
+  output logic        rd_burst_d, rd_burst_i, rd_pick_d,
+  output logic        rd_burst,
+  input  logic        rd_ready,
+  input  logic        rd_valid,
+  input  logic [63:0] rd_data,
+  input  logic        rd_last,
+  output logic        wr_req,
+  output logic [28:0] wr_addr,
+  output logic [63:0] wr_data,
+  output logic [7:0]  wr_be,
+  output logic        wr_burst,
+  output logic        wr_last,
+  input  logic        wr_ready,
+  output logic [1:0]  ret_n,
+  output logic [31:0] dbg_pc,
+  output logic [35:0] dbg_st,
+  output logic        trc_v,
+  output logic [31:0] trc_pc
+);
+  logic rst; assign rst = ~rst_n | ~man_rst_n;
+  // ---------------------------------------------------------------- the core
+  logic        i_rd_req, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
+  logic        dd_req, dd_single, dd_ready, dd_valid, dd_last; logic [31:0] dd_addr, dd_data;
+  logic        c_wr_req, c_wr_ready; logic [31:0] c_wr_addr, c_wr_data; logic [1:0] c_wr_size;
+  logic        c_ack; logic [11:0] expevt, intevt; logic [7:0] tra; logic [31:0] tea;
+  logic        c_unk;
+  logic        wb_we_u; logic [4:0] wb_wi_u; logic [31:0] wb_wd_u;
+`ifdef BU2_DBG
+  logic        d_ret, d_redir; logic [31:0] d_pc, d_rpc, d_pr0, d_snr, d_snw, d_a, d_b, d_u; logic [5:0] d_fl;
+`endif
+  bu2_core #(.RESET_PC(32'hA0000000), .RESET_MD(1'b1), .RESET_RB(1'b1), .RESET_BL(1'b1)) core (.clk, .rst,
+    .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_ready(i_rd_ready), .rd_valid(i_rd_valid), .rd_data, .rd_last(i_rd_last),
+    .wb_we(wb_we_u), .wb_wi(wb_wi_u), .wb_wd(wb_wd_u),
+    .dd_req, .dd_single, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
+    .wr_req(c_wr_req), .wr_addr(c_wr_addr), .wr_data(c_wr_data), .wr_size(c_wr_size), .wr_ready(c_wr_ready), .halt(1'b0),
+    .irq_req, .nmi_req, .irq_lvl, .irq_code, .irq_ack(c_ack), .u_unk_o(c_unk),
+    .o_expevt(expevt), .o_intevt(intevt), .o_tra(tra), .o_tea(tea)
+`ifdef BU2_DBG
+    , .dbg_ret(d_ret), .dbg_pc(d_pc), .dbg_redir(d_redir), .dbg_rpc(d_rpc), .dbg_pr0(d_pr0), .dbg_sn_r(d_snr), .dbg_sn_w(d_snw), .dbg_a(d_a), .dbg_b(d_b), .dbg_u(d_u), .dbg_fl(d_fl)
+`endif
+  );
+  assign irq_ack = c_ack; assign irq_ack_nmi = c_ack & nmi_req; assign sleeping = 1'b0;
+  // ---------------------------------------------------------------- on-chip registers of the P4 window
+  logic [31:0] ccr; logic [4:2] qacr0, qacr1;
+  wire  d_pg = (dd_addr[31:16] == 16'hFF00);                                       // 0xFF00xxxx: the on-chip registers of the core and of the cache block
+  wire  d_oc = (dd_addr[31:23] == 9'h1FF);                                         // 0xFF800000 and up: the peripherals (on the bus as 0x1F800000...)
+  wire  d_p4 = (dd_addr[31:29] == 3'b111);
+  wire  d_loc = dd_single & d_p4 & ~d_oc;                                          // answered here
+  logic [31:0] creg_rd;
+  always_comb begin
+    creg_rd = 32'd0;
+    if (d_pg) case (dd_addr[7:2])
+      6'h03: creg_rd = tea;
+      6'h07: creg_rd = ccr;
+      6'h08: creg_rd = {22'd0, tra, 2'b00};
+      6'h09: creg_rd = {20'd0, expevt};
+      6'h0A: creg_rd = {20'd0, intevt};
+      6'h0E: creg_rd = {27'd0, qacr0, 2'd0};
+      6'h0F: creg_rd = {27'd0, qacr1, 2'd0};
+      default: creg_rd = 32'd0;
+    endcase
+  end
+  // ---------------------------------------------------------------- read arbiter (as sh4_top)
+  logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid; logic [28:0] d_rd_addr;
+  assign d_rd_req   = dd_req & ~d_loc;
+  assign d_rd_addr  = dd_addr[28:0];
+  assign d_rd_burst = ~dd_single;
+  logic rd_busy, rd_own_i, grant_d, grant_i;
+  assign grant_d = !rd_busy && d_rd_req;
+  assign grant_i = !rd_busy && !d_rd_req && i_rd_req;
+  assign rd_req   = grant_d | grant_i;
+  assign rd_addr  = grant_d ? d_rd_addr : i_rd_addr;
+  assign rd_burst = grant_d ? d_rd_burst : 1'b1;
+  assign rd_addr_d = d_rd_addr; assign rd_addr_i = i_rd_addr; assign rd_burst_d = d_rd_burst; assign rd_burst_i = 1'b1; assign rd_pick_d = grant_d;
+  assign d_rd_ready = grant_d & rd_ready;
+  assign i_rd_ready = grant_i & rd_ready;
+  assign d_rd_valid = rd_valid & rd_busy & ~rd_own_i;
+  assign i_rd_valid = rd_valid & rd_busy &  rd_own_i;
+  assign i_rd_last  = rd_last;
+  logic d_single_q, d_half_q;                                        // the data side request in flight: a single word, which half of the 64-bit beat
+  always_ff @(posedge clk) begin
+    if (rst) rd_busy <= 1'b0;
+    else begin
+      if (rd_req && rd_ready) begin rd_busy <= 1'b1; rd_own_i <= grant_i; d_single_q <= dd_single; d_half_q <= dd_addr[2]; end
+      if (rd_valid && rd_last) rd_busy <= 1'b0;
+    end
+  end
+  // data side: 64-bit beats -> 32-bit words (low word first); local answers (one word, the clock after the request was accepted)
+  logic loc_p; logic [31:0] loc_d;
+  assign dd_ready = d_loc ? ~loc_p : d_rd_ready;
+  logic hi_p, hi_last; logic [31:0] hi_d;
+  always_ff @(posedge clk) begin
+    dd_valid <= 1'b0; dd_last <= 1'b0;
+    if (rst) begin loc_p <= 1'b0; hi_p <= 1'b0; end
+    else begin
+      loc_p <= dd_req & d_loc & ~loc_p;
+      if (loc_p) begin dd_valid <= 1'b1; dd_last <= 1'b1; dd_data <= loc_d; end
+      else if (d_rd_valid) begin
+        dd_valid <= 1'b1;
+        if (d_single_q) begin dd_data <= d_half_q ? rd_data[63:32] : rd_data[31:0]; dd_last <= 1'b1; end
+        else begin dd_data <= rd_data[31:0]; hi_p <= 1'b1; hi_d <= rd_data[63:32]; hi_last <= rd_last; end
+      end else if (hi_p) begin dd_valid <= 1'b1; dd_data <= hi_d; dd_last <= hi_last; hi_p <= 1'b0; end
+    end
+    if (dd_req & d_loc & ~loc_p) loc_d <= d_pg ? creg_rd : 32'd0;
+`ifdef VERILATOR
+    if (!rst && d_rd_valid && hi_p) $error("bu2_top: two beats of the data side closer than two clocks");
+`endif
+  end
+  // ---------------------------------------------------------------- write path: store queues, on-chip registers, bus
+  wire  w_pref = (c_wr_size == 2'd3);
+  wire  w_sq   = (c_wr_addr[31:26] == 6'b111000);
+  wire  w_pg   = (c_wr_addr[31:16] == 16'hFF00);
+  wire  w_oc   = (c_wr_addr[31:23] == 9'h1FF);
+  wire  w_p4   = (c_wr_addr[31:29] == 3'b111);
+  wire  w_loc  = w_p4 & ~w_oc;                                                      // consumed here (store queue, registers, dropped)
+  typedef enum logic [2:0] {SQ_IDLE, SQ_B0, SQ_B1, SQ_B2, SQ_B3} sq_t;
+  sq_t sq_st; logic sq_sel; logic [28:5] sq_dest;
+  wire  sq_busy = (sq_st != SQ_IDLE);
+  // store queue storage: two queues of eight words, written by byte
+  logic [31:0] sq_m [0:15];
+  wire [3:0] w_bem = (c_wr_size == 2'd0) ? (4'b0001 << c_wr_addr[1:0]) : (c_wr_size == 2'd1) ? (4'b0011 << c_wr_addr[1:0]) : 4'b1111;
+  wire [31:0] w_d32 = c_wr_data << (8 * c_wr_addr[1:0]);
+  wire  sq_wr = c_wr_req & w_sq & ~w_pref & ~sq_busy;
+  always_ff @(posedge clk) begin
+    if (sq_wr) for (int b = 0; b < 4; b++) if (w_bem[b]) sq_m[{c_wr_addr[5], c_wr_addr[4:2]}][8*b +: 8] <= w_d32[8*b +: 8];
+  end
+  wire  [1:0]  sq_k = (sq_st == SQ_B0) ? 2'd0 : (sq_st == SQ_B1) ? 2'd1 : (sq_st == SQ_B2) ? 2'd2 : 2'd3;
+  wire  [63:0] sq_beat = {sq_m[{sq_sel, sq_k, 1'b1}], sq_m[{sq_sel, sq_k, 1'b0}]};
+  wire  b_ok = ~sq_busy;                                                            // the plain write path is free
+  assign wr_req   = sq_busy ? 1'b1 : (c_wr_req & ~w_loc & ~w_pref);
+  assign wr_addr  = sq_busy ? {sq_dest, sq_k, 3'b000} : {c_wr_addr[28:3], 3'b000};
+  assign wr_data  = sq_busy ? sq_beat : {w_d32, w_d32};
+  assign wr_be    = sq_busy ? 8'hFF : ({4'b0000, w_bem} << (4 * c_wr_addr[2]));
+  assign wr_burst = sq_busy; assign wr_last = (sq_st == SQ_B3);
+  wire  pref_sq   = c_wr_req & w_pref & w_sq;
+  assign c_wr_ready = sq_busy ? 1'b0 : ((w_loc | w_pref) ? 1'b1 : wr_ready);
+  always_ff @(posedge clk) begin
+    if (rst) begin sq_st <= SQ_IDLE; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; end
+    else begin
+      if (c_wr_req & c_wr_ready & w_p4 & ~w_oc & ~w_pref & w_pg & (c_wr_size == 2'd2)) begin
+        case (c_wr_addr[7:2])
+          6'h07: ccr <= c_wr_data & ~32'h0000_0808;       // (CCR: the bits are kept; OCI / ICI read 0 and are pulses)
+          6'h0E: qacr0 <= c_wr_data[4:2];
+          6'h0F: qacr1 <= c_wr_data[4:2];
+          default: ;
+        endcase
+      end
+      case (sq_st)
+        SQ_IDLE: if (pref_sq) begin sq_sel <= c_wr_addr[5]; sq_dest <= {(c_wr_addr[5] ? qacr1 : qacr0), c_wr_addr[25:5]}; sq_st <= SQ_B0; end
+        SQ_B0: if (wr_ready) sq_st <= SQ_B1;
+        SQ_B1: if (wr_ready) sq_st <= SQ_B2;
+        SQ_B2: if (wr_ready) sq_st <= SQ_B3;
+        SQ_B3: if (wr_ready) sq_st <= SQ_IDLE;
+        default: sq_st <= SQ_IDLE;
+      endcase
+    end
+  end
+  // ---------------------------------------------------------------- observation
+  generate if (OBS) begin : g_obs
+`ifdef BU2_DBG
+    always_ff @(posedge clk) begin ret_n <= {1'b0, d_ret}; dbg_pc <= d_pc; dbg_st <= 36'd0; trc_v <= d_ret; trc_pc <= d_pc; end
+`else
+    assign ret_n = 2'd0; assign dbg_pc = 32'd0; assign dbg_st = 36'd0; assign trc_v = 1'b0; assign trc_pc = 32'd0;
+`endif
+  end else begin : g_noobs
+    assign ret_n = 2'd0; assign dbg_pc = 32'd0; assign dbg_st = 36'd0; assign trc_v = 1'b0; assign trc_pc = 32'd0;
+  end endgenerate
+endmodule

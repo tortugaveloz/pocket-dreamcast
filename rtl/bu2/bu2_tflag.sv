@@ -4,7 +4,7 @@
 // in the clock after the miss was seen, and a T write of a squashed micro-op must not happen).
 module bu2_tflag
   import bu2_pkg::*;
-#(parameter bit RESET_MD = 1'b1) (
+#(parameter bit RESET_MD = 1'b1, parameter bit RESET_RB = 1'b0, parameter bit RESET_BL = 1'b0) (
   input  logic        clk, rst,
   input  logic        x_wt, input logic [TSW-1:0] x_ts,           // the micro-op in X writes T / how (registered at the end of RR)
   input  logic        t_c, o_ax31, o_bx31, o_a31, o_a0, alo1,     // flags registered at the end of X
@@ -44,7 +44,7 @@ module bu2_tflag
     else begin wsr2 <= wsr1 & m2_wt; wsr3 <= wsr2; wcs2 <= wcs1 & m2_wt; wcs3 <= wcs2; wss2 <= wss1 & m2_wt; wss3 <= wss2; tk2 <= tk1 & m2_wt; tk3 <= tk2; ser2 <= ser1; ser3 <= ser2; end
     r_rbk <= rst ? 1'b0 : (md_n & rb_n);
     if (exc_set) begin r_md <= 1'b1; r_rb <= 1'b1; r_bl <= 1'b1; end
-    if (rst) begin r_md <= RESET_MD; r_rb <= 1'b0; r_bl <= 1'b0; r_fd <= 1'b0; r_im <= 4'hF; r_s <= 1'b0; end
+    if (rst) begin r_md <= RESET_MD; r_rb <= RESET_RB; r_bl <= RESET_BL; r_fd <= 1'b0; r_im <= 4'hF; r_s <= 1'b0; end
     else if (~sq & ~fv4) begin
       if (wsr3) begin r_md <= m4_data[30]; r_rb <= m4_data[29]; r_bl <= m4_data[28]; r_fd <= m4_data[15]; r_im <= m4_data[7:4]; r_s <= m4_data[1]; end
       if (wcs3) r_s <= 1'b0;

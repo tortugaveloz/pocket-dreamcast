@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
     if (!busy && top->rd_req && top->rd_ready) { busy = 1; beat = 0; baddr = top->rd_addr; wait = rlat; }
     { static int wdelay = 0; top->wr_ready = 0; if (top->wr_req) { if (wdelay > 0) wdelay--; else { top->wr_ready = 1; wdelay = wrlat ? rand() % (wrlat + 1) : 0; } }
       top->eval();
-      if (top->wr_req && top->wr_ready) { uint32_t a = top->wr_addr & (MEMSZ - 1); int n = 1 << top->wr_size; for (int i = 0; i < n; i++) mem[(a + i) & (MEMSZ - 1)] = (top->wr_data >> (8 * i)) & 0xff; printf("S %08x %d %08x\n", top->wr_addr, n, n >= 4 ? top->wr_data : (top->wr_data & ((1u << (8 * n)) - 1))); } }
+      if (top->wr_req && top->wr_ready && top->wr_size == 3) { printf("P %08x\n", top->wr_addr); } else if (top->wr_req && top->wr_ready) { uint32_t a = top->wr_addr & (MEMSZ - 1); int n = 1 << top->wr_size; for (int i = 0; i < n; i++) mem[(a + i) & (MEMSZ - 1)] = (top->wr_data >> (8 * i)) & 0xff; printf("S %08x %d %08x\n", top->wr_addr, n, n >= 4 ? top->wr_data : (top->wr_data & ((1u << (8 * n)) - 1))); } }
     if (getenv("CDBG")) printf("c%llu a=%x b=%x u=%x fl=%02x\n", (unsigned long long)cyc, top->dbg_a, top->dbg_b, top->dbg_u, top->dbg_fl);
     if (getenv("RDBG") && top->dbg_redir) printf("X redirect %08x\n", top->dbg_rpc);
     if (top->wb_we) printf("W %u %08x %u\n", (unsigned)top->wb_wi, top->wb_wd, (unsigned)top->dbg_sn_w);

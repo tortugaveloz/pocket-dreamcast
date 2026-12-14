@@ -110,7 +110,7 @@ module bu2_dc (
     // cache maintenance (OCBI / OCBP): when the line of the index is valid (tq[15], in M3) the micro-op raises an event in M4 (replay of itself, like a store that finds the write buffer full) and asks the
     // fill FSM to invalidate the tag of its index (no compare: a write-through cache holds no dirty data, dropping another line is harmless). The replay finds the entry invalid and passes. When the FSM is busy
     // the request is not accepted and the micro-op replays again, like a load that misses.
-    oc_ev <= m3_cop & tq[15] & ~sq;
+    oc_ev <= m3_cop & ~m3_sz[0] & tq[15] & ~sq;      // (size 3 = PREF: no invalidation)
     m2_uc <= m1_ld & ((m1_addr_in[31:29] == 3'b101) | (m1_addr_in[31:29] == 3'b111));          // (M2: the load is uncached)
     m3_uc <= m2_uc; m4_uc_q <= m3_uc & ~sq;
     m3_tm <= tok & ~(m3_uc & m3_tm) & (m2_addr[13:2] == tk_i);      // (the micro-op in M3 consumes the token at the end of this clock: the one behind it does not see it)
@@ -155,6 +155,6 @@ module bu2_dc (
     fill16_r <= (sg16_q[0] & dq[7]) | (sg16_q[1] & dq[15]) | (sg16_q[2] & dq[23]) | (sg16_q[3] & dq[31]);
   end
   always_ff @(posedge clk) begin
-    st_v <= m3_st & ~sq; st_cop <= m3_cop; st_addr <= m3_addr; st_data <= m3_wd; st_size <= m3_sz;
+    st_v <= m3_st & ~sq; st_cop <= m3_cop & ~m3_sz[0]; st_addr <= m3_addr; st_data <= m3_wd; st_size <= m3_sz;           // (st_cop: OCBI / OCBP write nothing to the bus; PREF (size 3) goes to the write buffer: the burst request of the store queues)
   end
 endmodule

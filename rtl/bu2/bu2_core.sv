@@ -2,14 +2,15 @@
 // No branches, no memory, no T bit yet: straight-line code of MOV #imm / MOV / ADD / SUB / AND / OR / XOR / NOT / NOP.
 module bu2_core
   import bu2_pkg::*;
-#(parameter int ISETB = 8, parameter logic [31:0] RESET_PC = 32'hA0000000, parameter bit RESET_MD = 1'b1) (
+#(parameter int ISETB = 8, parameter logic [31:0] RESET_PC = 32'hA0000000, parameter bit RESET_MD = 1'b1, parameter bit RESET_RB = 1'b0, parameter bit RESET_BL = 1'b0) (
   input  logic        clk, rst,
   output logic        rd_req, output logic [28:0] rd_addr, input logic rd_ready, rd_valid, input logic [63:0] rd_data, input logic rd_last,
   output logic        wb_we, output logic [4:0] wb_wi, output logic [31:0] wb_wd,
   output logic        dd_req, dd_single, output logic [31:0] dd_addr, input logic dd_ready, dd_valid, input logic [31:0] dd_data, input logic dd_last,        // data cache line fill bus (8 words)
   output logic        wr_req, output logic [31:0] wr_addr, wr_data, output logic [1:0] wr_size, input logic wr_ready, input logic halt,       // write bus; halt: simulation only (stop issuing) (write buffer)
   input  logic        irq_req, nmi_req, input logic [3:0] irq_lvl, input logic [11:0] irq_code, output logic irq_ack,       // interrupts (level, INTEVT code): taken at an instruction boundary when SR.BL = 0 and level > IMASK (NMI: always)
-  output logic        u_unk_o
+  output logic        u_unk_o,
+  output logic [11:0] o_expevt, o_intevt, output logic [7:0] o_tra, output logic [31:0] o_tea       // the exception registers of the P4 window (read by the bus side)
 `ifdef BU2_DBG
   , output logic dbg_ret, output logic [31:0] dbg_pc, output logic dbg_redir, output logic [31:0] dbg_rpc, dbg_pr0, output logic [31:0] dbg_sn_r, dbg_sn_w, output logic [31:0] dbg_a, dbg_b, dbg_u, output logic [5:0] dbg_fl
 `endif
@@ -32,7 +33,7 @@ module bu2_core
   logic sr_q, sr_m, x_qs, flush_dec, sr_rbk, sr_md, sr_fd, sr_bl, sr_s, m4_ser, m3_ser, m4_fv, u_flt, u_trap, u_nsl; logic [2:0] m4_fc; logic ae_r, ae_w, irq_ok; logic [31:0] tea, vec6_q; logic [11:0] intevt; logic [7:0] m4_t8; logic [31:0] vec_q, m4_rpc2_c, inj_val, m4_rpc; logic [4:0] inj_idx; logic [31:0] vbr_q; logic [3:0] sr_im; logic [31:0] sr_img;
   bu2_rr rr (.inj_we, .inj_wi, .inj_wd, .u_pt, .u_pk, .u_brf, .ptq_hd, .ptq_pop_o(ptq_pop), .bt_kind_o(bt_kind), .u_spec, .br_ev, .m4_wdq, .bt_we_o(bt_we), .bt_v_o(bt_v), .bt_pc_o(bt_pc), .bt_tgt_o(bt_tgt), .irq_ok, .vec6_q, .ae_r, .ae_w, .opa_o, .opb_o, .opa_h, .opa_p, .opb_p, .sr_img, .m4_ser, .m3_ser, .u_flt, .u_trap, .u_nsl, .vec_q, .m4_fv, .m4_fc, .u_imm8(u_imm[7:0]), .m4_t8, .m4_rpc2_o(m4_rpc2_c), .sr_q, .sr_m, .x_qs, .mul_lo, .mul_hi, .mul_sl, .mul_sh, .sqr(miss_c[4]), .sqv(miss_c[5]), .sqb(miss_c[6]), .halt, .x_ia, .x_ib, .ldc_i(ldc_o[1]), .hit_i(hit_o), .sq, .sqp(miss_c[3:0]), .sqx, .u_pc(rc_pc), .m4_rpc_o(m4_rpc), .seq_nx(seq_nxo), .u_uc, .u_st, .u_sz, .u_rc, .x_st, .x_sz, .opc, .clk, .rst(rst_c[2]), .flush_dec, .redir_vv, .redir_pc, .u_br, .u_bt, .u_bf, .u_dly, .u_wpr, .u_ind, .u_rts, .u_tgt, .u_pc4, .stall_q, .stall_c, .u_v, .u_ua, .u_ub, .u_w0, .u_bimm, .u_n6, .u_n5, .u_n4, .u_s5, .u_s4, .u_s3, .u_s2, .u_s1, .u_ld, .u_pcimm, .u_sec, .u_wt, .u_ts, .d_w0_o(d_w0), .d_wt_o(d_wt), .d_ld_o(d_ld), .x_w0_o(x_w0), .x_ld_o(x_ld), .x_w0i_o(x_w0i), .m1_w0_o(m1_w0), .m1_ld_o(m1_ldf), .m1_w0i_o(m1_w0i), .x_ldv, .d_st_o(d_st), .m2_w0_o(m2_w0), .m2_w0i_o(m2_w0i), .m3_r_o, .m4_nx, .fill8_r, .fill16_r, .d_w0i_o(d_w0i), .sr_t, .sr_tb, .x_wt, .x_ts, .u_ra, .u_rb, .u_w0i, .u_imm, .u_xc, .m1_s, .m1_o, .m1_h, .m1_p, .m1_sb, .m1_ob, .m1_hb, .m1_pb, .m1_add, .m1_r, .x_v, .opa, .opb, .x_cin, .x_xc, .wb_we, .wb_wi, .wb_wd, .wb_vbr, .m4_wd, .u_n2, .u_inh, .u_cws, .u_cwl, .u_sa, .u_sb, .u_sc, .d_ws_o(d_ws), .d_wl_o(d_wl), .x_ws_o(x_ws), .x_wl_o(x_wl), .m1_ws_o(m1_ws), .m1_wl_o(m1_wl), .m2_ws_o(m2_ws), .m2_wl_o(m2_wl));
   logic x_wt, m1_wt, m2_wt, m3_wt; logic [bu2_pkg::TSW-1:0] x_ts;
-  bu2_tflag #(.RESET_MD(RESET_MD)) tf (.fv4(m4_fv), .exc_set(exc_ev),.m4_data(m4_wd), .rbk(sr_rbk), .md(sr_md), .fd(sr_fd), .bl(sr_bl), .s_o(sr_s), .imask(sr_im), .sr_img, .m4_ser, .m3_ser, .x_qs, .sr_q, .sr_m, .clk, .rst(rst_c[3]), .x_wt, .x_ts, .t_c, .o_ax31, .o_bx31, .o_a31, .o_a0, .alo1, .eqb, .tstb, .azb, .s31(m1_s[31]), .sr_t, .sr_tb, .sq(sqk[1]), .m1_wt_o(m1_wt), .m2_wt_o(m2_wt), .m3_wt_o(m3_wt));
+  bu2_tflag #(.RESET_MD(RESET_MD), .RESET_RB(RESET_RB), .RESET_BL(RESET_BL)) tf (.fv4(m4_fv), .exc_set(exc_ev),.m4_data(m4_wd), .rbk(sr_rbk), .md(sr_md), .fd(sr_fd), .bl(sr_bl), .s_o(sr_s), .imask(sr_im), .sr_img, .m4_ser, .m3_ser, .x_qs, .sr_q, .sr_m, .clk, .rst(rst_c[3]), .x_wt, .x_ts, .t_c, .o_ax31, .o_bx31, .o_a31, .o_a0, .alo1, .eqb, .tstb, .azb, .s31(m1_s[31]), .sr_t, .sr_tb, .sq(sqk[1]), .m1_wt_o(m1_wt), .m2_wt_o(m2_wt), .m3_wt_o(m3_wt));
   bu2_x  alu (.sr_img, .clk, .a(opa), .b(opb), .ao(opa_o), .bo(opb_o), .ah(opa_h), .ap(opa_p), .bp(opb_p), .cin(x_cin), .t_in(sr_t), .xc(x_xc), .res_s(m1_s), .res_o(m1_o), .res_h(m1_h), .res_p(m1_p), .res_sb(m1_sb), .res_ob(m1_ob), .res_hb(m1_hb), .res_pb(m1_pb), .*);
   // loads: the data cache (bu2_dc): index adders on the operand registers of X, the aligned word is merged into the result pipeline in M3 (write at the end of M4)
   logic fill8_r, fill16_r, m4_st_o;
@@ -55,13 +56,14 @@ module bu2_core
     exc_q <= exc_ev;
     if (wb_vbr) vbr_q <= wb_wd;
     if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd3) tra <= m4_t8; if (m4_fc[2] && m4_fc != 3'd6) tea <= m4_addr; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; spc_cap <= (m4_fc == 3'd3) ? m4_rpc2_c : m4_rpc; ssr_cap <= sr_img; end
-    if (rst_c[0]) begin vbr_q <= 32'd0; inj_c <= 4'd0; end
+    if (rst_c[0]) begin vbr_q <= 32'd0; inj_c <= 4'd0; expevt <= 12'h020; end
     else begin
       if (exc_q) inj_c <= 4'd8; else if (inj_c != 4'd0) inj_c <= inj_c - 4'd1;       // (SPC and SSR are written into the register file by the exception FSM when the pipeline is drained: no micro-ops are injected)
     end
     inj_s3 <= (inj_c == 4'd4) & ~exc_q & ~rst_c[0]; inj_s2 <= inj_s3 & ~exc_q & ~rst_c[0];           // (inj_c == 3 / == 2 as registers: the counter is deterministic)
     inj_we <= inj_s3 | inj_s2; inj_wi <= inj_s3 ? 5'd30 : 5'd29; inj_wd <= inj_s3 ? spc_cap : ssr_cap;
   end
+  assign o_expevt = expevt; assign o_intevt = intevt; assign o_tra = tra; assign o_tea = tea;
   wire st_rep = st_v & wb_full & ~sqk[0];                                                 // a store of M4 finds the write buffer full: replayed like a missing load
   (* keep *) wire [6:0] miss_d;                        // one private cone per copy (see bu2_rr: sc_d): a load that missed (ldc & ~hit) or another event (store replay, SR write, fault), not in the kill window
   wire eo = (st_v & wb_full) | m4_ser | m4_fv | br_ev | oc_ev;
