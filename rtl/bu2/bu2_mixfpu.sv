@@ -18,8 +18,10 @@ module bu2_mixfpu #(parameter int FIPR_SER = 1) (
   // ---------------------------------------------------------------- 200 MHz side
   logic req_t, ack_t_s, ack_t_q; logic [15:0] h_ir; logic [31:0] h_d;
   logic swack_t, swdn_t_s; logic fxh_t_s, fxh_t_q; logic [31:0] fxd_s; logic rst2_s;
+  logic swh_s, fpe_s; logic [31:0] swd_s;
   logic ack_t, swdn_t, fxh_t; logic [31:0] fxd; logic sw_have_f; logic [31:0] sw_data_f; logic fpe_f;
   always_ff @(posedge clk) begin
+    swh_s <= sw_have_f; swd_s <= sw_data_f; fpe_s <= fpe_f;
     ack_t_s <= ack_t; swdn_t_s <= swdn_t; fxh_t_s <= fxh_t; fxh_t_q <= fxh_t_s; fxd_s <= fxd;
     if (rst) begin req_t <= 1'b0; swack_t <= 1'b0; fxh_t_q <= 1'b0; end
     else begin
@@ -29,11 +31,11 @@ module bu2_mixfpu #(parameter int FIPR_SER = 1) (
   end
   assign cw_ready = (req_t == ack_t_s) & ~rst;
   wire   sw_wait = (swack_t != swdn_t_s);                                           // an ack is on its way to the 100 MHz side
-  assign sw_have = sw_have_f & ~sw_wait;
-  assign sw_data = sw_data_f;
+  assign sw_have = swh_s & ~sw_wait;
+  assign sw_data = swd_s;
   assign fx_have = (fxh_t_s != fxh_t_q);
   assign fx_data = fxd_s;
-  assign fpe_v   = fpe_f;
+  assign fpe_v   = fpe_s;
   // ---------------------------------------------------------------- 100 MHz side
   logic rst2; logic swack_s, swack_q; logic sw_v_s, fx_v_s; logic [7:0] swi_s; logic [15:0] fxi_s; logic req_t_s;
   logic sw_done_f, fx_blk;

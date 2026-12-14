@@ -14,6 +14,7 @@ module bu2_fpw #(parameter int FIPR_SER = 1, parameter bit FP2 = 1'b0) (
 );
   import sh4_pkg::*;
   import sh4_fp_pkg::*;
+  uop_t cu;
   // ---------------------------------------------------------------- command FIFO
   localparam int FD = 8;
   logic [15:0] q_ir [0:FD-1]; logic [31:0] q_d [0:FD-1]; logic [3:0] q_n; logic [2:0] q_w, q_r;
@@ -66,7 +67,7 @@ module bu2_fpw #(parameter int FIPR_SER = 1, parameter bit FP2 = 1'b0) (
   wire  is_lds = (h_ir[15:12] == 4'h4);                              // LDS Rm,FPUL / FPSCR and the .L forms: write the control register with h_d
   wire  fm_ld  = is_f & ((fir[3:0] == 4'h6) | (fir[3:0] == 4'h8) | (fir[3:0] == 4'h9));
   wire  fm_rr  = is_f & (fir[3:0] == 4'hC);
-  logic [4:0] fn_e, fm_e; uop_t cu;
+  logic [4:0] fn_e, fm_e;
   always_comb begin
     cu = up_d; fn_e = up_d.fn; fm_e = up_d.fm;
     if (fm_ld & a_sz) fn_e = {fir[8], fir[11:9], 1'b0} | {4'd0, hi_w};

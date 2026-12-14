@@ -8,7 +8,7 @@ export VERILATOR_ROOT ?= $(HOME)/local/usr/share/verilator
 FIPR_SER ?= 0
 TA_INTERIM ?= 0
 VID_LONG ?= 0                            # 1: the read-out asks for 32-beat reads (the Pocket's setting)
-B = build$(if $(filter 1,$(FIPR_SER)),_s1,)$(if $(filter 1,$(TA_INTERIM)),_i,)
+B = build$(if $(filter 1,$(FIPR_SER)),_s1,)$(if $(filter 1,$(TA_INTERIM)),_i,)$(if $(filter 1,$(CPU200)),_c200,)
 CPU = ../../rtl/sh4_pkg.sv ../../rtl/sh4_fp_pkg.sv ../../rtl/sh4_decode.sv ../../rtl/sh4_alu.sv ../../rtl/sh4_mul.sv \
       ../../rtl/sh4_regfile.sv ../../rtl/sh4_fwd.sv ../../rtl/sh4_fpu_fma.sv ../../rtl/sh4_fpu_divsqrt.sv \
       ../../rtl/sh4_fpu_misc.sv ../../rtl/sh4_fpu_dot.sv ../../rtl/sh4_fpu_trigrom.sv ../../rtl/sh4_fpu_trig.sv ../../rtl/sh4_fpu_trigrom.sv ../../rtl/sh4_fpu_trig.sv ../../rtl/sh4_fpu.sv ../../rtl/sh4_core.sv ../../rtl/sh4_mem.sv \
@@ -18,9 +18,13 @@ GPU = ../../rtl/gpu/gpu_spg.sv ../../rtl/gpu/gpu_fbread.sv ../../rtl/gpu/gpu_vid
       ../../rtl/gpu/tsp_front.sv ../../rtl/gpu/gpu_top.sv
 AICA = ../../rtl/aica/aica_ram.sv ../../rtl/aica/aica_sdpram.sv ../../rtl/aica/arm7_core.sv ../../rtl/aica/aica_reg.sv \
        ../../rtl/aica/aica_chan.sv ../../rtl/aica/aica_dsp.sv ../../rtl/aica/aica_mix.sv ../../rtl/aica/aica_cdmix.sv ../../rtl/aica/aica_top.sv
+CPU += $(if $(filter 1,$(CPU200)),$(B200),)
 SOC = ../../rtl/soc/dc_sb.sv ../../rtl/soc/dc_vram_arb.sv ../../rtl/soc/dc_top.sv
+# CPU200=1: the incremental 200 MHz CPU (rtl/bu2 + rtl/fp2, bu2_top) in place of sh4_top, on the one clock of the testbench (functional integration)
+CPU200 ?= 0
+B200 = ../../rtl/bu2/bu2_pkg.sv ../../rtl/bu2/bu2_ram.sv ../../rtl/bu2/bu2_ifq.sv ../../rtl/bu2/bu2_dec0.sv ../../rtl/bu2/bu2_decw.sv ../../rtl/bu2/bu2_rf.sv ../../rtl/bu2/bu2_rr.sv ../../rtl/bu2/bu2_tflag.sv ../../rtl/bu2/bu2_dc.sv ../../rtl/bu2/bu2_dfill.sv ../../rtl/bu2/bu2_wb.sv ../../rtl/bu2/bu2_mulu.sv ../../rtl/bu2/bu2_shd.sv ../../rtl/bu2/bu2_x.sv ../../rtl/bu2/bu2_core.sv ../../rtl/bu2/bu2_fpw.sv ../../rtl/bu2/bu2_mixfpu.sv ../../rtl/bu2/bu2_top.sv ../../rtl/fp2/fp2_pkg.sv ../../rtl/fp2/fp2_fma.sv ../../rtl/fp2/fp2_misc.sv ../../rtl/fp2/fp2_divsqrt.sv ../../rtl/fp2/fp2_trig.sv ../../rtl/fp2/fp2_vseq.sv ../../rtl/fp2/fp2_fpu.sv ../../rtl/fp2/fp2_cop.sv
 VEXTRA ?=
-VFLAGS = -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../gpu $(VEXTRA)
+VFLAGS = $(if $(filter 1,$(CPU200)),-DCPU200BU,) -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../gpu $(VEXTRA)
 
 all: $(B)/Vdc_top
 $(B)/Vdc_top: $(CPU) $(GPU) $(AICA) $(SOC) tb_soc.cpp ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h
