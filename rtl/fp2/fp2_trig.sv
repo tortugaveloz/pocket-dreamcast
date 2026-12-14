@@ -9,7 +9,7 @@ module fp2_trig (
     input  logic        start,                  // one clock, with fpul stable from then until done
     input  logic [15:0] angle,                  // FPUL[15:0]
     output logic        fma_v,                  // a multiply-add for the FMA unit: a * b + c (registered)
-    output logic [31:0] fma_a, fma_b, fma_c,
+    output logic [31:0] fma_a, fma_b, fma_c,        // (fma_c: the OR of two registers)
     input  logic        fma_ov,
     input  logic [31:0] fma_res,
     output logic        done,                   // one clock: o_sin and o_cos are valid (registers)
@@ -23,12 +23,12 @@ module fp2_trig (
     endfunction
     function automatic logic [31:0] neg(input logic [31:0] x); neg = {~x[31], x[30:0]}; endfunction
     // one-hot state
-    logic tI, tR, tR2, tR3, tA, tB, tWA, tWB, tIB, tF;
+    logic tI, tR, tR2, tR3, tR4, tA, tB, tWA, tWB, tIB, tF;
     logic [1:0]  ph;                            // the phase whose results are awaited: 0 u, 1 v, 2 the sine and cosine
     logic [1:0]  qd;
     logic [31:0] ra, rb;                        // the results of the phase
     logic [31:0] sac, cac, nhs, nhc;            // the table's sa / ca copied (T_R2), then -sa / 2 and -ca / 2 (T_R3)
-    logic        saz, caz;                      // their exponents are zero
+    logic        saz, caz; logic [7:0] sde, cde;  // their exponents are zero; the exponents minus one
     // stage 1: the selects of the operands of the multiply-add issued in this clock (the decision of the original unit)
     wire  wb_go = tWB & fma_ov & (ph != 2'd2);
     logic s_v, sb_n6, sb_s6, sb_ra, sb_rb, sc_hs, sc_hc, sc_ca, sc_sa, sc_nsa;
@@ -41,10 +41,12 @@ module fp2_trig (
         sc_nsa <= tIB & (ph == 2'd1);
     end
     // stage 2: the operands (an AND-OR of registers)
+    logic [31:0] fma_c1, fma_c2; assign fma_c = fma_c1 | fma_c2;
     always_ff @(posedge clk) begin
         fma_v <= s_v & ~rst; fma_a <= rh;
         fma_b <= ({32{sb_n6}} & nca6) | ({32{sb_s6}} & sa6) | ({32{sb_ra}} & ra) | ({32{sb_rb}} & rb);
-        fma_c <= ({32{sc_hs}} & nhs) | ({32{sc_hc}} & nhc) | ({32{sc_ca}} & cac) | ({32{sc_sa}} & sac) | ({32{sc_nsa}} & {~sac[31], sac[30:0]});
+        fma_c1 <= ({32{sc_hs}} & nhs) | ({32{sc_hc}} & nhc) | ({32{sc_ca}} & cac);
+        fma_c2 <= ({32{sc_sa}} & sac) | ({32{sc_nsa}} & {~sac[31], sac[30:0]});
     end
     // the sine and cosine of the quadrant (registered at T_FIN: the last results are in ra / rb)
     always_ff @(posedge clk) begin
@@ -58,7 +60,8 @@ module fp2_trig (
     always_ff @(posedge clk) begin
         done <= tF & ~rst;
         if (tR2) begin sac <= sa; cac <= ca; saz <= (sa[30:23] == 8'd0); caz <= (ca[30:23] == 8'd0); end
-        if (tR3) begin nhs <= saz ? 32'd0 : {~sac[31], sac[30:23] - 8'd1, sac[22:0]}; nhc <= caz ? 32'd0 : {~cac[31], cac[30:23] - 8'd1, cac[22:0]}; end
+        if (tR3) begin sde <= sac[30:23] - 8'd1; cde <= cac[30:23] - 8'd1; end
+        if (tR4) begin nhs <= saz ? 32'd0 : {~sac[31], sde, sac[22:0]}; nhc <= caz ? 32'd0 : {~cac[31], cde, cac[22:0]}; end
         if (tI & start) begin qd <= angle[15:14]; ph <= 2'd0; end
         if (tWA & fma_ov) ra <= fma_res;
         if (tWB & fma_ov) begin rb <= fma_res; if (ph != 2'd2) ph <= ph + 2'd1; end
@@ -66,7 +69,8 @@ module fp2_trig (
         tR  <= tI & start & ~rst;
         tR2 <= tR & ~rst;
         tR3 <= tR2 & ~rst;
-        tA  <= tR3 & ~rst;
+        tR4 <= tR3 & ~rst;
+        tA  <= tR4 & ~rst;
         tB  <= tA & ~rst;
         tWA <= ((tB | tIB) | (tWA & ~fma_ov)) & ~rst;
         tWB <= ((tWA & fma_ov) | (tWB & ~fma_ov)) & ~rst;

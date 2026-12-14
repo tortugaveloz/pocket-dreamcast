@@ -47,7 +47,8 @@ module fp2_fpu #(
   input  logic        kill,           // the micro-op in E is being flushed (exception, replay): ignore this cycle's 'go'
   input  logic [1:0]  g_cls, g_kind, g_fmaop,   // the micro-op in E: class (0 exclusive, 1 quick, 2 pipelined), unit (1 FMA, 2 FLOAT / FTRC), FMA operation: registered at issue
   input  logic        g_ftrc,
-  input  logic        g_x, g_sf, g_sm,   // registered at issue: exclusive FP micro-op in E (qr holds), pipelined FMA-unit op, pipelined FLOAT / FTRC op
+  input  logic        g_x, g_xc, g_xm,       // (g_x: the clock enable of qr; g_xc, g_xm: copies of it for the other operand registers)
+  input  logic        g_sf, g_sm,   // registered at issue: exclusive FP micro-op in E (qr holds), pipelined FMA-unit op, pipelined FLOAT / FTRC op
   input  logic        g_ov,              // registered at issue: FP load / FLDI0 / FLDI1 in E (sh4_pkg ibe_t f_ov)
   output logic        pser_o,         // arithmetic cannot overlap (PR = 1 or exceptions possible): the issue stage decides the class with it
   input  logic        kill_rp,        // ... a cache-miss replay (kill is an exception or a replay): the load that missed is the micro-op that was issued three clocks ago
@@ -262,8 +263,9 @@ module fp2_fpu #(
     else            cv2f = {c[34], ~c[30], c[29:23], c[22:0]};
   endfunction
   always_ff @(posedge clk) begin
-    if (!g_x) for (int i = 0; i < 4; i++) begin qr[i] <= q[i]; qc[i] <= q[i]; end
-    if (!g_x) begin cm_al <= pr_cm ? q[1] : 32'd0; cm_bh <= pr_cm ? q[2] : q[1]; cm_bl <= pr_cm ? q[3] : 32'd0; end                       // (held while an exclusive operation is in E; a flushed one holds it a clock too many: harmless)
+    if (!g_x) for (int i = 0; i < 4; i++) qr[i] <= q[i];
+    if (!g_xc) for (int i = 0; i < 4; i++) qc[i] <= q[i];
+    if (!g_xm) begin cm_al <= pr_cm ? q[1] : 32'd0; cm_bh <= pr_cm ? q[2] : q[1]; cm_bl <= pr_cm ? q[3] : 32'd0; end                       // (held while an exclusive operation is in E; a flushed one holds it a clock too many: harmless)
     cv1n <= cv1f({qc[0], qc[1]}); cv1m <= cv1f({qc[2], qc[3]});
     cvn <= cv2f(cv1n); cvm <= cv2f(cv1m);
     if (oh[S_CVB]) begin qr[0] <= cvn; qr[1] <= cvm; end
@@ -451,11 +453,9 @@ module fp2_fpu #(
   logic p_cond; always_ff @(posedge clk) begin p_cond <= i_wn & (i_cq | (i_cp & ~pser)); p_set_c <= p_cond ? (32'd1 << i_phn) : 32'd0; end   // (two steps: the issue register is stable for two clocks before an issue's bookkeeping)
   assign p_set  = p_set_c;
   logic dw_v, dg_v; logic [4:0] dw_i, dg_i;                                  // the scoreboard entry falls when the (registered) write lands
-  logic [31:0] dw_m, ldw_m, qw_m, ftm_q, mtm_q;                                                        // (the landing write's register as a one-hot mask, registered)
   always_ff @(posedge clk) begin dw_v <= (ldw_v | qw_v | p_wr) & ~rst; dw_i <= ldw_v ? ldw_i : qw_v ? qw_i : p_wi; dg_v <= bg_wr & ~rst; dg_i <= bg_wi;
-    dw_m <= ({32{ldw_v}} & ldw_m) | ({32{qw_v}} & qw_m) | ({32{p_fv}} & ftm_q) | ({32{p_mv & ~p_fv}} & mtm_q);
-    ldw_m <= 32'd1 << phys(ld_fn, fr); qw_m <= 32'd1 << phys(g_fn, fr); ftm_q <= 32'd1 << ft_i[FMA_LAT-2]; mtm_q <= 32'd1 << mt_i[MISC_LAT-2]; end
-  assign p_hold = pend & ~dw_m & ~({32{dg_v}} & (32'd1 << dg_i)) & ~clr_k;
+  end
+  assign p_hold = pend & ~({32{dw_v}} & (32'd1 << dw_i)) & ~({32{dg_v}} & (32'd1 << dg_i)) & ~clr_k;    // (the landing write's register: its index is a register, the decode is the last level)
   always_comb begin
     clr_k = 32'd0;
     clr_k = ({32{c1}} & s1m) | ({32{c2}} & s2m) | ({32{c3}} & s3m);

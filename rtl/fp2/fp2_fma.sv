@@ -7,7 +7,7 @@
 //   R8  larger / smaller operand                             R9..R11  align the smaller (coarse, fine, sticky)
 //   R12..R13  add / subtract (two chunks)                    R14..R18  leading zeros, normalise (the accumulator leaves here)
 //   R19..R22  round, increment, overflow / underflow, pack, special results
-// FMA_CD: the clocks between two steps of one inner product (R5 .. R18) = 14; FMA_LAT = 23 (R0 .. R22).
+// FMA_CD: the clocks between two steps of one inner product (R5 .. R18) = 14; FMA_LAT = 24 (R0, R0b, R1 .. R22).
 
 
 module fp2_fma
@@ -31,15 +31,24 @@ module fp2_fma
   // ---------------------------------------------------------------- R0: the inputs registered (the operand multiplexers of the controller end here)
   logic r0_v, r0_rm, r0_dn; logic [1:0] r0_op, r0_chain; logic [31:0] r0_a, r0_b, r0_c;
   always_ff @(posedge clk) begin r0_v <= in_v & ~rst; r0_op <= in_op; r0_chain <= in_chain; r0_a <= in_a; r0_b <= in_b; r0_c <= in_c; r0_rm <= in_rm; r0_dn <= in_dn; end
-  // ---------------------------------------------------------------- R1: operand selection
-  logic        v1, rm1, dn1, hc1; logic [1:0] ch1; logic [31:0] pa1, pb1, cc1;
+  // ---------------------------------------------------------------- R0b: the class flags of the three operands ({e == 0, e == 255, f == 0, f[22]}), the operands passed on
+  function automatic logic [3:0] flg(input logic [31:0] x);
+    flg = {x[30:23] == 8'h00, x[30:23] == 8'hFF, x[22:0] == 23'd0, x[22]};
+  endfunction
+  logic        r0b_v, r0b_rm, r0b_dn; logic [1:0] r0b_op, r0b_chain; logic [31:0] r0b_a, r0b_b, r0b_c; logic [3:0] f0b_a, f0b_b, f0b_c;
   always_ff @(posedge clk) begin
-    v1 <= r0_v & ~rst; ch1 <= r0_chain; rm1 <= r0_rm; dn1 <= r0_dn;
-    pa1 <= r0_a; pb1 <= r0_b; cc1 <= r0_c; hc1 <= 1'b1;
-    if (r0_chain != 2'd0) hc1 <= 1'b0;
-    else case (r0_op)
-      2'd0:    begin pa1 <= r0_b;                    pb1 <= 32'h3F800000; cc1 <= r0_a; end
-      2'd1:    begin pa1 <= {~r0_b[31], r0_b[30:0]}; pb1 <= 32'h3F800000; cc1 <= r0_a; end
+    r0b_v <= r0_v & ~rst; r0b_op <= r0_op; r0b_chain <= r0_chain; r0b_rm <= r0_rm; r0b_dn <= r0_dn; r0b_a <= r0_a; r0b_b <= r0_b; r0b_c <= r0_c;
+    f0b_a <= flg(r0_a); f0b_b <= flg(r0_b); f0b_c <= flg(r0_c);
+  end
+  // ---------------------------------------------------------------- R1: operand selection
+  logic        v1, rm1, dn1, hc1; logic [1:0] ch1; logic [31:0] pa1, pb1, cc1; logic [3:0] fa1, fb1, fc1;
+  always_ff @(posedge clk) begin
+    v1 <= r0b_v & ~rst; ch1 <= r0b_chain; rm1 <= r0b_rm; dn1 <= r0b_dn;
+    pa1 <= r0b_a; pb1 <= r0b_b; cc1 <= r0b_c; hc1 <= 1'b1; fa1 <= f0b_a; fb1 <= f0b_b; fc1 <= f0b_c;
+    if (r0b_chain != 2'd0) hc1 <= 1'b0;
+    else case (r0b_op)
+      2'd0:    begin pa1 <= r0b_b;                     pb1 <= 32'h3F800000; cc1 <= r0b_a; fa1 <= f0b_b; fb1 <= 4'b0010; fc1 <= f0b_a; end
+      2'd1:    begin pa1 <= {~r0b_b[31], r0b_b[30:0]}; pb1 <= 32'h3F800000; cc1 <= r0b_a; fa1 <= f0b_b; fb1 <= 4'b0010; fc1 <= f0b_a; end
       2'd2:    hc1 <= 1'b0;
       default: ;
     endcase
@@ -49,14 +58,12 @@ module fp2_fma
   always_ff @(posedge clk) begin
     v2 <= v1 & ~rst; ch2 <= ch1; rm2 <= rm1; dn2 <= dn1; hc2 <= hc1;
     sp2 <= pa1[31] ^ pb1[31]; sc2 <= cc1[31];
-    fa2 <= {pa1[30:23] == 8'h00, pa1[30:23] == 8'hFF, pa1[22:0] == 23'd0, pa1[22]};
-    fb2 <= {pb1[30:23] == 8'h00, pb1[30:23] == 8'hFF, pb1[22:0] == 23'd0, pb1[22]};
-    fc2 <= {cc1[30:23] == 8'h00, cc1[30:23] == 8'hFF, cc1[22:0] == 23'd0, cc1[22]};
+    fa2 <= fa1; fb2 <= fb1; fc2 <= fc1;
     ep2 <= {2'b00, pa1[30:23]} + {2'b00, pb1[30:23]} - 10'd127;
     ec2 <= cc1[30:23];
-    ma2 <= (pa1[30:23] == 8'd0) ? 24'd0 : {1'b1, pa1[22:0]};
-    mb2 <= (pb1[30:23] == 8'd0) ? 24'd0 : {1'b1, pb1[22:0]};
-    mc2 <= (~hc1 || cc1[30:23] == 8'd0) ? 24'd0 : {1'b1, cc1[22:0]};
+    ma2 <= fa1[3] ? 24'd0 : {1'b1, pa1[22:0]};
+    mb2 <= fb1[3] ? 24'd0 : {1'b1, pb1[22:0]};
+    mc2 <= (~hc1 || fc1[3]) ? 24'd0 : {1'b1, cc1[22:0]};
   end
   // ---------------------------------------------------------------- R3: kinds, product (first register of the DSP block)
   function automatic logic [2:0] kind_f(input logic [3:0] f, input logic dn);    // sh4_fp_pkg::kind from the flags {e0, e255, f0, f22}
