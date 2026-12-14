@@ -48,7 +48,7 @@ module bu2_top #(
   output logic        trc_v,
   output logic [31:0] trc_pc
 );
-  logic rst; assign rst = ~rst_n | ~man_rst_n;
+  logic rst = 1'b1; always_ff @(posedge clk) rst <= ~rst_n | ~man_rst_n;                    // (the reset is a register: the resets of the sources are combined and registered once)
   // ---------------------------------------------------------------- the core
   logic        i_rd_req, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
   logic        dd_req, dd_single, dd_ready, dd_valid, dd_last; logic [31:0] dd_addr, dd_data;
@@ -165,13 +165,14 @@ module bu2_top #(
   assign d_rd_burst = ~dq_single;
   logic rd_busy, rd_own_i, grant_d, grant_i;
   assign grant_d = !rd_busy && d_rd_req;
-  assign grant_i = !rd_busy && !d_rd_req && i_rd_req;
+  logic ia_v; logic [28:0] ia_addr;                                                  // the instruction side's request: one register stage too (the core sees `ready` as a register)
+  assign grant_i = !rd_busy && !d_rd_req && ia_v;
   assign rd_req   = grant_d | grant_i;
-  assign rd_addr  = grant_d ? d_rd_addr : i_rd_addr;
+  assign rd_addr  = grant_d ? d_rd_addr : ia_addr;
   assign rd_burst = grant_d ? d_rd_burst : 1'b1;
-  assign rd_addr_d = d_rd_addr; assign rd_addr_i = i_rd_addr; assign rd_burst_d = d_rd_burst; assign rd_burst_i = 1'b1; assign rd_pick_d = grant_d;
+  assign rd_addr_d = d_rd_addr; assign rd_addr_i = ia_addr; assign rd_burst_d = d_rd_burst; assign rd_burst_i = 1'b1; assign rd_pick_d = grant_d;
   assign d_rd_ready = grant_d & rd_ready;
-  assign i_rd_ready = grant_i & rd_ready;
+  assign i_rd_ready = ~ia_v;
   assign d_rd_valid = rd_valid & rd_busy & ~rd_own_i;
   assign i_rd_valid = rd_valid & rd_busy &  rd_own_i;
   assign i_rd_last  = rd_last;
@@ -180,13 +181,15 @@ module bu2_top #(
   wire  q_iss_loc = dq_v & dq_loc & ~dq_fx & dd_ok & ~loc_p;
   wire  dq_done   = q_iss_fx | q_iss_loc | d_rd_ready;
   always_ff @(posedge clk) begin
-    if (rst) begin rd_busy <= 1'b0; da_v <= 1'b0; dq_v <= 1'b0; end
+    if (rst) begin rd_busy <= 1'b0; da_v <= 1'b0; dq_v <= 1'b0; ia_v <= 1'b0; end
     else begin
       if (rd_req && rd_ready) begin rd_busy <= 1'b1; rd_own_i <= grant_i; d_single_q <= dq_single; d_half_q <= dq_addr[2]; end
       if (rd_valid && rd_last) rd_busy <= 1'b0;
+      if (i_rd_req & ~ia_v) ia_v <= 1'b1; else if (grant_i & rd_ready) ia_v <= 1'b0;
       if (dd_req & ~da_v) da_v <= 1'b1; else if (da_mv) da_v <= 1'b0;
       if (da_mv) dq_v <= 1'b1; else if (dq_done) dq_v <= 1'b0;
     end
+    if (i_rd_req & ~ia_v) ia_addr <= i_rd_addr;
     if (dd_req & ~da_v) begin da_addr <= dd_addr; da_single <= dd_single; end
     if (da_mv) begin
       dq_addr <= da_addr; dq_single <= da_single;
@@ -201,10 +204,12 @@ module bu2_top #(
   // data side: 64-bit beats -> 32-bit words (low word first) through a small FIFO of words (a beat may follow the previous one in the next clock: two words per beat in, one word per clock out; a line is at most 8 words);
   // local answers (one word, the clock after the request was issued) go through the same output.  One-hot pointers, `wf_ne` (not empty) is a register.
   logic [32:0] wf [0:7]; logic [3:0] wf_n; logic wf_ne; logic [7:0] wf_rh, wf_wh;
-  wire         w0v = loc_p | fx_have | d_rd_valid;
-  wire  [32:0] w0d = loc_p ? {1'b1, loc_ora ? ora_rd : loc_d} : fx_have ? {1'b1, fx_data} : d_single_q ? {1'b1, d_half_q ? rd_data[63:32] : rd_data[31:0]} : {1'b0, rd_data[31:0]};
-  wire         w1v = d_rd_valid & ~loc_p & ~fx_have & ~d_single_q;
-  wire  [32:0] w1d = {rd_last, rd_data[63:32]};
+  wire         w0v_i = loc_p | fx_have | d_rd_valid;
+  wire  [32:0] w0d_i = loc_p ? {1'b1, loc_ora ? ora_rd : loc_d} : fx_have ? {1'b1, fx_data} : d_single_q ? {1'b1, d_half_q ? rd_data[63:32] : rd_data[31:0]} : {1'b0, rd_data[31:0]};
+  wire         w1v_i = d_rd_valid & ~loc_p & ~fx_have & ~d_single_q;
+  wire  [32:0] w1d_i = {rd_last, rd_data[63:32]};
+  logic        w0v, w1v; logic [32:0] w0d, w1d;                                       // (the words to enter the FIFO, registered once)
+  always_ff @(posedge clk) begin w0v <= w0v_i & ~rst; w1v <= w1v_i & ~rst; w0d <= w0d_i; w1d <= w1d_i; end
   wire  [7:0]  wf_wh1 = {wf_wh[6:0], wf_wh[7]};
   wire         wf_ge2 = (wf_n[3:1] != 3'd0);
   logic [32:0] wf_o; always_comb begin wf_o = '0; for (int k = 0; k < 8; k++) wf_o |= {33{wf_rh[k]}} & wf[k]; end
