@@ -114,9 +114,9 @@ module fp2_fpu #(
   end endgenerate
 
   // ------------------------------------------------------------ sequencing state
-  typedef enum logic [3:0] {S_IDLE, S_CVT, S_FMA, S_DS, S_MS, S_WR2, S_VEC, S_CVA, S_TRG, S_TW0, S_TW1, S_RES, S_CVB} st_t;
+  typedef enum logic [3:0] {S_IDLE, S_CVT, S_FMA, S_DS, S_MS, S_WR2, S_VEC, S_CVA, S_TRG, S_TW0, S_TW1, S_RES} st_t;
   st_t st, st_n;
-  logic [12:0] oh;                                   // the state, one-hot, registered from st_n (the decodes of st were slow, with a large fanout)
+  logic [11:0] oh;                                   // the state, one-hot, registered from st_n (the decodes of st were slow, with a large fanout)
   logic [4:0]  c_fop, c_fn; logic [1:0] c_fvn, c_fvm; logic [31:0] c_pc;     // the micro-op (captured in E)
   logic        v_trv; logic [1:0] v_fvn, v_fvm;                                       // the FIPR / FTRV that is running (captured in E: a load or FLDI behind it passes through E meanwhile and overwrites c_*)
   logic        c_pr; logic [5:0] c_cf;                                         // PR at the start; conversion flags
@@ -222,23 +222,12 @@ module fp2_fpu #(
   assign lau = (start & ~dbl) | (oh[S_CVT]);
 
   // ------------------------------------------------------------ operand conversion (PR = 1)
-  // the conversion in two halves: classification at the start (into cpa / cpb), rounding and packing in S_CVA (into qr)
-  logic [37:0] cvn, cvm; logic [5:0] cvcf; logic [39:0] cpa, cpb;
-  logic [37:0] cvn_i, cvm_i;                                    // (S_CVA: the rounding and packing into registers; S_CVB: into qr)
-  assign cvn_i = d2s_b(cpa, rm[0], dn);
-  assign cvm_i = d2s_b(cpb, rm[0], dn);
-  always_ff @(posedge clk) begin cvn <= cvn_i; cvm <= cvm_i; end
-  always_comb begin
-    cvcf = cvn[37:32] | cvm[37:32];
-    if (c_fop == F_SQRT) cvcf = cvn[37:32];
-    if (c_fop == F_FTRC || c_fop == F_CNVDS) cvcf = cvm[37:32];
-  end
-  // the converted operands are registered (cv) and copied into qr one cycle later (S_CVA): the conversion is not in a loop
-  // through qr and the FPR read
+  // double -> single is lossy (d2s_l: truncation, no flags): at the start into registers (cvn / cvm), copied into qr in S_CVA
+  logic [31:0] cvn, cvm;
   always_ff @(posedge clk) begin
     if (!g_x) for (int i = 0; i < 4; i++) qr[i] <= q[i];                       // (held while an exclusive operation is in E; a flushed one holds it a clock too many: harmless)
-    if (start & dbl) begin cpa <= d2s_a({qr[0], qr[1]}, rm[0]); cpb <= d2s_a({qr[2], qr[3]}, rm[0]); end
-    if (oh[S_CVB]) begin qr[0] <= cvn[31:0]; qr[1] <= cvm[31:0]; end
+    if (start & dbl) begin cvn <= d2s_l({qr[0], qr[1]}); cvm <= d2s_l({qr[2], qr[3]}); end
+    if (oh[S_CVA]) begin qr[0] <= cvn; qr[1] <= cvm; end
   end
 
   // ------------------------------------------------------------ units
@@ -410,7 +399,9 @@ module fp2_fpu #(
   // would set (from the issue register's fields) are formed apart (keep), the late issue decision only picks (the issue -> pend was the worst path of
   // the area-technique fits). The issued entry is never cleared in its own clock (its write lands 2 clocks or more later): the order does not matter
   (* keep *) logic [31:0] p_set, p_hold;
-  assign p_set  = ((i_isq | i_isp | i_isb) & i_wn) ? (32'd1 << i_phn) : 32'd0;
+  logic [31:0] p_set_c;                         // (registered from the issue register: it is stable for a clock before an issue)
+  always_ff @(posedge clk) p_set_c <= (((i_cls == 3'd1) | ((i_cls == 3'd2) & ~pser)) & i_wn) ? (32'd1 << i_phn) : 32'd0;
+  assign p_set  = p_set_c;
   logic dw_v, dg_v; logic [4:0] dw_i, dg_i;                                  // the scoreboard entry falls when the (registered) write lands
   always_ff @(posedge clk) begin dw_v <= (ldw_v | qw_v | p_wr) & ~rst; dw_i <= ldw_v ? ldw_i : qw_v ? qw_i : p_wi; dg_v <= bg_wr & ~rst; dg_i <= bg_wi; end
   assign p_hold = pend & ~(dw_v ? (32'd1 << dw_i) : 32'd0) & ~({32{dg_v}} & (32'd1 << dg_i)) & ~clr_k;
@@ -510,8 +501,7 @@ module fp2_fpu #(
     st_n = st;
     case (st)
       S_IDLE: if (start) st_n = c_t;
-      S_CVA: st_n = S_CVB;
-      S_CVB: st_n = S_CVT;
+      S_CVA: st_n = S_CVT;
       S_CVT: st_n = c_u;
       S_FMA, S_DS, S_MS: if (du_v) st_n = S_RES;
       S_RES: st_n = (!rx_ex && c_pr && res_fpr) ? S_WR2 : S_IDLE;
@@ -536,10 +526,10 @@ module fp2_fpu #(
     else sq_sel <= 1'b0;
     if (rst) begin
       ser_q <= 1'b0; fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01;
-      st <= S_IDLE; oh <= 13'd1 << S_IDLE; st_ds <= 1'b0; exc_v <= 1'b0; rd_act <= 1'b0; sq_sel <= 1'b0; tsel = 1'b0; rs2 <= 1'b0; bg_v <= 1'b0; ds_hold <= 1'b0; bg_iss_q <= 1'b0;
+      st <= S_IDLE; oh <= 12'd1 << S_IDLE; st_ds <= 1'b0; exc_v <= 1'b0; rd_act <= 1'b0; sq_sel <= 1'b0; tsel = 1'b0; rs2 <= 1'b0; bg_v <= 1'b0; ds_hold <= 1'b0; bg_iss_q <= 1'b0;
       pend <= 32'd0; pend_nz <= 1'b0; pend_u <= 1'b0; cal <= '0; xb <= 1'b0; s1v <= 1'b0; s2v <= 1'b0; s3v <= 1'b0;
     end else begin
-      st <= st_n; st_ds <= st_n == S_DS; oh <= 13'd1 << st_n;
+      st <= st_n; st_ds <= st_n == S_DS; oh <= 12'd1 << st_n;
       // ---- a background divide: started from E (its class: the same decision as the issue stage's, pser unchanged since), done at its write
       // ---- overlap bookkeeping (scoreboard, calendar, exclusive operation in flight)
       xb <= (i_fire & i_isx) | (xb & ~x_fin);
@@ -575,7 +565,7 @@ module fp2_fpu #(
         enable <= cw_data[11:7]; flagr <= cw_data[6:2]; rm <= cw_data[1:0];
         ser_q <= ~cw_data[18] | (|cw_data[11:7]);
       end
-      if (oh[S_CVB]) c_cf <= cvcf;                 // the conversion flags (PR = 1)
+      if (oh[S_CVA]) c_cf <= 6'd0;                 // (the conversion raises no flags)
       // ---- start
       if (start_q) begin                              // FRCHG / FSCHG: no operand, nothing in flight depends on them (the scoreboard holds physical registers; the decode waits for the commit)
         if (c_fop == F_RCHG) fr <= ~fr;

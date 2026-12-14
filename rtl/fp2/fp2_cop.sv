@@ -14,7 +14,7 @@ module fp2_cop (
   // ---------------------------------------------------------------- command FIFO and its head register
   localparam int FD = 8;
   logic [15:0] q_ir [0:FD-1]; logic [31:0] q_d [0:FD-1]; logic [3:0] q_n; logic [2:0] q_w, q_r;
-  logic        ipush, hd_take; logic fx_exec;
+  logic        ipush, hd_take; logic fx_exec; logic fx_arm;
   wire         q_empty = (q_n == 4'd0);
   assign cw_ready = (q_n < 4'd6);
   logic        hd_v; logic [15:0] hd_ir; logic [31:0] hd_d;
@@ -22,7 +22,7 @@ module fp2_cop (
   always_ff @(posedge clk) begin
     if (rst) begin q_n <= 4'd0; q_w <= 3'd0; q_r <= 3'd0; hd_v <= 1'b0; end
     else begin
-      if (ipush) begin q_ir[q_w] <= fx_ir; q_d[q_w] <= 32'd0; q_w <= q_w + 3'd1; end
+      if (ipush) begin q_ir[q_w] <= fx_ir; q_d[q_w] <= cw_d; q_w <= q_w + 3'd1; end          // (the data of an executed-by-read command is not used)
       else if (cw_v & cw_ready) begin q_ir[q_w] <= cw_ir; q_d[q_w] <= cw_d; q_w <= q_w + 3'd1; end
       q_n <= q_n + {3'b0, (cw_v & cw_ready) | ipush} - {3'b0, q_pop};
       if (q_pop) begin hd_v <= 1'b1; hd_ir <= q_ir[q_r]; hd_d <= q_d[q_r]; q_r <= q_r + 3'd1; end
@@ -116,7 +116,10 @@ module fp2_cop (
   logic [4:0] sy_fm;
   logic [4:0] d2_fop, d2_fn, d2_fm; logic [1:0] d2_fvn, d2_fvm; logic [31:0] d2_d; logic [2:0] d2_fc; logic d2_rn, d2_rm, d2_r0, d2_wn, d2_ru, d2_wu, d2_mac; logic [2:0] d2_ws; logic [19:0] d2_ri;
   logic d2_fma, d2_flt; logic d2_ov; logic [1:0] d2_vx; logic d2_old;                  // d2_old: D2 has held the micro-op for a clock (the scoreboard look-up of the FPU is registered)
-  assign d2_take = ~d2_v & d1_f & ~d2_sy_q;                                     // D2 is free
+  // two-phase hand-offs (the decision is a register; the act, a clock later, is one AND of registers: nothing else can take D2 in between)
+  logic d2_ld;
+  always_ff @(posedge clk) d2_ld <= d1_f & ~d2_v & ~d2_sy_q & ~d2_ld & ~rst;
+  assign d2_take = d2_ld & ~d2_v;
   always_ff @(posedge clk) begin
     d2_old <= d2_v & ~(d2_take | d2_sy_set);
     if (rst) d2_v <= 1'b0;
@@ -147,7 +150,9 @@ module fp2_cop (
   logic       busy_q;  always_ff @(posedge clk) busy_q <= fpu_busy;                      // (the FPU's busy is a wide OR: registered; qq >= 3 means it was clear for three clocks anyway)
   wire        fpu_quiet = ~e_v & ~busy_q & ~fpu_tpend & ~t_we & (blk == 2'd0) & (qq >= 3'd3);
   assign ctl_idle = fpu_quiet & ~d2_v;
-  assign ctl_go   = d1_v & d1_ctl & ctl_idle & ~d2_sy_q;
+  logic ctl_arm;
+  always_ff @(posedge clk) ctl_arm <= d1_v & d1_ctl & ctl_idle & ~d2_sy_q & ~ctl_arm & ~rst;
+  assign ctl_go   = ctl_arm & d1_v;
   // the control register writes reach the FPU one clock later (registers: the write enable and its data come straight from flops; the issue waits blk clocks)
   logic fpul_wr_i, fpscr_wr_i;
   always_ff @(posedge clk) begin fpul_wr <= ctl_go & ~d1_ir[5] & ~rst; fpscr_wr <= ctl_go & d1_ir[5] & ~rst; cw_data <= d1_d; end
@@ -186,7 +191,9 @@ module fp2_cop (
     else      sw_fm = {1'b0, sw_info[3:0]};
   end
   assign sy_fm = sw_fm;
-  assign d2_sy_set = (sy == S_IDLE) & sw_v & ~sw_have & pipe_empty & fpu_quiet & ~d2_v;
+  logic sy_arm;
+  always_ff @(posedge clk) sy_arm <= (sy == S_IDLE) & sw_v & ~sw_have & pipe_empty & fpu_quiet & ~d2_v & ~sy_arm & ~fx_arm & ~rst;
+  assign d2_sy_set = sy_arm & ~d2_v & (sy == S_IDLE);
   assign d2_sy = (sy == S_ISS);
   always_ff @(posedge clk) begin
     if (rst) begin sy <= S_IDLE; sw_have <= 1'b0; end
@@ -200,7 +207,8 @@ module fp2_cop (
       endcase
     end
   end
-  wire fx_go = fx_v & pipe_empty & fpu_quiet & ~d2_v & (sy == S_IDLE) & ~fx_have & ~fx_exec;
+  always_ff @(posedge clk) fx_arm <= fx_v & pipe_empty & fpu_quiet & ~d2_v & (sy == S_IDLE) & ~fx_have & ~fx_exec & ~fx_arm & ~sy_arm & ~rst;
+  wire fx_go = fx_arm & pipe_empty;
   assign ipush = fx_go & (fx_ir[15:12] == 4'hF);
   always_ff @(posedge clk) begin
     fx_have <= 1'b0; exc_ack_r <= 1'b0;

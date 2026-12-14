@@ -114,6 +114,18 @@ package sh4_fp_pkg;
     d2s_b = {fl, r};
   endfunction
 
+  // Double to single, LOSSY and cheap (the 200 MHz FPU, user decision 2026-12-14): the sign, the rebiased exponent and the top 23 fraction bits, truncated;
+  // exponent 7FF -> 255 (an infinity or a NaN by the top 23 fraction bits: a NaN whose top bits are zero becomes an infinity), exponent 0 or <= 896 (below the
+  // single range, double denormals included) -> signed zero, exponent >= 1151 -> infinity; no flags, no rounding mode.
+  function automatic logic [31:0] d2s_l(input logic [63:0] d);
+    logic [10:0] e;
+    e = d[62:52];
+    if (e == 11'h7FF)       d2s_l = {d[63], 8'hFF, d[51:29]};
+    else if (e <= 11'd896)  d2s_l = {d[63], 31'd0};
+    else if (e >= 11'd1151) d2s_l = {d[63], 31'h7F800000};
+    else                    d2s_l = {d[63], ~e[7], e[6:0], d[51:29]};
+  endfunction
+
   // Single to double (exact): denormals are zeros
   function automatic logic [63:0] s2d(input logic [31:0] x);
     logic [7:0] e; logic [22:0] f; logic [10:0] ed;
