@@ -48,7 +48,8 @@ module bu2_core
   // exceptions: a faulting micro-op in M4 (illegal / privileged instruction, TRAPA, illegal in a delay slot): squash behind it like behind a load that missed, set SR (MD RB BL),
   // refetch at VBR + 0x100 and enter SPC / SSR through two synthetic micro-ops (decoder injection) once the front is flushed
   wire exc_ev = m4_fv & ~sqk[0];
-  (* keep *) wire exc_tea = m4_fv & ~sqk[0] & m4_fc[2] & ~(m4_fc[1] & ~m4_fc[0]);      // (private enable cones of the three 32-bit capture registers: each with its own copy of the kill window)
+  logic [2:0] fcq; logic [7:0] t8q;
+  // (private enable cones of the 32-bit capture registers SPC / SSR: each with its own copy of the kill window)
   (* keep *) wire exc_spc = ~sqk[1] & m4_fv;
   (* keep *) wire exc_ssr = m4_fv & ~sqk[2];
   logic [4:0] vlo, vlo6; logic [19:0] vup, vup1; logic [7:0] vrest; logic [11:0] expevt; logic [7:0] tra; logic [31:0] spc_cap, ssr_cap; logic [3:0] inj_c; logic inj_s3, inj_s2; logic inj_we; logic [4:0] inj_wi; logic [31:0] inj_wd; logic exc_q;
@@ -59,8 +60,10 @@ module bu2_core
     irq_ack <= exc_ev & (m4_fc == 3'd6);
     exc_q <= exc_ev;
     if (wb_vbr) vbr_q <= wb_wd;
-    if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd3) tra <= m4_t8; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; end
-    if (exc_tea) tea <= m4_addr;
+    if (exc_ev) begin if (m4_fc != 3'd6) expevt <= (m4_fc == 3'd1) ? 12'h180 : (m4_fc == 3'd2) ? 12'h1A0 : (m4_fc == 3'd4) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; end
+    fcq <= m4_fc; t8q <= m4_t8;
+    if (exc_q & fcq[2] & ~(fcq[1] & ~fcq[0])) tea <= m5_addr;                    // (TEA and TRA one clock later from registered copies: the event cone is not an enable of 40 flops)
+    if (exc_q & (fcq == 3'd3)) tra <= t8q;
     if (exc_spc) spc_cap <= ((m4_fc == 3'd3) | ((m4_fc == 3'd6) & m4_sl)) ? m4_rpc2_c : m4_rpc;
     if (exc_ssr) ssr_cap <= sr_img;
     if (rst_c[0]) begin vbr_q <= 32'd0; inj_c <= 4'd0; expevt <= 12'h020; end
@@ -73,13 +76,15 @@ module bu2_core
   assign sleeping = slp;
   // data cache epoch: a CCR write with OCI (found by its address in M1, serializing like an SR write: the micro-ops behind it are refetched) flips the epoch at M4; oc_inv (from outside) flips it at once.
   // The lines of the old epoch are invalid; the sweep (ext request to the fill FSM) clears them before the next flip can happen (a second flip replays its CCR write until then)
-  logic ep_d, swp_p, ext_ack_f, ext_v_c, ext_all_c; wire ic_flip_d = m4_ici & ~sqk[0] & ~m4_fv; assign ic_flip = ic_flip_d | oc_flip; assign isw_busy_o = isw_busy;
-  always_ff @(posedge clk) if (rst_c[3]) ep_i <= 1'b0; else if (ic_flip) ep_i <= ~ep_i; wire flip_d = m4_oci & ~sqk[0] & ~m4_fv;
+  logic ep_d, swp_p, ext_ack_f, ext_v_c, ext_all_c, flip_dq, icflip_q; wire ic_flip_d = m4_ici & ~sqk[0] & ~m4_fv; assign isw_busy_o = isw_busy;
+  always_ff @(posedge clk) begin icflip_q <= ic_flip_d | oc_flip; if (rst_c[3]) ep_i <= 1'b0; else if (icflip_q) ep_i <= ~ep_i; end       // (the flips are registered: the cones of the kill window do not reach the sweep counters; the refetch behind the serializing store is later than the flip)
+  assign ic_flip = icflip_q; wire flip_d = m4_oci & ~sqk[0] & ~m4_fv;
   always_ff @(posedge clk) begin
     if (rst_c[3]) begin ep_d <= 1'b0; swp_p <= 1'b0; end
     else begin
-      if (flip_d | oc_flip) ep_d <= ~ep_d;
-      if (flip_d | oc_flip) swp_p <= 1'b1; else if (ext_ack_f) swp_p <= 1'b0;
+      flip_dq <= flip_d | oc_flip;
+      if (flip_dq) ep_d <= ~ep_d;
+      if (flip_dq) swp_p <= 1'b1; else if (ext_ack_f) swp_p <= 1'b0;
     end
   end
 `ifdef BU2_TOPDBG
