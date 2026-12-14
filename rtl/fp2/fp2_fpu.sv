@@ -93,6 +93,8 @@ module fp2_fpu #(
   import sh4_pkg::*;
   import sh4_fp_pkg::*;
   import fp2_pkg::*;
+  // the units' resets: registers of their own (the reset net of the whole design has hundreds of loads)
+  (* dont_merge, preserve *) logic rst_fma, rst_u; always_ff @(posedge clk) begin rst_fma <= rst; rst_u <= rst; end
   localparam int CD = FMA_CD;         // cycles between two steps of a serial inner product (fp2_fma: FMA_CD)
   // ------------------------------------------------------------ architectural state
   logic fr, sz, pr, dn; logic [5:0] cause; logic [4:0] enable, flagr; logic [1:0] rm;
@@ -284,7 +286,7 @@ module fp2_fpu #(
   // the sine / cosine unit's operands are registered once more on their way to the FMA (FSCA is rare: a clock more per step)
   logic tr_vq; logic [31:0] tr_aq, tr_bq, tr_cq;
   always_ff @(posedge clk) begin tr_vq <= tr_v & ~rst; tr_aq <= tr_a; tr_bq <= tr_b; tr_cq <= tr_c; end
-  fp2_fma fma (.clk, .rst, .in_v(fma_v | tr_vq), .in_op(tr_on ? 2'd3 : g_sf ? g_fmaop : fma_op), .in_chain(tr_on ? 2'd0 : fma_ch),
+  fp2_fma fma (.clk, .rst(rst_fma), .in_v(fma_v | tr_vq), .in_op(tr_on ? 2'd3 : g_sf ? g_fmaop : fma_op), .in_chain(tr_on ? 2'd0 : fma_ch),
                    .in_a(tr_on ? tr_aq : qr[0]), .in_b(tr_on ? tr_bq : qr[1]), .in_c(tr_on ? tr_cq : qr[2]),
                    .in_rm(rm[0] & ~tr_on), .in_dn(dn),
 `ifdef FPUSHARE_FLOAT
@@ -294,7 +296,7 @@ module fp2_fpu #(
 `endif
 `endif
                    .out_v(fma_ov), .out_vn(fma_ovn), .out_res(fma_res), .out_flags(fma_fl));       // (FSCA rounds to nearest whatever FPSCR.RM says)
-  fp2_trig trg (.clk, .rst, .start(st_sca), .angle(fpul[15:0]), .fma_v(tr_v), .fma_a(tr_a), .fma_b(tr_b), .fma_c(tr_c),
+  fp2_trig trg (.clk, .rst(rst_u), .start(st_sca), .angle(fpul[15:0]), .fma_v(tr_v), .fma_a(tr_a), .fma_b(tr_b), .fma_c(tr_c),
                     .fma_ov(fma_ov & tr_on), .fma_res, .done(tr_done), .o_sin(tr_sin), .o_cos(tr_cos));
   logic        ds_ov; logic [31:0] ds_res; logic [5:0] ds_fl;
   // FSRRA FRn = 1 / sqrt(FRn): the unit takes the square root, and when it is back, 1.0 / it (two roundings: within an ulp or two)
@@ -302,24 +304,22 @@ module fp2_fpu #(
   wire         rs1_done = (oh[S_DS]) & ds_ov & (c_srra) & ~rs2;
   logic        rs1_q;                                                          // (a clock after: the square root's result is held, and the decode of the state stays off the unit's inputs)
   always_ff @(posedge clk) rs1_q <= rs1_done & ~rst;
-  fp2_divsqrt dsq (.clk, .rst, .in_v(lau_d | rs1_q), .in_sqrt((c_sqrtf) | ((c_srra) & ~rs2)),
+  fp2_divsqrt dsq (.clk, .rst(rst_u), .in_v(lau_d | rs1_q), .in_sqrt((c_sqrtf) | ((c_srra) & ~rs2)),
                        .in_a(rs1_q ? 32'h3F800000 : qr[0]), .in_b(rs1_q ? ds_res : qr[1]), .in_rm(rm[0]), .in_dn(dn),
                        .busy(), .out_v(ds_ov), .out_res(ds_res), .out_flags(ds_fl));
   logic        ms_ov; logic [31:0] ms_res; logic [5:0] ms_fl;
 `ifdef FPUSHARE_FTRC
   assign ms_ov = 1'b0;  assign ms_res = 32'd0;  assign ms_fl = 6'd0;           // (no FLOAT / FTRC unit: both on the FMA unit)
 `else
-  fp2_misc msc (.clk, .rst, .in_v(lau_m | go_pm), .in_op(g_sm ? g_ftrc : c_ftrc), .in_a((g_sm ? g_ftrc : c_ftrc) ? qr[1] : fpul),
+  fp2_misc msc (.clk, .rst(rst_u), .in_v(lau_m | go_pm), .in_op(g_sm ? g_ftrc : c_ftrc), .in_a((g_sm ? g_ftrc : c_ftrc) ? qr[1] : fpul),
                     .in_rm(rm[0]), .out_v(ms_ov), .out_vn(ms_ovn), .out_res(ms_res), .out_flags(ms_fl));
 `endif
   logic        cmp_t, cmp_v, cmp_tr, cmp_vr;                                   // FCMP, evaluated in E (qr holds the operands)
   fp2_cmp cmpu (.clk, .dbl(pr), .a({qc[0], cm_al}), .b({cm_bh, cm_bl}), .gt(g_fop == F_CMPGT),
                     .t(cmp_t), .v(cmp_v));
   assign cmp_tr = cmp_t; assign cmp_vr = cmp_v;                           // (formed from the registers of the compare's first stage, valid in the start clock)
-  // the pipelined FCMP's T (tv_p): only single precision issues pipelined (PR = 1 makes the FP arithmetic exclusive, pser), so it has a
-  // compare of its own without the double-precision operand muxes (timing: qr -> the shared compare -> tv_p failed in two of six seeds)
-  logic        cmp_t32;
-  fp2_cmp cmpu32 (.clk, .dbl(1'b0), .a({qc[0], 32'd0}), .b({qc[1], 32'd0}), .gt(g_fop == F_CMPGT), .t(cmp_t32), .v());   // (the pipelined FCMP: T is written two clocks after E)
+  // (the pipelined FCMP's T, tv_p, comes from the same compare: with PR = 0 the operand registers hold {FRn, 0} / {FRm, 0}; the compare's result is valid two clocks after E)
+  logic        cmp_t32; assign cmp_t32 = cmp_t;
 
   // inner products: positions p of the reads (one per cycle, the unit is started in the next cycle)
   //   FIPR_SER = 0: p = 0 (FIPR: FVm) or p = 0..3 (FTRV: row p of XMTRX); the dot unit gets qr and ys (FVn)
@@ -327,7 +327,7 @@ module fp2_fpu #(
   logic rr_go;                                                                    // the rerun of an FTRV (exceptions possible: a first pass without writes)
   logic        vres_v; logic [31:0] vres; logic [5:0] vfl;
   logic        vu_v; logic [1:0] vu_ch;
-  fp2_vseq #(.CD(CD)) vseq (.clk, .rst, .go(st_vec | rr_go), .trv(v_trv), .fvn(v_fvn), .fvm(v_fvm), .sel(sq_sel), .ri(sq_ri), .uv(vu_v), .uch(vu_ch));
+  fp2_vseq #(.CD(CD)) vseq (.clk, .rst(rst_u), .go(st_vec | rr_go), .trv(v_trv), .fvn(v_fvn), .fvm(v_fvm), .sel(sq_sel), .ri(sq_ri), .uv(vu_v), .uch(vu_ch));
   assign fma_v  = lau_f | vu_v | go_pf;
   assign fma_ch = vu_ch;
   assign vres_v = (oh[S_VEC]) & fma_ov; assign vres = fma_res; assign vfl = fma_fl;

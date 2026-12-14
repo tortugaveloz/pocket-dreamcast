@@ -3,7 +3,7 @@
 // Commands: cw_* (a store of the core to the magic window: an FP instruction, or the data of LDS Rm,FPUL / FPSCR and of an FMOV load), sw_* (the data of an FMOV store: size 3 write buffer entry), fx_* (an uncached
 // load of the window: STS FPUL / FPSCR, or an FP operation executed by the read, answered with {exception, ~T}).  All in program order; the sw / fx requests wait until everything in front has executed.
 module fp2_cop (
-  input  logic        clk, rst,
+  input  logic        clk, rst_in,
   input  logic        cw_v, input logic [15:0] cw_ir, input logic [31:0] cw_d, output logic cw_ready,
   input  logic        sw_v, input logic [7:0] sw_info, output logic sw_have, output logic [31:0] sw_data, input logic sw_ack,
   input  logic        fx_v, input logic [15:0] fx_ir, output logic fx_have, output logic [31:0] fx_data,
@@ -11,6 +11,7 @@ module fp2_cop (
 );
   import sh4_pkg::*;
   import sh4_fp_pkg::*;
+  (* dont_merge, preserve *) logic rst, rst_p; initial begin rst = 1'b1; rst_p = 1'b1; end always_ff @(posedge clk) begin rst <= rst_in; rst_p <= rst_in; end      // (the coprocessor's own copies of the reset)
   // ---------------------------------------------------------------- command FIFO and its head register
   localparam int FD = 8;
   // (MLAB: an M10K here has a minimum period of 5.555 ns in this mode, the clock-enabled read)
@@ -52,7 +53,7 @@ module fp2_cop (
   logic        ld_v; logic [4:0] ld_fn; logic [31:0] ld_data;
   logic        fpul_wr, fpscr_wr;
   logic        i_cq, i_cp, i_cx, i_cd, i_wn, i_wu, i_uf; logic [3:0] i_wsh; logic [15:0] i_hm; logic i_ov; logic [1:0] i_vx, i_fvn, i_fvm; logic [4:0] i_fn, i_fm; logic [19:0] i_ri;
-  fp2_fpu fpu (.clk, .rst, .flush(1'b0),
+  fp2_fpu fpu (.clk, .rst(rst_p), .flush(1'b0),
     .go(g_v), .g_fop, .g_fn, .g_fm, .g_fvn, .g_fvm, .g_pc(32'd0), .kill(1'b0), .kill_rp(1'b0), .g_cls, .g_kind, .g_fmaop, .g_ftrc, .g_x, .g_xc, .g_xm, .g_sf, .g_sm, .g_ov, .pser_o(pser),
     .i_fop(d2_fop), .i_cq, .i_cp, .i_cx, .i_cd, .i_wn, .i_wu, .i_uf, .i_wsh, .i_hm, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
     .st_data, .ld_v, .ld_fn, .ld_data, .fpul_wr, .fpscr_wr, .cw_data, .fpul_o, .fpscr_o,

@@ -5,16 +5,15 @@
 //     sw_*  the write buffer entry of an FMOV FRm,@Rn (size 3, data[31] = 1: sw_info = {h, m}): the data of the register is delivered when the FPU has executed everything in front
 //     fx_*  an uncached load of the window (STS FPUL / FPSCR, the T of FCMP): answered when the FPU has executed everything in front
 //   This first version (phase A) drives the 100 MHz FPU (sh4_fpu) with the issue protocol of sh4_core: one command per clock when its hazard logic allows it; its timing is not the 200 MHz one.
-module bu2_fpw
-  import sh4_pkg::*;
-  import sh4_fp_pkg::*;
-#(parameter int FIPR_SER = 1, parameter bit FP2 = 1'b0) (
+module bu2_fpw #(parameter int FIPR_SER = 1, parameter bit FP2 = 1'b0) (
   input  logic        clk, rst,
   input  logic        cw_v, input logic [15:0] cw_ir, input logic [31:0] cw_d, output logic cw_ready,
   input  logic        sw_v, input logic [7:0] sw_info, output logic sw_have, output logic [31:0] sw_data, input logic sw_ack,
   input  logic        fx_v, input logic [15:0] fx_ir, output logic fx_have, output logic [31:0] fx_data,
   output logic        fpe_v                                                        // an FPU exception is pending (not delivered yet in this version)
 );
+  import sh4_pkg::*;
+  import sh4_fp_pkg::*;
   // ---------------------------------------------------------------- command FIFO
   localparam int FD = 8;
   logic [15:0] q_ir [0:FD-1]; logic [31:0] q_d [0:FD-1]; logic [3:0] q_n; logic [2:0] q_w, q_r;

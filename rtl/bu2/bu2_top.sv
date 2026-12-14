@@ -10,6 +10,7 @@ module bu2_top #(
   parameter bit FPU = 1'b0,
   parameter bit FIPR_SER = 1'b0,
   parameter bit FP2 = 1'b0,
+  parameter bit MIX = 1'b0,                  // 1: the 100 MHz coprocessor on a real half-rate clock behind a toggle bridge (bu2_mixfpu: a side measurement)
   parameter bit COP2 = 1'b0,                 // 1: the 200 MHz FPU coprocessor (fp2_cop: pipelined front end + fp2_fpu), the golden bu2_fpw otherwise                  // 1: the 200 MHz FPU (rtl/fp2) instead of the 100 MHz one
   parameter bit OBS = 1'b1
 ) (
@@ -130,8 +131,12 @@ module bu2_top #(
   assign cw_v   = k_wr_req & w_cmd;
   assign sw_ack = k_wr_req & w_sfp & sw_have & c_wr_ready;
   generate if (FPU) begin : g_fpw
-    if (COP2) begin : g_cop2
-      fp2_cop fpw (.clk, .rst, .cw_v, .cw_ir(c_wr_addr[17:2]), .cw_d(k_wr_data), .cw_ready,
+    if (MIX) begin : g_mix
+      bu2_mixfpu #(.FIPR_SER(FIPR_SER)) fpw (.clk, .rst, .cw_v, .cw_ir(c_wr_addr[17:2]), .cw_d(k_wr_data), .cw_ready,
+        .sw_v(k_wr_req & w_sfp), .sw_info(k_wr_data[7:0]), .sw_have, .sw_data, .sw_ack,
+        .fx_v(fx_pend), .fx_ir(fx_irq), .fx_have, .fx_data, .fpe_v);
+    end else if (COP2) begin : g_cop2
+      fp2_cop fpw (.clk, .rst_in(rst), .cw_v, .cw_ir(c_wr_addr[17:2]), .cw_d(k_wr_data), .cw_ready,
         .sw_v(k_wr_req & w_sfp), .sw_info(k_wr_data[7:0]), .sw_have, .sw_data, .sw_ack,
         .fx_v(fx_pend), .fx_ir(fx_irq), .fx_have, .fx_data, .fpe_v);
     end else begin : g_cop1
@@ -179,7 +184,7 @@ module bu2_top #(
   logic ia_v; logic [28:0] ia_addr;                                                  // the instruction side's request: one register stage too (the core sees `ready` as a register)
   assign grant_i = !rd_busy && !d_rd_req && ia_v;
   assign rd_req   = grant_d | grant_i;
-  assign rd_addr  = grant_d ? d_rd_addr : ia_addr;
+  assign rd_addr  = d_rd_req ? d_rd_addr : ia_addr;                                  // (rd_req needs ~rd_busy as well; the address is only used with it)
   assign rd_burst = grant_d ? d_rd_burst : 1'b1;
   assign rd_addr_d = d_rd_addr; assign rd_addr_i = ia_addr; assign rd_burst_d = d_rd_burst; assign rd_burst_i = 1'b1; assign rd_pick_d = grant_d;
   assign d_rd_ready = grant_d & rd_ready;

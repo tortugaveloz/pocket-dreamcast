@@ -30,7 +30,7 @@ one() {
   } > p.qsf
   [ -n "$BU2_QSF" ] && cat $BU2_QSF >> p.qsf
   echo 'PROJECT_REVISION = "p"' > p.qpf
-  printf "create_clock -name clk -period $per [get_ports clk]\nderive_clock_uncertainty\n" > p.sdc
+  printf "create_clock -name clk -period $per [get_ports clk]\n" > p.sdc; [ -n "$BU2_SDC" ] && cat $BU2_SDC >> p.sdc; printf "derive_clock_uncertainty\n" >> p.sdc     # (BU2_SDC: extra constraints, e.g. a generated clock)
   $Q/quartus_map p > syn.log 2>&1 || { grep "Error (" syn.log | head -5 > $OUT/s$seed.err; echo "$tag s$seed MAP FAILED"; return; }
   $Q/quartus_fit p > fit.log 2>&1 || { grep "Error (" fit.log | head -3 > $OUT/s$seed.err; echo "$tag s$seed FIT FAILED"; return; }
   cat > rep.tcl <<'EOT'
