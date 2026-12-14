@@ -3,7 +3,6 @@ module bu2_dec0 (
   input  logic clk, rst,
   input  logic adv_a, adv_b, adv_c, adv_cd,  // the pipe advances (registers of the caller; copies, one per stage)
   input  logic rbk, md,             // SR.MD & SR.RB (bank), SR.MD (privileged)
-  input  logic inj_v, input logic [31:0] inj_val, input logic [4:0] inj_idx, output logic inj_ack,   // exception entry: synthetic micro-ops (SPC <= pc, SSR <= SR)
   output logic u_flt, u_trap, u_nsl,
                   // SR.MD & SR.RB: the banked registers R0-R7 are the second bank
   input  logic flush,               // registered: clears the valid bits
@@ -1022,16 +1021,12 @@ module bu2_dec0 (
   wire [4:0] pn = {b_ir_2[11], ~b_ir_2[11] & ~rbk, b_ir_2[10:8]}, pm = {b_ir_2[7], ~b_ir_2[7] & ~rbk, b_ir_2[6:4]};
   logic [4:0] u_w0i2; logic [31:0] u_simm; logic [bu2_pkg::XCW-1:0] u_sxc;
   logic u_prw, u_dm, u_clr, u_rm, u_ph, u_more, u_serm; logic [3:0] u_rk;
-  wire inj_now = inj_v & ~b_v_2 & adv_c & ~u_seq;   // (stage B2 is empty: the front is flushed and the refetch has not arrived)
-  assign inj_ack = inj_now; wire inj_nowd = inj_v & ~b_v_2 & adv_cd & ~u_seq;
   logic u_mpre; wire seq_c = b_v_2 & b_seqc_2;   // the instruction in stage B needs a second micro-op (pointer update)
   assign seq_nxo = (adv_c & ~u_seq & seq_c) | (u_seq & ~adv_c) | (u_seq & u_more);   // the front keeps waiting while step 1 has not left stage C
   always_ff @(posedge clk) begin
     if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; end
     else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction: ADD #+-size,Rn
-      u_seq <= u_more; u_more <= 1'b0; u_ph <= u_rm; u_sec <= 1'b1; u_ua <= u_rm | (~u_prw & ~u_dm & ~u_clr); u_ub <= u_rm & u_ph; u_uc <= u_rm & u_ph; u_w0 <= u_rm ? (~u_ph & ~u_rk[3]) : 1'b1; u_ld <= 1'b0; u_wt <= u_rm & ~u_ph & u_rk[3]; end else if (inj_now) begin                 // exception entry: a synthetic micro-op (SPC / SSR <= value)
-      u_seq <= 1'b0; u_sec <= 1'b1; u_v <= 1'b1; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b1; u_ld <= 1'b0; u_wt <= 1'b0; u_ph <= 1'b0; u_more <= 1'b0;
-    end else if (adv_c) begin
+      u_seq <= u_more; u_more <= 1'b0; u_ph <= u_rm; u_sec <= 1'b1; u_ua <= u_rm | (~u_prw & ~u_dm & ~u_clr); u_ub <= u_rm & u_ph; u_uc <= u_rm & u_ph; u_w0 <= u_rm ? (~u_ph & ~u_rk[3]) : 1'b1; u_ld <= 1'b0; u_wt <= u_rm & ~u_ph & u_rk[3]; end else if (adv_c) begin
       u_seq <= seq_c; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= b_v_2 & g_rmw_2 & ~g_rmtst_2;
       u_v <= b_v_2; u_ua <= b_v_2 & g_ua_2; u_ub <= b_v_2 & g_ub_2; u_uc <= b_v_2 & g_uc_2; u_w0 <= b_v_2 & g_w0_2; u_ld <= b_v_2 & g_ld_2; u_wt <= b_v_2 & g_wt_2;
       // (a load producer sets the flag too: the wait moves it to M3)
@@ -1043,8 +1038,6 @@ module bu2_dec0 (
   always_ff @(posedge clk) if (adv_cd && u_seq) begin
     u_flt <= 1'b0; u_trap <= 1'b0; u_nsl <= 1'b0;
     u_w0i <= u_w0i2; u_ra <= u_rm ? (u_ph ? 5'd25 : 5'd28) : u_ra; u_rb <= u_rm ? {1'b0, ~rbk, 3'b000} : u_rb; u_rc <= u_rm ? 5'd28 : u_rc; u_imm <= u_simm; u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_xc <= (u_rm & u_ph) ? (1 << bu2_pkg::XC_ADD) : u_sxc; u_bimm <= ~(u_rm & u_ph); u_st <= u_rm & u_ph; u_rt <= 1'b0; u_ts <= (u_rm & ~u_ph & u_rk[3]) ? (1 << 10) : u_serm ? (1 << 18) : '0; u_pcimm <= 1'b0; u_br <= 1'b0;
-  end else if (inj_nowd) begin
-    u_w0i <= inj_idx; u_imm <= inj_val; u_bimm <= 1'b1; u_xc <= (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3) | (1 << bu2_pkg::XC_BIMM); u_ts <= '0; u_st <= 1'b0; u_rt <= 1'b0; u_br <= 1'b0; u_bt <= 1'b0; u_bf <= 1'b0; u_dly <= 1'b0; u_wpr <= 1'b0; u_ind <= 1'b0; u_rts <= 1'b0; u_pcimm <= 1'b0; u_rm <= 1'b0; u_dm <= 1'b0; u_prw <= 1'b0; u_serm <= 1'b0; u_mpre <= 1'b0; u_flt <= 1'b0; u_trap <= 1'b0; u_nsl <= 1'b0; u_ra <= 5'd0; u_rb <= 5'd0; u_rc <= 5'd0; u_unk <= 1'b0;
   end else if (adv_cd) begin
     u_mpre <= g_mpre_2; u_prw <= g_prw_2; u_dm <= g_dm_2; u_clr <= g_clr_2; u_rm <= g_rmw_2; u_serm <= g_serm_2; u_rk <= {g_rmtst_2, g_rmxor_2, g_rmor_2, g_rmand_2};
     u_w0i2 <= g_rmw_2 ? 5'd28 : g_prw_2 ? 5'd24 : (g_dm_2 | g_clr_2) ? 5'd27 : b_sa_2;
@@ -1065,7 +1058,6 @@ module bu2_dec0 (
   always_ff @(posedge clk) begin
     if (rst | flush) begin h_lo <= '0; h_hi <= '0; h_t <= '0; h_st <= '0; h_ov6 <= 1'b0; end
     else if (adv_c && u_seq) begin h_lo <= '0; h_hi <= '0; h_t <= '0; h_st <= '0; h_ov6 <= u_rm; end
-    else if (inj_now) begin h_lo <= '0; h_hi <= '0; h_t <= '0; h_st <= '0; h_ov6 <= 1'b0; end
     else if (adv_c) begin
       h_lo[0][0] <= (b_sa_2[2:0] == u_w0i[2:0]); h_hi[0][0] <= (b_sa_2[4:3] == u_w0i[4:3]) & u_w0 & b_v_2 & g_ua_2;
       h_lo[0][1] <= (b_sa_2[2:0] == c_w0i[2:0]); h_hi[0][1] <= (b_sa_2[4:3] == c_w0i[4:3]) & c_w0 & b_v_2 & g_ua_2;
@@ -1098,9 +1090,9 @@ module bu2_dec0 (
     end
   end
   always_ff @(posedge clk) begin
-    if (rst | flush) u_pt <= 1'b0; else if (adv_c && u_seq) u_pt <= 1'b0; else if (inj_now) u_pt <= 1'b0; else if (adv_c) u_pt <= b_pt_2 & b_v_2;
+    if (rst | flush) u_pt <= 1'b0; else if (adv_c && u_seq) u_pt <= 1'b0; else if (adv_c) u_pt <= b_pt_2 & b_v_2;
   end
   always_ff @(posedge clk) begin
-    if (rst | flush) u_spec <= 1'b0; else if (adv_c && u_seq) u_spec <= 1'b0; else if (inj_now) u_spec <= 1'b0; else if (adv_c) u_spec <= b_spec_2 & b_v_2;
+    if (rst | flush) u_spec <= 1'b0; else if (adv_c && u_seq) u_spec <= 1'b0; else if (adv_c) u_spec <= b_spec_2 & b_v_2;
   end
 endmodule

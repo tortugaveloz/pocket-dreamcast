@@ -27,6 +27,7 @@ module bu2_rr
   input  logic u_flt, u_trap, u_nsl, input logic [7:0] u_imm8, input logic [31:0] vec_q,    // faults of the micro-op in stage C (illegal / privileged, TRAPA, illegal in a delay slot); TRAPA number; the exception vector (VBR + 0x100)
   input logic ae_r, ae_w, irq_ok, input logic [31:0] vec6_q, output logic m4_fv, output logic [2:0] m4_fc, output logic [7:0] m4_t8, output logic [31:0] m4_rpc2_o,   // a faulting micro-op is in M4: code, TRAPA number; its pc + 2
   input  logic [31:0] u_pc, output logic [31:0] m4_rpc_o,        // pc of the micro-op in stage C; the replay pc of the micro-op in M4 (a register one stage behind)
+  input  logic        inj_we, input logic [4:0] inj_wi, input logic [31:0] inj_wd,       // the exception FSM writes SPC / SSR into the register file (pipeline drained)
   input  logic        u_pt,                       // the micro-op ends a taken segment that the branch target buffer predicted
   input  logic        u_spec,                     // a conditional delayed branch: its slot ends a predicted taken segment (the branch is assumed taken)
   output logic        br_ev,                      // a conditional branch was predicted wrongly: squash behind it (at M4 for BT / BF, at the slot's M4 for BT/S / BF/S), refetch at the right pc
@@ -221,10 +222,11 @@ module bu2_rr
   // there, two LUT levels; the 96 write-enable pins of the MLABs then come from registers: four copies)
   (* keep *) wire [3:0] wf_d; assign wf_d[0] = s4_w & ~sqp[0] & ~sqx[0] & ~br_q & ~m4_fv & ~(ldc_i & ~hit_i); assign wf_d[1] = ~(ldc_i & ~hit_i) & s4_w & ~m4_fv & ~sqp[1] & ~sqx[1] & ~br_q; assign wf_d[2] = ~m4_fv & ~(ldc_i & ~hit_i) & ~sqp[2] & ~sqx[2] & s4_w & ~br_q; assign wf_d[3] = ~sqp[3] & ~sqx[3] & ~m4_fv & s4_w & ~(ldc_i & ~hit_i) & ~br_q;
   (* dont_merge, preserve *) logic [3:0] wf_we; (* dont_merge, preserve *) logic [3:0][4:0] wf_wi; logic [31:0] wf_wd;
-  always_ff @(posedge clk) begin wf_we <= rst ? 4'b0 : wf_d; for (int k = 0; k < 4; k++) wf_wi[k] <= s4_i;
-    wf_wd <= {wd4[31:16] | ({16{mul_sl[1]}} & mul_lo[31:16]) | ({16{mul_sh[1]}} & mul_hi[31:16]), wd4[15:0] | ({16{mul_sl[0]}} & mul_lo[15:0]) | ({16{mul_sh[0]}} & mul_hi[15:0])}; end       // (the multiplier result joins here: the ALU result of a MUL micro-op is zero)
+  always_ff @(posedge clk) begin wf_we <= rst ? 4'b0 : (wf_d | {4{inj_we}}); for (int k = 0; k < 4; k++) wf_wi[k] <= inj_we ? inj_wi : s4_i;
+    wf_wd <= inj_we ? inj_wd : {wd4[31:16] | ({16{mul_sl[1]}} & mul_lo[31:16]) | ({16{mul_sh[1]}} & mul_hi[31:16]), wd4[15:0] | ({16{mul_sl[0]}} & mul_lo[15:0]) | ({16{mul_sh[0]}} & mul_hi[15:0])}; end       // (the multiplier result joins here: the ALU result of a MUL micro-op is zero)
   bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .rc_idx(d_rcc), .ra_data(rfa_q), .rb_data(rfb_q), .rc_data(rfc_q), .we(wf_we), .wi(wf_wi), .wd(wf_wd));
-  logic wf_vbr; always_ff @(posedge clk) wf_vbr <= wf_d[1] & (s4_i == 5'd31);                       // (a write to VBR (entry 31) in M5, a register)
+  logic wf_i31; always_ff @(posedge clk) wf_i31 <= (s4_i == 5'd31) | (inj_wi == 5'd31 & inj_we);     // (the index of the write in M5 is VBR (entry 31): a register)
+  wire wf_vbr = wf_we[1] & wf_i31;
   assign wb_we = wf_we[0]; assign wb_wi = wf_wi[0]; assign wb_wd = wf_wd; assign wb_vbr = wf_vbr; assign m4_wd = m4_r;
   always_ff @(posedge clk) begin
     opa <= opa_n;                                                                       // (an unused source is zero) DIV1: Rn << 1 | T
