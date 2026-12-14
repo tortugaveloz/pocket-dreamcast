@@ -62,8 +62,8 @@ module fp2_fma
     fa2 <= fa1; fb2 <= fb1; fc2 <= fc1;
     ep2 <= {2'b00, pa1[30:23]} + {2'b00, pb1[30:23]};     // (the bias 127 is taken off in R5, together with the carry of the product normalisation: a plain two-operand add here)
     ec2 <= cc1[30:23];
-    ma2 <= fa1[3] ? 24'd0 : {1'b1, pa1[22:0]};
-    mb2 <= fb1[3] ? 24'd0 : {1'b1, pb1[22:0]};
+    ma2 <= fa1[3] ? 24'd0 : {v1, pa1[22:0]};     // (the hidden bit is v1: a result of a clock without a valid micro-op is never used; the LUT gives the DSP's input register a hold margin)
+    mb2 <= fb1[3] ? 24'd0 : {v1, pb1[22:0]};
     mc2 <= (~hc1 || fc1[3]) ? 24'd0 : {1'b1, cc1[22:0]};
   end
   // ---------------------------------------------------------------- R3: kinds, product (first register of the DSP block)

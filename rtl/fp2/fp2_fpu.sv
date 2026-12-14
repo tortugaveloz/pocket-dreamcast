@@ -120,7 +120,7 @@ module fp2_fpu #(
   always_ff @(posedge clk) begin wr_we <= we & ~rstv[0]; wr_wi <= wi; wr_wd <= wd; end
   genvar gi;
   generate for (gi = 0; gi < 4; gi++) begin : g_rd
-    sh4_fpu_rfport p (.clk, .ra(ra[gi]), .rd(q[gi]), .we(wr_we), .wi(wr_wi), .wd(wr_wd));
+    fp2_rfport p (.clk, .ra(ra_s[gi]), .rd(q[gi]), .we(wr_we), .wi(wr_wi), .wd(wr_wd));
   end endgenerate
 
   // ------------------------------------------------------------ sequencing state
@@ -215,7 +215,7 @@ module fp2_fpu #(
   assign exc_pc  = c_pc;
 
   // the read addresses are registers: formed a clock ahead from the issue register (stable for a clock before an issue: the adapter's d2_old) and the sequencer's next value (tsel / tri_r, set beside sq_sel / sq_ri)
-  logic [4:0] ra_r [4];
+  logic [4:0] ra_r [4]; (* dont_merge, preserve *) logic [4:0] ra_s [4][4];      // ra_s: the read address of every port in four copies (one per byte of the data: the address register of an MLAB drives 32 cells otherwise)
   always_comb for (int i = 0; i < 4; i++) ra[i] = ra_r[i];
   // (the sequencer's read: its address is a register (sq_sel / sq_ri) and reaches ra_r one clock later than the old combinational path: the unit start of the read is delayed by a clock (lv2 / lchq2))
 
@@ -706,22 +706,25 @@ module fp2_fpu #(
         end
       end
     end
-    for (int i = 0; i < 4; i++) ra_r[i] <= phys(sq_sel ? sq_ri[5*i +: 5] : i_ri[5*i +: 5], fr);
+    for (int i = 0; i < 4; i++) begin ra_r[i] <= phys(sq_sel ? sq_ri[5*i +: 5] : i_ri[5*i +: 5], fr); for (int k = 0; k < 4; k++) ra_s[i][k] <= phys(sq_sel ? sq_ri[5*i +: 5] : i_ri[5*i +: 5], fr); end
   end
   // the rerun of FTRV: the first read happens in the cycle after the restart (st == S_VEC, rd_act, pc = 0)
 
 endmodule
 
 // one read port of the FPR file: a 32 x 32 MLAB array (written identically in every port)
-module sh4_fpu_rfport (
+module fp2_rfport (
   input  logic        clk,
-  input  logic [4:0]  ra,
+  input  logic [4:0]  ra [4],        // the read address, one copy per byte
   output logic [31:0] rd,
   input  logic        we,
   input  logic [4:0]  wi,
   input  logic [31:0] wd
 );
-  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] m [0:31];
-  always_ff @(posedge clk) if (we) m[wi] <= wd;
-  assign rd = m[ra];
+  genvar b;
+  generate for (b = 0; b < 4; b++) begin : g_b
+    (* ramstyle = "MLAB, no_rw_check" *) logic [7:0] m [0:31];
+    always_ff @(posedge clk) if (we) m[wi] <= wd[8*b +: 8];
+    assign rd[8*b +: 8] = m[ra[b]];
+  end endgenerate
 endmodule
