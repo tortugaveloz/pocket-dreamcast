@@ -129,6 +129,11 @@ branch predictor are mandatory before the claim "faster than the 100 MHz core" c
 | R9c | + copies of the X result registers and of wf_wd for the bypass, private stall copy | 0/24 | -0.65 | worse everywhere (ALM +300, the placement gets worse as a whole: unrelated decoder paths -0.4) |
 | R9d | no M1 source (class A results are read from M2: a dependent pair waits 2 clocks; class L = long loads read from M4, byte / word loads stay class N), store data bypassed too (operand c) | 0/24 | -0.25 (6 seeds within -0.1) | CPI: alu_dep 13 cycles for 7 instr, memcpy 20.9, sumload 10.7 (from 37.6 / 31); worst: the cache index copies `iar / ibr` (first hop of 2 ns from a source register with 7-15 loads) |
 | **R9e** | R9d + the cache index copies (`iar / ibr`) have their own island (copies of m2 / m3 / m4 / wf_wd / immediate / selects, 14 bits), byte / word loads are class N (no sign fill in the bypass), `sr_tb` for the DIV shift | **4/24 (17 %)**, accepted | -0.21 | committed; CPI as R9d (alu_dep 13, memcpy 20.9, sumload 10.7 cycles); worst: the next-state cones of the select flags (`sc_s -> sr* / sai`), the island, `sr_img -> x_cin`, step-1 flags `h_hl` |
+| **R9f** | R9e + four private copies of the stall for the operand state (`sc_s[3:0]`) | **5/24 (21 %)**; second seed set (25-48) 4/24 (17 %) | -0.135 (median -0.117) | committed: the bypass state of the tree |
+| R9g | + registered `bu_* / bs_*` valid-and-use flags for step 1 of the compare, DIV logic with private Q / M copies, `sr_tb` in `x_cin` | 2/24 | -0.193 | not kept (noise +-0.06 on the mean: no gain visible) |
+| R9h | one cache index island per copy (3 islands) | 0/24 | -0.28 | not kept: the extra loads on `m4_nx` / `wf_wd_nx` / `fill` made the sources slower than the islands gained |
+
+Rule learned: duplicating a SOURCE register (m2, m4, wf_wd) adds loads to its D net (the late `m4_nx`, `wf_wd_nx` cones): one island per operand group at most. Per-set noise is +-0.06 on the mean and +-3 seeds on the closure count (R9f 5/24 and 4/24 on two seed sets).
 
 ## Design note: operand bypass (not built yet; the next CPI step after the branch work)
 

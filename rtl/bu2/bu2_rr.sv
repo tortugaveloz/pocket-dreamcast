@@ -68,7 +68,7 @@ module bu2_rr
   logic        sx_ws, sx_wl, s1_ws, s1_wl, s2_ws, s2_wl;
   assign d_ws_o = d_ws; assign d_wl_o = d_wl; assign x_ws_o = sx_ws; assign x_wl_o = sx_wl; assign m1_ws_o = s1_ws; assign m1_wl_o = s1_wl; assign m2_ws_o = s2_ws; assign m2_wl_o = s2_wl;
   logic        sx_w, s1_w, s2_w, s3_w, s4_w, sxl, s1l, s2l; logic [4:0] sx_i, s1_i, s2_i, s3_i, s4_i;   // every writer is written to the register file at the end of M4 (program order, one port)
-  (* dont_merge, preserve *) logic [7:0] sc; (* dont_merge, preserve *) logic sc_s;      // sc_s: a private copy of the stall for the operand bypass state
+  (* dont_merge, preserve *) logic [7:0] sc; (* dont_merge, preserve *) logic [3:0] sc_s;      // sc_s: a private copy of the stall for the operand bypass state
   assign stall_c = sc;
   wire         issue = d_v & ~stall_q & ~flush_i & ~flush_x & ~sq;        // (a flushed micro-op in RR has no effect)
   always_ff @(posedge clk) begin
@@ -95,10 +95,14 @@ module bu2_rr
   assign sc_d[4] = stall_q ? rem_nz : (u_n2 | (u_s4 | u_s5) | (u_n4 | u_n5) | (u_n6 | u_s1 | u_s2 | u_s3));
   assign sc_d[5] = stall_q ? rem_nz : (u_n2 | (u_s5 | u_n4) | (u_n5 | u_n6) | (u_s1 | u_s2 | u_s3 | u_s4));
   assign sc_d[6] = stall_q ? rem_nz : (u_n2 | (u_n4 | u_n5) | (u_n6 | u_s1) | (u_s2 | u_s3 | u_s4 | u_s5));
-  (* keep *) wire sc_ds = stall_q ? rem_nz : (u_n2 | (u_n6 | u_s1) | (u_s2 | u_s3) | (u_s4 | u_s5 | u_n4 | u_n5));
+  (* keep *) wire [3:0] sc_ds;
+  assign sc_ds[0] = stall_q ? rem_nz : (u_n2 | (u_n6 | u_s1) | (u_s2 | u_s3) | (u_s4 | u_s5 | u_n4 | u_n5));
+  assign sc_ds[1] = stall_q ? rem_nz : ((u_n2 | u_n5) | (u_s2 | u_s1) | (u_s3 | u_s4 | u_s5 | u_n4 | u_n6));
+  assign sc_ds[2] = stall_q ? rem_nz : ((u_s5 | u_n6) | (u_n2 | u_s3) | (u_s1 | u_s2 | u_s4 | u_n4 | u_n5));
+  assign sc_ds[3] = stall_q ? rem_nz : ((u_s4 | u_n5) | (u_s2 | u_s3) | (u_n2 | u_s1 | u_s5 | u_n4 | u_n6));
   assign sc_d[7] = stall_q ? rem_nz : (u_n2 | (u_n5 | u_n6) | (u_s1 | u_s2) | (u_s3 | u_s4 | u_s5 | u_n4));
   always_ff @(posedge clk) begin
-    if (rst) begin stall_q <= 1'b0; sc <= 8'b0; sc_s <= 1'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 6 clocks ends by itself before the refetched code arrives)
+    if (rst) begin stall_q <= 1'b0; sc <= 8'b0; sc_s <= 4'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 6 clocks ends by itself before the refetched code arrives)
     else begin stall_q <= stall_nx; sc <= sc_d; sc_s <= sc_ds; rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_n6 ? 3'd5 : (u_n5 | u_s5) ? 3'd4 : (u_n4 | u_s4) ? 3'd3 : u_s3 ? 3'd2 : (u_s2 | u_n2) ? 3'd1 : 3'd0);
       rem_nz <= stall_q ? (rem_q > 3'd1) : (u_n6 | u_n5 | u_n4 | u_s5 | u_s4 | u_s3 | u_s2 | u_n2); end
   end
@@ -241,14 +245,14 @@ module bu2_rr
   logic [5:0] d_sa, d_sb, d_sc; logic d_srfa, d_srfb, d_srfc, d_sdv;
   (* dont_merge, preserve *) logic [1:0] sa2, sa3, sa4, sa5, sra, sdv, sb2, sb3, sb4, sb5, srb, sc2, sc3, sc4, sc5, src;
   wire [5:0] sh_a = {d_sa[4:0], 1'b0}, sh_b = {d_sb[4:0], 1'b0}, sh_c = {d_sc[4:0], 1'b0};
-  wire hold_s = sc_s;
-  wire [5:0] nsa = (hold_s | u_inh) ? sh_a : u_sa;
-  wire [5:0] nsb = hold_s ? sh_b : u_sb;
-  wire [5:0] nsc = hold_s ? sh_c : u_sc;
-  wire nra = (hold_s | u_inh) ? (d_srfa | d_sa[5]) : (u_ua & ~(|u_sa));
-  wire nrb = hold_s ? (d_srfb | d_sb[5]) : (u_ub & ~(|u_sb));
-  wire nrc = hold_s ? (d_srfc | d_sc[5]) : (u_uc & ~(|u_sc));
-  wire ndv = hold_s ? d_sdv : u_xc[XC_DIV];
+  wire hold_a = sc_s[0], hold_b = sc_s[1], hold_c = sc_s[2], hold_i = sc_s[3];
+  wire [5:0] nsa = (hold_a | u_inh) ? sh_a : u_sa;
+  wire [5:0] nsb = hold_b ? sh_b : u_sb;
+  wire [5:0] nsc = hold_c ? sh_c : u_sc;
+  wire nra = (hold_a | u_inh) ? (d_srfa | d_sa[5]) : (u_ua & ~(|u_sa));
+  wire nrb = hold_b ? (d_srfb | d_sb[5]) : (u_ub & ~(|u_sb));
+  wire nrc = hold_c ? (d_srfc | d_sc[5]) : (u_uc & ~(|u_sc));
+  wire ndv = hold_a ? d_sdv : u_xc[XC_DIV];
   wire xadd = x_xc[XC_ADD];
   always_ff @(posedge clk) begin
     d_sa <= nsa; d_sb <= nsb; d_sc <= nsc; d_srfa <= nra; d_srfb <= nrb; d_srfc <= nrc; d_sdv <= ndv;
@@ -265,10 +269,12 @@ module bu2_rr
   wire [31:0] cdat = ({32{d_xc[XC_CSR]}} & sr_img);
   // the cache index copies (iar / ibr) have their own island: copies of the result registers, selects and the immediate (the operand copies of the data cache sit next to its RAM, far from the ALU)
   logic [13:0] m2_ri, m3_ri, m4_ri, wf_wdi, d_immi;
+  wire [5:2] nsai = (hold_i | u_inh) ? sh_a[5:2] : u_sa[5:2];
+  wire [5:2] nsbi = hold_i ? sh_b[5:2] : u_sb[5:2];
   (* dont_merge, preserve *) logic [5:2] sai, sbi;
   always_ff @(posedge clk) begin
     m2_ri <= m1_r[13:0]; m3_ri <= m2_r[13:0] | shres[13:0]; m4_ri <= m4_nx[13:0]; wf_wdi <= wf_wd_nx[13:0];
-    sai <= nsa[5:2]; sbi <= nsb[5:2];
+    sai <= nsai; sbi <= nsbi;
     if (~stall_c[4]) d_immi <= (u_imm[13:0] & {14{u_bimm}}) | (u_tgt[13:0] & {14{u_pcimm}});
   end
   wire [13:0] t1ai = (m2_ri & {14{sai[2]}}) | (m3_ri & {14{sai[3]}}), t2ai = (m4_ri & {14{sai[4]}}) | (wf_wdi & {14{sai[5]}});
