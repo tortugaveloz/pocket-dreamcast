@@ -502,34 +502,43 @@ module gpu_ta import gpu_ta_pkg::*; #(
     always_ff @(posedge clk) sp_wq <= sp_w;
     wire  [7:0]  er1 = sw ? e2r : e1r, er2 = sw ? e1r : e2r;
     wire  [3:0]  mr1 = sw ? m2r : m1r, mr2 = sw ? m1r : m2r;
-    wire  signed [13:0] kexp0 = 14'(sp_wq) + $signed({6'b0, e0r}) - 14'sd135;
-    wire  signed [13:0] kexp1 = 14'(sp_wq) + $signed({6'b0, er1}) - 14'sd135;
-    wire  signed [13:0] kexp2 = 14'(sp_wq) + $signed({6'b0, er2}) - 14'sd135;
-    logic signed [13:0] kbase0, kbase1, kbase2; // registered: ez, e0r .. m2r are set by the triangle's first operations
-    always_ff @(posedge clk) begin
-        kbase0 <= (kexp0 <<< 4) + $signed({10'b0, m0r}) + 14'sd3;
-        kbase1 <= (kexp1 <<< 4) + $signed({10'b0, mr1}) + 14'sd3;
-        kbase2 <= (kexp2 <<< 4) + $signed({10'b0, mr2}) + 14'sd3;
-    end
-    // The three vertices' constants are clamped to 12 bits as KFIN sets them (a vertex with no constant of its own gets the largest, 2047; the clamp keeps the
-    // order, so the smallest of the clamped is the clamp of the smallest), and the smallest is found in two clocks of short paths: the three compares of
-    // the registered constants, then the choice: kreg is set two clocks after KFIN's last stage, the same K as one clock of the compares and the clamp
-    // in a row (12 ns), and early enough for the record's beat 8 (docs/sa2-ground.md, timing).
+    // The three vertices' constants are made one after the other by one chain (the exponent sum, the base, the sum with the vertex's maximum, the clamp), a vertex a clock, from the
+    // KFIN operation on: the first chain was three in parallel (ez, e0r .. m2r are set by the triangle's first operations and the maxima by its LOG operations, all long before
+    // KFIN; the record's beat 8, which reads K, comes eleven clocks after KFIN's stage 7, K is ready seven after). kk: the vertex of stage A / B; kA, kB: a stage's valid bit.
     logic signed [11:0] ks0, ks1, ks2;
+    logic signed [13:0] kb;                     // the base of the vertex in stage B
+    logic [1:0]  kia, kib;                      // stage A's vertex; stage B's
+    logic        kA, kB;                        // stage A is active (vertex kia); stage B is (vertex kib)
     logic        kf8, kf9, kl10, kl20, kl21;
-    // a vertex with 1/w <= 0 has no constant of its own; a sprite's second triangle (the fourth corner has no depth of its own) keeps vertex 0's
-    logic        kvr0, kvr1, kvr2;              // registered: e0r, e1r, e2r, sw and spr_t2 are set by the triangle's first operations, as kbase's
+    logic        kvr0, kvr1, kvr2;              // a vertex with 1/w <= 0 has no constant of its own; a sprite's second triangle (the fourth corner has no depth of its own) keeps vertex 0's
     always_ff @(posedge clk) begin
         kvr0 <= e0r != 8'd0 || (er1 == 8'd0 || spr_t2) && (er2 == 8'd0 || spr_t2);
         kvr1 <= er1 != 8'd0 && !spr_t2;
         kvr2 <= er2 != 8'd0 && !spr_t2;
     end
+    wire  [7:0]  k_e = kia == 2'd0 ? e0r : kia == 2'd1 ? er1 : er2;
+    wire  [3:0]  k_m = kia == 2'd0 ? m0r : kia == 2'd1 ? mr1 : mr2;
+    wire  signed [13:0] k_exp = 14'(sp_wq) + $signed({6'b0, k_e}) - 14'sd135;
+    wire  signed [11:0] k_lm = kib == 2'd0 ? lm0 : kib == 2'd1 ? lm1 : lm2;
+    wire         k_vr = kib == 2'd0 ? kvr0 : kib == 2'd1 ? kvr1 : kvr2;
     function automatic logic signed [11:0] kclamp(input logic signed [13:0] v);
         kclamp = v < -14'sd2048 ? -12'sd2048 : v > 14'sd2047 ? 12'sd2047 : v[11:0];
     endfunction
+`ifndef SYNTHESIS
+    // (simulation: the chain has finished before the record's beat 8 reads K, and no KFIN comes while it runs)
+    always_ff @(posedge clk) if (!rst && ((c[1].em && c[1].fx == 4'd8 && (kA || kB || kf8 || kf9)) || (c[7].post == 3'(PO_KFIN) && (kA || kB || kf8)))) $error("gpu_ta: the level constant's chain was not done in time");
+`endif
     always_ff @(posedge clk) begin
         sr_we <= 1'b0; sr_wa <= c[7].w;
-        kf8 <= c[7].post == 3'(PO_KFIN); kf9 <= kf8;
+        // the chain: stage A (the base of vertex kia) for vertices 0, 1, 2 on the clocks after KFIN, stage B (the sum, the clamp) a clock behind; the compares and the choice after the last
+        if (kA) begin kia <= kia + 2'd1; if (kia == 2'd2) kA <= 1'b0; end
+        kB <= kA; kib <= kia; kb <= (k_exp <<< 4) + $signed({10'b0, k_m}) + 14'sd3;
+        if (kB) begin
+            if (kib == 2'd0) ks0 <= k_vr ? kclamp(14'(k_lm) + kb) : 12'sd2047;
+            if (kib == 2'd1) ks1 <= k_vr ? kclamp(14'(k_lm) + kb) : 12'sd2047;
+            if (kib == 2'd2) ks2 <= k_vr ? kclamp(14'(k_lm) + kb) : 12'sd2047;
+        end
+        kf8 <= kB && kib == 2'd2; kf9 <= kf8;
         case (c[7].post)
             3'(PO_NORM): begin sr_we <= 1'b1; sr_wd <= {ne7[8:0], nm7}; end
             3'(PO_FIX):  begin sr_we <= 1'b1; sr_wd <= fixv; end
@@ -541,13 +550,13 @@ module gpu_ta import gpu_ta_pkg::*; #(
                              if (c[7].lane == 2'd1 && l7 > lm1) lm1 <= l7;
                              if (c[7].lane == 2'd2 && l7 > lm2) lm2 <= l7;
                          end
-            3'(PO_KFIN): begin ks0 <= kvr0 ? kclamp(14'(lm0) + kbase0) : 12'sd2047; ks1 <= kvr1 ? kclamp(14'(lm1) + kbase1) : 12'sd2047; ks2 <= kvr2 ? kclamp(14'(lm2) + kbase2) : 12'sd2047; end
+            3'(PO_KFIN): begin kA <= 1'b1; kia <= 2'd0; end
             default: ;
         endcase
         if (kf8) begin kl10 <= ks1 < ks0; kl20 <= ks2 < ks0; kl21 <= ks2 < ks1; end
         if (kf9) kreg <= (kl20 && kl21) ? ks2 : kl10 ? ks1 : ks0;
         if (tri_init) begin lm0 <= -12'sd2048; lm1 <= -12'sd2048; lm2 <= -12'sd2048; end
-        if (rst) sr_we <= 1'b0;
+        if (rst) begin sr_we <= 1'b0; kA <= 1'b0; kB <= 1'b0; kf8 <= 1'b0; kf9 <= 1'b0; end
     end
 
     // ---------------------------------------------------------------- the shared parameter pool (docs/chuchu.md)
