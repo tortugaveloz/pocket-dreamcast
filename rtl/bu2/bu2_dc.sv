@@ -56,7 +56,7 @@ module bu2_dc (
   input  logic [31:0] m1_addr_in,                // the full address (the adder's result register of M1, from the caller)
   input  logic [31:0] mul_lo, mul_hi, input logic [1:0] mul_sl, mul_sh,   // the multiplier (valid in M3 of the micro-ops that take them)
   input  logic [31:0] m3_r,                      // the result register of M3 (everything that is not a load)
-  output logic [31:0] m4_nx, input logic [13:0] m3_ri, output logic [13:0] m4_nxi, output logic fill8_r, fill16_r,   // sign fill of the load in M4: bit 31:8 (byte) / 31:16 (half) = sx_sgn when set                     // the value for the register in front of the register file write (M4): the aligned load word when M3 holds a load, else m3_r
+  output logic [31:0] m4_nx, input logic [13:0] m3_ri, input logic [31:0] m3_rB, output logic [31:0] m4_nxB, output logic [13:0] m4_nxi, output logic fill8_r, fill16_r,   // sign fill of the load in M4: bit 31:8 (byte) / 31:16 (half) = sx_sgn when set                     // the value for the register in front of the register file write (M4): the aligned load word when M3 holds a load, else m3_r
   // line fill (from the bus side, ideal here): data words, then the tag with the valid bit
   input  logic        f_dwe, input logic [3:0] f_dwe_c, input logic [11:0] f_dwa, input logic [31:0] f_dwd,
   input  logic        f_twe, input logic [8:0] f_twa, input logic [16:0] f_twd,
@@ -202,6 +202,9 @@ module bu2_dc (
     m4_nx[7:0]   = ({8{spass_q}} & m3_r[7:0]) | ({8{~spass_q}} & dq[8*sa_q +: 8]); 
     m4_nx[15:8]  = ({8{spass_q}} & m3_r[15:8]) | ({8{se8_q}} & dq[15:8]) | ({8{se24_q}} & dq[31:24]);
     m4_nx[31:16] = ({16{spass_q}} & m3_r[31:16]) | ({16{sew_q}} & dq[31:16]);
+    m4_nxB[7:0]   = ({8{spass_q}} & m3_rB[7:0]) | ({8{~spass_q}} & dq[8*sa_q +: 8]);          // (the second copy for the bypass sources of opb / opc)
+    m4_nxB[15:8]  = ({8{spass_q}} & m3_rB[15:8]) | ({8{se8_q}} & dq[15:8]) | ({8{se24_q}} & dq[31:24]);
+    m4_nxB[31:16] = ({16{spass_q}} & m3_rB[31:16]) | ({16{sew_q}} & dq[31:16]);
     m4_nxi[7:0]  = ({8{spass_q}} & m3_ri[7:0]) | ({8{~spass_q}} & dq[8*sa_q +: 8]);          // (the copy for the cache index island: its own LUTs, fed by the island's m3_ri)
     m4_nxi[13:8] = ({6{spass_q}} & m3_ri[13:8]) | ({6{se8_q}} & dq[13:8]) | ({6{se24_q}} & dq[29:24]);
   end
