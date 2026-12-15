@@ -66,6 +66,8 @@ def gen7(R, n, step):
         for i in range(4): items += basereset(i)
     def slot():
         if EXMODE[0] == 2 and R.random() < 0.35: return [('w', 0x0001)]               # an illegal instruction in a delay slot (slot illegal exception)
+        if step >= 24 and not os.environ.get('BU2_NOMACSLOT') and R.random() < 0.2: return [('w', R.choice([0x000F, 0x400F]) | (8 + R.randrange(4)) << 8 | (8 + R.randrange(4)) << 4)]      # MAC.L / MAC.W @Rm+,@Rn+ (bases) in the slot
+        if (step >= 23 or os.environ.get('BU2_SLOTLD')) and os.environ.get('BU2_SLOTLD', '1') != '0' and R.random() < 0.3: return [('w', R.choice([0x6002, 0x6001, 0x6000] if os.environ.get('BU2_SLOTLD') == '2' else [0x6002, 0x6006, 0x6001, 0x6000]) | R.randrange(8) << 8 | (8 + R.randrange(4)) << 4)]      # a load (pointer update: two micro-ops) in the slot (experiment)
         return alu(1)
     def modop():
         sz = R.choice([0, 1, 2, 2, 2]); bn = 8 + R.randrange(4); dm = R.randrange(8)
@@ -154,8 +156,66 @@ def gen7(R, n, step):
         if k == 'mix':
             return [('w', R.choice([0x300D, 0x3005, 0x0007, 0x200F]) | n_ << 8 | m_ << 4), ('w', 0x001A | d_ << 8), ('w', 0x000A | R.randrange(8) << 8)]
         return [('w', w[k])]
+    def bigc(d):          # Rd = a constant of every magnitude (sign extended byte, shifted)
+        ops = [('w', 0xE000 | d << 8 | R.choice([0, 1, 2, 3, 0x7F, 0x80, 0xFF, 0xFE, R.randrange(256)]))]
+        for _ in range(R.randrange(0, 4)): ops.append(('w', R.choice([0x4028, 0x4018, 0x4008, 0x4021, 0x4001, 0x4000]) | d << 8))      # SHLL16 SHLL8 SHLL2 SHAR SHLR SHLL
+        return ops
+    def macop3():
+        out = []
+        bm, bn = 8 + R.randrange(4), 8 + R.randrange(4)
+        if R.random() < 0.15: bn = bm                                                                    # Rm == Rn
+        mw = R.random() < 0.5
+        out += basereset(bm - 8) + (basereset(bn - 8) if bn != bm else [])
+        if R.random() < 0.25: out += UC_SEQ(R.choice([bm, bn]))                                          # one pointer in the uncached area, the other not
+        for k in range(R.randrange(1, 4)):                                                               # the operands in memory: extreme and ordinary values
+            for b in (bm, bn):
+                d = R.randrange(8); out += bigc(d) + [('w', 0x2002 | b << 8 | d << 4)] if False else bigc(d) + [('w', 0x1000 | b << 8 | d << 4 | R.randrange(4))]
+        out += [('w', R.choice([0x0048, 0x0058]))] if R.random() < 0.7 else []                           # CLRS / SETS
+        if R.random() < 0.6:                                                                             # the accumulator: LDS Rd,MACH / MACL
+            for lo in (0x0A, 0x1A):
+                if R.random() < 0.7: d = R.randrange(8); out += bigc(d) + [('w', 0x4000 | lo | d << 8)]
+        for k in range(R.randrange(1, 4)):
+            opk = R.random()
+            if opk < 0.15 and k == 0:                                                                    # the pointer comes from the instruction in front of the MAC (hazard)
+                pr = R.randrange(8); out += [('w', 0x6003 | pr << 8 | bm << 4)]
+                out += [('w', (0x400F if mw else 0x000F) | pr << 8 | bn << 4 if False else (0x400F if mw else 0x000F) | bn << 8 | pr << 4)]
+            else:
+                out += [('w', (0x400F if mw else 0x000F) | bn << 8 | bm << 4)]
+            if R.random() < 0.5: out += [('w', 0x001A | R.randrange(8) << 8)]
+            if R.random() < 0.5: out += [('w', 0x000A | R.randrange(8) << 8)]
+            if R.random() < 0.3 and not mw: mw = True
+        out += [('w', 0x001A | R.randrange(8) << 8), ('w', 0x000A | R.randrange(8) << 8)]
+        return out + basereset(bm - 8) + (basereset(bn - 8) if bn != bm else [])      # (a MAC.W leaves the pointers at odd halfword addresses: a later long access would be an address error)
+    SATC = [[(0xE0FF,), (0x4001,)], [(0xE080,), (0x4028,), (0x4018,)], [(0xE0FF,)], [(0xE001,)], [(0xE0FF,), (0x4029,), (0x4001,)], [(0xE080,), (0x4018,)], [(0xE0FF,), (0x4029,), (0x4001,), (0x4028,)],
+            [(0xE0FF,), (0x4028,)], [(0xE001,), (0x4028,)], [(0xE0FF,), (0x4029,)], [(0xE000,)], [(0xE07F,)], [(0xE080,)], [(0xE0FF,), (0x4001,), (0x4028,)]]
+    def satc(d): return [('w', (w[0] & 0xF0FF) | d << 8) for w in R.choice(SATC)]      # a constant at the edges of the 32 / 48 bit ranges (rows: MOV #imm,Rd then shifts)
+    def macsat():          # saturation corners: extreme operands and accumulators, S random
+        out = []
+        bm, bn = 8 + R.randrange(4), 8 + R.randrange(4)
+        if R.random() < 0.15: bn = bm
+        mw = R.random() < 0.4
+        out += basereset(bm - 8) + (basereset(bn - 8) if bn != bm else [])
+        if R.random() < 0.3: out += UC_SEQ(R.choice([bm, bn]))
+        for off in (0, 1):
+            for b in (bm, bn):
+                d = R.randrange(8); out += satc(d) + [('w', 0x1000 | b << 8 | d << 4 | off * 2)]       # MOV.L Rd,@(0 / 8,Rb): both words of the two operand pairs
+        out += [('w', R.choice([0x0048, 0x0058, 0x0058]))]
+        for lo in (0x0A, 0x1A):
+            d = R.randrange(8); out += satc(d) + [('w', 0x4000 | lo | d << 8)]                             # LDS Rd,MACH / MACL
+        for k in range(R.randrange(1, 4)):
+            out += [('w', (0x400F if mw else 0x000F) | bn << 8 | bm << 4), ('w', 0x001A | R.randrange(8) << 8), ('w', 0x000A | R.randrange(8) << 8)]
+            if k == 0 and R.random() < 0.5:
+                out += basereset(bm - 8) + (basereset(bn - 8) if bn != bm else [])
+        return out + basereset(bm - 8) + (basereset(bn - 8) if bn != bm else [])
+    def macadr():          # MAC whose second operand is misaligned (address error: no register / MAC update)
+        bm, bn = 8 + R.randrange(4), 8 + R.randrange(4)
+        if bm == bn: bn = 8 + (bn - 8 + 1) % 4
+        mw = R.random() < 0.5; odd = 1 if mw else R.choice([1, 2, 3])
+        first = R.random() < 0.5
+        out = basereset(bm - 8) + basereset(bn - 8) + [('w', 0x7000 | (bm if first else bn) << 8 | odd)]
+        return out + [('w', (0x400F if mw else 0x000F) | bn << 8 | bm << 4)] + [('w', 0x001A | R.randrange(8) << 8), ('w', 0x000A | R.randrange(8) << 8)] + basereset(bm - 8) + basereset(bn - 8)
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['mac2'] * 4 if step >= 21 else []) + (['ill'] * 3 + ['adr'] * 3 if step >= 20 and EXMODE[0] == 0 else []) + (['trapa'] * 3 if step >= 20 and EXMODE[0] == 1 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall', 'braf', 'bsrf'])
+        k = R.choice(os.environ['BU2_KINDS'].split(',') if os.environ.get('BU2_KINDS') else ['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['mac2'] * 4 if step >= 21 else []) + (['macc'] * 6 + ['macsat'] * 4 + (['macadr'] * 2 if EXMODE[0] == 0 else []) if step >= 24 else []) + (['ill'] * 3 + ['adr'] * 3 if step >= 20 and EXMODE[0] == 0 else []) + (['trapa'] * 3 if step >= 20 and EXMODE[0] == 1 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall', 'braf', 'bsrf'])
         if k == 'alu': items += alu(R.randrange(1, 6))
         elif k == 'st': items += storeop()
         elif k == 'ld': items += loadop()
@@ -166,6 +226,9 @@ def gen7(R, n, step):
         elif k == 'div': items += divop()
         elif k == 'rmw': items += rmwop()
         elif k == 'mac2': items += mac2op()
+        elif k == 'macc': items += macop3()
+        elif k == 'macadr': items += macadr()
+        elif k == 'macsat': items += macsat()
         elif k == 'ill': items += [('w', 0x0001)]
         elif k == 'adr': items += adrop()
         elif k == 'trapa': items += [('w', 0xC300 | R.randrange(256))]
@@ -237,13 +300,31 @@ for seed in range(s0, s1 + 1):
         o2 = 0x8500 - len(code) * 2; pad = pad.ljust(o2 + 8, b'\x00'); pad = pad[:o2] + hand2 + pad[o2 + 4:]
     open(binf, 'wb').write(b''.join(c.to_bytes(2, 'little') for c in code) + pad)
     iss = ISS(); bb = open(binf, 'rb').read(); iss.mem[BASE:BASE + len(bb)] = bb; iss.pc = BASE
+    _r0, _w0 = iss.rd, iss.wr; iss.rd = lambda a, n, _f=_r0: _f(a & ~0x1C000000, n); iss.wr = lambda a, n, v, _f=_w0: _f(a & ~0x1C000000, n, v)      # (the testbench memory is 64 MB and wraps: a wild pointer reads the same in both)
     nreal = N
     irq_at = -1; p = None
+    bb_ = open(binf, 'rb').read()
     if step >= 22:        # the interrupt is taken where the RTL says (a retired-instruction count): the RTL runs first
         extra_i = extra + ['+irq=%d:15:%x' % (300 + (seed * 37) % 1500, 0x200)]
         env0 = dict(os.environ, DUMP=d + '/mem.bin')
         p = subprocess.run([tb, binf, '+base=%x' % BASE, '+n=%d' % N] + extra_i, capture_output=True, text=True, env=env0)
         m_ = _re0.search(r'^IRQ (\d+)', p.stdout, _re0.M); irq_at = int(m_.group(1)) if m_ else -1
+        if m_:        # the retire count of the interrupt without the repeated retires of a delayed branch whose slot (a load that missed) was replayed
+            cnt = 0; lastpc = None
+            for l_ in p.stdout.split('\n'):
+                t_ = l_.split()
+                if not t_: continue
+                if t_[0] == 'IRQ': break
+                if t_[0] == 'R':
+                    if t_[1] != lastpc: cnt += 1
+                    lastpc = t_[1]
+            if lastpc is not None:       # the interrupt was taken at the replay of a delayed branch whose slot (a load that missed) did not complete: for the ISS it comes before the branch
+                _o = int.from_bytes(bb_[int(lastpc, 16) - BASE:int(lastpc, 16) - BASE + 2], 'little') if int(lastpc, 16) - BASE + 2 <= len(bb_) else 0
+                if (_o & 0xF000) in (0xA000, 0xB000) or (_o & 0xFF00) in (0x8D00, 0x8F00) or (_o & 0xF0FF) in (0x402B, 0x400B, 0x0023, 0x0003) or _o in (0x000B, 0x002B):
+                    cnt -= 1; _ls = p.stdout.split('\n'); _ii = next(i for i, l_ in enumerate(_ls) if l_.startswith('IRQ'))
+                    _rm = [i for i in range(_ii) if _ls[i].startswith('R ') and _ls[i].split()[1] == lastpc]; _rm = [i for i in _rm if i > max(j for j in range(_ii) if _ls[j].startswith('R ') and _ls[j].split()[1] != lastpc)]
+                    p.stdout = '\n'.join(l_ for i, l_ in enumerate(_ls) if i not in _rm)      # (the branch did not retire: the interrupt came at one of its replays)
+            irq_at = cnt
     exp = []; wlog = []
     _wr = iss.wr
     def _wr2(a, n, v): _wr(a, n, v); wlog.append((len(exp), a, n, v))
@@ -282,7 +363,7 @@ for seed in range(s0, s1 + 1):
     nret = int(mm.group(1)) if mm else Ne; ucn = sum(1 for x in ucl if x[0] < nret); ucr = p.stdout.count('\nU ') + (1 if p.stdout.startswith('U ') else 0)
     if os.environ.get("UCDBG"): open("/tmp/uc_dbg.txt","w").write("\n".join(l for l in p.stdout.split("\n") if l.startswith("U ") or l.startswith("EVT")) + "\nISS " + " ".join("%x" % x[1] for x in ucl))
     if step < 22 and abs(ucn - ucr) > 2: print('seed', seed, 'uncached reads: ISS', ucn, 'RTL single reads', ucr); fails += 1; continue
-    regs = [0] * 32; k = 0; bad = None; pend = []
+    regs = [0] * 32; k = 0; bad = None; pend = []; rpcs = []
     for l in p.stdout.split('\n'):
         t = l.split()
         if not t: continue
@@ -292,6 +373,8 @@ for seed in range(s0, s1 + 1):
             while pend and pend[0][0] <= sn: _, wi, wv = pend.pop(0); regs[wi] = wv
             if k >= Ne: break
             pc = int(t[1], 16); epc, er, et, erb = exp[k]
+            if rpcs and pc == rpcs[-1]: continue      # a delayed branch retires again when its delay slot (a load that missed: MAC.W / MAC.L / MOV) is replayed
+            rpcs.append(pc)
             arch = [regs[(0 if erb else 8) + i] for i in range(8)] + [regs[16 + i] for i in range(8)]
             if pc != epc or arch != er:
                 bad = (k, '%x' % pc, '%x' % epc, [(i, '%08x' % arch[i], '%08x' % er[i]) for i in range(16) if arch[i] != er[i]][:3]); break
@@ -309,7 +392,9 @@ for seed in range(s0, s1 + 1):
         if exp_mem != got: bad = ('memory differs at', [hex(i) for i in range(0x400) if exp_mem[i] != got[i]][:4])
     if bad is None and k == Ne: pass
     elif bad is None: bad = ('only %d of %d retired' % (k, Ne), p.stdout.split('\n')[-3:])
-    if bad: print('seed', seed, 'MISMATCH', bad); fails += 1
+    if bad:
+        print('seed', seed, 'MISMATCH', bad); fails += 1
+        if os.environ.get('CMPDBG'): print('  RTL pcs', ' '.join('%x' % x for x in rpcs[-8:]), '| ISS pcs', ' '.join('%x' % e[0] for e in exp[max(0, k - 8):k + 3]), '| dir', d)
     else: os.system('rm -rf ' + d)
 print('seeds %d..%d: %s' % (s0, s1, 'all match' if not fails else '%d FAILED' % fails))
 sys.exit(1 if fails else 0)
