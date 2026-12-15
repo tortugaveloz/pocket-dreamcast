@@ -150,7 +150,7 @@ module bu2_rr
   // an indirect branch (JMP / JSR / RTS) is predicted by the fetch with the target of the branch target buffer or the return address stack, which it queues (ptq): the slot (d_pt & d_pk) pops it, the actual target (operand a of the branch in X)
   // is compared with it in registered steps and a mismatch raises an event at M4 (refetch at the actual target). ictv: a verification can start (none in flight); otherwise the slot redirects as for an unpredicted branch.
   logic ictx, ictv;                                              // the slot of an indirect branch is next; ... and a verification can take it
-  wire  vfy     = fire0 & d_pt & d_pk & ictv;
+  wire  vfy     = fire0 & d_pt & d_pk & ictv & ~sq;        // (not in a squash clock: the check chain is not cleared by a squash, a slot that is dropped there would raise its event 5 clocks later, behind the kill window, and redirect the fetch to the target of a squashed branch)                            // the slot of a verified indirect branch issues
   wire  fire    = fire0 & ~(d_pt & ~d_pk & rel_ctx) & ~(d_pt & d_pk & ictv);       // taken branch (relative or indirect) the fetch did not predict (or a prediction that cannot be checked)
   wire  fire_ft = d_v & ~stall_q & ~flush_i & ~flush_x & ~d_seq & d_pt & ~rel_ctx & ~ictx;      // (at the LAST micro-op of the instruction: the redirect must not drop the micro-ops of a multi-micro-op instruction; they all carry the prediction flags)
   (* dont_merge, preserve *) logic [3:0] rvc; (* dont_merge, preserve *) logic [1:0] rvx;     // rvc[2:0]: fetch; rvc[3]: the same-clock copy for the RR issue; rvx: the delayed flush (decoder / RR registers)
