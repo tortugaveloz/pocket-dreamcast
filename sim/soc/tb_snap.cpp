@@ -101,9 +101,11 @@ int main(int argc, char **argv)
     m->pad_dq_i = 0; m->disc_present = df ? 1 : 0; m->disc_done = 0; m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0;
     m->pad_btn = padbtn; m->pad_lt = 0; m->pad_rt = 0; m->pad_jx = 0x80; m->pad_jy = jy; m->pad_j2x = 0x80; m->pad_j2y = 0x80; m->wake = 0;
     uint64_t cyc = 0;
+    FILE *rt_f = nullptr; uint64_t rt_from = arg(argc, argv, "+rtfrom=", 0), rt_to = arg(argc, argv, "+rtto=", 0); { std::string rtn = sarg(argc, argv, "+rtrace=", ""); if (!rtn.empty()) rt_f = fopen(rtn.c_str(), "wb"); }
     auto half = [&](int clk, int clkp) {                 // 5 ns: the delayed assignments of the chips' pads fall between the clock's edges
 #ifdef CPU200BU
         m->clk = clk; m->clkp = clkp; m->clk2 = 1; m->eval();           // (clk2, the 200 MHz CPU clock: a rising edge with every edge of clk and one in the middle of each half: rises here, falls 2.5 ns later)
+        if (rt_f && cyc >= rt_from && cyc < rt_to) { auto *Tr = m->rootp->snap_top->u_sys->u_top; if (Tr->u_cpu__DOT__u_cpu__DOT__d_ret) { uint32_t rec[2] = {(uint32_t)(cyc * 2 + (clk ? 1 : 0)), (uint32_t)Tr->u_cpu__DOT__u_cpu__DOT__d_pc}; fwrite(rec, 4, 2, rt_f); } }   // +rtrace=<file> +rtfrom= +rtto=: every retired instruction of the 200 MHz CPU (clk2 index, pc)
         { uint64_t mid = ctx->time() + 2500;
           while (m->eventsPending() && m->nextTimeSlot() <= mid) { ctx->time(m->nextTimeSlot()); m->eval(); }
           ctx->time(mid); m->clk2 = 0; m->eval(); }
@@ -404,6 +406,7 @@ int main(int argc, char **argv)
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : fstall) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== FPU stalls by pc:"); for (size_t i = 0; i < v.size() && i < 30; i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
     { std::vector<std::pair<uint64_t,uint32_t>> v; for (auto &x : uops) v.push_back({x.second, x.first}); std::sort(v.rbegin(), v.rend()); printf("== extra micro-ops by opcode:"); for (size_t i = 0; i < v.size() && i < 24; i++) printf(" %04x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
       printf("== hottest 16-byte blocks:"); for (int i = 0; i < 16 && i < (int)v.size(); i++) printf(" %08x:%llu", v[i].second, (unsigned long long)v[i].first); printf("\n"); }
+    if (rt_f) fclose(rt_f);
     if (!profp.empty()) { FILE *pf = fopen(profp.c_str(), "w"); for (size_t bi = 0; bi < prf.size(); bi++) { auto &e = prf[bi]; uint64_t sm = 0; for (int i = 0; i < 10; i++) sm += e[i]; if (!sm) continue; fprintf(pf, "%08x", (uint32_t)(0x8c000000 | (bi << 5))); for (int i = 0; i < 10; i++) fprintf(pf, " %llu", (unsigned long long)e[i]); fprintf(pf, "\n"); } fclose(pf); pf = fopen((profp + ".iss").c_str(), "w"); for (size_t bi = 0; bi < prf2.size(); bi++) { auto &e = prf2[bi]; uint64_t sm = 0; for (int i = 0; i < 15; i++) sm += e[i]; if (!sm) continue; fprintf(pf, "%08x", (uint32_t)(0x8c000000 | (bi << 5))); for (int i = 0; i < 15; i++) fprintf(pf, " %llu", (unsigned long long)e[i]); fprintf(pf, "\n"); } fclose(pf); }   // clocks by 32-byte block of the last retired pc, by bucket
     if (!dumpp.empty()) {                                    // the video memory as the chips hold it, in the console's 32-bit view
         std::vector<uint8_t> out(8 << 20);

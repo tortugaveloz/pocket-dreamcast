@@ -194,12 +194,12 @@ FPOPS = [('FADD', '1111nnnnmmmm0000'), ('FSUB', '1111nnnnmmmm0001'), ('FMUL', '1
 FEXOPS = ('FADD', 'FSUB', 'FMUL', 'FDIV', 'FMAC', 'FLOAT', 'FTRC', 'FSQRT', 'FSRRA', 'FCNVSD', 'FCNVDS', 'FIPR', 'FTRV', 'FSCA')      # arithmetic that can raise an FPU exception: followed by the check when FPSCR says exceptions are possible
 for _nm, _pt in FPOPS:
     if _nm in FEXOPS:
-        E(23, _nm, _pt, st=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, gate='n')                                  # FPSCR says no exception is possible: a plain command
+        E(23, _nm, _pt, st=1, sz=2, imm='fpa', bimm=1, xc=['add', 'fpk'], fpu=1, gate='n')                                  # FPSCR says no exception is possible: a plain command
         E(23, _nm + '_S', _pt, w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='fexs', gate='s')       # exceptions possible: the command is an uncached read (the wrapper executes it and answers bit 1 = exception), then CHK (faults when bit 1 is set)
-    else: E(23, _nm, _pt, st=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1)
-E(23, 'FSCHG',   '1111001111111101', st=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='fsch')                          # the command, then a micro-op that toggles SZ at M4, serializing (the decoder of the instructions behind sees the new SZ): a serializing STORE would lose its push when the write buffer is full
-E(23, 'LDSFPUL', '0100nnnn01011010', c='n', st=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1)
-E(23, 'LDSFPSCR','0100nnnn01101010', c='n', st=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='ldsf')                  # the command with the data, then a micro-op that takes SZ / the exception bits from the data at M4, serializing
+    else: E(23, _nm, _pt, st=1, sz=2, imm='fpa', bimm=1, xc=['add', 'fpk'], fpu=1)
+E(23, 'FSCHG',   '1111001111111101', st=1, sz=2, imm='fpa', bimm=1, xc=['add', 'fpk'], fpu=1, fpq='fsch')                          # the command, then a micro-op that toggles SZ at M4, serializing (the decoder of the instructions behind sees the new SZ): a serializing STORE would lose its push when the write buffer is full
+E(23, 'LDSFPUL', '0100nnnn01011010', c='n', st=1, sz=2, imm='fpa', bimm=1, xc=['add', 'fpk'], fpu=1)
+E(23, 'LDSFPSCR','0100nnnn01101010', c='n', st=1, sz=2, imm='fpa', bimm=1, xc=['add', 'fpk'], fpu=1, fpq='ldsf')                  # the command with the data, then a micro-op that takes SZ / the exception bits from the data at M4, serializing
 E(23, 'STSFPUL', '0000nnnn01011010', w='n', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1)
 E(23, 'STSFPSCR','0000nnnn01101010', w='n', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1)
 E(23, 'LDSLFP',  '0100nnnn01010110', a='n', w='t', ld=1, sz=2, xc=['add'], fpu=1, fpq='ldsl')                              # LDS.L @Rm+,FPUL (bit 5 of the opcode = 0)
@@ -210,9 +210,9 @@ E(23, 'FCMPEQ',  '1111nnnnmmmm0100', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['
 E(23, 'FCMPGT',  '1111nnnnmmmm0101', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='fcmp', gate='n')
 E(23, 'FCMPEQ_S','1111nnnnmmmm0100', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='fcmps', gate='s')      # ... with exceptions possible: LD 28, CHK 28, TST #1,28
 E(23, 'FCMPGT_S','1111nnnnmmmm0101', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='fcmps', gate='s')
-E(23, 'FMOVLD',  '1111nnnnmmmm1000', a='m', w='t', ld=1, sz=2, xc=['add'], fpu=1, fpq='fld')                               # FMOV @Rm,FRn: LD 28, command with the data of 28
-E(23, 'FMOVLP',  '1111nnnnmmmm1001', a='m', w='t', ld=1, sz=2, xc=['add'], fpu=1, fpq='fldp')
-E(23, 'FMOVLR0', '1111nnnnmmmm0110', a='m', b='0', w='t', ld=1, sz=2, xc=['add'], fpu=1, fpq='fldr0')
+E(23, 'FMOVLD',  '1111nnnnmmmm1000', a='m', ld=1, sz=2, xc=['add', 'fpl'], fpu=1, fpq='fld')                               # FMOV @Rm,FRn: LD 28, command with the data of 28
+E(23, 'FMOVLP',  '1111nnnnmmmm1001', a='m', ld=1, sz=2, xc=['add', 'fpl'], fpu=1, fpq='fldp')
+E(23, 'FMOVLR0', '1111nnnnmmmm0110', a='m', b='0', ld=1, sz=2, xc=['add', 'fpl'], fpu=1, fpq='fldr0')
 E(23, 'FMOVST',  '1111nnnnmmmm1010', a='n', st=1, sz=3, xc=['add', 'cop', 'fps'], fpu=1, fpq='fst')                         # FMOV FRm,@Rn: STFP (no command in front)
 E(23, 'FMOVSM',  '1111nnnnmmmm1011', a='n', st=1, sz=3, imm='infp', bimm=1, xc=['add', 'cop', 'fps'], fpu=1, fpq='fstm')
 E(23, 'FMOVSR0', '1111nnnnmmmm0111', a='n', b='0', w='t', xc=['add'], fpu=1, fpq='fstr0')                                    # FMOV FRm,@(R0,Rn): ADD 28 = Rn + R0, then the STFP micro-ops with base 28
@@ -227,7 +227,7 @@ if maxstep >= 12:
         if e['name'] in ('BSR', 'JSR', 'BSRF', 'BRAF'): e['prw'] = 1       # (the second micro-op of BRAF writes the scratch register: it only delays the slot by one clock, the target comes from the adder of X)
 for e in T:
     if e.get('bimm'): e['xc'] = list(e.get('xc', [])) + ['bimm']
-XC = ['bimm','add','inv','zero','cin1','cint','cinnt','div','sgn','shpre','lt0','lt1','lt2','lt3','hl1','hr1','hl2','hr2','hl8','hr8','hl16','hr16','hf0a31','hf0t','hf31a31','hf31a0','hf31t'] + ['pm%d' % i for i in range(8)] + ['shad', 'shld', 'mul', 'mulh', 'mmw', 'mshi', 'mslo', 'srrd', 'csr', 'cop', 'fps', 'fpc', 'ma1', 'ma2', 'acl', 'ach', 'acs']
+XC = ['bimm','add','inv','zero','cin1','cint','cinnt','div','sgn','shpre','lt0','lt1','lt2','lt3','hl1','hr1','hl2','hr2','hl8','hr8','hl16','hr16','hf0a31','hf0t','hf31a31','hf31a0','hf31t'] + ['pm%d' % i for i in range(8)] + ['shad', 'shld', 'mul', 'mulh', 'mmw', 'mshi', 'mslo', 'srrd', 'csr', 'cop', 'fps', 'fpc', 'ma1', 'ma2', 'acl', 'ach', 'acs', 'fpk', 'fpl']
 # the table's short names -> the X control bits: the logic group is one 4-bit truth table (lt0..lt3 = f(a,b) for {a,b} = 00, 01, 10, 11), the shifters are premerged by source position
 XMAP = {'and': ['lt3'], 'or': ['lt1', 'lt2', 'lt3'], 'xor': ['lt1', 'lt2'], 'not': ['lt0', 'lt2'], 'mov': ['lt1', 'lt3'],
         'sh0': ['hl1'], 'sh1': ['hr1'], 'sh2': ['hr1', 'hf31a31'], 'sh3': ['hl1', 'hf0a31'], 'sh4': ['hr1', 'hf31a0'], 'sh5': ['hl1', 'hf0t'], 'sh6': ['hr1', 'hf31t'],
@@ -296,11 +296,11 @@ G['ld'] = [e['name'] for e in T if e.get('ld')]; G['pcimm'] = [e['name'] for e i
 G['xn'] = list(dict.fromkeys(sel('a','n') + sel('b','n') + sel('c','n'))); G['xm'] = list(dict.fromkeys(sel('a','m') + sel('b','m') + sel('c','m'))); G['x0'] = list(dict.fromkeys(sel('a','0') + sel('b','0') + sel('c','0')))
 G['issr'] = sel('imm', 'ssrm'); G['iz2'] = sel('imm', 'z8x2'); G['iz4'] = sel('imm', 'z8x4'); G['id1'] = sel('imm', 'd4x1'); G['id2'] = sel('imm', 'd4x2'); G['id4'] = sel('imm', 'd4x4')
 FPQ = ['ldsl', 'ldslf', 'ldsf', 'fsch', 'stsl', 'fcmp', 'fcmps', 'fld', 'fldp', 'fldr0', 'fst', 'fstm', 'fstr0', 'fexs', 'mac']
-G['fpu'] = [e['name'] for e in T if e.get('fpu')]; G['fpa'] = sel('imm', 'fpa'); G['infp'] = sel('imm', 'infp')
+G['fpu'] = [e['name'] for e in T if e.get('fpu')]; G['fpld'] = [e['name'] for e in T if e.get('fpq') in ('fld', 'fldp', 'fldr0')]; G['fpa'] = sel('imm', 'fpa'); G['infp'] = sel('imm', 'infp')
 for _q in FPQ: G['fq_' + _q] = [e['name'] for e in T if e.get('fpq') == _q]
 G['fqany'] = [e['name'] for e in T if e.get('fpq')]
-G['fqn3'] = [e['name'] for e in T if e.get('fpq') in ('ldsl', 'ldslf', 'stsl', 'fcmps', 'fldp', 'mac')]       # instructions with three or more micro-ops whatever SZ is
-G['fqn3z'] = [e['name'] for e in T if e.get('fpq') in ('fld', 'fldr0', 'fstm', 'fstr0')]               # ... with SZ = 1
+G['fqn3'] = [e['name'] for e in T if e.get('fpq') in ('ldsl', 'ldslf', 'stsl', 'fcmps', 'mac')]       # instructions with three or more micro-ops whatever SZ is
+G['fqn3z'] = [e['name'] for e in T if e.get('fpq') in ('fldp', 'fldr0', 'fstm', 'fstr0')]               # ... with SZ = 1
 G['wn'] = sel('w', 'n'); G['w00'] = sel('w', '0'); G['isx8'] = sel('imm', 'sx8'); G['izx8'] = sel('imm', 'zx8'); G['im1'] = sel('imm', 'm1')
 o.append('  logic ' + ', '.join('g_' + k for k in G) + ';')
 o.append('  logic [bu2_pkg::XCW-1:0] b_xc; logic [bu2_pkg::TSW-1:0] b_ts;')
@@ -354,8 +354,9 @@ o.append("      b_unk <= p_v & ~%s;                      // not one of the patte
 def dist(t, field):      # (OR of partials) & field, as an OR of (partial & field): the AND is distributed so that the cone is two LUT levels
     return ' | '.join('({5{%s}} & %s)' % (r, field) for r in GP[t])
 def physp(hi, lo): return "{p_ir[%d], ~p_ir[%d] & ~rbk, p_ir[%d:%d]}" % (hi, hi, hi-1, lo)
-_fq_always = ' | '.join(GR['g_fq_' + q] for q in FPQ if q != 'fst') if (maxstep >= 23 and not NOFSEQ) else "1'b0"
-_fq_sz = '(%s & fsz)' % GR['g_fq_fst'] if (maxstep >= 23 and not NOFSEQ) else "1'b0"
+FQ_SZ1 = ('fst', 'fld', 'fldr0')      # the FP instructions with micro-ops 2 .. N only when SZ = 1
+_fq_always = ' | '.join(GR['g_fq_' + q] for q in FPQ if q not in FQ_SZ1) if (maxstep >= 23 and not NOFSEQ) else "1'b0"
+_fq_sz = '((%s) & fsz)' % ' | '.join(GR['g_fq_' + q] for q in FQ_SZ1) if (maxstep >= 23 and not NOFSEQ) else "1'b0"
 o.append("      b_seqc <= p_v & ((%s & ~(%s & (p_ir[11:8] == p_ir[7:4]))) | %s | %s | %s | %s);       // the instruction needs a second micro-op (registered here: no cone behind the group flags in stage C)" % (GR['g_mod'], GR['g_ldsame'], GR['g_ps'], GR['g_rmw'], _fq_always, _fq_sz))
 o.append("      // the three source indices, resolved at this edge (from the registered partial ORs): the hazard compares of stage C are plain 5-bit compares")
 
@@ -375,12 +376,14 @@ FPA_IR = "{14'h38FC, u_fir[15:0], 2'b00}"
 FPA_HI = "{14'h38FC, 1'b0, u_fir[14:0], 2'b00}"
 FPA_T  = "32'hE3FFFFFC"
 def U(**k):
-    d = dict(ua=0, ub=0, uc=0, w0=0, ld=0, st=0, ws=0, wl=0, wt=0, bimm=0, ra="5'd0", rb="5'd0", rc="5'd0", w0i="5'd0", sz=0, imm="32'd0", xc=[], ts=[], tsx=None, wtx=None, dep=0, fi="5'd0")
+    d = dict(ua=0, ub=0, uc=0, w0=0, ld=0, st=0, ws=0, wl=0, wt=0, inh=0, bimm=0, ra="5'd0", rb="5'd0", rc="5'd0", w0i="5'd0", sz=0, imm="32'd0", xc=[], ts=[], tsx=None, wtx=None, dep=0, fi="5'd0")
     d.update(k); return d
 def KD(dep=1, hi=False, fps=False):      # magic store with the data of 28 (command: the opcode in the address)
-    return U(st=1, uc=1, rc="5'd28", sz=2, bimm=1, imm=FPA_HI if hi else FPA_IR, xc=['add', 'bimm'], dep=dep)
+    return U(st=1, uc=1, rc="5'd28", sz=2, bimm=1, imm=FPA_HI if hi else FPA_IR, xc=['add', 'bimm', 'fpk'], dep=dep)
 def LD28(base, imm=0, dep=0, rb=None):
     return U(ld=1, ua=1, ra=base, w0=1, w0i="5'd28", ws=1, wl=1, sz=2, bimm=0 if rb else 1, ub=1 if rb else 0, rb=rb or "5'd0", imm="32'd%d" % imm, xc=['add'] if rb else ['add', 'bimm'], dep=dep)
+def LDFP(base, imm, hi=False, dep=0, rb=None):      # FMOV load, a micro-op that loads the word and sends it with the register number to the coprocessor (no integer destination)
+    return U(ld=1, ua=1, ra=base, sz=2, bimm=0 if rb else 1, ub=1 if rb else 0, rb=rb or "5'd0", imm="32'd%d" % imm, xc=['add', 'fpl'] if rb else ['add', 'bimm', 'fpl'], fi="{1'b%d, u_fir[11:8]}" % (1 if hi else 0), dep=dep)
 def ADDP(reg, imm, dep=0):
     return U(w0=1, w0i=reg, ua=1, ra=reg, ws=1, bimm=1, imm="32'd%d" % (imm & 0xffffffff), xc=['add', 'bimm'], dep=dep)
 def STFP(base, imm, hi=False, dep=0):
@@ -397,12 +400,12 @@ def TST28(dep=1): return U(ua=1, ra="5'd28", bimm=1, imm="32'd1", xc=['bimm'], w
 FPSEQ['fcmp'] = {z: [TST28()] for z in (0, 1)}
 FPSEQ['fcmps'] = {z: [CHK(), TST28(0)] for z in (0, 1)}
 FPSEQ['fexs'] = {z: [CHK()] for z in (0, 1)}
-FPSEQ['fld'] = {0: [KD()], 1: [KD(), LD28("fpm", 4), KD(hi=True)]}
-FPSEQ['fldp'] = {0: [KD(), ADDP("fpm", 4)], 1: [KD(), LD28("fpm", 4), KD(hi=True), ADDP("fpm", 8)]}
-FPSEQ['fldr0'] = {0: [KD()], 1: [KD(), U(w0=1, w0i="5'd28", ua=1, ra="fpm", ub=1, rb=R0S, ws=1, xc=['add']), LD28("5'd28", 4, dep=1), KD(hi=True)]}
-FPSEQ['fst'] = {0: [], 1: [STFP("fpn", 4, hi=True, dep=1)]}
-FPSEQ['fstm'] = {0: [ADDP("fpn", -4, dep=1)], 1: [STFP("fpn", -4, hi=True, dep=1), ADDP("fpn", -8)]}
-FPSEQ['fstr0'] = {0: [STFP("5'd28", 0, dep=1)], 1: [STFP("5'd28", 0, dep=1), STFP("5'd28", 4, hi=True)]}
+FPSEQ['fld'] = {0: [], 1: [dict(LDFP("fpm", 4, hi=True), inh=1)]}
+FPSEQ['fldp'] = {0: [dict(ADDP("fpm", 4), inh=1)], 1: [dict(LDFP("fpm", 4, hi=True), inh=1), dict(ADDP("fpm", 8), inh=1)]}
+FPSEQ['fldr0'] = {0: [], 1: [U(w0=1, w0i="5'd28", ua=1, ra="fpm", ub=1, rb=R0S, ws=1, xc=['add'], dep=1), LDFP("5'd28", 4, hi=True, dep=1)]}
+FPSEQ['fst'] = {0: [], 1: [dict(STFP("fpn", 4, hi=True), inh=1)]}
+FPSEQ['fstm'] = {0: [dict(ADDP("fpn", -4), inh=1)], 1: [dict(STFP("fpn", -4, hi=True), inh=1), dict(ADDP("fpn", -8), inh=1)]}
+FPSEQ['fstr0'] = {0: [STFP("5'd28", 0, dep=1)], 1: [STFP("5'd28", 0, dep=1), dict(STFP("5'd28", 4, hi=True), inh=1)]}
 # MAC.L / MAC.W @Rm+,@Rn+ (step 24). Micro-op 1 (decoder table, xc ma1): load @Rn, the data goes into the multiplier unit (H1); the micro-ops of the table (z = 1: Rm == Rn):
 #   LD2  : load @(Rm + 0) (z = 1: Rm + size, the pointer is not updated yet), the data goes into the multiplier unit (xc ma2: product starts at M4)
 #   ADD  : Rn += size (z = 1: += 2 * size), ADD: Rm += size (z = 1: nothing)   -- after both loads: a replay restarts the instruction at micro-op 1 (the unit holds H1 across it, see bu2_mulu), they never run twice
@@ -424,7 +427,7 @@ def MACSEQ():
         out[z] = ops
     return out
 FPSEQ['mac'] = MACSEQ()
-GFIELDS = [('ua', 1), ('ub', 1), ('uc', 1), ('w0', 1), ('ld', 1), ('st', 1), ('ws', 1), ('wl', 1), ('wt', 1), ('dep', 1)]      # what stage G needs (the compare of the next instruction, the waits); w0i: a selector
+GFIELDS = [('ua', 1), ('ub', 1), ('uc', 1), ('w0', 1), ('ld', 1), ('st', 1), ('ws', 1), ('wl', 1), ('wt', 1), ('dep', 1), ('inh', 1)]      # what stage G needs (the compare of the next instruction, the waits); w0i: a selector
 WFIELDS = ['ra', 'rb', 'rc', 'imm', 'sz', 'bimm', 'fi']
 def fp_ops():
     ops = []; idx = {}
@@ -538,7 +541,7 @@ NAMES = set(); WID = {'b_imm': 32, 'b_tgt': 32, 'b_spw': 5, 'b_ir': 16, 'b_pc4':
 RX = _re.compile(r'\b(g_[A-Za-z0-9_]+|b_imm|b_tgt|b_spw|b_v|b_unk|b_ir|b_pc4|b_rel|b_xc|b_ts|b_seqc|b_pneq)\b')
 for i in range(C_START, len(o)):
     for m in RX.finditer(o[i]): NAMES.add(m.group(1))
-if maxstep >= 23: NAMES |= {'g_fpu', 'g_fqany', 'g_fqn3', 'g_fqn3z'} | {'g_fq_' + _q for _q in FPQ} | {'b_pneq'}
+if maxstep >= 23: NAMES |= {'g_fpu', 'g_fpld', 'g_fqany', 'g_fqn3', 'g_fqn3z'} | {'g_fq_' + _q for _q in FPQ} | {'b_pneq'}
 SRC = _re.compile(r'\b(b_s[abc]1?)\b')
 SRCN = set()
 for i in range(C_START, len(o)):
@@ -600,7 +603,7 @@ def fp_patch(txt):
     rep("if (rst | flush) begin u_seq <= 1'b0; u_v <= 1'b0;", "if (rst | flush) begin u_fq <= 1'b0; u_seq <= 1'b0; u_v <= 1'b0;")
     fpb1 = ("    else if (adv_c && u_seq && u_fq) begin        // the next micro-op of an FP sequence (a bubble while the lookahead is not registered)\n"
             "      u_v <= nx_ok; if (nx_ok) begin u_seq <= ~nx_last; u_more <= nx_more; u_fq <= ~nx_last; u_fid <= u_fid + 1'b1; end\n"
-            "      u_ph <= 1'b0; u_sec <= 1'b1; u_inh <= 1'b0; u_ws <= nx_ok & nx_ws; u_wl <= nx_ok & nx_wl; u_nbp <= 1'b0; u_ua <= nx_ok & nx_ua; u_ub <= nx_ok & nx_ub; u_uc <= nx_ok & nx_uc; u_w0 <= nx_ok & nx_w0; u_ld <= nx_ok & nx_ld; u_wt <= nx_ok & nx_wt;\n"
+            "      u_ph <= 1'b0; u_sec <= 1'b1; u_inh <= ~nx_ok | nx_inh; u_ws <= nx_ok & nx_ws; u_wl <= nx_ok & nx_wl; u_nbp <= 1'b0; u_ua <= nx_ok & nx_ua; u_ub <= nx_ok & nx_ub; u_uc <= nx_ok & nx_uc; u_w0 <= nx_ok & nx_w0; u_ld <= nx_ok & nx_ld; u_wt <= nx_ok & nx_wt;\n"
             "    end\n")
     rep("    else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction", fpb1 + "    else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction")
     rep("      u_seq <= seq_c; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= b_v_2 & g_rmw_2 & ~g_rmtst_2;",
@@ -614,7 +617,7 @@ def fp_patch(txt):
            "    else if (adv_cd) begin fs_act <= 1'b0; fs_actb <= 1'b0; fs_actc <= 1'b0; end\n"
            "  end\n")
     rep("  always_ff @(posedge clk) if (adv_cd && u_seq) begin\n", fsr + fpb2)
-    rep("    u_unk <= b_unk_2; u_flt <= b_v_2 & (b_unk_2 | (g_priv_2 & ~md));", "    u_fd <= b_v_2 & g_fpu_2 & fd; u_fi <= {1'b0, b_ir_2[7:4]};\n    u_unk <= b_unk_2; u_flt <= b_v_2 & (b_unk_2 | (g_priv_2 & ~md));")
+    rep("    u_unk <= b_unk_2; u_flt <= b_v_2 & (b_unk_2 | (g_priv_2 & ~md));", "    u_fd <= b_v_2 & g_fpu_2 & fd; u_fi <= g_fpld_2 ? {1'b0, b_ir_2[11:8]} : {1'b0, b_ir_2[7:4]};\n    u_unk <= b_unk_2; u_flt <= b_v_2 & (b_unk_2 | (g_priv_2 & ~md));")
     rep("h_st <= '0; h_ov6 <= u_rm; end", "h_st <= '0; h_ov6 <= u_rm | (u_fq & nx_ok & nx_dep); end")
     return txt
 

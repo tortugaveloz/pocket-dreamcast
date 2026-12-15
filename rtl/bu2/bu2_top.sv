@@ -60,6 +60,7 @@ module bu2_top #(
   logic        core_wr_req, core_wr_ready; logic [31:0] core_wr_addr, core_wr_data; logic [1:0] core_wr_size;   // (the core's write buffer output)
   logic        c_ack; logic [11:0] expevt, intevt; logic [7:0] tra; logic [31:0] tea;
   logic        c_unk;
+  logic        fpc_v, fpc_rdy; logic [15:0] fpc_ir; logic [31:0] fpc_d;                                   // the core's FPU command port (commands in program order, not through the write buffer)
   // EXPEVT after a POWER-ON reset reads 0x000 (SH7750), after a manual reset 0x020: the core resets it to 0x020 whatever the reset was (one reset signal inside), so the wrapper answers 0 until a manual reset
   // or an exception changes it (the Dreamcast boot ROM reads it first and takes another path for a manual reset)
   logic        pon; always_ff @(posedge clk) begin if (~rst_n) pon <= 1'b1; else if (~man_rst_n | (expevt != 12'h020)) pon <= 1'b0; end
@@ -75,7 +76,7 @@ module bu2_top #(
     .dd_req, .dd_single, .dd_addr, .dd_ready, .dd_valid, .dd_data, .dd_last,
     .wr_req(core_wr_req), .wr_addr(core_wr_addr), .wr_data(core_wr_data), .wr_size(core_wr_size), .wr_ready(core_wr_ready), .halt(1'b0),
     .irq_req, .nmi_req, .irq_lvl, .irq_code, .irq_ack(c_ack), .u_unk_o(c_unk), .sleeping, .ext_v, .ext_all, .ext_idx, .ext_ack, .oc_flip(oc_inv), .sn_v, .sn_a,
-    .o_expevt(expevt), .o_intevt(intevt), .o_tra(tra), .o_tea(tea)
+    .o_expevt(expevt), .o_intevt(intevt), .o_tra(tra), .o_tea(tea), .fpc_v, .fpc_ir, .fpc_d, .fpc_rdy
 `ifdef BU2_DBG
     , .dbg_ret(d_ret), .dbg_pc(d_pc), .dbg_redir(d_redir), .dbg_rpc(d_rpc), .dbg_pr0(d_pr0), .dbg_sn_r(d_snr), .dbg_sn_w(d_snw), .dbg_a(d_a), .dbg_b(d_b), .dbg_u(d_u), .dbg_fl(d_fl)
 `endif
@@ -93,11 +94,10 @@ module bu2_top #(
   logic [31:0] ccr; logic [4:2] qacr0, qacr1;
   wire         ora_on = ORA & ccr[5];
   logic        f_dbr;                                                                              // (the store of LDC Rm,DBR: the register of the debug base, kept here)
-  logic        f_cmd, f_sfp, f_sq, f_pg, f_oc, f_p4, f_ora, f_pref, f_loc, f_lp, f_bus, f_ccrw, f_sqw; logic [3:0] f_bem; logic [31:0] f_d32; logic [10:0] f_oi; logic [3:0] f_wa;
+  logic        f_sfp, f_sq, f_pg, f_oc, f_p4, f_ora, f_pref, f_loc, f_lp, f_bus, f_ccrw, f_sqw; logic [3:0] f_bem; logic [31:0] f_d32; logic [10:0] f_oi; logic [3:0] f_wa;
   // the decode of stage 1 is formed every clock into registers (s1f_*: independent of the on-chip registers), and copied with the CCR-dependent terms when the write moves to stage 2
-  logic        s1f_dbr; logic        s1f_cmd, s1f_sfp, s1f_sq, s1f_pg, s1f_p4m, s1f_oraa, s1f_pref, s1f_ccr; logic [3:0] s1f_bem; logic [31:0] s1f_d32; logic [3:0] s1f_wa; logic s1_rdy;
+  logic        s1f_dbr; logic        s1f_sfp, s1f_sq, s1f_pg, s1f_p4m, s1f_oraa, s1f_pref, s1f_ccr; logic [3:0] s1f_bem; logic [31:0] s1f_d32; logic [3:0] s1f_wa; logic s1_rdy;
   always_ff @(posedge clk) begin
-    s1f_cmd  <= FPU & (s1_a[31:18] == 14'h38FC) & (s1_s == 2'd2) & ~((s1_a[17:14] == 4'h4) & (s1_a[9:2] == 8'hFA));
     s1f_dbr  <= (s1_a[31:18] == 14'h38FC) & (s1_s == 2'd2) & (s1_a[17:14] == 4'h4) & (s1_a[9:2] == 8'hFA);      // LDC Rm,DBR (opcode 0x4nFA in the window): not an FPU command
     s1f_sfp  <= FPU & (s1_s == 2'd3) & s1_d[31];
     s1f_sq   <= (s1_a[31:26] == 6'b111000);
@@ -121,46 +121,43 @@ module bu2_top #(
     if (core_wr_req & ~s1_v) begin s1_a <= core_wr_addr; s1_d <= core_wr_data; s1_s <= core_wr_size; end
     if (s1_mv) begin
       c_wr_addr <= s1_a; k_wr_data <= s1_d; k_wr_size <= s1_s;
-      f_dbr <= s1f_dbr; f_cmd <= s1f_cmd; f_sfp <= s1f_sfp; f_sq <= s1f_sq; f_pg <= s1f_pg; f_pref <= s1f_pref; f_ccrw <= s1f_ccr; f_bem <= s1f_bem; f_d32 <= s1f_d32; f_wa <= s1f_wa;
+      f_dbr <= s1f_dbr; f_sfp <= s1f_sfp; f_sq <= s1f_sq; f_pg <= s1f_pg; f_pref <= s1f_pref; f_ccrw <= s1f_ccr; f_bem <= s1f_bem; f_d32 <= s1f_d32; f_wa <= s1f_wa;
       f_oc <= 1'b0; f_p4 <= s1f_p4m;
       f_ora  <= s1f_oraa & ora_on;
       f_loc  <= s1f_p4m | (s1f_oraa & ora_on);
       f_lp   <= s1f_p4m | (s1f_oraa & ora_on) | s1f_pref;
-      f_bus  <= ~s1f_cmd & ~s1f_dbr & ~s1f_p4m & ~(s1f_oraa & ora_on) & ~s1f_pref;
-      f_sqw  <= s1f_sq & ~s1f_pref & ~s1f_cmd & ~s1f_dbr;       // (the FPU commands and the DBR store are addressed inside the store queue range 0xE3FCxxxx: they are no store queue data)
+      f_bus  <= ~s1f_dbr & ~s1f_p4m & ~(s1f_oraa & ora_on) & ~s1f_pref;
+      f_sqw  <= s1f_sq & ~s1f_pref & ~s1f_dbr;       // (the DBR store is addressed inside the store queue range 0xE3FCxxxx: it is no store queue data)
       f_oi   <= {ccr[7] ? s1_a[25] : s1_a[13], s1_a[11:2]};
     end
   end
   logic wr_idle;                                                                    // no write of the core is in the write stages or being offered (a register)
   always_ff @(posedge clk) wr_idle <= ~s1_v & ~k_wr_req & ~core_wr_req & ~s1_mv & ~rst_t;
   // ---------------------------------------------------------------- the FPU: commands (stores of the window 0xE3FC0000 | opcode << 2), FP store data (size 3 entries with data[31] = 1), FP reads (uncached loads of the window)
-  logic        cw_v, cw_ready, sw_have, sw_ack, fx_pend, fx_have, fpe_v; logic [31:0] sw_data, fx_data; logic [15:0] fx_irq;
-  wire  w_cmd = f_cmd;
+  logic        sw_have, sw_ack, fx_pend, fx_have, fpe_v; logic [31:0] sw_data, fx_data; logic [15:0] fx_irq;
   wire  w_sfp = f_sfp;
-  assign c_wr_req  = k_wr_req & ~w_cmd & ~f_dbr & (~w_sfp | sw_have);
+  assign c_wr_req  = k_wr_req & ~f_dbr & (~w_sfp | sw_have);
   assign c_wr_data = w_sfp ? sw_data : k_wr_data;
   assign c_wr_size = w_sfp ? 2'd2 : k_wr_size;
-  assign k_wr_ready = f_dbr | (w_cmd ? cw_ready : (c_wr_ready & (~w_sfp | sw_have)));
+  assign k_wr_ready = f_dbr | (c_wr_ready & (~w_sfp | sw_have));
   logic [31:0] dbr; always_ff @(posedge clk) if (k_wr_req & f_dbr) dbr <= k_wr_data;       // DBR (read back through the on-chip register path: dq_cs[7])
-  assign cw_v   = k_wr_req & w_cmd;
   assign sw_ack = k_wr_req & w_sfp & sw_have & c_wr_ready;
   generate if (FPU) begin : g_fpw
-    if (MIX) begin : g_mix
-      bu2_mixfpu #(.FIPR_SER(FIPR_SER)) fpw (.clk, .rst, .cw_v, .cw_ir(c_wr_addr[17:2]), .cw_d(k_wr_data), .cw_ready,
-        .sw_v(k_wr_req & w_sfp), .sw_info(k_wr_data[7:0]), .sw_have, .sw_data, .sw_ack,
-        .fx_v(fx_pend), .fx_ir(fx_irq), .fx_have, .fx_data, .fpe_v);
-    end else if (COP2) begin : g_cop2
-      fp2_cop fpw (.clk, .rst_in(rst), .cw_v, .cw_ir(c_wr_addr[17:2]), .cw_d(k_wr_data), .cw_ready,
-        .sw_v(k_wr_req & w_sfp), .sw_info(k_wr_data[7:0]), .sw_have, .sw_data, .sw_ack,
-        .fx_v(fx_pend), .fx_ir(fx_irq), .fx_have, .fx_data, .fpe_v);
-    end else begin : g_cop1
-      bu2_fpw #(.FIPR_SER(FIPR_SER), .FP2(FP2)) fpw (.clk, .rst, .cw_v, .cw_ir(c_wr_addr[17:2]), .cw_d(k_wr_data), .cw_ready,
-      .sw_v(k_wr_req & w_sfp), .sw_info(k_wr_data[7:0]), .sw_have, .sw_data, .sw_ack,
+    // the coprocessor: commands come through the core's command port (program order, not through the write buffer); the data of an FMOV store comes back in the order of its commands (sw_*)
+    fp2_cop fpw (.clk, .rst_in(rst), .cw_v(fpc_v), .cw_ir(fpc_ir), .cw_d(fpc_d), .cw_ready(fpc_rdy),
+      .sw_have, .sw_data, .sw_ack,
       .fx_v(fx_pend), .fx_ir(fx_irq), .fx_have, .fx_data, .fpe_v);
-    end
   end else begin : g_nofpw
-    assign cw_ready = 1'b1; assign sw_have = 1'b1; assign sw_data = 32'd0; assign fx_have = 1'b0; assign fx_data = 32'd0; assign fpe_v = 1'b0;
+    assign fpc_rdy = 1'b1; assign sw_have = 1'b1; assign sw_data = 32'd0; assign fx_have = 1'b0; assign fx_data = 32'd0; assign fpe_v = 1'b0;
   end endgenerate
+`ifdef BU2_FPCDBG
+  integer fcyc = 0; always @(posedge clk) begin fcyc <= fcyc + 1;
+    if (fpc_v) $display("FPC %0d ir=%04x d=%08x rdy=%b", fcyc, fpc_ir, fpc_d, fpc_rdy);
+    if (sw_ack) $display("SWACK %0d data=%08x", fcyc, sw_data);
+    if (k_wr_req & w_sfp & ~sw_have) $display("STFPWAIT %0d", fcyc);
+    if (core_wr_req & core_wr_ready) $display("CWR %0d a=%08x s=%0d d=%08x", fcyc, core_wr_addr, core_wr_size, core_wr_data);
+  end
+`endif
   // ---------------------------------------------------------------- on-chip registers of the P4 window
   // the operand cache as RAM (CCR.ORA, bit 5): 0x7C000000-0x7FFFFFFF is an 8 KB RAM, offset {addr[13] (OIX = 0) or addr[25] (OIX = 1), addr[11:0]}; the core takes the region as uncached, the RAM is here
   (* ramstyle = "M10K, no_rw_check" *) logic [7:0] ora_m0 [0:2047]; (* ramstyle = "M10K, no_rw_check" *) logic [7:0] ora_m1 [0:2047];

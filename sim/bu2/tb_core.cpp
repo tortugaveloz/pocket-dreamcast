@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
   Vbu2_core* top = new Vbu2_core;
   uint64_t cyc = 0, retired = 0; bool irqdone = false;
   int busy = 0, beat = 0, wait = 0; uint32_t baddr = 0; uint32_t rd_reg = 0; int dbsingle = 0, dbusy = 0, dbeat = 0, dwait = 0; uint32_t dbaddr = 0; top->dd_ready = 0; top->dd_valid = 0; top->dd_last = 0; top->dd_data = 0;
-  top->clk = 0; top->irq_req = 0; top->nmi_req = 0; top->irq_lvl = irqlvl; top->irq_code = irqcode; top->rst = 1; top->wr_ready = 0; top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0; top->rd_data = 0;
+  top->clk = 0; top->fpc_rdy = 1; top->irq_req = 0; top->nmi_req = 0; top->irq_lvl = irqlvl; top->irq_code = irqcode; top->rst = 1; top->wr_ready = 0; top->rd_ready = 0; top->rd_valid = 0; top->rd_last = 0; top->rd_data = 0;
   for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); }
   top->rst = 0;
   uint64_t haltcyc = 0; top->halt = 0;

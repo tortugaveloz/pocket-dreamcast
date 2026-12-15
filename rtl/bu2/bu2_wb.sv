@@ -4,7 +4,7 @@
 module bu2_wb (
   input  logic        clk, rst,
   input  logic        push, input logic [31:0] p_addr, p_data, input logic [1:0] p_size,       // a store of M4 (the caller has checked `full`)
-  output logic        full, empty,
+  output logic        full, empty, full_nx,
   output logic        wr_req, output logic [31:0] wr_addr, wr_data, output logic [1:0] wr_size, input logic wr_ready
 );
   logic [31:0] ea [0:3]; logic [31:0] ed [0:3]; logic [1:0] es [0:3];
@@ -16,6 +16,7 @@ module bu2_wb (
     for (int k = 0; k < 4; k++) begin wr_addr |= {32{rph_a[k]}} & ea[k]; wr_data |= {32{rph_d[k]}} & ed[k]; wr_size |= {2{rph[k]}} & es[k]; end
   end
   wire [2:0] cnt_nx = cnt + {2'b0, push} - {2'b0, pop};
+  assign full_nx = (cnt_nx == 3'd4);
   always_ff @(posedge clk) begin
     for (int k = 0; k < 4; k++) if (~ev[k]) begin ea[k] <= p_addr; ed[k] <= p_data; es[k] <= p_size; end      // (a free entry takes the store port in every clock: it only becomes valid when `push` says so)
     if (rst) begin ev <= 4'b0; wph <= 4'b0001; rph <= 4'b0001; rph_a <= 4'b0001; rph_d <= 4'b0001; cnt <= 3'd0; full <= 1'b0; empty <= 1'b1; end

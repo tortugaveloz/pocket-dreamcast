@@ -483,11 +483,11 @@ module bu2_dec0 (
       m_FMOVSR0 <= ((irg & 16'hf00f) == 16'hf007);
     end
   end
-  logic g_ua, g_ub, g_w0, g_late, g_bimm, g_wt, g_rt, g_rq, g_san, g_sam, g_sa0, g_sbn, g_sbm, g_sb0, g_brbt, g_brbf, g_brdly, g_brwpr, g_brind, g_brrts, g_brbrf, g_br, g_sap, g_sag, g_sbp, g_sbg, g_scp, g_scg, g_wpr, g_wgb, g_prw, g_saS, g_sbS, g_scS, g_wS, g_saC, g_sbC, g_scC, g_wC, g_saV, g_sbV, g_scV, g_wV, g_saB, g_sbB, g_scB, g_sbF, g_scF, g_wB, g_serm, g_ldsame, g_priv, g_noslot, g_trap, g_known, g_wtm, g_rmw, g_rmtas, g_ic80, g_rmand, g_rmor, g_rmxor, g_rmtst, g_sbq, g_sbh, g_hbp, g_wq, g_wh, g_dm, g_ps, g_clr, g_scq, g_sch, g_xp, g_xg, g_scm, g_scn, g_sc0, g_uc, g_st, g_sz0, g_sz1, g_sz2, g_mod, g_mpre, g_in1, g_in2, g_in4, g_nbp, g_wl, g_wsx, g_ld, g_pcimm, g_walu, g_xn, g_xm, g_x0, g_issr, g_iz2, g_iz4, g_id1, g_id2, g_id4, g_fpu, g_fpa, g_infp, g_fq_ldsl, g_fq_ldslf, g_fq_ldsf, g_fq_fsch, g_fq_stsl, g_fq_fcmp, g_fq_fcmps, g_fq_fld, g_fq_fldp, g_fq_fldr0, g_fq_fst, g_fq_fstm, g_fq_fstr0, g_fq_fexs, g_fq_mac, g_fqany, g_fqn3, g_fqn3z, g_wn, g_w00, g_isx8, g_izx8, g_im1;
+  logic g_ua, g_ub, g_w0, g_late, g_bimm, g_wt, g_rt, g_rq, g_san, g_sam, g_sa0, g_sbn, g_sbm, g_sb0, g_brbt, g_brbf, g_brdly, g_brwpr, g_brind, g_brrts, g_brbrf, g_br, g_sap, g_sag, g_sbp, g_sbg, g_scp, g_scg, g_wpr, g_wgb, g_prw, g_saS, g_sbS, g_scS, g_wS, g_saC, g_sbC, g_scC, g_wC, g_saV, g_sbV, g_scV, g_wV, g_saB, g_sbB, g_scB, g_sbF, g_scF, g_wB, g_serm, g_ldsame, g_priv, g_noslot, g_trap, g_known, g_wtm, g_rmw, g_rmtas, g_ic80, g_rmand, g_rmor, g_rmxor, g_rmtst, g_sbq, g_sbh, g_hbp, g_wq, g_wh, g_dm, g_ps, g_clr, g_scq, g_sch, g_xp, g_xg, g_scm, g_scn, g_sc0, g_uc, g_st, g_sz0, g_sz1, g_sz2, g_mod, g_mpre, g_in1, g_in2, g_in4, g_nbp, g_wl, g_wsx, g_ld, g_pcimm, g_walu, g_xn, g_xm, g_x0, g_issr, g_iz2, g_iz4, g_id1, g_id2, g_id4, g_fpu, g_fpld, g_fpa, g_infp, g_fq_ldsl, g_fq_ldslf, g_fq_ldsf, g_fq_fsch, g_fq_stsl, g_fq_fcmp, g_fq_fcmps, g_fq_fld, g_fq_fldp, g_fq_fldr0, g_fq_fst, g_fq_fstm, g_fq_fstr0, g_fq_fexs, g_fq_mac, g_fqany, g_fqn3, g_fqn3z, g_wn, g_w00, g_isx8, g_izx8, g_im1;
   logic [bu2_pkg::XCW-1:0] b_xc; logic [bu2_pkg::TSW-1:0] b_ts;
   // ---- stage P: partial ORs of the match lines
   logic p_v; logic [15:0] p_ir; logic [31:0] p_pc4, p_rel;
-  logic p_gua_0, p_gua_1, p_gua_2, p_gua_3, p_gua_4, p_gua_5, p_gua_6, p_gua_7, p_gua_8, p_gua_9, p_gua_10, p_gua_11, p_gua_12, p_gua_13, p_gua_14, p_gua_15, p_gua_16, p_gua_17, p_gua_18, p_gua_19, p_gua_20, p_gub_0, p_gub_1, p_gub_2, p_gub_3, p_gub_4, p_gub_5, p_gub_6, p_gub_7, p_gub_8, p_gub_9, p_gub_10, p_gw0_0, p_gw0_1, p_gw0_2, p_gw0_3, p_gw0_4, p_gw0_5, p_gw0_6, p_gw0_7, p_gw0_8, p_gw0_9, p_gw0_10, p_gw0_11, p_gw0_12, p_gw0_13, p_gw0_14, p_gw0_15, p_gw0_16, p_gw0_17, p_gw0_18, p_gw0_19, p_gw0_20, p_gw0_21, p_glate_0, p_gbimm_0, p_gbimm_1, p_gbimm_2, p_gbimm_3, p_gbimm_4, p_gbimm_5, p_gbimm_6, p_gbimm_7, p_gbimm_8, p_gbimm_9, p_gbimm_10, p_gbimm_11, p_gbimm_12, p_gbimm_13, p_gbimm_14, p_gwt_0, p_gwt_1, p_gwt_2, p_gwt_3, p_gwt_4, p_gwt_5, p_grt_0, p_grt_1, p_grq_0, p_gsan_0, p_gsan_1, p_gsan_2, p_gsan_3, p_gsan_4, p_gsan_5, p_gsan_6, p_gsan_7, p_gsan_8, p_gsan_9, p_gsan_10, p_gsan_11, p_gsan_12, p_gsan_13, p_gsan_14, p_gsam_0, p_gsam_1, p_gsam_2, p_gsa0_0, p_gsbn_0, p_gsbn_1, p_gsbm_0, p_gsbm_1, p_gsbm_2, p_gsbm_3, p_gsbm_4, p_gsbm_5, p_gsb0_0, p_gsb0_1, p_gbrbt_0, p_gbrbf_0, p_gbrdly_0, p_gbrdly_1, p_gbrwpr_0, p_gbrind_0, p_gbrrts_0, p_gbrbrf_0, p_gbr_0, p_gbr_1, p_gsap_0, p_gsag_0, p_gsag_1, p_gsbp_0, p_gsbg_0, p_gscp_0, p_gscg_0, p_gwpr_0, p_gwgb_0, p_gprw_0, p_gsaS_0, p_gsbS_0, p_gscS_0, p_gwS_0, p_gsaC_0, p_gsbC_0, p_gscC_0, p_gwC_0, p_gsaV_0, p_gsbV_0, p_gscV_0, p_gwV_0, p_gsaB_0, p_gsbB_0, p_gscB_0, p_gsbF_0, p_gscF_0, p_gwB_0, p_gserm_0, p_gldsame_0, p_gpriv_0, p_gpriv_1, p_gpriv_2, p_gpriv_3, p_gpriv_4, p_gnoslot_0, p_gnoslot_1, p_gnoslot_2, p_gtrap_0, p_gknown_0, p_gknown_1, p_gknown_2, p_gknown_3, p_gknown_4, p_gknown_5, p_gknown_6, p_gknown_7, p_gknown_8, p_gknown_9, p_gknown_10, p_gknown_11, p_gknown_12, p_gknown_13, p_gknown_14, p_gknown_15, p_gknown_16, p_gknown_17, p_gknown_18, p_gknown_19, p_gknown_20, p_gknown_21, p_gknown_22, p_gknown_23, p_gknown_24, p_gknown_25, p_gknown_26, p_gknown_27, p_gknown_28, p_gknown_29, p_gknown_30, p_gknown_31, p_gknown_32, p_gknown_33, p_gknown_34, p_gknown_35, p_gknown_36, p_gwtm_0, p_gwtm_1, p_gwtm_2, p_gwtm_3, p_gwtm_4, p_gwtm_5, p_grmw_0, p_grmtas_0, p_gic80_0, p_grmand_0, p_grmor_0, p_grmxor_0, p_grmtst_0, p_gsbq_0, p_gsbh_0, p_ghbp_0, p_gwq_0, p_gwq_1, p_gwh_0, p_gdm_0, p_gps_0, p_gps_1, p_gclr_0, p_gscq_0, p_gsch_0, p_gxp_0, p_gxg_0, p_gxg_1, p_gscm_0, p_gscm_1, p_gscn_0, p_gsc0_0, p_guc_0, p_guc_1, p_guc_2, p_guc_3, p_guc_4, p_gst_0, p_gst_1, p_gst_2, p_gst_3, p_gst_4, p_gst_5, p_gst_6, p_gst_7, p_gst_8, p_gst_9, p_gsz0_0, p_gsz0_1, p_gsz0_2, p_gsz1_0, p_gsz1_1, p_gsz1_2, p_gsz2_0, p_gsz2_1, p_gsz2_2, p_gsz2_3, p_gsz2_4, p_gsz2_5, p_gsz2_6, p_gsz2_7, p_gsz2_8, p_gsz2_9, p_gsz2_10, p_gsz2_11, p_gsz2_12, p_gsz2_13, p_gsz2_14, p_gmod_0, p_gmod_1, p_gmod_2, p_gmod_3, p_gmod_4, p_gmpre_0, p_gmpre_1, p_gmpre_2, p_gin1_0, p_gin2_0, p_gin4_0, p_gin4_1, p_gnbp_0, p_gnbp_1, p_gwl_0, p_gwl_1, p_gwl_2, p_gwl_3, p_gwl_4, p_gwl_5, p_gwl_6, p_gwsx_0, p_gwsx_1, p_gwsx_2, p_gwsx_3, p_gwsx_4, p_gwsx_5, p_gwsx_6, p_gwsx_7, p_gwsx_8, p_gwsx_9, p_gwsx_10, p_gwsx_11, p_gwsx_12, p_gwsx_13, p_gwsx_14, p_gwsx_15, p_gwsx_16, p_gwsx_17, p_gld_0, p_gld_1, p_gld_2, p_gld_3, p_gld_4, p_gld_5, p_gld_6, p_gld_7, p_gld_8, p_gld_9, p_gpcimm_0, p_gwalu_0, p_gwalu_1, p_gwalu_2, p_gwalu_3, p_gwalu_4, p_gwalu_5, p_gwalu_6, p_gwalu_7, p_gwalu_8, p_gwalu_9, p_gwalu_10, p_gwalu_11, p_gxn_0, p_gxn_1, p_gxn_2, p_gxn_3, p_gxn_4, p_gxn_5, p_gxn_6, p_gxn_7, p_gxn_8, p_gxn_9, p_gxn_10, p_gxn_11, p_gxn_12, p_gxn_13, p_gxn_14, p_gxn_15, p_gxn_16, p_gxm_0, p_gxm_1, p_gxm_2, p_gxm_3, p_gxm_4, p_gxm_5, p_gxm_6, p_gxm_7, p_gxm_8, p_gxm_9, p_gxm_10, p_gx0_0, p_gx0_1, p_gx0_2, p_gx0_3, p_gissr_0, p_giz2_0, p_giz4_0, p_gid1_0, p_gid2_0, p_gid4_0, p_gfpu_0, p_gfpu_1, p_gfpu_2, p_gfpu_3, p_gfpu_4, p_gfpu_5, p_gfpu_6, p_gfpu_7, p_gfpu_8, p_gfpu_9, p_gfpa_0, p_gfpa_1, p_gfpa_2, p_gfpa_3, p_gfpa_4, p_gfpa_5, p_gfpa_6, p_gfpa_7, p_gfpa_8, p_ginfp_0, p_gfq_ldsl_0, p_gfq_ldslf_0, p_gfq_ldsf_0, p_gfq_fsch_0, p_gfq_stsl_0, p_gfq_fcmp_0, p_gfq_fcmps_0, p_gfq_fld_0, p_gfq_fldp_0, p_gfq_fldr0_0, p_gfq_fst_0, p_gfq_fstm_0, p_gfq_fstr0_0, p_gfq_fexs_0, p_gfq_fexs_1, p_gfq_fexs_2, p_gfq_mac_0, p_gfqany_0, p_gfqany_1, p_gfqany_2, p_gfqany_3, p_gfqany_4, p_gfqn3_0, p_gfqn3_1, p_gfqn3z_0, p_gwn_0, p_gwn_1, p_gwn_2, p_gwn_3, p_gwn_4, p_gwn_5, p_gwn_6, p_gwn_7, p_gwn_8, p_gwn_9, p_gwn_10, p_gw00_0, p_gw00_1, p_gisx8_0, p_gizx8_0, p_gizx8_1, p_gim1_0, p_x0_0, p_x0_1, p_x0_2, p_x0_3, p_x0_4, p_x0_5, p_x0_6, p_x0_7, p_x0_8, p_x0_9, p_x0_10, p_x0_11, p_x0_12, p_x0_13, p_x0_14, p_x1_0, p_x1_1, p_x1_2, p_x1_3, p_x1_4, p_x1_5, p_x1_6, p_x1_7, p_x1_8, p_x1_9, p_x1_10, p_x1_11, p_x1_12, p_x1_13, p_x1_14, p_x1_15, p_x1_16, p_x1_17, p_x1_18, p_x1_19, p_x1_20, p_x1_21, p_x1_22, p_x2_0, p_x2_1, p_x3_0, p_x4_0, p_x5_0, p_x6_0, p_x7_0, p_x8_0, p_x9_0, p_x10_0, p_x11_0, p_x11_1, p_x11_2, p_x11_3, p_x11_4, p_x12_0, p_x13_0, p_x13_1, p_x13_2, p_x13_3, p_x13_4, p_x14_0, p_x15_0, p_x16_0, p_x17_0, p_x18_0, p_x19_0, p_x20_0, p_x21_0, p_x22_0, p_x23_0, p_x24_0, p_x25_0, p_x26_0, p_x27_0, p_x28_0, p_x29_0, p_x30_0, p_x31_0, p_x32_0, p_x33_0, p_x34_0, p_x35_0, p_x36_0, p_x37_0, p_x38_0, p_x39_0, p_x40_0, p_x41_0, p_x42_0, p_x43_0, p_x44_0, p_x45_0, p_x46_0, p_x47_0, p_x48_0, p_x49_0, p_x50_0, p_x51_0, p_t0_0, p_t1_0, p_t2_0, p_t3_0, p_t4_0, p_t5_0, p_t6_0, p_t7_0, p_t8_0, p_t9_0, p_t10_0, p_t11_0, p_t12_0, p_t13_0, p_t14_0, p_t15_0, p_t16_0, p_t17_0, p_t18_0, p_t19_0, p_t20_0, p_t21_0, p_t22_0;
+  logic p_gua_0, p_gua_1, p_gua_2, p_gua_3, p_gua_4, p_gua_5, p_gua_6, p_gua_7, p_gua_8, p_gua_9, p_gua_10, p_gua_11, p_gua_12, p_gua_13, p_gua_14, p_gua_15, p_gua_16, p_gua_17, p_gua_18, p_gua_19, p_gua_20, p_gub_0, p_gub_1, p_gub_2, p_gub_3, p_gub_4, p_gub_5, p_gub_6, p_gub_7, p_gub_8, p_gub_9, p_gub_10, p_gw0_0, p_gw0_1, p_gw0_2, p_gw0_3, p_gw0_4, p_gw0_5, p_gw0_6, p_gw0_7, p_gw0_8, p_gw0_9, p_gw0_10, p_gw0_11, p_gw0_12, p_gw0_13, p_gw0_14, p_gw0_15, p_gw0_16, p_gw0_17, p_gw0_18, p_gw0_19, p_gw0_20, p_glate_0, p_gbimm_0, p_gbimm_1, p_gbimm_2, p_gbimm_3, p_gbimm_4, p_gbimm_5, p_gbimm_6, p_gbimm_7, p_gbimm_8, p_gbimm_9, p_gbimm_10, p_gbimm_11, p_gbimm_12, p_gbimm_13, p_gbimm_14, p_gwt_0, p_gwt_1, p_gwt_2, p_gwt_3, p_gwt_4, p_gwt_5, p_grt_0, p_grt_1, p_grq_0, p_gsan_0, p_gsan_1, p_gsan_2, p_gsan_3, p_gsan_4, p_gsan_5, p_gsan_6, p_gsan_7, p_gsan_8, p_gsan_9, p_gsan_10, p_gsan_11, p_gsan_12, p_gsan_13, p_gsan_14, p_gsam_0, p_gsam_1, p_gsam_2, p_gsa0_0, p_gsbn_0, p_gsbn_1, p_gsbm_0, p_gsbm_1, p_gsbm_2, p_gsbm_3, p_gsbm_4, p_gsbm_5, p_gsb0_0, p_gsb0_1, p_gbrbt_0, p_gbrbf_0, p_gbrdly_0, p_gbrdly_1, p_gbrwpr_0, p_gbrind_0, p_gbrrts_0, p_gbrbrf_0, p_gbr_0, p_gbr_1, p_gsap_0, p_gsag_0, p_gsag_1, p_gsbp_0, p_gsbg_0, p_gscp_0, p_gscg_0, p_gwpr_0, p_gwgb_0, p_gprw_0, p_gsaS_0, p_gsbS_0, p_gscS_0, p_gwS_0, p_gsaC_0, p_gsbC_0, p_gscC_0, p_gwC_0, p_gsaV_0, p_gsbV_0, p_gscV_0, p_gwV_0, p_gsaB_0, p_gsbB_0, p_gscB_0, p_gsbF_0, p_gscF_0, p_gwB_0, p_gserm_0, p_gldsame_0, p_gpriv_0, p_gpriv_1, p_gpriv_2, p_gpriv_3, p_gpriv_4, p_gnoslot_0, p_gnoslot_1, p_gnoslot_2, p_gtrap_0, p_gknown_0, p_gknown_1, p_gknown_2, p_gknown_3, p_gknown_4, p_gknown_5, p_gknown_6, p_gknown_7, p_gknown_8, p_gknown_9, p_gknown_10, p_gknown_11, p_gknown_12, p_gknown_13, p_gknown_14, p_gknown_15, p_gknown_16, p_gknown_17, p_gknown_18, p_gknown_19, p_gknown_20, p_gknown_21, p_gknown_22, p_gknown_23, p_gknown_24, p_gknown_25, p_gknown_26, p_gknown_27, p_gknown_28, p_gknown_29, p_gknown_30, p_gknown_31, p_gknown_32, p_gknown_33, p_gknown_34, p_gknown_35, p_gknown_36, p_gwtm_0, p_gwtm_1, p_gwtm_2, p_gwtm_3, p_gwtm_4, p_grmw_0, p_grmtas_0, p_gic80_0, p_grmand_0, p_grmor_0, p_grmxor_0, p_grmtst_0, p_gsbq_0, p_gsbh_0, p_ghbp_0, p_gwq_0, p_gwq_1, p_gwh_0, p_gdm_0, p_gps_0, p_gps_1, p_gclr_0, p_gscq_0, p_gsch_0, p_gxp_0, p_gxg_0, p_gxg_1, p_gscm_0, p_gscm_1, p_gscn_0, p_gsc0_0, p_guc_0, p_guc_1, p_guc_2, p_guc_3, p_guc_4, p_gst_0, p_gst_1, p_gst_2, p_gst_3, p_gst_4, p_gst_5, p_gst_6, p_gst_7, p_gst_8, p_gst_9, p_gsz0_0, p_gsz0_1, p_gsz0_2, p_gsz1_0, p_gsz1_1, p_gsz1_2, p_gsz2_0, p_gsz2_1, p_gsz2_2, p_gsz2_3, p_gsz2_4, p_gsz2_5, p_gsz2_6, p_gsz2_7, p_gsz2_8, p_gsz2_9, p_gsz2_10, p_gsz2_11, p_gsz2_12, p_gsz2_13, p_gsz2_14, p_gmod_0, p_gmod_1, p_gmod_2, p_gmod_3, p_gmod_4, p_gmpre_0, p_gmpre_1, p_gmpre_2, p_gin1_0, p_gin2_0, p_gin4_0, p_gin4_1, p_gnbp_0, p_gnbp_1, p_gwl_0, p_gwl_1, p_gwl_2, p_gwl_3, p_gwl_4, p_gwl_5, p_gwl_6, p_gwsx_0, p_gwsx_1, p_gwsx_2, p_gwsx_3, p_gwsx_4, p_gwsx_5, p_gwsx_6, p_gwsx_7, p_gwsx_8, p_gwsx_9, p_gwsx_10, p_gwsx_11, p_gwsx_12, p_gwsx_13, p_gwsx_14, p_gwsx_15, p_gwsx_16, p_gld_0, p_gld_1, p_gld_2, p_gld_3, p_gld_4, p_gld_5, p_gld_6, p_gld_7, p_gld_8, p_gld_9, p_gpcimm_0, p_gwalu_0, p_gwalu_1, p_gwalu_2, p_gwalu_3, p_gwalu_4, p_gwalu_5, p_gwalu_6, p_gwalu_7, p_gwalu_8, p_gwalu_9, p_gwalu_10, p_gwalu_11, p_gxn_0, p_gxn_1, p_gxn_2, p_gxn_3, p_gxn_4, p_gxn_5, p_gxn_6, p_gxn_7, p_gxn_8, p_gxn_9, p_gxn_10, p_gxn_11, p_gxn_12, p_gxn_13, p_gxn_14, p_gxn_15, p_gxn_16, p_gxm_0, p_gxm_1, p_gxm_2, p_gxm_3, p_gxm_4, p_gxm_5, p_gxm_6, p_gxm_7, p_gxm_8, p_gxm_9, p_gxm_10, p_gx0_0, p_gx0_1, p_gx0_2, p_gx0_3, p_gissr_0, p_giz2_0, p_giz4_0, p_gid1_0, p_gid2_0, p_gid4_0, p_gfpu_0, p_gfpu_1, p_gfpu_2, p_gfpu_3, p_gfpu_4, p_gfpu_5, p_gfpu_6, p_gfpu_7, p_gfpu_8, p_gfpu_9, p_gfpld_0, p_gfpa_0, p_gfpa_1, p_gfpa_2, p_gfpa_3, p_gfpa_4, p_gfpa_5, p_gfpa_6, p_gfpa_7, p_gfpa_8, p_ginfp_0, p_gfq_ldsl_0, p_gfq_ldslf_0, p_gfq_ldsf_0, p_gfq_fsch_0, p_gfq_stsl_0, p_gfq_fcmp_0, p_gfq_fcmps_0, p_gfq_fld_0, p_gfq_fldp_0, p_gfq_fldr0_0, p_gfq_fst_0, p_gfq_fstm_0, p_gfq_fstr0_0, p_gfq_fexs_0, p_gfq_fexs_1, p_gfq_fexs_2, p_gfq_mac_0, p_gfqany_0, p_gfqany_1, p_gfqany_2, p_gfqany_3, p_gfqany_4, p_gfqn3_0, p_gfqn3z_0, p_gwn_0, p_gwn_1, p_gwn_2, p_gwn_3, p_gwn_4, p_gwn_5, p_gwn_6, p_gwn_7, p_gwn_8, p_gwn_9, p_gwn_10, p_gw00_0, p_gw00_1, p_gisx8_0, p_gizx8_0, p_gizx8_1, p_gim1_0, p_x0_0, p_x0_1, p_x0_2, p_x0_3, p_x0_4, p_x0_5, p_x0_6, p_x0_7, p_x0_8, p_x0_9, p_x0_10, p_x0_11, p_x0_12, p_x0_13, p_x0_14, p_x1_0, p_x1_1, p_x1_2, p_x1_3, p_x1_4, p_x1_5, p_x1_6, p_x1_7, p_x1_8, p_x1_9, p_x1_10, p_x1_11, p_x1_12, p_x1_13, p_x1_14, p_x1_15, p_x1_16, p_x1_17, p_x1_18, p_x1_19, p_x1_20, p_x1_21, p_x1_22, p_x2_0, p_x2_1, p_x3_0, p_x4_0, p_x5_0, p_x6_0, p_x7_0, p_x8_0, p_x9_0, p_x10_0, p_x11_0, p_x11_1, p_x11_2, p_x11_3, p_x11_4, p_x12_0, p_x13_0, p_x13_1, p_x13_2, p_x13_3, p_x13_4, p_x14_0, p_x15_0, p_x16_0, p_x17_0, p_x18_0, p_x19_0, p_x20_0, p_x21_0, p_x22_0, p_x23_0, p_x24_0, p_x25_0, p_x26_0, p_x27_0, p_x28_0, p_x29_0, p_x30_0, p_x31_0, p_x32_0, p_x33_0, p_x34_0, p_x35_0, p_x36_0, p_x37_0, p_x38_0, p_x39_0, p_x40_0, p_x41_0, p_x42_0, p_x43_0, p_x44_0, p_x45_0, p_x46_0, p_x47_0, p_x48_0, p_x49_0, p_x50_0, p_x51_0, p_x52_0, p_x52_1, p_x52_2, p_x52_3, p_x52_4, p_x53_0, p_t0_0, p_t1_0, p_t2_0, p_t3_0, p_t4_0, p_t5_0, p_t6_0, p_t7_0, p_t8_0, p_t9_0, p_t10_0, p_t11_0, p_t12_0, p_t13_0, p_t14_0, p_t15_0, p_t16_0, p_t17_0, p_t18_0, p_t19_0, p_t20_0, p_t21_0, p_t22_0;
   always_ff @(posedge clk) begin
     if (rstv[0] | flush) p_v <= 1'b0; else if (adv_b) p_v <= a_v;
     if (adv_b) begin
@@ -546,8 +546,7 @@ module bu2_dec0 (
       p_gw0_17 <= m_FMUL_S | m_FDIV_S | m_FMAC_S | m_FLOAT_S | m_FTRC_S | m_FSQRT_S;
       p_gw0_18 <= m_FSRRA_S | m_FCNVSD_S | m_FCNVDS_S | m_FIPR_S | m_FTRV_S | m_FSCA_S;
       p_gw0_19 <= m_STSFPUL | m_STSFPSCR | m_LDSLFP | m_LDSLFS | m_STSLFP | m_STSLFS;
-      p_gw0_20 <= m_FCMPEQ | m_FCMPGT | m_FCMPEQ_S | m_FCMPGT_S | m_FMOVLD | m_FMOVLP;
-      p_gw0_21 <= m_FMOVLR0 | m_FMOVSR0;
+      p_gw0_20 <= m_FCMPEQ | m_FCMPGT | m_FCMPEQ_S | m_FCMPGT_S | m_FMOVSR0;
       p_glate_0 <= m_SHAD | m_SHLD;
       p_gbimm_0 <= m_MOVI | m_ADDI | m_ANDI | m_ORI | m_XORI | m_TSTI;
       p_gbimm_1 <= m_CMPEQI | m_DT | m_BRAF | m_BSRF | m_STLD | m_STBD;
@@ -692,8 +691,7 @@ module bu2_dec0 (
       p_gwtm_1 <= m_FSUB_S | m_FMUL_S | m_FDIV_S | m_FMAC_S | m_FLOAT_S | m_FTRC_S;
       p_gwtm_2 <= m_FSQRT_S | m_FSRRA_S | m_FCNVSD_S | m_FCNVDS_S | m_FIPR_S | m_FTRV_S;
       p_gwtm_3 <= m_FSCA_S | m_LDSLFP | m_LDSLFS | m_STSLFP | m_STSLFS | m_FCMPEQ;
-      p_gwtm_4 <= m_FCMPGT | m_FCMPEQ_S | m_FCMPGT_S | m_FMOVLD | m_FMOVLP | m_FMOVLR0;
-      p_gwtm_5 <= m_FMOVSR0;
+      p_gwtm_4 <= m_FCMPGT | m_FCMPEQ_S | m_FCMPGT_S | m_FMOVSR0;
       p_grmw_0 <= m_ANDBG | m_ORBG | m_XORBG | m_TSTBG | m_TASB;
       p_grmtas_0 <= m_TASB;
       p_gic80_0 <= m_TASB;
@@ -776,7 +774,7 @@ module bu2_dec0 (
       p_gwl_3 <= m_FDIV_S | m_FMAC_S | m_FLOAT_S | m_FTRC_S | m_FSQRT_S | m_FSRRA_S;
       p_gwl_4 <= m_FCNVSD_S | m_FCNVDS_S | m_FIPR_S | m_FTRV_S | m_FSCA_S | m_STSFPUL;
       p_gwl_5 <= m_STSFPSCR | m_LDSLFP | m_LDSLFS | m_STSLFP | m_STSLFS | m_FCMPEQ;
-      p_gwl_6 <= m_FCMPGT | m_FCMPEQ_S | m_FCMPGT_S | m_FMOVLD | m_FMOVLP | m_FMOVLR0;
+      p_gwl_6 <= m_FCMPGT | m_FCMPEQ_S | m_FCMPGT_S;
       p_gwsx_0 <= m_MOVI | m_MOV | m_ADD | m_ADDI | m_SUB | m_AND;
       p_gwsx_1 <= m_OR | m_XOR | m_NOT | m_ANDI | m_ORI | m_XORI;
       p_gwsx_2 <= m_NEG | m_EXTUB | m_EXTUW | m_EXTSB | m_EXTSW | m_SWAPB;
@@ -793,8 +791,7 @@ module bu2_dec0 (
       p_gwsx_13 <= m_FSUB_S | m_FMUL_S | m_FDIV_S | m_FMAC_S | m_FLOAT_S | m_FTRC_S;
       p_gwsx_14 <= m_FSQRT_S | m_FSRRA_S | m_FCNVSD_S | m_FCNVDS_S | m_FIPR_S | m_FTRV_S;
       p_gwsx_15 <= m_FSCA_S | m_STSFPUL | m_STSFPSCR | m_LDSLFP | m_LDSLFS | m_STSLFP;
-      p_gwsx_16 <= m_STSLFS | m_FCMPEQ | m_FCMPGT | m_FCMPEQ_S | m_FCMPGT_S | m_FMOVLD;
-      p_gwsx_17 <= m_FMOVLP | m_FMOVLR0 | m_FMOVSR0;
+      p_gwsx_16 <= m_STSLFS | m_FCMPEQ | m_FCMPGT | m_FCMPEQ_S | m_FCMPGT_S | m_FMOVSR0;
       p_gld_0 <= m_LDB | m_LDW | m_LDL | m_LDB0 | m_LDW0 | m_LDL0;
       p_gld_1 <= m_LDLD | m_LDBD | m_LDWD | m_LDLPC | m_LDWPC | m_LDBP;
       p_gld_2 <= m_LDWP | m_LDLP | m_LDSLPR | m_LDCLGBR | m_LDBG | m_LDWG;
@@ -866,6 +863,7 @@ module bu2_dec0 (
       p_gfpu_7 <= m_LDSLFS | m_STSLFP | m_STSLFS | m_FCMPEQ | m_FCMPGT | m_FCMPEQ_S;
       p_gfpu_8 <= m_FCMPGT_S | m_FMOVLD | m_FMOVLP | m_FMOVLR0 | m_FMOVST | m_FMOVSM;
       p_gfpu_9 <= m_FMOVSR0;
+      p_gfpld_0 <= m_FMOVLD | m_FMOVLP | m_FMOVLR0;
       p_gfpa_0 <= m_LDCDBR | m_STCDBR | m_FADD | m_FADD_S | m_FSUB | m_FSUB_S;
       p_gfpa_1 <= m_FMUL | m_FMUL_S | m_FDIV | m_FDIV_S | m_FMAC | m_FMAC_S;
       p_gfpa_2 <= m_FMOVR | m_FSTS | m_FLDS | m_FLOAT | m_FLOAT_S | m_FTRC;
@@ -899,8 +897,7 @@ module bu2_dec0 (
       p_gfqany_3 <= m_STSLFP | m_STSLFS | m_FCMPEQ | m_FCMPGT | m_FCMPEQ_S | m_FCMPGT_S;
       p_gfqany_4 <= m_FMOVLD | m_FMOVLP | m_FMOVLR0 | m_FMOVST | m_FMOVSM | m_FMOVSR0;
       p_gfqn3_0 <= m_LDSLFP | m_LDSLFS | m_STSLFP | m_STSLFS | m_FCMPEQ_S | m_FCMPGT_S;
-      p_gfqn3_1 <= m_FMOVLP;
-      p_gfqn3z_0 <= m_FMOVLD | m_FMOVLR0 | m_FMOVSM | m_FMOVSR0;
+      p_gfqn3z_0 <= m_FMOVLP | m_FMOVLR0 | m_FMOVSM | m_FMOVSR0;
       p_gwn_0 <= m_MOVI | m_MOV | m_ADD | m_ADDI | m_SUB | m_AND;
       p_gwn_1 <= m_OR | m_XOR | m_NOT | m_NEG | m_EXTUB | m_EXTUW;
       p_gwn_2 <= m_EXTSB | m_EXTSW | m_SWAPB | m_SWAPW | m_XTRCT | m_ADDC;
@@ -1015,6 +1012,12 @@ module bu2_dec0 (
       p_x49_0 <= 1'b0;
       p_x50_0 <= 1'b0;
       p_x51_0 <= 1'b0;
+      p_x52_0 <= m_FADD | m_FSUB | m_FMUL | m_FDIV | m_FMAC | m_FMOVR;
+      p_x52_1 <= m_FSTS | m_FLDS | m_FLOAT | m_FTRC | m_FNEG | m_FABS;
+      p_x52_2 <= m_FSQRT | m_FSRRA | m_FLDI0 | m_FLDI1 | m_FCNVSD | m_FCNVDS;
+      p_x52_3 <= m_FIPR | m_FTRV | m_FSCA | m_FRCHG | m_FSCHG | m_LDSFPUL;
+      p_x52_4 <= m_LDSFPSCR;
+      p_x53_0 <= m_FMOVLD | m_FMOVLP | m_FMOVLR0;
       p_t0_0 <= m_ADDC | m_CMPHS | m_CMPGE | m_CMPHI | m_CMPGT;
       p_t1_0 <= m_SUBC | m_NEGC;
       p_t2_0 <= m_ADDV | m_SUBV;
@@ -1048,7 +1051,7 @@ module bu2_dec0 (
       b_pneq <= (p_ir[11:8] == p_ir[7:4]); b_ir <= p_ir; b_pt <= p_pt; b_pk <= p_pk; b_pc4 <= p_pc4; b_rel <= p_rel; b_unk <= 1'b0;
       g_ua <= p_gua_0 | p_gua_1 | p_gua_2 | p_gua_3 | p_gua_4 | p_gua_5 | p_gua_6 | p_gua_7 | p_gua_8 | p_gua_9 | p_gua_10 | p_gua_11 | p_gua_12 | p_gua_13 | p_gua_14 | p_gua_15 | p_gua_16 | p_gua_17 | p_gua_18 | p_gua_19 | p_gua_20;
       g_ub <= p_gub_0 | p_gub_1 | p_gub_2 | p_gub_3 | p_gub_4 | p_gub_5 | p_gub_6 | p_gub_7 | p_gub_8 | p_gub_9 | p_gub_10;
-      g_w0 <= p_gw0_0 | p_gw0_1 | p_gw0_2 | p_gw0_3 | p_gw0_4 | p_gw0_5 | p_gw0_6 | p_gw0_7 | p_gw0_8 | p_gw0_9 | p_gw0_10 | p_gw0_11 | p_gw0_12 | p_gw0_13 | p_gw0_14 | p_gw0_15 | p_gw0_16 | p_gw0_17 | p_gw0_18 | p_gw0_19 | p_gw0_20 | p_gw0_21;
+      g_w0 <= p_gw0_0 | p_gw0_1 | p_gw0_2 | p_gw0_3 | p_gw0_4 | p_gw0_5 | p_gw0_6 | p_gw0_7 | p_gw0_8 | p_gw0_9 | p_gw0_10 | p_gw0_11 | p_gw0_12 | p_gw0_13 | p_gw0_14 | p_gw0_15 | p_gw0_16 | p_gw0_17 | p_gw0_18 | p_gw0_19 | p_gw0_20;
       g_late <= p_glate_0;
       g_bimm <= p_gbimm_0 | p_gbimm_1 | p_gbimm_2 | p_gbimm_3 | p_gbimm_4 | p_gbimm_5 | p_gbimm_6 | p_gbimm_7 | p_gbimm_8 | p_gbimm_9 | p_gbimm_10 | p_gbimm_11 | p_gbimm_12 | p_gbimm_13 | p_gbimm_14;
       g_wt <= p_gwt_0 | p_gwt_1 | p_gwt_2 | p_gwt_3 | p_gwt_4 | p_gwt_5;
@@ -1101,7 +1104,7 @@ module bu2_dec0 (
       g_noslot <= p_gnoslot_0 | p_gnoslot_1 | p_gnoslot_2;
       g_trap <= p_gtrap_0;
       g_known <= p_gknown_0 | p_gknown_1 | p_gknown_2 | p_gknown_3 | p_gknown_4 | p_gknown_5 | p_gknown_6 | p_gknown_7 | p_gknown_8 | p_gknown_9 | p_gknown_10 | p_gknown_11 | p_gknown_12 | p_gknown_13 | p_gknown_14 | p_gknown_15 | p_gknown_16 | p_gknown_17 | p_gknown_18 | p_gknown_19 | p_gknown_20 | p_gknown_21 | p_gknown_22 | p_gknown_23 | p_gknown_24 | p_gknown_25 | p_gknown_26 | p_gknown_27 | p_gknown_28 | p_gknown_29 | p_gknown_30 | p_gknown_31 | p_gknown_32 | p_gknown_33 | p_gknown_34 | p_gknown_35 | p_gknown_36;
-      g_wtm <= p_gwtm_0 | p_gwtm_1 | p_gwtm_2 | p_gwtm_3 | p_gwtm_4 | p_gwtm_5;
+      g_wtm <= p_gwtm_0 | p_gwtm_1 | p_gwtm_2 | p_gwtm_3 | p_gwtm_4;
       g_rmw <= p_grmw_0;
       g_rmtas <= p_grmtas_0;
       g_ic80 <= p_gic80_0;
@@ -1136,7 +1139,7 @@ module bu2_dec0 (
       g_in4 <= p_gin4_0 | p_gin4_1;
       g_nbp <= p_gnbp_0 | p_gnbp_1;
       g_wl <= p_gwl_0 | p_gwl_1 | p_gwl_2 | p_gwl_3 | p_gwl_4 | p_gwl_5 | p_gwl_6;
-      g_wsx <= p_gwsx_0 | p_gwsx_1 | p_gwsx_2 | p_gwsx_3 | p_gwsx_4 | p_gwsx_5 | p_gwsx_6 | p_gwsx_7 | p_gwsx_8 | p_gwsx_9 | p_gwsx_10 | p_gwsx_11 | p_gwsx_12 | p_gwsx_13 | p_gwsx_14 | p_gwsx_15 | p_gwsx_16 | p_gwsx_17;
+      g_wsx <= p_gwsx_0 | p_gwsx_1 | p_gwsx_2 | p_gwsx_3 | p_gwsx_4 | p_gwsx_5 | p_gwsx_6 | p_gwsx_7 | p_gwsx_8 | p_gwsx_9 | p_gwsx_10 | p_gwsx_11 | p_gwsx_12 | p_gwsx_13 | p_gwsx_14 | p_gwsx_15 | p_gwsx_16;
       g_ld <= p_gld_0 | p_gld_1 | p_gld_2 | p_gld_3 | p_gld_4 | p_gld_5 | p_gld_6 | p_gld_7 | p_gld_8 | p_gld_9;
       g_pcimm <= p_gpcimm_0;
       g_walu <= p_gwalu_0 | p_gwalu_1 | p_gwalu_2 | p_gwalu_3 | p_gwalu_4 | p_gwalu_5 | p_gwalu_6 | p_gwalu_7 | p_gwalu_8 | p_gwalu_9 | p_gwalu_10 | p_gwalu_11;
@@ -1150,6 +1153,7 @@ module bu2_dec0 (
       g_id2 <= p_gid2_0;
       g_id4 <= p_gid4_0;
       g_fpu <= p_gfpu_0 | p_gfpu_1 | p_gfpu_2 | p_gfpu_3 | p_gfpu_4 | p_gfpu_5 | p_gfpu_6 | p_gfpu_7 | p_gfpu_8 | p_gfpu_9;
+      g_fpld <= p_gfpld_0;
       g_fpa <= p_gfpa_0 | p_gfpa_1 | p_gfpa_2 | p_gfpa_3 | p_gfpa_4 | p_gfpa_5 | p_gfpa_6 | p_gfpa_7 | p_gfpa_8;
       g_infp <= p_ginfp_0;
       g_fq_ldsl <= p_gfq_ldsl_0;
@@ -1168,7 +1172,7 @@ module bu2_dec0 (
       g_fq_fexs <= p_gfq_fexs_0 | p_gfq_fexs_1 | p_gfq_fexs_2;
       g_fq_mac <= p_gfq_mac_0;
       g_fqany <= p_gfqany_0 | p_gfqany_1 | p_gfqany_2 | p_gfqany_3 | p_gfqany_4;
-      g_fqn3 <= p_gfqn3_0 | p_gfqn3_1;
+      g_fqn3 <= p_gfqn3_0;
       g_fqn3z <= p_gfqn3z_0;
       g_wn <= p_gwn_0 | p_gwn_1 | p_gwn_2 | p_gwn_3 | p_gwn_4 | p_gwn_5 | p_gwn_6 | p_gwn_7 | p_gwn_8 | p_gwn_9 | p_gwn_10;
       g_w00 <= p_gw00_0 | p_gw00_1;
@@ -1227,6 +1231,8 @@ module bu2_dec0 (
       b_xc[49] <= p_x49_0;
       b_xc[50] <= p_x50_0;
       b_xc[51] <= p_x51_0;
+      b_xc[52] <= p_x52_0 | p_x52_1 | p_x52_2 | p_x52_3 | p_x52_4;
+      b_xc[53] <= p_x53_0;
       b_ts[0] <= p_t0_0;
       b_ts[1] <= p_t1_0;
       b_ts[2] <= p_t2_0;
@@ -1253,9 +1259,9 @@ module bu2_dec0 (
       b_spa <= {((p_gsap_0) | (p_gsag_0 | p_gsag_1) | (p_gsaS_0) | (p_gsaC_0) | (p_gsaV_0)), ((p_gsap_0) | (p_gsag_0 | p_gsag_1) | (p_gsaS_0) | (p_gsaC_0) | (p_gsaV_0)), ((p_gsaS_0) | (p_gsaC_0) | (p_gsaV_0)), ((p_gsaC_0) | (p_gsaV_0)), ((p_gsag_0 | p_gsag_1) | (p_gsaS_0) | (p_gsaV_0))};            // the constant index of the rarely used sources (PR, GBR, MAC, SSR, SPC, VBR): one OR per bit, no multiplexer behind the register
       b_spb <= {((p_gsbp_0) | (p_gsbg_0) | (p_gsbq_0) | (p_gsbh_0) | (p_gsbS_0) | (p_gsbC_0) | (p_gsbV_0) | (p_gsbF_0)), ((p_gsbp_0) | (p_gsbg_0) | (p_gsbq_0) | (p_gsbh_0) | (p_gsbS_0) | (p_gsbC_0) | (p_gsbV_0)), ((p_gsbS_0) | (p_gsbC_0) | (p_gsbV_0) | (p_gsbF_0)), ((p_gsbq_0) | (p_gsbh_0) | (p_gsbC_0) | (p_gsbV_0) | (p_gsbF_0)), ((p_gsbg_0) | (p_gsbh_0) | (p_gsbS_0) | (p_gsbV_0) | (p_gsbF_0))};            // the constant index of the rarely used sources (PR, GBR, MAC, SSR, SPC, VBR): one OR per bit, no multiplexer behind the register
       b_spc <= {((p_gscp_0) | (p_gscg_0) | (p_gscq_0) | (p_gsch_0) | (p_gscS_0) | (p_gscC_0) | (p_gscV_0) | (p_gscF_0)), ((p_gscp_0) | (p_gscg_0) | (p_gscq_0) | (p_gsch_0) | (p_gscS_0) | (p_gscC_0) | (p_gscV_0)), ((p_gscS_0) | (p_gscC_0) | (p_gscV_0) | (p_gscF_0)), ((p_gscq_0) | (p_gsch_0) | (p_gscC_0) | (p_gscV_0) | (p_gscF_0)), ((p_gscg_0) | (p_gsch_0) | (p_gscS_0) | (p_gscV_0) | (p_gscF_0))};            // the constant index of the rarely used sources (PR, GBR, MAC, SSR, SPC, VBR): one OR per bit, no multiplexer behind the register
-      b_spw <= {((p_gwpr_0) | (p_gwgb_0) | (p_gwq_0 | p_gwq_1) | (p_gwh_0) | (p_gwtm_0 | p_gwtm_1 | p_gwtm_2 | p_gwtm_3 | p_gwtm_4 | p_gwtm_5) | (p_gwS_0) | (p_gwC_0) | (p_gwV_0)), ((p_gwpr_0) | (p_gwgb_0) | (p_gwq_0 | p_gwq_1) | (p_gwh_0) | (p_gwtm_0 | p_gwtm_1 | p_gwtm_2 | p_gwtm_3 | p_gwtm_4 | p_gwtm_5) | (p_gwS_0) | (p_gwC_0) | (p_gwV_0)), ((p_gwtm_0 | p_gwtm_1 | p_gwtm_2 | p_gwtm_3 | p_gwtm_4 | p_gwtm_5) | (p_gwS_0) | (p_gwC_0) | (p_gwV_0)), ((p_gwq_0 | p_gwq_1) | (p_gwh_0) | (p_gwC_0) | (p_gwV_0)), ((p_gwgb_0) | (p_gwh_0) | (p_gwS_0) | (p_gwV_0))};            // the constant destination index
+      b_spw <= {((p_gwpr_0) | (p_gwgb_0) | (p_gwq_0 | p_gwq_1) | (p_gwh_0) | (p_gwtm_0 | p_gwtm_1 | p_gwtm_2 | p_gwtm_3 | p_gwtm_4) | (p_gwS_0) | (p_gwC_0) | (p_gwV_0)), ((p_gwpr_0) | (p_gwgb_0) | (p_gwq_0 | p_gwq_1) | (p_gwh_0) | (p_gwtm_0 | p_gwtm_1 | p_gwtm_2 | p_gwtm_3 | p_gwtm_4) | (p_gwS_0) | (p_gwC_0) | (p_gwV_0)), ((p_gwtm_0 | p_gwtm_1 | p_gwtm_2 | p_gwtm_3 | p_gwtm_4) | (p_gwS_0) | (p_gwC_0) | (p_gwV_0)), ((p_gwq_0 | p_gwq_1) | (p_gwh_0) | (p_gwC_0) | (p_gwV_0)), ((p_gwgb_0) | (p_gwh_0) | (p_gwS_0) | (p_gwV_0))};            // the constant destination index
       b_unk <= p_v & ~(p_gknown_0 | p_gknown_1 | p_gknown_2 | p_gknown_3 | p_gknown_4 | p_gknown_5 | p_gknown_6 | p_gknown_7 | p_gknown_8 | p_gknown_9 | p_gknown_10 | p_gknown_11 | p_gknown_12 | p_gknown_13 | p_gknown_14 | p_gknown_15 | p_gknown_16 | p_gknown_17 | p_gknown_18 | p_gknown_19 | p_gknown_20 | p_gknown_21 | p_gknown_22 | p_gknown_23 | p_gknown_24 | p_gknown_25 | p_gknown_26 | p_gknown_27 | p_gknown_28 | p_gknown_29 | p_gknown_30 | p_gknown_31 | p_gknown_32 | p_gknown_33 | p_gknown_34 | p_gknown_35 | p_gknown_36);                      // not one of the patterns: illegal instruction
-      b_seqc <= p_v & (((p_gmod_0 | p_gmod_1 | p_gmod_2 | p_gmod_3 | p_gmod_4) & ~((p_gldsame_0) & (p_ir[11:8] == p_ir[7:4]))) | (p_gps_0 | p_gps_1) | (p_grmw_0) | (p_gfq_ldsl_0) | (p_gfq_ldslf_0) | (p_gfq_ldsf_0) | (p_gfq_fsch_0) | (p_gfq_stsl_0) | (p_gfq_fcmp_0) | (p_gfq_fcmps_0) | (p_gfq_fld_0) | (p_gfq_fldp_0) | (p_gfq_fldr0_0) | (p_gfq_fstm_0) | (p_gfq_fstr0_0) | (p_gfq_fexs_0 | p_gfq_fexs_1 | p_gfq_fexs_2) | (p_gfq_mac_0) | ((p_gfq_fst_0) & fsz));       // the instruction needs a second micro-op (registered here: no cone behind the group flags in stage C)
+      b_seqc <= p_v & (((p_gmod_0 | p_gmod_1 | p_gmod_2 | p_gmod_3 | p_gmod_4) & ~((p_gldsame_0) & (p_ir[11:8] == p_ir[7:4]))) | (p_gps_0 | p_gps_1) | (p_grmw_0) | (p_gfq_ldsl_0) | (p_gfq_ldslf_0) | (p_gfq_ldsf_0) | (p_gfq_fsch_0) | (p_gfq_stsl_0) | (p_gfq_fcmp_0) | (p_gfq_fcmps_0) | (p_gfq_fldp_0) | (p_gfq_fstm_0) | (p_gfq_fstr0_0) | (p_gfq_fexs_0 | p_gfq_fexs_1 | p_gfq_fexs_2) | (p_gfq_mac_0) | (((p_gfq_fst_0) | (p_gfq_fld_0) | (p_gfq_fldr0_0)) & fsz));       // the instruction needs a second micro-op (registered here: no cone behind the group flags in stage C)
       // the three source indices, resolved at this edge (from the registered partial ORs): the hazard compares of stage C are plain 5-bit compares
     end
   end
@@ -1281,6 +1287,7 @@ module bu2_dec0 (
   logic g_brwpr_2;
   logic g_clr_2;
   logic g_dm_2;
+  logic g_fpld_2;
   logic g_fpu_2;
   logic g_fq_fcmp_2;
   logic g_fq_fcmps_2;
@@ -1364,6 +1371,7 @@ module bu2_dec0 (
       g_brwpr_2 <= g_brwpr;
       g_clr_2 <= g_clr;
       g_dm_2 <= g_dm;
+      g_fpld_2 <= g_fpld;
       g_fpu_2 <= g_fpu;
       g_fq_fcmp_2 <= g_fq_fcmp;
       g_fq_fcmps_2 <= g_fq_fcmps;
@@ -1431,9 +1439,9 @@ module bu2_dec0 (
   logic u_fq; logic [5:0] u_fid;
   // ---- FP sequencer: the micro-op that follows the one in stage G (u_fid: its entry of the step table, ids of a sequence are consecutive) is looked up into the registers nx_* in the clock after a step was loaded (nx_ok = 0: a bubble),
   //      so that the G registers take it from registers at the next advance; the wide fields are decoded from the code (nx_code) in stage C (bu2_fsdec)
-  logic f_ua, f_ub, f_uc, f_w0, f_ld, f_st, f_ws, f_wl, f_wt, f_dep, f_last, f_more;
+  logic f_ua, f_ub, f_uc, f_w0, f_ld, f_st, f_ws, f_wl, f_wt, f_dep, f_inh, f_last, f_more;
   logic [2:0] f_w0s; logic [bu2_pkg::FSCW-1:0] f_code;
-  logic nx_ok, nx_last, nx_more; logic nx_ua; logic nx_ub; logic nx_uc; logic nx_w0; logic nx_ld; logic nx_st; logic nx_ws; logic nx_wl; logic nx_wt; logic nx_dep; logic [4:0] nx_w0i; logic [bu2_pkg::FSCW-1:0] nx_code;
+  logic nx_ok, nx_last, nx_more; logic nx_ua; logic nx_ub; logic nx_uc; logic nx_w0; logic nx_ld; logic nx_st; logic nx_ws; logic nx_wl; logic nx_wt; logic nx_dep; logic nx_inh; logic [4:0] nx_w0i; logic [bu2_pkg::FSCW-1:0] nx_code;
   always_comb begin
     f_ua = '0;
     f_ub = '0;
@@ -1445,68 +1453,60 @@ module bu2_dec0 (
     f_wl = '0;
     f_wt = '0;
     f_dep = '0;
+    f_inh = '0;
     f_last = 1'b0; f_more = 1'b0; f_code = '0; f_w0s = 3'd3;
     case (u_fid)
-      6'd0: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b0; end
-      6'd1: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd1; f_code = 5'd1; f_last = 1'b1; f_more = 1'b0; end
-      6'd2: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b0; end
-      6'd3: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd1; f_code = 5'd1; f_last = 1'b1; f_more = 1'b0; end
-      6'd4: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
-      6'd5: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd2; f_last = 1'b0; f_more = 1'b0; end
-      6'd6: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd1; f_code = 5'd3; f_last = 1'b1; f_more = 1'b0; end
-      6'd7: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
-      6'd8: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd2; f_last = 1'b0; f_more = 1'b0; end
-      6'd9: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd1; f_code = 5'd3; f_last = 1'b1; f_more = 1'b0; end
-      6'd10: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd4; f_last = 1'b1; f_more = 1'b0; end
-      6'd11: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd4; f_last = 1'b1; f_more = 1'b0; end
-      6'd12: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_w0s = 3'd3; f_code = 5'd5; f_last = 1'b1; f_more = 1'b0; end
-      6'd13: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_w0s = 3'd3; f_code = 5'd5; f_last = 1'b1; f_more = 1'b0; end
-      6'd14: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd6; f_last = 1'b0; f_more = 1'b0; end
-      6'd15: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd1; f_code = 5'd7; f_last = 1'b1; f_more = 1'b0; end
-      6'd16: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd6; f_last = 1'b0; f_more = 1'b0; end
-      6'd17: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd1; f_code = 5'd7; f_last = 1'b1; f_more = 1'b0; end
-      6'd18: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
-      6'd19: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
-      6'd20: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd9; f_last = 1'b0; f_more = 1'b0; end
-      6'd21: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_w0s = 3'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
-      6'd22: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd9; f_last = 1'b0; f_more = 1'b0; end
-      6'd23: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_w0s = 3'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
-      6'd24: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b1; f_more = 1'b0; end
-      6'd25: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
-      6'd26: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b1; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd0; f_code = 5'd10; f_last = 1'b0; f_more = 1'b0; end
-      6'd27: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd11; f_last = 1'b1; f_more = 1'b0; end
-      6'd28: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b0; end
-      6'd29: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd2; f_code = 5'd12; f_last = 1'b1; f_more = 1'b0; end
-      6'd30: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
-      6'd31: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b1; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd0; f_code = 5'd10; f_last = 1'b0; f_more = 1'b1; end
-      6'd32: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd11; f_last = 1'b0; f_more = 1'b0; end
-      6'd33: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd2; f_code = 5'd13; f_last = 1'b1; f_more = 1'b0; end
-      6'd34: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b1; f_more = 1'b0; end
-      6'd35: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
-      6'd36: begin f_ua = 1'b1; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd0; f_code = 5'd14; f_last = 1'b0; f_more = 1'b1; end
-      6'd37: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b1; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd0; f_code = 5'd15; f_last = 1'b0; f_more = 1'b0; end
-      6'd38: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd11; f_last = 1'b1; f_more = 1'b0; end
-      6'd39: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd16; f_last = 1'b1; f_more = 1'b0; end
-      6'd40: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd1; f_code = 5'd7; f_last = 1'b1; f_more = 1'b0; end
-      6'd41: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd17; f_last = 1'b0; f_more = 1'b0; end
-      6'd42: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd1; f_code = 5'd18; f_last = 1'b1; f_more = 1'b0; end
-      6'd43: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd19; f_last = 1'b1; f_more = 1'b0; end
-      6'd44: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd19; f_last = 1'b0; f_more = 1'b0; end
-      6'd45: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd3; f_code = 5'd20; f_last = 1'b1; f_more = 1'b0; end
-      6'd46: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd9; f_last = 1'b1; f_more = 1'b0; end
-      6'd47: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd9; f_last = 1'b1; f_more = 1'b0; end
-      6'd48: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd0; f_code = 5'd21; f_last = 1'b0; f_more = 1'b1; end
-      6'd49: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd1; f_code = 5'd22; f_last = 1'b0; f_more = 1'b1; end
-      6'd50: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd2; f_code = 5'd23; f_last = 1'b0; f_more = 1'b1; end
-      6'd51: begin f_ua = 1'b1; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd24; f_last = 1'b0; f_more = 1'b1; end
-      6'd52: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd5; f_code = 5'd25; f_last = 1'b0; f_more = 1'b0; end
-      6'd53: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd4; f_code = 5'd26; f_last = 1'b1; f_more = 1'b0; end
-      6'd54: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd0; f_code = 5'd27; f_last = 1'b0; f_more = 1'b1; end
-      6'd55: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd1; f_code = 5'd28; f_last = 1'b0; f_more = 1'b1; end
-      6'd56: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd3; f_code = 5'd29; f_last = 1'b0; f_more = 1'b1; end
-      6'd57: begin f_ua = 1'b1; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_w0s = 3'd3; f_code = 5'd24; f_last = 1'b0; f_more = 1'b1; end
-      6'd58: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd5; f_code = 5'd25; f_last = 1'b0; f_more = 1'b0; end
-      6'd59: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_w0s = 3'd4; f_code = 5'd26; f_last = 1'b1; f_more = 1'b0; end
+      6'd0: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b0; end
+      6'd1: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd1; f_code = 5'd1; f_last = 1'b1; f_more = 1'b0; end
+      6'd2: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b0; end
+      6'd3: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd1; f_code = 5'd1; f_last = 1'b1; f_more = 1'b0; end
+      6'd4: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
+      6'd5: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd2; f_last = 1'b0; f_more = 1'b0; end
+      6'd6: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd1; f_code = 5'd3; f_last = 1'b1; f_more = 1'b0; end
+      6'd7: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd0; f_last = 1'b0; f_more = 1'b1; end
+      6'd8: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd2; f_last = 1'b0; f_more = 1'b0; end
+      6'd9: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd1; f_code = 5'd3; f_last = 1'b1; f_more = 1'b0; end
+      6'd10: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd4; f_last = 1'b1; f_more = 1'b0; end
+      6'd11: begin f_ua = 1'b0; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd4; f_last = 1'b1; f_more = 1'b0; end
+      6'd12: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd5; f_last = 1'b1; f_more = 1'b0; end
+      6'd13: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd5; f_last = 1'b1; f_more = 1'b0; end
+      6'd14: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd6; f_last = 1'b0; f_more = 1'b0; end
+      6'd15: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd1; f_code = 5'd7; f_last = 1'b1; f_more = 1'b0; end
+      6'd16: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b1; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd6; f_last = 1'b0; f_more = 1'b0; end
+      6'd17: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd1; f_code = 5'd7; f_last = 1'b1; f_more = 1'b0; end
+      6'd18: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
+      6'd19: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
+      6'd20: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd9; f_last = 1'b0; f_more = 1'b0; end
+      6'd21: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
+      6'd22: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd9; f_last = 1'b0; f_more = 1'b0; end
+      6'd23: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b1; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd8; f_last = 1'b1; f_more = 1'b0; end
+      6'd24: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b1; f_w0s = 3'd3; f_code = 5'd10; f_last = 1'b1; f_more = 1'b0; end
+      6'd25: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b1; f_w0s = 3'd2; f_code = 5'd11; f_last = 1'b1; f_more = 1'b0; end
+      6'd26: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b1; f_w0s = 3'd3; f_code = 5'd10; f_last = 1'b0; f_more = 1'b0; end
+      6'd27: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b1; f_w0s = 3'd2; f_code = 5'd12; f_last = 1'b1; f_more = 1'b0; end
+      6'd28: begin f_ua = 1'b1; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd0; f_code = 5'd13; f_last = 1'b0; f_more = 1'b0; end
+      6'd29: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd14; f_last = 1'b1; f_more = 1'b0; end
+      6'd30: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b1; f_w0s = 3'd3; f_code = 5'd15; f_last = 1'b1; f_more = 1'b0; end
+      6'd31: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b1; f_w0s = 3'd1; f_code = 5'd7; f_last = 1'b1; f_more = 1'b0; end
+      6'd32: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b1; f_w0s = 3'd3; f_code = 5'd16; f_last = 1'b0; f_more = 1'b0; end
+      6'd33: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b1; f_w0s = 3'd1; f_code = 5'd17; f_last = 1'b1; f_more = 1'b0; end
+      6'd34: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd18; f_last = 1'b1; f_more = 1'b0; end
+      6'd35: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd18; f_last = 1'b0; f_more = 1'b0; end
+      6'd36: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b1; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b1; f_w0s = 3'd3; f_code = 5'd19; f_last = 1'b1; f_more = 1'b0; end
+      6'd37: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd9; f_last = 1'b1; f_more = 1'b0; end
+      6'd38: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd9; f_last = 1'b1; f_more = 1'b0; end
+      6'd39: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd0; f_code = 5'd20; f_last = 1'b0; f_more = 1'b1; end
+      6'd40: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd1; f_code = 5'd21; f_last = 1'b0; f_more = 1'b1; end
+      6'd41: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd2; f_code = 5'd22; f_last = 1'b0; f_more = 1'b1; end
+      6'd42: begin f_ua = 1'b1; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd23; f_last = 1'b0; f_more = 1'b1; end
+      6'd43: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd5; f_code = 5'd24; f_last = 1'b0; f_more = 1'b0; end
+      6'd44: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd4; f_code = 5'd25; f_last = 1'b1; f_more = 1'b0; end
+      6'd45: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b1; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd0; f_code = 5'd26; f_last = 1'b0; f_more = 1'b1; end
+      6'd46: begin f_ua = 1'b1; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b1; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd1; f_code = 5'd27; f_last = 1'b0; f_more = 1'b1; end
+      6'd47: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd28; f_last = 1'b0; f_more = 1'b1; end
+      6'd48: begin f_ua = 1'b1; f_ub = 1'b1; f_uc = 1'b0; f_w0 = 1'b0; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b1; f_inh = 1'b0; f_w0s = 3'd3; f_code = 5'd23; f_last = 1'b0; f_more = 1'b1; end
+      6'd49: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd5; f_code = 5'd24; f_last = 1'b0; f_more = 1'b0; end
+      6'd50: begin f_ua = 1'b0; f_ub = 1'b0; f_uc = 1'b0; f_w0 = 1'b1; f_ld = 1'b0; f_st = 1'b0; f_ws = 1'b0; f_wl = 1'b0; f_wt = 1'b0; f_dep = 1'b0; f_inh = 1'b0; f_w0s = 3'd4; f_code = 5'd25; f_last = 1'b1; f_more = 1'b0; end
       default: ;
     endcase
   end
@@ -1526,6 +1526,7 @@ module bu2_dec0 (
       nx_wl <= f_wl;
       nx_wt <= f_wt;
       nx_dep <= f_dep;
+      nx_inh <= f_inh;
       nx_w0i <= f_w0s[2] ? (f_w0s[0] ? 5'd27 : 5'd26) : f_w0s[1] ? (f_w0s[0] ? 5'd0 : fpm) : (f_w0s[0] ? fpn : 5'd28);
       nx_code <= f_code; nx_last <= f_last; nx_more <= f_more;
     end
@@ -1536,11 +1537,11 @@ module bu2_dec0 (
     if (rstv[1] | flush) begin u_fq <= 1'b0; u_seq <= 1'b0; u_seqc <= 1'b0; u_v <= 1'b0; u_ua <= 1'b0; u_ub <= 1'b0; u_uc <= 1'b0; u_w0 <= 1'b0; u_ld <= 1'b0; u_wt <= 1'b0; u_inh <= 1'b0; u_ws <= 1'b0; u_wl <= 1'b0; u_nbp <= 1'b0; end
     else if (adv_c && u_seq && u_fq) begin        // the next micro-op of an FP sequence (a bubble while the lookahead is not registered)
       u_v <= nx_ok; if (nx_ok) begin u_seq <= ~nx_last; u_seqc <= ~nx_last; u_more <= nx_more; u_fq <= ~nx_last; u_fid <= u_fid + 1'b1; end
-      u_ph <= 1'b0; u_sec <= 1'b1; u_inh <= 1'b0; u_ws <= nx_ok & nx_ws; u_wl <= nx_ok & nx_wl; u_nbp <= 1'b0; u_ua <= nx_ok & nx_ua; u_ub <= nx_ok & nx_ub; u_uc <= nx_ok & nx_uc; u_w0 <= nx_ok & nx_w0; u_ld <= nx_ok & nx_ld; u_wt <= nx_ok & nx_wt;
+      u_ph <= 1'b0; u_sec <= 1'b1; u_inh <= ~nx_ok | nx_inh; u_ws <= nx_ok & nx_ws; u_wl <= nx_ok & nx_wl; u_nbp <= 1'b0; u_ua <= nx_ok & nx_ua; u_ub <= nx_ok & nx_ub; u_uc <= nx_ok & nx_uc; u_w0 <= nx_ok & nx_w0; u_ld <= nx_ok & nx_ld; u_wt <= nx_ok & nx_wt;
     end
     else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction: ADD #+-size,Rn
       u_seq <= u_more; u_seqc <= u_more; u_more <= 1'b0; u_ph <= u_rm; u_sec <= 1'b1; u_inh <= ~u_rm & ~u_prw & ~u_dm & ~u_clr; u_ws <= (u_rm ? (~u_ph & ~u_rk[3]) : 1'b1) & ~u_dm; u_wl <= 1'b0; u_nbp <= 1'b0; u_ua <= u_rm | (~u_prw & ~u_dm & ~u_clr); u_ub <= u_rm & u_ph & ~u_rk[4]; u_uc <= u_rm & u_ph; u_w0 <= u_rm ? (~u_ph & ~u_rk[3]) : 1'b1; u_ld <= 1'b0; u_wt <= u_rm & ~u_ph & (u_rk[3] | u_rk[4]); end else if (adv_c) begin
-      u_seq <= seq_c; u_seqc <= seq_c; u_fq <= seq_c & g_fqany_2; u_fid <= {((g_fq_fldr0_2 & ~fsz) | (g_fq_fldr0_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstm_2 & ~fsz) | (g_fq_fstm_2 & fsz) | (g_fq_fstr0_2 & ~fsz) | (g_fq_fstr0_2 & fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_fexs_2 & fsz) | (g_fq_mac_2 & ~b_pneq_2) | (g_fq_mac_2 & b_pneq_2)), ((g_fq_stsl_2 & fsz) | (g_fq_fcmp_2 & ~fsz) | (g_fq_fcmp_2 & fsz) | (g_fq_fcmps_2 & ~fsz) | (g_fq_fcmps_2 & fsz) | (g_fq_fld_2 & ~fsz) | (g_fq_fld_2 & fsz) | (g_fq_fldp_2 & ~fsz) | (g_fq_fldp_2 & fsz) | (g_fq_mac_2 & ~b_pneq_2) | (g_fq_mac_2 & b_pneq_2)), ((g_fq_ldsf_2 & ~fsz) | (g_fq_ldsf_2 & fsz) | (g_fq_fsch_2 & ~fsz) | (g_fq_fsch_2 & fsz) | (g_fq_stsl_2 & ~fsz) | (g_fq_fld_2 & ~fsz) | (g_fq_fld_2 & fsz) | (g_fq_fldp_2 & ~fsz) | (g_fq_fldp_2 & fsz) | (g_fq_fstm_2 & ~fsz) | (g_fq_fstm_2 & fsz) | (g_fq_fstr0_2 & ~fsz) | (g_fq_fstr0_2 & fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_fexs_2 & fsz)), ((g_fq_ldslf_2 & ~fsz) | (g_fq_ldslf_2 & fsz) | (g_fq_fsch_2 & ~fsz) | (g_fq_fsch_2 & fsz) | (g_fq_stsl_2 & ~fsz) | (g_fq_fcmps_2 & ~fsz) | (g_fq_fcmps_2 & fsz) | (g_fq_fldp_2 & ~fsz) | (g_fq_fldp_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstr0_2 & fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_fexs_2 & fsz) | (g_fq_mac_2 & b_pneq_2)), ((g_fq_ldsl_2 & fsz) | (g_fq_ldslf_2 & fsz) | (g_fq_ldsf_2 & ~fsz) | (g_fq_ldsf_2 & fsz) | (g_fq_stsl_2 & ~fsz) | (g_fq_fcmp_2 & ~fsz) | (g_fq_fcmp_2 & fsz) | (g_fq_fcmps_2 & fsz) | (g_fq_fldp_2 & fsz) | (g_fq_fldr0_2 & ~fsz) | (g_fq_fldr0_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstr0_2 & ~fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_fexs_2 & fsz) | (g_fq_mac_2 & b_pneq_2)), ((g_fq_ldslf_2 & fsz) | (g_fq_ldsf_2 & fsz) | (g_fq_fsch_2 & fsz) | (g_fq_fcmp_2 & fsz) | (g_fq_fld_2 & fsz) | (g_fq_fldr0_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstm_2 & fsz) | (g_fq_fstr0_2 & ~fsz) | (g_fq_fexs_2 & fsz))}; u_fir <= b_ir_2; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= (b_v_2 & g_rmw_2 & ~g_rmtst_2) | (b_v_2 & (g_fqn3_2 | (fsz & g_fqn3z_2))); u_inh <= 1'b0; u_ws <= b_v_2 & g_wsx_2; u_wl <= b_v_2 & g_wl_2; u_nbp <= g_nbp_2;
+      u_seq <= seq_c; u_seqc <= seq_c; u_fq <= seq_c & g_fqany_2; u_fid <= {((g_fq_fstm_2 & fsz) | (g_fq_fstr0_2 & ~fsz) | (g_fq_fstr0_2 & fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_fexs_2 & fsz) | (g_fq_mac_2 & ~b_pneq_2) | (g_fq_mac_2 & b_pneq_2)), ((g_fq_stsl_2 & fsz) | (g_fq_fcmp_2 & ~fsz) | (g_fq_fcmp_2 & fsz) | (g_fq_fcmps_2 & ~fsz) | (g_fq_fcmps_2 & fsz) | (g_fq_fld_2 & fsz) | (g_fq_fldp_2 & ~fsz) | (g_fq_fldp_2 & fsz) | (g_fq_fldr0_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstm_2 & ~fsz)), ((g_fq_ldsf_2 & ~fsz) | (g_fq_ldsf_2 & fsz) | (g_fq_fsch_2 & ~fsz) | (g_fq_fsch_2 & fsz) | (g_fq_stsl_2 & ~fsz) | (g_fq_fld_2 & fsz) | (g_fq_fldp_2 & ~fsz) | (g_fq_fldp_2 & fsz) | (g_fq_fldr0_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstm_2 & ~fsz) | (g_fq_mac_2 & b_pneq_2)), ((g_fq_ldslf_2 & ~fsz) | (g_fq_ldslf_2 & fsz) | (g_fq_fsch_2 & ~fsz) | (g_fq_fsch_2 & fsz) | (g_fq_stsl_2 & ~fsz) | (g_fq_fcmps_2 & ~fsz) | (g_fq_fcmps_2 & fsz) | (g_fq_fldr0_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstm_2 & ~fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_fexs_2 & fsz) | (g_fq_mac_2 & ~b_pneq_2) | (g_fq_mac_2 & b_pneq_2)), ((g_fq_ldsl_2 & fsz) | (g_fq_ldslf_2 & fsz) | (g_fq_ldsf_2 & ~fsz) | (g_fq_ldsf_2 & fsz) | (g_fq_stsl_2 & ~fsz) | (g_fq_fcmp_2 & ~fsz) | (g_fq_fcmp_2 & fsz) | (g_fq_fcmps_2 & fsz) | (g_fq_fldp_2 & fsz) | (g_fq_fst_2 & fsz) | (g_fq_fstm_2 & ~fsz) | (g_fq_fstr0_2 & ~fsz) | (g_fq_fstr0_2 & fsz) | (g_fq_fexs_2 & fsz) | (g_fq_mac_2 & ~b_pneq_2)), ((g_fq_ldslf_2 & fsz) | (g_fq_ldsf_2 & fsz) | (g_fq_fsch_2 & fsz) | (g_fq_fcmp_2 & fsz) | (g_fq_fldp_2 & ~fsz) | (g_fq_fstm_2 & ~fsz) | (g_fq_fstr0_2 & fsz) | (g_fq_fexs_2 & ~fsz) | (g_fq_mac_2 & ~b_pneq_2) | (g_fq_mac_2 & b_pneq_2))}; u_fir <= b_ir_2; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= (b_v_2 & g_rmw_2 & ~g_rmtst_2) | (b_v_2 & (g_fqn3_2 | (fsz & g_fqn3z_2))); u_inh <= 1'b0; u_ws <= b_v_2 & g_wsx_2; u_wl <= b_v_2 & g_wl_2; u_nbp <= g_nbp_2;
       u_v <= b_v_2; u_ua <= b_v_2 & g_ua_2; u_ub <= b_v_2 & g_ub_2; u_uc <= b_v_2 & g_uc_2; u_w0 <= b_v_2 & g_w0_2; u_ld <= b_v_2 & g_ld_2; u_wt <= b_v_2 & g_wt_2;
       // (a load producer sets the flag too: the wait moves it to M3)
       // (a load producer sets the flag too: the wait moves it to M3)
@@ -1561,7 +1562,7 @@ module bu2_dec0 (
   end else if (adv_cd) begin
     u_mpre <= g_mpre_2; u_prw <= g_prw_2; u_dm <= g_dm_2; u_clr <= g_clr_2; u_rm <= g_rmw_2; u_serm <= g_serm_2; u_rk <= {g_rmtas_2, g_rmtst_2, g_rmxor_2, g_rmor_2, g_rmand_2}; u_rn <= b_sa_2;
     u_w0i2 <= g_rmw_2 ? 5'd28 : g_prw_2 ? ((g_brbrf_2 & ~g_brwpr_2) ? 5'd28 : 5'd24) : (g_dm_2 | g_clr_2) ? 5'd27 : b_sa_2;
-    u_fd <= b_v_2 & g_fpu_2 & fd; u_fi <= {1'b0, b_ir_2[7:4]};
+    u_fd <= b_v_2 & g_fpu_2 & fd; u_fi <= g_fpld_2 ? {1'b0, b_ir_2[11:8]} : {1'b0, b_ir_2[7:4]};
     u_unk <= b_unk_2; u_flt <= b_v_2 & (b_unk_2 | (g_priv_2 & ~md)); u_trap <= b_v_2 & g_trap_2; u_nsl <= b_v_2 & g_noslot_2;
     u_rc  <= b_sc_2;
     u_st <= b_v_2 & g_st_2; u_sz <= {g_sz2_2, g_sz1_2};
@@ -1633,7 +1634,7 @@ module bu2_fsdec import bu2_pkg::*; (input logic [15:0] u_fir, input logic rbk, 
   always_comb begin
     ra = '0; rb = '0; rc = '0; fi = '0; sz = '0; bimm = 1'b0; imm = '0; xc = '0; ts = '0;
     case (code)
-      5'd0: begin ra = 5'd0; rb = 5'd0; rc = 5'd28; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = {14'h38FC, u_fir[15:0], 2'b00}; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd0: begin ra = 5'd0; rb = 5'd0; rc = 5'd28; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = {14'h38FC, u_fir[15:0], 2'b00}; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_FPK); ts = '0; end
       5'd1: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
       5'd2: begin ra = 5'd0; rb = 5'd28; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3); ts = (1 << 21) | (1 << 19); end
       5'd3: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = (1 << 18); end
@@ -1643,26 +1644,25 @@ module bu2_fsdec import bu2_pkg::*; (input logic [15:0] u_fir, input logic rbk, 
       5'd7: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4294967292; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
       5'd8: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd1; xc = (1 << bu2_pkg::XC_BIMM); ts = (1 << 10); end
       5'd9: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd0; xc = (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_FPC); ts = '0; end
-      5'd10: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
-      5'd11: begin ra = 5'd0; rb = 5'd0; rc = 5'd28; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = {14'h38FC, 1'b0, u_fir[14:0], 2'b00}; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
-      5'd12: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
-      5'd13: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd8; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
-      5'd14: begin ra = fpm; rb = {1'b0, ~rbk, 3'b000}; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_ADD); ts = '0; end
-      5'd15: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
-      5'd16: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
-      5'd17: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd4294967292; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
-      5'd18: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4294967288; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
-      5'd19: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = {1'b0, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd0; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
-      5'd20: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
-      5'd21: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = (u_fir[14] ? 2'd1 : 2'd2); bimm = 1'b1; imm = 32'd0; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_MA2); ts = '0; end
-      5'd22: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = (u_fir[14] ? 32'd2 : 32'd4); xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
-      5'd23: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = (u_fir[14] ? 32'd2 : 32'd4); xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
-      5'd24: begin ra = 5'd27; rb = 5'd26; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_ACS) | (u_fir[14] ? (1 << bu2_pkg::XC_MMW) : 0); ts = '0; end
-      5'd25: begin ra = 5'd0; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_ACH); ts = '0; end
-      5'd26: begin ra = 5'd0; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_ACL); ts = '0; end
-      5'd27: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = (u_fir[14] ? 2'd1 : 2'd2); bimm = 1'b1; imm = (u_fir[14] ? 32'd2 : 32'd4); xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_MA2); ts = '0; end
-      5'd28: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = (u_fir[14] ? 32'd4 : 32'd8); xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
-      5'd29: begin ra = 5'd0; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = '0; ts = '0; end
+      5'd10: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[11:8]}; sz = 2'd2; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_FPL); ts = '0; end
+      5'd11: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd12: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd8; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd13: begin ra = fpm; rb = {1'b0, ~rbk, 3'b000}; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_ADD); ts = '0; end
+      5'd14: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[11:8]}; sz = 2'd2; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_FPL); ts = '0; end
+      5'd15: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
+      5'd16: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd4294967292; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
+      5'd17: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4294967288; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd18: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = {1'b0, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd0; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
+      5'd19: begin ra = 5'd28; rb = 5'd0; rc = 5'd0; fi = {1'b1, u_fir[7:4]}; sz = 2'd3; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_COP) | (1 << bu2_pkg::XC_FPS); ts = '0; end
+      5'd20: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = (u_fir[14] ? 2'd1 : 2'd2); bimm = 1'b1; imm = 32'd0; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_MA2); ts = '0; end
+      5'd21: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = (u_fir[14] ? 32'd2 : 32'd4); xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd22: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = (u_fir[14] ? 32'd2 : 32'd4); xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd23: begin ra = 5'd27; rb = 5'd26; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_ACS) | (u_fir[14] ? (1 << bu2_pkg::XC_MMW) : 0); ts = '0; end
+      5'd24: begin ra = 5'd0; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_ACH); ts = '0; end
+      5'd25: begin ra = 5'd0; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_ACL); ts = '0; end
+      5'd26: begin ra = fpm; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = (u_fir[14] ? 2'd1 : 2'd2); bimm = 1'b1; imm = (u_fir[14] ? 32'd2 : 32'd4); xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM) | (1 << bu2_pkg::XC_MA2); ts = '0; end
+      5'd27: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = (u_fir[14] ? 32'd4 : 32'd8); xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
+      5'd28: begin ra = 5'd0; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = '0; ts = '0; end
       default: ;
     endcase
   end
