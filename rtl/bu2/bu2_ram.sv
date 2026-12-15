@@ -37,3 +37,20 @@ module bu2_mlab8 #(parameter int W = 16) (
   always_ff @(posedge clk) if (we) m[wa] <= wd;
   assign rd = m[ra];
 endmodule
+
+// The branch target buffer's RAM: like bu2_ram with OREG = 0 (an address register next to the block, the read data registered by the RAM's own output stage), zero at power-up (a valid bit of 0 in every entry).
+module bu2_btram #(parameter int AW = 6, parameter int DW = 62) (
+  input  logic          clk,
+  input  logic          we,
+  input  logic [AW-1:0] wa,
+  input  logic [DW-1:0] wd,
+  input  logic [AW-1:0] ra,
+  output logic [DW-1:0] q
+);
+  (* ramstyle = "M10K, no_rw_check" *) logic [DW-1:0] m [0:(1<<AW)-1];
+  initial for (int i = 0; i < (1<<AW); i++) m[i] = '0;
+  always_ff @(posedge clk) begin
+    if (we) m[wa] <= wd;
+    q <= m[ra];
+  end
+endmodule
