@@ -44,6 +44,7 @@ if [ -n "$CPU_QXP" ]; then
   } >> $D/project/dreamcast.qsf
   CPU_QXP_STEPS=1
 fi
+[ -n "$CLK2_MHZ" ] && sed -i "s/\"200.000000 MHz\"/\"$CLK2_MHZ MHz\"/" $D/target/dc_pll.v         # CLK2_MHZ=166.666667: the CPU200BU clock at another frequency (a timing experiment: the 2:1 crossing is then not functional)
 [ -n "$PHASE_PS" ] && sed -i "s/\"7000 ps\"/\"$PHASE_PS ps\"/" $D/target/dc_pll.v
 cd $D/project
 Q=$QUARTUS_BIN
