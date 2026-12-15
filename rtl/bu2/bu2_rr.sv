@@ -64,7 +64,7 @@ module bu2_rr
   logic        d_pt, d_pk, d_spec;
   logic        d_br, d_wpr, d_ind, d_rts, d_brf, d_nbt, d_nbf, d_dun, d_dbt, d_dbf; logic [31:0] d_tgt, d_pc4;     // d_nbt / d_nbf: BT / BF without slot; d_dun: BRA BSR RTS; d_dbt / d_dbf: BT/S BF/S
   logic        d_ws, d_wl;
-  logic        d_v, d_w0, d_wt, d_ubq, d_uaq, d_ucq, d_ld, d_sec; logic [4:0] d_w0i; logic [TSW-1:0] d_ts; (* dont_merge, preserve *) logic [3:0][4:0] d_rac, d_rbc, d_rcc; logic d_st; logic [1:0] d_sz; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
+  logic        d_v, d_w0, d_wt, d_ubq, d_uaq, d_ucq, d_ld, d_sec; logic [4:0] d_w0i; logic [TSW-1:0] d_ts; (* dont_merge, preserve *) logic [1:0][4:0] d_rac, d_rbc, d_rcc; logic d_st; logic [1:0] d_sz; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
   // ---- scoreboard: destinations issued 1 / 2 clocks ago (X, M1)
   (* dont_merge, preserve *) logic [4:0] d_w0ic, sx_ic, s1_ic, s2_ic;     // copies of the destination indices for the decoder's compares
   logic        sx_ws, sx_wl, s1_ws, s1_wl, s2_ws, s2_wl;
@@ -112,7 +112,7 @@ module bu2_rr
   end
   always_ff @(posedge clk) begin
     if (~stall_c[3]) begin d_pt <= u_pt; d_pk <= u_pk; d_spec <= u_spec; end
-    if (~stall_c[3]) begin d_flt <= u_flt; d_trap <= u_trap; d_nsl <= u_nsl; d_fd <= u_fd; d_t8 <= u_imm8; for (int k = 0; k < 4; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; d_rcc[k] <= u_rc; end d_ubq <= u_ub; d_uaq <= u_ua; d_ucq <= u_uc; d_st <= u_st; d_sz <= u_sz; d_w0i <= u_w0i; d_w0ic <= u_w0i; end
+    if (~stall_c[3]) begin d_flt <= u_flt; d_trap <= u_trap; d_nsl <= u_nsl; d_fd <= u_fd; d_t8 <= u_imm8; for (int k = 0; k < 2; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; d_rcc[k] <= u_rc; end d_ubq <= u_ub; d_uaq <= u_ua; d_ucq <= u_uc; d_st <= u_st; d_sz <= u_sz; d_w0i <= u_w0i; d_w0ic <= u_w0i; end
     if (~stall_c[4]) d_immg <= u_immg;    // (u_immg: the operand-select merge of the immediate / pc-relative target, formed in the decoder's stage C)
     if (~stall_c[5]) d_xc <= u_xc;
     if (rstv[0] | flush) begin d_v <= 1'b0; d_w0 <= 1'b0; d_wt <= 1'b0; d_ld <= 1'b0; d_ws <= 1'b0; d_wl <= 1'b0; end
@@ -240,16 +240,16 @@ module bu2_rr
   logic pend_mis, pend_spec; logic [31:0] pend_tgt;
   wire  ev_nd   = m4_mis & ~m4_dly, slot_ev = pend_mis & m4_isl;
   wire  br_c0   = (ev_nd | slot_ev | ind_ev) & nsq;                                        // the decision of M4, registered: the event is raised one clock later (br_ev), the micro-ops behind are dropped from that clock on (the caller adds br_ev to the kill window)
-  logic br_tgq, br_ndq, br_iq0, br_iq1, qA, qB, qF, qI0, qI1;
+  logic br_tgq, br_ndq, br_iq0, br_iq1, qA, qB, qF, qI0, qI1; (* dont_merge, preserve *) logic [3:0] ts1, ts0;      // the select code of t1_ta, one copy per ten bits (a registered priority select instead of a LUT with 31 loads)
   wire fvn = ~sqp[0] & ~sqx[0] & ~br_q & m3_fnz; (* dont_merge, preserve *) logic qV, qS, qD; logic [31:0] br_ftq, br_tgaq, br_tgbq, br_epcq; logic br_spq;      // qV qS qD: one-hot selects of rp5 (registers: the vector, the next instruction, the micro-op itself)
   always_ff @(posedge clk) begin
     br_q <= br_c0 & ~rstv[3]; br_tgq <= ev_nd ? ~m4_spec : ~pend_spec; br_ndq <= ev_nd;
-    qA <= br_c0 & ~rstv[3] & ev_nd & ~m4_spec; qB <= br_c0 & ~rstv[3] & ~ev_nd & ~ind_ev & ~pend_spec; qF <= br_c0 & ~rstv[3] & ~ind_ev & (ev_nd ? m4_spec : pend_spec); qI0 <= br_c0 & ~rstv[4] & ind_ev & ~m4_tb; qI1 <= br_c0 & ~rstv[4] & ind_ev & m4_tb; br_iq0 <= br_c0 & ~rstv[4] & ind_ev & ~m4_tb; br_iq1 <= br_c0 & ~rstv[4] & ind_ev & m4_tb; qV <= fvn & ~br_c0; qS <= m3_ser & ~fvn & ~br_c0; qD <= ~br_c0 & ~fvn & ~m3_ser; br_ftq <= m4_ft; br_tgaq <= m4_wdq; br_tgbq <= pend_tgt; br_epcq <= m4_epc; br_spq <= ~ind_ev & (ev_nd ? m4_spec : pend_spec);       // (both target candidates are registered: the select, which depends on T, comes a clock later)
+    qA <= br_c0 & ~rstv[3] & ev_nd & ~m4_spec; qB <= br_c0 & ~rstv[3] & ~ev_nd & ~ind_ev & ~pend_spec; qF <= br_c0 & ~rstv[3] & ~ind_ev & (ev_nd ? m4_spec : pend_spec); qI0 <= br_c0 & ~rstv[4] & ind_ev & ~m4_tb; qI1 <= br_c0 & ~rstv[4] & ind_ev & m4_tb; br_iq0 <= br_c0 & ~rstv[4] & ind_ev & ~m4_tb; br_iq1 <= br_c0 & ~rstv[4] & ind_ev & m4_tb; for (int g = 0; g < 4; g++) begin ts1[g] <= ~(br_c0 & ~rstv[4] & ind_ev); ts0[g] <= ~(br_c0 & ~rstv[4] & ind_ev & ~m4_tb) & ((br_c0 & ~rstv[4] & ind_ev & m4_tb) | ~ev_nd); end qV <= fvn & ~br_c0; qS <= m3_ser & ~fvn & ~br_c0; qD <= ~br_c0 & ~fvn & ~m3_ser; br_ftq <= m4_ft; br_tgaq <= m4_wdq; br_tgbq <= pend_tgt; br_epcq <= m4_epc; br_spq <= ~ind_ev & (ev_nd ? m4_spec : pend_spec);       // (both target candidates are registered: the select, which depends on T, comes a clock later)
   end
   logic t1_we, t1_v, t1_sb; logic [2:0] t1_k; logic [31:1] t1_pc, t1_ta, t1_tb;       // (two registered steps: the candidates first, the select a clock later)
   always_ff @(posedge clk) begin
     t1_we <= ~rstv[4] & ((~sq & ((fire & (rel_ctx | (ictx & ~sk[3]))) | fire_ft)) | br_q); t1_v <= br_q ? ~br_spq : ~fire_ft; t1_sb <= br_q; t1_pc <= br_q ? br_epcq[31:1] : d_pc[31:1];
-    t1_ta <= br_iq0 ? ia0 : br_iq1 ? ia1 : br_ndq ? br_tgaq[31:1] : br_tgbq[31:1]; t1_tb <= slot_rel ? redir_pc_q[31:1] : ictx ? (x_ind ? opa[31:1] : redir_pc_q[31:1]) : d_tgt[31:1];
+    for (int j = 0; j < 31; j++) t1_ta[j+1] <= ts1[j/8] ? (ts0[j/8] ? br_tgbq[j+1] : br_tgaq[j+1]) : (ts0[j/8] ? ia1[j] : ia0[j]); t1_tb <= slot_rel ? redir_pc_q[31:1] : ictx ? (x_ind ? opa[31:1] : redir_pc_q[31:1]) : d_tgt[31:1];
     t1_k <= br_q ? m4_kd : cb_nd ? 3'b000 : sk[2:0];
     bt_we_o <= t1_we & ~rstv[4]; bt_v_o <= t1_v; bt_pc_o <= t1_pc; bt_tgt_o <= t1_sb ? t1_ta : t1_tb; bt_kind_o <= t1_k;
   end
@@ -286,10 +286,10 @@ module bu2_rr
   // the register file is written at the end of M5: the write (enable, index, data) is staged in registers at the end of M4 (the cancel terms of M4 -- squash, fault, load that missed -- are folded in
   // there, two LUT levels; the 96 write-enable pins of the MLABs then come from registers: four copies)
   (* keep *) wire [3:0] wf_d; assign wf_d[0] = s4_w & ~sqp[0] & ~sqx[0] & ~br_q & ~m4_fv & ~(ldc_i & ~hit_i); assign wf_d[1] = ~(ldc_i & ~hit_i) & s4_w & ~m4_fv & ~sqp[1] & ~sqx[1] & ~br_q; assign wf_d[2] = ~m4_fv & ~(ldc_i & ~hit_i) & ~sqp[2] & ~sqx[2] & s4_w & ~br_q; assign wf_d[3] = ~sqp[3] & ~sqx[3] & ~m4_fv & s4_w & ~(ldc_i & ~hit_i) & ~br_q;
-  (* keep *) wire [3:0][4:0] wf_wi_d; assign wf_wi_d[0] = inj_we ? inj_wi : s4_i; assign wf_wi_d[1] = ~inj_we ? s4_i : inj_wi; assign wf_wi_d[2] = ({5{inj_we}} & inj_wi) | ({5{~inj_we}} & s4_i); assign wf_wi_d[3] = inj_we ? inj_wi : (s4_i & {5{~inj_we}});
-  (* dont_merge, preserve *) logic [3:0] wf_we; (* dont_merge, preserve *) logic [3:0][4:0] wf_wi; logic [31:0] wf_wd;
+  (* keep *) wire [1:0][4:0] wf_wi_d; assign wf_wi_d[0] = inj_we ? inj_wi : s4_i; assign wf_wi_d[1] = ~inj_we ? s4_i : inj_wi;
+  (* dont_merge, preserve *) logic [1:0] wf_we; (* dont_merge, preserve *) logic [1:0][4:0] wf_wi; logic [31:0] wf_wd;
   wire [31:0] wf_wd_nx = inj_we ? inj_wd : {wd4[31:16] | ({16{mul_sl[1]}} & mul_lo[31:16]) | ({16{mul_sh[1]}} & mul_hi[31:16]), wd4[15:0] | ({16{mul_sl[0]}} & mul_lo[15:0]) | ({16{mul_sh[0]}} & mul_hi[15:0])};
-  always_ff @(posedge clk) begin wf_we <= rstv[5] ? 4'b0 : (wf_d | {4{inj_we}}); for (int k = 0; k < 4; k++) wf_wi[k] <= wf_wi_d[k];
+  always_ff @(posedge clk) begin wf_we <= rstv[5] ? 2'b0 : (wf_d | {2{inj_we}}); for (int k = 0; k < 2; k++) wf_wi[k] <= wf_wi_d[k];
     wf_wd <= wf_wd_nx; end       // (the multiplier result joins here: the ALU result of a MUL micro-op is zero)
   // ---- operand bypass: the operands come from the register file (a producer written at the end of M5 or older) or from the result register of the youngest bypassable producer that is still in the pipeline:
   //      d_sa / d_sb / d_sc: one-hot position k = 1 .. 6 (X, M1, M2, M3, M4, M5) of that producer in the clock the micro-op issues (they shift one stage in every clock the micro-op waits in RR), d_sr*: read the register file.

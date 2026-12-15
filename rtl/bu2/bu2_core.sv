@@ -20,12 +20,12 @@ module bu2_core
   (* dont_merge, preserve *) logic [3:0] rst_c;
   always_ff @(posedge clk) rst_c <= {4{rst}};
   logic [4:0]  redir_vv; logic [31:0] redir_pc;                 // from RR (taken branches)
-  logic        wb_vbr; logic        br_ev; logic [31:0] m4_wdq; logic u_spec; logic        u_pt, u_pk, dq_v, dq_pt, dq_pk, bt_we, bt_v; logic [2:0] bt_kind; logic ptq_pop; logic [30:0] ptq_hd; logic [31:1] bt_pc, bt_tgt; logic [15:0] dq_ir, dq_irf, dq_irg, dq_ir1, dq_ir2, dq_ir3; logic [31:0] dq_pc;
+  logic        wb_vbr; logic        br_ev; logic [31:0] m4_wdq; logic u_spec; logic        u_pt, u_pk, dq_v, dq_pt, dq_pk, bt_we, bt_v; logic [2:0] bt_kind; logic ptq_pop; logic [30:0] ptq_hd; logic [31:1] bt_pc, bt_tgt; logic [15:0] dq_ir, dq_irf, dq_irg, dq_irh, dq_ir1, dq_ir2, dq_ir3; logic [31:0] dq_pc;
   logic        stall_q; logic [8:0] stall_c; logic ep_i, ic_flip, isw_busy;
-  bu2_ifq #(.ISETB(ISETB), .RESET_PC(RESET_PC)) u_if (.clk, .rst(rst_c[0]), .redir_vv, .redir_pc, .dq_v, .dq_pt, .dq_pk, .dq_ir, .dq_irf, .dq_irg, .dq_ir1, .dq_ir2, .dq_ir3, .dq_pc, .bt_we, .bt_v, .bt_kind, .bt_pc, .bt_tgt, .ptq_pop, .ptq_hd, .dq_pop(~stall_c[0]), .ep_i, .ic_flip, .isw_busy, .rd_req, .rd_addr, .rd_ready, .rd_valid, .rd_data, .rd_last);
+  bu2_ifq #(.ISETB(ISETB), .RESET_PC(RESET_PC)) u_if (.clk, .rst(rst_c[0]), .redir_vv, .redir_pc, .dq_v, .dq_pt, .dq_pk, .dq_ir, .dq_irf, .dq_irg, .dq_irh, .dq_ir1, .dq_ir2, .dq_ir3, .dq_pc, .bt_we, .bt_v, .bt_kind, .bt_pc, .bt_tgt, .ptq_pop, .ptq_hd, .dq_pop(~stall_c[0]), .ep_i, .ic_flip, .isw_busy, .rd_req, .rd_addr, .rd_ready, .rd_valid, .rd_data, .rd_last);
   logic u_n6, u_n5, u_n4, u_s5, u_s4, u_s3, u_s2, u_s1, u_n2, u_inh, u_cws, u_cwl, d_ws, d_wl, x_ws, x_wl, m1_ws, m1_wl, m2_ws, m2_wl; logic [5:0] u_sa, u_sb, u_sc; logic [31:0] m4_wd;
   logic        u_v, u_ua, u_ub, u_w0, u_late, u_bimm, u_wt, u_rt, u_unk, u_adja, u_adjb, u_m1a, u_m1b, u_pw5, u_pw4, u_pw3, u_rw4, u_rw3, u_rw2, u_rw1, u_ld, u_pcimm, u_seq, u_seqc, u_sec, seq_nxo, d_ld, x_w0, x_ld, x_ldv, d_w0, d_wt, sr_t, d_st, sr_tb, u_m2a, u_m2b, u_m3a, u_m3b, u_m2c, u_m3c, m1_w0, m1_ldf, u_br, u_bt, u_bf, u_dly, u_wpr, u_ind, u_rts, u_brf, u_uc, u_st, u_adjc, u_m1c; logic [31:0] u_tgt, u_pc4, u_immg; logic [1:0] u_sz; logic [4:0] u_rc; logic [4:0] d_w0i, x_w0i, m1_w0i, m2_w0i; logic m2_w0; logic [31:0] m3_r_o, m4_nx; logic [4:0] u_ra, u_rb, u_w0i; logic [31:0] u_imm; logic [XCW-1:0] u_xc; logic [bu2_pkg::TSW-1:0] u_ts;
-  bu2_dec dec (.rbk(sr_rbk), .md(sr_md), .fd(sr_fd), .fsz(fp_sz), .fser(fp_ser), .u_flt, .u_trap, .u_nsl, .clk, .rst(rst_c[1]), .adv_a(~stall_c[1]), .adv_b(~stall_c[1]), .adv_c(~stall_c[2]), .adv_cn(~stall_c[8]), .adv_cd(~stall_c[6]), .adv_cc(~stall_c[7]), .flush(flush_dec), .ir(dq_ir), .irf(dq_irf), .irg(dq_irg), .ir1(dq_ir1), .ir2(dq_ir2), .ir3(dq_ir3), .ir_pt(dq_pt), .ir_pk(dq_pk), .ir_v(dq_v), .ir_pc(dq_pc[31:1]), .*);
+  bu2_dec dec (.rbk(sr_rbk), .md(sr_md), .fd(sr_fd), .fsz(fp_sz), .fser(fp_ser), .u_flt, .u_trap, .u_nsl, .clk, .rst(rst_c[1]), .adv_a(~stall_c[1]), .adv_b(~stall_c[1]), .adv_c(~stall_c[2]), .adv_cn(~stall_c[8]), .adv_cd(~stall_c[6]), .adv_cc(~stall_c[7]), .flush(flush_dec), .ir(dq_ir), .irf(dq_irf), .irg(dq_irg), .irh(dq_irh), .ir1(dq_ir1), .ir2(dq_ir2), .ir3(dq_ir3), .ir_pt(dq_pt), .ir_pk(dq_pk), .ir_v(dq_v), .ir_pc(dq_pc[31:1]), .*);
   assign u_unk_o = u_unk;
   logic        x_st; logic [1:0] x_sz; logic [31:0] opc;
   logic        x_v, x_cin; logic [31:0] opa_o, opb_o, opa_h, opa_p, opb_p; logic [31:0] opa, opb, m1_r, m1_s, m1_o, m1_sb, m1_ob, m1_hb, m1_pb; logic m1_add; logic [XCW-1:0] x_xc;
@@ -53,6 +53,9 @@ module bu2_core
   (* keep *) wire exc_spc = ~sqk[1] & m4_fv;
   (* keep *) wire exc_ssr = m4_fv & ~sqk[2];
   logic [4:0] vlo, vlo6; logic [19:0] vup, vup1; logic [7:0] vrest; logic [11:0] expevt; logic [7:0] tra; logic [31:0] spc_cap, ssr_cap; logic [3:0] inj_c; logic inj_s3, inj_s2; logic inj_we; logic [4:0] inj_wi; logic [31:0] inj_wd; logic exc_q;
+  (* keep *) wire [3:0] spc_s1, spc_s2;      // one private select cone per byte of spc_cap (32 loads on one LUT output were a critical net)
+  assign spc_s1[0] = (m4_fc == 4'd3) | ((m4_fc == 4'd6) & m4_sl); assign spc_s1[1] = ((m4_fc == 4'd6) & m4_sl) | (m4_fc == 4'd3); assign spc_s1[2] = (m4_sl & (m4_fc == 4'd6)) | (m4_fc == 4'd3); assign spc_s1[3] = (m4_fc == 4'd3) | (m4_sl & (m4_fc == 4'd6));
+  assign spc_s2[0] = (m4_fc == 4'd7); assign spc_s2[1] = (4'd7 == m4_fc); assign spc_s2[2] = (m4_fc[2:0] == 3'd7) & ~m4_fc[3]; assign spc_s2[3] = ~m4_fc[3] & (&m4_fc[2:0]);
   always_ff @(posedge clk) begin
     vlo <= {1'b0, vbr_q[11:8]} + 5'd1; vlo6 <= {1'b0, vbr_q[11:8]} + 5'd6; vup <= vbr_q[31:12]; vup1 <= vbr_q[31:12] + 20'd1; vrest <= vbr_q[7:0];
     vec_q <= {vlo[4] ? vup1 : vup, vlo[3:0], vrest}; vec6_q <= {vlo6[4] ? vup1 : vup, vlo6[3:0], vrest};      // (VBR + 0x100 / + 0x600 in registered steps: VBR changes rarely, an exception follows a write by many clocks)
@@ -64,7 +67,7 @@ module bu2_core
     fcq <= m4_fc; t8q <= m4_t8;
     if (exc_q & ~fcq[3] & fcq[2] & ~(fcq[1] & ~fcq[0])) tea <= m5_addr;                    // (TEA and TRA one clock later from registered copies: the event cone is not an enable of 40 flops)
     if (exc_q & (fcq == 4'd3)) tra <= t8q;
-    if (exc_spc) spc_cap <= ((m4_fc == 4'd3) | ((m4_fc == 4'd6) & m4_sl)) ? m4_rpc2_c : (m4_fc == 4'd7) ? m4_addr : m4_rpc;
+    for (int g = 0; g < 4; g++) if (exc_spc) spc_cap[8*g +: 8] <= spc_s1[g] ? m4_rpc2_c[8*g +: 8] : spc_s2[g] ? m4_addr[8*g +: 8] : m4_rpc[8*g +: 8];
     if (exc_ssr) ssr_cap <= sr_img;
     if (rst_c[0]) begin vbr_q <= 32'd0; inj_c <= 4'd0; expevt <= 12'h020; end
     else begin

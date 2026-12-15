@@ -281,11 +281,12 @@ module fp2_cop (
     if (ipush_pre) fx_exec <= 1'b1;
     fx_ex2 <= fx_exec & ~fx_have & ~rstv[3];                                          // (two clocks after the push: the compare of the registered flags below sees the pipeline with the operation in it)
     if (fx_ex2 & pe_r & qt_r & ~d2_v) begin
-      fx_exec <= 1'b0; fx_ex2 <= 1'b0; fx_have <= 1'b1; fx_data <= {30'd0, fexc_v, ~cmp_t}; exc_ack_r <= fexc_v;
+      fx_exec <= 1'b0; fx_ex2 <= 1'b0; fx_have <= 1'b1; exc_ack_r <= fexc_v;
     end
     if (fx_go & ~fx_isf_q) begin
       fx_have <= 1'b1;
-      fx_data <= fx_ir_q[5] ? fpscr_o : fpul_o;
     end
+    // fx_data is only read in the clock of fx_have: it takes its value every clock, the select is the register fx_arm (a pulse that never coincides with fx_ex2: the exception result case is the default)
+    fx_data <= fx_arm ? (fx_ir_q[5] ? fpscr_o : fpul_o) : {30'd0, fexc_v, ~cmp_t};
   end
 endmodule

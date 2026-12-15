@@ -159,7 +159,7 @@ module bu2_dc (
       default: swd <= m3_wd;
     endcase
   end
-  (* dont_merge, preserve *) logic [3:0][11:0] wa4, wa5; always_ff @(posedge clk) for (int j = 0; j < 4; j++) begin wa4[j] <= m3_addr[13:2]; wa5[j] <= wa4[j]; end       // the store address of M5, one copy per lane (RAM write address)
+  logic [11:0] wa4; (* dont_merge, preserve *) logic [3:0][11:0] wa5; always_ff @(posedge clk) begin wa4 <= m3_addr[13:2]; for (int j = 0; j < 4; j++) wa5[j] <= wa4; end       // the store address of M5, one copy per lane (RAM write address)
   genvar k;
   generate for (k = 0; k < 4; k++) begin : g_l
     wire we_k = f_dwe_c[k] | stw_q[k];

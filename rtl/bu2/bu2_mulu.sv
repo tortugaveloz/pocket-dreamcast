@@ -13,6 +13,7 @@ module bu2_mulu (
   output logic [31:0] lo, hi,
   output logic [1:0]  sl_q, sh_q                // M3: the result of the micro-op is `lo` / `hi` (two copies of each select: 16 bits each)
 );
+  (* dont_merge, preserve *) logic hi_en;      // the enable of the 32 hi flops: a copy of sl_q of its own (sl_q selects the result in the register file write data)
   (* dont_merge, preserve *) logic [3:0] mg_r;      // mg_r: a multiply is in the stage (one copy per DSP-side operand register: 18 loads each; the DSP blocks sit far from everything)
    logic [31:0] ra_r, rb_r; logic mw_r, shi_r, slo_r, v0_r, h0_r;          // one more register stage in front of the DSP blocks (they sit far from the register file): the result is valid one clock later (M4)
   logic signed [17:0] al, ah, bl, bh;
@@ -30,8 +31,8 @@ module bu2_mulu (
     {lo_c, lo} <= {1'b0, q00[31:0]} + {1'b0, mid[15:0], 16'd0};
     hA <= {{28{q00[35]}}, q00[35:32]} + {{11{mid[36]}}, mid[36:16]};
     q11b <= q11[31:0];
-    if (sl_q[0]) hi <= hA + q11b + {31'd0, lo_c};
-    x_l <= v0_r & ~sq; m1_l <= x_l & ~sq; m2_l <= m1_l & ~sq; sl_q <= {2{m2_l & ~sq}};
+    if (hi_en) hi <= hA + q11b + {31'd0, lo_c};
+    x_l <= v0_r & ~sq; m1_l <= x_l & ~sq; m2_l <= m1_l & ~sq; sl_q <= {2{m2_l & ~sq}}; hi_en <= m2_l & ~sq;
     x_h <= h0_r & ~sq; m1_h <= x_h & ~sq; m2_h <= m1_h & ~sq; sh_q <= {2{m2_h & ~sq}};
   end
 endmodule

@@ -16,7 +16,7 @@ module bu2_ifq #(
                                                 // [0] the PC / address group, [1] the kill group (valid bits, FIFO), [2] the control group (credits, FSM)
   input  logic [31:0] redir_pc,
   output logic        dq_v, output logic dq_pt, dq_pk,       // dq_pt: the halfword is the last one of a taken segment predicted by the branch target buffer
-  output logic [15:0] dq_ir, dq_irf, dq_irg, dq_ir1, dq_ir2, dq_ir3,   // dq_irf: a copy (its own index register) for the floating point match lines of the decoder
+  output logic [15:0] dq_ir, dq_irf, dq_irg, dq_irh, dq_ir1, dq_ir2, dq_ir3,   // dq_irf: a copy (its own index register) for the floating point match lines of the decoder
   output logic [31:0] dq_pc,
   input  logic        dq_pop,                   // the consumer takes dq_* this clock (from a register)
   input  logic        bt_we, bt_v, input logic [2:0] bt_kind, input logic [31:1] bt_pc, bt_tgt,   // bt_kind = {call, ret, indirect}
@@ -98,7 +98,7 @@ module bu2_ifq #(
     hit_q <= hit; w2_d <= dq_data; pc2 <= pc1;
   end
   assign miss3 = fv2 & ~hit_q & ~rv_c & ~killing;
-  logic [NS-1:0] sv; logic [1:0] wp, rp, hc; (* dont_merge, preserve *) logic [1:0] hcm, hcm2, hcm3, hcm4, hcm5, hcm6;     // rp: the slot that moves into the head window next; hc: the halfword the next load takes
+  logic [NS-1:0] sv; logic [1:0] wp, rp, hc; (* dont_merge, preserve *) logic [1:0] hcm, hcm2, hcm3, hcm4, hcm5, hcm6, hcm7;     // rp: the slot that moves into the head window next; hc: the halfword the next load takes
   wire ge2 = (sv[3] & sv[2]) | (sv[3] & sv[1]) | (sv[3] & sv[0]) | (sv[2] & sv[1]) | (sv[2] & sv[0]) | (sv[1] & sv[0]);                 // at least 2 slots in use
   wire ge3 = (sv[3] & sv[2] & sv[1]) | (sv[3] & sv[2] & sv[0]) | (sv[3] & sv[1] & sv[0]) | (sv[2] & sv[1] & sv[0]);                     // at least 3
   // ---- branch target buffer: 16 entries (MLAB) keyed by the window address of the LAST micro-op of a taken segment (the delay slot, or the branch itself): {tag(25), end halfword(2), target window(29), target halfword(2), valid}.
@@ -148,7 +148,7 @@ module bu2_ifq #(
   logic [63:0] hw, hw1; logic [28:0] hwp, hw1p; logic hwv, hw1v, hw_pe, hw1_pe, hw_pk, hw1_pk, hl, hw1_hl; logic [1:0] hw_rem, hw1_rem, hw1_ss;         // *_rem: halfwords left in the window behind the one at hc
   logic [1:0] sll [0:NS-1]; logic [NS-1:0] slhl;                // per slot: the last halfword index (registered from the slot data, stable two clocks after the write), and whether the start halfword is the last one
   always_ff @(posedge clk) for (int k = 0; k < NS; k++) begin sll[k] <= sev[k] ? sei[k] : 2'd3; slhl[k] <= (ssl[k] == (sev[k] ? sei[k] : 2'd3)); end
-  (* dont_merge, preserve *) logic [7:0][1:0] rpc;                // copies of rp (each drives about 25 loads)
+  (* dont_merge, preserve *) logic [8:0][1:0] rpc;                // copies of rp (each drives about 25 loads)
   wire  ld      = (~dq_v | dq_pop) & hwv & ~rv_k;
   wire  adv_h   = ld & hl;
   (* keep *) wire [3:0] mvw;                                      // hw1 -> hw: one private cone per copy (about 24 loads each)
@@ -159,22 +159,22 @@ module bu2_ifq #(
   assign mvh[0] = hw1v & (~hwv | (dq_pop & hwv & hl) | (~dq_v & hwv & hl)) & ~rv_k; assign mvh[1] = ~rv_k & hw1v & (~hwv | (hl & hwv & (dq_pop | ~dq_v))); assign mvh[2] = hw1v & ~rv_k & (~hwv | (hwv & hl & ~dq_v) | (hwv & hl & dq_pop)); assign mvh[3] = (~hwv | (hl & hwv & dq_pop) | (hl & hwv & ~dq_v)) & hw1v & ~rv_k;
   wire  hload   = vis[rpc[4]] & ~hw1v & ~rv_k;
   assign popw   = hload;
-  wire  hld_dat = vis[rpc[4]] & ~hw1v;         // the data registers of hw1 load without the redirect term (a redirect clears hw1v, whatever they took)
+  wire  hld_dat = ~hw1v;                       // the data registers of hw1 load whenever hw1 is empty (no slot-visible term: the value is only used behind hw1v, and the slot data of a visible slot is stable; a redirect clears hw1v, whatever they took)
   always_ff @(posedge clk) begin
-    if (rv_k) begin sv <= '0; vis <= '0; wp <= 2'd0; rp <= 2'd0; for (int k = 0; k < 8; k++) rpc[k] <= 2'd0; hwv <= 1'b0; hw1v <= 1'b0; hc <= 2'd0; hcm <= 2'd0; hcm2 <= 2'd0; hcm3 <= 2'd0; hcm4 <= 2'd0; hcm5 <= 2'd0; hcm6 <= 2'd0; hl <= 1'b0; dq_v <= 1'b0; end
+    if (rv_k) begin sv <= '0; vis <= '0; wp <= 2'd0; rp <= 2'd0; for (int k = 0; k < 9; k++) rpc[k] <= 2'd0; hwv <= 1'b0; hw1v <= 1'b0; hc <= 2'd0; hcm <= 2'd0; hcm2 <= 2'd0; hcm3 <= 2'd0; hcm4 <= 2'd0; hcm5 <= 2'd0; hcm6 <= 2'd0; hcm7 <= 2'd0; hl <= 1'b0; dq_v <= 1'b0; end
     else begin
       if (wr) begin sv[wp] <= 1'b1; wp <= wp + 2'd1; end
       vis <= sv & ~({NS{hload}} & (4'b0001 << rpc[7]));
-      if (hload) begin sv[rp] <= 1'b0; rp <= rp + 2'd1; for (int k = 0; k < 8; k++) rpc[k] <= rp + 2'd1; hw1v <= 1'b1; end
+      if (hload) begin sv[rp] <= 1'b0; rp <= rp + 2'd1; for (int k = 0; k < 9; k++) rpc[k] <= rp + 2'd1; hw1v <= 1'b1; end
       else if (mv) hw1v <= 1'b0;
-      if (mv) begin hwv <= 1'b1; hc <= hw1_ss; hcm <= hw1_ss; hcm2 <= hw1_ss; hcm3 <= hw1_ss; hcm4 <= hw1_ss; hcm5 <= hw1_ss; hcm6 <= hw1_ss; hl <= hw1_hl; hw_rem <= hw1_rem; end
+      if (mv) begin hwv <= 1'b1; hc <= hw1_ss; hcm <= hw1_ss; hcm2 <= hw1_ss; hcm3 <= hw1_ss; hcm4 <= hw1_ss; hcm5 <= hw1_ss; hcm6 <= hw1_ss; hcm7 <= hw1_ss; hl <= hw1_hl; hw_rem <= hw1_rem; end
       else if (adv_h) hwv <= 1'b0;
-      else if (ld) begin hc <= hc + 2'd1; hcm <= hcm + 2'd1; hcm2 <= hcm2 + 2'd1; hcm3 <= hcm3 + 2'd1; hcm4 <= hcm4 + 2'd1; hcm5 <= hcm5 + 2'd1; hcm6 <= hcm6 + 2'd1; hw_rem <= hw_rem - 2'd1; hl <= (hw_rem == 2'd1); end
+      else if (ld) begin hc <= hc + 2'd1; hcm <= hcm + 2'd1; hcm2 <= hcm2 + 2'd1; hcm3 <= hcm3 + 2'd1; hcm4 <= hcm4 + 2'd1; hcm5 <= hcm5 + 2'd1; hcm6 <= hcm6 + 2'd1; hcm7 <= hcm7 + 2'd1; hw_rem <= hw_rem - 2'd1; hl <= (hw_rem == 2'd1); end
       if (ld) dq_v <= 1'b1; else if (dq_pop) dq_v <= 1'b0;
     end
-    if (hld_dat) begin hw1 <= sd[rpc[0]]; hw1p <= sp[rpc[1]]; hw1_pe <= sev[rpc[2]]; hw1_pk <= sek[rpc[2]]; hw1_rem <= sll[rpc[3]] - ssl[rpc[3]]; hw1_ss <= ssl[rpc[5]]; hw1_hl <= slhl[rpc[6]]; end
+    if (hld_dat) begin hw1[31:0] <= sd[rpc[0]][31:0]; hw1[63:32] <= sd[rpc[8]][63:32]; hw1p <= sp[rpc[1]]; hw1_pe <= sev[rpc[2]]; hw1_pk <= sek[rpc[2]]; hw1_rem <= sll[rpc[3]] - ssl[rpc[3]]; hw1_ss <= ssl[rpc[5]]; hw1_hl <= slhl[rpc[6]]; end
     for (int q = 0; q < 4; q++) if (mvh[q]) hw[16*q +: 16] <= hw1[16*q +: 16]; if (mvw[2]) hwp <= hw1p; if (mvw[3]) begin hw_pe <= hw1_pe; hw_pk <= hw1_pk; end
-    if (~dq_v | dq_pop) begin dq_ir <= hw[16*hcm +: 16]; dq_irf <= hw[16*hcm2 +: 16]; dq_ir1 <= hw[16*hcm3 +: 16]; dq_ir2 <= hw[16*hcm4 +: 16]; dq_ir3 <= hw[16*hcm5 +: 16]; dq_irg <= hw[16*hcm6 +: 16]; dq_pc <= {hwp, hc, 1'b0}; dq_pt <= hw_pe & hl; dq_pk <= hw_pk & hl; end      // (loaded whenever the register is free or taken: it only counts when dq_v says so)
+    if (~dq_v | dq_pop) begin dq_ir <= hw[16*hcm +: 16]; dq_irf <= hw[16*hcm2 +: 16]; dq_ir1 <= hw[16*hcm3 +: 16]; dq_ir2 <= hw[16*hcm4 +: 16]; dq_ir3 <= hw[16*hcm5 +: 16]; dq_irg <= hw[16*hcm6 +: 16]; dq_irh <= hw[16*hcm7 +: 16]; dq_pc <= {hwp, hc, 1'b0}; dq_pt <= hw_pe & hl; dq_pk <= hw_pk & hl; end      // (loaded whenever the register is free or taken: it only counts when dq_v says so)
   end
   // ---- credits: free slots not committed to a window in flight (4 - slots in use - windows in flight); a credit comes back one clock after the slot is freed
   // cr_t: thermometer code of the credits (cr_t[0] = at least 1 = cr_nz, [1] >= 2, [2] >= 3): no adder in the loop adv -> credits -> adv
