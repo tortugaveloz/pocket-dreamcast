@@ -377,3 +377,46 @@ entity                              ALMs(own) ALMs(tree)   regs  M10K  DSP
 |fp2_misc:msc|                            250        250    711     0    0
 |fp2_trig:trg|                            163        163    494     5    0
 ```
+
+## 12. Third session of `cpu200-soc` (2026-12-15 evening): area options 1 and 2, the data cache miss path (work in progress)
+
+### 12.1 FLOAT / FTRC on the FMA unit (commit 3d5ef2bc; the 100 MHz unit's `FPUSHARE` ported to `fp2_fma`)
+
+`fp2_pkg::FP_SHARE = 1`: `fp2_misc` is not instantiated (its FCMP half `fp2_cmp` stays), `fp2_fma` has the ports `in_fl`, `in_ft`, `in_i` (the integer of FLOAT = FPUL).  FLOAT = C + P (C the unsigned pattern of the integer, exponent 158, 24 + 8 mantissa bits
+`cn = {mc, ml, 16'd0}`; P = -2^32 for a negative integer through the product of two operands with the right flags); FTRC = x * 1.0 + 2^31 with the low 20 bits of the aligned smaller operand cleared before the complement (R11); the sum is the integer in offset binary.
+The integer then travels through the normaliser stages with the shift amounts forced to 0 (`gi15`, `lz17`, `lzf17` by the FTRC tag `ftq[k]`, a shift register beside the pipeline: `ftq[22]` is the tag of the last registers: the rounder has the extra stage R20a), its class (in range / +big / NaN or -big / below one, from the operand's exponent: R2, R3, `ct3 .. ct7`) rides in the exponent field
+(`el8 = class - 1`, the normaliser adds 1 back), the low nine bits in `lw19 .. lw21`, and R22 packs it (`{~sm21[22], sm21[21:0], lw21}`, 0x7FFFFFFF / 0x80000000 + V, 0).  In an inner product the controller's start registers (`c_fl`, `c_ftrc`) stay set: the FMA ignores `in_fl` / `in_ft` when `in_chain != 0`.
+`fp2_cop`: FLOAT / FTRC count as FMA-class operations (`d1_fma`, write slot 3, FTRC `g_fmaop = 0`); `fp2_fpu`: `in_fl` / `in_ft` from `g_fop` (pipelined) or `c_fl` / `c_ftrc` (exclusive), `ft_f[FMA_LAT-1]` sends an FTRC result to FPUL (`p_fu`, `fu_msx`).
+Tests: `make -C sim/fp2 fma float ftrc` then `FPU_SIM_ROOT=$PWD/sim/fp2/root python3 tools/test_fpu.py fma|float|ftrc N seed` (1.1 M vectors each over 7 seeds: 0 mismatches against `fpu_model.py`), chain 0 mismatches, `tools/test_fsca.py` 0 wrong, `tests/asm` 42 of 51 (the same nine), random FP mixes 100 seeds x 8 mixes identical to the reference.
+A bug of the first version that the unit tests cannot see (one operation kind per run): the tag chain was one stage short at the end (an op behind a FTRC took its class): the mixes with FIPR / FTRV and FLOAT / FTRC around them found it.
+
+| | before | after |
+|---|---|---|
+| `fp2_cop` alone, ALM (16 seeds, 5.0 ns) | 2,651 | **2,444 (-207)** |
+| closure | 12 / 16 | **15 / 16** (+0.32 .. -0.23) |
+| FLOAT independent / FTRC + `sts` (clocks of 5 ns, `fpmeas`) | 2.78 / 14.6 | 3.88 / 28.7 (FLOAT / FTRC latency 11 -> 25 clocks: FTRC and FLOAT are 1.7 % of the JSR window) |
+
+### 12.2 Branch target buffer in M10K (commit c5c588f3)
+
+`bu2_btram` (64 x 62 bits, M10K, zero at power up): the read address is a register next to the block (`rb_q <= ra_d[5:0]`: the next-address cone of the instruction RAM), the block's output register is the stage `bt1`: same latency, the prediction path is not touched.
+Core alone: ALM 3,769 -> **3,670 (-99)**, M10K +2, closure **6 / 16** (7 / 16 before: inside the +-2 noise; the worst paths are not the BTB's), CPI table unchanged, `bu2_regress.sh` 34 / 34.
+
+### 12.3 The data cache miss path (branch `cpu200-soc-misspath-wip`, commit 12b773fe: NOT correct yet, not merged into `cpu200-soc`)
+
+Profile (kernel 6 trace, clocks of 5 ns): miss at M4 = t0; request on the bus t0 + 2; first beat t0 + 15 .. 21 (memory 13 clocks of 100 MHz); replay of the load back in M1 at t0 + 24 (a miss again: the fill is not in the array), third pass at t0 + 48 (tag valid: the fill wrote the words only after all eight had arrived and the tag
+17 clocks after the last).  Built (in the work copy, tested there):
+* **bu2_dfill**: the old tag is invalidated at once (V, V2 run beside the request), every word is written into the array as it arrives (`av` words received and not written, `wgo`), `nwr` counts the array writes (`fl_nv`: 3 clocks late, readable by a load in M2), `rcv` the words received.
+* **bu2_dc: hit under fill**: a load whose line is the line under fill and whose word is already in the array hits (`fh_q`, `ldc <= m3_ld & ~sq & ~fh_q`: no new term in the miss cone).  A store to the line: a word the fill has written is updated by the store itself (`fu2` into `stw_q`), a word still to come
+  keeps the line invalid (`fl_dirty`, `fkill`: no hit under fill), an FP store always keeps it invalid, a store through the uncached alias holds the write buffer until the line has been read (`fl_ast`, `wr_hold` in `bu2_wb`): the cache semantics of `cacheocbp1` / `cacheef1` / `pop1`.  Loads within four clocks of a store to the line miss (`fm_q`).
+* **Front end hold** (`hold` in `bu2_rr`: `stall_nx = stall_q ? rem_nz | (hold & d_v) : any_w | (hold & u_v)` in all 13 stall copies: one copy missed gave an instruction skipped in the decoder, found by `pop1`): from the accept of the fill until the word of the load that missed has been received (`rcv > kw`), the first refetched micro-op waits in RR, so the replayed load
+  reaches M1 when its word is in the array (the replay is 24 clocks, the fill 25 - 30).
+Kernels (clocks of 100 MHz; 100 MHz CPU / 200 MHz CPU of section 11 / this branch): 1: 333,281 / 277,535 / 272,559; 2: 437,192 / 455,333 / 455,211; 3: 496,276 / 812,703 / 812,699 (the FPU's latency); 4: 650,606 / 606,653 / **465,548**; 5: 1,095,989 / 937,409 / **781,311**; **6: 83,969 / 161,923 / 100,306**; **7: 88,037 / 171,717 / 104,039**.
+Verification state: `bu2_regress.sh 12 1` 34 / 34 (+ step 25, 160 seeds x 4 latency sets), `tests/asm` 42 / 51 (the nine known), BUT the random FP mixes differ (6 of 30 seeds of the plain mix, 14 of 30 of the quick mix; minimal program `fmov.s @r9,fr14 ; fmov.s fr7,@r9 ; fmov.s @r9,fr2`: the last load gets 0 instead of the stored word:
+an FP store / FP load on a line that is being filled).  Experiments: with the hit under fill switched off (`fh_q = 0`) the program passes, with the hold off (`BU2_NOHOLD`), the store update off (`wlf = 0`) it still fails, so the fault is a load that hits under fill; the failing program runs with SZ = 1
+(`fschg` before it: `fmov.s` moves a pair of words, two micro-operations, here across the line boundary 0x5010fc / 0x501100): the first micro-op of the pair hits under fill, the second misses (next line, the fill FSM is busy), the instruction is replayed from its first micro-op, whose command (LDFP / F_ST) has already gone through the
+command port once: the hit under fill makes this much more frequent (before, the first micro-op of a pair that missed was a miss itself).  To do: make the replay of a pair idempotent (drop the commands of the micro-ops already sent, or make a load that completes early wait for the pair), then rerun the mixes.
+Not measured: JSR / ChuChu, BIOS, closure of this RTL (a core-alone fit of an earlier state of it, `core_mp`, is in `study/bu2/core_mp_b*`).  Open.
+
+### 12.4 What was not done in this session
+
+FCMP / STS FPUL (step 2), FP latency forwarding (step 3), unpredicted taken branches (step 4), option 4 (`fp2_trig` as a sequence on the FMA: an experiment without the duplicate register stages `rq_r`, `rh_r`, `tr_aq / bq / cq` passes `tools/test_fsca.py` (407 values, 0 wrong); its fit was not run), the whole-design closure of the committed state (16 seeds flat).
