@@ -53,6 +53,7 @@ module bu2_core
   (* keep *) wire exc_spc = ~sqk[1] & m4_fv;
   (* keep *) wire exc_ssr = m4_fv & ~sqk[2];
   logic [4:0] vlo, vlo6; logic [19:0] vup, vup1; logic [7:0] vrest; logic [11:0] expevt; logic [7:0] tra; logic [31:0] spc_cap, ssr_cap; logic [3:0] inj_c; logic inj_s3, inj_s2; logic inj_we; logic [4:0] inj_wi; logic [31:0] inj_wd; logic exc_q;
+  logic nmi_q; logic [11:0] irqc_q;
   (* keep *) wire [3:0] spc_s1, spc_s2;      // one private select cone per byte of spc_cap (32 loads on one LUT output were a critical net)
   assign spc_s1[0] = (m4_fc == 4'd3) | ((m4_fc == 4'd6) & m4_sl); assign spc_s1[1] = ((m4_fc == 4'd6) & m4_sl) | (m4_fc == 4'd3); assign spc_s1[2] = (m4_sl & (m4_fc == 4'd6)) | (m4_fc == 4'd3); assign spc_s1[3] = (m4_fc == 4'd3) | (m4_sl & (m4_fc == 4'd6));
   assign spc_s2[0] = (m4_fc == 4'd7); assign spc_s2[1] = (4'd7 == m4_fc); assign spc_s2[2] = (m4_fc[2:0] == 3'd7) & ~m4_fc[3]; assign spc_s2[3] = ~m4_fc[3] & (&m4_fc[2:0]);
@@ -63,8 +64,8 @@ module bu2_core
     irq_ack <= exc_ev & (m4_fc == 4'd6);
     exc_q <= exc_ev;
     if (wb_vbr) vbr_q <= wb_wd;
-    if (exc_ev) begin if (m4_fc != 4'd6) expevt <= (m4_fc == 4'd8) ? 12'h800 : (m4_fc == 4'd9) ? 12'h820 : (m4_fc == 4'd10) ? 12'h120 : (m4_fc == 4'd1) ? 12'h180 : (m4_fc == 4'd2) ? 12'h1A0 : ((m4_fc == 3'd4) | (m4_fc == 3'd7)) ? 12'h0E0 : (m4_fc == 3'd5) ? 12'h100 : 12'h160; if (m4_fc == 3'd6) intevt <= nmi_req ? 12'h1C0 : irq_code; end
-    fcq <= m4_fc; t8q <= m4_t8;
+    if (exc_q) begin if (fcq != 4'd6) expevt <= (fcq == 4'd8) ? 12'h800 : (fcq == 4'd9) ? 12'h820 : (fcq == 4'd10) ? 12'h120 : (fcq == 4'd1) ? 12'h180 : (fcq == 4'd2) ? 12'h1A0 : ((fcq == 3'd4) | (fcq == 3'd7)) ? 12'h0E0 : (fcq == 3'd5) ? 12'h100 : 12'h160; if (fcq == 3'd6) intevt <= nmi_q ? 12'h1C0 : irqc_q; end      // (EXPEVT / INTEVT one clock after the event from registered copies, like TEA / TRA: the event cone is not an enable of 24 more flops)
+    fcq <= m4_fc; t8q <= m4_t8; nmi_q <= nmi_req; irqc_q <= irq_code;
     if (exc_q & ~fcq[3] & fcq[2] & ~(fcq[1] & ~fcq[0])) tea <= m5_addr;                    // (TEA and TRA one clock later from registered copies: the event cone is not an enable of 40 flops)
     if (exc_q & (fcq == 4'd3)) tra <= t8q;
     for (int g = 0; g < 4; g++) if (exc_spc) spc_cap[8*g +: 8] <= spc_s1[g] ? m4_rpc2_c[8*g +: 8] : spc_s2[g] ? m4_addr[8*g +: 8] : m4_rpc[8*g +: 8];
