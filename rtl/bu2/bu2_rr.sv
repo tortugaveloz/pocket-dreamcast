@@ -11,6 +11,8 @@ module bu2_rr
   input  logic        clk, rst,
   output logic        flush_dec,                  // the decoder's flush: the redirect, one clock later (a register: wrong-path micro-ops are only gated at the RR issue in the clock of the redirect)
   input  logic        halt,                       // (simulation) stop issuing: the micro-ops in flight complete, the write buffer drains
+  input  logic        u_seq_i,                    // the micro-op in decode stage G is followed by another micro-op of its instruction
+  input  logic        m4_hw, sr_s_i,              // MAC.W / MAC.L: the load in M4 is a halfword; SR.S
   input  logic        ldc_i, hit_i,               // the load flag and the tag compare result of M4: the load in M4 missed when ldc_i & ~hit_i (its register file write is cancelled)
   input  logic        sqr, sqv, sqb,                   // copies of sq for the redirect register and the redirect valid copies
   input  logic        sq,                         // a load missed (a one-clock pulse, register): state of the branch logic is cleared, RR does not issue in this clock
@@ -63,7 +65,7 @@ module bu2_rr
   // ---- RR stage registers (enable: no stall)
   logic        d_pt, d_pk, d_spec;
   logic        d_br, d_wpr, d_ind, d_rts, d_brf, d_nbt, d_nbf, d_dun, d_dbt, d_dbf; logic [31:0] d_tgt, d_pc4;     // d_nbt / d_nbf: BT / BF without slot; d_dun: BRA BSR RTS; d_dbt / d_dbf: BT/S BF/S
-  logic        d_ws, d_wl;
+  logic        d_ws, d_wl; logic c_seq, d_seq, slot_cont; logic mac_tok;         // mac_tok: LD1 of the MAC in progress has delivered its data (bu2_mulu): a replay of the instruction skips LD1
   logic        d_v, d_w0, d_wt, d_ubq, d_uaq, d_ucq, d_ld, d_sec; logic [4:0] d_w0i; logic [TSW-1:0] d_ts; (* dont_merge, preserve *) logic [1:0][4:0] d_rac, d_rbc, d_rcc; logic d_st; logic [1:0] d_sz; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
   // ---- scoreboard: destinations issued 1 / 2 clocks ago (X, M1)
   (* dont_merge, preserve *) logic [4:0] d_w0ic, sx_ic, s1_ic, s2_ic;     // copies of the destination indices for the decoder's compares
@@ -112,11 +114,12 @@ module bu2_rr
   end
   always_ff @(posedge clk) begin
     if (~stall_c[3]) begin d_pt <= u_pt; d_pk <= u_pk; d_spec <= u_spec; end
+    if (~stall_c[7]) c_seq <= u_seq_i; if (~stall_c[3]) d_seq <= c_seq;
     if (~stall_c[3]) begin d_flt <= u_flt; d_trap <= u_trap; d_nsl <= u_nsl; d_fd <= u_fd; d_t8 <= u_imm8; for (int k = 0; k < 2; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; d_rcc[k] <= u_rc; end d_ubq <= u_ub; d_uaq <= u_ua; d_ucq <= u_uc; d_st <= u_st; d_sz <= u_sz; d_w0i <= u_w0i; d_w0ic <= u_w0i; end
     if (~stall_c[4]) d_immg <= u_immg;    // (u_immg: the operand-select merge of the immediate / pc-relative target, formed in the decoder's stage C)
-    if (~stall_c[5]) d_xc <= u_xc;
+    if (~stall_c[5]) begin d_xc <= u_xc; d_xc[XC_MA1] <= u_xc[XC_MA1] & ~mac_tok; end
     if (rstv[0] | flush) begin d_v <= 1'b0; d_w0 <= 1'b0; d_wt <= 1'b0; d_ld <= 1'b0; d_ws <= 1'b0; d_wl <= 1'b0; end
-    else if (~stall_c[3]) begin d_v <= u_v; d_w0 <= u_w0; d_ws <= u_cws; d_wl <= u_cwl; d_wt <= u_wt; d_ld <= u_ld; d_sec <= u_sec; end
+    else if (~stall_c[3]) begin d_v <= u_v; d_w0 <= u_w0; d_ws <= u_cws; d_wl <= u_cwl; d_wt <= u_wt; d_ld <= u_ld & ~(u_xc[XC_MA1] & mac_tok); d_sec <= u_sec; end      // (LD1 of a MAC that is replayed after the miss of LD2: its data is held in the multiplier unit, the load is not repeated)
     if (~stall_c[5]) begin d_ts <= u_ts; d_tgt <= u_tgt; d_pc4 <= u_pc4; end
     if (rstv[0] | flush) d_br <= 1'b0; else if (~stall_c[3]) d_br <= u_br & u_v;
     if (~stall_c[3]) begin d_nbt <= u_bt & ~u_dly; d_nbf <= u_bf & ~u_dly; d_dun <= u_dly & ~u_ind & ~u_bt & ~u_bf; d_dbt <= u_bt & u_dly; d_dbf <= u_bf & u_dly; d_wpr <= u_wpr; d_ind <= u_ind; d_rts <= u_rts; d_brf <= u_brf; end
@@ -125,7 +128,6 @@ module bu2_rr
   bu2_shd shd (.clk, .ra(rfa_q), .rb(rfb_q), .c_shad(d_xc[XC_SHAD]), .c_shld(d_xc[XC_SHLD]), .res(shres));       // SHAD / SHLD: valid in M2
   (* keep *) wire [3:0] mgo;
   assign mgo[0] = (d_xc[XC_MUL] | d_xc[XC_MULH]) & d_v & ~stall_q & ~flush_i & ~flush_x; assign mgo[1] = d_v & (d_xc[XC_MULH] | d_xc[XC_MUL]) & ~stall_q & ~flush_x & ~flush_i; assign mgo[2] = ~stall_q & d_v & ~flush_i & (d_xc[XC_MUL] | d_xc[XC_MULH]) & ~flush_x; assign mgo[3] = ~flush_x & ~flush_i & (d_xc[XC_MULH] | d_xc[XC_MUL]) & d_v & ~stall_q;
-  bu2_mulu mu (.clk, .sq(sqv), .mgo, .ra(rfa_q), .rb(rfb_q), .mw(d_xc[XC_MMW]), .shi(d_xc[XC_MSHI]), .slo(d_xc[XC_MSLO]), .v0(d_xc[XC_MUL] & d_v & ~stall_q & ~flush_i & ~flush_x), .h0(d_xc[XC_MULH] & d_v & ~stall_q & ~flush_i & ~flush_x), .lo(mul_lo), .hi(mul_hi), .sl_q(mul_sl), .sh_q(mul_sh));
   assign opa_o = opa; assign opb_o = opb; assign opa_h = opa; assign opa_p = opa; assign opb_p = opb;
   // ---- register file: read at the RR indices, one write port at the end of M1
   logic [31:0] rfa_q, rfb_q, rfc_q;
@@ -138,7 +140,9 @@ module bu2_rr
   // where T is final (br_ev: a wrong direction squashes behind the branch / its slot and refetches the right path)
   wire  cb_nd   = d_nbt | d_nbf, cb_d = d_dbt | d_dbf;
   wire  fire_g  = slot_pend | x_ind;                                                                  // the slot of a (assumed) taken delayed branch is next (BRA / BSR taken always)
-  wire  fire0   = d_v & ~stall_q & ~flush_i & ~flush_x & ~d_sec & fire_g;   // (without sq / halt: in a squash clock rvc is set anyway, `sqv`)      // (issue already excludes a squashed clock)   // (the PR write of BSR / JSR sits between the branch and its slot: it is not the slot)
+  // the redirect of a delay slot is decided at the LAST micro-op of the slot instruction (d_seq: another one follows): the flush behind it must not drop the remaining micro-ops of the slot (MAC.L / MAC.W, FMOV with SZ = 1, pointer updates);
+  // a single micro-op slot behaves as before; slot_cont: the first micro-op of a multi-micro-op slot has issued
+  wire  fire0   = d_v & ~stall_q & ~flush_i & ~flush_x & ~d_seq & (d_sec ? slot_cont : fire_g);   // (without sq / halt: in a squash clock rvc is set anyway, `sqv`)      // (issue already excludes a squashed clock)   // (the PR write of BSR / JSR sits between the branch and its slot: it is not the slot)
   // the branch target buffer: a micro-op with d_pt ends a segment the fetch has already redirected. A relative branch that is taken (the slot of a taken delayed one, or the taken BT / BF itself) confirms it: no redirect.
   // Anything else with d_pt (not taken, not a branch context: a stale / aliased entry) redirects to the instruction behind it (d_pcn) and invalidates the entry; a taken relative branch without d_pt redirects to its target and trains the entry.
   logic slot_rel;                                                       // the slot of a taken RELATIVE delayed branch is next (not JMP / JSR / RTS)
@@ -148,7 +152,7 @@ module bu2_rr
   logic ictx, ictv;                                              // the slot of an indirect branch is next; ... and a verification can take it
   wire  vfy     = fire0 & d_pt & d_pk & ictv;                            // the slot of a verified indirect branch issues
   wire  fire    = fire0 & ~(d_pt & ~d_pk & rel_ctx) & ~(d_pt & d_pk & ictv);       // taken branch (relative or indirect) the fetch did not predict (or a prediction that cannot be checked)
-  wire  fire_ft = d_v & ~stall_q & ~flush_i & ~flush_x & ~d_sec & d_pt & ~rel_ctx & ~ictx;
+  wire  fire_ft = d_v & ~stall_q & ~flush_i & ~flush_x & ~d_seq & d_pt & ~rel_ctx & ~ictx;      // (at the LAST micro-op of the instruction: the redirect must not drop the micro-ops of a multi-micro-op instruction; they all carry the prediction flags)
   (* dont_merge, preserve *) logic [3:0] rvc; (* dont_merge, preserve *) logic [1:0] rvx;     // rvc[2:0]: fetch; rvc[3]: the same-clock copy for the RR issue; rvx: the delayed flush (decoder / RR registers)
   wire flush_i = rvc[3], flush_x = rvx[1]; assign flush_dec = rvx[0];
   wire flush = flush_x;
@@ -158,10 +162,11 @@ module bu2_rr
   always_ff @(posedge clk) begin rvf <= rvf_d; ftq <= fire_ft; pcnq <= d_pcn; redir_pc <= ftq ? pcnq : bsel ? redir_pc_m : redir_pc_q; if (xb1) redir_pc_m <= m1_s; end        // (a fall-through redirect: the pc of the micro-op + 2, registered with the decision)
   assign redir_vv = rvf;
   always_ff @(posedge clk) begin
-    if (rstv[1]) begin rvc <= 4'b0000; rvx <= 2'b00; slot_pend <= 1'b0; x_ind <= 1'b0; slot_rel <= 1'b0; ictx <= 1'b0; ictv <= 1'b0; end
+    if (rstv[1]) begin rvc <= 4'b0000; rvx <= 2'b00; slot_cont <= 1'b0; slot_pend <= 1'b0; x_ind <= 1'b0; slot_rel <= 1'b0; ictx <= 1'b0; ictv <= 1'b0; end
     else begin
       rvc <= {4{fire | fire_ft | sqv}}; rvx <= {2{rvc[3]}};
       if (fire0 | flush | sq) slot_pend <= 1'b0; else if (issue & ((d_dun) | (cb_d & d_spec)) | x_ind) slot_pend <= 1'b1;
+      if (fire0 | flush | sq) slot_cont <= 1'b0; else if (issue & ~d_sec & fire_g & d_seq) slot_cont <= 1'b1;
       // (an indirect branch that issues in the clock of a branch event (br_q) is on the wrong path: no redirect from it)
       x_ind <= issue & d_br & d_ind & ~sq & ~br_q; x_brf <= issue & d_br & d_brf & ~sq; xb1 <= x_brf; if (rvc[3] | flush | sq) bsel <= 1'b0; else if (x_brf) bsel <= 1'b1;
       if (fire0 | flush | sq) begin ictx <= 1'b0; ictv <= 1'b0; end else if (issue & d_br & d_ind) begin ictx <= 1'b1; ictv <= ~busyb[tg] & ~d_brf; end
@@ -203,7 +208,7 @@ module bu2_rr
   assign ptq_pop_o = ptq_pop_q2;
   logic ind_ev; always_ff @(posedge clk) ind_ev <= m3_ick & ~(ic2[0] & ic2[1]) & ~rstv[2];       // (the result of the check, one clock ahead of M4: a register)
 `ifdef BU2_EVT
-  integer cyr = 0; always @(posedge clk) begin cyr <= cyr + 1; if (vfy) $display("VFY %0d pc=%h tg=%b tgs=%b x_ind=%b pt=%h ia0=%h ia1=%h", cyr, d_pc, tg, tgs, x_ind, {ptq_hd,1'b0}, {ia0,1'b0}, {ia1,1'b0}); if (iv4) $display("OKQ %0d ok=%b", cyr, ic2[0] & ic2[1]); if (ind_ev & nsq) $display("INDEV %0d", cyr); if (fire & ictx) $display("FIREIND %0d pc=%h d_pt=%b d_pk=%b ictv=%b x_brf=%b xb1=%b", cyr, d_pc, d_pt, d_pk, ictv, x_brf, xb1); if (issue & d_br) $display("BRISSUE %0d pc=%h ind=%b brf=%b wpr=%b", cyr, d_pc, d_ind, d_brf, d_wpr); end
+  integer cyr = 0; always @(posedge clk) begin cyr <= cyr + 1; if (issue & (d_br | cb_nd | cb_d | d_pt | slot_pend | slot_cont | x_ind)) $display("RRI %0d pc=%h d_br=%b dly=%b spec=%b pt=%b pk=%b sec=%b seq=%b pend=%b cont=%b rel=%b fire0=%b fire=%b fireft=%b", cyr, d_pc, d_br, d_dun | cb_d, d_spec, d_pt, d_pk, d_sec, d_seq, slot_pend, slot_cont, slot_rel, fire0, fire, fire_ft); if (vfy) $display("VFY %0d pc=%h tg=%b tgs=%b x_ind=%b pt=%h ia0=%h ia1=%h", cyr, d_pc, tg, tgs, x_ind, {ptq_hd,1'b0}, {ia0,1'b0}, {ia1,1'b0}); if (iv4) $display("OKQ %0d ok=%b", cyr, ic2[0] & ic2[1]); if (ind_ev & nsq) $display("INDEV %0d", cyr); if (fire & ictx) $display("FIREIND %0d pc=%h d_pt=%b d_pk=%b ictv=%b x_brf=%b xb1=%b", cyr, d_pc, d_pt, d_pk, ictv, x_brf, xb1); if (issue & d_br) $display("BRISSUE %0d pc=%h ind=%b brf=%b wpr=%b", cyr, d_pc, d_ind, d_brf, d_wpr); end
 `endif
   // ---- the replay pc: the pc of the micro-op, or the pc of its delayed branch when it is the delay slot (a replay re-executes the branch)
   logic [31:0] d_pc, bpc_q, x_rpc, m1_rpc, m2_rpc, m3_rpc, m4_rpc, m5_rpc, m4_rpc2, rp5, m4_ft, m4_epc;
@@ -230,7 +235,7 @@ module bu2_rr
   (* preserve *) logic m4_cb, m4_cbt, m4_spec, m4_dly;     // (not retimed backward into the T logic: the event cone `ev_nd` was the worst family of the last fit sets)
   logic x_cb, x_cbt, x_spec, x_dly, x_isl, m1_cb, m1_cbt, m1_spec, m1_dly, m1_isl, m2_cb, m2_cbt, m2_spec, m2_dly, m2_isl, m3_cb, m3_cbt, m3_spec, m3_dly, m3_isl, m4_isl;
   always_ff @(posedge clk) begin
-    x_cb <= issue & (cb_nd | cb_d); x_cbt <= d_nbt | d_dbt; x_spec <= cb_nd ? d_pt : d_spec; x_dly <= cb_d; x_isl <= issue & slot_is;
+    x_cb <= issue & (cb_nd | cb_d); x_cbt <= d_nbt | d_dbt; x_spec <= cb_nd ? d_pt : d_spec; x_dly <= cb_d; x_isl <= issue & ~d_seq & (d_sec ? sl_ins : (slot_any | x_ind));       // (the slot's event / pc: its LAST micro-op)
     m1_cb <= x_cb; m1_cbt <= x_cbt; m1_spec <= x_spec; m1_dly <= x_dly; m1_isl <= x_isl;
     m2_cb <= m1_cb; m2_cbt <= m1_cbt; m2_spec <= m1_spec; m2_dly <= m1_dly; m2_isl <= m1_isl;
     m3_cb <= m2_cb; m3_cbt <= m2_cbt; m3_spec <= m2_spec; m3_dly <= m2_dly; m3_isl <= m2_isl;
@@ -376,6 +381,7 @@ module bu2_rr
   wire [31:0] opb_n = ((rfb_q ^ dsv) & {{8{srb[3]}}, {8{srb[2]}}, {8{srb[1]}}, {8{srb[0]}}}) | t1b | t2b;
   wire [31:0] opc_n = (rfc_q & {{8{src[3]}}, {8{src[2]}}, {8{src[1]}}, {8{src[0]}}}) | t1c | t2c;
   bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .rc_idx(d_rcc), .ra_data(rfa_q), .rb_data(rfb_q), .rc_data(rfc_q), .we(wf_we), .wi(wf_wi), .wd(wf_wd));
+  bu2_mulu mu (.clk, .sq(sqv), .rst(rstv[4]), .ld_d(m4_r), .m4_hw, .xf_ma1(MAC_EN & x_v & x_xc[XC_MA1]), .xf_ma2(MAC_EN & x_v & x_xc[XC_MA2]), .xf_ach(MAC_EN & x_v & x_xc[XC_ACH]), .xf_acl(MAC_EN & x_v & x_xc[XC_ACL]), .c_acs(MAC_EN & issue & d_xc[XC_ACS]), .c_aw(d_xc[XC_MMW]), .s_bit(sr_s_i), .cm(wf_we[0]), .ev_clr(m4_fv | br_q), .tok(mac_tok), .mgo, .ra(rfa_q), .rb(rfb_q), .mw(d_xc[XC_MMW]), .shi(d_xc[XC_MSHI]), .slo(d_xc[XC_MSLO]), .v0(d_xc[XC_MUL] & d_v & ~stall_q & ~flush_i & ~flush_x), .h0(d_xc[XC_MULH] & d_v & ~stall_q & ~flush_i & ~flush_x), .lo(mul_lo), .hi(mul_hi), .sl_q(mul_sl), .sh_q(mul_sh));      // (the unit's commit gate is the register file write enable of M4 (LD1 / LD2 write the scratch register), valid in M5)
   logic wf_i31; always_ff @(posedge clk) wf_i31 <= (s4_i == 5'd31) | (inj_wi == 5'd31 & inj_we);     // (the index of the write in M5 is VBR (entry 31): a register)
   wire wf_vbr = wf_we[1] & wf_i31;
   assign wb_we = wf_we[0]; assign wb_wi = wf_wi[0]; assign wb_wd = wf_wd; assign wb_vbr = wf_vbr; assign m4_wd = m4_r;
