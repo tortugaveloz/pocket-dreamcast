@@ -7,7 +7,7 @@ module fp2_cop (
   input  logic        clk, rst_in,
   input  logic        cw_v, input logic [15:0] cw_ir, input logic [31:0] cw_d, output logic cw_ready,
   output logic        sw_have, output logic [31:0] sw_data, input logic sw_ack,
-  input  logic        fx_v, input logic [15:0] fx_ir, output logic fx_have, output logic [31:0] fx_data,
+  input  logic        fx_v, input logic [15:0] fx_ir, output logic fx_have, (* dont_merge, preserve *) output logic fx_havew, output logic [31:0] fx_data,
   output logic        fpe_v
 );
   import sh4_pkg::*;
@@ -247,7 +247,7 @@ module fp2_cop (
   always_ff @(posedge clk) begin if (t_we) cmp_t <= t_val; end
   // ---------------------------------------------------------------- the data of the FMOV stores: an F_ST in the command stream reads FRm when it issues (E: st_data); the value goes into the data FIFO, which the wrapper
   // pops in the order of the stores (the write buffer entry of the same STFP waits for it).  At most the write buffer's entries + the wrapper's two stages are outstanding: eight entries cannot overflow.
-  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] sd_m [0:7]; logic [2:0] sd_w, sd_r; logic [3:0] sd_n; logic iss_st_q, sd_ld;
+  (* ramstyle = "logic" *) logic [31:0] sd_m [0:7]; logic [2:0] sd_w, sd_r; logic [3:0] sd_n; logic iss_st_q, sd_ld;
   logic sw_ack_q; always_ff @(posedge clk) sw_ack_q <= sw_ack & ~rstv[3];                  // (the wrapper's acknowledge is a combinational decision: one register before it reaches the state machine; the wrapper cannot present the next store before sw_have is clear again)
   always_ff @(posedge clk) begin
     iss_st_q <= i_iss & (d2_fop == F_ST) & ~rstv[3];
@@ -271,16 +271,16 @@ module fp2_cop (
   wire fx_go = fx_arm & pe_r & ~ci_p;
   assign ipush_pre = (fx_go & fx_isf_q) | fcw_go;
   always_ff @(posedge clk) begin
-    fx_have <= 1'b0; exc_ack_r <= 1'b0;
+    fx_have <= 1'b0; fx_havew <= 1'b0; exc_ack_r <= 1'b0;
     if (rstv[3]) fx_exec <= 1'b0;
     if (ipush_pre & ~fcw_go) fx_exec <= 1'b1;
-    if (rstv[3]) fx_cw <= 1'b0; else begin if (fcw_go) fx_cw <= 1'b1; if (fx_cw & t_we) begin fx_cw <= 1'b0; fx_have <= 1'b1; end end
+    if (rstv[3]) fx_cw <= 1'b0; else begin if (fcw_go) fx_cw <= 1'b1; if (fx_cw & t_we) begin fx_cw <= 1'b0; fx_have <= 1'b1; fx_havew <= 1'b1; end end
     fx_ex2 <= fx_exec & ~fx_have & ~rstv[3];                                          // (two clocks after the push: the compare of the registered flags below sees the pipeline with the operation in it)
     if (fx_ex2 & pe_r & qt_r & ~d2_v) begin
-      fx_exec <= 1'b0; fx_ex2 <= 1'b0; fx_have <= 1'b1; exc_ack_r <= fexc_v;
+      fx_exec <= 1'b0; fx_ex2 <= 1'b0; fx_have <= 1'b1; fx_havew <= 1'b1; exc_ack_r <= fexc_v;
     end
     if (fx_go & ~fx_isf_q) begin
-      fx_have <= 1'b1;
+      fx_have <= 1'b1; fx_havew <= 1'b1;
     end
     // fx_data is only read in the clock of fx_have: it takes its value every clock, the select is the register fx_arm (a pulse that never coincides with fx_ex2: the exception result case is the default)
     fx_data <= fx_arm ? (fx_ir_q[5] ? fpscr_o : fpul_o) : fx_cw ? {31'd0, ~t_val} : {30'd0, fexc_v, ~cmp_t};

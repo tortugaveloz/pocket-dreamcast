@@ -134,7 +134,7 @@ module bu2_top #(
   logic wr_idle;                                                                    // no write of the core is in the write stages or being offered (a register)
   always_ff @(posedge clk) wr_idle <= ~s1_v & ~k_wr_req & ~core_wr_req & ~s1_mv & ~rst_t;
   // ---------------------------------------------------------------- the FPU: commands (stores of the window 0xE3FC0000 | opcode << 2), FP store data (size 3 entries with data[31] = 1), FP reads (uncached loads of the window)
-  logic        sw_have, sw_ack, fx_pend, fx_have, fpe_v; logic [31:0] sw_data, fx_data; logic [15:0] fx_irq;
+  logic        sw_have, sw_ack, fx_pend, fx_have, fx_havew, fpe_v; logic [31:0] sw_data, fx_data; logic [15:0] fx_irq;
   wire  w_sfp = f_sfp;
   assign c_wr_req  = k_wr_req & ~f_dbr & (~w_sfp | sw_have);
   assign c_wr_data = w_sfp ? sw_data : k_wr_data;
@@ -146,9 +146,9 @@ module bu2_top #(
     // the coprocessor: commands come through the core's command port (program order, not through the write buffer); the data of an FMOV store comes back in the order of its commands (sw_*)
     fp2_cop fpw (.clk, .rst_in(rst), .cw_v(fpc_v), .cw_ir(fpc_ir), .cw_d(fpc_d), .cw_ready(fpc_rdy),
       .sw_have, .sw_data, .sw_ack,
-      .fx_v(fx_pend), .fx_ir(fx_irq), .fx_have, .fx_data, .fpe_v);
+      .fx_v(fx_pend), .fx_ir(fx_irq), .fx_have, .fx_havew, .fx_data, .fpe_v);
   end else begin : g_nofpw
-    assign fpc_rdy = 1'b1; assign sw_have = 1'b1; assign sw_data = 32'd0; assign fx_have = 1'b0; assign fx_data = 32'd0; assign fpe_v = 1'b0;
+    assign fpc_rdy = 1'b1; assign sw_have = 1'b1; assign sw_data = 32'd0; assign fx_have = 1'b0; assign fx_havew = 1'b0; assign fx_data = 32'd0; assign fpe_v = 1'b0;
   end endgenerate
 `ifdef BU2_FPCDBG
   integer fcyc = 0; always @(posedge clk) begin fcyc <= fcyc + 1;
@@ -240,7 +240,7 @@ module bu2_top #(
   // data side: 64-bit beats -> 32-bit words (low word first).  A beat arrives at most every second clock (the 100 MHz bus of the SoC behind the 2:1 crossing, tb_top +bgap=2): the beat register `bt_*` holds it
   // for two clocks and the output register takes the low word, then the high word.  Local answers (one word, the clock after the request was issued) go through the same register.
   wire         w0v_i = loc_p | fx_have | d_rd_valid;
-  wire  [32:0] w0d_i = loc_p ? {1'b1, loc_ora ? ora_rd : loc_d} : fx_have ? {1'b1, fx_data} : d_single_q ? {1'b1, d_half_q ? rd_data[63:32] : rd_data[31:0]} : {1'b0, rd_data[31:0]};
+  wire  [32:0] w0d_i = loc_p ? {1'b1, loc_ora ? ora_rd : loc_d} : fx_havew ? {1'b1, fx_data} : d_single_q ? {1'b1, d_half_q ? rd_data[63:32] : rd_data[31:0]} : {1'b0, rd_data[31:0]};
   wire         w1v_i = d_rd_valid & ~loc_p & ~fx_have & ~d_single_q;
   logic        bt_v, bt_two, bt_last0, bt_lastb, bt_ph; logic [31:0] bt_lo, bt_hi;
   always_ff @(posedge clk) begin
