@@ -113,7 +113,17 @@ The GPU alone closes 100 MHz with margin: the CPU campaign's bar (>= 25 %, final
 Where the critical paths are (`tools/gpu_pathblocks.py base_he`, paths within 1 ns of zero over 16 seeds, slow 0 C): **`gpu_ta` -> `gpu_ta` 76 of 83** (the worst path of 13 of the 16 seeds: the scratch RAM's read-out (`u_sra`, `PORT_B_WRITE_ENABLE_REG`, unregistered M10K output) -> the 27-bit pre-adder `pa` / `pb`),
 `tsp_front` 4 (texel cache `busy`), `isp_tile` 3 (`w_e` -> `re_q`, the row-end flag). In the `soc` flow the TA is again first (272 of 331 paths within 1 ns), then `tsp_front` (49) and `gpu_video` (10). Block by block alone (`tools/gpu_blocks.sh`, seed 1, he, registers at the ports):
 
-@@BLK@@
+| block alone (seed 1, he, ports registered) | ALM | M10K | DSP | registers | worst setup (ns) | worst hold |
+|---|---|---|---|---|---|---|
+| `gpu_ta` | 2,177 | 17 | 2 | 2,657 | **+0.68** (the block that limits the clock: ~107 MHz) | +0.139 |
+| `tsp_front` | 2,661 | 65 | 23 | 4,068 | +1.69 | +0.018 |
+| `isp_tile` | 1,443 | 31 | 2 | ~2,000 | +2.92 | +0.128 |
+| `tsp_shade` | 729 | 14 | 23 | 1,233 | +2.32 | +0.075 |
+| `gpu_olw` | 506 | 2 | 1 | 964 | +3.68 | +0.060 |
+| `gpu_video` | 581 (8 seeds) | 10 | 0 | 1,132 | +3.05 | +0.072 |
+
+(The ALM figures include 100-350 ALMs of port registers: the wide interfaces of the blocks, 300-600 bits. Inside `gpu_top` the blocks are 1,953 / 2,311 / 1,172 / 511 / 277 / 447.) Everything but the TA could run at 150 MHz or more.
+
 
 
 ### 2.4 Performance of the reference (clocks, `tools/gpun_run.sh ref`, shipping parameters, Pocket video-memory timing, no CPU)
@@ -238,4 +248,37 @@ changed the address one clock after a `FB_R_SIZE` write: caught by seed 13 of th
 
 ## 5. STATUS AND NEXT
 
-@@STATUS@@
+**Where it stands (2026-12-15, session 1).** Phase 0 (inventory, section 3 and section 2) and Phase 1 (fit harness, golden benches, baselines) are done; one slice (V1, the read-out's FIFO / fetcher) is done and exact; no other block has been rewritten yet.
+Commits on `gpu-new` (local; author tortuga; nothing pushed).
+
+**Baseline to beat** (shipping GPU, harness, 10 ns): `he` 7,443 ALM (7,430-7,477) / 146 M10K / 52 DSP / 11.1 k registers, closes 12 of 16 seeds; `soc` flow 7,176 ALM / 144 M10K / 52 DSP, closes 13 of 16.
+Performance gate (section 2.4): TA phase / render clocks of eight captured pictures; `tools/gpun_cmp.sh` prints them against the reference and checks the video-memory dumps byte for byte.
+
+**What the measurements say** (sections 2.2, 2.3, 4):
+1. The v0.2 GPU is already tight. Taking whole functions out saves little: no function but the TA's record emit (-382 ALMs, 5 %) is above 3 % of the GPU; the cuts together are +1,411 ALMs (19 %), so the area that is left to find is about 5-10 % by recoding and more only by changing architecture or rates.
+2. A slice below ~50 ALMs is below the fit's netlist-to-netlist noise (+-40 ALMs on the whole GPU): judge small slices by the block's own ALUTs and registers (V1: -47 ALUT, -110 registers on the block).
+3. Timing is not the problem at 100 MHz (closure 75-94 % of seeds, the TA's operand fetch is the worst path, +0.68 ns alone): every step may spend timing slack to save area. The SoC's real constraint is the LAB count (cpu200-soc: 1,891 LABs of 1,848 with the 200 MHz CPU): every 10 ALMs saved matter.
+4. Biggest identified targets (ALMs, one-seed ablations; remove-the-function figures are upper bounds of what a rewrite can save): TA emit 382, TA shifter 170, mip level 130, TA K unit 106, autosort 66 (and 14 M10K), video 33 (done); registers: 10.7 k flip-flops of which the TA 2.3 k, TSP front 3.5 k, ISP 1.5 k, glue 1.3 k.
+
+**Decisions needed from the user before the big slices** (each is a trade the strict gate forbids by itself):
+* D1. **The private record format may change** (the records and object lists are internal to the GPU: the golden would become the frame buffer, image-identical, instead of the video memory byte for byte after the TA). It is what makes the TA emit (-382 upper bound), the walker's `cb` buffer (384 flip-flops) and the TSP front end's 12-beat record read redesignable together.
+* D2. **TA speed**: the gate says the TA phase may not grow (the TA ingest is 3-5 % of the CPU's frame time, never the limit in the captured scenes). A time-shared K unit (-60), a two-pass shifter (-100) and the emit arithmetic moved into the datapath (-150) each cost 2-9 % TA clocks; allow, say, +10 %?
+* D3. **Cuts**: with the area saved, which cut features come back first (YUV in the decoders +543, L = 2 +526, modifier volumes +275)? The old estimate for YUV converted once after the filter was -280 against the four decoders (docs/gpu-area.md).
+* D4. **ISP row start** (performance): the ISP is 60 % of the render and only 31-42 % of the walked samples are covered; the row skip took the tails (-15..-23 % render); starting each row at the previous row's first covered segment would take most of the heads: an estimated further -10..-20 % of the render at about +100 ALMs. Not started.
+
+**Next steps, in the order the method asks (each a slice with its own bench, fit table and commit):**
+1. **G1 glue** (`rtl/gpun/gpu_top.sv`, the registers, sequencer, write-back; 456 ALMs, 1,343 registers): drop the `fe_*` stage behind `tw_*` (110 flip-flops carry the same tag / 1/w twice), write the write-back queue's RAM straight from the packer (72-bit `bq_wd` register), registers needed only at STARTRENDER read from the register RAM; keep every port. Golden: `tools/gpun_cmp.sh` on the 8 pictures (the stream timing may change by clocks: the render clocks may not grow). Expected -50..-80 ALMs.
+2. **S2 TSP back end** (`tsp_shade`, 511 ALMs, 23 DSP, +2.3 ns slack alone): a lock-step bench against the module renamed `*_ref` as in `sim/gpun/vcmp_top.sv` is trivial (the pipeline never stops); room: DSP (9 x 9 products in the 3-per-block mode) and the 13 stages' registers.
+3. **O1 walker** (`gpu_olw`, 277 ALMs): small, its commands feed the ISP; do it together with the `cb` question (D1).
+4. **I1 ISP** (1,172 ALMs): `tb_isp` against the C++ model; D4 belongs here.
+5. **F TSP front end** (2,311 ALMs, 65 M10K, 23 DSP): the parameter cache (8 records x 12 beats), the mip level (130), the texel cache and decoders (1,009), the texel addressing (460, 2 DSP): one slice each, `tb_front` / `tb_tcache` / `tb_tex` with their models, then lock-step against `*_ref`.
+6. **T TA** (1,953 ALMs): last, with D1 / D2 decided; bench `tb_ta` + the VRAM dump after the TA of the eight pictures.
+7. Re-measure the whole GPU at the end of each step in both flows (`tools/gpun_fits.sh <tag> 16` with `GPU_OVERLAY=1`, `GPU_MODE=soc` too) and keep this file's tables current.
+
+**How to resume.**
+* Environment: `. tools/gpu_cfg.env` (shipping parameters, macro TA_SPILL, unused observation outputs); Quartus 25.1 at `~/altera_std`, `LM_LICENSE_FILE=~/LR-217485_License.dat`; Verilator `~/local/usr/bin/verilator`.
+* Fits: `GPU_OVERLAY=1 tools/gpun_fits.sh <tag> 16` (16 seeds, batches of 8, waits for the machine; `GPU_MODE=soc` for the SoC flow; `GPU_TOP=<block> GPU_PARAMS=...` for a block alone) then `tools/gpu_summary.sh <tag>`; `tools/gpu_hier.py study/gpu-new/<tag>_b0/fit_s1.rpt <depth>` for the per-block table; `tools/gpu_pathblocks.py <tag>` for the critical paths by block; `tools/gpu_abl.sh`, `tools/gpu_src_abl.sh`, `tools/gpu_ta_abl.py`, `tools/gpu_front_abl.py`, `tools/gpu_abltab.sh` for ablations.
+* Benches: `make -C sim/gpun frame RTL=ref` and `RTL=new` then `tools/gpun_run.sh ref|new` and `tools/gpun_cmp.sh` (the eight pictures in `/tmp/pocket-dreamcast/gpun_caps`: copy from `~/dc-capture` if /tmp was cleaned: `sa2/c31.pic1.*`, `sa2/ground/g54.pic1.*`, `chuchu/*cap*.pic1.*`, and `/tmp/chu_run/{jsrcap9,jsrcap13,big_*}.pic1.*` if still there); `tools/gpun_vcmp.sh` for the video lock-step.
+* New slice recipe: copy the module to `rtl/gpun/<same name>.sv` (or write it new), keep the ports, build `sim/gpun` with `RTL=new` (the overlay), compare; add a lock-step bench against `*_ref` when the module is cycle-exact; map it with Quartus (`gpun_fits.sh` does) because Verilator accepts multiple drivers; fit 16 seeds in both flows; add the row to section 4.
+* Pitfalls met: `pgrep -f` / `ps | grep` patterns that appear in the shell command that runs them kill that shell (use bracket patterns in script files); the old `tools/gpu_fits.sh` is the block-fit tool of docs/gpu-area.md (this campaign's batch script is `tools/gpun_fits.sh`); `sim/gpu/tb_video.cpp` fails on the unchanged v0.2 RTL (its model has no line concealment): it is not a golden.
+
