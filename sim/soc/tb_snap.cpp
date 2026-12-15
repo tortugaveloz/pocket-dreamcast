@@ -142,6 +142,7 @@ int main(int argc, char **argv)
 #endif
         if (getenv("RW_FROM") && cyc >= (uint64_t)atol(getenv("RW_FROM")) && cyc < (uint64_t)atol(getenv("RW_TO"))) {      // (every cycle: the RAM port of dc_top, and the CPU side of the write crossing)
             if (T->ram_wr_req && T->ram_wr_ready) printf("RW %llu W %06x %016llx be %02x burst %d\n", (unsigned long long)cyc, (unsigned)T->ram_wr_addr << 3, (unsigned long long)T->ram_wr_data, (unsigned)T->ram_wr_be, (int)T->ram_wr_burst);
+            if (T->ram_rd_valid) printf("RW %llu D %016llx last %d\n", (unsigned long long)cyc, (unsigned long long)T->ram_rd_data, (int)T->ram_rd_last);
             if (T->ram_rd_req && T->ram_rd_ready) printf("RW %llu R %06x burst %d kind %d\n", (unsigned long long)cyc, (unsigned)T->ram_rd_addr << 3, (int)T->ram_rd_burst, (int)T->ram_rd_kind);
         }
         sdram((long)cyc);
@@ -194,7 +195,7 @@ int main(int argc, char **argv)
             if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
           if (m->ret_n && getenv("PCW_FROM") && cyc >= (uint64_t)atol(getenv("PCW_FROM")) && cyc < (uint64_t)atol(getenv("PCW_TO"))) {
 #ifdef CPU200BU
-            printf("PC %llu %08x bl %d im %d md %d irq %d lvl %d expevt %03x fd %d\n", (unsigned long long)cyc, (unsigned)m->dbg_pc, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_im, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_md, (int)T->irq_req, (int)T->irq_lvl, (unsigned)T->u_cpu__DOT__u_cpu__DOT__expevt, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_fd);
+            printf("PC %llu %08x bl %d im %d md %d irq %d lvl %d expevt %03x fd %d spc %08x tea %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_im, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_md, (int)T->irq_req, (int)T->irq_lvl, (unsigned)T->u_cpu__DOT__u_cpu__DOT__expevt, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_fd, (unsigned)T->u_cpu__DOT__u_cpu__DOT__core__DOT__spc_cap, (unsigned)T->u_cpu__DOT__u_cpu__DOT__tea);
 #else
             printf("PC %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc);
 #endif

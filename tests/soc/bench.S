@@ -1,6 +1,6 @@
 /* bench.S: CPU-bound kernels on dc_top (sim/soc/tb_soc.cpp: the boot stub turns the caches on and jumps here), to compare the CPUs by the 100 MHz clocks to the exit store
  * (docs/soc-cpu200.md).  Assemble with -DKERNEL=n:  0 dependent integer chain, 1 cached loads / stores (8 KB), 2 calls + stack (fib), 3 FP (FMAC chain + FIPR), 4 streaming copy
- * (256 KB through the caches: main RAM bound).  The exit store (physical 0x1FFF0000) ends the run; the testbench's picture check fails (no render was set up): only the cycles count.
+ * (256 KB through the caches: main RAM bound), 5 write 256 KB and read it back through the cache, compare (exit 77 = a word differs).  The exit store (physical 0x1FFF0000) ends the run; the testbench's picture check fails (no render was set up): only the cycles count.
  */
 #include "sys.inc"
 #ifndef KERNEL
@@ -100,6 +100,31 @@ fib:    mov     #2,r0
 2:      fipr    fv4,fv8
         fmov    fr11,fr12
         dt      r5
+        bf      2b
+#elif KERNEL == 5
+        LIT32   r4,ARR
+        LIT32   r5,0x9E3779B9
+        mov     r4,r6
+        LIT32   r7,65536                 /* 256 KB: more than the operand cache holds */
+        mov     r5,r1
+1:      mov.l   r1,@r6
+        add     #4,r6
+        add     r5,r1
+        dt      r7
+        bf      1b
+        mov     r4,r6
+        LIT32   r7,65536
+        mov     r5,r1
+2:      mov.l   @r6,r2
+        cmp/eq  r1,r2
+        bt      3f
+        mov     #77,r0
+        mov.l   r0,@r14
+98:     bra     98b
+        nop
+3:      add     #4,r6
+        add     r5,r1
+        dt      r7
         bf      2b
 #else
         LIT32   r4,ARR
