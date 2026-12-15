@@ -16,7 +16,7 @@ tag=$1; maxj=$2; shift 2
 export DC_SCRATCH=${DC_SCRATCH:-/tmp/pocket-dreamcast/gpusoc_fit}
 OUT=${OUT:-$DC_SCRATCH/out_$tag}; KEEP=${KEEP:-/tmp/pocket-dreamcast/gpusoc_keep}
 MEM_MIN_GB=${MEM_MIN_GB:-7}; DISK_MIN_GB=${DISK_MIN_GB:-45}
-[ -s "$CPU_VQM" ] || { echo "CPU_VQM missing"; exit 2; }
+[ -s "$CPU_VQM" ] || [ -n "$CPU_QXP" ] || { echo "CPU_VQM missing (or CPU_QXP: the CPU as RTL with preserved partitions, tools/pocket_build.sh)"; exit 2; }
 mkdir -p $OUT/seeds $KEEP $DC_SCRATCH
 q=$DC_SCRATCH/router.qsf
 printf 'set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM\nset_global_assignment -name ROUTER_EFFORT_MULTIPLIER 3.0\n' > $q
@@ -76,7 +76,7 @@ for k in "$@"; do
     sleep 60
   done
   echo "$(date +%H:%M) launch s$k (mine $mj, machine $mf, avail ${avail}G, disk ${disk}G)" >> $OUT/log.txt
-  ( EXTRA_QSF=$q CPU_VQM=$CPU_VQM MACROS="$MACROS" tools/pocket_build.sh $k $tag > $DC_SCRATCH/${tag}_s$k.log 2>&1
+  ( EXTRA_QSF=$q CPU_VQM=$CPU_VQM CPU_QXP="$CPU_QXP" MACROS="$MACROS" tools/pocket_build.sh $k $tag > $DC_SCRATCH/${tag}_s$k.log 2>&1
     finish $k ) &
   sleep 90     # the next seed's check sees this one's processes
 done

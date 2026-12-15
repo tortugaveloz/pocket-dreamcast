@@ -29,11 +29,11 @@ one() {
     echo 'set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS ON'; echo "set_global_assignment -name OPTIMIZE_HOLD_TIMING \"${BU2_HOLD:-IO PATHS AND MINIMUM TPD PATHS}\""; echo 'set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF'; echo "set_global_assignment -name NUM_PARALLEL_PROCESSORS ${NPROC:-4}"
   } > p.qsf
   [ -n "$BU2_QSF" ] && cat $BU2_QSF >> p.qsf
-  # BU2_PART=1: design partitions core_part (u|core) and cop_part (u|g_fpw.g_cop2.fpw) of the whole design (bu2_top); BU2_IMPORT="core_part=<qxp> cop_part=<qxp>": imported (placement and routing kept);
+  # BU2_PART=1: design partitions core_part (u|core) and cop_part (u|g_fpw.fpw) of the whole design (bu2_top); BU2_IMPORT="core_part=<qxp> cop_part=<qxp>": imported (placement and routing kept);
   # BU2_EXPORT="core_part cop_part": the partitions' post-fit netlists go to $QXPDIR/<tag>_s<seed>_<partition>.qxp (a later fit can import them)
   if [ -n "$BU2_PART" ]; then
     echo 'set_instance_assignment -name PARTITION_HIERARCHY core_part -to "u|core" -section_id core_part' >> p.qsf
-    echo 'set_instance_assignment -name PARTITION_HIERARCHY cop_part -to "u|g_fpw.g_cop2.fpw" -section_id cop_part' >> p.qsf
+    echo 'set_instance_assignment -name PARTITION_HIERARCHY cop_part -to "u|g_fpw.fpw" -section_id cop_part' >> p.qsf
     for im in $BU2_IMPORT; do pn=${im%%=*}; pf=${im#*=}; cp $pf ./$pn.qxp; echo "set_global_assignment -name PARTITION_IMPORT_FILE $pn.qxp -section_id $pn" >> p.qsf
       echo "set_global_assignment -name PARTITION_IMPORT_EXISTING_ASSIGNMENTS REPLACE_CONFLICTING -section_id $pn" >> p.qsf; echo "set_global_assignment -name PARTITION_IMPORT_PROMOTE_ASSIGNMENTS ON -section_id $pn" >> p.qsf; done
   fi

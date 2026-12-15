@@ -29,11 +29,31 @@ mv $D/rtl $D/project/rtl
 sed -i "s/^set_global_assignment -name SEED .*/set_global_assignment -name SEED $seed/" $D/project/dreamcast.qsf
 for m in $MACROS; do echo "set_global_assignment -name VERILOG_MACRO \"$m\"" >> $D/project/dreamcast.qsf; done
 [ -n "$EXTRA_QSF" ] && cat "$EXTRA_QSF" >> $D/project/dreamcast.qsf       # an experiment's extra assignments (a file of .qsf lines)
+# CPU_QXP="core_part=<qxp> [cop_part=<qxp>]" (with CPU200BU and the CPU as RTL, no CPU_VQM): the 200 MHz CPU's core (and coprocessor) as preserved partitions: placement and routing of a closing standalone seed
+#   (tools/bu2_fit.sh BU2_PART=1 BU2_EXPORT, docs/soc200.md) imported into the SoC; the rest of the CPU (wrapper, crossing) is synthesized for speed
+CPU_QXP_STEPS=""
+if [ -n "$CPU_QXP" ]; then
+  CPUI="ic|u_dc|u_sys|u_top|u_cpu|u_cpu"
+  { echo "set_instance_assignment -name PARTITION_HIERARCHY core_part -to \"$CPUI|core\" -section_id core_part"
+    echo "set_instance_assignment -name PARTITION_HIERARCHY cop_part -to \"$CPUI|g_fpw.fpw\" -section_id cop_part"
+    echo "set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to \"ic|u_dc|u_sys|u_top|u_cpu\""
+    for im in $CPU_QXP; do pn=${im%%=*}; pf=${im#*=}; cp $pf $D/project/$pn.qxp
+      echo "set_global_assignment -name PARTITION_IMPORT_FILE $pn.qxp -section_id $pn"
+      echo "set_global_assignment -name PARTITION_IMPORT_EXISTING_ASSIGNMENTS REPLACE_CONFLICTING -section_id $pn"
+      echo "set_global_assignment -name PARTITION_IMPORT_PROMOTE_ASSIGNMENTS ON -section_id $pn"; done
+  } >> $D/project/dreamcast.qsf
+  CPU_QXP_STEPS=1
+fi
 [ -n "$PHASE_PS" ] && sed -i "s/\"7000 ps\"/\"$PHASE_PS ps\"/" $D/target/dc_pll.v
 cd $D/project
 Q=$QUARTUS_BIN
 if [ -n "$ELAB_ONLY" ]; then $Q/quartus_map --analysis_and_elaboration dreamcast > syn.log 2>&1 && echo "$tag s$seed: elaboration ok" || { grep "Error (" syn.log | head -10; echo "$tag s$seed: ELABORATION FAILED"; }; exit 0; fi   # ELAB_ONLY=1: parse and elaborate only (a few minutes): run it before a round
 $Q/quartus_map dreamcast > syn.log 2>&1 || { grep "Error (" syn.log | head -10; echo "$tag s$seed: SYNTHESIS FAILED"; exit 1; }
+if [ -n "$CPU_QXP_STEPS" ]; then   # the design partitions: merge, import the kept partitions, merge again (the import's netlist types take effect then), see tools/bu2_fit.sh
+  $Q/quartus_cdb dreamcast --merge > merge.log 2>&1 || { grep "Error (" merge.log | head -5; echo "$tag s$seed: MERGE FAILED"; exit 1; }
+  $Q/quartus_cdb dreamcast --incremental_compilation_import > imp.log 2>&1 || { grep "Error (" imp.log | head -5; echo "$tag s$seed: IMPORT FAILED"; exit 1; }
+  $Q/quartus_cdb dreamcast --merge > merge2.log 2>&1 || { grep "Error (" merge2.log | head -5; echo "$tag s$seed: MERGE2 FAILED"; exit 1; }
+fi
 if [ -n "$MAP_ONLY" ]; then grep -h "Estimate of Logic utilization" syn.log; echo "$tag s$seed: synthesis only"; exit 0; fi   # MAP_ONLY=1: synthesis alone (the per-entity ALM estimates are in output_files/dreamcast.map.rpt)
 $Q/quartus_fit dreamcast > fit.log 2>&1 || { grep "Error (" fit.log | head -10; echo "$tag s$seed: FIT FAILED"; exit 1; }
 $Q/quartus_sta dreamcast > sta.log 2>&1 || true
