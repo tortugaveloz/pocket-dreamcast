@@ -481,3 +481,17 @@ with (used for `b_seqc` at the P -> B edge via `dsz`, and for the step table `u_
 until the first instruction is decoded again (`dsz_sync`).  Why the recovery is safe: every flush of the decoder comes from an event at M4 (`br_q`, replays, exception entry: `flush_dec` is the registered redirect of RR), and an FSCHG older than the event has been committed at M4 (`r_fsz` toggles at the end of its M4 clock)
 before the flush reaches the decoder, one that is younger is killed with everything else (it never toggled `r_fsz`).  The FSCHG micro-op keeps class 22 (the architectural toggle at M4) and loses class 18 (the serialization); LDS Rm,FPSCR / LDS.L @Rm+,FPSCR still serialize.
 A latent bug showed first: the base micro-op's immediate of `FMOV FRm,@-Rn` read the live `fsz` (-4 or -8), a stored pair went to the wrong address with the decoder one FSCHG ahead of the architecture; now `b_sz`.
+
+### 13.8 Uncached reads: one word, the token 10 clocks sooner, the front end holds (FCMP / STS FPUL and every register read)
+
+An uncached read (P2 / P4: the FPU window of FCMP / STS FPUL, device registers, the boot ROM) was a line fill of eight junk words behind the one that matters: V, V2, W (8 words), S1, S2, T, W1 = the token 17 clocks after the data had arrived, and the replayed load
+(it comes back 16 - 24 clocks after the miss) found no token, missed again and came back 24 clocks later.  Changes in `bu2_dfill` / `bu2_core`:
+* **the word alone**: `rp` starts at the word and `sent` at 7 (one write, the address `{lidx, uw}`), no S2 / T / second tag write: the tag `{invalid, tag}` of the index (the hit compare of the token wants the tag bits) is written at V; V / V2 run at the accept beside the request (as for a cached fill) and W
+  starts at the end of F; the token (W1) follows the array write directly: **token 17 -> about 11 clocks after the answer** (STS FPUL: accept 240, answer 247, token 257 -> 253).
+* **hold**: the uncached accept (`uc_acc`) also arms the front-end hold of 12.3 (`h_acc`), released when the token is up (`h_sent` = 8 from W1): the replayed load waits in RR instead of missing again every 24 clocks.  A timeout of 255 clocks stays.
+Single instructions (`fcmp/gt` + `bt`, `sts fpul,r2`, clocks of 5 ns for the whole small program): FCMP 479 -> 442, STS 437 -> 413.
+JSR window (snapshot 5, 6.0 M clocks): retired 682,680 (FSCHG) -> 685,269 (one word) -> **693,297** (hold); FCMP 136 -> 121 clocks each.  Tests: bu2_regress 34 / 34 and step 25 160 seeds x 4 latency sets, `tests/asm` 45 of 54 (the nine known), FP mixes 100 seeds x 14 mixes.
+
+### 13.9 Tried and not kept
+* **BTB with 256 entries** (`BTI` = 8; M10K): JSR window 655,817 -> 670,245 retired (+2.2 %), but core alone closure 0 of 6 seeds (mean -0.27): rejected, as in 11.5.
+* **`fp2_trig` trimmed** (FSCA's registers are copies of the table's output: removing `rq_r / rh_r / tr_aq / tr_bq / tr_cq`: fp2_cop alone ALM 2,430 -> 2,393 (-37), closure 15 / 16 -> 10 / 16; only the copies `sac cac n6c s6c`: ALM about 2,420 (-10), 8 of 9 seeds closed): FSCA is already a sequence on the FMA unit (213 angles + 106 roots exact, 0 wrong in both), the area is flops, the gain is at the noise level: not committed.
