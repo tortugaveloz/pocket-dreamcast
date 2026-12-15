@@ -524,6 +524,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
     function automatic logic signed [11:0] kclamp(input logic signed [13:0] v);
         kclamp = v < -14'sd2048 ? -12'sd2048 : v > 14'sd2047 ? 12'sd2047 : v[11:0];
     endfunction
+`ifndef SYNTHESIS
+    // (simulation: the chain has finished before the record's beat 8 reads K, and no KFIN comes while it runs)
+    always_ff @(posedge clk) if (!rst && ((c[1].em && c[1].fx == 4'd8 && (kA || kB || kf8 || kf9)) || (c[7].post == 3'(PO_KFIN) && (kA || kB || kf8)))) $error("gpu_ta: the level constant's chain was not done in time");
+`endif
     always_ff @(posedge clk) begin
         sr_we <= 1'b0; sr_wa <= c[7].w;
         // the chain: stage A (the base of vertex kia) for vertices 0, 1, 2 on the clocks after KFIN, stage B (the sum, the clamp) a clock behind; the compares and the choice after the last
