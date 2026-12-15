@@ -123,7 +123,9 @@ module bu2_rr
   end
   logic [31:0] shres;
   bu2_shd shd (.clk, .ra(rfa_q), .rb(rfb_q), .c_shad(d_xc[XC_SHAD]), .c_shld(d_xc[XC_SHLD]), .res(shres));       // SHAD / SHLD: valid in M2
-  bu2_mulu mu (.clk, .sq(sqv), .ra(rfa_q), .rb(rfb_q), .mw(d_xc[XC_MMW]), .shi(d_xc[XC_MSHI]), .slo(d_xc[XC_MSLO]), .v0(d_xc[XC_MUL] & d_v & ~stall_q & ~flush_i & ~flush_x), .h0(d_xc[XC_MULH] & d_v & ~stall_q & ~flush_i & ~flush_x), .lo(mul_lo), .hi(mul_hi), .sl_q(mul_sl), .sh_q(mul_sh));
+  (* keep *) wire [3:0] mgo;
+  assign mgo[0] = (d_xc[XC_MUL] | d_xc[XC_MULH]) & d_v & ~stall_q & ~flush_i & ~flush_x; assign mgo[1] = d_v & (d_xc[XC_MULH] | d_xc[XC_MUL]) & ~stall_q & ~flush_x & ~flush_i; assign mgo[2] = ~stall_q & d_v & ~flush_i & (d_xc[XC_MUL] | d_xc[XC_MULH]) & ~flush_x; assign mgo[3] = ~flush_x & ~flush_i & (d_xc[XC_MULH] | d_xc[XC_MUL]) & d_v & ~stall_q;
+  bu2_mulu mu (.clk, .sq(sqv), .mgo, .ra(rfa_q), .rb(rfb_q), .mw(d_xc[XC_MMW]), .shi(d_xc[XC_MSHI]), .slo(d_xc[XC_MSLO]), .v0(d_xc[XC_MUL] & d_v & ~stall_q & ~flush_i & ~flush_x), .h0(d_xc[XC_MULH] & d_v & ~stall_q & ~flush_i & ~flush_x), .lo(mul_lo), .hi(mul_hi), .sl_q(mul_sl), .sh_q(mul_sh));
   assign opa_o = opa; assign opb_o = opb; assign opa_h = opa; assign opa_p = opa; assign opb_p = opb;
   // ---- register file: read at the RR indices, one write port at the end of M1
   logic [31:0] rfa_q, rfb_q, rfc_q;
