@@ -56,10 +56,10 @@ module fp2_cop (
   logic [31:0] st_data, fpul_o, fpscr_o, cw_data, exc_pc;
   logic        ld_v; logic [4:0] ld_fn; logic [31:0] ld_data;
   logic        fpul_wr, fpscr_wr;
-  logic        i_cq, i_cp, i_cx, i_cd, i_wn, i_wu, i_uf; logic [3:0] i_wsh; logic [15:0] i_hm; logic i_ov; logic [1:0] i_vx, i_fvn, i_fvm; logic [4:0] i_fn, i_fm; logic [19:0] i_ri;
+  logic        i_cq, i_cp, i_cx, i_cd, i_cb, i_wn, i_wu, i_uf; logic [3:0] i_wsh; logic [15:0] i_hm; logic i_ov; logic [1:0] i_vx, i_fvn, i_fvm; logic [4:0] i_fn, i_fm; logic [19:0] i_ri;
   fp2_fpu fpu (.clk, .rst(rst_p), .flush(1'b0),
     .go(g_v), .go2(g_v2), .g_fop, .g_fn, .g_fm, .g_fvn, .g_fvm, .g_pc(32'd0), .kill(1'b0), .kill_rp(1'b0), .g_cls, .g_kind, .g_fmaop, .g_ftrc, .g_x, .g_xc, .g_xm, .g_sf, .g_sm, .g_ov, .pser_o(pser),
-    .i_fop(d2_fop), .i_cq, .i_cp, .i_cx, .i_cd, .i_wn, .i_wu, .i_uf, .i_wsh, .i_hm, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
+    .i_fop(d2_fop), .i_cq, .i_cp, .i_cx, .i_cd, .i_cb, .i_wn, .i_wu, .i_uf, .i_wsh, .i_hm, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
     .st_data, .ld_v, .ld_fn, .ld_data, .fpul_wr, .fpscr_wr, .cw_data, .fpul_o, .fpscr_o,
     .busy(fpu_busy), .fpul_busy(fpul_busy), .tpend(fpu_tpend), .t_we, .t_val, .ser_needed, .exc_v(fexc_v), .exc_pc, .exc_ack(exc_ack_r), .dbg_f(), .dbg_xf());
   assign fpe_v = fexc_v;
@@ -173,11 +173,11 @@ module fp2_cop (
   // two-phase hand-offs (the decision is a register; the act, a clock later, is one AND of registers: nothing else can take D2 in between)
   logic d2_ld; logic d2_chg;                                                 // the issue register holds an FRCHG / FSCHG
   always_ff @(posedge clk) d2_chg <= (d2_fop == F_SCHG) | (d2_fop == F_RCHG);
-  logic d2_cq, d2_cp, d2_cx, d2_cd, d2_uf; logic [3:0] d2_wsh; logic [15:0] d2_hm;                 // the issue register's class, write slot and hazard mask in the forms the FPU's issue decision wants
+  logic d2_cq, d2_cp, d2_cx, d2_cd, d2_cb, d2_uf; logic [3:0] d2_wsh; logic [15:0] d2_hm;                 // the issue register's class, write slot and hazard mask in the forms the FPU's issue decision wants
   function automatic logic [15:0] hmask(input logic rn, input logic rm, input logic r0, input logic [3:0] fn, input logic [3:0] fm);
     for (int k = 0; k < 16; k++) hmask[k] = (rn & (fn == 4'(k))) | (rm & (fm == 4'(k))) | (r0 & (k == 0));
   endfunction
-  wire i_isx_c = d2_cx | d2_cd | (d2_cp & pser);
+  wire i_isx_c = d2_cx | d2_cd | d2_cb | (d2_cp & pser);
   always_ff @(posedge clk) d2_ld <= d1_f & (~d2_v | (i_iss & ~i_isx_c)) & ~d2_ld & ~rstv[1];       // (D2 is refilled in the clock after an issue of a quick / pipelined operation; an exclusive operation keeps its operands for the clocks behind its start)
   assign d2_take = d2_ld;                                                    // (d2_ld was formed with D2 empty and only this load fills it)
   always_ff @(posedge clk) begin
@@ -189,7 +189,7 @@ module fp2_cop (
         d2_fop <= d1_fop; d2_fn <= d1_fn_u; d2_fm <= d1_fm_u; d2_fvn <= d1_fvn; d2_fvm <= d1_fvm; d2_d <= d1_d;
         d2_fc <= d1_fc; {d2_rn, d2_rm, d2_r0, d2_wn, d2_ru, d2_wu, d2_ws, d2_mac} <= d1_fl;
         d2_ri <= fp_ri(d1_isst, d1_dbl, d1_vec, d1_fl[0], d1_fn_u, d1_fm_u, d1_fvn);
-        d2_cq <= (d1_fc == 3'd1); d2_cp <= (d1_fc == 3'd2); d2_cx <= (d1_fc == 3'd3) | (d1_fc == 3'd5); d2_cd <= (d1_fc == 3'd4); d2_uf <= d1_fl[5] | d1_fl[4]; d2_wsh <= {d1_fl[3:1] == 3'd4, d1_fl[3:1] == 3'd3, d1_fl[3:1] == 3'd2, d1_fl[3:1] == 3'd1};
+        d2_cq <= (d1_fc == 3'd1); d2_cp <= (d1_fc == 3'd2); d2_cx <= (d1_fc == 3'd3) | ((d1_fc == 3'd5) & pser); d2_cb <= (d1_fc == 3'd5) & ~pser; d2_cd <= (d1_fc == 3'd4); d2_uf <= d1_fl[5] | d1_fl[4]; d2_wsh <= {d1_fl[3:1] == 3'd4, d1_fl[3:1] == 3'd3, d1_fl[3:1] == 3'd2, d1_fl[3:1] == 3'd1};
         d2_hm <= hmask(d1_fl[9] | d1_fl[6], d1_fl[8], d1_fl[7], d1_fn_u[3:0], d1_fm_u[3:0]);
         d2_fma <= d1_fma; d2_flt <= d1_flt;
         d2_ov <= d1_ov; d2_vx <= {d1_trv, d1_vec};
@@ -197,7 +197,7 @@ module fp2_cop (
     end else if (i_iss) d2_v <= 1'b0;
   end
   // the issue interface: D2 holds the micro-op until the FPU takes it
-  assign i_cq = d2_cq; assign i_cp = d2_cp; assign i_cx = d2_cx; assign i_cd = d2_cd; assign i_wn = d2_wn; assign i_wu = d2_wu; assign i_uf = d2_uf; assign i_wsh = d2_wsh; assign i_hm = d2_hm;
+  assign i_cq = d2_cq; assign i_cp = d2_cp; assign i_cx = d2_cx; assign i_cd = d2_cd; assign i_cb = d2_cb; assign i_wn = d2_wn; assign i_wu = d2_wu; assign i_uf = d2_uf; assign i_wsh = d2_wsh; assign i_hm = d2_hm;
   assign i_ov = d2_ov; assign i_vx = d2_vx; assign i_fvn = d2_fvn; assign i_fvm = d2_fvm; assign i_fn = d2_fn; assign i_fm = d2_fm; assign i_ri = d2_ri;
   logic [1:0] blk; logic blk_z;                                              // clocks without issue after an FRCHG / FSCHG / FPSCR write (the bank select and the modes reach the FPU); blk_z: blk == 0, a register
   assign i_iss = d2_old & ~hz & blk_z;                                       // (d2_old implies d2_v)
@@ -222,7 +222,7 @@ module fp2_cop (
     e_v <= i_iss & ~rstv[2];
     g_v <= i_iss & ~rstv[2]; g_v2 <= i_iss & ~rstv[2];
     g_fop <= d2_fop; g_fn <= d2_fn; g_fm <= d2_fm; g_fvn <= d2_fvn; g_fvm <= d2_fvm;
-    g_cls <= (d2_fc == 3'd2) ? (pser ? 2'd0 : 2'd2) : (d2_fc == 3'd1) ? 2'd1 : 2'd0;
+    g_cls <= d2_cb ? 2'd3 : (d2_fc == 3'd2) ? (pser ? 2'd0 : 2'd2) : (d2_fc == 3'd1) ? 2'd1 : 2'd0;
     g_kind <= d2_fma ? 2'd1 : d2_flt ? 2'd2 : 2'd0;
     g_fmaop <= (d2_fop == F_ADD) ? 2'd0 : (d2_fop == F_SUB) ? 2'd1 : (d2_fop == F_MUL) ? 2'd2 : 2'd3;
     g_ftrc <= (d2_fop == F_FTRC);
