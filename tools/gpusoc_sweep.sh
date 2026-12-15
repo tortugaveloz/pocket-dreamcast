@@ -24,7 +24,7 @@ printf 'set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM\nse
 echo "sweep $tag: macros: $MACROS; qsf: $(tr '\n' ';' < $q)" > $OUT/config.txt
 
 machine_fits() {   # distinct work areas of running quartus_map/fit/sta/asm on the machine
-  for p in $(pgrep -f '(^|/)quartus_(map|fit|sta|asm|cdb)( |$)' 2>/dev/null); do readlink /proc/$p/cwd 2>/dev/null; done | sort -u | wc -l
+  for p in $(pgrep -f '(^|/)quartus_(map|fit|sta|asm|cdb)( |$)' 2>/dev/null); do readlink /proc/$p/cwd 2>/dev/null; done | grep -v '(deleted)' | sort -u | wc -l
 }
 my_jobs() { pgrep -f "pocket_build.sh [0-9]+ $tag\$" | wc -l; }
 
