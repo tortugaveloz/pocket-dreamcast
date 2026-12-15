@@ -129,7 +129,7 @@ module fp2_cop (
   // the class, flags and kinds of the operation, decoded when D1 is loaded (the D1 -> D2 transfer is then a mux of registers)
   uop_t u0; always_comb begin u0 = '0; u0.fp = 1'b1; u0.fop = hb_fop; end
   logic [2:0] h_fc, h_ws; logic h_rn, h_rm, h_r0, h_wn, h_ru, h_wu, h_mac;
-  always_comb begin h_fc = fp_class(u0); {h_rn, h_rm, h_r0, h_wn, h_ru, h_wu, h_ws, h_mac} = fp_flags(u0); end
+  always_comb begin h_fc = fp_class(u0); {h_rn, h_rm, h_r0, h_wn, h_ru, h_wu, h_ws, h_mac} = fp_flags(u0); if (fp2_pkg::FP_SHARE && (hb_fop == F_FLOAT || hb_fop == F_FTRC)) h_ws = 3'd3; end       // (FLOAT / FTRC on the FMA unit: the write slot of FADD)
   wire h_dbl = a_pr & (hb_fop == F_ADD || hb_fop == F_SUB || hb_fop == F_MUL || hb_fop == F_DIV || hb_fop == F_SQRT || hb_fop == F_CMPEQ || hb_fop == F_CMPGT || hb_fop == F_FTRC || hb_fop == F_CNVDS);
   logic [2:0] d1_fc; logic [9:0] d1_fl; logic d1_isst, d1_dbl, d1_vec, d1_fma, d1_flt, d1_ov, d1_trv;
   logic d1_vn, d1_cn;
@@ -147,7 +147,7 @@ module fp2_cop (
         d1_v <= hb_ok; d1_ir <= hb_fir; d1_d <= hb_d; d1_ctl <= hb_islds; d1_fop <= hb_fop; d1_fnu <= fn0; d1_fmu <= fm0; d1_fvn <= hb_fir[11:10]; d1_fvm <= hb_fir[9:8];
         d1_two <= hb_fmrr & a_sz; d1_mu <= 1'b0;
         d1_fc <= h_fc; d1_fl <= {h_rn, h_rm, h_r0, h_wn, h_ru, h_wu, h_ws, h_mac}; d1_isst <= (hb_fop == F_ST); d1_dbl <= h_dbl; d1_vec <= (hb_fop == F_IPR) | (hb_fop == F_TRV); d1_trv <= (hb_fop == F_TRV);
-        d1_fma <= (hb_fop == F_ADD) | (hb_fop == F_SUB) | (hb_fop == F_MUL) | (hb_fop == F_MAC); d1_flt <= (hb_fop == F_FLOAT) | (hb_fop == F_FTRC);
+        d1_fma <= (hb_fop == F_ADD) | (hb_fop == F_SUB) | (hb_fop == F_MUL) | (hb_fop == F_MAC) | (fp2_pkg::FP_SHARE & ((hb_fop == F_FLOAT) | (hb_fop == F_FTRC))); d1_flt <= ~fp2_pkg::FP_SHARE & ((hb_fop == F_FLOAT) | (hb_fop == F_FTRC));
         d1_ov <= (hb_fop == F_LD) | (hb_fop == F_LDI0) | (hb_fop == F_LDI1);
         if (hb_isf & (hb_fop == F_SCHG)) a_sz <= ~a_sz;
         if (hb_islds & hb_ir5) begin a_sz <= hb_d[20]; a_pr <= hb_d[19]; end             // (LDS Rm,FPSCR / LDS.L @Rm+,FPSCR: the new modes for everything behind it)
@@ -224,7 +224,7 @@ module fp2_cop (
     g_fop <= d2_fop; g_fn <= d2_fn; g_fm <= d2_fm; g_fvn <= d2_fvn; g_fvm <= d2_fvm;
     g_cls <= d2_cb ? 2'd3 : (d2_fc == 3'd2) ? (pser ? 2'd0 : 2'd2) : (d2_fc == 3'd1) ? 2'd1 : 2'd0;
     g_kind <= d2_fma ? 2'd1 : d2_flt ? 2'd2 : 2'd0;
-    g_fmaop <= (d2_fop == F_ADD) ? 2'd0 : (d2_fop == F_SUB) ? 2'd1 : (d2_fop == F_MUL) ? 2'd2 : 2'd3;
+    g_fmaop <= (d2_fop == F_ADD || (fp2_pkg::FP_SHARE && d2_fop == F_FTRC)) ? 2'd0 : (d2_fop == F_SUB) ? 2'd1 : (d2_fop == F_MUL) ? 2'd2 : 2'd3;
     g_ftrc <= (d2_fop == F_FTRC);
     g_x <= i_iss & ~((d2_fc == 3'd1) | ((d2_fc == 3'd2) & ~pser)); g_xc <= 1'b0; g_xm <= 1'b0;
     g_sf <= (d2_fc == 3'd2) & ~pser & d2_fma;
