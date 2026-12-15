@@ -1,6 +1,6 @@
 #!/bin/bash
 # fpcmp.sh <first> <last> <simdir-for-new-top> : mixes "", q, v, qf, vf, f: reference core vs the wrapper (dumps identical)
-cd $T; . tools/env.sh
+T=$(cd "$(dirname "$0")/.." && pwd); cd $T; . tools/env.sh
 export DC_SCRATCH=/tmp/pocket-dreamcast
 NEW=${3:-$PWD/sim/bu2/${BTOP:-b_top4}/Vsh4_top}; bad=0
 for mix in "" q v qf vf f p pf; do
