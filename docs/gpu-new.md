@@ -66,11 +66,55 @@ The ISP, walker and TSP front end are latency-bound (each access of the PSRAM vi
 | `gpu_yuv_stub` | 31 | 31 | 63 | 47 | 0 | 0 |
 
 Harness totals over 16 seeds (`base_he`): **ALM 7,443 (7,430-7,477), 146 M10K, 52 DSP, 11,142 registers**. The design is register-heavy (10.7 k flip-flops for 7.2 k ALMs): many ALMs hold registers only.
-@@ABL@@
+
+**What each function costs** (feature ablations of the shipping configuration, one seed, `he` flow, `tools/gpu_abl.sh`, `tools/gpu_abltab.sh`; difference to the same seed of the baseline, 7,430 ALMs; **the one-seed noise is about +-25 ALMs**, so differences below ~40 are not significant):
+
+| change | ALM | M10K | DSP | what it says |
+|---|---|---|---|---|
+| `NO_CUTS` (everything the v0.2 core cut: ISP L = 2, modifier volumes, YUV in the decoders, 888 packed, record cache) | **+1,411** | +23 | 0 | the cuts are worth 19 % of the GPU |
+| `YUV` = 3 (YUV conversion in the four texel decoders, 8 M10K of tables) | +543 | +12 | 0 | the biggest single feature that is cut (FMV colours) |
+| `L` = 2 (ISP two pixels a clock) | +526 | +2 | 0 | |
+| `MODVOL` = 1 (modifier volumes: ISP buffers, TA, walker) | +275 | +4 | 0 | shadows (SA2, JSR characters): cut |
+| `ISP_HOLD` (macro; the ISP reads the command buffer in place, +0.8 .. 6.4 % render clocks) | +75 (one seed; the documented -95 is not seen) | 0 | 0 | not a saving in this flow |
+| `TAF` = 0 (no TA input FIFO) | +67 (noise) | -2 | 0 | the FIFO's logic is small, its two M10K are all it costs |
+| `VFD` = 256 (read-out FIFO 256 deep, not 1024) | -12 | **-5** | 0 | the 1024-deep FIFO costs M10K, not ALMs |
+| no `TA_SPILL` | +6 (0) | 0 | 0 | the overflow pool is free in area |
+| `AUTOSORT` = 0 (translucent autosort) | -66 | **-14** | 0 | much cheaper than the 669 ALMs of the L = 4 design |
+| tie the shadow input of `tsp_shade` to 0 when `MODVOL` = 0 (experiment) | 0 | 0 | 0 | the dead shadow path is already pruned: nothing to gain |
+
+**What the TA and the TSP spend** (functions taken out, wrong results, area attribution only; `tools/gpu_ta_abl.py`, `tools/gpu_front_abl.py`):
+
+| function removed | ALM | DSP | |
+|---|---|---|---|
+| TA record **emit** (the 15-source beat multiplexer `eb` with the arithmetic that only feeds it: 25-bit differences, 9-bit colour differences, masks, bias, pixel clamps) | **-382** | 0 | the biggest single function of the TA (20 % of it) |
+| TA barrel shifter / normaliser shift (57-bit, 113-bit wide intermediate) | -170 | 0 | |
+| TA level constant K unit (`lm*`, `kbase*`, `ks*`, compare tree) | -106 | 0 | |
+| TA leading-zero count (`lsc`) | -54 | 0 | |
+| TA bounding-box clip compares (`kill_box`) | -31 | 0 | |
+| TA saturation / fixed-point limits (`fixv`) | -25 | 0 | |
+| TA serial divider output | -18 | 0 | (the divider's registers stay: counted as used) |
+| TSP front per-pixel mip level (`lod`, level clamp) | -130 | 0 | |
+| TSP front colour interpolation (8 channels, 27 x 27 products) | +24 (noise) | **-8** | DSP only |
+| TSP front table fog | +9 (noise) | -2 | |
+| ISP row skip taken out (`SKIP` = 0: no saved first sample of the row, 140 flip-flops) | -33 | 0 | costs 15-23 % of the render time (docs/gpu-perf.md section 5): not a saving |
+| write-back `wb_pix` | -29 | 0 | |
+| (the command buffer `cb` taken out of the ISP's inputs removes the ISP's whole setup cone: -745, not a measure of the buffer) | | | |
+
 
 ### 2.3 Closure and critical paths (16 seeds, 10.0 ns, harness)
 
-@@CLOSURE@@
+| flow (16 seeds, 10.0 ns) | ALM mean (range) | M10K / DSP | closed (setup, hold, pulse, all corners) | worst setup mean | worst hold |
+|---|---|---|---|---|---|
+| `he` (HIGH PERFORMANCE EFFORT, physical synthesis) `base_he` | 7,443 (7,430-7,477) | 146 / 52 | **12 of 16 (75 %)**: setup >= 0 in 15 (s12 -0.253), hold < 0 in 4 (-0.003 .. -0.010) | +0.73 ns | -0.010 |
+| `soc` (the SoC project's settings: BALANCED, AREA, no physical synthesis) `base_soc` | 7,176 (7,156-7,197) | 144 / 52 | **13 of 16 (81 %)**: setup >= 0 in all 16 (+0.05 .. +0.81), hold < 0 in 3 (-0.014 .. -0.029) | +0.41 ns | -0.029 |
+| the same as `he`, with the observation outputs kept (`base_obs`, 8 seeds) | 7,590 | 146 / 52 | 7 of 8 | +0.64 ns | -0.012 |
+
+The GPU alone closes 100 MHz with margin: the CPU campaign's bar (>= 25 %, final floor 10 %) is met several times over, so **at 100 MHz the closure is not what limits the GPU: the area is.** (The hold misses are a few picoseconds in the fast corner; `OPTIMIZE_HOLD_TIMING "ALL PATHS"` is on in `he`.)
+Where the critical paths are (`tools/gpu_pathblocks.py base_he`, paths within 1 ns of zero over 16 seeds, slow 0 C): **`gpu_ta` -> `gpu_ta` 76 of 83** (the worst path of 13 of the 16 seeds: the scratch RAM's read-out (`u_sra`, `PORT_B_WRITE_ENABLE_REG`, unregistered M10K output) -> the 27-bit pre-adder `pa` / `pb`),
+`tsp_front` 4 (texel cache `busy`), `isp_tile` 3 (`w_e` -> `re_q`, the row-end flag). In the `soc` flow the TA is again first (272 of 331 paths within 1 ns), then `tsp_front` (49) and `gpu_video` (10). Block by block alone (`tools/gpu_blocks.sh`, seed 1, he, registers at the ports):
+
+@@BLK@@
+
 
 ### 2.4 Performance of the reference (clocks, `tools/gpun_run.sh ref`, shipping parameters, Pocket video-memory timing, no CPU)
 
@@ -180,10 +224,17 @@ Legend for **use**: **A** = needed by the games that matter here (ChuChu Rocket,
 
 ## 4. Slices (log)
 
-| slice | what | ALM harness (16 seeds mean) | closure | exact vs golden | performance | status |
+**How to read the numbers.** The ALM figure of a whole-GPU fit has two noise terms: the seed (+-10 ALMs) and, larger, **the netlist** (a change in one block moves the packing of the others: the same unchanged `gpu_ta` is 1,953 ALMs in one netlist and 1,987 in the next).
+A slice smaller than ~50 ALMs is therefore invisible in the whole-GPU ALM mean; the deterministic measures are the block's own ALUTs and registers in the fit report (`tools/gpu_hier.py`) and the block fitted alone (`tools/gpu_fit.sh` with `GPU_TOP`). Every slice row gives both.
+
+| slice | what | block alone (harness, 8 seeds): ALM / regs / ALUT | whole GPU (`he`, 16 seeds): ALM / regs / closed | exact vs golden | performance | status |
 |---|---|---|---|---|---|---|
-| 0 | the reference in the harness (`base_he`) | 7,443 | 12 / 16 (75 %) | -- | section 2.4 | measured |
-| V1 | `gpu_fbread` rewritten (FIFO write without staging register, `avail` derived, beats-left counter instead of end address, no observation snapshot) | @@V1ALM@@ | @@V1CLO@@ | lock-step equal on every output every clock (`tools/gpun_vcmp.sh`) | @@V1PERF@@ | @@V1STAT@@ |
+| 0 | the reference (`base_he`, `vid_ref`) | gpu_video 581 / 1,132 / 793 | 7,443 / 11,142 / 12 of 16 | -- | section 2.4 | measured |
+| V1 | `gpu_fbread` rewritten (rtl/gpun/gpu_fbread.sv): FIFO written at the push (no 68-bit staging register), readable count derived from the count (no `avail` counter), beats-left counter instead of the end address (no 21-bit register, no 20-bit compare / subtract), line step as an 11-bit register, observation snapshot (`dbg_uf`) removed (port reads 0) | **548** (-33, -6 %) / **1,022** (-110) / 746 (-47); in the GPU: video 447 -> 435, ALUT -34, registers -81 | 7,482 (+39: the other blocks' packing, noise) / **11,054 (-88)** / 15 of 16 | **lock-step equal on every output on every clock**: `tools/gpun_vcmp.sh 40 80` = 6 parameter sets (POL, FD / URG, LONG, XSH) x 40 seeds x fast / slow memories, 480 runs, 0 mismatches (mutations of the beats-left compare and of the line counter are caught); `tools/gpun_cmp.sh`: 8 pictures, video memory after the TA and after the render byte-identical; video output hash of `g54` (374,078 pixels of two fields) identical | TA phase and render clocks **identical to the clock** on the 8 pictures | done, local commit |
+
+V1 is small on purpose (it is the slice that proved the method): the read-out was already tight. What it showed: the lock-step bench needs mid-run register writes and slow memories to catch differences (a registered `l_step` that the first version turned combinational
+changed the address one clock after a `FB_R_SIZE` write: caught by seed 13 of the matrix); Verilator accepted a signal driven from two `always_ff` blocks that Quartus rejects ("multiple constant drivers"): **every slice must pass a Quartus map before its bench result counts**
+(`tools/gpun_fits.sh`'s first step does).
 
 ## 5. STATUS AND NEXT
 

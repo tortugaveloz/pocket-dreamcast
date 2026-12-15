@@ -32,34 +32,43 @@ def match(s, k):
 rest = src[j:]
 mi = re.match(r'\s*import\s+[\w:*]+\s*;', rest)
 if mi: j += mi.end(); rest = src[j:]
+mparams = []
 if rest.lstrip().startswith('#'):
     k = j + rest.index('(')
-    k = match(src, k) + 1
+    k2 = match(src, k)
+    for pd in re.split(r',(?=\s*parameter)', src[k+1:k2]):
+        pm = re.match(r'\s*parameter\s+(?:int|bit|logic|integer|real)?\s*(?:\[[^\]]*\])?\s*(\w+)\s*=\s*(.*)', ' '.join(pd.split()))
+        if pm: mparams.append((pm.group(1), pm.group(2).strip()))
+    k = k2 + 1
     j = k
 p0 = src.index('(', j); p1 = match(src, p0)
 hdr = src[p0+1:p1]
 ports = []
 for decl in re.split(r',(?=\s*(?:input|output))', hdr):
     decl = ' '.join(decl.split())
-    mm = re.match(r'(input|output)\s+(?:logic|wire|reg)?\s*(\[[^\]]*\])?\s*(.*)', decl)
+    mm = re.match(r'(input|output)\s+(?:logic|wire|reg)?\s*(?:signed\s+)?(\[[^\]]*\])?\s*(.*)', decl)
     if mm:
         for nm in mm.group(3).split(','):
             nm = nm.strip()
-            if nm: ports.append((mm.group(1), mm.group(2) or '', nm))
+            if nm:
+                dm = re.match(r'(\w+)\s*((?:\[[^\]]*\]\s*)*)$', nm)
+                ports.append((mm.group(1), mm.group(2) or '', dm.group(1), dm.group(2).strip()))
 dports = [p for p in ports if p[2] in drop and p[0] == 'output']
 ports = [p for p in ports if not (p[2] in drop and p[0] == 'output')]
-o = ['module %s (' % wname]
-o.append('  input logic clk' + ''.join(',\n  %s logic %s %s' % (d, w, n) for d, w, n in ports if n != 'clk') + ');')
-for d, w, n in ports:
-    if n != 'clk': o.append('  logic %s r_%s;' % (w, n))
+ov = dict(x.split('=', 1) for x in params)
+wp = ('#(' + ', '.join('parameter %s = %s' % (n, ov.get(n, d)) for n, d in mparams) + ') ') if mparams else ''
+o = ['module %s %s(' % (wname, wp)]
+o.append('  input logic clk' + ''.join(',\n  %s logic %s %s %s' % (d, w, n, a) for d, w, n, a in ports if n != 'clk') + ');')
+for d, w, n, a in ports:
+    if n != 'clk': o.append('  logic %s r_%s %s;' % (w, n, a))
 o.append('  always_ff @(posedge clk) begin')
-for d, w, n in ports:
+for d, w, n, a in ports:
     if n == 'clk': continue
     if d == 'input': o.append('    r_%s <= %s;' % (n, n))
     else: o.append('    %s <= r_%s;' % (n, n))
 o.append('  end')
-conn = ', '.join(['.clk(clk)' if n == 'clk' else '.%s(r_%s)' % (n, n) for d, w, n in ports] + ['.%s()' % n for d, w, n in dports])
-pp = ('#(' + ', '.join('.%s(%s)' % tuple(x.split('=', 1)) for x in params) + ') ') if params else ''
+conn = ', '.join(['.clk(clk)' if n == 'clk' else '.%s(r_%s)' % (n, n) for d, w, n, a in ports] + ['.%s()' % n for d, w, n, a in dports])
+pp = ('#(' + ', '.join('.%s(%s)' % (n, n) for n, d in mparams) + ') ') if mparams else ''
 o.append('  %s %su (%s);' % (mod, pp, conn))
 o.append('endmodule')
 open(out, 'w').write('\n'.join(o) + '\n')
