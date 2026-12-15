@@ -9,6 +9,8 @@ ns = {}; exec(src, ns); ISS = ns['ISS']; Halt = ns['Halt']
 tb, step, s0, s1 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
 N = int(sys.argv[5]) if len(sys.argv) > 5 and not sys.argv[5].startswith('+') else 3000
 extra = [a for a in sys.argv[5:] if a.startswith('+')]
+SLOTSER = [False]
+if step == 25: step = 23; SLOTSER[0] = True       # step 25 = step 23 + serializing instructions (CLRS / SETS: SR.S written at M4, the instructions behind are squashed and refetched) in delay slots
 BASE = 0x400000
 PRLIM = [13]
 def gen(R, n, step, pool12=False):
@@ -66,6 +68,7 @@ def gen7(R, n, step):
         for i in range(4): items += basereset(i)
     def slot():
         if EXMODE[0] == 2 and R.random() < 0.35: return [('w', 0x0001)]               # an illegal instruction in a delay slot (slot illegal exception)
+        if SLOTSER[0] and R.random() < 0.3: return [('w', R.choice([0x0048, 0x0058]))]   # CLRS / SETS in the slot: serializing (the refetch behind the slot must go where the branch goes)
         if step >= 24 and not os.environ.get('BU2_NOMACSLOT') and R.random() < 0.2: return [('w', R.choice([0x000F, 0x400F]) | (8 + R.randrange(4)) << 8 | (8 + R.randrange(4)) << 4)]      # MAC.L / MAC.W @Rm+,@Rn+ (bases) in the slot
         if (step >= 23 or os.environ.get('BU2_SLOTLD')) and os.environ.get('BU2_SLOTLD', '1') != '0' and R.random() < 0.3: return [('w', R.choice([0x6002, 0x6001, 0x6000] if os.environ.get('BU2_SLOTLD') == '2' else [0x6002, 0x6006, 0x6001, 0x6000]) | R.randrange(8) << 8 | (8 + R.randrange(4)) << 4)]      # a load (pointer update: two micro-ops) in the slot (experiment)
         return alu(1)
@@ -215,7 +218,7 @@ def gen7(R, n, step):
         out = basereset(bm - 8) + basereset(bn - 8) + [('w', 0x7000 | (bm if first else bn) << 8 | odd)]
         return out + [('w', (0x400F if mw else 0x000F) | bn << 8 | bm << 4)] + [('w', 0x001A | R.randrange(8) << 8), ('w', 0x000A | R.randrange(8) << 8)] + basereset(bm - 8) + basereset(bn - 8)
     while sum(1 for it in items if it[0] != 'lab') < n:
-        k = R.choice(os.environ['BU2_KINDS'].split(',') if os.environ.get('BU2_KINDS') else ['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['mac2'] * 4 if step >= 21 else []) + (['macc'] * 6 + ['macsat'] * 4 + (['macadr'] * 2 if EXMODE[0] == 0 else []) if step >= 24 else []) + (['ill'] * 3 + ['adr'] * 3 if step >= 20 and EXMODE[0] == 0 else []) + (['trapa'] * 3 if step >= 20 and EXMODE[0] == 1 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall', 'braf', 'bsrf'])
+        k = R.choice(os.environ['BU2_KINDS'].split(',') if os.environ.get('BU2_KINDS') else ['alu'] * 6 + (['st'] * 4 if step >= 8 else []) + (['ld'] * 4 if step >= 9 else []) + (['pc'] * 3 if step >= 10 else []) + (['mod'] * 4 + ['reset'] if step >= 11 else []) + (['sys'] * 4 if step >= 12 else []) + (['mac'] * 6 if step >= 13 else []) + (['div'] * 5 if step >= 15 else []) + (['rmw'] * 4 if step >= 16 else []) + (['mac2'] * 4 if step >= 21 else []) + (['macc'] * 6 + ['macsat'] * 4 + (['macadr'] * 2 if EXMODE[0] == 0 else []) if step >= 24 else []) + (['ill'] * 3 + ['adr'] * 3 if step >= 20 and EXMODE[0] == 0 else []) + (['trapa'] * 3 if step >= 20 and EXMODE[0] == 1 else []) + (['cop'] * 3 if step >= 17 else []) + (['sys2'] * 4 if step >= 18 else []) + (['pops'] * 4 if SLOTSER[0] else []) + (['sr'] * 5 if step >= 19 else []) + ['fwd', 'fwdd', 'bra', 'sub', 'loop', 'jmp', 'call', 'jcall', 'braf', 'bsrf'])
         if k == 'alu': items += alu(R.randrange(1, 6))
         elif k == 'st': items += storeop()
         elif k == 'ld': items += loadop()
@@ -236,6 +239,8 @@ def gen7(R, n, step):
         elif k == 'sys2': items += sys2op()
         elif k == 'sr': items += srop()
         elif k == 'reset': items += basereset(R.randrange(4))
+        elif k == 'pops':      # a chain of pointer-update loads through one base register (an interrupt epilogue: MOV.L @R15+,Rn many times in a row; the data cache fills a new line in the middle)
+            bn = R.randrange(4); items += basereset(bn) + [('w', 0x6006 | R.randrange(8) << 8 | (8 + bn) << 4) for _ in range(R.randrange(6, 15))]
         elif k == 'fwd':
             L = lab(); items += cmpop() + [('br', R.choice([0x8900, 0x8B00]), L, 'cc')] + alu(R.randrange(1, 5)) + [('lab', L)]
         elif k == 'fwdd':

@@ -16,6 +16,7 @@ module bu2_tflag
   input  logic [31:0] m4_sd,                                      // the store data of the micro-op in M4 (FPSCR written by a magic store: the SZ bit)
   output logic        fsz, fser,                                     // FPSCR.SZ as the decoder needs it (FMOV with SZ = 1: two micro-ops); written by FPSCR stores (class 21) and FSCHG (class 22) at the end of M4, serializing
   output logic        rbk, md, fd, bl, s_o, output logic [3:0] imask, output logic [31:0] sr_img,   // SR bits: rbk = MD & RB
+  input  logic        sl3,                                                // the micro-op in M3 is the last micro-op of a delay slot: its serialization is an event of the branch logic of RR (bu2_rr: ser_sl)
   input  logic        ser_dyn,                                            // a serializing micro-op found by its address (CCR write with OCI / ICI), in M3
   output logic        m4_ser, m3_ser,                                     // the micro-op in M4 serializes (SR write): the core squashes and refetches behind it
   input  logic        x_qs,                                       // Rn[31] of DIV1 (registered at RR)
@@ -47,7 +48,7 @@ module bu2_tflag
     wfp1 <= m1_ts[21]; wfs1 <= m1_ts[22]; wsr1 <= m1_ts[15]; wcs1 <= m1_ts[16]; wss1 <= m1_ts[17]; tk1 <= m1_ts[19]; m1_ser <= x_ts[18]; ser1 <= m1_ser;
     if (rstv[1]) begin wfp2 <= 1'b0; wfp3 <= 1'b0; wfs2 <= 1'b0; wfs3 <= 1'b0; end else begin wfp2 <= wfp1 & m2_wt; wfp3 <= wfp2; wfs2 <= wfs1 & m2_wt; wfs3 <= wfs2; end
     if (rstv[1]) begin wsr2 <= 1'b0; wsr3 <= 1'b0; wcs2 <= 1'b0; wcs3 <= 1'b0; wss2 <= 1'b0; wss3 <= 1'b0; tk2 <= 1'b0; tk3 <= 1'b0; ser2 <= 1'b0; ser3 <= 1'b0; end
-    else begin wsr2 <= wsr1 & m2_wt; wsr3 <= wsr2; wcs2 <= wcs1 & m2_wt; wcs3 <= wcs2; wss2 <= wss1 & m2_wt; wss3 <= wss2; tk2 <= tk1 & m2_wt; tk3 <= tk2; ser2 <= ser1; ser3 <= ser2 | ser_dyn; end
+    else begin wsr2 <= wsr1 & m2_wt; wsr3 <= wsr2; wcs2 <= wcs1 & m2_wt; wcs3 <= wcs2; wss2 <= wss1 & m2_wt; wss3 <= wss2; tk2 <= tk1 & m2_wt; tk3 <= tk2; ser2 <= ser1; ser3 <= (ser2 & ~sl3) | ser_dyn; end
     r_rbk <= rstv[1] ? 1'b0 : (md_n & rb_n);
     if (exc_set) begin r_md <= 1'b1; r_rb <= 1'b1; r_bl <= 1'b1; end
     if (rstv[2]) begin r_md <= RESET_MD; r_rb <= RESET_RB; r_bl <= RESET_BL; r_fd <= 1'b0; r_im <= 4'hF; r_s <= 1'b0; r_fsz <= 1'b0; r_fser <= 1'b0; end
