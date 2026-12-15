@@ -108,8 +108,8 @@ module bu2_dc (
   logic eqh, eql, fh_q, fh2, sl_q, fkill, fm_q, fu_q, fu2; logic [3:0] slw;
   wire  wlt = ({1'b0, m2_addr[4:2]} < fl_nv);
   wire  wlf = wlt & ~m2_fps;                                    // (an FP store's data comes from the coprocessor: it cannot update the array: the line stays invalid)
-  wire  s_ln = m2_st & ~m2_cop & ~m2_us & eqh & eql & fl_busy;                  // a store (through the cache) to the line under fill
-  wire  s_la = m2_st & ~m2_cop & m2_us & eqh & eql & fl_busy;                   // a store through the uncached alias: the cache does not take it, memory does: it must not reach memory before the line has been read (fl_ast holds the write buffer)
+  wire  s_ln = m2_st & (~m2_cop | m2_fps) & ~m2_us & eqh & eql & fl_busy;                  // a store (through the cache) to the line under fill
+  wire  s_la = m2_st & (~m2_cop | m2_fps) & m2_us & eqh & eql & fl_busy;                   // a store through the uncached alias: the cache does not take it, memory does: it must not reach memory before the line has been read (fl_ast holds the write buffer)
   always_ff @(posedge clk) begin
     eqh <= (m1_addr_in[28:17] == fl_line[23:12]); eql <= (m1_addr_in[16:5] == fl_line[11:0]);
     fu_q <= s_ln & wlf & ~sq; fl_ast <= s_la & ~sq;
