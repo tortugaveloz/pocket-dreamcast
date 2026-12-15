@@ -17,6 +17,7 @@ module bu2_rr
   input  logic        sqr, sqv, sqb,                   // copies of sq for the redirect register and the redirect valid copies
   input  logic        sq,                         // a load missed (a one-clock pulse, register): state of the branch logic is cleared, RR does not issue in this clock
   input  logic [3:0]  sqp, sqx,                   // the kill window (registers): the pulse of the squash and the 4 clocks after it; the micro-ops behind the one that was squashed are dropped at the commit gates of M4 (nothing before M5 has an effect)
+  input  logic [3:0]  hold,                       // a line fill that a load waits for is running: the front end holds (the replayed load issues when its word is in the array)
   output logic        stall_q,
   output logic [8:0]  stall_c,                    // copies of stall_q (enables of the stages in front and of d_*, one copy per group of ~50-100 loads)
   // candidate (decode stage B)
@@ -91,22 +92,22 @@ module bu2_rr
   // every source is read from the register file (written at the end of M3): a consumer waits until its producer has been written. No bypass network (yet).
   logic rem_nz;                                           // rem_q != 0 as a register (no compare in the stall cone)
   wire  any_w = u_n6 | u_n5 | u_n4 | u_s5 | u_s4 | u_s3 | u_s2 | u_s1 | u_n2;
-  wire  stall_nx = stall_q ? rem_nz : any_w;        // (the wait flags are registers of stage C: the hazard compare was finished at its entry)
+  wire  stall_nx = stall_q ? (rem_nz | (hold[3] & d_v)) : (any_w | (hold[3] & u_v));        // (the wait flags are registers of stage C: the hazard compare was finished at its entry)
   (* keep *) wire [8:0] sc_d;                                // one private copy of the cone per stall copy (a shared cone puts its output far from some of its flops)
-  assign sc_d[0] = (stall_q ? rem_nz : (u_n2 | (u_n6 | u_n5) | (u_n4 | u_s5) | (u_s4 | u_s3 | u_s2 | u_s1))) | seq_nx;
-  assign sc_d[1] = (stall_q ? rem_nz : (u_n2 | (u_s1 | u_s2) | (u_s3 | u_s4) | (u_s5 | u_n4 | u_n5 | u_n6))) | seq_nx;
-  assign sc_d[2] = stall_q ? rem_nz : (u_n2 | (u_s2 | u_s3) | (u_s4 | u_s5) | (u_n4 | u_n5 | u_n6 | u_s1));
-  assign sc_d[3] = stall_q ? rem_nz : (u_n2 | (u_s3 | u_s4) | (u_s5 | u_n4) | (u_n5 | u_n6 | u_s1 | u_s2));
-  assign sc_d[4] = stall_q ? rem_nz : (u_n2 | (u_s4 | u_s5) | (u_n4 | u_n5) | (u_n6 | u_s1 | u_s2 | u_s3));
-  assign sc_d[5] = stall_q ? rem_nz : (u_n2 | (u_s5 | u_n4) | (u_n5 | u_n6) | (u_s1 | u_s2 | u_s3 | u_s4));
-  assign sc_d[6] = stall_q ? rem_nz : (u_n2 | (u_n4 | u_n5) | (u_n6 | u_s1) | (u_s2 | u_s3 | u_s4 | u_s5));
+  assign sc_d[0] = (stall_q ? (rem_nz | (hold[0] & d_v)) : ((hold[0] & u_v) | (u_n2 | (u_n6 | u_n5) | (u_n4 | u_s5) | (u_s4 | u_s3 | u_s2 | u_s1)))) | seq_nx;
+  assign sc_d[1] = (stall_q ? (rem_nz | (hold[0] & d_v)) : ((hold[0] & u_v) | (u_n2 | (u_s1 | u_s2) | (u_s3 | u_s4) | (u_s5 | u_n4 | u_n5 | u_n6)))) | seq_nx;
+  assign sc_d[2] = (stall_q ? (rem_nz | (hold[0] & d_v)) : ((hold[0] & u_v) | (u_n2 | (u_s2 | u_s3) | (u_s4 | u_s5) | (u_n4 | u_n5 | u_n6 | u_s1))));
+  assign sc_d[3] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2 | (u_s3 | u_s4) | (u_s5 | u_n4) | (u_n5 | u_n6 | u_s1 | u_s2))));
+  assign sc_d[4] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2 | (u_s4 | u_s5) | (u_n4 | u_n5) | (u_n6 | u_s1 | u_s2 | u_s3))));
+  assign sc_d[5] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2 | (u_s5 | u_n4) | (u_n5 | u_n6) | (u_s1 | u_s2 | u_s3 | u_s4))));
+  assign sc_d[6] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2 | (u_n4 | u_n5) | (u_n6 | u_s1) | (u_s2 | u_s3 | u_s4 | u_s5))));
   (* keep *) wire [3:0] sc_ds;
-  assign sc_ds[0] = stall_q ? rem_nz : (u_n2 | (u_n6 | u_s1) | (u_s2 | u_s3) | (u_s4 | u_s5 | u_n4 | u_n5));
-  assign sc_ds[1] = stall_q ? rem_nz : ((u_n2 | u_n5) | (u_s2 | u_s1) | (u_s3 | u_s4 | u_s5 | u_n4 | u_n6));
-  assign sc_ds[2] = stall_q ? rem_nz : ((u_s5 | u_n6) | (u_n2 | u_s3) | (u_s1 | u_s2 | u_s4 | u_n4 | u_n5));
-  assign sc_ds[3] = stall_q ? rem_nz : ((u_s4 | u_n5) | (u_s2 | u_s3) | (u_n2 | u_s1 | u_s5 | u_n4 | u_n6));
-  assign sc_d[8] = stall_q ? rem_nz : (u_n2 | (u_s2 | u_s1) | (u_n6 | u_s3) | (u_n5 | u_s4 | u_s5 | u_n4));      // (the private copy of sc[2] for the sequencer's own look at the stall: its decision is part of the cone)
-  assign sc_d[7] = stall_q ? rem_nz : (u_n2 | (u_n5 | u_n6) | (u_s1 | u_s2) | (u_s3 | u_s4 | u_s5 | u_n4));
+  assign sc_ds[0] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | (u_n2 | (u_n6 | u_s1) | (u_s2 | u_s3) | (u_s4 | u_s5 | u_n4 | u_n5))));
+  assign sc_ds[1] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | ((u_n2 | u_n5) | (u_s2 | u_s1) | (u_s3 | u_s4 | u_s5 | u_n4 | u_n6))));
+  assign sc_ds[2] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | ((u_s5 | u_n6) | (u_n2 | u_s3) | (u_s1 | u_s2 | u_s4 | u_n4 | u_n5))));
+  assign sc_ds[3] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | ((u_s4 | u_n5) | (u_s2 | u_s3) | (u_n2 | u_s1 | u_s5 | u_n4 | u_n6))));
+  assign sc_d[8] = (stall_q ? (rem_nz | (hold[3] & d_v)) : ((hold[3] & u_v) | (u_n2 | (u_s2 | u_s1) | (u_n6 | u_s3) | (u_n5 | u_s4 | u_s5 | u_n4))));      // (the private copy of sc[2] for the sequencer's own look at the stall: its decision is part of the cone)
+  assign sc_d[7] = (stall_q ? (rem_nz | (hold[3] & d_v)) : ((hold[3] & u_v) | (u_n2 | (u_n5 | u_n6) | (u_s1 | u_s2) | (u_s3 | u_s4 | u_s5 | u_n4))));
   always_ff @(posedge clk) begin
     if (rstv[0]) begin stall_q <= 1'b0; sc <= 9'b0; sc_s <= 4'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 6 clocks ends by itself before the refetched code arrives)
     else begin stall_q <= stall_nx; sc <= sc_d; sc_s <= sc_ds; rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_n6 ? 3'd5 : (u_n5 | u_s5) ? 3'd4 : (u_n4 | u_s4) ? 3'd3 : u_s3 ? 3'd2 : (u_s2 | u_n2) ? 3'd1 : 3'd0);

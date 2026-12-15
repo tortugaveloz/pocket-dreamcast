@@ -5,6 +5,7 @@ buffer; tools/run_fp.sh compares them (NaN patterns and denormal flushing are no
 import random, sys, struct
 seed = int(sys.argv[1]); out = sys.argv[2]; nops = int(sys.argv[3]) if len(sys.argv) > 3 else 60
 mix = sys.argv[4] if len(sys.argv) > 4 else ""     # "q": many quick operations (FMOV loads / stores / moves, FLDI, FNEG ...) between independent arithmetic: overlap of the FPU
+# "x": the pointers r8 / r9 / r10 start at word 7 of a cache line, so the 64-bit FMOV pairs (SZ = 1) at @r9 cross a line boundary (data cache fill of the next line, hit under fill)
 R = random.Random(seed)
 def rf():
     e = R.randint(118, 136)
@@ -34,7 +35,7 @@ if "i" in mix:                    # interrupts open, a handler that does nothing
     e("mov.l vbr_lit,r1"); e("ldc r1,vbr"); e("mov.l sr_lit,r1"); e("ldc r1,sr")
 e("bra Lcode"); e("nop")
 L.append("\t.align 2")
-L.append("spi: .long stack_top"); L.append("vbr_lit: .long vecbase" if "i" in mix else ""); L.append("sr_lit: .long 0x60000000"); L.append("fpscr_p1: .long 0x%08x" % (fpscr | 0x80000)); L.append("fpscr_fr: .long 0x%08x" % (fpscr | 0x200000)); L.append("fpbase: .long buf + 2048"); L.append(f"fpscr_v: .long 0x{fpscr:08x}"); L.append("fpdat: .long fpvals")
+L.append("spi: .long stack_top"); L.append("vbr_lit: .long vecbase" if "i" in mix else ""); L.append("sr_lit: .long 0x60000000"); L.append("fpscr_p1: .long 0x%08x" % (fpscr | 0x80000)); L.append("fpscr_fr: .long 0x%08x" % (fpscr | 0x200000)); L.append("fpbase: .long buf + %d" % (2048 + (28 if "x" in mix else 0))); L.append(f"fpscr_v: .long 0x{fpscr:08x}"); L.append("fpdat: .long fpvals")
 for r in range(0, 15):
     if r in (8, 9, 10, 15): continue
     L.append(f"i{r}: .long 0x{R.getrandbits(32):08x}")

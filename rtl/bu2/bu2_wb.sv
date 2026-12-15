@@ -5,12 +5,13 @@ module bu2_wb (
   input  logic        clk, rst,
   input  logic        push, input logic [31:0] p_addr, p_data, input logic [1:0] p_size,       // a store of M4 (the caller has checked `full`)
   output logic        full, empty, full_nx,
+  input  logic        wr_hold,                                    // the output waits (a store through the uncached alias must not overtake the read of the line a fill is reading)
   output logic        wr_req, output logic [31:0] wr_addr, wr_data, output logic [1:0] wr_size, input logic wr_ready
 );
   logic [31:0] ea [0:3]; logic [31:0] ed [0:3]; logic [1:0] es [0:3];
   logic [3:0] ev, wph, rph; (* dont_merge, preserve *) logic [3:0] rph_a, rph_d; logic [2:0] cnt;      // (private copies of the read pointer for the address and the data multiplexers: 66 loads on one net were a worst-path family)
   wire  pop = wr_req & wr_ready;
-  assign wr_req  = ~empty;
+  assign wr_req  = ~empty & ~wr_hold;
   always_comb begin
     wr_addr = '0; wr_data = '0; wr_size = '0;
     for (int k = 0; k < 4; k++) begin wr_addr |= {32{rph_a[k]}} & ea[k]; wr_data |= {32{rph_d[k]}} & ed[k]; wr_size |= {2{rph[k]}} & es[k]; end

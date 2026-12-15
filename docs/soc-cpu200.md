@@ -415,7 +415,7 @@ Verification state: `bu2_regress.sh 12 1` 34 / 34 (+ step 25, 160 seeds x 4 late
 an FP store / FP load on a line that is being filled).  Experiments: with the hit under fill switched off (`fh_q = 0`) the program passes, with the hold off (`BU2_NOHOLD`), the store update off (`wlf = 0`) it still fails, so the fault is a load that hits under fill; the failing program runs with SZ = 1
 (`fschg` before it: `fmov.s` moves a pair of words, two micro-operations, here across the line boundary 0x5010fc / 0x501100): the first micro-op of the pair hits under fill, the second misses (next line, the fill FSM is busy), the instruction is replayed from its first micro-op, whose command (LDFP / F_ST) has already gone through the
 command port once: the hit under fill makes this much more frequent (before, the first micro-op of a pair that missed was a miss itself).  To do: make the replay of a pair idempotent (drop the commands of the micro-ops already sent, or make a load that completes early wait for the pair), then rerun the mixes.
-Not measured: JSR / ChuChu, BIOS, closure of this RTL (a core-alone fit of an earlier state of it, `core_mp`, is in `study/bu2/core_mp_b*`).  Open.
+Not measured: JSR / ChuChu, BIOS, closure of this RTL (core-alone fit of an earlier state of it, `core_mp`, 16 seeds at 5.0 ns: **1 / 16 closed**, 13 worse than -0.1 (-0.58 .. +0.03), ALM 3,683, M10K 28; worst path `rr|br_q -> fill|wa_q`: the new write-register / count cones of `bu2_dfill` and the hold in the stall cones need restructuring before it can be kept; results in `study/bu2/core_mp_b*`).  Open.
 
 ### 12.4 What was not done in this session
 

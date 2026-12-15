@@ -71,7 +71,9 @@ module bu2_dc (
   output logic        st_v, st_cop, oc_ev, ev2, slp, m4_sl, m4_uc, output logic m1_st_o,
   output logic [31:0] st_addr, st_data, output logic [1:0] st_size,      // the store for the write path (write buffer): always, hit or not
   output logic        st_cmd, st_nowb, st_ldf, output logic [15:0] st_ir,   // the command port: the micro-op of M4 is a command (FOP / LDFP / STFP's command), without a write buffer entry (st_nowb), an LDFP (its data is the loaded word: valid when it hit); st_ir: the opcode of the command
-  output logic        m3_cmdonly, m3_cmd         // the micro-op of M3 will leave through the command port only / also through it
+  output logic        m3_cmdonly, m3_cmd,        // the micro-op of M3 will leave through the command port only / also through it
+  input  logic        fl_act, fl_busy, input logic [23:0] fl_line, input logic [3:0] fl_nv,   // fl_busy: a cached line fill is running   // hit under fill: a cached line fill is running (its line address {tag, index}), fl_nv words of it are in the array
+  output logic        fh_o, fl_dirty, fl_ast                       // the load in M4 hit a word of the line under fill (it is not a miss)
 );
   // ---- X: the RAM index (bits 13:2) from small adders next to the RAM blocks they drive (4 lanes + tags), registered at the end of X
   (* dont_merge, preserve *) logic [4:0][13:0] ix;
@@ -94,9 +96,31 @@ module bu2_dc (
   wire v_t = tq[15] & (tq[16] == ep_d);
   wire v_ld = m3_uc ? m3_tm : v_t;
   assign hp_d[0] = {(tq[14] == ta[14]) & (tq[1:0] == ta[1:0]), (tq[13:11] == ta[13:11]), (tq[10:8] == ta[10:8]), (tq[7:5] == ta[7:5]), (tq[4:2] == ta[4:2]), v_t & ~m3_us};
-  assign hp_d[1] = {(ta[14] == tq[14]) & (ta[1:0] == tq[1:0]), (ta[13:11] == tq[13:11]), (ta[10:8] == tq[10:8]), (ta[7:5] == tq[7:5]), (ta[4:2] == tq[4:2]), v_ld};
+  assign hp_d[1] = {(ta[14] == tq[14]) & (ta[1:0] == tq[1:0]), (ta[13:11] == tq[13:11]), (ta[10:8] == tq[10:8]), (ta[7:5] == tq[7:5]), (ta[4:2] == tq[4:2]), v_ld & ~fm_q};
   always_ff @(posedge clk) for (int k = 0; k < 2; k++) hp[k] <= hp_d[k];
   wire hit_l = &hp[1], hit_s = &hp[0];
+  // ---- hit under fill: the load whose line is being filled and whose word is already in the array hits before the tag is valid. The line compare is made in M1 / M2 from the address register
+  //      (two registered halves), the word compare with the count of words in the array (3 clocks late: the array was written before the load read it); a store to the line (seen in M2: sl_q, the one
+  //      ahead of the load; fkill: the ones before) kills it for the rest of the fill (the data read from memory may be older than the store)
+  //      A store to the line under fill: when its word is already in the array (the fill does not write it again) the store updates the array itself (fu: the array write of a store hit, whatever the tag says), the data
+  //      read from memory cannot be older than the store for that word; for a word still to come the fill may overwrite the store's value with an older memory word: the line stays invalid (fl_dirty to the fill FSM)
+  //      and the hit under fill is off (fkill).  Loads of the line within four clocks of any store to it miss (fm_q: the store's array write is not yet visible to them).
+  logic eqh, eql, fh_q, fh2, sl_q, fkill, fm_q, fu_q, fu2; logic [3:0] slw;
+  wire  wlt = ({1'b0, m2_addr[4:2]} < fl_nv);
+  wire  wlf = wlt & ~m2_fps;                                    // (an FP store's data comes from the coprocessor: it cannot update the array: the line stays invalid)
+  wire  s_ln = m2_st & (~m2_cop | m2_fps) & ~m2_us & eqh & eql & fl_busy;                  // a store (through the cache) to the line under fill
+  wire  s_la = m2_st & (~m2_cop | m2_fps) & m2_us & eqh & eql & fl_busy;                   // a store through the uncached alias: the cache does not take it, memory does: it must not reach memory before the line has been read (fl_ast holds the write buffer)
+  always_ff @(posedge clk) begin
+    eqh <= (m1_addr_in[28:17] == fl_line[23:12]); eql <= (m1_addr_in[16:5] == fl_line[11:0]);
+    fu_q <= s_ln & wlf & ~sq; fl_ast <= s_la & ~sq;
+    fu2  <= fu_q;
+    sl_q <= s_ln & ~wlf & ~sq;
+    fkill <= (fkill | sl_q) & fl_act;
+    slw <= {slw[2:0], s_ln};
+    fm_q <= (s_ln | (|slw)) & m2_ld & eqh & eql;
+    fh_q <= fl_act & m2_ld & ~m2_uc & eqh & eql & wlt & ~sl_q & ~fkill;
+    fh2 <= fh_q;
+  end  assign fh_o = fh2; assign fl_dirty = sl_q;
   logic [1:0] sa_q; logic se8_q, se24_q, sew_q, sed_q, sesg_q, spass_q; logic [3:0] sg_q, sg8_q, sg16_q;
   logic [3:0] wbe_q, wbe4, stw_q, stp_q, stp3_q; logic stb_q;
   always_ff @(posedge clk) begin
@@ -123,7 +147,7 @@ module bu2_dc (
     endcase
     for (int j = 0; j < 4; j++) stp_q[j] <= m2_st & ~m2_cop & (m2_sz == 2'd2 ? 1'b1 : (m2_sz == 2'd1 ? (m2_addr[1] ? (j >= 2) : (j < 2)) : (m2_addr[1:0] == j[1:0])));      // lanes the store of M2 writes (registered for M3)
     stp3_q <= stp_q & {4{~sq & ~m3_aa}};
-    for (int j = 0; j < 4; j++) stw_q[j] <= stp3_q[j] & hit_s & ~sq & ~wb_full & ~fv4;       // the store (in M4: committed) hits: it writes lane j in M5 (a register); the tag compare is in two registered steps
+    for (int j = 0; j < 4; j++) stw_q[j] <= stp3_q[j] & (hit_s | fu2) & ~sq & ~wb_full & ~fv4;       // the store (in M4: committed) hits: it writes lane j in M5 (a register); the tag compare is in two registered steps
     // cache maintenance (OCBI / OCBP): when the line of the index is valid (tq[15], in M3) the micro-op raises an event in M4 (replay of itself, like a store that finds the write buffer full) and asks the
     // fill FSM to invalidate the tag of its index (no compare: a write-through cache holds no dirty data, dropping another line is harmless). The replay finds the entry invalid and passes. When the FSM is busy
     // the request is not accepted and the micro-op replays again, like a load that misses.
@@ -150,7 +174,7 @@ module bu2_dc (
   wire ae = (m1_a2 & (m1_addr_in[1:0] != 2'd0)) | (m1_a1 & m1_addr_in[0]) | (m1_af & (m1_addr_in[1:0] != 2'd0)) | (m1_au & ~md & a31 & ~sqa);
   assign ae_r = ae & m1_ld; assign ae_w = ae & m1_st;
   // ---- M1: array read (address registers fed by ix), M2: the M10K output registers hold the word and the tag during M3
-  (* dont_merge, preserve *) logic [1:0] ldc; always_ff @(posedge clk) ldc <= {2{m3_ld & ~sq}};
+  (* dont_merge, preserve *) logic [1:0] ldc; always_ff @(posedge clk) ldc <= {2{m3_ld & ~sq & ~fh_q}};
   assign m3_missc = {ldc[1] & ~hit_l & ~sq, ldc[1] & ~hit_l & ~sq, ldc[0] & ~hit_l & ~sq};        // (~sq: the load of M3 in the clock of the event was registered into ldc before the window was known)       // (M4) the load in M4 missed: [0] the squash registers [3:0] and the debug trace, [1] the rest
   assign m3_miss = m3_missc[0];                              // the load in M4 missed (two registers)
   assign m4_hw = (m4_sz == 2'd1); assign m4_ldmiss = m3_miss; assign hit_o = hit_l; assign ldc_o = ldc;
