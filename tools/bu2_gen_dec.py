@@ -389,7 +389,7 @@ FPSEQ = {}      # class -> {sz: [micro-ops 2 ..]}
 def SZOP(src, dep=1): return U(ub=1, rb=src, wt=1, xc=['lt1', 'lt3'], ts=[21, 19], dep=dep)       # (result = operand b: the data of FPSCR for tflag class 21)
 FPSEQ['ldsl'] = {z: [KD(), ADDP("fpn", 4)] for z in (0, 1)}
 FPSEQ['ldslf'] = {z: [KD(), SZOP("5'd28"), dict(ADDP("fpn", 4), ts=[18])] for z in (0, 1)}
-FPSEQ['ldsf'] = {z: [SZOP("fpn")] for z in (0, 1)}
+FPSEQ['ldsf'] = {z: [dict(SZOP("fpn"), ts=[21, 19, 18])] for z in (0, 1)}       # LDS Rm,FPSCR serializes like FSCHG (class 18): the instructions behind it were decoded with the old SZ (an FMOV right behind it moved 8 bytes instead of 4: docs/soc-cpu200.md 4.3)
 FPSEQ['fsch'] = {z: [U(wt=1, ts=[22, 18, 19])] for z in (0, 1)}
 FPSEQ['stsl'] = {z: [U(st=1, ua=1, ra="fpn", uc=1, rc="5'd28", sz=2, bimm=1, imm="32'hFFFFFFFC", xc=['add', 'bimm'], dep=1), ADDP("fpn", -4)] for z in (0, 1)}
 def CHK(dep=1): return U(ua=1, ra="5'd28", bimm=1, imm="32'd0", xc=['bimm', 'fpc'], dep=dep)       # faults (FPU exception) when bit 1 of 28 is set

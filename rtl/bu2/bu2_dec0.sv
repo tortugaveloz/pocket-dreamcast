@@ -1637,7 +1637,7 @@ module bu2_fsdec import bu2_pkg::*; (input logic [15:0] u_fir, input logic rbk, 
       5'd1: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
       5'd2: begin ra = 5'd0; rb = 5'd28; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3); ts = (1 << 21) | (1 << 19); end
       5'd3: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = (1 << 18); end
-      5'd4: begin ra = 5'd0; rb = fpn; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3); ts = (1 << 21) | (1 << 19); end
+      5'd4: begin ra = 5'd0; rb = fpn; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = (1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3); ts = (1 << 21) | (1 << 19) | (1 << 18); end
       5'd5: begin ra = 5'd0; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b0; imm = 32'd0; xc = '0; ts = (1 << 22) | (1 << 18) | (1 << 19); end
       5'd6: begin ra = fpn; rb = 5'd0; rc = 5'd28; fi = 5'd0; sz = 2'd2; bimm = 1'b1; imm = 32'hFFFFFFFC; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
       5'd7: begin ra = fpn; rb = 5'd0; rc = 5'd0; fi = 5'd0; sz = 2'd0; bimm = 1'b1; imm = 32'd4294967292; xc = (1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM); ts = '0; end
