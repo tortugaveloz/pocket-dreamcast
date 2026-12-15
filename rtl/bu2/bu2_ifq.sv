@@ -8,7 +8,8 @@
 // change of the line part: `inc_ok`). Not here (added with the core): uncached fetch (P2), ICE, ICI, address errors.
 module bu2_ifq #(
   parameter int ISETB = 8,                      // 2^ISETB lines of 32 bytes
-  parameter logic [31:0] RESET_PC = 32'hA0000000   // 8-byte aligned
+  parameter logic [31:0] RESET_PC = 32'hA0000000,  // 8-byte aligned
+  parameter bit SNOOP = 1'b1                    // store snoop: a copy of the tag RAM read at the address of the stores (1 M10K) and an invalidation write
 ) (
   input  logic        clk,
   input  logic        rst,
@@ -21,6 +22,7 @@ module bu2_ifq #(
   input  logic        dq_pop,                   // the consumer takes dq_* this clock (from a register)
   input  logic        bt_we, bt_v, input logic [2:0] bt_kind, input logic [31:1] bt_pc, bt_tgt,   // bt_kind = {call, ret, indirect}
   input  logic        ptq_pop, output logic [30:0] ptq_hd,   // predicted indirect targets (in program order): the core pops one when the slot of a predicted indirect branch issues (a registered signal)   // training of the branch target buffer: the pc of the last micro-op of a taken segment (the delay slot, or the branch itself) and the target; bt_v = 0 invalidates
+  input  logic        sn_v, input logic [23:0] sn_a,   // store snoop (registers of the wrapper): a write to the bus (byte address bits 28:5): the instruction line it hits is invalidated (the SH-4 never fetches that far ahead of a copy loop; this core does)
   input  logic        ep_i, ic_flip,         // the epoch of the instruction cache (a line whose epoch differs is invalid: CCR.ICI / oc_inv flips it); a flip starts the sweep of the stale lines
   output logic        isw_busy,              // the sweep is pending or running (a second flip waits)
   output logic        rd_req,
@@ -63,6 +65,7 @@ module bu2_ifq #(
   end
   logic [63:0] dq_data; logic [TW-1:0] tq;
   logic wdq_v; logic [ISETB+1:0] wdq_a; logic [63:0] wdq_d;
+  logic        inv_go_w;
   logic        wd_v, wt_v; logic [ISETB+1:0] wd_a; logic [ISETB-1:0] wt_a; logic [TW-1:0] wt_d; logic [63:0] wd_d;
   (* keep *) logic [ISETB-1:0] npc_lnr; (* keep *) logic [1:0] npc_wr; (* keep *) logic [ISETB-1:0] npc_lnt;      // private copies of the next-address cone for the RAM address registers
   always_comb begin
@@ -245,11 +248,41 @@ module bu2_ifq #(
     else if (sw_en) begin sw_a <= sw_a + 1'b1; if (&sw_a) sw_act <= 1'b0; end
   end
   assign isw_busy = sw_act | ic_flip;
+  // ---- store snoop (docs/soc-cpu200.md 4.1): a line filled by the run-ahead of the fetch (the fall-through of a loop, before the branch target buffer knows the loop) holds the RAM as it was; the code that is
+  //      stored there later (a boot ROM copying itself to RAM, a loader) is never fetched from the RAM then. The SH-4 fetches no line that far ahead of the pc, so software does not invalidate. Every write that leaves
+  //      the wrapper reads the tag copy `tq2` (address = registers of the wrapper, 2 clocks), compares (3 clocks after the write), and a hit writes an invalid tag (a pending register, the tag write port when free).
+  //      A fill in flight (or whose tag lands in the next clocks) for the stored line is made invalid too (`fdirty`, and the pending invalidation behind it).
+  logic        inv_v; logic [ISETB-1:0] inv_a; logic fdirty;
+  generate if (SNOOP) begin : g_snoop
+    logic [TW-1:0] tq2;
+    bu2_ram #(.AW(ISETB), .DW(TW), .OREG(1)) u_t2 (.clk, .we(wt_v), .wa(wt_a), .wd(wt_d), .ra(sn_a[ISETB-1:0]), .q(tq2));
+    logic        sv1, sv2; logic [ISETB-1:0] si1, si2; logic [TW-3:0] stg1, stg2; logic wtq1, wtq2;
+    always_ff @(posedge clk) begin
+      sv1 <= sn_v & ~rstv[3]; sv2 <= sv1 & ~rstv[3]; si1 <= sn_a[ISETB-1:0]; si2 <= si1; stg1 <= sn_a[23:ISETB]; stg2 <= stg1;
+      wtq1 <= wt_v; wtq2 <= wtq1;
+    end
+    wire fbusy = (st != S_RUN) | wt_v | wtq1 | wtq2;                                          // a fill is running or its tag is not yet readable
+    wire hit_t = sv2 & tq2[TW-2] & (tq2[TW-1] == ep_i) & (tq2[TW-3:0] == stg2);
+    logic hfe; always_ff @(posedge clk) hfe <= (si1 == maddr[ISETB+1:2]) & (stg1 == maddr[25:ISETB+2]);   // (the line of the fill in flight: compared one stage earlier, registered; maddr is stable during a fill)
+    wire hit_f = sv2 & fbusy & hfe;
+    wire inv_go = inv_v & ~(wd_v & rd_last) & ~sw_en;
+    assign inv_go_w = inv_go;
+    always_ff @(posedge clk) begin
+      if (rstv[3]) begin inv_v <= 1'b0; fdirty <= 1'b0; end
+      else begin
+        if (hit_t | hit_f) begin inv_v <= 1'b1; inv_a <= si2; end else if (inv_go) inv_v <= 1'b0;
+        if (st == S_RUN) fdirty <= 1'b0; else if (hit_f) fdirty <= 1'b1;
+      end
+    end
+  end else begin : g_nosnoop
+    assign inv_go_w = 1'b0;
+    always_comb begin inv_v = 1'b0; inv_a = '0; fdirty = 1'b0; end
+  end endgenerate
   // the tag RAM write port in registers next to the RAM (a mux in front of the M10K address pins was the worst path of the fits: kill_q -> maddr -> wt_a): the tag is written one clock behind the last beat
   always_ff @(posedge clk) begin
-    wt_v <= ((wd_v & rd_last) | sw_en) & ~rstv[3];
-    wt_a <= nf_q ? sw_a : mix;
-    wt_d <= nf_q ? {TW{1'b0}} : {ep_f, 1'b1, maddr[25:ISETB+2]};
+    wt_v <= ((wd_v & rd_last) | sw_en | inv_go_w) & ~rstv[3];
+    wt_a <= inv_go_w ? inv_a : nf_q ? sw_a : mix;
+    wt_d <= (inv_go_w | nf_q) ? {TW{1'b0}} : {ep_f, ~fdirty, maddr[25:ISETB+2]};
   end
   always_ff @(posedge clk) begin
     if (rstv[3]) begin st <= S_RUN; run_q <= 1'b1; ref_q <= 1'b0; rpend <= 1'b0; beat <= 2'd0; soft_q <= 1'b0; kill_q <= 1'b0; sw <= 1'b0; refx_q <= 1'b0; end
