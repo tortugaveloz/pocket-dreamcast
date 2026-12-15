@@ -261,14 +261,15 @@ module bu2_top #(
   // store queue storage: two queues of eight words, written by byte; a PREF copies the selected queue into a shift register that leaves as four beats
   logic [31:0] sq_m [0:15];
   wire [3:0] w_bem = f_bem;
-  wire [31:0] w_d32 = w_sfp ? sw_data : f_d32;                                       // (an FP store's data comes from the FPU)
+  wire [31:0] w_d32 = w_sfp ? sw_data : f_d32;
+  (* keep *) wire [31:0] w_d32_q = w_sfp ? sw_data : f_d32, w_d32_o = ~w_sfp ? f_d32 : sw_data;   // (an FP store's data comes from the FPU; a private cone for each of the two registers behind it)
   wire  sq_go = k_wr_req & f_sqw & ~sq_busy & (~w_sfp | sw_have);
   logic sqw_v; logic [15:0] sqw_sel; logic [3:0] sqw_be; logic [31:0] sqw_d;              // (the store queue word written one clock after the write is consumed)
-  always_ff @(posedge clk) begin sqw_v <= sq_go & ~rst_t; sqw_sel <= f_wsel; sqw_be <= w_bem; sqw_d <= w_d32; end
+  always_ff @(posedge clk) begin sqw_v <= sq_go & ~rst_t; sqw_sel <= f_wsel; sqw_be <= w_bem; sqw_d <= w_d32_q; end
   wire [10:0] w_oi = f_oi;
   logic ow_v; logic [10:0] ow_a; logic [3:0] ow_be; logic [31:0] ow_d;                  // (the RAM write one clock after the write is consumed: a read of the RAM waits for `wr_idle`, which is one clock later still)
   always_ff @(posedge clk) begin
-    ow_v <= c_wr_req & c_wr_ready & w_ora & ~w_pref & ~rst_t; ow_a <= w_oi; ow_be <= w_bem; ow_d <= w_d32;
+    ow_v <= c_wr_req & c_wr_ready & w_ora & ~w_pref & ~rst_t; ow_a <= w_oi; ow_be <= w_bem; ow_d <= w_d32_o;
     if (ow_v) begin
       if (ow_be[0]) ora_m0[ow_a] <= ow_d[7:0];   if (ow_be[1]) ora_m1[ow_a] <= ow_d[15:8];
       if (ow_be[2]) ora_m2[ow_a] <= ow_d[23:16]; if (ow_be[3]) ora_m3[ow_a] <= ow_d[31:24];
