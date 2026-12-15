@@ -393,3 +393,21 @@ Branch cpu200-bu, worktree ~/projects/pocket-dreamcast-cpu200bu, LOCAL commits o
  * `u_immg`: the merged immediate (`u_imm & u_bimm | u_tgt & u_pcimm`) is formed in the decoder's stage C (one LUT behind the G registers; bu2_fsdec gives imm = 0 when bimm = 0, so the FP steps need no gating) and RR just copies it (`d_immg`, `d_immi`): removes the `u_bimm / u_tgt / u_imm -> d_immg` family (8 of 32 seeds).  A first version that also muxed `fs_bimm` moved the problem to `fs_code -> u_immg` (6 of 16): do not put a decode of fs_code behind a mux.
  * FMA: the exponent bias is taken off in R5 (`ep5 = ep4 - 127 + carry`), so R2 is a plain two-operand add (`pa/pb -> ep`, 10 of 32 seeds); divsqrt: the range tests of the quotient exponent compare ex_r against shifted constants (no subtract in front: `ex_r -> gtB`, 4 of 32); widening of single results: the exponent classes 0 / 255 are registered a stage earlier (`rx2_e0`, `rx2_eF`: `rx2_res -> wide_r`).
 **Open:** mean worst slack of the whole design is still about -0.2 (1 - 2 of 16 seeds close including hold); area 6,727 - 6,770 ALM against the budget 6,643.
+
+**Session 9, whole-design series (flat flow, `tools/bu2_wfit.sh`, default hold option; mean = mean worst setup slack over the seeds; "close" = setup, hold and min pulse in all corners, `tools/bu2_closed.sh`).**  CPI table unchanged in every row (see above); ALM = fitter figure of the series.
+
+| series | seeds | what | mean | sd | close | ALM |
+|---|---|---|---|---|---|---|
+| w11 (session 8, hold ALL PATHS) | 1-32 | reference of the flow before this session | -0.27 | | 0 | 6,822 |
+| m1 | 1-32 | hold default + hold LUTs + immg + FMA bias + divsqrt + s2d class | -0.218 | 0.135 | 1 | 6,744 |
+| m2 | 1-32 | + FMA hidden bits via v1, rfport read address in 4 byte slices, multiplier gate in 4 copies | -0.189 | 0.143 | 2 | 6,830 (the 4 slices cost 86 ALM: 4 MLABs per port instead of 2) |
+| m3 | 1-32 | m2 + decoder stall in 4 copies + 3 copies of the slot valid | -0.219 | 0.177 | 0 | 6,918 (reverted: copies cost area and gave nothing) |
+| m4 | 1-32 | m2 with 2 half-word slices | -0.220 | 0.153 | 2 | 6,744 |
+| m5 | 1-32 | m4 without the `qc` copy of the FPU operand registers | -0.195 | 0.178 | **6** | 6,746 |
+| m5b | 33-64 | the same RTL, other seeds | -0.232 | 0.224 | 1 | 6,716 |
+| m6 | 1-32 | m5 without the register copies of the ALU results for the bypass (`res_sb/ob/hb/pb` are aliases now) | -0.207 | 0.139 | 2 | 6,717 |
+
+ * The spread between 32-seed sets of the SAME netlist is large (m5 6/32 against m5b 1/32; means -0.195 / -0.232): 64 seeds of the m5 netlist close in 7 (11 %), but no change of this session moved the mean by more than the noise of ~0.04.  **State at the end of the session: 5 - 10 % of the seeds close flat, the mean worst slack is about -0.2 (sd 0.15), ALM 6,717 (budget 6,643: 74 over).**
+ * Ablations to see what a structural change could be worth at most (functionally wrong netlists, timing only; 16 seeds): no enable on the decoder stages A / B (`sc[1]`, 1,317 loads): mean -0.133 against -0.22 (+0.09, 3/16 close in setup); NO stall enable anywhere (`stall_c = 0`): -0.201 (no gain).  So an elastic decoder is worth at most ~0.09 ns and the global stall is not the wall.
+ * Lessons: (1) every forced copy / fan-out limit made the mean WORSE (m3, MAX_FANOUT, 4-slice rfport: +86 ALM) and removing copies (qc, res_*b) never hurt: the copies of earlier sessions are not what holds the design together; (2) an inferred MLAB read port loses its inference if the address register is `preserve`d or if the address comes in as an unpacked array port: always check `quartus_map` for the 276038 "Inferred altdpram" lines and the register count (16,1xx): a silent fall-back to registers costs 4,000 flops; (3) a `//` comment appended to a generated line swallowed the rest of the line (`u_xc <= ...`): keep comments out of the middle of one-line blocks; (4) never `pkill -f` a pattern that also matches the calling shell, and never kill by name: kill by the work area's cwd (other agents run fits too).
+ * Remaining families (union of the 32-seed sets): `rr|sb -> opb`, `rr|m_r / wf_wd -> opb`, `dc lane q -> m4_r`, `u_if|rpc -> hw1`, `fma|g_ -> swv`, `dec|u_s -> rr|sc`, `br_iq -> t_ta`, `dq_irf -> m_FSCHG`, `fx_data` (cop), `g_sm -> msc|r_a`: each of 2 - 5 seeds of 32 with a worst path of -0.1 .. -0.5.
