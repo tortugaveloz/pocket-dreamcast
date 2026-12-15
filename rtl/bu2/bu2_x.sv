@@ -16,7 +16,7 @@ module bu2_x
   input  logic [31:0] sr_img,                     // SR (STC SR,Rn)
   input  logic [XCW-1:0] xc,
   output logic [31:0] res_s, res_o, res_h, res_p,
-  (* dont_merge, preserve *) output logic [31:0] res_sb, res_ob, res_hb, res_pb,         // copies of the result registers for the operand bypass (a private fan-out)
+  output logic [31:0] res_sb, res_ob, res_hb, res_pb,         // the result registers again for the operand bypass (no register copies any more: fewer cells, closer placement)
   output logic        t_c, o_ax31, o_bx31, o_a31, o_a0, alo1,
   output logic [3:0]  eqb, tstb, azb              // per byte: a == b, (a & b) == 0, a == 0
 );
@@ -45,7 +45,7 @@ module bu2_x
   end
   always_ff @(posedge clk) begin
     res_s <= sum[31:0];
-    res_o <= lg; res_h <= sh; res_p <= pm; res_sb <= sum[31:0]; res_ob <= lg; res_hb <= sh; res_pb <= pm;
+    res_o <= lg; res_h <= sh; res_p <= pm;
     t_c <= sum[32];
     o_ax31 <= ax[31]; o_bx31 <= bx[31];                        // (the overflow of the adder is formed in the T unit from these and res_s[31])
     o_a31 <= ao[31]; o_a0 <= ao[0];
@@ -56,4 +56,5 @@ module bu2_x
     end
     alo1 <= (ao[7:0] == 8'd1);
   end
+  assign res_sb = res_s; assign res_ob = res_o; assign res_hb = res_h; assign res_pb = res_p;
 endmodule
