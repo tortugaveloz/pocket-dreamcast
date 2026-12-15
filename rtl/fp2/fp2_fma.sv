@@ -183,7 +183,7 @@ module fp2_fma
   wire  [52:0] ll11 = {1'b0, lo11, 4'd0};
   wire  [52:0] sb11 = ss11;
   logic [27:0] lo_sum;
-  always_comb lo_sum = {1'b0, ll11[26:0]} + {1'b0, sb11[26:0]} + {27'd0, eff11};
+  always_comb lo_sum = {1'b0, ll11[26:1], eff11} + {1'b0, sb11[26:0]};     // (ll11[3:0] = 0: the carry-in of a subtraction goes into bit 0 of the operand: one two-operand adder, not a three-operand one)
   always_ff @(posedge clk) begin
     v12 <= v11 & ~rst; ch12 <= ch11; rm12 <= rm11; in12 <= in11; sl12 <= sl11; eff12 <= eff11; el12 <= el11;
     slo12 <= lo_sum[26:0]; c12 <= lo_sum[27]; llh12 <= ll11[52:27]; sbh12 <= sb11[52:27];
