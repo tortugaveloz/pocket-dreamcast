@@ -1,7 +1,7 @@
 #!/bin/bash
 # gpusoc_sweep.sh <tag> <maxjobs> <seed>... : the release fit (tools/nightly.env: macros, QSF_LINES, router options of tools/pocket_batch.sh, the CPU as the mapped
 #   netlist $CPU_VQM of tools/cpu_vqm.sh) of many seeds, at most <maxjobs> at once of this script's own, and fewer when the machine is full:
-#   the machine's cap is 10 distinct Quartus fits (work areas counted by the cwd of the quartus_* processes, not the processes), a launch also waits
+#   the machine's cap is 8 (MACHINE_MAX) distinct Quartus fits (work areas counted by the cwd of the quartus_* processes, not the processes), a launch also waits
 #   for free memory (MEM_MIN_GB, default 7 of "available") and disk (DISK_MIN_GB, default 45 free on $DC_SCRATCH).
 #   Per seed it appends a line to $OUT/summary.tsv:  seed ALM M10K DSP regs | setup hold pulse of the four corners (slow85 slow0 fast85 fast0) | worst of the 16 analyses | CLOSED / no
 #   A seed that closes keeps its output_files (rbf, sof, reports), logs and qsf in $KEEP/<tag>_s<seed>; every seed keeps sta.log, fit.summary, the reports' summaries in $OUT/seeds/s<seed>;
@@ -11,7 +11,7 @@
 cd "$(dirname "$0")/.." || exit 1
 T=$(pwd)
 . tools/env.sh
-set -a; . tools/nightly.env; set +a
+set -a; . ${FIT_ENV:-tools/nightly.env}; set +a      # FIT_ENV=<file>: another fit's macros / qsf lines (tools/soc200.env)
 tag=$1; maxj=$2; shift 2
 export DC_SCRATCH=${DC_SCRATCH:-/tmp/pocket-dreamcast/gpusoc_fit}
 OUT=${OUT:-$DC_SCRATCH/out_$tag}; KEEP=${KEEP:-/tmp/pocket-dreamcast/gpusoc_keep}
@@ -31,6 +31,7 @@ my_jobs() { pgrep -f "pocket_build.sh [0-9]+ $tag\$" | wc -l; }
 finish() {   # finish <seed>
   local k=$1 d=$DC_SCRATCH/pocket_${tag}_s$1/project s=$OUT/seeds/s$1
   mkdir -p $s
+  if [ -n "$ANALYZE" ]; then ( cd $d && $QUARTUS_BIN/quartus_sta -t $T/tools/soc200_ends.tcl > ends.log 2>&1; cp ends_*.txt full*_*.txt pairs.txt ends.log $s/ 2>/dev/null ); fi   # ANALYZE=1: per-domain slack and the worst endpoints (tools/soc200_ends.tcl) before the work area goes
   cp $d/sta.log $d/fit.log $d/syn.log $s/ 2>/dev/null
   cp $d/output_files/dreamcast.fit.summary $d/output_files/dreamcast.map.summary $d/output_files/dreamcast.sta.summary $s/ 2>/dev/null
   python3 - "$d" "$k" "$tag" >> $OUT/summary.tsv <<'EOF'
@@ -71,7 +72,7 @@ for k in "$@"; do
     [ -e $OUT/STOP ] && break 2
     mj=$(my_jobs); mf=$(machine_fits)
     avail=$(free -g | awk '/^Mem:/{print $7}'); disk=$(df -BG --output=avail $DC_SCRATCH | tail -1 | tr -dc 0-9)
-    if [ $mj -lt $maxj ] && [ $mf -lt 10 ] && [ $avail -ge $MEM_MIN_GB ] && [ $disk -ge $DISK_MIN_GB ]; then break; fi
+    if [ $mj -lt $maxj ] && [ $mf -lt ${MACHINE_MAX:-8} ] && [ $avail -ge $MEM_MIN_GB ] && [ $disk -ge $DISK_MIN_GB ]; then break; fi
     sleep 60
   done
   echo "$(date +%H:%M) launch s$k (mine $mj, machine $mf, avail ${avail}G, disk ${disk}G)" >> $OUT/log.txt
