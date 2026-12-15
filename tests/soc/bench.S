@@ -101,6 +101,26 @@ fib:    mov     #2,r0
         fmov    fr11,fr12
         dt      r5
         bf      2b
+#elif KERNEL == 6
+        /* 4000 loads that miss: a load of the next line (stride 32) whose address depends on the previous load (the array holds zeros: the loaded word is added to the pointer) */
+        LIT32   r4,ARR
+        LIT32   r7,4000
+1:      mov.l   @r4,r0
+        add     r0,r4
+        add     #32,r4
+        dt      r7
+        bf      1b
+#elif KERNEL == 7
+        /* 4000 loads that miss, each behind a store to another line and a PREF (a store queue burst) */
+        LIT32   r4,ARR
+        LIT32   r6,0xE0000000
+        LIT32   r7,4000
+1:      mov.l   r4,@r6
+        mov.l   @r4,r0
+        add     r0,r4
+        add     #32,r4
+        dt      r7
+        bf      1b
 #elif KERNEL == 5
         LIT32   r4,ARR
         LIT32   r5,0x9E3779B9

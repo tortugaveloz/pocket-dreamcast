@@ -81,6 +81,7 @@ module fp2_fpu #(
   output logic [31:0] fpscr_o,
   // status
   output logic        busy,
+  output logic        fpul_busy,      // FPUL may still change: a write is pending or in flight, an exclusive operation runs, an operation was issued in the last clocks
   output logic        tpend,
   output logic        t_we,
   output logic        t_val,
@@ -531,6 +532,7 @@ module fp2_fpu #(
   wire   bg_wr = st_ds & bg_v & (ds_ov | ds_hold) & ~bg_col;                     // = (st == S_DS) & bg_v & du_v (only in a clock without another write: bg_col)
   assign pw_v = ldw_v | qw_v | p_wr | bg_wr;
   assign pw_i = ldw_v ? ldw_i : qw_v ? qw_i : bg_wr ? bg_wi : p_wi;
+  assign fpul_busy = pend_u | xb | iss_r | go | go_r | fu_we | lds_v | fpul_wr;
   assign busy = xb | pend_nz | pend_u | go | go_r | (~oh[S_IDLE]) | iss_r | fq_v | ldw_v | qw_v | lds_v | wr_we | xw_we | fu_we | dw_v | dg_v | rx_v | rx2_v | vq_v;
 `ifdef VERILATOR
   // the calendar must have promised every write that happens, and nothing else may write in the same clock

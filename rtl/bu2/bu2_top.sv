@@ -198,7 +198,7 @@ module bu2_top #(
   assign i_rd_valid = rd_valid & rd_busy &  rd_own_i;
   assign i_rd_last  = rd_last;
   logic d_single_q, d_half_q;                                        // the data side request in flight: a single word, which half of the 64-bit beat
-  wire  q_iss_fx  = dq_v & dq_fx & dd_ok & ~fx_pend;                                 // the request is issued: to the FPU window, to the on-chip registers / the RAM, to the bus
+  wire  q_iss_fx  = dq_v & dq_fx & ~fx_pend;                                          // (a read of the FPU window: the commands are in the coprocessor's FIFO in program order, nothing to wait for in the write stages)                                 // the request is issued: to the FPU window, to the on-chip registers / the RAM, to the bus
   wire  q_iss_loc = dq_v & dq_loc & ~dq_fx & dd_ok & ~loc_p;
   wire  dq_done   = q_iss_fx | q_iss_loc | d_rd_ready; logic dq_done_q;
   always_ff @(posedge clk) begin

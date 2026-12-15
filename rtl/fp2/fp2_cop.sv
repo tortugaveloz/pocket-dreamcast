@@ -52,7 +52,7 @@ module fp2_cop (
   // ---------------------------------------------------------------- the FPU and its state tracked in program order (a_sz, a_pr: the decode of the commands behind an FPSCR write / FSCHG must see the new SZ / PR)
   logic [4:0]  d2_fop;
   logic        e_v, i_iss, g_v; (* dont_merge, preserve *) logic g_v2; logic [4:0] g_fop, g_fn, g_fm; logic [1:0] g_fvn, g_fvm, g_cls, g_kind, g_fmaop; logic g_ftrc, g_x, g_sf, g_sm, g_ov; (* dont_merge, preserve *) logic g_xc, g_xm;
-  logic        pser, hz, fpu_busy, fpu_tpend, t_we, t_val, ser_needed, fexc_v, exc_ack_r;
+  logic        pser, hz, fpu_busy, fpul_busy, fpu_tpend, t_we, t_val, ser_needed, fexc_v, exc_ack_r;
   logic [31:0] st_data, fpul_o, fpscr_o, cw_data, exc_pc;
   logic        ld_v; logic [4:0] ld_fn; logic [31:0] ld_data;
   logic        fpul_wr, fpscr_wr;
@@ -61,7 +61,7 @@ module fp2_cop (
     .go(g_v), .go2(g_v2), .g_fop, .g_fn, .g_fm, .g_fvn, .g_fvm, .g_pc(32'd0), .kill(1'b0), .kill_rp(1'b0), .g_cls, .g_kind, .g_fmaop, .g_ftrc, .g_x, .g_xc, .g_xm, .g_sf, .g_sm, .g_ov, .pser_o(pser),
     .i_fop(d2_fop), .i_cq, .i_cp, .i_cx, .i_cd, .i_wn, .i_wu, .i_uf, .i_wsh, .i_hm, .i_ov, .i_vx, .i_fvn, .i_fvm, .i_fn, .i_fm, .i_iss, .hz, .dbg_hz(), .i_ri,
     .st_data, .ld_v, .ld_fn, .ld_data, .fpul_wr, .fpscr_wr, .cw_data, .fpul_o, .fpscr_o,
-    .busy(fpu_busy), .tpend(fpu_tpend), .t_we, .t_val, .ser_needed, .exc_v(fexc_v), .exc_pc, .exc_ack(exc_ack_r), .dbg_f(), .dbg_xf());
+    .busy(fpu_busy), .fpul_busy(fpul_busy), .tpend(fpu_tpend), .t_we, .t_val, .ser_needed, .exc_v(fexc_v), .exc_pc, .exc_ack(exc_ack_r), .dbg_f(), .dbg_xf());
   assign fpe_v = fexc_v;
   logic a_sz, a_pr; logic cmp_t; logic [1:0] mu;
   // ---------------------------------------------------------------- D1: the opcode of the head: the operation, the register numbers (SZ = 1: FMOV pairs), the kind of command
@@ -260,13 +260,21 @@ module fp2_cop (
       else if (sw_ack_q) sw_have <= 1'b0;
     end
   end
-  always_ff @(posedge clk) fx_arm <= fx_v & all_q & ~fx_have & ~fx_exec & ~fx_arm & ~rstv[3];
+  // FCMP without exceptions possible: the operation is pushed behind the commands in front of it at once (the FIFO keeps the order, the scoreboard the operands) and answered when it has written T
+  logic fx_v1, fx_cw; wire fx_fast = fx_v & fx_v1 & fx_isf_q & (fx_ir_q[3:1] == 3'b010) & ~ser_needed;
+  always_ff @(posedge clk) fx_v1 <= fx_v & ~rstv[3];
+  wire fcw_go = fx_fast & ~fx_have & ~fx_exec & ~fx_cw & ~fx_arm & ~ci_p & ~rstv[3];
+  // STS FPUL,Rn only needs FPUL to be stable (nothing in front of it that writes it): it does not wait for the FPU to be quiet
+  logic fb_q; always_ff @(posedge clk) fb_q <= fpul_busy;
+  wire fpul_ok = pe_r & ~fpul_busy & ~fb_q & ~ci_p & ~e_v & ~fx_isf_q & ~fx_ir_q[5];
+  always_ff @(posedge clk) fx_arm <= fx_v & fx_v1 & (all_q | fpul_ok) & ~fx_have & ~fx_exec & ~fx_arm & ~fx_fast & ~fx_cw & ~rstv[3];
   wire fx_go = fx_arm & pe_r & ~ci_p;
-  assign ipush_pre = fx_go & fx_isf_q;
+  assign ipush_pre = (fx_go & fx_isf_q) | fcw_go;
   always_ff @(posedge clk) begin
     fx_have <= 1'b0; exc_ack_r <= 1'b0;
     if (rstv[3]) fx_exec <= 1'b0;
-    if (ipush_pre) fx_exec <= 1'b1;
+    if (ipush_pre & ~fcw_go) fx_exec <= 1'b1;
+    if (rstv[3]) fx_cw <= 1'b0; else begin if (fcw_go) fx_cw <= 1'b1; if (fx_cw & t_we) begin fx_cw <= 1'b0; fx_have <= 1'b1; end end
     fx_ex2 <= fx_exec & ~fx_have & ~rstv[3];                                          // (two clocks after the push: the compare of the registered flags below sees the pipeline with the operation in it)
     if (fx_ex2 & pe_r & qt_r & ~d2_v) begin
       fx_exec <= 1'b0; fx_ex2 <= 1'b0; fx_have <= 1'b1; exc_ack_r <= fexc_v;
@@ -275,7 +283,7 @@ module fp2_cop (
       fx_have <= 1'b1;
     end
     // fx_data is only read in the clock of fx_have: it takes its value every clock, the select is the register fx_arm (a pulse that never coincides with fx_ex2: the exception result case is the default)
-    fx_data <= fx_arm ? (fx_ir_q[5] ? fpscr_o : fpul_o) : {30'd0, fexc_v, ~cmp_t};
+    fx_data <= fx_arm ? (fx_ir_q[5] ? fpscr_o : fpul_o) : fx_cw ? {31'd0, ~t_val} : {30'd0, fexc_v, ~cmp_t};
   end
 `ifdef VERILATOR
   always_ff @(posedge clk) if (!rstv[0] && ci_p && q_n >= 5'd16 && !q_pop) $error("fp2_cop: command FIFO overflow");
