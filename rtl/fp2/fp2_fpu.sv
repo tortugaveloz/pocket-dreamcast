@@ -414,7 +414,10 @@ module fp2_fpu #(
   logic pnz_a, pnz_b; wire pend_nz = pnz_a | pnz_b;
   assign idle_all = ~pend_nz & ~pend_u;
   logic ov_pass;                                    // an exclusive FIPR / FTRV is in flight and this instruction may pass it (below)
-  assign hz = hz_q1 | hz_q2 | hz_ra | hz_rb;
+  // the operation issued two clocks ago (a quick / pipelined one: the issue register is refilled in the clock after an issue): its destination is not yet in the scoreboard (pend -> pc16 take two clocks): a mask of its own
+  logic [15:0] wm_h; logic hz_wa, hz_wb;
+  always_ff @(posedge clk) begin wm_h <= {16{iss_r}} & (p_set_c[15:0] | p_set_c[31:16]); hz_wa <= |(wm_h[7:0] & i_hm[7:0]); hz_wb <= |(wm_h[15:8] & i_hm[15:8]); end
+  assign hz = hz_q1 | hz_q2 | hz_ra | hz_rb | hz_wa | hz_wb;
   assign dbg_hz = 4'd0;
   assign x_fin = ~go & ~go_r & oh[S_IDLE] & ~wr_we & ~xw_we & ~fu_we & ~ldw_v & ~qw_v & ~rx_v & ~rx2_v & ~vq_v;          // (the next state: the exclusive operation is done in the clock its last state is left)
   logic i_fire, i_tag;

@@ -194,6 +194,9 @@ int main(int argc, char **argv)
             }
             pstart = sv;
         }
+#ifndef CPU200BU
+        if (rt_f && m->ret_n && cyc >= rt_from && cyc < rt_to) { uint32_t rec[2] = {(uint32_t)(cyc * 2), (uint32_t)m->dbg_pc}; fwrite(rec, 4, 2, rt_f); }      // (the 100 MHz CPU: the last retired pc of every clock, same format)
+#endif
         if (m->ret_n) { { static FILE *ptf = nullptr; static uint64_t ptn = 0, ptmax = arg(argc, argv, "+pctracen=", 0); static std::string ptn_ = sarg(argc, argv, "+pctrace=", "");   // +pctrace=<file> +pctracen=N: the first N game pcs (>= 0x8c000000), 32-bit words
             if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
           if (m->ret_n && getenv("PCW_FROM") && cyc >= (uint64_t)atol(getenv("PCW_FROM")) && cyc < (uint64_t)atol(getenv("PCW_TO"))) {

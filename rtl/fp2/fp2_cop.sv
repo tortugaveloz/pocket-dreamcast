@@ -31,10 +31,12 @@ module fp2_cop (
   logic        hd_v; logic [15:0] hd_ir; logic [31:0] hd_d;
   // the FIFO -> head -> HB transfers are two-phase (the decision is a register, the act a clock later): nothing else can change what the decision looked at in between
   logic        pop_arm, mv_arm, hd_v1;
+  wire         mv_d = hd_v & hd_v1 & ~hb_v & ~mv_arm;
   always_ff @(posedge clk) begin
-    pop_arm <= ~q_empty & ~hd_v & ~pop_arm & ~rstv[0];
-    hd_v1   <= hd_v & ~rstv[0];
-    mv_arm  <= hd_v & hd_v1 & ~hb_v & ~mv_arm & ~rstv[0];
+    // the head register may be refilled in the clock its entry moves on (pop and move act together: the decode registers behind it hold the entry), so the loop is three clocks
+    pop_arm <= ~q_empty & ~pop_arm & (~hd_v | mv_d) & ~rstv[0];
+    hd_v1   <= hd_v & ~q_pop & ~rstv[0];                                       // (the head has held its entry for a clock)
+    mv_arm  <= mv_d & ~rstv[0];
   end
   wire         q_pop = pop_arm;
   always_ff @(posedge clk) begin
@@ -175,7 +177,8 @@ module fp2_cop (
   function automatic logic [15:0] hmask(input logic rn, input logic rm, input logic r0, input logic [3:0] fn, input logic [3:0] fm);
     for (int k = 0; k < 16; k++) hmask[k] = (rn & (fn == 4'(k))) | (rm & (fm == 4'(k))) | (r0 & (k == 0));
   endfunction
-  always_ff @(posedge clk) d2_ld <= d1_f & ~d2_v & ~d2_ld & ~rstv[1];
+  wire i_isx_c = d2_cx | d2_cd | (d2_cp & pser);
+  always_ff @(posedge clk) d2_ld <= d1_f & (~d2_v | (i_iss & ~i_isx_c)) & ~d2_ld & ~rstv[1];       // (D2 is refilled in the clock after an issue of a quick / pipelined operation; an exclusive operation keeps its operands for the clocks behind its start)
   assign d2_take = d2_ld;                                                    // (d2_ld was formed with D2 empty and only this load fills it)
   always_ff @(posedge clk) begin
     d2_old <= d2_v & ~(d2_take | i_iss);
@@ -288,6 +291,9 @@ module fp2_cop (
     if (i_iss) $display("COP %0d ISS fop=%0d fn=%0d fm=%0d", dcy, d2_fop, d2_fn, d2_fm);
     if (iss_st_q) $display("COP %0d sd push data=%08x", dcy, st_data);
     if (sd_ld) $display("COP %0d sd load n=%0d", dcy, sd_n);
+    if (fx_v & ~fx_arm) $display("COP %0d fx_v ir=%04x all_q=%b", dcy, fx_ir, all_q);
+    if (fx_arm) $display("COP %0d fx_arm", dcy);
+    if (fx_have) $display("COP %0d fx_have data=%08x", dcy, fx_data);
   end
 `endif
 endmodule
