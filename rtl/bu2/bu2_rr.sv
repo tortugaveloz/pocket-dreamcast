@@ -43,7 +43,7 @@ module bu2_rr
   input  logic [TSW-1:0] u_ts,
   output logic        d_w0_o, d_wt_o, d_ld_o, x_w0_o, x_ld_o, m1_w0_o, m1_ld_o, output logic [4:0] d_w0i_o, x_w0i_o, m1_w0i_o,
   output logic        x_ldv,                                  // load in X
-  output logic        d_st_o, m2_w0_o, output logic [4:0] m2_w0i_o, output logic [31:0] m3_r_o, input logic [31:0] m4_nx, input logic [13:0] m4_nxi, input logic [31:0] m4_nxB, output logic [31:0] m3_rB_o, output logic [13:0] m3_ri_o, input logic fill8_r, fill16_r,   // the data cache merges the aligned load word into the value for M4
+  output logic        d_st_o, m2_w0_o, output logic [4:0] m2_w0i_o, output logic [31:0] m3_r_o, input logic [31:0] m4_nx, input logic [13:0] m4_nxi, output logic [13:0] m3_ri_o, input logic fill8_r, fill16_r,   // the data cache merges the aligned load word into the value for M4
   input  logic        sr_t, sr_tb,                 // T (bu2_tflag), a copy for the branch logic
   output logic        x_wt, output logic [TSW-1:0] x_ts,
   input  logic [4:0]  u_ra, u_rb, u_w0i,
@@ -306,11 +306,8 @@ module bu2_rr
   logic [31:0] m2_r, m3_r, m4_r;
   wire  sxs8 = fill8_r, sxs16 = fill16_r;                             // the sign fill of a byte / half load (registers of the data cache)
   wire [31:0] wd4 = {m4_r[31:16] | {16{sxs16}}, m4_r[15:8] | {8{sxs8}}, m4_r[7:0]};
-  // the second set of the bypass sources (opb / opc side; opa, the register file and the units keep the first): half the loads on every source register, a private LUT cone each (copies of the producers' last LUT)
-  (* dont_merge, preserve *) logic [31:0] m2_rB, m3_rB, m4_rB, wf_wdB;
-  wire [31:0] wd4B = {m4_rB[31:16] | {16{sxs16}}, m4_rB[15:8] | {8{sxs8}}, m4_rB[7:0]};
-  always_ff @(posedge clk) begin m2_r <= m1_r; m3_r <= m2_r | shres; m4_r <= m4_nx; m2_rB <= m1_r; m3_rB <= m2_rB | shres; m4_rB <= m4_nxB; end        // (M3: the data cache merges the aligned load word into the value for M4)
-  assign m3_r_o = m3_r; assign m3_rB_o = m3_rB; assign m3_ri_o = m3_ri; assign d_st_o = d_st; assign m2_w0_o = s2_w; assign m2_w0i_o = s2_ic;
+  always_ff @(posedge clk) begin m2_r <= m1_r; m3_r <= m2_r | shres; m4_r <= m4_nx; end        // (M3: the data cache merges the aligned load word into the value for M4)
+  assign m3_r_o = m3_r; assign m3_ri_o = m3_ri; assign d_st_o = d_st; assign m2_w0_o = s2_w; assign m2_w0i_o = s2_ic;
   // the register file is written at the end of M5: the write (enable, index, data) is staged in registers at the end of M4 (the cancel terms of M4 -- squash, fault, load that missed -- are folded in
   // there, two LUT levels; the 96 write-enable pins of the MLABs then come from registers: four copies)
   (* keep *) wire [3:0] wf_d; assign wf_d[0] = s4_w & ~sqp[0] & ~sqx[0] & ~br_q & ~m4_fv & ~(ldc_i & ~hit_i); assign wf_d[1] = ~(ldc_i & ~hit_i) & s4_w & ~m4_fv & ~sqp[1] & ~sqx[1] & ~br_q; assign wf_d[2] = ~m4_fv & ~(ldc_i & ~hit_i) & ~sqp[2] & ~sqx[2] & s4_w & ~br_q; assign wf_d[3] = ~sqp[3] & ~sqx[3] & ~m4_fv & s4_w & ~(ldc_i & ~hit_i) & ~br_q;
@@ -318,10 +315,9 @@ module bu2_rr
   (* dont_merge, preserve *) logic [1:0] wf_we; (* dont_merge, preserve *) logic [1:0][4:0] wf_wi; logic [31:0] wf_wd;
   wire [13:0] wd4i = {m4_ri[13:8] | {6{sxs8}}, m4_ri[7:0]};
   wire [13:0] wf_wd_nxi = inj_we ? inj_wd[13:0] : (wd4i | ({14{mul_sl[0]}} & mul_lo[13:0]) | ({14{mul_sh[0]}} & mul_hi[13:0]));
-  wire [31:0] wf_wd_nxB = inj_we ? inj_wd : {wd4B[31:16] | ({16{mul_sl[1]}} & mul_lo[31:16]) | ({16{mul_sh[1]}} & mul_hi[31:16]), wd4B[15:0] | ({16{mul_sl[0]}} & mul_lo[15:0]) | ({16{mul_sh[0]}} & mul_hi[15:0])};
   wire [31:0] wf_wd_nx = inj_we ? inj_wd : {wd4[31:16] | ({16{mul_sl[1]}} & mul_lo[31:16]) | ({16{mul_sh[1]}} & mul_hi[31:16]), wd4[15:0] | ({16{mul_sl[0]}} & mul_lo[15:0]) | ({16{mul_sh[0]}} & mul_hi[15:0])};
   always_ff @(posedge clk) begin wf_we <= rstv[5] ? 2'b0 : (wf_d | {2{inj_we}}); for (int k = 0; k < 2; k++) wf_wi[k] <= wf_wi_d[k];
-    wf_wd <= wf_wd_nx; wf_wdB <= wf_wd_nxB; end       // (the multiplier result joins here: the ALU result of a MUL micro-op is zero)
+    wf_wd <= wf_wd_nx; end       // (the multiplier result joins here: the ALU result of a MUL micro-op is zero)
   // ---- operand bypass: the operands come from the register file (a producer written at the end of M5 or older) or from the result register of the youngest bypassable producer that is still in the pipeline:
   //      d_sa / d_sb / d_sc: one-hot position k = 1 .. 6 (X, M1, M2, M3, M4, M5) of that producer in the clock the micro-op issues (they shift one stage in every clock the micro-op waits in RR), d_sr*: read the register file.
   //      The selects the operand multiplexers use are registers (two copies, one per half word), the adder / other split of the M1 result is formed with them (the add flag of the producer in X);
@@ -396,10 +392,10 @@ module bu2_rr
     if (bi == 0) begin : g0 assign t1a[bi] = (m2_r[bi] & sa2[c]) | (m3_r[bi] & sa3[c]) | (sr_tb & sdv[c]); end
     else begin : gn assign t1a[bi] = (m2_r[bi] & sa2[c]) | (m3_r[bi] & sa3[c]) | (rfa_q[bi-1] & sdv[c]); end
     assign t2a[bi] = (w4[bi] & sa4[c]) | (wf_wd[bi] & sa5[c]);
-    assign t1b[bi] = (m2_rB[bi] & sb2[c]) | (m3_rB[bi] & sb3[c]) | d_immg[bi];
-    assign t2b[bi] = (m4_rB[bi] & sb4[c]) | (wf_wdB[bi] & sb5[c]);
-    assign t1c[bi] = (m2_rB[bi] & sc2[c]) | (m3_rB[bi] & sc3[c]) | cdat[bi];
-    assign t2c[bi] = (m4_rB[bi] & sc4[c]) | (wf_wdB[bi] & sc5[c]) | d_tgc[bi];
+    assign t1b[bi] = (m2_r[bi] & sb2[c]) | (m3_r[bi] & sb3[c]) | d_immg[bi];
+    assign t2b[bi] = (w4[bi] & sb4[c]) | (wf_wd[bi] & sb5[c]);
+    assign t1c[bi] = (m2_r[bi] & sc2[c]) | (m3_r[bi] & sc3[c]) | cdat[bi];
+    assign t2c[bi] = (w4[bi] & sc4[c]) | (wf_wd[bi] & sc5[c]) | d_tgc[bi];
   end endgenerate
   wire [31:0] opa_n = (rfa_q & {{8{sra[3] & ~sdv[3]}}, {8{sra[2] & ~sdv[2]}}, {8{sra[1] & ~sdv[1]}}, {8{sra[0] & ~sdv[0]}}}) | t1a | t2a;
   wire [31:0] opb_n = ((rfb_q ^ dsv) & {{8{srb[3]}}, {8{srb[2]}}, {8{srb[1]}}, {8{srb[0]}}}) | t1b | t2b;
