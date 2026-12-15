@@ -2,7 +2,7 @@
 """gpu_ta_abl.py : writes /tmp/pocket-dreamcast/abl_ta_<name>/ (a copy of rtl/gpu with one function of gpu_ta taken out: functionally WRONG, for area attribution only; fit them with
 tools/gpu_abl.sh-style runs: GPU_SRC=<dir> tools/gpu_fit.sh 1 abl_ta_<name>)."""
 import os, re, shutil, glob
-T = '/home/dcampora/projects/pocket-dreamcast-gpu-new'; O = '/tmp/pocket-dreamcast'
+T = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))); O = '/tmp/pocket-dreamcast'
 src = open(T + '/rtl/gpu/gpu_ta.sv').read()
 def sub(a, b, s):
     assert a in s, a[:60]

@@ -2,7 +2,7 @@
 """gpu_pathblocks.py <tag> [margin ns=1.0] : the worst setup path (slow 0 C) of every seed of <tag>_b* (start -> end) and, over all seeds, the blocks of the endpoints of the paths within <margin> of zero."""
 import sys, glob, re, collections
 tag = sys.argv[1]; mar = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
-d = '/home/dcampora/projects/pocket-dreamcast-gpu-new/study/gpu-new'
+d = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))) + '/study/gpu-new'
 cnt = collections.Counter(); worst = []
 def blk(n):
     n = n.replace('gpu_top_h|', '')

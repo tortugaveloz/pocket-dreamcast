@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gpu_front_abl.py : /tmp/pocket-dreamcast/abl_front_<name>/ : a copy of rtl/gpu with one function of tsp_front (or the ISP / glue: prefix isp_ / top_) taken out (functionally WRONG: area attribution only)."""
 import os, re, shutil, glob
-T = '/home/dcampora/projects/pocket-dreamcast-gpu-new'; O = '/tmp/pocket-dreamcast'
+T = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))); O = '/tmp/pocket-dreamcast'
 def sub(a, b, s):
     assert a in s, a[:70]
     return s.replace(a, b, 1)
