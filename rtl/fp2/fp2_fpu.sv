@@ -137,7 +137,6 @@ module fp2_fpu #(
   logic [63:0] wide, wfpul;                                                   // widened results (s2d)
   (* preserve, dont_merge *) logic pr_cm;                                                  // a copy of PR for the operand selects above (the fan-out of pr)
   (* preserve *) logic [31:0] cm_al, cm_bh, cm_bl;                      // the double compare's operand halves, selected by PR when the registers are loaded
-  (* preserve *) logic [31:0] qc [4];                                   // a copy of qr for the compares only (the fanout of qr)
   logic [31:0] qr [4];                    // the operands the issue stage read: registered every clock, held in E and the start cycle of an exclusive operation; the sequencer's reads
   logic        sq_sel; logic [19:0] sq_ri;
   logic        ldw_v; logic [4:0] ldw_i; logic [31:0] ldw_d;
@@ -270,9 +269,9 @@ module fp2_fpu #(
   endfunction
   always_ff @(posedge clk) begin
     // (no hold: the issue register keeps its fields for two clocks after an issue and nothing else writes the register file while an exclusive operation is in flight, so the read of the next clock gives the same operands)
-    for (int i = 0; i < 4; i++) begin qr[i] <= q[i]; qc[i] <= q[i]; end
+    for (int i = 0; i < 4; i++) qr[i] <= q[i];
     begin cm_al <= pr_cm ? q[1] : 32'd0; cm_bh <= pr_cm ? q[2] : q[1]; cm_bl <= pr_cm ? q[3] : 32'd0; end                       // (held while an exclusive operation is in E; a flushed one holds it a clock too many: harmless)
-    cv1n <= cv1f({qc[0], qc[1]}); cv1m <= cv1f({qc[2], qc[3]});
+    cv1n <= cv1f({qr[0], qr[1]}); cv1m <= cv1f({qr[2], qr[3]});
     cvn <= cv2f(cv1n); cvm <= cv2f(cv1m);
     if (oh[S_CVB]) begin qr[0] <= cvn; qr[1] <= cvm; end
   end
@@ -319,7 +318,7 @@ module fp2_fpu #(
                     .in_rm(rm[0]), .out_v(ms_ov), .out_vn(ms_ovn), .out_res(ms_res), .out_flags(ms_fl));
 `endif
   logic        cmp_t, cmp_v, cmp_tr, cmp_vr;                                   // FCMP, evaluated in E (qr holds the operands)
-  fp2_cmp cmpu (.clk, .dbl(pr), .a({qc[0], cm_al}), .b({cm_bh, cm_bl}), .gt(g_fop == F_CMPGT),
+  fp2_cmp cmpu (.clk, .dbl(pr), .a({qr[0], cm_al}), .b({cm_bh, cm_bl}), .gt(g_fop == F_CMPGT),
                     .t(cmp_t), .v(cmp_v));
   assign cmp_tr = cmp_t; assign cmp_vr = cmp_v;                           // (formed from the registers of the compare's first stage, valid in the start clock)
   // (the pipelined FCMP's T, tv_p, comes from the same compare: with PR = 0 the operand registers hold {FRn, 0} / {FRm, 0}; the compare's result is valid two clocks after E)
