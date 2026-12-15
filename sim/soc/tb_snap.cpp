@@ -44,6 +44,7 @@ static std::string sarg(int argc, char **argv, const char *k, const char *d)
     return d;
 }
 
+#define CPUW(x) T->u_cpu__DOT__##x     /* the CPU's bus port, in both CPU builds */
 int main(int argc, char **argv)
 {
     const std::unique_ptr<VerilatedContext> ctx{new VerilatedContext};
@@ -195,7 +196,7 @@ int main(int argc, char **argv)
             if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
           if (m->ret_n && getenv("PCW_FROM") && cyc >= (uint64_t)atol(getenv("PCW_FROM")) && cyc < (uint64_t)atol(getenv("PCW_TO"))) {
 #ifdef CPU200BU
-            printf("PC %llu %08x bl %d im %d md %d irq %d lvl %d expevt %03x fd %d spc %08x tea %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_im, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_md, (int)T->irq_req, (int)T->irq_lvl, (unsigned)T->u_cpu__DOT__u_cpu__DOT__expevt, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_fd, (unsigned)T->u_cpu__DOT__u_cpu__DOT__core__DOT__spc_cap, (unsigned)T->u_cpu__DOT__u_cpu__DOT__tea);
+            printf("PC %llu %08x bl %d im %d md %d irq %d lvl %d expevt %03x fd %d spc %08x tea %08x vbr %08x sz %d r15 %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_im, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_md, (int)T->irq_req, (int)T->irq_lvl, (unsigned)T->u_cpu__DOT__u_cpu__DOT__expevt, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_fd, (unsigned)T->u_cpu__DOT__u_cpu__DOT__core__DOT__spc_cap, (unsigned)T->u_cpu__DOT__u_cpu__DOT__tea, (unsigned)T->u_cpu__DOT__u_cpu__DOT__core__DOT__vbr_q, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__fp_sz, (unsigned)((T->u_cpu__DOT__u_cpu__DOT__core__DOT__rr__DOT__rf__DOT__g_s__BRA__1__KET____DOT__sa__DOT__m[23] << 16) | T->u_cpu__DOT__u_cpu__DOT__core__DOT__rr__DOT__rf__DOT__g_s__BRA__0__KET____DOT__sa__DOT__m[23]));
 #else
             printf("PC %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc);
 #endif
@@ -331,9 +332,9 @@ int main(int argc, char **argv)
             if (S->u_dma__DOT__m_rd_valid && S->u_dma__DOT__d == 2 && !S->u_dma__DOT__who)                   // the channel-2 DMA's reads (D_RDW): source address, data
                 fprintf(talog, "D %llu %07x %016llx\n", (unsigned long long)cyc, (unsigned)S->u_dma__DOT__src << 3, (unsigned long long)S->u_dma__DOT__m_rd_data);
             { static uint32_t wlo = getenv("WLO") ? strtoul(getenv("WLO"), 0, 16) : 1, whi = getenv("WHI") ? strtoul(getenv("WHI"), 0, 16) : 0;   // WLO/WHI: the CPU's bus writes in [WLO, WHI) (29-bit addresses)
-              if (CPUI(wr_req) && CPUI(wr_ready) && CPUI(wr_addr) >= wlo && CPUI(wr_addr) < whi)
-                fprintf(talog, "M %llu %07x %016llx %02x b%d l%d %08x\n", (unsigned long long)cyc, (unsigned)CPUI(wr_addr), (unsigned long long)CPUI(wr_data),
-                        (unsigned)CPUI(wr_be), (int)CPUI(wr_burst), (int)CPUI(wr_last), pc); }
+              if (CPUW(wr_req) && CPUW(wr_ready) && CPUW(wr_addr) >= wlo && CPUW(wr_addr) < whi)
+                fprintf(talog, "M %llu %07x %016llx %02x b%d l%d %08x\n", (unsigned long long)cyc, (unsigned)CPUW(wr_addr), (unsigned long long)CPUW(wr_data),
+                        (unsigned)CPUW(wr_be), (int)CPUW(wr_burst), (int)CPUW(wr_last), pc); }
             if (CPUI(wr_req) && CPUI(wr_ready) && ((CPUI(wr_addr) >> 25) & 0xF) == 0x8)   // the CPU's writes into 0x10000000-0x11FFFFFF (the TA's area)
                 fprintf(talog, "W %llu %07x %016llx %02x b%d l%d %08x\n", (unsigned long long)cyc, (unsigned)CPUI(wr_addr), (unsigned long long)CPUI(wr_data),
                         (unsigned)CPUI(wr_be), (int)CPUI(wr_burst), (int)CPUI(wr_last), pc);

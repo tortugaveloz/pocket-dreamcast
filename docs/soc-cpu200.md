@@ -1,4 +1,4 @@
-# The 200 MHz CPU (bu2_top) in the whole SoC (branch `cpu200-soc`, 2026-12-15)
+# The 200 MHz CPU (bu2_top) in the whole SoC (branch `cpu200-soc`, 2026-12-15; CPU bugs of the whole-SoC simulations: sections 3, 4.1 - 4.4)
 
 Order of the user (2026-12-15): take the best CPU fit of the 200 MHz campaign (RTL `5d51bc80`, "p3", docs/cpu-200mhz-incremental.md sessions 8 - 11), put it in the whole
 Dreamcast SoC of the Analogue Pocket, try to close the WHOLE design, first WITHOUT CD-DA, then look at CD-DA again. This file: what was built, how it is verified, what the numbers are
@@ -9,8 +9,8 @@ and why the answer (so far) is "does not fit / does not close". Everything is lo
 | question | answer |
 |---|---|
 | the crossing | built, simulated, STA covers it (section 2) |
-| functional (sim) | smoke 5/5 seeds, tests/asm 36 of 45 (the 9 known failures), `bu2_regress.sh` all match; **BIOS boot and the JSR attract do NOT run yet** (two CPU bugs found by them, section 4) |
-| speed (sim) | section 5 |
+| functional (sim) | smoke 5/5 seeds, tests/asm 42 of 51 (only the 9 known failures: cache1 cache2 cacheef_ocbi1 mac1 mac3 mac4 mac5 sys1 wrongpath1), `bu2_regress.sh` 34 of 34 sets match (incl. the new step 25), run_fp 1..40 match; **the BIOS boots to the game loader and its video memory is byte-identical to the 100 MHz CPU's at 60 M clocks (4.1); the JSR attract runs (snapshots 5 / 9 / 13, 50 M clocks) but at 4.73 pictures a second, 0.47 of the 100 MHz CPU (4.4)** |
+| speed (sim) | kernels: section 5 (0.61 .. 1.2 of the 100 MHz CPU); **JSR attract 4.73 pictures / s (9.99 / 9.99 / 10.42 with the 100 MHz CPU): FP-move bound (4.4)** |
 | ALMs, no CD-DA, complete feature set | **18,706 + 226 over the device: does not fit** (the LAB count of the fit: 1,891 against 1,848); the shipping 100 MHz SoC with CD-DA is 18,227 (99 %) |
 | ALMs of the CPU | 6,327 (+62 for the crossing) against **5,489** for the shipping CPU (FPUSHARE FPUOV): +900 |
 | smallest feature set | even without CD-DA, PADS, TA_SPILL and with ISP_HOLD the fit needs 1,875 LABs (27 too many) |
@@ -52,7 +52,7 @@ register-to-register; there is no FIFO and no asynchronous synchroniser.
 * **Parameters**: `bu2_top` got `ORA` (the operand cache as RAM, CCR.ORA, 8 M10K: the SoC passes 0, the 100 MHz CPU has none either). `tools/cpu200_vqm.sh` (the CPU alone with the speed technique of the
   campaign, a mapped netlist `bu2_cpu`; the rest of the SoC is built with the area technique as in `tools/nightly.env`).
 
-## 3. What the BIOS boot found in the CPU (all three fixed here)
+## 3. What the BIOS boot found in the CPU (all three fixed in the first session; the later ones in 4.1 - 4.3)
 
 The user's boot ROM (`~/dc-capture/xdg/data/flycast/dc_boot.bin`, the place docs/profile-jsr.md names) had never been run on this CPU.
 
@@ -78,32 +78,76 @@ stale this way during this work).
 | check | result |
 |---|---|
 | `tests/soc/smoke.S` (`dc_top`, NO_CUTS VGA480, seeds 1-5) | **200 MHz CPU: 5 of 5 PASS (0 bytes differ)**; the 100 MHz CPU of the same tree: 0 of 5 (vram read-back mismatch, `exit 90`; it is the same on the unmodified HEAD `8a2b9285`, so it is not caused by this work) |
-| `tests/asm` on the wrapper (`SIM=sim/bu2/b_top4/Vsh4_top TBOPT=+bgap=2`) | **36 of 45** pass (after the merge of `cpu200-bu` 4ff525a5: slot1 passes); the 9 failures are the known ones (cache1 cache2 cacheef_ocbi1 mac1 mac3 mac4 mac5 sys1 wrongpath1: MAC.W / MAC.L is not in this tree, cache1 / cacheef_ocbi1 are the documented uncached-eviction premise, sys1 the manual-reset part); new and passing: sq4, dbr1, isr1, ldcsr_miss, ldsl_miss; new and FAILING (open bug): slotser1 |
-| `tools/bu2_regress.sh 12 1` (core against the ISS) | all 32 sets match (after the decoder regeneration and the SR change of section 3) |
-| BIOS boot (`sim/soc/tb_bios.cpp`, the user's `dc_boot.bin`, `TMUSKIP=60`, 60 M clocks) | 100 MHz CPU: runs to the game-loader area (pc 0x8c0d9fc0), 999,008 video-memory writes, sound CPU released at clock 24.1 M, 526,553 accesses to the sound block. **200 MHz CPU: stops at clock 5,811,614 in the ROM's own exception handler (VBR 0, EXPEVT 0x180 = illegal instruction at 0x8c000120)** (section 4.1) |
-| Jet Set Radio attract (5 / 9 / 13 Flycast snapshots, 50 M clocks, `tools/jsr_bench.sh` method) | see section 5 |
+| `tests/asm` on the wrapper (`SIM=sim/bu2/b_top4/Vsh4_top TBOPT=+bgap=2`) | **42 of 51** pass; the 9 failures are the known ones (cache1 cache2 cacheef_ocbi1 mac1 mac3 mac4 mac5 sys1 wrongpath1) ; new and passing: sq4 dbr1 isr1 isr2 ldcsr_miss ldsl_miss slotser1 icsnoop1 fpscr_sz1 pop1 pop2 |
+| `tools/bu2_regress.sh 12 1` (core against the ISS) | all 34 sets match (steps 3 .. 23 and the new step 25 at two latency sets each); step 25 additionally 4 x 160 seeds at +rlat=6/0/15/2: all match |
+| BIOS boot (`sim/soc/tb_bios.cpp`, the user's `dc_boot.bin`, `TMUSKIP=60`, 60 M clocks) | 100 MHz CPU: runs to the game-loader area (pc 0x8c0d9fc0), 999,008 video-memory writes, 526,553 accesses to the sound block. **200 MHz CPU (final RTL): the same state (last pc 0x8c0d9fc6, sound block 526,553, 912,307 video writes); video memory (8 MB) after 60 M clocks byte-identical to the 100 MHz CPU's, main RAM (4 MB dump) 5 words differ (timing dependent)** (4.1) |
+| Jet Set Radio attract (5 / 9 / 13 Flycast snapshots, 50 M clocks, `tools/jsr_bench.sh` method, `build_snap_c200`) | **4.73 pictures a second** (4.61 / 4.61 / 5.00; 100 MHz CPU 9.99 / 9.99 / 10.42): section 4.4, 5 |
 
-### 4.1 The BIOS stops on a stale instruction line (open)
+### 4.1 The BIOS stopped on a stale instruction line (FIXED: store snoop of the instruction cache)
 
-The boot ROM copies itself from the ROM to RAM 0x8c000000 with a 4-instruction loop (`mov.l @r0+,r1; mov.l r1,@r3; add #4,r3; dt r2; bf`; 524 K words, 5.8 M clocks) and jumps into the copy with `bt 0x8c000120`
-(no cache maintenance: the 100 MHz CPU never fetches a line before its pc reaches it). The 200 MHz CPU's fetch front end runs ahead of the pc at the start of the loop (before the branch target buffer has learned the loop):
-bus trace (`RAMRD=1`): instruction-line reads of 0x0c0000e0 (clock 1000), 0x0c000100 (1057) and **0x0c000120 (1097)**, while the copy loop reaches that address only 4,000 clocks later. The line with the stale zeros is
-valid in the I-cache when the loop ends: the first instruction at 0x8c000120 decodes as 0x0000, illegal. Proof: a forced `oc_inv` pulse (both caches invalidated; `INV_AT=5811000` in `tb_bios.cpp`) makes the boot go on past 0x8c000120 (191 accesses to the sound block against 0 before) but it stops again at the end of the 60 M clocks in the ROM's own handler (last pc 0x8c000104, no video-memory writes: a third failure, not analysed).
-on past 0x8c000120 (191 accesses to the sound block against 0 before) but it stops again at clock ~58 M in the ROM's own handler (`last pc 0x8c000104`, no video-memory writes: a third failure, not analysed). Fixes (none built, all in the CPU front end or the wrapper and each costs area that the SoC does not have): (a) a store snoop: invalidate the instruction line whose index and tag a RAM store hits
-(a shadow copy of the I tags in the wrapper, ~1 M10K + a comparator; the fills are visible there as reads with `rd_pick_d = 0`); (b) forbid line fills for windows past an unresolved branch / past the end of the current line
-(a CPI change); (c) leave it to the software (not possible: the ROM is the user's).
+The boot ROM copies itself from the ROM to RAM 0x8c000000 with a 5-instruction loop (`mov.l @r0+,r1; mov.l r1,@r3; add #4,r3; dt r2; bf`; 524 K words, 5.8 M clocks, the loop lives at 0x8c0000e8) and
+jumps into the copy (0x8c000120) without any cache maintenance. Its first iterations are slow (uncached ROM reads), so the branch is not resolved for ~100 clocks and the 200 MHz fetch front end, which has
+no prediction for the loop yet, runs ahead down the fall-through path and FILLS the instruction lines 0x8c000100 and 0x8c000120 while the RAM still holds zeros (bus trace `RAMRD=1`: line reads at clock 1057 and
+1097). The lines stay valid for the 5.8 M clocks of the copy; when the loop ends the first instruction fetched at 0x8c000120 decodes as 0x0000 (illegal). The 100 MHz CPU fetches a line only when the pc gets
+there; the real SH-4 does not run that far ahead of its pc either (it fetches 4-8 bytes ahead), so software never invalidates (and the ROM does not).
 
-### 4.2 Games: what the JSR runs showed
+**Fix (rtl/bu2/bu2_ifq.sv, bu2_top.sv, bu2_core.sv; parameter `SNOOP`, default 1): a store snoop.** Every write that the bus takes (`wr_req & wr_ready` of `bu2_top`, byte address bits 28:5, registered:
+`sn_v` / `sn_a`) reads a second copy of the instruction tag RAM (`u_t2`, 256 x 18 bit = 1 M10K, written with the same registers as the first), compares the tag three clocks later (valid, epoch, 16 tag bits) and a
+hit puts an invalid tag into BOTH copies through the existing tag write port (a pending register `inv_v` / `inv_a`; a fill's last beat and a sweep write have priority, a store is at most every third clock). A line
+fill that is in flight (or whose tag lands in the next three clocks) for the stored line is made invalid too (`fdirty`: the tag written by the fill gets valid = 0, and the pending invalidation behind it).
+Nothing is added to the fetch / decode / issue cones: the snoop reads registers and writes the tag port through registers. The data of an instruction that was already in the FIFO is not touched (as on the SH-4).
+Cost: 1 M10K and about +94 ALM for the whole set of fixes of this session (closure sanity, the core alone, `tools/bu2_fits.sh bu2_core <tag> 16`, 4 fits at a time, 5.0 ns: `soc_before` = the tree
+at the start of the session: ALM 3,542, M10K 25, **5 of 16 seeds close, mean worst slack -0.070 ns**, min hold +0.028; `soc_after` = snoop + slot serialization + vfy: ALM 3,636, M10K 26, **8 of 16 close, mean -0.061 ns**, min hold -0.013 in one seed,
+one seed (-0.199) with its worst path `maddr -> inv_v` = the snoop's compare of the fill line, registered since (`hfe`); `soc_after2` = final RTL (+ `hfe`, + LDS FPSCR serialization): ALM 3,662 (+120 over the start, +3.4 %), M10K 26, **7 of 16 close, mean -0.033 ns**, min hold -0.007; results in `study/bu2/soc_before_b*`, `soc_after_b*`, `soc_after2_b*` (final RTL)); within the noise of the campaign (+-3 seeds, +-0.06 ns). Test: `tests/asm/icsnoop1.S` (a loop whose first iterations wait for an uncached load stores new code behind itself; fails on the old
+core with exit 5 = the old line ran, passes now).
 
-The JSR attract (Flycast snapshots of the title flyover, 100 MHz CPU: **9.99 / 9.99 / 10.42 pictures a second** for snapshots 5 / 9 / 13, CPU build phase 92 / 96 / 84 ms) does not run on the 200 MHz CPU yet. `tb_snap.cpp` has windows
-for the retire pc (`PCW_FROM` / `PCW_TO`), the RAM port with the read data (`RW_FROM` / `RW_TO`) and the SR image. What they found, in order:
-1. the interrupt handler (0x8c28eb10) ran for ever: an `LDC.L @R15+,SR` of its epilogue whose line had been replaced wrote SR from the stale data of the missing load (user mode, FPU disabled) before the replay:
-   fixed (`lm4` in `bu2_tflag`: SR writes are cancelled when the load in M4 missed, like the register file write);
-2. **open bug (test `tests/asm/slotser1.S`, fails)**: a serializing instruction in a DELAY SLOT: Sega's FP copy functions end `rts; fschg` (0x8c28219c). The serialization (SZ changes: the instructions behind are squashed and refetched)
-   refetches at the BRANCH pc + 2 = the slot again: FSCHG runs twice (SZ back where it was) and the code behind the RTS, here a literal pool, is executed (illegal instruction, handler, an interrupt-like loop). Needs: the refetch of
-   a serializing slot instruction goes to the branch target (the target of an RTS / JMP is read at issue, of a conditional delayed branch depends on the branch) instead of `m4_rpc2 = branch pc + 2` (`bu2_rr`, `qS`);
-   `LDC SR`, `LDC.L SR` are `noslot` (illegal in a slot) but FSCHG, FRCHG, `LDS FPSCR` are legal and not marked. Not fixed here (a front-end change next to the delay-slot fix of 570de92d; the coordinator should give it to the CPU owner).
-Other bugs of the wrapper found on the way (fixed, section 3). (Sampling pitfall of the testbench: a 100 MHz sample sees a `clk2` pulse only half of the time; `ret_n` / `dbg_pc` of `dc_cpu2x` (BU2_DBG) cover two CPU clocks per sample.)
+**BIOS result (`sim/soc/tb_bios.cpp`, the user's boot ROM, `TMUSKIP=60`, 60 M clocks, final RTL):** the copy loop ends at clock 5,811,5xx, 0x8c000120 is entered at 5,811,594 and the boot runs on to the
+game-loader area (**last pc 0x8c0d9fc4**, the loop `0x8c0d9fbe .. 0x8c0db2aa` of the 100 MHz CPU's final state, interrupts and TMU as there), main CPU accesses to the sound block **526,553 (identical to the 100 MHz
+CPU)**, sound CPU fetches 252,326, video-memory writes **912,307** (100 MHz CPU: 999,008; the same state at another pace). The "third failure at ~58 M" of the first analysis was the missing FPSCR
+serialization (4.3): it needed the interrupt handler of the ROM's own timer path.
+
+### 4.2 `rts; fschg`: a serializing instruction in a delay slot (FIXED)
+
+The refetch behind a serializing micro-op (SR write, CLRS / SETS, FSCHG, LDS FPSCR; `qS` in `bu2_rr`) goes to `m4_rpc2` = pc of the micro-op + 2, and the pc chain of a delay slot micro-op carries the
+BRANCH's pc (the replay of a slot re-executes the branch): the refetch landed on the slot again (FSCHG ran twice, SZ back where it was) and the code behind the RTS, here a literal pool, was executed.
+
+**Fix (bu2_rr, bu2_tflag, bu2_core):** (1) `snx_q`: the pc the instruction stream continues at behind a delay slot as the fetch follows it (the branch's target when the slot of a taken branch is next, the pc
+behind the slot when not: `redir_pc_q` / `redir_pc_m` or `bpc_q + 4`), captured in the clock after the slot's first micro-op issued, locked while an older serializing micro-op is in flight (`snx_lock`, 12 clocks at
+most). (2) The serialization of the LAST micro-op of a slot (`m3_isl & m3_ser`) is handled as an EVENT of the branch logic of RR in the slot's M4 clock (`ser_sl`: `br_q` = the kill window of the micro-ops behind it,
+`qSL` selects `snx_q` for `rp5`): it must share that clock with a mispredict / indirect-target event of its own branch (`slot_ev`, `ind_ev`), which the old path (one clock earlier, own squash pulse that
+masks the event for 5 clocks) lost. The tflag chain `ser3` does not carry a slot's serialization any more (input `sl3`); the younger micro-ops' `qS` / `qV` / `qD` selects are suppressed in the clock (`~ser_sl`).
+The BTB training of the event is off (`br_q & ~qSL`). Cost: 32 + 1 + 1 + 4 flops, one OR term of `rp5`; no change in the issue / stall / bypass cones.
+Tests: `tests/asm/slotser1.S` (rts / jmp / bsr / jsr / bra with FSCHG / FRCHG in the slot, repeated so that the return address stack predicts; bt/s bf/s taken and not taken, 3 runs each),
+`tools/bu2_cmp.py` **step 25** (= step 23 + CLRS / SETS in 30 % of the delay slots, the serializing instructions the ISS knows; + `pops`, below): failed 12 of 12 seeds before, 0 of 1000+ now at the four latency sets.
+
+### 4.3 Games: what the JSR runs showed (all FIXED in this session; see 4.4 for the rest)
+
+The JSR attract (Flycast snapshots of the title flyover, 100 MHz CPU: **9.99 / 9.99 / 10.42 pictures a second** for snapshots 5 / 9 / 13). `tb_snap.cpp` has windows for the retire pc (`PCW_FROM` /
+`PCW_TO`; now with VBR, SZ, R15), the RAM port with the read data (`RW_FROM` / `RW_TO`) and the CPU's bus writes (`WLO` / `WHI` + `+talog=`; works for the 200 MHz CPU now). What they found, in order:
+1. the interrupt handler (0x8c28eb10) ran for ever: an `LDC.L @R15+,SR` of its epilogue whose line had been replaced wrote SR from the stale data of the missing load (earlier session, `lm4`).
+2. `rts; fschg` (4.2).
+3. **The check chain of a predicted indirect branch started in a squash clock** (`vfy = fire0 & d_pt & d_pk & ictv` had no `~sq`): the slot of a `jsr @r14` that was dropped by the squash of an interrupt
+   (exception entry) still started its verification; the chain is not cleared by a squash, so 5 clocks later, behind the kill window, its event redirected the fetch to the target of the squashed `jsr`
+   (`tests`: `tools/bu2_cmp.py` step 25 seed 11 at `+rlat=0` / `+rlat=2`: the interrupt handler never ran, the program went on at the fall-through; the same for a load-miss squash). Fix: `vfy & ~sq` (one input).
+   The pop of the queue of predicted targets (`ptq_pop`) was misaligned the same way.
+4. **LDS Rm,FPSCR did not serialize** (found in snapshot 13, 1.19 M clocks): the interrupt handler of the game sets FPSCR = 0x00040000 (SZ = 0) right before it pushes the FP registers while the interrupted
+   code runs with SZ = 1 (FPSCR 0x00141004). The decoder looks at `fsz` when it decodes: the first `fmov.s fr15,@-r15` behind `lds r0,fpscr` was still decoded with SZ = 1 (three micro-operations, the pointer
+   moved by 8: a hole of one word in the frame), so the epilogue popped every register from the word below its own (SR = 0x70000100 popped as FPUL's slot, VBR = 4, ... the program jumped to VBR = 4). The
+   decoder table said "serializing" in a comment but only FSCHG and `LDS.L @Rm+,FPSCR` carried the serialization class: `LDS Rm,FPSCR` got it (`tools/bu2_gen_dec.py`, one table bit; `bu2_dec0.sv`
+   regenerated, the generator reproduced the committed file byte for byte before the change). Tests: `tests/asm/fpscr_sz1.S` (LDS / LDS.L / FSCHG followed by FMOV with the other SZ, both directions; failed with exit 2),
+   `tests/asm/isr2.S` (the game's handler prologue / epilogue instruction for instruction with FPSCR = 0x00141004 at entry and all registers restored; hangs on the old core), `tests/asm/pop1.S`, `pop2.S`
+   (back-to-back pointer-update pops of the special registers / 15 general registers at every word offset of a cold line: pass, kept as regression tests of the data cache path; the lock-step `pops` kind).
+
+### 4.4 Speed on the game (JSR) and what is still open
+
+`build_snap_c200`, snapshots 5 / 9 / 13, 50 M clocks of the 100 MHz domain (no exception, no hang; the interrupt handler runs, the TA lists and DMA complete, the render ends): **4.61 / 4.61 / 5.00 pictures a
+second, 4.73 on average, CPU build phase 208.8 ms** (100 MHz CPU: 9.99 / 9.99 / 10.42, 92 - 96 ms): the first STARTRENDER comes at 22.6 - 24.3 M clocks (100 MHz CPU: 9.3 - 11.0 M); per 1.67 M clocks the 200 MHz CPU
+retires 0.30 M instructions where the 100 MHz CPU retires 0.66 M, i.e. CPI 11 in CPU clocks (the 100 MHz CPU: 2.5 in its clocks). The same without the store snoop (`SNOOP` = 0): 612,725 against 612,676 retired
+instructions at 3.5 M clocks, so the snoop is not it. **Where the time goes** (retire pcs of a 4,000 clock window of snapshot 5, the vertex copy loop 0x8c2961b0 .. 0x8c296300 of the game): the loop is
+`fmov @r4+,fr3 ; fmov fr3,@-r7` (store queue writes); the 100 MHz CPU retires one of these instructions per clock (dual issue), the 200 MHz CPU one per **5 clocks of the 100 MHz domain = 10 CPU
+clocks** (each FMOV of the wrapper is a load into the scratch register, a command store with its data into the FPU, and for a store a round trip to read the FPU register, all one after the other because fr3 is reused:
+dependent chain through the coprocessor wrapper). FP moves are 22 % of what JSR executes, so this alone halves the speed. The 200 MHz CPU is therefore NOT at pace parity on game code (kernels of section 5: 0.61 - 1.2).
+**ChuChu Rocket stage 1** (Flycast snapshot `gfly/chu2/snap60`, stubs `~/dc-capture/chuchu/chu2_t60.*`, `chuchu.dcimg`, 30 M clocks, same sim builds): runs, a picture every **6.67 M clocks = 15.0 pictures / s** against 5.00 M = 20.0 pictures / s with the 100 MHz CPU (0.75). Not done: Sonic / SA2 snapshot sims, a profile by pc (`+prof=`).
 
 ## 5. Speed in simulation (clocks of the 100 MHz domain to the exit store, `tests/soc/bench.S`, `dc_top`, seed 1)
 
@@ -118,7 +162,7 @@ Other bugs of the wrapper found on the way (fixed, section 3). (Sampling pitfall
 
 (Each includes the same ~16 K clocks of testbench start-up.) The 200 MHz CPU is **not twice as fast and on dependent FP code slower**: its CPI in CPU clocks is 1.9 - 2.2 on dependent code (docs/cpu-200mhz-incremental.md CPI table),
 so doubling the clock gives about the speed of the 100 MHz core (+10 - 20 % on integer / memory code, -4 % on call-heavy code, -39 % on a dependent FMAC chain: the FMA latency in 100 MHz clocks is longer). That is the
-"pace parity" picture of the campaign, not a speed-up. The JSR attract (9.99 pictures / s with the 100 MHz CPU) could not be run on the 200 MHz CPU (section 4.2).
+"pace parity" picture of the campaign, not a speed-up. The JSR attract: 4.73 pictures / s against 9.99 / 9.99 / 10.42 (section 4.4).
 
 ## 6. Area and fit numbers (Pocket project, Quartus 25.1 Standard Edition (Lite device support), 5CEBA4F23C8: 18,480 ALM, 1,848 LABs, 308 M10K, 66 DSP)
 
@@ -156,8 +200,12 @@ for the rest at 98 - 100 % utilisation).
 ## 8. Known issues and risks
 
 * **Does not fit the device with the audio; does not close at 200 MHz without more area for the fitter** (sections 6, 7).
-* **Two CPU functional bugs block the BIOS and the games** (4.1: stale instruction line after a copy loop; 4.2: a serializing instruction in a delay slot). Everything the testbenches could reach was fixed; a real game will find more: the CPU was tested by
-  random instruction streams and unit tests, never on game code before this work (the three bugs of section 3 and the SR bug were all found within the first two software runs).
+* **CPU functional bugs found by the whole-SoC simulations (sections 3, 4.1 - 4.3): eight so far, all fixed** (EXPEVT power-on, LDC/STC DBR, FPU commands vs store queues, SR written by a missing LDC.L, stale instruction line,
+  serializing instruction in a delay slot, check chain in a squash clock, LDS FPSCR not serializing). The CPU was tested by random instruction streams and unit tests, never on game code before this work: BIOS and JSR now run,
+  ChuChu / Sonic / SA2 / the other games are untested on this CPU and will find more. Known deviations that were NOT fixed: a CCR store with OCI / ICI in a delay slot (found by address in M3: still the old refetch at
+  the branch pc + 2); `LDC Rm,SR` / `LDC.L SR` are illegal in a slot (the manual says so too).
+* **Speed: the 200 MHz CPU is half as fast as the 100 MHz CPU on JSR (4.7 against 10 pictures a second)**: the FP moves go through the coprocessor wrapper one after the other (10 CPU clocks per FMOV in a copy loop, 4.4). A
+  pace re-tune of the SoC (`VID_XSH`, `SPG_ADAPT`) does not help; the CPU's FMOV / FP store path needs a redesign (pipelined FP register moves) or the clock gain is lost on FP-heavy games.
 * The 100 MHz domain's `VID_XSH(4)` (extra vertical blanking lines because the CPU is slower than the original) and the other pace settings of `dc_sys` / `gpu_spg` were tuned for the 100 MHz CPU; with a CPU of another pace they need a re-tune (docs/mem.md, pace parity note).
 * Crossing: latency +15 ns on a write, +10 - 15 ns on a read; the sustained write rate is one beat per 100 MHz cycle (store-queue bursts at the full rate), the sustained read response one beat per 100 MHz cycle. The `x2o_*` paths have 0.3 - 0.6 ns of setup slack
   at 10 ns in the fits with the CPU far from the write queue (8 ns of data delay): a pipeline stage on the 100 MHz side (+104 flops) is the fix if it ever limits.
@@ -169,9 +217,13 @@ for the rest at 98 - 100 % utilisation).
 1. Area: the CPU has to lose ~480 ALM (to the 99 % of today's fit) or the SoC drops a block of >= 500 ALM. Candidates measured / documented: audio cuts (-650 ALM for the whole sound block: no), the VMU card (-190), CD-DA (already out), the pad macros (-110..-190), TA_SPILL (-40),
    `ISP_HOLD` (-77..-95), in the CPU: the FLOAT / FTRC sharing of the 100 MHz CPU (`FPUSHARE`, -359 ALUT of its FPU) has no counterpart in `fp2` yet, the write buffer in MLABs (~-50), fewer copies for timing (closure cost).
 2. Timing: a CPU that closes needs the harness settings (+425 ALM) and then still ~8 % of seeds in the harness: realistically the 200 MHz CPU needs a device with room (a bigger FPGA) or a CPU of the 100 MHz class in the SoC.
-3. The CPU bugs of 4.1 / 4.2 go to the CPU owner (fixes in the front end).
+3. The CPU fixes of 4.1 - 4.3 (commits 36c29c13, c0de2eca, c74dbcd8, a0cf8b5c on `cpu200-soc`) have to be ported to `cpu200-bu` (the CPU owner branch): they touch `bu2_ifq`, `bu2_top`, `bu2_core`, `bu2_rr`, `bu2_tflag`, the decoder generator and `bu2_dec0.sv`.
 
 ## 10. How to build / run
+
+* New in the second session: `tools/bu2_cmp.py <sim> 25 ...` (lock-step with CLRS / SETS in delay slots and pop chains; part of `tools/bu2_regress.sh`), `tb_snap.cpp`: `PCW_FROM / PCW_TO` print VBR, SZ and R15 too, `WLO / WHI` + `+talog=file` log the CPU's bus writes (`M` lines) for
+  both CPUs. BIOS comparison with the 100 MHz CPU: `DUMPVRAM=f DUMPRAM=g TMUSKIP=60 build_bios_s1_c200/Vdc_sys dc_boot.bin +cycles=60000000` and the same with `build_bios_s1/Vdc_sys`. JSR: `make -C sim/soc snap CPU200=1 FIPR_SER=1 SB=build_snap_c200 SNAPCF="-CFLAGS -DCPU200BU" SNAPDEF="+define+CPU200BU +define+BU2_DBG -I../../rtl/fp2 -I../../rtl/bu2"`, then
+  `build_snap_c200/Vsnap_top ~/dc-capture/gfly/jsr1/snap<N> ~/dc-capture/jsr/t<N>.rom +flash=~/dc-capture/jsr/t<N>.flash +disc=~/dc-capture/jsr/jsr.dcimg +cycles=50000000 +every=10000000 +idle=0` and `tools/jsr_report.py` on the logs (about 1 hour for 50 M clocks with three at once).
 
 * Simulation: `make -C sim/soc CPU200=1 FIPR_SER=1` (`dc_top`, `build_s1_c200`; with `B=build_full_s1_c200 VEXTRA="+define+NO_CUTS +define+VGA480"` for `tools/soc_smoke.sh`'s configuration), `make -C sim/soc bios CPU200=1 FIPR_SER=1 VEXTRA=+define+BU2_DBG`,
   `make -C sim/soc snap CPU200=1 SB=build_snap_c200 SNAPCF="-CFLAGS -DCPU200BU" SNAPDEF="+define+CPU200BU +define+BU2_DBG -I../../rtl/fp2 -I../../rtl/bu2"`; `tests/soc/bench.S` with `-DKERNEL=n`.
