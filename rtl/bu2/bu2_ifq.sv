@@ -108,18 +108,19 @@ module bu2_ifq #(
   //      Read at S0 (registered at S1), compared at S1 in partial equalities (registered at S2), used at S2 when the window is written into the FIFO: the window is cut after its end halfword (the slot carries the end
   //      flag), the windows behind it (in flight) are dropped and the fetch continues at the target (soft_q: the same path as the refetch after a miss). The core verifies every prediction at RR.
   localparam int BTW = 3 + 25 + 2 + 29 + 2 + 1;     // {call, ret, ind, tag, end halfword, target window, target halfword, valid}
-  (* ramstyle = "MLAB, no_rw_check" *) logic [BTW-1:0] bte [0:15];
-  initial for (int i = 0; i < 16; i++) bte[i] = '0;
-  logic bt_we_q; logic [3:0] bt_wa_q; logic [BTW-1:0] bt_wd_q;
+  localparam int BTI = 6;
+  (* ramstyle = "MLAB, no_rw_check" *) logic [BTW-1:0] bte [0:(1<<BTI)-1];
+  initial for (int i = 0; i < (1<<BTI); i++) bte[i] = '0;
+  logic bt_we_q; logic [BTI-1:0] bt_wa_q; logic [BTW-1:0] bt_wd_q;
   always_ff @(posedge clk) begin
-    bt_we_q <= bt_we & ~rstv[0]; bt_wa_q <= bt_pc[6:3]; bt_wd_q <= {bt_kind, bt_pc[31:7], bt_pc[2:1], bt_tgt[31:3], bt_tgt[2:1], bt_v};
+    bt_we_q <= bt_we & ~rstv[0]; bt_wa_q <= bt_pc[BTI+2:3]; bt_wd_q <= {bt_kind, bt_pc[31:7], bt_pc[2:1], bt_tgt[31:3], bt_tgt[2:1], bt_v};
     if (bt_we_q) bte[bt_wa_q] <= bt_wd_q;
   end
   logic [BTW-1:0] bt1, btm, bt2; logic [8:0] btp; logic [30:0] mtg;
   wire bt_ind = bt2[59], bt_ret = bt2[60], bt_call = bt2[61];
   logic [30:0] rtop; always_ff @(posedge clk) mtg <= bt_ret ? rtop : bt2[31:1];      // the target of the hit: the top of the return address stack for a return
   always_ff @(posedge clk) begin
-    bt1 <= bte[{ln_q[1:0], w_q}]; btm <= bt1; bt2 <= btm;               // (the cache data arrives one clock later than the entry: the RAM address is a register)
+    bt1 <= bte[{ln_q[BTI-3:0], w_q}]; btm <= bt1; bt2 <= btm;               // (the cache data arrives one clock later than the entry: the RAM address is a register)
     for (int g = 0; g < 8; g++) btp[g] <= (btm[34 + 3*g +: 3] == pc1[4 + 3*g +: 3]);
     btp[8] <= (btm[58] == pc1[28]);
   end
