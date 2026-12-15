@@ -89,11 +89,13 @@ module bu2_top #(
   assign core_wr_ready = ~s1_v;
   logic [31:0] ccr; logic [4:2] qacr0, qacr1;
   wire         ora_on = ORA & ccr[5];
+  logic        f_dbr;                                                                              // (the store of LDC Rm,DBR: the register of the debug base, kept here)
   logic        f_cmd, f_sfp, f_sq, f_pg, f_oc, f_p4, f_ora, f_pref, f_loc, f_lp, f_bus, f_ccrw, f_sqw; logic [3:0] f_bem; logic [31:0] f_d32; logic [10:0] f_oi; logic [3:0] f_wa;
   // the decode of stage 1 is formed every clock into registers (s1f_*: independent of the on-chip registers), and copied with the CCR-dependent terms when the write moves to stage 2
-  logic        s1f_cmd, s1f_sfp, s1f_sq, s1f_pg, s1f_p4m, s1f_oraa, s1f_pref, s1f_ccr; logic [3:0] s1f_bem; logic [31:0] s1f_d32; logic [3:0] s1f_wa; logic s1_rdy;
+  logic        s1f_dbr; logic        s1f_cmd, s1f_sfp, s1f_sq, s1f_pg, s1f_p4m, s1f_oraa, s1f_pref, s1f_ccr; logic [3:0] s1f_bem; logic [31:0] s1f_d32; logic [3:0] s1f_wa; logic s1_rdy;
   always_ff @(posedge clk) begin
-    s1f_cmd  <= FPU & (s1_a[31:18] == 14'h38FC) & (s1_s == 2'd2);
+    s1f_cmd  <= FPU & (s1_a[31:18] == 14'h38FC) & (s1_s == 2'd2) & ~((s1_a[17:14] == 4'h4) & (s1_a[9:2] == 8'hFA));
+    s1f_dbr  <= (s1_a[31:18] == 14'h38FC) & (s1_s == 2'd2) & (s1_a[17:14] == 4'h4) & (s1_a[9:2] == 8'hFA);      // LDC Rm,DBR (opcode 0x4nFA in the window): not an FPU command
     s1f_sfp  <= FPU & (s1_s == 2'd3) & s1_d[31];
     s1f_sq   <= (s1_a[31:26] == 6'b111000);
     s1f_pg   <= (s1_a[31:16] == 16'hFF00);
@@ -116,13 +118,13 @@ module bu2_top #(
     if (core_wr_req & ~s1_v) begin s1_a <= core_wr_addr; s1_d <= core_wr_data; s1_s <= core_wr_size; end
     if (s1_mv) begin
       c_wr_addr <= s1_a; k_wr_data <= s1_d; k_wr_size <= s1_s;
-      f_cmd <= s1f_cmd; f_sfp <= s1f_sfp; f_sq <= s1f_sq; f_pg <= s1f_pg; f_pref <= s1f_pref; f_ccrw <= s1f_ccr; f_bem <= s1f_bem; f_d32 <= s1f_d32; f_wa <= s1f_wa;
+      f_dbr <= s1f_dbr; f_cmd <= s1f_cmd; f_sfp <= s1f_sfp; f_sq <= s1f_sq; f_pg <= s1f_pg; f_pref <= s1f_pref; f_ccrw <= s1f_ccr; f_bem <= s1f_bem; f_d32 <= s1f_d32; f_wa <= s1f_wa;
       f_oc <= 1'b0; f_p4 <= s1f_p4m;
       f_ora  <= s1f_oraa & ora_on;
       f_loc  <= s1f_p4m | (s1f_oraa & ora_on);
       f_lp   <= s1f_p4m | (s1f_oraa & ora_on) | s1f_pref;
-      f_bus  <= ~s1f_cmd & ~s1f_p4m & ~(s1f_oraa & ora_on) & ~s1f_pref;
-      f_sqw  <= s1f_sq & ~s1f_pref;
+      f_bus  <= ~s1f_cmd & ~s1f_dbr & ~s1f_p4m & ~(s1f_oraa & ora_on) & ~s1f_pref;
+      f_sqw  <= s1f_sq & ~s1f_pref & ~s1f_cmd & ~s1f_dbr;       // (the FPU commands and the DBR store are addressed inside the store queue range 0xE3FCxxxx: they are no store queue data)
       f_oi   <= {ccr[7] ? s1_a[25] : s1_a[13], s1_a[11:2]};
     end
   end
@@ -132,10 +134,11 @@ module bu2_top #(
   logic        cw_v, cw_ready, sw_have, sw_ack, fx_pend, fx_have, fpe_v; logic [31:0] sw_data, fx_data; logic [15:0] fx_irq;
   wire  w_cmd = f_cmd;
   wire  w_sfp = f_sfp;
-  assign c_wr_req  = k_wr_req & ~w_cmd & (~w_sfp | sw_have);
+  assign c_wr_req  = k_wr_req & ~w_cmd & ~f_dbr & (~w_sfp | sw_have);
   assign c_wr_data = w_sfp ? sw_data : k_wr_data;
   assign c_wr_size = w_sfp ? 2'd2 : k_wr_size;
-  assign k_wr_ready = w_cmd ? cw_ready : (c_wr_ready & (~w_sfp | sw_have));
+  assign k_wr_ready = f_dbr | (w_cmd ? cw_ready : (c_wr_ready & (~w_sfp | sw_have)));
+  logic [31:0] dbr; always_ff @(posedge clk) if (k_wr_req & f_dbr) dbr <= k_wr_data;       // DBR (read back through the on-chip register path: dq_cs[7])
   assign cw_v   = k_wr_req & w_cmd;
   assign sw_ack = k_wr_req & w_sfp & sw_have & c_wr_ready;
   generate if (FPU) begin : g_fpw
@@ -161,7 +164,7 @@ module bu2_top #(
   (* ramstyle = "M10K, no_rw_check" *) logic [7:0] ora_m2 [0:2047]; (* ramstyle = "M10K, no_rw_check" *) logic [7:0] ora_m3 [0:2047];   // four byte lanes (inferred as block RAM)
   logic [31:0] ora_rd;
   // ---------------------------------------------------------------- the core's data side request: two register stages (raw, then the decoded flags: the address ranges as registers)
-  logic        da_v, da_single, da_fx, da_ora, da_p4, da_pgh; logic [6:0] da_csl; logic [31:0] da_addr;      // (da_*: the raw request with its address range flags, formed at the capture)
+  logic        da_v, da_single, da_fx, da_dbr, da_ora, da_p4, da_pgh; logic [6:0] da_csl; logic [31:0] da_addr;      // (da_*: the raw request with its address range flags, formed at the capture)
   assign dd_ready = ~da_v;                                                            // (a register: one request at a time, taken in the clock the core presents it)
   logic        dq_v, dq_single, dq_fx, dq_loc, dq_ora, dq_pg, dq_rd; logic [31:0] dq_addr; logic [10:0] dq_oi;
   wire         da_mv = da_v & ~dq_v;
@@ -169,9 +172,9 @@ module bu2_top #(
   wire         dd_ok = wr_idle;                                                       // the core's earlier writes have all left the write stages
   logic        loc_p, loc_ora; logic [31:0] loc_d;
   logic [31:0] creg_rd;
-  logic [6:0] dq_cs;                                                                  // which on-chip register the request reads (one-hot, registered with the flags)
+  logic [7:0] dq_cs;                                                                  // which on-chip register the request reads (one-hot, registered with the flags)
   assign creg_rd = ({32{dq_cs[0]}} & tea) | ({32{dq_cs[1]}} & ccr) | ({32{dq_cs[2]}} & {22'd0, tra, 2'b00}) | ({32{dq_cs[3]}} & {20'd0, pon ? 12'h000 : expevt}) | ({32{dq_cs[4]}} & {20'd0, intevt})
-                 | ({32{dq_cs[5]}} & {27'd0, qacr0, 2'd0}) | ({32{dq_cs[6]}} & {27'd0, qacr1, 2'd0});
+                 | ({32{dq_cs[5]}} & {27'd0, qacr0, 2'd0}) | ({32{dq_cs[6]}} & {27'd0, qacr1, 2'd0}) | ({32{dq_cs[7]}} & dbr);
   // ---------------------------------------------------------------- read arbiter (as sh4_top): the data side's request is the stage-2 register
   logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid; logic [28:0] d_rd_addr;
   logic cand_d; always_ff @(posedge clk) cand_d <= dq_v & dq_rd & dd_ok & ~rst_r;          // (one clock stale: harmless, the request in flight keeps rd_busy up until it is answered)
@@ -216,7 +219,8 @@ module bu2_top #(
     if (take_d) rq_addr <= d_rd_addr; else if (take_i) rq_addr <= ia_addr;
     if (dd_req & ~da_v) begin
       da_addr <= dd_addr; da_single <= dd_single;
-      da_fx  <= (dd_addr[31:18] == 14'h38FC);
+      da_dbr <= (dd_addr[31:18] == 14'h38FC) & (dd_addr[17:14] == 4'h0) & (dd_addr[9:2] == 8'hFA);                   // STC DBR,Rn (opcode 0x0nFA in the window)
+      da_fx  <= (dd_addr[31:18] == 14'h38FC) & ~((dd_addr[17:14] == 4'h0) & (dd_addr[9:2] == 8'hFA));
       da_ora <= (dd_addr[31:26] == 6'b011111);
       da_p4  <= (dd_addr[31:29] == 3'b111) & ~(dd_addr[31:23] == 9'h1FF);
       da_pgh <= (dd_addr[31:16] == 16'hFF00);
@@ -229,8 +233,8 @@ module bu2_top #(
       dq_ora <= da_single & da_ora & ora_on;
       dq_loc <= (da_single & da_p4) | (da_single & da_ora & ora_on);
       dq_rd  <= ~((da_single & da_p4) | (da_single & da_ora & ora_on));
-      dq_pg  <= da_pgh;
-      dq_cs  <= {7{da_pgh}} & da_csl;
+      dq_pg  <= da_pgh | (da_dbr & da_single);
+      dq_cs  <= {da_dbr & da_single, {7{da_pgh}} & da_csl};
     end
   end
   // data side: 64-bit beats -> 32-bit words (low word first).  A beat arrives at most every second clock (the 100 MHz bus of the SoC behind the 2:1 crossing, tb_top +bgap=2): the beat register `bt_*` holds it

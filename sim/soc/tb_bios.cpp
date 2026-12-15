@@ -218,8 +218,23 @@ int main(int argc, char **argv)
             if (st == 8 && pst != 8 && nml < 400) { nml++; printf("%11llu MAPLE cmd %02x to %02x from %02x (card formatted %d) pc %08x\n", (unsigned long long)cyc, (unsigned)(R->u_maple__DOT__hdr & 0xFF), (unsigned)((R->u_maple__DOT__hdr >> 8) & 0xFF), (unsigned)((R->u_maple__DOT__hdr >> 16) & 0xFF), (int)R->u_maple__DOT__fmt_ok, pc); }
             pst = st;
         }
-        static long pclog = getenv("PCLOG") ? atol(getenv("PCLOG")) : 0; if (m->ret_n && cyc < (uint64_t)pclog) printf("PC %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc);
+#ifdef CPU200BU
+        { auto *Tx = m->rootp->dc_sys->u_top; static int nf = 0;
+          if (Tx->u_cpu__DOT__u_cpu__DOT__core__DOT__u_flt && nf < 8 && getenv("FLTLOG") && cyc >= (uint64_t)atol(getenv("FLTLOG"))) { nf++; printf("FLT cycle %llu dq_ir %04x dq_v %d md %d\n", (unsigned long long)cyc, (unsigned)Tx->u_cpu__DOT__u_cpu__DOT__core__DOT__dq_ir, (int)Tx->u_cpu__DOT__u_cpu__DOT__core__DOT__dq_v, (int)Tx->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_md); } }
+#endif
+        { static long inv_at = getenv("INV_AT") ? atol(getenv("INV_AT")) : -1; static long inv_n = getenv("INV_N") ? atol(getenv("INV_N")) : 1;      // INV_AT=cycle [INV_N=count]: a GD-DMA end pulse (oc_inv: both caches are invalidated) forced at that cycle: what the stale instruction line of the boot ROM's copy loop would need (docs/soc-cpu200.md)
+          if (inv_at >= 0 && cyc >= (uint64_t)inv_at && cyc < (uint64_t)(inv_at + inv_n)) R->u_g1__DOT__irq_dma = 1; }
+        if (getenv("RAMRD")) { auto *Tx = m->rootp->dc_sys->u_top; if (Tx->rd_req && Tx->rd_ready && (Tx->rd_addr & 0x1FFFF000u) == 0x0C000000u) printf("RAMRD cycle %llu addr %08x burst %d pick_d %d\n", (unsigned long long)cyc, (unsigned)Tx->rd_addr, (int)Tx->rd_burst, (int)Tx->rd_pick_d); }
+        static long pclog = getenv("PCLOG") ? atol(getenv("PCLOG")) : 0; static long pcfrom = getenv("PCLOG_FROM") ? atol(getenv("PCLOG_FROM")) : 0; if (m->ret_n && cyc < (uint64_t)pclog && cyc >= (uint64_t)pcfrom) printf("PC %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc);
         if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
+#ifdef CPU200BU
+        if (m->ret_n && (pc == 0x100 || pc == 0x600) && excn < 3) {              // the boot ROM's own vectors (VBR 0): which exception, with the 400 pcs before
+            auto *Tc = m->rootp->dc_sys->u_top; excn++;
+            printf("== exception #%d at cycle %llu pc %08x: expevt %03x tea %08x tra %02x spc %08x ssr %08x; the 24 retired PCs before:", excn, (unsigned long long)cyc, pc, (unsigned)Tc->u_cpu__DOT__u_cpu__DOT__expevt, (unsigned)Tc->u_cpu__DOT__u_cpu__DOT__tea, (unsigned)Tc->u_cpu__DOT__u_cpu__DOT__tra, (unsigned)Tc->CPU_SPC, (unsigned)Tc->CPU_SSR);
+            for (size_t i = lastpc.size() > 24 ? lastpc.size() - 24 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]);
+            printf("\n"); fflush(stdout);
+        }
+#endif
         if (m->ret_n && pc == 0x8c00c104 && excn < 3) {          // the general exception vector: who raised it
             excn++;
             auto *Tc = m->rootp->dc_sys->u_top;

@@ -134,6 +134,16 @@ int main(int argc, char **argv)
     // +fillacct: where the clocks of a CPU line fill (a burst read of the main RAM through dc_top) go; dc_sdram's state per clock
     bool fillacct = arg(argc, argv, "+fillacct=", 0) != 0; uint64_t fa[40] = {0}; bool fa_out = false, fa_ram = false, fa_first = false, fa_req = false; uint64_t fa_t0 = 0, fa_tacc = 0, fa_tfirst = 0, fa_rdcmd = 0; int fa_hit = 0;
     for (cyc = 0; cyc < maxcyc; cyc++) {
+#ifdef CPU200BU
+        if (getenv("RW_FROM") && cyc >= (uint64_t)atol(getenv("RW_FROM")) && cyc < (uint64_t)atol(getenv("RW_TO"))) {
+            static uint32_t lsr = 0; uint32_t cur = (uint32_t)T->u_cpu__DOT__u_cpu__DOT__core__DOT__tf__DOT__sr_img;
+            if (cur != lsr) { printf("SRI %llu sr %08x\n", (unsigned long long)cyc, cur); lsr = cur; }
+        }
+#endif
+        if (getenv("RW_FROM") && cyc >= (uint64_t)atol(getenv("RW_FROM")) && cyc < (uint64_t)atol(getenv("RW_TO"))) {      // (every cycle: the RAM port of dc_top, and the CPU side of the write crossing)
+            if (T->ram_wr_req && T->ram_wr_ready) printf("RW %llu W %06x %016llx be %02x burst %d\n", (unsigned long long)cyc, (unsigned)T->ram_wr_addr << 3, (unsigned long long)T->ram_wr_data, (unsigned)T->ram_wr_be, (int)T->ram_wr_burst);
+            if (T->ram_rd_req && T->ram_rd_ready) printf("RW %llu R %06x burst %d kind %d\n", (unsigned long long)cyc, (unsigned)T->ram_rd_addr << 3, (int)T->ram_rd_burst, (int)T->ram_rd_kind);
+        }
         sdram((long)cyc);
         if (!loaded && m->vm_ready && m->sdram_ready && cyc > 100) {
             // the video memory: the 32-bit view's word p is {chip0[p], chip1[p]}
@@ -182,6 +192,13 @@ int main(int argc, char **argv)
         }
         if (m->ret_n) { { static FILE *ptf = nullptr; static uint64_t ptn = 0, ptmax = arg(argc, argv, "+pctracen=", 0); static std::string ptn_ = sarg(argc, argv, "+pctrace=", "");   // +pctrace=<file> +pctracen=N: the first N game pcs (>= 0x8c000000), 32-bit words
             if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
+          if (m->ret_n && getenv("PCW_FROM") && cyc >= (uint64_t)atol(getenv("PCW_FROM")) && cyc < (uint64_t)atol(getenv("PCW_TO"))) {
+#ifdef CPU200BU
+            printf("PC %llu %08x bl %d im %d md %d irq %d lvl %d expevt %03x fd %d\n", (unsigned long long)cyc, (unsigned)m->dbg_pc, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_im, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_md, (int)T->irq_req, (int)T->irq_lvl, (unsigned)T->u_cpu__DOT__u_cpu__DOT__expevt, (int)T->u_cpu__DOT__u_cpu__DOT__core__DOT__sr_fd);
+#else
+            printf("PC %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc);
+#endif
+          }
           pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)CPUI(core__DOT__reg_expevt), (unsigned)CPUI(core__DOT__reg_tea), (unsigned)CPUI(core__DOT__spc), (unsigned)CPUI(core__DOT__ssr), (unsigned)CPUI(core__DOT__reg_tra)); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
             lastpc.push_back(pc); if (lastpc.size() > 64) lastpc.erase(lastpc.begin());
             if (vbr && ((pc == vbr + 0x100 || pc == vbr + 0x400 || pc == 0xa0000000 + 0) || (pc == vbr + 0x600 && nexc < 4)) && nexc < 40 && cyc > t_run + 1000) {

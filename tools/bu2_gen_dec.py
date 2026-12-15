@@ -168,8 +168,12 @@ E(20, 'RTE',    '0000000000101011', a='C', b='S', xc=['mov'], br=['dly', 'ind'],
 E(20, 'TRAPA',  '11000011iiiiiiii', imm='zx8', trap=1)
 E(20, 'SLEEP',  '0000000000011011', st=1, sz=1, xc=['add', 'cop'])      # a store-like micro-op with size 1 (cop): replays itself until an interrupt can be taken (bu2_dc `slp`)
 E(20, 'LDTLB',  '0000000000111000')
+# LDC Rm,DBR / STC DBR,Rn (the debug base register: the boot ROM keeps a value in it): a store / an uncached load of the wrapper's window (0xE3FC0000 | opcode << 2) like LDS Rm,FPUL / STS FPUL,Rn without the FPU
+# disable check; bu2_top keeps the register (f_dbr / dq_dbr) and does not pass these opcodes to the FPU
+E(23, 'LDCDBR', '0100nnnn11111010', c='n', st=1, sz=2, imm='fpa', bimm=1, xc=['add'])
+E(23, 'STCDBR', '0000nnnn11111010', w='n', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'])
 for _e in T:
-    if _e['name'] in ('RTE', 'SLEEP', 'LDTLB', 'LDCSR', 'STCSR', 'LDCLSR', 'STCLSR', 'LDCBK', 'STCBK', 'LDCLBK', 'STCLBK') or _e['name'][:3] in ('LDC', 'STC') and _e['name'][3:].lstrip('L') in ('SSR', 'SPC', 'VBR', 'SGR'):
+    if _e['name'] in ('RTE', 'SLEEP', 'LDTLB', 'LDCSR', 'STCSR', 'LDCLSR', 'STCLSR', 'LDCBK', 'STCBK', 'LDCLBK', 'STCLBK') or _e['name'][:3] in ('LDC', 'STC') and _e['name'][3:].lstrip('L') in ('SSR', 'SPC', 'VBR', 'SGR', 'DBR'):
         _e['priv'] = 1
     if _e['name'] in ('BT', 'BF', 'BTS', 'BFS', 'BRA', 'BSR', 'JMP', 'JSR', 'RTS', 'LDLPC', 'LDWPC', 'MOVA', 'TRAPA', 'RTE', 'LDCSR', 'LDCLSR', 'BRAF', 'BSRF'):
         _e['noslot'] = 1
