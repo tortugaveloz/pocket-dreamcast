@@ -1,4 +1,4 @@
-# The 200 MHz CPU (bu2_top) in the whole SoC (branch `cpu200-soc`, 2026-12-15; CPU bugs of the whole-SoC simulations: sections 3, 4.1 - 4.4)
+# The 200 MHz CPU (bu2_top) in the whole SoC (branch `cpu200-soc`, 2026-12-15; CPU bugs of the whole-SoC simulations: sections 3, 4.1 - 4.4; FP performance: section 11)
 
 Order of the user (2026-12-15): take the best CPU fit of the 200 MHz campaign (RTL `5d51bc80`, "p3", docs/cpu-200mhz-incremental.md sessions 8 - 11), put it in the whole
 Dreamcast SoC of the Analogue Pocket, try to close the WHOLE design, first WITHOUT CD-DA, then look at CD-DA again. This file: what was built, how it is verified, what the numbers are
@@ -9,8 +9,8 @@ and why the answer (so far) is "does not fit / does not close". Everything is lo
 | question | answer |
 |---|---|
 | the crossing | built, simulated, STA covers it (section 2) |
-| functional (sim) | smoke 5/5 seeds, tests/asm 42 of 51 (only the 9 known failures: cache1 cache2 cacheef_ocbi1 mac1 mac3 mac4 mac5 sys1 wrongpath1), `bu2_regress.sh` 34 of 34 sets match (incl. the new step 25), run_fp 1..40 match; **the BIOS boots to the game loader and its video memory is byte-identical to the 100 MHz CPU's at 60 M clocks (4.1); the JSR attract runs (snapshots 5 / 9 / 13, 50 M clocks) but at 4.73 pictures a second, 0.47 of the 100 MHz CPU (4.4)** |
-| speed (sim) | kernels: section 5 (0.61 .. 1.2 of the 100 MHz CPU); **JSR attract 4.73 pictures / s (9.99 / 9.99 / 10.42 with the 100 MHz CPU): FP-move bound (4.4)** |
+| functional (sim) | smoke 5/5 seeds, tests/asm 42 of 51 (only the 9 known failures: cache1 cache2 cacheef_ocbi1 mac1 mac3 mac4 mac5 sys1 wrongpath1), `bu2_regress.sh` 34 of 34 sets match (incl. the new step 25), run_fp 1..40 match; **the BIOS boots to the game loader and its video memory is byte-identical to the 100 MHz CPU's at 60 M clocks (4.1, again after section 11); the JSR attract runs (snapshots 5 / 9 / 13, 50 M clocks) at 4.73 pictures a second at the start of this branch, 5.62 after the FP work of section 11 (100 MHz CPU 10.1); ChuChu stage 1 15.0 -> 19.98 pictures a second (100 MHz CPU 20.0)** |
+| speed (sim) | kernels: section 5 (0.61 .. 1.2 of the 100 MHz CPU, the miss kernels 0.5); **JSR attract 4.73 -> 5.62 pictures / s (9.99 / 9.99 / 10.42 with the 100 MHz CPU; CPU build phase 209 -> 164 ms against 92 - 96 ms)**, ChuChu 15.0 -> 19.98 (20.0): section 11 |
 | ALMs, no CD-DA, complete feature set | **18,706 + 226 over the device: does not fit** (the LAB count of the fit: 1,891 against 1,848); the shipping 100 MHz SoC with CD-DA is 18,227 (99 %) |
 | ALMs of the CPU | 6,327 (+62 for the crossing) against **5,489** for the shipping CPU (FPUSHARE FPUOV): +900 |
 | smallest feature set | even without CD-DA, PADS, TA_SPILL and with ISP_HOLD the fit needs 1,875 LABs (27 too many) |
@@ -204,8 +204,9 @@ for the rest at 98 - 100 % utilisation).
   serializing instruction in a delay slot, check chain in a squash clock, LDS FPSCR not serializing). The CPU was tested by random instruction streams and unit tests, never on game code before this work: BIOS and JSR now run,
   ChuChu / Sonic / SA2 / the other games are untested on this CPU and will find more. Known deviations that were NOT fixed: a CCR store with OCI / ICI in a delay slot (found by address in M3: still the old refetch at
   the branch pc + 2); `LDC Rm,SR` / `LDC.L SR` are illegal in a slot (the manual says so too).
-* **Speed: the 200 MHz CPU is half as fast as the 100 MHz CPU on JSR (4.7 against 10 pictures a second)**: the FP moves go through the coprocessor wrapper one after the other (10 CPU clocks per FMOV in a copy loop, 4.4). A
-  pace re-tune of the SoC (`VID_XSH`, `SPG_ADAPT`) does not help; the CPU's FMOV / FP store path needs a redesign (pipelined FP register moves) or the clock gain is lost on FP-heavy games.
+* **Speed: the 200 MHz CPU is still 1.7 times slower than the 100 MHz CPU on JSR (5.6 against 10 pictures a second after section 11; 4.7 at the start of this branch)**: section 11 pipelined the FP moves / commands (a copy loop 180 -> 60 clocks), took the
+  coprocessor front end from 5 to 3 clocks per command, ran FDIV / FSQRT in the background and enlarged the BTB; what is left is the data-cache miss path (2.1 times the 100 MHz CPU's latency: a miss is a replay of 48 clocks), FCMP / STS FPUL (58 / 43 clocks)
+  and the FP latencies (11.6). ChuChu stage 1 is at the 100 MHz CPU's pace (19.98 against 20.0 pictures a second).
 * The 100 MHz domain's `VID_XSH(4)` (extra vertical blanking lines because the CPU is slower than the original) and the other pace settings of `dc_sys` / `gpu_spg` were tuned for the 100 MHz CPU; with a CPU of another pace they need a re-tune (docs/mem.md, pace parity note).
 * Crossing: latency +15 ns on a write, +10 - 15 ns on a read; the sustained write rate is one beat per 100 MHz cycle (store-queue bursts at the full rate), the sustained read response one beat per 100 MHz cycle. The `x2o_*` paths have 0.3 - 0.6 ns of setup slack
   at 10 ns in the fits with the CPU far from the write queue (8 ns of data delay): a pipeline stage on the 100 MHz side (+104 flops) is the fix if it ever limits.
@@ -229,3 +230,150 @@ for the rest at 98 - 100 % utilisation).
   `make -C sim/soc snap CPU200=1 SB=build_snap_c200 SNAPCF="-CFLAGS -DCPU200BU" SNAPDEF="+define+CPU200BU +define+BU2_DBG -I../../rtl/fp2 -I../../rtl/bu2"`; `tests/soc/bench.S` with `-DKERNEL=n`.
 * Fit: `DC_SCRATCH=<dir> tools/cpu200_vqm.sh <dir>/bu2_cpu.vqm` (optional `TECH=`, `OPTMODE=`), then `CPU_VQM=<dir>/bu2_cpu.vqm MACROS="CPU200BU TA_SPILL PADS=4 PADS_SHARE PADS_PULL PADS_A TRIG_BIN" QSF_LINES='set_global_assignment -name OPTIMIZATION_TECHNIQUE AREA' tools/pocket_batch.sh <tag> <seeds>`
   (at most 4 seeds); `NO_AUDIO=1` in `MACROS` for the audio-less variant; `tools/soc200_sta.tcl` in the project directory (`quartus_sta -t`) reports the four clock pairs.
+
+## 11. FP performance (second session of `cpu200-soc`, 2026-12-15 afternoon): the FPU command port, the faster coprocessor front end
+
+Order: the 200 MHz CPU must be at least as fast as the 100 MHz one on game code (JSR attract >= 10 pictures / s, ChuChu >= 20) without losing the 5.0 ns timing or the closure level. This section: the
+profile, what was built, the numbers, what is still missing.  (Tools of the session: `sim/soc/tb_snap.cpp` `+rtrace=<file> +rtfrom= +rtto=` = every retired pc of the CPU with its clock (both CPUs),
+`/tmp` scripts `rtprof.py` (clocks by the class of the retiring instruction, the pairs previous -> this class, the stall histogram) recreated from this text: classify the instruction word read from the snapshot's `ram.bin`,
+attribute the clocks since the previous retire to the retiring instruction.)
+
+### 11.1 Profile of the starting point (HEAD 75301f62, snapshot 5, clocks 8 M - 11 M of the 100 MHz domain = 6.0 M CPU clocks of 5 ns)
+
+478,720 instructions retired = CPI 12.5 (the 100 MHz CPU, same code, same length of window: 1,219,749 instructions = CPI 4.9 in the same 5 ns units).  Clocks by class of the retiring instruction (clocks since the previous retire):
+
+| class | instr | % clocks | clocks / instr |
+|---|---|---|---|
+| FMOV load | 48,716 | 23.5 | 28.9 |
+| FCMP (+ the T read) | 6,764 | 17.6 | 155.9 |
+| alu / other | 168,671 | 13.1 | 4.7 |
+| FMOV store | 31,835 | 10.3 | 19.4 |
+| integer load | 33,661 | 10.3 | 18.3 |
+| pc-relative load | 21,206 | 7.2 | 20.4 |
+| STS FPUL / FPSCR | 2,905 | 5.8 | 119.5 |
+| the rest (branches, stores, FP ops, FMOV reg, FLDI, ...) | | 12.2 | |
+
+The stall histogram: stalls of 60 clocks and more are 64 % of all the time (the 100 MHz CPU: 10 %); the long ones are FCMP / STS (28 % of the time), loads that miss the data cache (110 - 126 clocks each: replay of the
+load every 24 clocks, so a fill that takes more than 24 clocks costs 48), FMOV loads / stores (the command channel).  Causes found: (1) FMOV load = `LD r28` + a wait of six clocks + a store of r28 to the window (the integer
+pipe has no load-to-store forwarding) + the write channel of the wrapper (one write per 3 clocks) + the coprocessor front end (5 clocks per command); (2) FMOV store = a write buffer entry that waits for the register's
+value, which the coprocessor delivers only when the whole FPU is quiet: it blocks the write path behind it; (3) FCMP / STS FPUL = an uncached read that executes the command: wait for quiet, push, issue, answer, then
+the token path and the replay (24 clocks each): 80 clocks with an idle FPU, 160 on average in JSR because FDIV (74 clocks, exclusive: no younger FP instruction issues) is in front of 47 % of them.
+
+### 11.2 What was built
+
+* **FPU command port** (`bu2_dc`, `bu2_core`, `bu2_top`, `fp2_cop`, decoder generator): the FP commands (stores of the window: FP operations, LDS ...,FPUL / FPSCR) are no longer write buffer entries.  The micro-op
+  has the new X control bit `XC_FPK`; at M4 it is committed like a store (same squash / fault / full gating) and goes to a register stage (M5) and from there straight into the coprocessor's command FIFO (`fpc_v / fpc_ir / fpc_d`).
+  **FMOV @Rm,FRn is one micro-op `LDFP`** (`XC_FPL`: a load without an integer destination): at M4 the loaded word is the command's data (`st_data <= dq`), the command is the FMOV-load opcode with the register
+  field (`st_ir`), and a load that missed is dropped one clock later (`fpc_missq`): the load replays like any other.  No r28, no six-clock wait.  **FMOV FRm,@Rn** (STFP) stays a write buffer entry (it carries the address
+  and waits for the data) AND sends the command `F_ST FRm` through the port; the coprocessor executes it in program order like any other operation (scoreboard, no drain) and puts the register's value into a data FIFO
+  (`sd_*`, 8 entries: at most the write buffer's 4 + the wrapper's two stages are outstanding) that the wrapper pops in the order of the entries.  The write buffer is no longer blocked behind an FP store's data by the FP
+  commands that follow.
+* **Back pressure** = the replay of the write buffer: `st_blk` (a register formed in M3: write buffer full, or the coprocessor FIFO is not ready for a command) replaces `wb_full` in the replay events and the commit gates.
+  The coprocessor FIFO has 16 entries and `rdy_r = (q_n < 10)`; at most five commands are in flight behind the count, a command that arrives is always taken (no overflow: `$error` in the simulation).
+* **Pointer-update micro-ops of the FP sequences inherit the base register's bypass** (`u_inh`, new step-table field `inh`; the bubble between two steps inherits too): `fmov @Rm+,FRn` and `fmov FRm,@-Rn` no longer wait six
+  clocks for the register file (the old sequences had a `dep` wait on the pointer update).
+* **fp2_cop front end at three clocks per command** (was five): the head register is refilled in the clock its entry moves on (`mv_d`), the issue register is refilled in the clock after the issue of a quick /
+  pipelined operation (`d2_ld` armed from `i_iss`; exclusive operations keep the old rule because they hold the operand registers), and the destination of the operation issued two clocks ago is a hazard term of its own
+  (`wm_h` / `hz_wa` / `hz_wb` in `fp2_fpu`: the scoreboard needs two clocks to show it).
+* **FX reads** (FCMP, STS): the window read no longer waits for the write stages (`dd_ok`); FCMP with no exception possible is pushed into the FIFO at once and answered when T is written (not when the FPU is quiet);
+  STS FPUL,Rn waits only for FPUL to be stable (`fpul_busy`), not for the FPU to be quiet; STS is a NOP micro-op followed by the read (the replay of the read comes six clocks later).
+* **FDIV / FSQRT in the background** (PR = 0, no exception possible; `fp2_fpu`: new class `i_cb` / `g_cls = 3`): the divide waits for an idle FPU like an exclusive operation but does not block the operations behind it: they
+  issue while it runs (a younger operation that reads or writes its destination waits in the scoreboard, a younger exclusive operation waits for the scoreboard to fall); its result is captured when the unit gives it
+  (`bg_cap`), the destination was kept at the start (`bg_wi`) and the result is written through the exclusive operations' write stage in a clock the calendar leaves free (`bg_go`: no reservation for the next clock,
+  nothing issued in the clock before); the flags go to FPSCR at the capture.  `fdiv` with independent FP work behind it: 302 -> 182 clocks per iteration of a small kernel.
+* **Branch target buffer 16 -> 64 entries** (`bu2_ifq`, MLAB): the code of the game does not fit 16 windows of 8 bytes; about 13,600 of 34,000 taken branches of the JSR window were not predicted and cost 26 clocks each.
+  (256 entries in M10K gave more speed but the core alone closed 0 of 16 seeds with it; 64 entries in MLAB closes 7 of 16 like the start.)
+
+### 11.3 Numbers
+
+**Game code** (`build_snap_c200`, 50 M clocks, same method as 4.4; 3 snapshots of JSR, ChuChu stage 1 30 M clocks):
+
+| | baseline (75301f62) | command port + 3-clock front end + FX reads (`f1`) | final (`f2`: + background FDIV, 64-entry BTB) | 100 MHz CPU |
+|---|---|---|---|---|
+| JSR attract, pictures / s | 4.73 | 5.62 (5.45 / 5.45 / 5.99) | 5.62 (5.45 / 5.45 / 5.99) | 9.99 / 9.99 / 10.42 |
+| JSR CPU build phase | 208.8 ms | 172.2 ms | 164.5 ms | 92 - 96 ms |
+| ChuChu stage 1, pictures / s | 15.0 (6.67 M clocks a picture) | 19.98 (50.0 ms: three V-blanks, the 100 MHz CPU's pace) | 19.98 (3.00 V-blanks a picture, build phase 47.4 ms) | 20.0 |
+| retired instructions in the 6.0 M-clock window of snapshot 5 (8 - 11 M clocks of the 100 MHz domain) | 478,720 (CPI 12.5) | 575,401 (10.4) | 600,968 (10.0) | 1,219,749 (4.9) |
+
+The picture counts are quantised (a JSR picture is 10 or 11 V-blanks); the build phase and the retired-instruction count of a fixed window are the continuous figures.
+
+**FP table** (clocks of 5 ns, `fpmeas.py`: differences of unrolled programs on the wrapper):
+
+| | before | after |
+|---|---|---|
+| FADD / FMUL dependent | 29.6 | 30.4 |
+| FADD / FMUL / FMAC independent | 6.1 | 3.9 |
+| FMOV FRm,FRn / FNEG / FLDI / FLOAT independent | 5.4 | 2.8 |
+| FMOV load, cached (with the pointer update) | 12.0 | 2.7 |
+| FTRC | 15.2 | 14.6 |
+| FCMP/GT + T read | 80.5 | 58.0 |
+| STS FPUL,Rn | 51.3 | 42.8 |
+| FDIV / FSQRT (alone) | 77.1 / 74.1 | 72.0 / 72.0 (and the work behind it runs: 302 -> 182 clocks per iteration of a divide + 5 independent FP operations) |
+| FIPR / FTRV | 79.2 / 79.2 | 83.2 / 77.8 |
+| FSCA | 103.2 | 104.5 |
+| copy loop `fmov @r3+,fr3 ; fmov fr3,@-r5` x 6 + loop (tests/bench style, `cpy.S`) | 180 clocks | 60 clocks |
+
+**Kernels of section 5** (clocks of the 100 MHz domain; `tests/soc/bench.S`; 100 MHz CPU / 200 MHz CPU): 0: 541,245 / 480,553; 1: 333,281 / 277,535; 2: 437,192 / 455,333; 3 (FMAC chain + FIPR): 496,276 / 812,703 (unchanged:
+the FPU's own latency); 4: 650,606 / 606,653; 5: 1,095,989 / 937,409; **6 (new: 4,000 dependent loads that each miss the data cache): 83,969 / 161,923**; 7 (the same behind a store): 88,037 / 171,717.
+Kernels 6 and 7 are the data-cache miss latency: **2.1 times the 100 MHz CPU's** (17 against 36.5 clocks of 100 MHz per miss).
+
+**CPI table** (`tools/bu2_bench.sh +rlat=6`): unchanged (alu_dep 1.857, alu_ind 1.143, loop 2.000, calls_b/i 2.222, calls_s 7.712, memcpy_s 2.984, sumload_s 2.140).
+
+### 11.4 Verification
+
+`tools/bu2_regress.sh 12 1`: 34 of 34 sets match; `tests/asm` on the wrapper: 42 of 51 (the same nine known failures); random FP programs (`fpcmp.sh`, reference cores `sim/build_s1` and `sim/build_s1l`, mixes "" q v qf vf f p pf, 60 seeds each): 0 differences;
+new directed tests used during the work are in the scratchpad only (`ldt`, `fsch`, `fc2`, `fdk` ...).  Bugs found on the way (all fixed): the cop accepted a command only when `rdy_r` was set although the core had committed it (lost
+commands), the sequences of `fld` / `fldr0` with SZ = 0 still had a second micro-op (decoder `FQ_SZ1`), a pointer-update micro-op behind a bubble did not inherit.  The BIOS boot (`tb_bios`, 60 M clocks) ends in the same state as the 100 MHz CPU's: **video memory (8 MB) byte-identical** (main RAM: 13 bytes differ, timing dependent), last pc 0x8c0d9fca (100 MHz CPU 0x8c0d9fc0), 526,553 accesses to the sound block (the same).
+
+### 11.5 Closure and area (16 seeds, 5.0 ns, Quartus 25.1 Standard, the campaign's harness)
+
+| | start of this session | final |
+|---|---|---|
+| core alone (`bu2_core`) | 7 / 16 closed, mean -0.033, ALM 3,662 | 7 / 16 closed (+0.15 .. -0.37), ALM 3,769 (+107) |
+| fp2_cop alone | 5 / 16 (worst -0.31), ALM 2,570 - 2,620 | **12 / 16 closed** (+0.39 .. -0.30), ALM 2,651 |
+| whole design (`bu2_top`, harness, flat flow) | 1 - 6 of 32 | **1 / 16 closed**, mean worst slack about -0.19 (+0.00 .. -0.56), ALM 6,629 (harness, M10K 39): the flat flow is where it was (1 - 6 of 32); the preserved-partition QXPs of session 8 (`study/bu2/qxp`) are for the old core / coprocessor RTL and have to be regenerated (steps 1 - 2 of the preserved-partition flow of docs/cpu-200mhz-incremental.md, ~40 minutes of fits): not done |
+
+Closure of intermediate states (core alone, same harness): the command port (`p1c`) 9 / 16, ALM 3,729; the final RTL without the BTB change 4 / 16, ALM 3,717; **a 256-entry M10K BTB 0 / 16** (rejected), the 64-entry MLAB BTB 7 / 16.
+The fp2_cop with the 3-clock front end (before the background divide): 10 / 16 closed, ALM 2,548.  The equivalent-netlist noise of the campaign (about 0.15 ns on 8 seeds) applies to all of these.
+
+### 11.6 What is left (the 200 MHz CPU is still about 1.7 times slower than the 100 MHz one on JSR) and what to do
+
+1. **Data-cache misses are 2.1 times as slow** (kernel 6): a miss is a replay: the load is squashed and refetched, it comes back to M4 24 clocks later and finds the line missing unless the fill took less than 24 clocks (a fill never does:
+   the memory alone is 26 clocks), so a miss costs 48 clocks plus the loop.  In the JSR window 13,000 loads (27 % of the time) are such stalls of 110 - 126 clocks (the 100 MHz CPU's: about 60).  A stall-capable miss path is needed
+   (hold the missed load in a buffer and complete its register write when the fill is done, refetch only what was squashed behind it), or the redirect of a missed load has to be delayed to arrive when the fill ends.  The fill itself can be shortened by
+   about 10 clocks: `bu2_dfill` writes the eight words into the array only after all of them have arrived (states V, V2, W, S1, S2, T: 17 clocks after the last word).
+2. **FCMP and STS FPUL are still 58 / 43 clocks** (the uncached read executes the command and the data comes back through the token path: the first replay of the read comes 24 clocks after the miss event, the answer is ready a few clocks later: 48).
+   In the JSR window 9,900 FCMP take 120 clocks each (20 % of the time): the rest of the wait is the FP operations in front (FTRV / FIPR 78 - 83 clocks, FDIV 72, FTRC 15 + the front end) -- FCMP and BT after a divide should not
+   wait for the divide's issue.  Needed: the result of FCMP / STS not through the cache's token (a command in the port + a result FIFO that the read pops, with a token against the replay duplicating the command, or an FP-to-T path in `bu2_tflag`).
+3. **FP latencies**: FADD / FMUL dependent 30 clocks (the 100 MHz CPU: 18), FIPR 83 / FTRV 78 (46 / 52): the FMA is 22 stages and the dependent issue waits for pend -> pc16 -> hz (4 clocks after the write); forwarding of the result into the
+   operand read and a shorter FIPR loop (`FMA_CD` 14) would give about 5 clocks / 25 clocks.
+4. **Unpredicted taken branches** still cost 26 clocks (34 % of the JSR window's 34,000 taken branches); a BTB in M10K needs its read path restructured (0 / 16 closure as built).
+5. **Area** (+900 ALM over the shipping CPU, section 6): the 100 MHz CPU's FPUSHARE (FLOAT / FTRC on the FMA unit, -200 ALM) has no counterpart in `fp2_fma`; the wrapper (743 ALM in the harness: write stages, response FIFO, store queue) and the decoder copies for timing are the rest.
+
+**Area of the whole design (harness, one seed of the final RTL, ALMs of the fitter's hierarchy: own / tree):** harness ports 249 / -; `bu2_top` wrapper 332 own (6,379 tree = core 3,495 + coprocessor 2,472 + wrapper and store queue 412); core: `bu2_rr` 987 / 1,250 (with the register file), decoder `bu2_dec0` 691 + `bu2_dec` 95 + `bu2_fsdec` 21 = 807, `bu2_ifq` 556 / 717 (the 64-entry BTB is 118 of it), `bu2_dc` 228 (+17 M10K), `bu2_x` 147, `bu2_mulu` 116, `bu2_shd` 87, `bu2_wb` 86, `bu2_dfill` 80, core own 143; coprocessor: `fp2_fma` 733, `fp2_fpu` own 670, `fp2_divsqrt` 259, `fp2_misc` 250, `fp2_trig` 163 (+5 M10K), `fp2_cmp` 68, `fp2_cop` own 181 (FIFOs, front end).
+Against the shipping 100 MHz CPU (5,489 ALM in the SoC; 6,273 in the same harness without `FPUSHARE`): the coprocessor is the size of the 100 MHz FPU (2,472 against 2,422), the integer part (core + wrapper 3,907 + 80 against 3,583 with the 100 MHz CPU's caches) is where the extra ~500 ALM are, and `FPUSHARE` (-200) has no counterpart.  **Options to cut the CPU's area** (measured / estimated): (1) FLOAT / FTRC on the FMA unit as `FPUSHARE` does for the 100 MHz FPU: `fp2_misc` -250 + about 50 for the operand overrides, +3 clocks on FLOAT / FTRC (their share of JSR is 1.7 %): about -200; (2) the BTB in M10K: -118 ALM, but needs its read path restructured to close (the straight M10K version closed 0 / 16); (3) the decoder / operand-select copies for timing (`bu2_dec0`, `bu2_rr`: `dq_ir` x5, private cones; `tools/bu2_rstsplit.py`): about -150 .. -250 at a closure cost; (4) `fp2_trig` (FSCA / FSRRA, 163 + 5 M10K): microcode on the FMA unit would be -150 but FSCA is 0.02 % of JSR and slow; (5) the data FIFOs of the port (`q_*` 16 x 48, `sd_*` 8 x 32 in MLAB: about 60 ALM): 12 / 4 entries -20; (6) the crossing's 62 ALM and the wrapper's response FIFO are as small as they got in the campaign.
+
+Entity table of that fit (own / tree ALMs, units with 60 or more):
+
+```
+entity                              ALMs(own) ALMs(tree)   regs  M10K  DSP
+|bu2_top_top                              249       6628    239    39    4
+|bu2_top:u|                               332       6379    811    39    4
+|bu2_core:core|                           143       3495    624    26    3
+|bu2_dc:dc|                               228        228    571    17    0
+|bu2_dec:dec|                              95        807    233     0    0
+|bu2_dec0:g|                              691        691   1655     0    0
+|bu2_ifq:u_if|                            556        717   1619     9    0
+|bu2_rr:rr|                               987       1250   2193     0    3
+|bu2_mulu:mu|                             116        116    308     0    3
+|bu2_shd:shd|                              87         87    150     0    0
+|bu2_wb:wbuf|                              86         86    293     0    0
+|bu2_x:alu|                               147        147    147     0    0
+|fp2_cop:g_fpw.fpw|                       181       2472    580     5    1
+|fp2_fpu:fpu|                             670       2240   1411     5    1
+|fp2_cmp:cmpu|                             68         68     61     0    0
+|fp2_divsqrt:dsq|                         259        259    537     0    0
+|fp2_fma:fma|                             733        733   2381     0    1
+|fp2_misc:msc|                            250        250    711     0    0
+|fp2_trig:trg|                            163        163    494     5    0
+```
