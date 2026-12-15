@@ -104,10 +104,12 @@ module fp2_fma
     in5 <= info_merge(info_merge(tp4, tc4), ain);
   end
   // ---------------------------------------------------------------- R6: exponent differences, magnitude compare
-  logic        v6, rm6, sp6, sc6, pz6, cz6, g2_6, e2_6, g1_6, e1_6, g0_6, ez6; logic [1:0] ch6; logic [7:0] in6; logic [47:0] pn6, cn6; logic signed [9:0] ep6, ec6, ecp6, epc6;
+  logic        v6, rm6, sp6, sc6, pz6, cz6, gx6, ezx6, gh6, eh6, gl6; logic [1:0] ch6; logic [7:0] in6; logic [47:0] pn6, cn6; logic signed [9:0] ep6, ec6, ecp6, epc6;
+  wire signed [9:0] ecd5 = ec5 - ep5;
   always_ff @(posedge clk) begin
     v6 <= v5 & ~rst; ch6 <= ch5; rm6 <= rm5; sp6 <= sp5; sc6 <= sc5; pz6 <= pz5; cz6 <= cz5; in6 <= in5; pn6 <= pn5; cn6 <= cn5; ep6 <= ep5; ec6 <= ec5;
-    ecp6 <= ec5 - ep5; epc6 <= ep5 - ec5; g2_6 <= (cn5[47:32] > pn5[47:32]); e2_6 <= (cn5[47:32] == pn5[47:32]); g1_6 <= (cn5[31:16] > pn5[31:16]); e1_6 <= (cn5[31:16] == pn5[31:16]); g0_6 <= (cn5[15:0] > pn5[15:0]); ez6 <= (ec5 == ep5);   // (the 48-bit compare in three pieces, combined in the next stage)
+    ecp6 <= ecd5; epc6 <= ep5 - ec5; gh6 <= (cn5[47:24] > pn5[47:24]); eh6 <= (cn5[47:24] == pn5[47:24]); gl6 <= (cn5[23:0] > pn5[23:0]);   // (the 48-bit compare in two pieces)
+    gx6 <= ~cz5 & ~ecd5[9] & (ec5 != ep5); ezx6 <= ~cz5 & (ec5 == ep5);   // (the exponent cases of the swap decision with the addend-zero flag folded in: one LUT behind the registers in the next stage)
   end
   // ---------------------------------------------------------------- R7: swap decision (the addend is the larger operand), alignment shift
   logic        v7, rm7, sp7, sc7; (* dont_merge, preserve *) logic [5:0] sw7v;      // sw7v: six private copies of the swap decision (each drives a part of the 48 + 48-bit operand muxes)
@@ -115,7 +117,7 @@ module fp2_fma
   wire  signed [9:0] dd6 = ecp6[9] ? epc6 : ecp6;
   always_ff @(posedge clk) begin
     v7 <= v6 & ~rst; ch7 <= ch6; rm7 <= rm6; sp7 <= sp6; sc7 <= sc6; in7 <= in6; pn7 <= pn6; cn7 <= cn6; ep7 <= ep6; ec7 <= ec6;
-    for (int k = 0; k < 6; k++) sw7v[k] <= pz6 | (~cz6 & ((~ecp6[9] & ~ez6) | (ez6 & (g2_6 | (e2_6 & (g1_6 | (e1_6 & g0_6)))))));
+    for (int k = 0; k < 6; k++) sw7v[k] <= pz6 | gx6 | (ezx6 & (gh6 | (eh6 & gl6)));
     d7  <= (dd6 > 10'sd63) ? 6'd63 : dd6[5:0];
   end
   // ---------------------------------------------------------------- R8: the larger and the smaller operand

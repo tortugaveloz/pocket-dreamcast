@@ -29,7 +29,7 @@ module bu2_dec0 (
   output logic [31:0] u_imm,
   output logic [bu2_pkg::XCW-1:0] u_xc,
   output logic [bu2_pkg::TSW-1:0] u_ts, output logic u_pt, u_pk, u_spec,
-  output logic fs_act, output logic [bu2_pkg::FSCW-1:0] fs_code, output logic [15:0] fs_fir   // the fields of an FP micro-op (step >= 2), muxed in stage C
+  output logic fs_act, (* dont_merge, preserve *) output logic fs_actb, (* dont_merge, preserve *) output logic fs_actc, output logic [bu2_pkg::FSCW-1:0] fs_code, output logic [15:0] fs_fir   // the fields of an FP micro-op (step >= 2), muxed in stage C
 );
   (* dont_merge, preserve *) logic [2:0] rstv = {3{1'b1}}; always_ff @(posedge clk) rstv <= {3{rst}};      // bu2_rstsplit.py: 3 private copies of the reset for the uses of this module (fan-out)
   logic a_pt, p_pt, b_pt, b_pt_2, b_spec_2, a_pk, p_pk, b_pk, b_pk_2;
@@ -1515,9 +1515,9 @@ module bu2_dec0 (
       end else begin end     // (the front waits: the producers in front move on)
   end
   always_ff @(posedge clk) begin
-    if (rstv[1] | flush) fs_act <= 1'b0;
-    else if (adv_cd && u_seq && u_fq) begin fs_act <= nx_ok; fs_code <= nx_code; end
-    else if (adv_cd) fs_act <= 1'b0;
+    if (rstv[1] | flush) begin fs_act <= 1'b0; fs_actb <= 1'b0; fs_actc <= 1'b0; end
+    else if (adv_cd && u_seq && u_fq) begin fs_act <= nx_ok; fs_actb <= nx_ok; fs_actc <= nx_ok; fs_code <= nx_code; end
+    else if (adv_cd) begin fs_act <= 1'b0; fs_actb <= 1'b0; fs_actc <= 1'b0; end
   end
   always_ff @(posedge clk) if (adv_cd && u_seq && u_fq) begin
     u_flt <= 1'b0; u_trap <= 1'b0; u_nsl <= 1'b0; u_fd <= 1'b0; u_w0i <= nx_w0i; u_st <= nx_ok & nx_st;

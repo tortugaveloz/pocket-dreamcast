@@ -345,17 +345,20 @@ module bu2_rr
   (* dont_merge, preserve *) logic [13:0] m2_ri, m3_ri, m4_ri, wf_wdi, d_immi;
   wire [5:2] nsai = (hold_i | u_inh) ? sh_a[5:2] : u_sa[5:2];
   wire [5:2] nsbi = hold_i ? sh_b[5:2] : u_sb[5:2];
-  (* dont_merge, preserve *) logic [5:2] sai, sbi;
+  (* keep *) wire [1:0] nrai, nrbi;      // private cones for the two index-copy registers
+  assign nrai[0] = (u_inh | hold_a) ? (d_sa[5] | d_srfa) : (u_ua & ~(|u_sa)); assign nrai[1] = (hold_a | u_inh) ? (d_srfa | d_sa[5]) : (~(|u_sa) & u_ua);
+  assign nrbi[0] = hold_b ? (d_sb[5] | d_srfb) : (~(|u_sb) & u_ub); assign nrbi[1] = ~hold_b ? (u_ub & ~(|u_sb)) : (d_srfb | d_sb[5]);
+  (* dont_merge, preserve *) logic [5:2] sai, sbi; (* dont_merge, preserve *) logic [1:0] srai, srbi;      // the register-file terms of the index copies (the operand selects sra / srb have 24 loads)
   always_ff @(posedge clk) begin
     m2_ri <= m1_r[13:0]; m3_ri <= m2_r[13:0] | shres[13:0]; m4_ri <= m4_nx[13:0]; wf_wdi <= wf_wd_nx[13:0];
-    sai <= nsai; sbi <= nsbi;
+    sai <= nsai; sbi <= nsbi; srai <= nrai; srbi <= nrbi;
     if (~stall_c[4]) d_immi <= u_immg[13:0];
   end
   wire [13:0] t1ai = (m2_ri & {14{sai[2]}}) | (m3_ri & {14{sai[3]}}), t2ai = (m4_ri & {14{sai[4]}}) | (wf_wdi & {14{sai[5]}});
   wire [13:0] t1bi = (m2_ri & {14{sbi[2]}}) | (m3_ri & {14{sbi[3]}}) | d_immi, t2bi = (m4_ri & {14{sbi[4]}}) | (wf_wdi & {14{sbi[5]}});
   // a private last LUT per register copy: two registers on one LUT make the second one take its data through the `asdata` input of its ALM (about +1 ns, tools/bu2_pack.py)
   (* keep *) wire [2:0][13:0] iar_d, ibr_d;
-  wire [13:0] rfai = rfa_q[13:0] & {{6{sra[1]}}, {8{sra[0]}}}, rfbi = rfb_q[13:0] & {{6{srb[1]}}, {8{srb[0]}}};
+  wire [13:0] rfai = rfa_q[13:0] & {{6{srai[1]}}, {8{srai[0]}}}, rfbi = rfb_q[13:0] & {{6{srbi[1]}}, {8{srbi[0]}}};
   assign iar_d[0] = rfai | t1ai | t2ai;  assign iar_d[1] = t2ai | rfai | t1ai;  assign iar_d[2] = t1ai | t2ai | rfai;
   assign ibr_d[0] = rfbi | t1bi | t2bi;  assign ibr_d[1] = t2bi | rfbi | t1bi;  assign ibr_d[2] = t1bi | t2bi | rfbi;
   genvar bi;
