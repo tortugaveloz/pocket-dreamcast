@@ -39,6 +39,7 @@ printf 'create_clock -name clk -period 5.0 [get_ports clk]\n' > p.sdc
   for f in *.sv; do case $f in *pkg.sv) ;; *) echo "set_global_assignment -name SYSTEMVERILOG_FILE $f" ;; esac; done
   python3 $T/tools/vpins.py bu2_cpu .
 } > p.qsf
+[ -n "$VQM_QSF" ] && cat $VQM_QSF >> p.qsf     # VQM_QSF=<file of qsf lines>: synthesis options of an experiment (docs/soc200.md)
 echo 'PROJECT_REVISION = "p"' > p.qpf
 $QUARTUS_BIN/quartus_map p > syn.log 2>&1 || { grep "Error (" syn.log | head -5; exit 1; }
 $QUARTUS_BIN/quartus_cdb p --vqm=$out > vqm.log 2>&1 || { grep "Error" vqm.log | head -5; exit 1; }

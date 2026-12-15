@@ -55,7 +55,7 @@ set_multicycle_path -setup 2 -start -from [get_registers {*dc_cpu2x*x2o_*}] -to 
 set_multicycle_path -hold  1 -start -from [get_registers {*dc_cpu2x*x2o_*}] -to [get_clocks clk]
 EOS
   $Q/quartus_map p > syn.log 2>&1 || { grep "Error (" syn.log | head -5 > $OUT/s$seed.err; echo "$tag s$seed MAP FAILED"; return; }
-  $Q/quartus_fit p > fit.log 2>&1 || { grep "Error (" fit.log | head -3 > $OUT/s$seed.err; echo "$tag s$seed FIT FAILED"; return; }
+  $Q/quartus_fit p $SOCF_FITOPT > fit.log 2>&1 || { grep "Error (" fit.log | head -3 > $OUT/s$seed.err; echo "$tag s$seed FIT FAILED"; return; }
   $Q/quartus_sta p > sta.log 2>&1
   $Q/quartus_sta -t $T/tools/socf_ends.tcl > ends.log 2>&1
   alm=$(grep -h "Logic utilization" out/p.fit.summary | sed 's/.*: *//; s/ .*//'); regs=$(grep -h "Total registers" out/p.fit.summary | sed 's/.*: *//')

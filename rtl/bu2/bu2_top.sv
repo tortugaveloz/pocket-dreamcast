@@ -85,7 +85,7 @@ module bu2_top #(
 
   // store snoop of the instruction cache (bu2_ifq): every write that the bus takes, as registers
   logic        sn_v; logic [23:0] sn_a;
-  always_ff @(posedge clk) begin sn_v <= wr_req & wr_ready & ~rst_t; sn_a <= wr_addr[28:5]; end
+  
   // ---------------------------------------------------------------- the core's write channel through two register stages: stage 1 takes the write buffer's output (one write at a time: `core_wr_ready` is a register),
   // stage 2 holds the write with its decoded flags (the address ranges, the byte enables and the shifted data are registers: everything behind it is a short path).  A write moves from stage 1 to stage 2 when
   // stage 2 is empty (so the flags see the on-chip registers as the previous write left them).  Reads from the bus wait until both stages are empty (the core's fill waits for its buffer only).
@@ -267,6 +267,11 @@ module bu2_top #(
   wire  w_loc  = f_loc;                                                                       // consumed here (store queue, registers, dropped)
   logic sq_busy, sq_pre; logic [2:0] sq_ra;      // (sq_ra: the pair of words read next, {queue, pair 0..3})
   logic [1:0] sq_kk; logic [28:5] sq_dest; logic [63:0] sq_o;
+  (* dont_merge, preserve *) logic sq_busy_s;       // a private copy of sq_busy for the snoop address mux (sq_busy has a fan-out of 115)
+  always_ff @(posedge clk) begin
+    if (rst_t) sq_busy_s <= 1'b0; else if (sq_pre) sq_busy_s <= 1'b1; else if (sq_busy & wr_ready & (sq_kk == 2'd3)) sq_busy_s <= 1'b0;
+    sn_v <= wr_req & wr_ready & ~rst_t; sn_a <= sq_busy_s ? sq_dest : c_wr_addr[28:5];
+  end
   // store queue storage: two queues of eight words, written by byte; a PREF copies the selected queue into a register that leaves as four beats.  Storage: two banks (even / odd words), each four byte lanes of 8 entries {queue, pair}
   // (MLABs, one write enable per lane: 512 flops and the 64-bit 7:1 beat multiplexer before); a beat is the pair {odd word, even word} at the read address sq_ra
   wire [1:0][31:0] sq_rd; wire [31:0] sq_re = sq_rd[0], sq_ro = sq_rd[1];
