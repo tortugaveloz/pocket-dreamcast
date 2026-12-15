@@ -46,6 +46,14 @@ if [ -n "$CPU_QXP" ]; then
 fi
 [ -n "$CLK2_MHZ" ] && sed -i "s/\"200.000000 MHz\"/\"$CLK2_MHZ MHz\"/" $D/target/dc_pll.v         # CLK2_MHZ=166.666667: the CPU200BU clock at another frequency (a timing experiment: the 2:1 crossing is then not functional)
 [ -n "$PHASE2_PS" ] && sed -i "s/\.phase_shift3(\"0 ps\")/.phase_shift3(\"$PHASE2_PS ps\")/" $D/target/dc_pll.v     # PHASE2_PS=500: the CPU clock (clk2) later than clk by 500 ps (the crossing's hold: docs/soc200.md section 8)
+if [ -n "$PHASE2_PS" ]; then   # with the CPU clock later than clk by PHASE2_PS the 100 -> 200 hops are captured at the NEXT clk2 edge (5 ns + shift): multicycle 2 at the capture end (the STA's closest edge is the shifted one)
+  cat >> $D/target/core_constraints.sdc <<'EOS'
+if {[llength $cpu200_clks] > 0} {
+  set_multicycle_path -setup 2 -end -from [get_clocks {ic|u_pll|pll_sys|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}] -to [get_clocks $cpu200_clks]
+  set_multicycle_path -hold  1 -end -from [get_clocks {ic|u_pll|pll_sys|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}] -to [get_clocks $cpu200_clks]
+}
+EOS
+fi
 [ -n "$PHASE_PS" ] && sed -i "s/\"7000 ps\"/\"$PHASE_PS ps\"/" $D/target/dc_pll.v
 cd $D/project
 Q=$QUARTUS_BIN
