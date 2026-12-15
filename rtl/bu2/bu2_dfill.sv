@@ -18,7 +18,7 @@ module bu2_dfill (
 );
   localparam int I = 0, Q = 1, F = 2, V = 3, V2 = 4, W = 5, S1 = 6, S2 = 7, T = 8, W1 = 9, W2 = 10, W3 = 11, W4 = 12, W5 = 13, SW = 14;
   logic [14:0] s;                                                  // one-hot state: idle, request, fill, invalidate (2), write words, set (2), tag, watch (5)
-  logic [31:0] lw [0:7]; logic [7:0] wsel, rsel; logic [8:0] lidx; logic [14:0] ltag; logic [3:0] sent; logic dirty;
+  logic [2:0] wp, rp; logic [8:0] lidx; logic [14:0] ltag; logic [3:0] sent; logic dirty;
   logic [31:0] wd_q; logic [11:0] wa_q; logic wv_q;
   logic st_eq_hi, st_eq_lo, st_v1, st_hit_line;                    // the dirty compare in two registered steps
   assign busy = ~s[I];
@@ -39,12 +39,10 @@ module bu2_dfill (
   // the bus data in two registered steps (the enables of the line buffer words come from registers)
   logic dv_q, dl_q; logic [31:0] dr_q, dr2; logic fv2, fl2;
   always_ff @(posedge clk) begin dv_q <= dd_valid; dl_q <= dd_last; dr_q <= dd_data; fv2 <= dv_q & s[F]; fl2 <= dv_q & dl_q & s[F]; dr2 <= dr_q; end
-  genvar i;
-  generate for (i = 0; i < 8; i++) begin : g_w
-    always_ff @(posedge clk) if (fv2 & wsel[i]) lw[i] <= dr2;
-  end endgenerate
+  // the line buffer: eight words, an MLAB (two 16-bit slices; 256 flops and an 8:1 multiplexer before): written at wp when fv2, read asynchronously at rp
   logic [31:0] rd;
-  always_comb begin rd = '0; for (int k = 0; k < 8; k++) rd |= {32{rsel[k]}} & lw[k]; end
+  bu2_mlab8 #(.W(16)) lw_lo (.clk, .we(fv2), .wa(wp), .wd(dr2[15:0]), .ra(rp), .rd(rd[15:0]));
+  bu2_mlab8 #(.W(16)) lw_hi (.clk, .we(fv2), .wa(wp), .wd(dr2[31:16]), .ra(rp), .rd(rd[31:16]));
   always_ff @(posedge clk) begin st_eq_hi <= (st_addr[28:14] == ltag); st_eq_lo <= (st_addr[13:5] == lidx); st_v1 <= st_v; end
   always_ff @(posedge clk) st_hit_line <= st_v1 & st_eq_hi & st_eq_lo;
   wire wv_d = s[W] ? ((accept && !sent[3]) ? 1'b1 : (f_dwe ? 1'b0 : wv_q)) : wv_q;               // (the next value of wv_q)
@@ -82,9 +80,9 @@ module bu2_dfill (
     if (ext_acc) begin inv_r <= 1'b1; uc_r <= 1'b0; lidx <= ext_all ? 9'd0 : ext_idx; end
     else if (s[SW]) lidx <= lidx + 9'd1;
     if (s[I]) ep_r <= ep_in;
-    if (s[I] && miss_q) begin inv_r <= miss_inv; uc_r <= miss_uc; uw <= miss_addr[4:2]; ltop <= miss_addr[31:29]; lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; wsel <= miss_uc ? (8'd1 << miss_addr[4:2]) : 8'd1; end
-    if (fv2) begin wsel <= {wsel[6:0], wsel[7]}; if (fl2) begin rsel <= 8'd1; sent <= 4'd0; end end
-    if (s[W] && accept && !sent[3]) begin wd_q <= rd; wa_q <= {lidx, sent[2:0]}; rsel <= {rsel[6:0], rsel[7]}; sent <= sent + 4'd1; end
+    if (s[I] && miss_q) begin inv_r <= miss_inv; uc_r <= miss_uc; uw <= miss_addr[4:2]; ltop <= miss_addr[31:29]; lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; wp <= miss_uc ? miss_addr[4:2] : 3'd0; end
+    if (fv2) begin wp <= wp + 3'd1; if (fl2) begin rp <= 3'd0; sent <= 4'd0; end end
+    if (s[W] && accept && !sent[3]) begin wd_q <= rd; wa_q <= {lidx, sent[2:0]}; rp <= rp + 3'd1; sent <= sent + 4'd1; end
   end
 `ifdef BU2_TOPDBG
   integer cyc = 0; always @(posedge clk) begin cyc <= cyc + 1; if (f_twe) $display("TAGW %0d idx %0d d %04x s=%b", cyc, f_twa, f_twd, s); end
