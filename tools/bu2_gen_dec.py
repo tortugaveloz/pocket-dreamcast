@@ -212,6 +212,10 @@ E(23, 'FMOVLR0', '1111nnnnmmmm0110', a='m', b='0', w='t', ld=1, sz=2, xc=['add']
 E(23, 'FMOVST',  '1111nnnnmmmm1010', a='n', st=1, sz=3, xc=['add', 'cop', 'fps'], fpu=1, fpq='fst')                         # FMOV FRm,@Rn: STFP (no command in front)
 E(23, 'FMOVSM',  '1111nnnnmmmm1011', a='n', st=1, sz=3, imm='infp', bimm=1, xc=['add', 'cop', 'fps'], fpu=1, fpq='fstm')
 E(23, 'FMOVSR0', '1111nnnnmmmm0111', a='n', b='0', w='t', xc=['add'], fpu=1, fpq='fstr0')                                    # FMOV FRm,@(R0,Rn): ADD 28 = Rn + R0, then the STFP micro-ops with base 28
+# ---- step 24: MAC.L / MAC.W @Rm+,@Rn+ (docs/cpu-200mhz-incremental.md "MAC.W / MAC.L"). Micro-op 1 = the load of @Rn (the data goes to the multiplier unit, not to a register: xc ma1; a = Rn; the source c = Rm is read only so that
+#      the hazard compare of this first micro-op covers both pointers; nbp: every source waits for the register file, the later micro-ops read Rm / Rn from it without a compare); the micro-ops 2 .. N come from the step table (FPSEQ 'macl' / 'macw')
+E(24, 'MACL', '0000nnnnmmmm1111', a='n', c='m', w='t', ld=1, sz=2, xc=['add', 'ma1'], nbp=1, fpq='mac')
+E(24, 'MACW', '0100nnnnmmmm1111', a='n', c='m', w='t', ld=1, sz=1, xc=['add', 'ma1'], nbp=1, fpq='mac')
 T = [e for e in T if e['step'] <= maxstep]
 if maxstep >= 12:
     for e in T:
@@ -219,7 +223,7 @@ if maxstep >= 12:
         if e['name'] in ('BSR', 'JSR', 'BSRF', 'BRAF'): e['prw'] = 1       # (the second micro-op of BRAF writes the scratch register: it only delays the slot by one clock, the target comes from the adder of X)
 for e in T:
     if e.get('bimm'): e['xc'] = list(e.get('xc', [])) + ['bimm']
-XC = ['bimm','add','inv','zero','cin1','cint','cinnt','div','sgn','shpre','lt0','lt1','lt2','lt3','hl1','hr1','hl2','hr2','hl8','hr8','hl16','hr16','hf0a31','hf0t','hf31a31','hf31a0','hf31t'] + ['pm%d' % i for i in range(8)] + ['shad', 'shld', 'mul', 'mulh', 'mmw', 'mshi', 'mslo', 'srrd', 'csr', 'cop', 'fps', 'fpc']
+XC = ['bimm','add','inv','zero','cin1','cint','cinnt','div','sgn','shpre','lt0','lt1','lt2','lt3','hl1','hr1','hl2','hr2','hl8','hr8','hl16','hr16','hf0a31','hf0t','hf31a31','hf31a0','hf31t'] + ['pm%d' % i for i in range(8)] + ['shad', 'shld', 'mul', 'mulh', 'mmw', 'mshi', 'mslo', 'srrd', 'csr', 'cop', 'fps', 'fpc', 'ma1', 'ma2', 'acl', 'ach', 'acs']
 # the table's short names -> the X control bits: the logic group is one 4-bit truth table (lt0..lt3 = f(a,b) for {a,b} = 00, 01, 10, 11), the shifters are premerged by source position
 XMAP = {'and': ['lt3'], 'or': ['lt1', 'lt2', 'lt3'], 'xor': ['lt1', 'lt2'], 'not': ['lt0', 'lt2'], 'mov': ['lt1', 'lt3'],
         'sh0': ['hl1'], 'sh1': ['hr1'], 'sh2': ['hr1', 'hf31a31'], 'sh3': ['hl1', 'hf0a31'], 'sh4': ['hr1', 'hf31a0'], 'sh5': ['hl1', 'hf0t'], 'sh6': ['hr1', 'hf31t'],
@@ -233,6 +237,7 @@ def cond(pat):
     mask = int(''.join('1' if c in '01' else '0' for c in pat), 2); val = int(''.join('1' if c == '1' else '0' for c in pat), 2)
     return mask, val
 def irsrc(e, mask, val):
+    if e['name'] in ('MACL', 'MACW'): return 'irg'      # MAC.L / MAC.W: the opcode copy of the FP match lines (the integer copies drive enough patterns already)
     if e['name'].startswith('F') or e['name'] in ('LDSFPSCR', 'LDSFPUL', 'LDSLFP', 'STSFPSCR', 'STSFPUL', 'STSLFP'):
         if bin(mask).count('1') >= 13: return 'irh'      # the wide patterns (13 .. 16 bits compared: FSCHG FRCHG FTRV FSCA FCNVSD FCNVDS ...): a copy of their own, two LUT levels with a short first hop
         return 'irf' if (val >> 1) & 1 == 0 else 'irg'
@@ -280,17 +285,17 @@ G['xp'] = list(dict.fromkeys(sel('a','p') + sel('b','p') + sel('c','p') + sel('b
 G['scm'] = sel('c', 'm'); G['scn'] = sel('c', 'n'); G['sc0'] = sel('c', '0'); G['uc'] = [e['name'] for e in T if e.get('c')]; G['st'] = [e['name'] for e in T if e.get('st')]
 for z in (0, 1, 2): G['sz%d' % z] = [e['name'] for e in T if (e.get('st') or e.get('ld')) and (e.get('sz') == z or (e.get('sz') == 3 and z in (1, 2)))]       # (sz 3 = PREF: the write buffer entry carries size 3, the bus side recognizes the store-queue burst request)
 G['mod'] = [e['name'] for e in T if e.get('mod')]; G['mpre'] = [e['name'] for e in T if e.get('mpre')]; G['in1'] = sel('imm', 'n1'); G['in2'] = sel('imm', 'n2'); G['in4'] = sel('imm', 'n4')
-G['nbp'] = [e['name'] for e in T if any(x in e.get('xc', []) for x in ('div', 'shad', 'shld', 'mul', 'mulh'))]        # consumers that read the register file ports directly (no operand bypass)
+G['nbp'] = [e['name'] for e in T if any(x in e.get('xc', []) for x in ('div', 'shad', 'shld', 'mul', 'mulh')) or e.get('nbp')]        # consumers that read the register file ports directly (no operand bypass)
 G['wl'] = [e['name'] for e in T if e.get('w') and e.get('ld') and e.get('sz') == 2]                                         # producers of class L (long loads: the result is a register at M4, no sign fill; byte / word loads are class N)
 G['wsx'] = [e['name'] for e in T if e.get('w') and ((not e.get('ld') and not e.get('late') and 'mul' not in e.get('xc', [])) or (e.get('ld') and e.get('sz') == 2))]      # producers whose result can be bypassed: class A (a register at M1) or class L
 G['ld'] = [e['name'] for e in T if e.get('ld')]; G['pcimm'] = [e['name'] for e in T if e.get('pcimm')]; G['walu'] = [e['name'] for e in T if e.get('w') and not e.get('ld')]
 G['xn'] = list(dict.fromkeys(sel('a','n') + sel('b','n') + sel('c','n'))); G['xm'] = list(dict.fromkeys(sel('a','m') + sel('b','m') + sel('c','m'))); G['x0'] = list(dict.fromkeys(sel('a','0') + sel('b','0') + sel('c','0')))
 G['issr'] = sel('imm', 'ssrm'); G['iz2'] = sel('imm', 'z8x2'); G['iz4'] = sel('imm', 'z8x4'); G['id1'] = sel('imm', 'd4x1'); G['id2'] = sel('imm', 'd4x2'); G['id4'] = sel('imm', 'd4x4')
-FPQ = ['ldsl', 'ldslf', 'ldsf', 'fsch', 'stsl', 'fcmp', 'fcmps', 'fld', 'fldp', 'fldr0', 'fst', 'fstm', 'fstr0', 'fexs']
+FPQ = ['ldsl', 'ldslf', 'ldsf', 'fsch', 'stsl', 'fcmp', 'fcmps', 'fld', 'fldp', 'fldr0', 'fst', 'fstm', 'fstr0', 'fexs', 'mac']
 G['fpu'] = [e['name'] for e in T if e.get('fpu')]; G['fpa'] = sel('imm', 'fpa'); G['infp'] = sel('imm', 'infp')
 for _q in FPQ: G['fq_' + _q] = [e['name'] for e in T if e.get('fpq') == _q]
 G['fqany'] = [e['name'] for e in T if e.get('fpq')]
-G['fqn3'] = [e['name'] for e in T if e.get('fpq') in ('ldsl', 'ldslf', 'stsl', 'fcmps', 'fldp')]       # instructions with three or more micro-ops whatever SZ is
+G['fqn3'] = [e['name'] for e in T if e.get('fpq') in ('ldsl', 'ldslf', 'stsl', 'fcmps', 'fldp', 'mac')]       # instructions with three or more micro-ops whatever SZ is
 G['fqn3z'] = [e['name'] for e in T if e.get('fpq') in ('fld', 'fldr0', 'fstm', 'fstr0')]               # ... with SZ = 1
 G['wn'] = sel('w', 'n'); G['w00'] = sel('w', '0'); G['isx8'] = sel('imm', 'sx8'); G['izx8'] = sel('imm', 'zx8'); G['im1'] = sel('imm', 'm1')
 o.append('  logic ' + ', '.join('g_' + k for k in G) + ';')
@@ -360,7 +365,7 @@ o.append('  end')
 
 # ---- the FP sequencer (step >= 23): the micro-ops 2 .. N of the FP instructions that need more than one (stage G of the decoder: a priority branch in front of the seq branch)
 R0S = "{1'b0, ~rbk, 3'b000}"
-def XCV(names): return ' | '.join('(1 << bu2_pkg::XC_%s)' % n.upper() for n in names) if names else "'0"
+def XCV(names): return ' | '.join(('(u_fir[14] ? (1 << bu2_pkg::XC_MMW) : 0)' if n == 'mmwx' else '(1 << bu2_pkg::XC_%s)' % n.upper()) for n in names) if names else "'0"
 def TSV(ids): return ' | '.join('(1 << %d)' % i for i in ids) if ids else "'0"
 FPA_IR = "{14'h38FC, u_fir[15:0], 2'b00}"
 FPA_HI = "{14'h38FC, 1'b0, u_fir[14:0], 2'b00}"
@@ -394,6 +399,27 @@ FPSEQ['fldr0'] = {0: [KD()], 1: [KD(), U(w0=1, w0i="5'd28", ua=1, ra="fpm", ub=1
 FPSEQ['fst'] = {0: [], 1: [STFP("fpn", 4, hi=True, dep=1)]}
 FPSEQ['fstm'] = {0: [ADDP("fpn", -4, dep=1)], 1: [STFP("fpn", -4, hi=True, dep=1), ADDP("fpn", -8)]}
 FPSEQ['fstr0'] = {0: [STFP("5'd28", 0, dep=1)], 1: [STFP("5'd28", 0, dep=1), STFP("5'd28", 4, hi=True)]}
+# MAC.L / MAC.W @Rm+,@Rn+ (step 24). Micro-op 1 (decoder table, xc ma1): load @Rn, the data goes into the multiplier unit (H1); the micro-ops of the table (z = 1: Rm == Rn):
+#   LD2  : load @(Rm + 0) (z = 1: Rm + size, the pointer is not updated yet), the data goes into the multiplier unit (xc ma2: product starts at M4)
+#   ADD  : Rn += size (z = 1: += 2 * size), ADD: Rm += size (z = 1: nothing)   -- after both loads: a replay restarts the instruction at micro-op 1 (the unit holds H1 across it, see bu2_mulu), they never run twice
+#   NOPs : (z = 1: the place of the second ADD; MACNOP more if wanted) the product needs LD2 + 9 clocks: RD has dep = 1 (the wait of 6 clocks behind the micro-op in front of it) which makes the distance at least 2 + 7
+#   RD   : reads MACH (a) and MACL (b), starts the accumulate passes in the multiplier unit (xc acs; W: mmw); no result; dep = 1 (waits 6 clocks behind the micro-op in front of it)
+#   WBH  : MACH <= result (xc ach: the unit selects hi into its result at M4)
+#   WBL  : MACL <= result (xc acl: lo)
+MACNOP = int(os.environ.get('BU2_MACNOP', '0'))
+MW = "u_fir[14]"      # MAC.W (0x4nmF) / MAC.L (0x0nmF): the size of the micro-ops comes from the opcode (one table for both: fewer micro-op codes in the decoder)
+MSZ = "(%s ? 32'd2 : 32'd4)" % MW; MSZ2 = "(%s ? 32'd4 : 32'd8)" % MW
+def MACSEQ():
+    out = {}
+    for z in (0, 1):
+        ops = [U(ld=1, ua=1, ra="fpm", w0=1, w0i="5'd28", sz="(%s ? 2'd1 : 2'd2)" % MW, bimm=1, imm=MSZ if z else "32'd0", xc=['add', 'bimm', 'ma2'])]      # (LD1 / LD2 write the scratch register with their data: their register file write gate (wf_we) is the commit gate of the unit)
+        if z: ops += [U(w0=1, w0i="fpn", ua=1, ra="fpn", ws=1, bimm=1, imm=MSZ2, xc=['add', 'bimm']), U()]
+        else: ops += [U(w0=1, w0i="fpn", ua=1, ra="fpn", ws=1, bimm=1, imm=MSZ, xc=['add', 'bimm']), U(w0=1, w0i="fpm", ua=1, ra="fpm", ws=1, bimm=1, imm=MSZ, xc=['add', 'bimm'])]
+        ops += [U() for _ in range(MACNOP)]
+        ops += [U(ua=1, ra="5'd27", ub=1, rb="5'd26", xc=['acs', 'mmwx'], dep=1), U(w0=1, w0i="5'd27", xc=['ach']), U(w0=1, w0i="5'd26", xc=['acl'])]      # (dep: RD waits 6 clocks behind the micro-op in front of it: at least 9 clocks behind LD2 whatever the pace of the sequencer is)
+        out[z] = ops
+    return out
+FPSEQ['mac'] = MACSEQ()
 GFIELDS = [('ua', 1), ('ub', 1), ('uc', 1), ('w0', 1), ('ld', 1), ('st', 1), ('ws', 1), ('wl', 1), ('wt', 1), ('dep', 1)]      # what stage G needs (the compare of the next instruction, the waits); w0i: a selector
 WFIELDS = ['ra', 'rb', 'rc', 'imm', 'sz', 'bimm', 'fi']
 def fp_ops():
@@ -417,7 +443,7 @@ for _q in FPQ:
 FPIDW = max(1, (len(FPIDS) - 1).bit_length())
 def w0sel(m):
     e = m['w0i']
-    return {"5'd28": 0, 'fpn': 1, 'fpm': 2, "5'd0": 3}[e]
+    return {"5'd28": 0, 'fpn': 1, 'fpm': 2, "5'd0": 3, "5'd26": 4, "5'd27": 5}[e]
 def fsdec_sv():
     L = ['// generated by tools/bu2_gen_dec.py: the fields of the micro-ops 2 .. N of the FP instructions, from the micro-op code (a lookup of the sequencer in bu2_dec0), for the multiplexers of stage C',
          'module bu2_fsdec import bu2_pkg::*; (input logic [15:0] u_fir, input logic rbk, input logic [FSCW-1:0] code, output logic [4:0] ra, rb, rc, fi, output logic [1:0] sz, output logic bimm, output logic [31:0] imm, output logic [XCW-1:0] xc, output logic [TSW-1:0] ts);',
@@ -426,22 +452,22 @@ def fsdec_sv():
          "    ra = '0; rb = '0; rc = '0; fi = '0; sz = '0; bimm = 1'b0; imm = '0; xc = '0; ts = '0;",
          '    case (code)']
     for ci, m in enumerate(FPOPS_L):
-        L.append("      %d'd%d: begin ra = %s; rb = %s; rc = %s; fi = %s; sz = %d'd%d; bimm = 1'b%d; imm = %s; xc = %s; ts = %s; end" % (FSCW, ci, m['ra'], m['rb'], m['rc'], m['fi'], 2, m['sz'], m['bimm'], m['imm'], XCV(m['xc']), TSV(m['ts'])))
+        L.append("      %d'd%d: begin ra = %s; rb = %s; rc = %s; fi = %s; sz = %s; bimm = 1'b%d; imm = %s; xc = %s; ts = %s; end" % (FSCW, ci, m['ra'], m['rb'], m['rc'], m['fi'], ("2'd%d" % m['sz']) if isinstance(m['sz'], int) else m['sz'], m['bimm'], m['imm'], XCV(m['xc']), TSV(m['ts'])))
     L += ['      default: ;', '    endcase', '  end', 'endmodule']
     return L
 def fpseq_sv():
     L = ['  // ---- FP sequencer: the micro-op that follows the one in stage G (u_fid: its entry of the step table, ids of a sequence are consecutive) is looked up into the registers nx_* in the clock after a step was loaded (nx_ok = 0: a bubble),',
          '  //      so that the G registers take it from registers at the next advance; the wide fields are decoded from the code (nx_code) in stage C (bu2_fsdec)']
     L.append('  logic ' + ', '.join('f_' + k for k, w in GFIELDS) + ', f_last, f_more;')
-    L.append('  logic [1:0] f_w0s; logic [bu2_pkg::FSCW-1:0] f_code;')
+    L.append('  logic [2:0] f_w0s; logic [bu2_pkg::FSCW-1:0] f_code;')
     L.append('  logic nx_ok, nx_last, nx_more; ' + ' '.join('logic nx_%s;' % k for k, w in GFIELDS) + ' logic [4:0] nx_w0i; logic [bu2_pkg::FSCW-1:0] nx_code;')
     L.append('  always_comb begin')
     for k, w in GFIELDS: L.append("    f_%s = '0;" % k)
-    L.append("    f_last = 1'b0; f_more = 1'b0; f_code = '0; f_w0s = 2'd3;")
+    L.append("    f_last = 1'b0; f_more = 1'b0; f_code = '0; f_w0s = 3'd3;")
     L.append('    case (u_fid)')
     for ii, (q, z, si, m, n) in enumerate(FPIDS):
         a = ["f_%s = 1'b%d;" % (k, m[k]) for k, w in GFIELDS]
-        L.append("      %d'd%d: begin %s f_w0s = 2'd%d; f_code = %d'd%d; f_last = 1'b%d; f_more = 1'b%d; end" % (FPIDW, ii, ' '.join(a), w0sel(m), FSCW, FPOPS_IDX[fp_key(m)], 1 if si == n - 1 else 0, 1 if si + 2 <= n - 1 else 0))
+        L.append("      %d'd%d: begin %s f_w0s = 3'd%d; f_code = %d'd%d; f_last = 1'b%d; f_more = 1'b%d; end" % (FPIDW, ii, ' '.join(a), w0sel(m), FSCW, FPOPS_IDX[fp_key(m)], 1 if si == n - 1 else 0, 1 if si + 2 <= n - 1 else 0))
     L.append('      default: ;')
     L.append('    endcase')
     L.append('  end')
@@ -452,7 +478,7 @@ def fpseq_sv():
     L.append("    else if (u_fq && ~nx_ok) nx_ok <= 1'b1;                            // the lookahead of the next step is registered")
     L.append("    if (u_fq && ~nx_ok) begin")
     for k, w in GFIELDS: L.append("      nx_%s <= f_%s;" % (k, k))
-    L.append("      nx_w0i <= f_w0s[1] ? (f_w0s[0] ? 5'd0 : fpm) : (f_w0s[0] ? fpn : 5'd28);")
+    L.append("      nx_w0i <= f_w0s[2] ? (f_w0s[0] ? 5'd27 : 5'd26) : f_w0s[1] ? (f_w0s[0] ? 5'd0 : fpm) : (f_w0s[0] ? fpn : 5'd28);")
     L.append("      nx_code <= f_code; nx_last <= f_last; nx_more <= f_more;")
     L.append("    end")
     L.append('  end')
@@ -508,7 +534,7 @@ NAMES = set(); WID = {'b_imm': 32, 'b_tgt': 32, 'b_spw': 5, 'b_ir': 16, 'b_pc4':
 RX = _re.compile(r'\b(g_[A-Za-z0-9_]+|b_imm|b_tgt|b_spw|b_v|b_unk|b_ir|b_pc4|b_rel|b_xc|b_ts|b_seqc|b_pneq)\b')
 for i in range(C_START, len(o)):
     for m in RX.finditer(o[i]): NAMES.add(m.group(1))
-if maxstep >= 23: NAMES |= {'g_fpu', 'g_fqany', 'g_fqn3', 'g_fqn3z'} | {'g_fq_' + _q for _q in FPQ}
+if maxstep >= 23: NAMES |= {'g_fpu', 'g_fqany', 'g_fqn3', 'g_fqn3z'} | {'g_fq_' + _q for _q in FPQ} | {'b_pneq'}
 SRC = _re.compile(r'\b(b_s[abc]1?)\b')
 SRCN = set()
 for i in range(C_START, len(o)):
@@ -562,7 +588,7 @@ def fp_patch(txt):
         nonlocal txt
         assert txt.count(old) >= 1, old
         txt = txt.replace(old, new, cnt)
-    fid_terms = [(b, '(g_fq_%s_2 & %sfsz)' % (q, '' if z else '~')) for (q, z), b in FPBASE.items()]
+    fid_terms = [(b, '(g_fq_%s_2 & %s%s)' % (q, '' if z else '~', 'b_pneq_2' if q == 'mac' else 'fsz')) for (q, z), b in FPBASE.items()]      # (MAC: the table index is Rm == Rn)
     fid_base = '{' + ', '.join('(' + ' | '.join(t for b, t in fid_terms if (b >> bit) & 1) + ')' if any((b >> bit) & 1 for b, t in fid_terms) else "1'b0" for bit in reversed(range(FPIDW))) + '}'
     decl = "  assign fs_fir = u_fir;\n  logic [15:0] u_fir; wire [4:0] fpn = {u_fir[11], ~u_fir[11] & ~rbk, u_fir[10:8]}, fpm = {u_fir[7], ~u_fir[7] & ~rbk, u_fir[6:4]};\n  logic u_fq; logic [%d:0] u_fid;\n" % (FPIDW - 1) + '\n'.join(fpseq_sv()) + "\n"
     rep("  logic u_mpre; wire seq_c = b_v_2 & b_seqc_2;", decl + "  logic u_mpre; wire seq_c = b_v_2 & b_seqc_2;")
@@ -610,7 +636,7 @@ for k in range(4): hz.append("      h_st[%d] <= %s & b_v_2 & g_ld_2;" % (k, pos_
 hz += ["      h_ov6 <= 1'b0;", "    end",
        "    else begin       // stage G holds (the front waits behind a stalled RR): C and RR stay, the producers in X and beyond move on one stage (the flags follow them)",
        "      for (int si = 0; si < 3; si++) begin h_lo[si][2] <= 1'b0; h_hm[si][2] <= 1'b0; h_hs[si][2] <= 1'b0; h_hl[si][2] <= 1'b0; for (int k = 3; k < 6; k++) begin h_lo[si][k] <= h_lo[si][k-1]; h_hm[si][k] <= h_hm[si][k-1]; h_hs[si][k] <= h_hs[si][k-1]; h_hl[si][k] <= h_hl[si][k-1]; end end",
-       "    end", "  end", "  always_ff @(posedge clk) begin", "    if (rst | flush) begin u_pt <= 1'b0; u_pk <= 1'b0; end else if (adv_c && u_seq) begin u_pt <= 1'b0; u_pk <= 1'b0; end else if (adv_c) begin u_pt <= b_pt_2 & b_v_2; u_pk <= b_pk_2 & b_v_2 & b_pt_2; end", "  end", "  always_ff @(posedge clk) begin", "    if (rst | flush) u_spec <= 1'b0; else if (adv_c && u_seq) u_spec <= 1'b0; else if (adv_c) u_spec <= b_spec_2 & b_v_2;", "  end"]
+       "    end", "  end", "  always_ff @(posedge clk) begin", "    if (rst | flush) begin u_pt <= 1'b0; u_pk <= 1'b0; end else if (adv_c && u_seq) begin end else if (adv_c) begin u_pt <= b_pt_2 & b_v_2; u_pk <= b_pk_2 & b_v_2 & b_pt_2; end       // (the later micro-ops of a multi-micro-op instruction keep the prediction flags: the delay slot redirect / verification is decided at its last micro-op)", "  end", "  always_ff @(posedge clk) begin", "    if (rst | flush) u_spec <= 1'b0; else if (adv_c && u_seq) u_spec <= 1'b0; else if (adv_c) u_spec <= b_spec_2 & b_v_2;", "  end"]
 txt = txt.replace("endmodule", "\n".join(hz) + "\nendmodule", 1) if txt.count("endmodule") == 1 else txt
 if maxstep >= 23 and not NOFSEQ: txt = fp_patch(txt)
 txt = re.sub(r"u_seq <= ([^;]+);", lambda m: "u_seq <= %s; u_seqc <= %s;" % (m.group(1), m.group(1)), txt)      # (u_seqc: a private copy of u_seq for the pc registers' enables in the core)
@@ -620,6 +646,7 @@ open(out, 'w').write(txt + '\n' + ('\n'.join(fsdec_sv()) + '\n' if maxstep >= 23
 pk = ['// generated by tools/bu2_gen_dec.py (do not edit)', 'package bu2_pkg;', '  localparam int XCW = %d;' % max(len(used), 1), '  localparam int TSW = %d;' % TSW]
 for i, x in enumerate(used): pk.append('  localparam int XC_%s = %d;' % (x.upper(), i))
 pk.append('  localparam int FSCW = %d;' % FSCW)
+pk.append('  localparam bit MAC_EN = 1\'b%d;      // decoder step >= 24: MAC.W / MAC.L (the unit in bu2_mulu is pruned when 0: its inputs are constants)' % (1 if maxstep >= 24 else 0))
 pk.append('endpackage')
 open(out.replace('bu2_dec0.sv', 'bu2_pkg.sv'), 'w').write('\n'.join(pk) + '\n')
 print('%d patterns' % len(T))
