@@ -265,8 +265,8 @@ module bu2_ifq #(
     end
     wire fbusy = (st != S_RUN) | wt_v | wtq1 | wtq2;                                          // a fill is running or its tag is not yet readable
     wire hit_t = sv2 & tq2[TW-2] & (tq2[TW-1] == ep_i) & (tq2[TW-3:0] == stg2);
-    logic hfe; always_ff @(posedge clk) hfe <= (si1 == maddr[ISETB+1:2]) & (stg1 == maddr[25:ISETB+2]);   // (the line of the fill in flight: compared one stage earlier, registered; maddr is stable during a fill)
-    wire hit_f = sv2 & fbusy & hfe;
+    logic hfe, hfe2; always_ff @(posedge clk) begin hfe <= (si1 == maddr[ISETB+1:2]); hfe2 <= (stg1 == maddr[25:ISETB+2]); end    // (two registers, one per half of the compare: no AND behind a 24-bit compare)   // (the line of the fill in flight: compared one stage earlier, registered; maddr is stable during a fill)
+    wire hit_f = sv2 & fbusy & hfe & hfe2;
     wire inv_go = inv_v & ~(wd_v & rd_last) & ~sw_en;
     assign inv_go_w = inv_go;
     always_ff @(posedge clk) begin
