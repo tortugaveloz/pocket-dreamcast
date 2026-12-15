@@ -32,4 +32,4 @@ for decl in re.split(r',(?=\s*(?:input|output|inout))', hdr):
     if mm:
         for nm in re.split(r'\s*,\s*', mm.group(1)): names.append(nm)
 for nm in names:
-    if nm not in ('clk', 'clkp', 'clk_dram', 'clk_74a', 'dram_clk', 'cram0_clk', 'cram1_clk'): print(f'set_instance_assignment -name VIRTUAL_PIN ON -to {nm}')
+    if nm not in ('clk', 'clk2', 'clkp', 'clk_dram', 'clk_74a', 'dram_clk', 'cram0_clk', 'cram1_clk'): print(f'set_instance_assignment -name VIRTUAL_PIN ON -to {nm}')

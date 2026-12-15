@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """bu_wrap.py <module> <file.sv> <out top.sv> [param=val ...] : a fit harness `<module>_top` with a register behind every input and in front of every output of <module>
 (clk is not registered). Ports are read from the module header (ifdef'd ports with macros undefined are skipped)."""
-import re, sys
+import re, sys, os
+CLKS = os.environ.get('BU_CLOCKS', 'clk').split()    # BU_CLOCKS='clk clk2': more clock ports (not registered)
 mod, f, out = sys.argv[1:4]
 src = open(f).read()
 # drop ifdef blocks (all macros undefined)
@@ -56,20 +57,20 @@ for decl in re.split(r',(?=\s*(?:input|output))', hdr):
             nm = nm.strip()
             if nm: ports.append((mm.group(1), mm.group(2) or '', nm))
 o = [f'module {mod}_top (']
-o.append('  input logic clk' + ''.join(f',\n  {d} logic {w} {n}' for d, w, n in ports if n != 'clk') + ');')
+o.append('  input logic ' + ', '.join(CLKS) + ''.join(f',\n  {d} logic {w} {n}' for d, w, n in ports if n not in CLKS) + ');')
 for d, w, n in ports:
-    if n == 'clk': continue
+    if n in CLKS: continue
     o.append(f'  logic {w} r_{n};')
 for d, w, n in ports:
-    if n == 'clk': continue
+    if n in CLKS: continue
     o.append(f'  logic {w} q_{n};')
 o.append('  always_ff @(posedge clk) begin')
 for d, w, n in ports:
-    if n == 'clk': continue
+    if n in CLKS: continue
     if d == 'input': o.append(f'    r_{n} <= {n};')
     else: o.append(f'    {n} <= q_{n};')
 o.append('  end')
-conn = ', '.join('.clk(clk)' if n == 'clk' else (f'.{n}(r_{n})' if d == 'input' else f'.{n}(q_{n})') for d, w, n in ports)
+conn = ', '.join(f'.{n}({n})' if n in CLKS else (f'.{n}(r_{n})' if d == 'input' else f'.{n}(q_{n})') for d, w, n in ports)
 o.append(f'  {mod} u ({conn});')
 o.append('endmodule')
 open(out, 'w').write('\n'.join(o) + '\n')
