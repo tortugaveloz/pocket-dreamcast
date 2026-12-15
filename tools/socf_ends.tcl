@@ -8,6 +8,7 @@ foreach {m t nm} {slow 85 slow85 slow 0 slow0} {
   update_timing_netlist
   report_timing -setup -npaths 400 -nworst 1 -detail summary -file ends_$nm.txt
   report_timing -setup -to_clock clk2 -npaths 5 -nworst 1 -detail full_path -file full_$nm.txt
+  if {$nm == "slow0"} { report_timing -setup -to_clock clk2 -npaths 150 -nworst 1 -detail full_path -file full150_$nm.txt }
   foreach {pn fr to} {"200->200" clk2 clk2 "200->100" clk2 clk "100->200" clk clk2 "100->100" clk clk} {
     set s "n/a"; set h "n/a"
     foreach_in_collection p [get_timing_paths -setup -npaths 1 -from_clock $fr -to_clock $to] { set s [get_path_info $p -slack] }

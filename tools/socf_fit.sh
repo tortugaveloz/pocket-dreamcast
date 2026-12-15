@@ -62,7 +62,7 @@ EOS
   m10=$(grep -h "Total RAM Blocks" out/p.fit.summary | sed 's/.*: *//; s/ .*//')
   python3 $T/tools/socf_sum.py $seed "$alm" "$regs" "$m10" sta.log pairs.txt >> $OUT/summary.txt
   tail -1 $OUT/summary.txt
-  cp pairs.txt $OUT/pairs_s$seed.txt; cp ends_slow0.txt $OUT/ends0_s$seed.txt; cp ends_slow85.txt $OUT/ends85_s$seed.txt; cp full_slow0.txt $OUT/full0_s$seed.txt 2>/dev/null
+  cp pairs.txt $OUT/pairs_s$seed.txt; gzip -c full150_slow0.txt > $OUT/full150_s$seed.txt.gz 2>/dev/null; cp ends_slow0.txt $OUT/ends0_s$seed.txt; cp ends_slow85.txt $OUT/ends85_s$seed.txt; cp full_slow0.txt $OUT/full0_s$seed.txt 2>/dev/null
   cd /; [ -n "$SOCF_KEEP" ] || rm -rf $D
 }
 J=${SOCF_JOBS:-8}; n=0
