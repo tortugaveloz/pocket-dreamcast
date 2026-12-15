@@ -5,6 +5,7 @@
 #         GPU_TOP    module to fit (default gpu_top); GPU_PARAMS "TAF=64 AXSH=1'b1" (the SoC's instantiation of gpu_top: tools/gpu_fits_cfg below)
 #         GPU_UNUSED observation outputs the SoC leaves unconnected (the harness drops them: otherwise their logic is counted)
 #         GPU_MACROS "TA_SPILL" (Verilog macros)
+#         GPU_MAPONLY=1  quartus_map only: the report is $GPU_OUT/<tag>/map_s<seed>.rpt (tools/gpu_maphier.py)
 #         GPU_MODE   he (default: HIGH PERFORMANCE EFFORT + physical synthesis, as tools/bu2_fit.sh) | soc (the SoC project's settings: BALANCED, no physical synthesis
 #                    for speed, placement effort 4.0, combo logic for area, technique AREA: pocket/project/dreamcast.qsf + tools/nightly.env)
 #         GPU_QSF    file with extra qsf lines;  NPROC  processors per fit (default 4);  GPU_KEEP=1 keeps the work area
@@ -48,6 +49,7 @@ one() {
   echo 'PROJECT_REVISION = "p"' > p.qpf
   printf "create_clock -name clk -period $per [get_ports clk]\nderive_clock_uncertainty\n" > p.sdc
   $Q/quartus_map p > syn.log 2>&1 || { grep "Error (" syn.log | head -5 > $OUT/s$seed.err; echo "$tag s$seed MAP FAILED"; return; }
+  if [ -n "$GPU_MAPONLY" ]; then cp out/p.map.rpt $OUT/map_s$seed.rpt; cd /; [ -n "$GPU_KEEP" ] || rm -rf $D; return; fi     # GPU_MAPONLY=1: synthesis only (ALUTs and registers of the blocks in minutes)
   $Q/quartus_fit p > fit.log 2>&1 || { grep "Error (" fit.log | head -3 > $OUT/s$seed.err; echo "$tag s$seed FIT FAILED"; return; }
   cat > rep.tcl <<'EOT'
 project_open p
