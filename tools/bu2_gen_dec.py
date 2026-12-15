@@ -200,13 +200,13 @@ for _nm, _pt in FPOPS:
 E(23, 'FSCHG',   '1111001111111101', st=1, sz=2, imm='fpa', bimm=1, xc=['add', 'fpk'], fpu=1, fpq='fsch')                          # the command, then a micro-op that toggles SZ at M4, serializing (the decoder of the instructions behind sees the new SZ): a serializing STORE would lose its push when the write buffer is full
 E(23, 'LDSFPUL', '0100nnnn01011010', c='n', st=1, sz=2, imm='fpa', bimm=1, xc=['add', 'fpk'], fpu=1)
 E(23, 'LDSFPSCR','0100nnnn01101010', c='n', st=1, sz=2, imm='fpa', bimm=1, xc=['add', 'fpk'], fpu=1, fpq='ldsf')                  # the command with the data, then a micro-op that takes SZ / the exception bits from the data at M4, serializing
-E(23, 'STSFPUL', '0000nnnn01011010', w='n', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1)
-E(23, 'STSFPSCR','0000nnnn01101010', w='n', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1)
+E(23, 'STSFPUL', '0000nnnn01011010', fpu=1, fpq='stsx')                                                                    # (a micro-op that does nothing, then the read of the window: the replay of the read runs 6 clocks later, when the coprocessor's answer has come)
+E(23, 'STSFPSCR','0000nnnn01101010', fpu=1, fpq='stsx')
 E(23, 'LDSLFP',  '0100nnnn01010110', a='n', w='t', ld=1, sz=2, xc=['add'], fpu=1, fpq='ldsl')                              # LDS.L @Rm+,FPUL (bit 5 of the opcode = 0)
 E(23, 'LDSLFS',  '0100nnnn01100110', a='n', w='t', ld=1, sz=2, xc=['add'], fpu=1, fpq='ldslf')                             # LDS.L @Rm+,FPSCR
 E(23, 'STSLFP',  '0100nnnn01010010', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='stsl')                  # STS.L FPUL,@-Rn: FPX -> 28, ST 28, ADD
 E(23, 'STSLFS',  '0100nnnn01100010', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='stsl')
-E(23, 'FCMPEQ',  '1111nnnnmmmm0100', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='fcmp', gate='n')        # FCMP: an uncached read executes it and answers {exception, ~T}: LD 28, TST #1,28
+E(23, 'FCMPEQ',  '1111nnnnmmmm0100', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='fcmp', gate='n')        # FCMP: an uncached read executes it and answers {exception, ~T}: LD 28, TST #1,28        # FCMP: an uncached read executes it and answers {exception, ~T}: LD 28, TST #1,28
 E(23, 'FCMPGT',  '1111nnnnmmmm0101', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='fcmp', gate='n')
 E(23, 'FCMPEQ_S','1111nnnnmmmm0100', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='fcmps', gate='s')      # ... with exceptions possible: LD 28, CHK 28, TST #1,28
 E(23, 'FCMPGT_S','1111nnnnmmmm0101', w='t', ld=1, sz=2, imm='fpa', bimm=1, xc=['add'], fpu=1, fpq='fcmps', gate='s')
@@ -295,7 +295,7 @@ G['wsx'] = [e['name'] for e in T if e.get('w') and ((not e.get('ld') and not e.g
 G['ld'] = [e['name'] for e in T if e.get('ld')]; G['pcimm'] = [e['name'] for e in T if e.get('pcimm')]; G['walu'] = [e['name'] for e in T if e.get('w') and not e.get('ld')]
 G['xn'] = list(dict.fromkeys(sel('a','n') + sel('b','n') + sel('c','n'))); G['xm'] = list(dict.fromkeys(sel('a','m') + sel('b','m') + sel('c','m'))); G['x0'] = list(dict.fromkeys(sel('a','0') + sel('b','0') + sel('c','0')))
 G['issr'] = sel('imm', 'ssrm'); G['iz2'] = sel('imm', 'z8x2'); G['iz4'] = sel('imm', 'z8x4'); G['id1'] = sel('imm', 'd4x1'); G['id2'] = sel('imm', 'd4x2'); G['id4'] = sel('imm', 'd4x4')
-FPQ = ['ldsl', 'ldslf', 'ldsf', 'fsch', 'stsl', 'fcmp', 'fcmps', 'fld', 'fldp', 'fldr0', 'fst', 'fstm', 'fstr0', 'fexs', 'mac']
+FPQ = ['ldsl', 'ldslf', 'ldsf', 'fsch', 'stsl', 'stsx', 'fcmp', 'fcmps', 'fld', 'fldp', 'fldr0', 'fst', 'fstm', 'fstr0', 'fexs', 'mac']
 G['fpu'] = [e['name'] for e in T if e.get('fpu')]; G['fpld'] = [e['name'] for e in T if e.get('fpq') in ('fld', 'fldp', 'fldr0')]; G['fpa'] = sel('imm', 'fpa'); G['infp'] = sel('imm', 'infp')
 for _q in FPQ: G['fq_' + _q] = [e['name'] for e in T if e.get('fpq') == _q]
 G['fqany'] = [e['name'] for e in T if e.get('fpq')]
@@ -397,7 +397,10 @@ FPSEQ['fsch'] = {z: [U(wt=1, ts=[22, 18, 19])] for z in (0, 1)}
 FPSEQ['stsl'] = {z: [U(st=1, ua=1, ra="fpn", uc=1, rc="5'd28", sz=2, bimm=1, imm="32'hFFFFFFFC", xc=['add', 'bimm'], dep=1), ADDP("fpn", -4)] for z in (0, 1)}
 def CHK(dep=1): return U(ua=1, ra="5'd28", bimm=1, imm="32'd0", xc=['bimm', 'fpc'], dep=dep)       # faults (FPU exception) when bit 1 of 28 is set
 def TST28(dep=1): return U(ua=1, ra="5'd28", bimm=1, imm="32'd1", xc=['bimm'], wt=1, ts=[10], dep=dep)
+def LDX(dest, dep=1):      # the read of the coprocessor's window that executes the command / returns the register (an uncached load: it replays until the answer is there)
+    return U(ld=1, w0=1, w0i=dest, ws=1, wl=1, sz=2, bimm=1, imm=FPA_IR, xc=['add', 'bimm'], dep=dep)
 FPSEQ['fcmp'] = {z: [TST28()] for z in (0, 1)}
+FPSEQ['stsx'] = {z: [LDX("fpn")] for z in (0, 1)}
 FPSEQ['fcmps'] = {z: [CHK(), TST28(0)] for z in (0, 1)}
 FPSEQ['fexs'] = {z: [CHK()] for z in (0, 1)}
 FPSEQ['fld'] = {0: [], 1: [dict(LDFP("fpm", 4, hi=True), inh=1)]}

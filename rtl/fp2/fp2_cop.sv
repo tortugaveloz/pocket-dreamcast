@@ -261,7 +261,7 @@ module fp2_cop (
     end
   end
   // FCMP without exceptions possible: the operation is pushed behind the commands in front of it at once (the FIFO keeps the order, the scoreboard the operands) and answered when it has written T
-  logic fx_v1, fx_cw; wire fx_fast = fx_v & fx_v1 & fx_isf_q & (fx_ir_q[3:1] == 3'b010) & ~ser_needed;
+  logic fx_v1, fx_cw; wire fx_fast = fx_v & (fx_ir[15:12] == 4'hF) & (fx_ir[3:1] == 3'b010) & ~ser_needed;      // (fx_ir is a register of the wrapper that changes with fx_v)
   always_ff @(posedge clk) fx_v1 <= fx_v & ~rstv[3];
   wire fcw_go = fx_fast & ~fx_have & ~fx_exec & ~fx_cw & ~fx_arm & ~ci_p & ~rstv[3];
   // STS FPUL,Rn only needs FPUL to be stable (nothing in front of it that writes it): it does not wait for the FPU to be quiet
