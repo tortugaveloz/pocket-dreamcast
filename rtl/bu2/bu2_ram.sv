@@ -19,3 +19,21 @@ module bu2_ram #(parameter int AW = 10, parameter int DW = 64, parameter int ORE
     assign q = q0;
   end endgenerate
 endmodule
+
+// One byte lane of one bank of the wrapper's store queue: 8 entries of 8 bits (an MLAB: asynchronous read, write at the clock edge).
+module bu2_sqlane (
+  input  logic clk, we, input logic [2:0] wa, input logic [7:0] wd, input logic [2:0] ra, output logic [7:0] rd
+);
+  (* ramstyle = "MLAB, no_rw_check" *) logic [7:0] m [0:7];
+  always_ff @(posedge clk) if (we) m[wa] <= wd;
+  assign rd = m[ra];
+endmodule
+
+// Eight entries of W bits as an MLAB (asynchronous read, write at the clock edge; a read of the entry written in the same clock returns the old value).
+module bu2_mlab8 #(parameter int W = 16) (
+  input  logic clk, we, input logic [2:0] wa, input logic [W-1:0] wd, input logic [2:0] ra, output logic [W-1:0] rd
+);
+  (* ramstyle = "MLAB, no_rw_check" *) logic [W-1:0] m [0:7];
+  always_ff @(posedge clk) if (we) m[wa] <= wd;
+  assign rd = m[ra];
+endmodule
