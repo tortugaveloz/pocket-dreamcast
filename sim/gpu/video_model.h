@@ -88,7 +88,8 @@ struct VideoModel {
         bool vbl_o = ls_q ? vbl_m : vbl_l;
         bool hs = hc <= (spg_width & 0x7F), vs = vc < (spg_width >> 8 & 0xF) * (il ? 2u : 1u);
         unsigned lcv = hbl_int & 0x3FF, mode = hbl_int >> 12 & 3; bool at_hbi = hc == (hbl_int >> 16 & 0x3FF);
-        o_vin = vnew && vc == (vbl_int & 0x3FF); o_vout = vnew && vc == (vbl_int >> 16 & 0x3FF);
+        unsigned vin_c = il ? (vbl_int & 0x1FF) << 1 : vbl_int & 0x3FF, vout_c = il ? (vbl_int >> 16 & 0x1FF) << 1 : vbl_int >> 16 & 0x3FF;   // interlaced: the interrupt lines are field lines
+        o_vin = vnew && vc == vin_c; o_vout = vnew && vc == vout_c;
         o_hbi = at_hbi && (mode == 2 || (mode == 0 && vc == lcv) || (mode == 1 && cnt <= 1));
         o_hs = pol ? !(hs ^ (vo_ctrl & 1)) : hs; o_vs = pol ? !(vs ^ (vo_ctrl >> 1 & 1)) : vs;
         // data enable: the picture's 640 columns from VO_STARTX (rtl gpu_fbread pic_de), outside the V-blank

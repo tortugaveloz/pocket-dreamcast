@@ -203,9 +203,9 @@ module isp_tile #(
     logic signed [15:0] ix0, ix1, iy0, iy1;
     logic [SW-1:0] bseg0, bseg1;
     logic [4:0]  bby0, bby1;
-    logic [15:0] bsx, bsy;
+    logic [15:0] bsx, bsy, bsxr;               // the box's first sample, and the x of its last column (the row's right end, for the row rejection)
     logic        issuing;
-    logic [2:0]  k;                             // 0-2 edges, 3 depth low half, 4 depth high half
+    logic [2:0]  k;                             // 0-2 edges, 3 depth low half, 4 depth high half, 5-7 the edges at the box's right end
     logic        ro_v, ro_take;
     assign p0_free = !p0_v;
     assign p0_idle = !p0_v;
@@ -233,7 +233,7 @@ module isp_tile #(
     // the clamped box is empty (c_x0 > c_x1 or c_y0 > c_y1), written from the box and the tile without the clamps in series
     wire c_empty = (ix0 > ix1) || (ix0 > tx0 + 16'sd31) || (ix1 < tx0) || (iy0 > iy1) || (iy0 > ty0 + 16'sd31) || (iy1 < ty0);
     wire start   = p0_v && cst == 3'd3 && !issuing;    // the products begin
-    wire p0_done = issuing && k == 3'd4;
+    wire p0_done = issuing && k == 3'd7;
 
     always_ff @(posedge clk) begin
         if (rst) begin
@@ -264,6 +264,7 @@ module isp_tile #(
                 2'd2: begin
                     bseg0 <= c_x0[4:LG]; bseg1 <= c_x1[4:LG]; bby0 <= c_y0[4:0]; bby1 <= c_y1[4:0];
                     bsx <= {c_x0[11:0] & ~LM, 4'd8};          // first sample of the box, segment-aligned
+                    bsxr <= {c_x1[11:0] | LM, 4'd8};          // the box's right end: the last pixel of the last segment
                     bsy <= {c_y0[11:0], 4'd8};
                     if (c_empty) p0_v <= 1'b0; else cst <= 3'd3;
                 end
@@ -271,8 +272,8 @@ module isp_tile #(
             endcase
             if (start) begin issuing <= 1'b1; k <= 3'd1; end
             else if (issuing) begin
-                k <= (k == 3'd4) ? 3'd0 : k + 1'b1;               // (k is 0 whenever nothing is issued: the first step needs no select on `start`)
-                if (k == 3'd4) begin issuing <= 1'b0; cst <= 3'd4; end
+                k <= k + 1'b1;                          // (k is 0 whenever nothing is issued: it wraps after 7)
+                if (k == 3'd7) begin issuing <= 1'b0; cst <= 3'd4; end
             end
             if (ro_take) p0_v <= 1'b0;                  // the walker has the triangle: P0's fields (the steps, the depth plane, the tag) were read at the same edge
         end
@@ -290,13 +291,14 @@ module isp_tile #(
     logic signed [21:0] m0_b1, m0_b2;
     logic signed [37:0] m1_add;
     // the third addend (P0 keeps the triangle until the walker has taken it): the edge's bias, the depth's z0 << 4 in the low half
-    always_comb m1_add = (m1_k == 3'd3) ? $signed({2'b0, mi_z0, 4'b0}) : (m1_k == 3'd4 || !p0_bias[m1_k[1:0]]) ? 38'sd0 : -38'sd1;         // edge: -bias; depth low half: z0 << 4
+    wire [1:0] m1_e = (m1_k >= 3'd5) ? 2'(m1_k - 3'd5) : m1_k[1:0];            // the edge of the product
+    always_comb m1_add = (m1_k == 3'd3) ? $signed({2'b0, mi_z0, 4'b0}) : (m1_k == 3'd4 || !p0_bias[m1_e]) ? 38'sd0 : -38'sd1;         // edge: -bias; depth low half: z0 << 4
     logic        m0_v, m1_v, m2_v;
     logic [2:0]  m0_k, m1_k, m2_k;
     logic signed [42:0] m1_p1, m1_p2;
     logic signed [44:0] m2_s;
 
-    logic signed [EE-1:0] ro_e [3];
+    logic signed [EE-1:0] ro_e [3], ro_er [3];          // the edges at the box's first sample, and at its right end (the same row)
     logic signed [EW-1:0] ro_z;
 
     // an edge value beyond +-2^30 has the same sign over the whole tile (the walk adds less than 2^30: see EE)
@@ -325,11 +327,13 @@ module isp_tile #(
                         m0_a1 <= 21'($signed(mi_dzx[33:17])); m0_b1 <= dx0;
                         m0_a2 <= 21'($signed(mi_dzy[33:17])); m0_b2 <= dy0;
                     end
-                    default: begin
-                        m0_a1 <= st_a[kk[1:0]];
-                        m0_a2 <= st_b[kk[1:0]];
-                        m0_b1 <= 22'($signed({1'b0, bsx})) - 22'(p0_x[kk[1:0]]);
-                        m0_b2 <= 22'($signed({1'b0, bsy})) - 22'(p0_y[kk[1:0]]);
+                    default: begin       // an edge: at the box's first sample (0-2) or at its right end (5-7)
+                        logic [1:0] ee;
+                        ee = (kk >= 3'd5) ? 2'(kk - 3'd5) : kk[1:0];
+                        m0_a1 <= st_a[ee];
+                        m0_a2 <= st_b[ee];
+                        m0_b1 <= 22'($signed({1'b0, (kk >= 3'd5) ? bsxr : bsx})) - 22'(p0_x[ee]);
+                        m0_b2 <= 22'($signed({1'b0, bsy})) - 22'(p0_y[ee]);
                     end
                 endcase
             end
@@ -344,7 +348,10 @@ module isp_tile #(
                     // the depth at the box's first sample, modulo 2^35: exact for the covered pixels, whose depths
                     // are within [0, 2^32]; the lanes' arithmetic is modulo 2^35 too. (low + (high << 17)) >> 4 = low >> 4 + (high << 13)
                     ro_z <= ro_z + (EW'(m2_s) <<< 13);
-                    ro_v <= 1'b1;
+                end
+                3'd5, 3'd6, 3'd7: begin
+                    ro_er[m2_k - 3'd5] <= sat_e(m2_s);
+                    if (m2_k == 3'd7) ro_v <= 1'b1;
                 end
                 default: begin
                     ro_e[m2_k[1:0]] <= sat_e(m2_s);
@@ -360,6 +367,8 @@ module isp_tile #(
     // =====================================================================================================
     logic w_v, w_dir;
     logic signed [EE-1:0] rs_e [3];
+    logic signed [EE-1:0] rr_e [3];   // the row's right end (the box's last column): the row has no covered sample when an edge whose step in x is not negative is negative there
+    logic rej_q;                      // ... that is the case for the current row (registered with rr_e)
     logic signed [EW-1:0] rs_z;       // SKIP: the first sample of the row (every row is walked left to right)
     logic [4:0] w_y, w_y1;
     logic [SW-1:0] w_seg, w_seg0, w_seg1;
@@ -397,7 +406,7 @@ module isp_tile #(
     wire hazard = SKIP ? hz_q : hazard_c;        // (the serpentine walk: the live compare)
     // SKIP: the edge functions fall along a row where their step in x is negative: a segment already outside such an edge is outside it to the end of the row, and the triangle is convex,
     // so the rest of the row is not walked (the segment is not offered either)
-    wire skip_row = SKIP && w_v && ((w_edx[0][24] && w_e[0][EE-1]) || (w_edx[1][24] && w_e[1][EE-1]) || (w_edx[2][24] && w_e[2][EE-1]));
+    wire skip_row = SKIP && w_v && (rej_q || (w_edx[0][24] && w_e[0][EE-1]) || (w_edx[1][24] && w_e[1][EE-1]) || (w_edx[2][24] && w_e[2][EE-1]));
     wire w_adv  = w_v && (!hazard || skip_row);
     wire w_iss  = w_adv && !skip_row;                                      // a segment goes into S1
     // SKIP: the row's end and the last row registered (re_q, yl_q: from the same four candidates as hz_q below)
@@ -438,7 +447,8 @@ module isp_tile #(
         else if (ro_take) begin
             w_v <= 1'b1; w_dir <= 1'b0;
             w_y <= bby0; w_y1 <= bby1; w_seg <= bseg0; w_seg0 <= bseg0; w_seg1 <= bseg1;
-            w_e <= ro_e; w_z <= ro_z; rs_e <= ro_e; rs_z <= ro_z;
+            w_e <= ro_e; w_z <= ro_z; rs_e <= ro_e; rs_z <= ro_z; rr_e <= ro_er;
+            rej_q <= (!st_a[0][20] && ro_er[0][EE-1]) || (!st_a[1][20] && ro_er[1][EE-1]) || (!st_a[2][20] && ro_er[2][EE-1]);
             // the edges' steps: the differences of P0's vertices (the same ones that feed the multipliers' operands), in 1/16 pixel units
             for (int e = 0; e < 3; e++) begin w_edx[e] <= {st_a[e], 4'b0}; w_edy[e] <= {st_b[e], 4'b0}; end
             {w_ze, w_dzx, w_dzy, w_tag, w_cmp, w_zwd} <= {p0_meta[MW-1 -: 8], p0_meta[MW-41 -: 34], p0_meta[MW-75 -: 34],
@@ -453,6 +463,11 @@ module isp_tile #(
                 w_y <= w_y + 1'b1; w_seg <= w_seg0;
                 for (int e = 0; e < 3; e++) begin w_e[e] <= rs_e[e] + EE'(w_edy[e]); rs_e[e] <= rs_e[e] + EE'(w_edy[e]); end
                 w_z <= rs_z + EW'(w_dzy); rs_z <= rs_z + EW'(w_dzy);
+                begin
+                    logic signed [EE-1:0] rn [3];
+                    for (int e = 0; e < 3; e++) begin rn[e] = rr_e[e] + EE'(w_edy[e]); rr_e[e] <= rn[e]; end
+                    rej_q <= (!w_edx[0][24] && rn[0][EE-1]) || (!w_edx[1][24] && rn[1][EE-1]) || (!w_edx[2][24] && rn[2][EE-1]);
+                end
             end else if (w_rowend) begin
                 w_y <= w_y + 1'b1; w_dir <= ~w_dir;
                 for (int e = 0; e < 3; e++) w_e[e] <= w_e[e] + EE'(w_edy[e]);
@@ -468,6 +483,7 @@ module isp_tile #(
             end
         end
     end
+
 
     // ---- S1: the lanes' edge signs and depth
     always_ff @(posedge clk) begin

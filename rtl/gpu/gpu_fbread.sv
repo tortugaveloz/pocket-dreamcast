@@ -1,4 +1,8 @@
-// gpu_fbread: the frame-buffer read-out (docs/gpu.md 5g). It follows gpu_spg's position and gives the colour of every
+// gpu_fbread (gpu-new, slice V1): the frame-buffer read-out (docs/gpu.md 5g), cycle for cycle the v0.2 module's outputs (sim/gpun: tb_vcmp) with less state:
+//   - the FIFO's RAM is written in the clock of the push (no 68-bit staging register), `avail` is cnt less the two pushes still on their way (no counter of its own),
+//   - the line's last beat is found by a count of the beats left (no 21-bit end address, no 20-bit equality / subtraction), the line step is computed where it is used (no register),
+//   - the observation snapshot (`dbg_uf`, 48 flip-flops and compares; dc_top uses it only with OBS) is gone: the port reads 0.
+// (original header:) It follows gpu_spg's position and gives the colour of every
 // pixel: black while blanked, the frame buffer's pixel inside the display window, VO_BORDER_COL elsewhere.
 //
 //   Window      a field's picture starts on the line lc == VO_STARTY (the field's half of the register; lc counts whole
@@ -102,12 +106,13 @@ module gpu_fbread #(
     // ---- the FIFO: {eof, last, hi valid, lo valid, beat}
     localparam int AW = $clog2(FD);
     logic [AW-1:0] wp, rp;
-    logic [AW:0]   cnt, avail;
-    logic        fw_we, fw_we1, room;
+    logic [AW:0]   cnt;
+    logic        fw_we, fw_we1, fw_lst, room;       // fw_we / fw_we1: a push one / two clocks ago; fw_lst: it was a line's last beat
     logic [67:0] fw_d, fq;
     logic        pop;
-    gpu_sdpram #(.W(68), .D(FD)) u_fifo (.clk, .we(fw_we), .wa(wp), .wd(fw_d), .ra(pop ? rp + 1'b1 : rp), .q(fq));
-    wire       hv = avail != 0;
+    wire         push;
+    gpu_sdpram #(.W(68), .D(FD)) u_fifo (.clk, .we(push), .wa(wp), .wd(fw_d), .ra(pop ? rp + 1'b1 : rp), .q(fq));
+    wire         hv = cnt != (AW+1)'({1'b0, fw_we} + {1'b0, fw_we1});       // beats readable: those pushed more than two clocks ago
 
     // ---- the fetcher
     typedef enum logic [2:0] {F_IDLE, F_LINE, F_REQ, F_DATA, F_NEXT, F_PRE} fst_t;
@@ -115,11 +120,20 @@ module gpu_fbread #(
     localparam fst_t F_ASK = LONG ? F_PRE : F_REQ;      // (with LONG a clock to decide the request's size)
     logic        lg, room_l;
     logic        f_start, first, ldone_f, rep;
-    logic [20:0] la, le, l_step;
+    logic [20:0] la;
     logic [19:0] ba;
+    logic [10:0] rb;                            // beats left in the line: the line's last beat (le >> 1) less ba; below zero (wrapped) beyond the line
+    logic        le0;                           // the line's last word is odd
     logic [9:0]  lines;
-    wire         b_last = ba == le[20:1];
-    wire         push   = st == F_DATA && vm_valid && !ldone_f && !f_start && !flush;
+    wire         b_last = rb == 11'd0;
+    logic [10:0] xsm;                           // one line to the next: FB_R_SIZE.x + modulus words, halved at half height (both registered, as the v0.2 module's step was)
+    logic        rsy_q;
+    wire  [20:0] l_step = rsy_q ? 21'({1'b0, xsm} >> 1) : 21'(xsm);
+    always_ff @(posedge clk) begin xsm <= 11'(r_xs) + 11'(r_mod); rsy_q <= rs_y; end
+    wire  [10:0] xsw    = rs_x ? 11'({1'b0, r_xs[9:1]}) : 11'(r_xs);      // the line's words less one
+    wire  [10:0] xsl    = xsw + 11'(la[0]);
+    assign fw_d = {b_last && lines == 0 && (rep || !r_ld), b_last, !(b_last && !le0), !(first && la[0]), vm_data};
+    assign push = st == F_DATA && vm_valid && !ldone_f && !f_start && !flush;
     // beats in the FIFO, counted when they are taken from the channel (a clock before they are written), so that `room`
     // is right in the clock after a burst's last beat
     wire [AW:0] cnt_n = cnt + (push ? (AW+1)'(1) : (AW+1)'(0)) - (pop ? (AW+1)'(1) : (AW+1)'(0));
@@ -128,20 +142,18 @@ module gpu_fbread #(
     assign vm_long = lg;
     assign vm_addr = ba;
     always_ff @(posedge clk) begin
-        fw_we <= push;
-        fw_d  <= {b_last && lines == 0 && (rep || !r_ld), b_last, !(b_last && !le[0]), !(first && la[0]), vm_data};
+        fw_we <= push; fw_lst <= push && b_last;
         // (the compares for both values of push, push picks last: the channel's owner -> push -> the count -> the compares was a path)
         room  <= push ? (cnt_q <= (AW+1)'(FD - 5))  : (cnt_q <= (AW+1)'(FD - 4));
         room_l <= push ? (cnt_q <= (AW+1)'(FD - 37)) : (cnt_q <= (AW+1)'(FD - 36));
         vm_urgent <= st != F_IDLE && (push ? (cnt_q < (AW+1)'(URG - 1)) : (cnt_q < (AW+1)'(URG)));
         if (flush) f_start <= 1'b1;
-        l_step <= rs_y ? 21'({1'b0, 11'(r_xs) + 11'(r_mod)} >> 1) : 21'(11'(r_xs) + 11'(r_mod));     // one line to the next (FB_R_SIZE.x + modulus words; registered)
         case (st)
-            F_LINE: begin le <= la + 21'(rs_x ? {1'b0, r_xs[9:1]} : r_xs); ba <= la[20:1]; first <= 1'b1; ldone_f <= 1'b0; st <= F_ASK; end
-            F_PRE:  begin lg <= LONG && ba[4:0] == 5'd0 && (le[20:1] - ba) >= 20'd31; st <= F_REQ; end
+            F_LINE: begin rb <= xsl >> 1; le0 <= la[0] ^ xsw[0]; ba <= la[20:1]; first <= 1'b1; ldone_f <= 1'b0; st <= F_ASK; end
+            F_PRE:  begin lg <= LONG && ba[4:0] == 5'd0 && rb >= 11'd31; st <= F_REQ; end
             F_REQ:  if (vm_req && vm_ready) st <= F_DATA;
             F_DATA: if (vm_valid) begin
-                ba <= ba + 1'b1;
+                ba <= ba + 1'b1; rb <= rb - 1'b1;
                 if (push) begin first <= 1'b0; if (b_last) ldone_f <= 1'b1; end
                 if (vm_last) begin st <= f_start ? F_IDLE : (ldone_f || (push && b_last)) ? F_NEXT : F_ASK; lg <= 1'b0; end
             end
@@ -204,21 +216,15 @@ module gpu_fbread #(
     wire         show_e = clx ? win : show;
     wire [23:0]  px_e   = clx ? lb_q : px;
     assign uf_pulse = ce && win && (clx || !show);
-    logic [15:0] uf_gap; logic [31:0] uf_snap;
-    always_ff @(posedge clk) begin
-        uf_gap <= uf_pulse ? 16'd0 : (uf_gap == 16'hFFFF ? uf_gap : uf_gap + 16'd1);
-        if (uf_pulse && uf_gap > 16'd1500) uf_snap <= {lc, hc, st, vact, lact, drain, wv, pv, hv, cnt[AW -: 3]};
-    end
-    assign dbg_uf = uf_snap;
+    assign dbg_uf = 32'd0;                      // (observation, not built)
     wire        take = ce && show && !clx && (!pd_e || pdp);
     always_ff @(posedge clk) begin
         // FIFO pointers
         fw_we1 <= fw_we;
-        if (fw_we) wp <= wp + 1'b1;
+        if (push) wp <= wp + 1'b1;
         if (pop) rp <= rp + 1'b1;
         cnt   <= cnt_n;
-        nlast <= nlast + ((fw_we && fw_d[66]) ? (AW+1)'(1) : (AW+1)'(0)) - ((pop && fq[66]) ? (AW+1)'(1) : (AW+1)'(0));
-        avail <= avail + (fw_we1 ? (AW+1)'(1) : (AW+1)'(0)) - (pop ? (AW+1)'(1) : (AW+1)'(0));
+        nlast <= nlast + (fw_lst ? (AW+1)'(1) : (AW+1)'(0)) - ((pop && fq[66]) ? (AW+1)'(1) : (AW+1)'(0));
         // word stage
         if (wfill) begin
             wv <= 1'b1; wd <= use_hi ? fq[63:32] : fq[31:0];
@@ -281,7 +287,7 @@ module gpu_fbread #(
             end
         end
         if (flush || rst) begin
-            wp <= '0; rp <= '0; cnt <= '0; avail <= '0; fw_we1 <= 1'b0; wv <= 1'b0; pv <= 1'b0; hsel <= 1'b0; sub <= 1'b0;
+            wp <= '0; rp <= '0; cnt <= '0; fw_we1 <= 1'b0; wv <= 1'b0; pv <= 1'b0; hsel <= 1'b0; sub <= 1'b0;
             ph <= '0; drain <= 1'b0; lact <= 1'b0; ldone <= 1'b0; pdp <= 1'b0; nlast <= '0; cl <= 1'b0; xi <= '0; pdx <= 1'b0; nl0 <= 1'b1;
         end
         if (rst) begin armed <= 1'b0; vact <= 1'b0; underflow <= 1'b0; rgb <= '0; lw <= '0; end

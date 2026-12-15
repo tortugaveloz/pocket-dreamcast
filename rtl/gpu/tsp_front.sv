@@ -452,22 +452,28 @@ module tsp_front #(
     logic [20:0] fg_p3;                           // 1/w's mantissa * the density's: Q2.19 in [1, 4)
     logic signed [10:0] fg_x3, fg_x3b;            // the exponents' sum, and the sum plus one (the one the product's carry adds, ready before it)
     logic [6:0]  fg_i4;
-    logic [7:0]  fg_f4, fg_f5, fg_f6, fg_h6, fg_h7, fg_t8, fg_t15;
+    logic [7:0]  fg_f4, fg_f6, fg_h6, fg_h7, fg_t8, fg_t15;
     logic [15:0] fg_q;
     logic signed [8:0]  fg_d6;
     logic signed [17:0] fg_m7;
     gpu_sdpram #(.W(16), .D(128)) u_fog (.clk, .we(fog_we), .wa(fog_wa), .wd(fog_wd), .ra(fg_i4), .q(fg_q));
-    always_ff @(posedge clk) begin
+    // (the table index and fraction made in one place; the fraction goes to stage 6 through a delay line in a block RAM: two plain registers in a row,
+    //  fg_f5 -> fg_f6, were the most frequent hold miss of the area-technique fits, 0.01-0.07 ns, the clock skew between neighbours)
+    logic [14:0] fg_nx;
+    always_comb begin
         logic signed [10:0] x; logic [11:0] mant;
+        x = fg_p3[20] ? fg_x3b : fg_x3; mant = fg_p3[20] ? fg_p3[19:8] : fg_p3[18:7];
+        if (fog_m == 8'd0 || x < 0) fg_nx = '0;
+        else if (x > 7) fg_nx = '1;
+        else fg_nx = {x[2:0], mant};
+    end
+    gpu_delay #(.W(8), .N(3)) u_dfg (.clk, .d(fg_nx[7:0]), .q(fg_f6));
+    always_ff @(posedge clk) begin
         fg_p3 <= {1'b1, f2[22:11]} * fog_m;
         fg_x3 <= $signed({3'b0, e2}) - 11'sd127 + 11'(fog_e);
         fg_x3b <= $signed({3'b0, e2}) - 11'sd126 + 11'(fog_e);
-        x = fg_p3[20] ? fg_x3b : fg_x3; mant = fg_p3[20] ? fg_p3[19:8] : fg_p3[18:7];
-        if (fog_m == 8'd0 || x < 0) {fg_i4, fg_f4} <= '0;
-        else if (x > 7) {fg_i4, fg_f4} <= '1;
-        else {fg_i4, fg_f4} <= {x[2:0], mant};
-        fg_f5 <= fg_f4;
-        fg_f6 <= fg_f5; fg_h6 <= fg_q[15:8]; fg_d6 <= $signed({1'b0, fg_q[7:0]}) - $signed({1'b0, fg_q[15:8]});
+        {fg_i4, fg_f4} <= fg_nx;
+        fg_h6 <= fg_q[15:8]; fg_d6 <= $signed({1'b0, fg_q[7:0]}) - $signed({1'b0, fg_q[15:8]});
         fg_m7 <= fg_d6 * $signed({1'b0, fg_f6}); fg_h7 <= fg_h6;
         fg_t8 <= fg_h7 + fg_m7[15:8];
     end

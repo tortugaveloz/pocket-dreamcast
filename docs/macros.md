@@ -66,7 +66,7 @@ PROF_WAIT PROF_WBITS AICA_NULL AICA_STUBCH AICA_STUBCH_CA0 NO_AUDIO_ARM BRINGUP`
 
 ## The commands
 
-* The complete-feature fit recorded in `tools/nightly.env` (seed 1321, `CDDA TA_SPILL PADS=4 PADS_SHARE PADS_PULL PADS_A TRIG_BIN`, CPU `FPUSHARE FPUOV`; closed 2026-12-12, docs/timing-cpu.md) is the one the nightly builds; the default build above (no macro) is the starting point it adds those to.
+* The complete-feature fit recorded in `tools/nightly.env` (seed 1455, `CDDA TA_SPILL PADS=4 PADS_SHARE PADS_PULL PADS_A TRIG_BIN`, CPU `FPUSHARE FPUOV`; closed 2026-12-12, docs/timing-cpu.md) is the one the nightly builds; the default build above (no macro) is the starting point it adds those to.
 * The release fit (what `tools/nightly.sh` builds): `tools/prof_fit.sh <tag> "" <seed>...` (the CPU netlist, then `tools/pocket_batch.sh`; at most 4 seeds at once), or `tools/nightly.sh`.
 * Synthesis alone, per entity: `tools/area_prof.sh <tag>` (`$DC_SCRATCH/area_<tag>.txt`).
 * A build with a macro: `MACROS="TC_BLK" tools/prof_fit.sh <tag> "" <seed>...` (whole-system macros), `tools/prof_fit.sh <tag> "DIV4 PREF" <seed>...` (the CPU's).

@@ -106,10 +106,15 @@ module gpu_spg #(
         f_hbs  <= hc == r_hbs;    f_hbe  <= hc == r_hbe;  f_vbs <= vc == r_vbs;  f_vbe <= vc == r_vbe;
         f_hs   <= hc <= {3'b0, r_hsw};
         f_vs   <= vc < {5'b0, vsw};
-        f_vin  <= vc == r_vin;    f_vout <= vc == r_vout; f_hbi <= hc == r_hbi;  f_lcv <= vc == r_lcv;
+        f_vin  <= vc == vin_c;    f_vout <= vc == vout_c; f_hbi <= hc == r_hbi;  f_lcv <= vc == r_lcv;
         f_c1   <= cnt <= 10'd1;
     end
     wire [9:0]  vmax = r_vcount;
+    // SPG_VBLANK_INT's lines are field lines (a line a step of the count), SPG_VBLANK's are the interlaced frame's (two steps a line): KallistiOS writes 0x104 / 0x15 for 480i
+    // and for 240p (the V-blank-in interrupt just after the picture's last line, 258) and 0x204 / 0x24 to SPG_VBLANK. Taken as half lines, the V-blank-in interrupt came in the
+    // middle of the picture (docs/sa2-tear.md).
+    wire [9:0]  vin_c  = r_il ? {r_vin[8:0],  1'b0} : r_vin;
+    wire [9:0]  vout_c = r_il ? {r_vout[8:0], 1'b0} : r_vout;
     wire vstep = f_hmax || (r_il && f_half);
     wire hbl_n = f_hbs ? 1'b1 : f_hbe ? 1'b0 : hbl;
     wire vbl_n = f_vbs ? 1'b1 : f_vbe ? 1'b0 : vbl;
@@ -166,29 +171,36 @@ module gpu_spg #(
     logic [31:0] x_status;
     generate if (XSH != 0) begin : g_x
         logic [9:0] xvc, xcnt, xvmax;
-        logic       xvnew, xvbl, xfield, xs_l;
+        logic       xvnew, xvbl, xfield, xs_l, xvin_s;      // xvin_s: the V-blank-in interrupt has come in this frame
         logic       xf_vmax, xf_vbs, xf_vbe, xf_vs, xf_vin, xf_vout, xf_lcv, xf_c1;
         wire [10:0] xvmax_w = {1'b0, r_vcount} + (!xs_l ? 11'd0 : ({1'b0, r_vcount} >> XSH));     // (kept below 1024)
         always_ff @(posedge clk) begin
             xvmax <= xvmax_w[10] ? 10'h3FF : xvmax_w[9:0];
             xf_vmax <= xvc == xvmax; xf_vbs <= xvc == r_vbs; xf_vbe <= xvc == r_vbe; xf_vs <= xvc < {5'b0, vsw};
-            xf_vin <= xvc == r_vin; xf_vout <= xvc == r_vout; xf_lcv <= xvc == r_lcv; xf_c1 <= xcnt <= 10'd1;
+            xf_vin <= xvc == vin_c; xf_vout <= xvc == vout_c; xf_lcv <= xvc == r_lcv; xf_c1 <= xcnt <= 10'd1;
         end
-        wire xev_field = vstep && xf_vmax;
+        // A frame without the extra lines ends with the picture's field, wherever the CPU's count is: the frames before it were longer and left it behind by some half lines,
+        // and the V-blank-in interrupt (and the game's swap of the frame buffers and the start of the next render, docs/sa2-tear.md) then came in the middle of the picture
+        // that was still being shown. The frame that ends early is shorter by the lag; the next ones are in step with the picture again.
+        wire xrelock   = !xs_l && f_vmax;
+        wire xev_field = vstep && (xf_vmax || xrelock);
         wire xvbl_n = xf_vbs ? 1'b1 : xf_vbe ? 1'b0 : xvbl;
         wire xhfire = f_hbi && (r_hmode == 2'd2 || (r_hmode == 2'd0 && xf_lcv) || (r_hmode == 2'd1 && xf_c1));
         always_ff @(posedge clk) begin
             x_vin <= 1'b0; x_vout <= 1'b0; x_hbl <= 1'b0;
             if (rst) begin
-                xvc <= '0; xfield <= 1'b0; xvnew <= 1'b0; xvbl <= 1'b0; xcnt <= '0; xs_l <= 1'b1; x_status <= '0;
+                xvc <= '0; xfield <= 1'b0; xvnew <= 1'b0; xvbl <= 1'b0; xcnt <= '0; xs_l <= 1'b1; xvin_s <= 1'b0; x_status <= '0;
             end else if (ce) begin
-                if (vstep) xvc <= xf_vmax ? 10'd0 : xvc + 1'b1;
+                if (vstep) xvc <= (xf_vmax || xrelock) ? 10'd0 : xvc + 1'b1;
                 xvnew <= vstep;
-                if (xev_field) begin xfield <= r_il && !xfield; xs_l <= xs_on; end
+                if (xev_field) begin xfield <= xrelock ? field_nx : (r_il && !xfield); xs_l <= xs_on; end
                 xvbl <= xvbl_n;
                 if (xev_field || (f_hbi && xf_c1)) xcnt <= r_lcv;
                 else if (f_hbi) xcnt <= xcnt - 1'b1;
-                x_vin <= xvnew && xf_vin; x_vout <= xvnew && xf_vout; x_hbl <= xhfire;
+                // (the frame cut short by the relock has not reached the V-blank-in line: the interrupt comes at its end, the picture's end, instead of being lost)
+                x_vin <= (xvnew && xf_vin) || (xev_field && xrelock && !xf_vmax && !xvin_s); x_vout <= xvnew && xf_vout; x_hbl <= xhfire;
+                if (xvnew && xf_vin) xvin_s <= 1'b1;
+                if (xev_field) xvin_s <= 1'b0;
                 x_status <= {16'd0, xf_vs, f_hs, xvbl_n, hbl_n, hbl_n || xvbl_n, xfield, xvc};
             end
         end

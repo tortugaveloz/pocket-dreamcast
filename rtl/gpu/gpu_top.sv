@@ -110,7 +110,6 @@ module gpu_top #(
     // =====================================================================================================
     logic [31:0] r_fbw_ctrl, r_fbw_mod, r_fbw_sof, r_bg_z, r_fog_col, r_pt_ref, r_border;
     logic [23:0] r_fog_colv;
-    logic [15:0] r_fog_den;
     logic [8:0]  r_shad;                        // FPU_SHAD_SCALE: intensity shadow on (8), the shadow's scale (7:0)
     logic [7:0]  fog_m;                         // FOG_DENSITY's mantissa with its leading one at bit 7,
     logic signed [8:0] fog_e;                   // and its exponent less the shift
@@ -162,13 +161,6 @@ module gpu_top #(
     logic [31:0] rw_d;
     always_ff @(posedge clk) begin rw_we <= reg_we && !pal_sel && !rst; rw_a <= reg_addr[8:0]; rw_d <= reg_wdata; end
     always_ff @(posedge clk) begin
-        logic [2:0] lz;
-        lz = 3'd0;
-        for (int i = 0; i < 8; i++) if (r_fog_den[8 + i]) lz = 3'(7 - i);
-        fog_m <= r_fog_den[15:8] << lz;
-        fog_e <= $signed({r_fog_den[7], r_fog_den[7:0]}) - $signed({6'd0, lz});
-    end
-    always_ff @(posedge clk) begin
         start_render <= reg_we && !pal_sel && reg_addr[8:0] == 9'h005;      // 0x014 STARTRENDER
         ta_list_init <= reg_we && !pal_sel && reg_addr[8:0] == 9'h051 && reg_wdata[31];     // 0x144 TA_LIST_INIT
         ta_list_cont <= reg_we && !pal_sel && reg_addr[8:0] == 9'h058 && reg_wdata[31];     // 0x160 TA_LIST_CONT
@@ -178,7 +170,7 @@ module gpu_top #(
         rd_pal <= pal_sel; rd_id <= reg_addr == 11'h000; rd_rev <= reg_addr == 11'h001; rd_sync <= reg_addr == 11'h043;
         if (rst) begin
             r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_param_base <= '0; r_fog_col <= '0; r_pt_ref <= '0;
-            r_fog_colv <= '0; r_fog_den <= '0; r_shad <= '0;
+            r_fog_colv <= '0; fog_m <= '0; fog_e <= '0; r_shad <= '0;
             r_border <= '0; r_txctl <= '0;
             r_fbw_sof2 <= '0; r_xclip_min <= '0; r_xclip_max <= '0; r_yclip_min <= '0; r_yclip_max <= '0; r_wfield2 <= 1'b0;
             r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0; r_presort <= 1'b0;
@@ -195,7 +187,13 @@ module gpu_top #(
             9'h008: r_param_base <= rw_d[22:20];   // 0x020 PARAM_BASE
             9'h02C: r_fog_col  <= rw_d;    // 0x0B0 FOG_COL_RAM
             9'h02D: r_fog_colv <= rw_d[23:0];  // 0x0B4 FOG_COL_VERT
-            9'h02E: r_fog_den  <= rw_d[15:0];  // 0x0B8 FOG_DENSITY: mantissa 15:8 (Q1.7), exponent 7:0 (signed)
+            9'h02E: begin                      // 0x0B8 FOG_DENSITY: mantissa 15:8 (Q1.7), exponent 7:0 (signed), kept normalised (leading one at bit 7) with the exponent less the shift
+                logic [2:0] lz;
+                lz = 3'd0;
+                for (int i = 0; i < 8; i++) if (rw_d[8 + i]) lz = 3'(7 - i);
+                fog_m <= rw_d[15:8] << lz;
+                fog_e <= $signed({rw_d[7], rw_d[7:0]}) - $signed({6'd0, lz});
+            end
             9'h019: r_fbw_sof2 <= rw_d[24:0];  // 0x064 FB_W_SOF2
             9'h01A: begin r_xclip_min <= rw_d[10:0]; r_xclip_max <= rw_d[26:16]; end      // 0x068 FB_X_CLIP
             9'h01B: begin r_yclip_min <= rw_d[9:0];  r_yclip_max <= rw_d[25:16]; end      // 0x06C FB_Y_CLIP
@@ -379,23 +377,21 @@ module gpu_top #(
     logic        tw_v, tw_pend;
     logic [LGW-1:0] lane;
     logic        cbuf;                          // the colour buffer of the tile being shaded
-    logic        fe_v, fe_ready, fe_idle, tsp_idle, tsp_in_ready;
+    logic        fe_ready, fe_idle, tsp_idle, tsp_in_ready;
     logic        tile_end;                      // the tile's last pass is out: write it back when the TSP is empty
     logic        wbr_v;                         // the write-back is reading a buffer
     logic        wb_busy [2];
     logic        wb_start, wb_sel, wbr_buf;
     logic [12:0] wb_end;
-    logic [23:0] fe_tag;
-    logic [30:0] fe_z;
-    logic [9:0]  fe_pix;
-    logic [5:0]  fe_tx;
-    logic [4:0]  fe_ty;
-    logic        fe_bg, fe_shd;
     logic [L*31-1:0] tsp_zw;
 
     wire [2:0] tw_out = {2'b0, tw_v} + {2'b0, tw_pend} + {2'b0, rd_v1} + {2'b0, rd_v2};
     wire can_read = sh_v && !sh_rd_done && tw_out < 3'd2;
-    wire pix_go   = tw_v && (!fe_v || fe_ready);
+    // the pixel offered to the TSP front end straight from the tag word's register (the front end's own stage 1 registers it): opaque: every pixel, the background where
+    // there is no tag; translucent, punch-through and the opaque pass of a tile whose depth is kept: the pass's pixels only (the others are dropped)
+    wire want     = !(sh_trans || sh_pt || sh_end[14]) || lane_hit;
+    wire fe_v     = tw_v && want;
+    wire pix_go   = tw_v && (!want || fe_ready);
     wire tw_pop   = pix_go && lane == LGW'(L - 1);
     assign tsp_set  = sh_set;
     assign tsp_addr = can_read ? sh_addr : ra_h;
@@ -422,7 +418,7 @@ module gpu_top #(
         if (rst) begin
             new_r <= 1'b1;
             pq_v[0] <= 1'b0; pq_v[1] <= 1'b0; pq_r <= 1'b0; sh_v <= 1'b0; endq_r <= '0; tw_v <= 1'b0; tw_pend <= 1'b0;
-            lane <= '0; cbuf <= 1'b0; rd_v1 <= 1'b0; rd_v2 <= 1'b0; tile_end <= 1'b0; fe_v <= 1'b0; rel_sent <= 1'b0;
+            lane <= '0; cbuf <= 1'b0; rd_v1 <= 1'b0; rd_v2 <= 1'b0; tile_end <= 1'b0; rel_sent <= 1'b0;
         end else begin
             if (done_valid) begin
                 logic wsel; wsel = pq_v[pq_r] ? ~pq_r : pq_r;
@@ -467,14 +463,6 @@ module gpu_top #(
                 tile_end <= 1'b0;
                 if (!sh_end[13]) begin wb_start <= 1'b1; wb_end <= sh_end[12:0]; wb_sel <= cbuf; cbuf <= ~cbuf; end
                 if (sh_end[12]) new_r <= 1'b1;
-            end
-            // the pixel offered to the TSP (opaque: every pixel, the background where there is no tag; translucent,
-            // punch-through and the opaque pass of a tile whose depth is kept: the pass's pixels only)
-            if (!fe_v || fe_ready) begin
-                fe_v   <= tw_v && (!(sh_trans || sh_pt || sh_end[14]) || lane_hit);
-                fe_pix <= (L == 1) ? 10'(tw_a) : 10'({tw_a, lane});
-                fe_tag <= lane_tag; fe_z <= lane_z; fe_bg <= !lane_hit; fe_shd <= tw_shd[lane] && r_shad[8];
-                fe_tx  <= sh_end[10:5]; fe_ty <= sh_end[4:0];
             end
         end
     end
@@ -536,8 +524,8 @@ module gpu_top #(
         end
     end
     tsp_front #(.YUV(YUV)) u_front (
-        .clk, .rst, .inval(render_end), .in_valid(fe_v), .in_ready(fe_ready), .in_tag(fe_tag), .in_z(fe_z), .in_pix(fe_pix),
-        .in_tx(fe_tx), .in_ty(fe_ty), .in_buf(cbuf), .in_bg(fe_bg), .in_shd(fe_shd),
+        .clk, .rst, .inval(render_end), .in_valid(fe_v), .in_ready(fe_ready), .in_tag(lane_tag), .in_z(lane_z), .in_pix((L == 1) ? 10'(tw_a) : 10'({tw_a, lane})),
+        .in_tx(sh_end[10:5]), .in_ty(sh_end[4:0]), .in_buf(cbuf), .in_bg(!lane_hit), .in_shd(tw_shd[lane] && r_shad[8]),
         .bg_col, .bg_bl, .stride(r_txctl), .pal_fmt(r_palctl),
         .fog_m, .fog_e, .fog_we(reg_we && reg_addr[10:7] == 4'b0001), .fog_wa(reg_addr[6:0]), .fog_wd(reg_wdata[15:0]),
         .pal_we(reg_we && pal_sel), .pal_re(reg_re && pal_sel), .pal_a(reg_addr[9:0]), .pal_wd(reg_wdata), .pal_q,
@@ -573,42 +561,52 @@ module gpu_top #(
     logic [5:0]  wb_tx;
     logic [4:0]  wb_ty;
     logic        wb_frame;
-`ifndef NO_CUTS
-    // (docs/audio-cuts.md cut 8, its write-back half: the 24-bit packed mode is written as 16-bit pixels, inside the tile's own bytes of
-    //  the frame buffer; the read-out cannot show that mode either. -210 ALUTs)
-    wire         wb24 = 1'b0;
-`else
-    wire         wb24 = r_fbw_ctrl[2:0] == 3'd4;
-`endif
+    // (docs/audio-cuts.md cut 8, its write-back half: the 24-bit packed mode is written as 16-bit pixels, inside the tile's own bytes of the frame buffer)
     wire         wb32 = r_fbw_ctrl[2:0] >= 3'd5;
-    logic [55:0] acc;
-    logic [6:0]  acc_e;                         // the bytes' enables
-    logic [2:0]  accn;
+    logic [1:0]  accn;                          // pixels of the beat written
     logic [3:0]  bt_c;                          // beats of the row written
-    wire        row_end = bt_c == (wb24 ? 4'd11 : wb32 ? 4'd15 : 4'd7);
+    wire        row_end = bt_c == (wb32 ? 4'd15 : 4'd7);
     logic [3:0]  bq_w, bq_r;
     logic [4:0]  bq_n, bq_cred, bq_avail;       // entries; beats promised to pixels being read; entries readable
-    logic        bq_we, bq_we1;
-    logic [71:0] bq_wd, bq_q;                   // {byte enables, beat}
+    logic        bq_we1;
+    logic [8:0]  bq_q [8];                      // the head's eight byte lanes, {byte enable, byte}
     logic [9:0]  bt_n;                          // beats of the tile written
     logic wsel_ta;                              // the write channel is the tile accelerator's
     wire  wb_req = bq_avail != 0;
     wire  pop = wb_req && !wsel_ta && vm_wr_ready;
-    gpu_sdpram #(.W(72), .D(16)) u_bq (.clk, .we(bq_we), .wa(bq_w), .wd(bq_wd), .ra(pop ? bq_r + 1'b1 : bq_r), .q(bq_q));
     wire rd_ok = wbr_v && !wbr_n[10] && (bq_n + bq_cred) < 5'd12;
-    wire new_beat = rd_ok && (wb24 ? (wbr_n[2:0] == 3'd0 || wbr_n[2:0] == 3'd3 || wbr_n[2:0] == 3'd6) :
-                              wb32 ? !wbr_n[0] : wbr_n[1:0] == 2'd0);
-    // the pixel coming back from the TSP: its word, and whether it is inside the clip rectangle
+    wire new_beat = rd_ok && (wb32 ? !wbr_n[0] : wbr_n[1:0] == 2'd0);
+    // the pixel coming back from the TSP: its word, and whether it is inside the clip rectangle (a pixel outside has its byte enables off)
     wire [31:0] wdat = r_fbw_ctrl[2:0] == 3'd5 ? {r_fbw_ctrl[15:8], wo_data[23:0]} : wo_data;
-    wire [23:0] w24  = wo_data[23:0];
     wire [10:0] wo_x = {wb_tx, wo_pix[4:0]};
     wire [9:0]  wo_y = {wb_ty, wo_pix[9:5]};
     wire        wc   = wo_x >= r_xclip_min && wo_x <= r_xclip_max && wo_y >= r_yclip_min && wo_y <= r_yclip_max;
     assign wb_valid = rd_ok;
     assign wb_pix   = wbr_n[9:0];
+    // The queue's RAM is written straight from the pixels: a lane of 9 bits (byte enable and byte) is written with its pixel's bytes, 2 lanes a 16-bit pixel, 4 a 32-bit one;
+    // the beat is complete (its slot taken) with its last pixel
+    logic [7:0]  bq_lane;
+    logic [71:0] bq_wd, bq_rd;
+    always_comb begin
+        bq_lane = 8'd0;
+        if (wo_valid) begin
+            if (wb32) bq_lane = accn[0] ? 8'hF0 : 8'h0F;
+            else bq_lane = 8'(2'b11 << {accn, 1'b0});
+        end
+        for (int i = 0; i < 8; i++) begin
+            logic [7:0] bsel;
+            bsel = wb32 ? (i < 4 ? wdat[8*i +: 8] : wdat[8*(i-4) +: 8]) : wdat[8*(i%2) +: 8];
+            bq_wd[9*i +: 9] = {wc, bsel};
+        end
+    end
+    wire bq_we = wo_valid && (wb32 ? accn[0] : accn == 2'd3);
+    gpu_sdpram_be #(.N(8), .B(9), .D(16)) u_bq (.clk, .we(bq_lane), .wa(bq_w), .wd(bq_wd), .ra(pop ? bq_r + 1'b1 : bq_r), .q(bq_rd));
+    always_comb for (int i = 0; i < 8; i++) bq_q[i] = bq_rd[9*i +: 9];
+    wire [63:0] bq_dat = {bq_q[7][7:0], bq_q[6][7:0], bq_q[5][7:0], bq_q[4][7:0], bq_q[3][7:0], bq_q[2][7:0], bq_q[1][7:0], bq_q[0][7:0]};
+    wire [7:0]  bq_be  = {bq_q[7][8], bq_q[6][8], bq_q[5][8], bq_q[4][8], bq_q[3][8], bq_q[2][8], bq_q[1][8], bq_q[0][8]};
 
     always_ff @(posedge clk) begin
-        bq_we <= 1'b0; irq_render_done <= 1'b0; bq_we1 <= bq_we;
+        irq_render_done <= 1'b0; bq_we1 <= bq_we;
         if (rst) begin
             wbr_v <= 1'b0; wb_busy[0] <= 1'b0; wb_busy[1] <= 1'b0; accn <= '0; bq_w <= '0; bq_r <= '0; bq_n <= '0;
             bq_cred <= '0; bq_avail <= '0; bt_n <= '0;
@@ -618,25 +616,7 @@ module gpu_top #(
                 wb_tx <= wb_end[10:5]; wb_ty <= wb_end[4:0]; wb_frame <= wb_end[12]; bt_n <= '0; bt_c <= '0; accn <= '0;
             end
             if (rd_ok) wbr_n <= wbr_n + 1'b1;
-            if (wo_valid) begin
-                accn <= accn + 1'b1;
-                if (wb24) case (accn)
-                    3'd0: begin acc[23:0]  <= w24; acc_e[2:0] <= {3{wc}}; end
-                    3'd1: begin acc[47:24] <= w24; acc_e[5:3] <= {3{wc}}; end
-                    3'd2: begin bq_we <= 1'b1; bq_wd <= {{2{wc}}, acc_e[5:0], w24[15:0], acc[47:0]}; acc[7:0] <= w24[23:16]; acc_e[0] <= wc; end
-                    3'd3: begin acc[31:8]  <= w24; acc_e[3:1] <= {3{wc}}; end
-                    3'd4: begin acc[55:32] <= w24; acc_e[6:4] <= {3{wc}}; end
-                    3'd5: begin bq_we <= 1'b1; bq_wd <= {wc, acc_e[6:0], w24[7:0], acc[55:0]}; acc[15:0] <= w24[23:8]; acc_e[1:0] <= {2{wc}}; end
-                    3'd6: begin acc[39:16] <= w24; acc_e[4:2] <= {3{wc}}; end
-                    3'd7: begin bq_we <= 1'b1; bq_wd <= {{3{wc}}, acc_e[4:0], w24, acc[39:0]}; end
-                endcase else if (wb32) begin
-                    if (accn[0]) begin accn <= '0; bq_we <= 1'b1; bq_wd <= {{4{wc}}, acc_e[3:0], wdat, acc[31:0]}; end
-                    else begin acc[31:0] <= wdat; acc_e[3:0] <= {4{wc}}; end
-                end else begin
-                    if (accn[1:0] == 2'd3) begin accn <= '0; bq_we <= 1'b1; bq_wd <= {{2{wc}}, acc_e[5:0], wdat[15:0], acc[47:0]}; end
-                    else begin acc[accn[1:0]*16 +: 16] <= wdat[15:0]; acc_e[accn[1:0]*2 +: 2] <= {2{wc}}; end
-                end
-            end
+            if (wo_valid) accn <= wb32 ? {1'b0, ~accn[0]} : accn + 1'b1;
             bq_cred <= bq_cred + (new_beat ? 5'd1 : 5'd0) - (bq_we ? 5'd1 : 5'd0);
             if (bq_we) bq_w <= bq_w + 1'b1;
             bq_n <= bq_n + (bq_we ? 5'd1 : 5'd0) - (pop ? 5'd1 : 5'd0);
@@ -644,7 +624,7 @@ module gpu_top #(
             bq_avail <= bq_avail + (bq_we1 ? 5'd1 : 5'd0) - (pop ? 5'd1 : 5'd0);
             if (pop) begin
                 bq_r <= bq_r + 1'b1; bt_n <= bt_n + 1'b1; bt_c <= row_end ? 4'd0 : bt_c + 1'b1;
-                if (bt_n == (wb24 ? 10'd383 : wb32 ? 10'd511 : 10'd255)) begin
+                if (bt_n == (wb32 ? 10'd511 : 10'd255)) begin
                     wbr_v <= 1'b0; wb_busy[wbr_buf] <= 1'b0;
                     if (wb_frame) irq_render_done <= 1'b1;
                 end
@@ -663,7 +643,7 @@ module gpu_top #(
         wb_s1 <= wb_start; wb_s2 <= wb_s1; wb_s3 <= wb_s2;
         if (wb_s1) begin
             ty_off <= 23'({wb_ty, 5'd0}) * stride;
-            x_off  <= wb24 ? 23'({wb_tx, 6'b0}) + 23'({wb_tx, 5'b0}) : wb32 ? 23'({wb_tx, 7'b0}) : 23'({wb_tx, 6'b0});
+            x_off  <= wb32 ? 23'({wb_tx, 7'b0}) : 23'({wb_tx, 6'b0});
         end
         if (wb_s2) txy_off <= ty_off + x_off;
         if (wb_s3) begin
@@ -745,8 +725,8 @@ module gpu_top #(
     end
     assign vm_wr_req   = wsel_ta ? t_req : wb_req;
     assign vm_wr_addr  = !wsel_ta ? wa[22:3] : y_req ? y_addr : tw_addr;
-    assign vm_wr_data  = !wsel_ta ? bq_q[63:0] : y_req ? y_data : tw_data;
-    assign vm_wr_be    = !wsel_ta ? bq_q[71:64] : y_req ? 8'hFF : tw_be;
+    assign vm_wr_data  = !wsel_ta ? bq_dat : y_req ? y_data : tw_data;
+    assign vm_wr_be    = !wsel_ta ? bq_be : y_req ? 8'hFF : tw_be;
     assign vm_wr_burst = wsel_ta ? tw_burst : 1'b1;             // the converter writes while the TA is idle:
     assign vm_wr_last  = wsel_ta ? tw_last : bt_n[1:0] == 2'd3; // no burst, every beat a last one
     assign vm_wr_v32   = wsel_ta ? !y_req : !sof_tex;       // the converter's texture is in the 64-bit view
