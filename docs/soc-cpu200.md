@@ -89,7 +89,7 @@ The boot ROM copies itself from the ROM to RAM 0x8c000000 with a 4-instruction l
 (no cache maintenance: the 100 MHz CPU never fetches a line before its pc reaches it). The 200 MHz CPU's fetch front end runs ahead of the pc at the start of the loop (before the branch target buffer has learned the loop):
 bus trace (`RAMRD=1`): instruction-line reads of 0x0c0000e0 (clock 1000), 0x0c000100 (1057) and **0x0c000120 (1097)**, while the copy loop reaches that address only 4,000 clocks later. The line with the stale zeros is
 valid in the I-cache when the loop ends: the first instruction at 0x8c000120 decodes as 0x0000, illegal. Proof: a forced `oc_inv` pulse (both caches invalidated; `INV_AT=5811000` in `tb_bios.cpp`) makes the boot go
-on (section 4.2). Fixes (none built, all in the CPU front end or the wrapper and each costs area that the SoC does not have): (a) a store snoop: invalidate the instruction line whose index and tag a RAM store hits
+on past 0x8c000120 (191 accesses to the sound block against 0 before) but it stops again at clock ~58 M in the ROM's own handler (`last pc 0x8c000104`, no video-memory writes: a third failure, not analysed). Fixes (none built, all in the CPU front end or the wrapper and each costs area that the SoC does not have): (a) a store snoop: invalidate the instruction line whose index and tag a RAM store hits
 (a shadow copy of the I tags in the wrapper, ~1 M10K + a comparator; the fills are visible there as reads with `rd_pick_d = 0`); (b) forbid line fills for windows past an unresolved branch / past the end of the current line
 (a CPI change); (c) leave it to the software (not possible: the ROM is the user's).
 
