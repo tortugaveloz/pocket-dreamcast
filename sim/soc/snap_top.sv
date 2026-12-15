@@ -17,6 +17,9 @@ module snap_top #(
     input  logic        wake,
     output logic        vm_ready,
     input  logic        clk,
+`ifdef CPU200BU
+    input  logic        clk2,
+`endif
     input  logic        rst_n,
     input  logic        man_rst_n,
     input  logic        run,                    // the loader is done: the CPU may start

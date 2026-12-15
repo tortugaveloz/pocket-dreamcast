@@ -9,6 +9,9 @@ module dc_pocket #(
     parameter int T_WAKE   = 15000                  // the PSRAMs' power-up time, 150 us
 ) (
     input  wire         clk,
+`ifdef CPU200BU
+    input  wire         clk2,                   // 200 MHz CPU clock, the same PLL as clk
+`endif
     input  wire         clkp,
     input  wire         clk_dram,
     input  wire         rst_n,
@@ -158,7 +161,11 @@ module dc_pocket #(
     wire run = run_l;
     // ---- the console
     wire sd_ready;
-    dc_sys #(.FIPR_SER(FIPR_SER), .OBS(OBS_P), .T_INIT(T_INIT), .VID_LONG(1'b1)) u_sys (.clk, .rst_n, .man_rst_n, .run(run && vm_ready),
+    dc_sys #(.FIPR_SER(FIPR_SER), .OBS(OBS_P), .T_INIT(T_INIT), .VID_LONG(1'b1)) u_sys (.clk,
+`ifdef CPU200BU
+        .clk2,
+`endif
+        .rst_n, .man_rst_n, .run(run && vm_ready),
         .sdram_ready(sd_ready),
         .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,

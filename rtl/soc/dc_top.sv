@@ -39,6 +39,9 @@ module dc_top #(
     parameter int VID_XSH    = 0                 // extra lines of vertical blanking: SPG_LOAD.vcount >> VID_XSH (0: none; gpu_spg)
 ) (
     input  logic        clk,
+`ifdef CPU200BU
+    input  logic        clk2,                   // 200 MHz, the CPU's clock (the same PLL as clk, edges together: dc_cpu2x)
+`endif
     input  logic        rst_n,
     input  logic        man_rst_n,
     // ---- main RAM (area 3), 16 MiB
@@ -188,14 +191,14 @@ module dc_top #(
     logic [31:0] trc_pc;
     always_ff @(posedge clk) nmi_q <= nmi_in;
 `ifdef CPU200BU
-    // (the incremental 200 MHz CPU, rtl/bu2: the same port list as sh4_top.  FUNCTIONAL integration only: it runs on this module's clock here; the product clocks it at 200 MHz and
-    //  puts the channels through a 2:1 crossing, see docs/cpu-200mhz-incremental.md "SoC integration")
-    bu2_top #(.FPU(FPU), .FIPR_SER(1'b1), .FP2(1'b1), .COP2(1'b1), .OBS(OBS)) u_cpu (
-        .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0), .oc_inv(sb_nrm_in[14]),
-        .irq_req, .irq_lvl, .irq_code, .nmi_req(nmi_q), .nmi_bl_en(1'b0), .irq_ack, .irq_ack_nmi, .sleeping,
+    // (the incremental 200 MHz CPU, rtl/bu2: clk2 is its clock (200 MHz, the same PLL as clk, edges together); dc_cpu2x is the 2:1 crossing and has the port list of sh4_top on the
+    //  clk side; docs/soc-cpu200.md)
+    dc_cpu2x #(.FPU(FPU), .FIPR_SER(1'b1), .OBS(OBS), .ORA(1'b0)) u_cpu (
+        .clk, .clk2, .rst_n(rsync[1]), .man_rst_n(mrst_q), .oc_inv(sb_nrm_in[14]),
+        .irq_req, .irq_lvl, .irq_code, .nmi_req(nmi_q), .irq_ack, .irq_ack_nmi, .sleeping,
         .rd_req, .rd_addr, .rd_addr_d, .rd_addr_i, .rd_burst_d, .rd_burst_i, .rd_pick_d, .rd_burst, .rd_ready, .rd_valid, .rd_data, .rd_last,
-        .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready,
-        .ret_n, .dbg_pc, .dbg_st, .trc_v, .trc_pc);
+        .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready, .ret_n, .dbg_pc);
+    assign dbg_st = '0; assign trc_v = 1'b0; assign trc_pc = '0;
 `elsif CPU_VQM
     // (the CPU as a mapped netlist synthesized on its own with the balanced technique (tools/cpu_vqm.sh: FPU 1, FIPR_SER 1, OBS 0): the rest of the
     //  design may then use the area technique, which the Lite edition applies only to a whole design)

@@ -6,6 +6,12 @@
 //   Vsnap_top <snapdir> <stub.rom> [+cycles=N] [+every=N] [+pad=0xHHHH] [+jy=N] [+flash=file] [+dump=prefix]
 // Every +every clocks (default 1 M) one line of counters; and one line per event (render start / end, V-blank in / out, list ends).
 #include "Vsnap_top.h"
+#ifdef CPU200BU
+#define CPUI(x) 0                       /* the internals of sh4_top (debug counters) do not exist in bu2_top */
+#else
+#define CPUI(x) T->u_cpu__DOT__##x
+#endif
+
 #include "verilated.h"
 #include "Vsnap_top___024root.h"
 #include "Vsnap_top_snap_top.h"
@@ -95,7 +101,14 @@ int main(int argc, char **argv)
     m->pad_btn = padbtn; m->pad_lt = 0; m->pad_rt = 0; m->pad_jx = 0x80; m->pad_jy = jy; m->pad_j2x = 0x80; m->pad_j2y = 0x80; m->wake = 0;
     uint64_t cyc = 0;
     auto half = [&](int clk, int clkp) {                 // 5 ns: the delayed assignments of the chips' pads fall between the clock's edges
+#ifdef CPU200BU
+        m->clk = clk; m->clkp = clkp; m->clk2 = 1; m->eval();           // (clk2, the 200 MHz CPU clock: a rising edge with every edge of clk and one in the middle of each half: rises here, falls 2.5 ns later)
+        { uint64_t mid = ctx->time() + 2500;
+          while (m->eventsPending() && m->nextTimeSlot() <= mid) { ctx->time(m->nextTimeSlot()); m->eval(); }
+          ctx->time(mid); m->clk2 = 0; m->eval(); }
+#else
         m->clk = clk; m->clkp = clkp; m->eval();
+#endif
         uint64_t target = ctx->time() + 5000;
         while (m->eventsPending() && m->nextTimeSlot() <= target) { ctx->time(m->nextTimeSlot()); m->eval(); }
         ctx->time(target);
@@ -169,11 +182,11 @@ int main(int argc, char **argv)
         }
         if (m->ret_n) { { static FILE *ptf = nullptr; static uint64_t ptn = 0, ptmax = arg(argc, argv, "+pctracen=", 0); static std::string ptn_ = sarg(argc, argv, "+pctrace=", "");   // +pctrace=<file> +pctracen=N: the first N game pcs (>= 0x8c000000), 32-bit words
             if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
-          pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
+          pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)CPUI(core__DOT__reg_expevt), (unsigned)CPUI(core__DOT__reg_tea), (unsigned)CPUI(core__DOT__spc), (unsigned)CPUI(core__DOT__ssr), (unsigned)CPUI(core__DOT__reg_tra)); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
             lastpc.push_back(pc); if (lastpc.size() > 64) lastpc.erase(lastpc.begin());
             if (vbr && ((pc == vbr + 0x100 || pc == vbr + 0x400 || pc == 0xa0000000 + 0) || (pc == vbr + 0x600 && nexc < 4)) && nexc < 40 && cyc > t_run + 1000) {
-                nexc++; printf("%11llu EXC pc %08x expevt %03x spc %08x ssr %08x tea %08x; last pcs:", (unsigned long long)cyc, pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__spc,
-                       (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea);
+                nexc++; printf("%11llu EXC pc %08x expevt %03x spc %08x ssr %08x tea %08x; last pcs:", (unsigned long long)cyc, pc, (unsigned)CPUI(core__DOT__reg_expevt), (unsigned)CPUI(core__DOT__spc),
+                       (unsigned)CPUI(core__DOT__ssr), (unsigned)CPUI(core__DOT__reg_tea));
                 for (auto p : lastpc) printf(" %08x", p); printf("\n"); } }
         bool busy = T->rend_busy;
         if (!cap.empty()) {
@@ -194,16 +207,16 @@ int main(int argc, char **argv)
         if (busy) { if (T->u_gpu__DOT__w_busy) gs[0]++; if (!T->u_gpu__DOT__isp_idle) gs[1]++; if (!T->u_gpu__DOT__fe_idle) gs[2]++; if (!T->u_gpu__DOT__tsp_idle) gs[3]++; if (T->u_gpu__DOT__wb_busy[0] || T->u_gpu__DOT__wb_busy[1]) gs[4]++;
             if (T->u_gpu__DOT__w_busy || !T->u_gpu__DOT__isp_idle || !T->u_gpu__DOT__fe_idle || !T->u_gpu__DOT__tsp_idle || T->u_gpu__DOT__wb_busy[0] || T->u_gpu__DOT__wb_busy[1]) gs[5]++; }
         { auto *C = T;
-          if (C->u_cpu__DOT__i_rd_req && C->u_cpu__DOT__i_rd_ready) { c2[0]++; i_out = true; }
-          if (i_out) { c2[1]++; if (C->u_cpu__DOT__i_rd_valid && C->u_cpu__DOT__i_rd_last) i_out = false; }
-          if (C->u_cpu__DOT__d_rd_req && C->u_cpu__DOT__d_rd_ready) { if (C->u_cpu__DOT__d_rd_burst) { c2[2]++; d_out_f = true; } else { c2[4]++; d_out_s = true; } }
-          if (d_out_f) { c2[3]++; if (C->u_cpu__DOT__d_rd_valid && C->u_cpu__DOT__d_rd_last) d_out_f = false; }
-          if (d_out_s) { c2[5]++; if (C->u_cpu__DOT__d_rd_valid) d_out_s = false; }
-          if (C->u_cpu__DOT__wr_req && C->u_cpu__DOT__wr_ready) { c2[6]++; if (C->u_cpu__DOT__wr_burst) c2[7]++; }
-          if (C->u_cpu__DOT__dw_req) c2[8]++;
-          if (C->u_cpu__DOT__dr_miss && C->u_cpu__DOT__dr_mv) c2[9]++;
-          if (C->u_cpu__DOT__dc__DOT__pref_commit && !C->u_cpu__DOT__dc__DOT__w_sq) { c2[10]++; if (C->u_cpu__DOT__dc__DOT__w_cacheable) c2[11]++; if (C->u_cpu__DOT__dc__DOT__w_cacheable && C->u_cpu__DOT__dc__DOT__tag_hit) c2[12]++; }
-          if (C->u_cpu__DOT__dc__DOT__kind_pf && C->u_cpu__DOT__dc__DOT__rd_req && C->u_cpu__DOT__dc__DOT__rd_ready) c2[13]++; }
+          if (CPUI(i_rd_req) && CPUI(i_rd_ready)) { c2[0]++; i_out = true; }
+          if (i_out) { c2[1]++; if (CPUI(i_rd_valid) && CPUI(i_rd_last)) i_out = false; }
+          if (CPUI(d_rd_req) && CPUI(d_rd_ready)) { if (CPUI(d_rd_burst)) { c2[2]++; d_out_f = true; } else { c2[4]++; d_out_s = true; } }
+          if (d_out_f) { c2[3]++; if (CPUI(d_rd_valid) && CPUI(d_rd_last)) d_out_f = false; }
+          if (d_out_s) { c2[5]++; if (CPUI(d_rd_valid)) d_out_s = false; }
+          if (CPUI(wr_req) && CPUI(wr_ready)) { c2[6]++; if (CPUI(wr_burst)) c2[7]++; }
+          if (CPUI(dw_req)) c2[8]++;
+          if (CPUI(dr_miss) && CPUI(dr_mv)) c2[9]++;
+          if (CPUI(dc__DOT__pref_commit) && !CPUI(dc__DOT__w_sq)) { c2[10]++; if (CPUI(dc__DOT__w_cacheable)) c2[11]++; if (CPUI(dc__DOT__w_cacheable) && CPUI(dc__DOT__tag_hit)) c2[12]++; }
+          if (CPUI(dc__DOT__kind_pf) && CPUI(dc__DOT__rd_req) && CPUI(dc__DOT__rd_ready)) c2[13]++; }
 #ifdef SDR_SB
         if (fillacct) { auto *Q = S; static uint64_t n_hit = 0, n_pf = 0, n_blk = 0, n_miss = 0; static uint64_t last_print = 0;
           if (Q->u_sdram__DOT__hit_go) n_hit++; if (Q->u_sdram__DOT__pf_launch) n_pf++; if (Q->u_sdram__DOT__blk_a) n_blk++;
@@ -246,40 +259,40 @@ int main(int argc, char **argv)
           if (A->u_arb__DOT__vram_rd_valid && A->u_arb__DOT__vram_rd_last) rdout = false;
           if (A->u_arb__DOT__vram_wr_req) { if (A->u_arb__DOT__vram_wr_ready) vc[10 + (A->u_arb__DOT__vram_wr_burst ? (A->u_arb__DOT__vram_wr_v32 ? 1 : 2) : 3)]++; else { vc[14]++; if (T->u_gpu__DOT__wsel_ta) vc[15]++; } }
           if (busy && T->u_gpu__DOT__wsel_ta && A->u_arb__DOT__vram_wr_req) vc[16]++; }
-        if (T->u_cpu__DOT__dw_sqbusy) w_sq++; if (T->u_cpu__DOT__dw_full) w_dwf++; if (T->u_cpu__DOT__core__DOT__hz_misc) w_hzm++; if (T->u_cpu__DOT__core__DOT__hz_fp) w_hzfp++; if (T->u_cpu__DOT__core__DOT__hz_ld) w_hzld++;
+        if (CPUI(dw_sqbusy)) w_sq++; if (CPUI(dw_full)) w_dwf++; if (CPUI(core__DOT__hz_misc)) w_hzm++; if (CPUI(core__DOT__hz_fp)) w_hzfp++; if (CPUI(core__DOT__hz_ld)) w_hzld++;
         if (is_idle(pc)) w_idlecyc++; else w_busycyc++;
-        { auto *Q = T; unsigned b = Q->u_cpu__DOT__core__DOT__dbg_br; if ((b & 0xF00) && !is_idle(pc)) { int k; if (b & 0x100) k = ((b >> 7) & 1) * 8 + ((b >> 4) & 1) * 4 + ((b >> 6) & 1) * 2 + ((b >> 5) & 1);   // cond: dly, backward, taken, predicted
+        { auto *Q = T; unsigned b = CPUI(core__DOT__dbg_br); if ((b & 0xF00) && !is_idle(pc)) { int k; if (b & 0x100) k = ((b >> 7) & 1) * 8 + ((b >> 4) & 1) * 4 + ((b >> 6) & 1) * 2 + ((b >> 5) & 1);   // cond: dly, backward, taken, predicted
               else if (b & 0x800) k = 16; else if (b & 0x400) k = 17; else k = 18; brm[k][(b >> 3) & 1]++; } }
-        { auto *Q = T; if (Q->u_cpu__DOT__core__DOT__iss && Q->u_cpu__DOT__core__DOT__ib0_srw && !is_idle(pc)) { int f = Q->u_cpu__DOT__core__DOT__dbg_ifop; srwc[f == 23 ? 0 : f == 22 ? 1 : 2]++; } }
+        { auto *Q = T; if (CPUI(core__DOT__iss) && CPUI(core__DOT__ib0_srw) && !is_idle(pc)) { int f = CPUI(core__DOT__dbg_ifop); srwc[f == 23 ? 0 : f == 22 ? 1 : 2]++; } }
         if (getenv("ISST")) { static uint32_t ist_pc = strtoul(getenv("ISST"), 0, 16); static long ist_n = getenv("ISSN") ? atol(getenv("ISSN")) : 200; static uint64_t ist_c = getenv("ISSC") ? strtoull(getenv("ISSC"), 0, 10) : 0; static bool ist_on = false;
-          auto *Q = T; if (Q->u_cpu__DOT__core__DOT__iss) { uint32_t ip = Q->u_cpu__DOT__core__DOT__dbg_pc; if (!ist_on && ip == ist_pc && cyc > ist_c) ist_on = true; if (ist_on && ist_n > 0) { ist_n--; printf("ISS %llu %08x fop %d\n", (unsigned long long)cyc, ip, (int)Q->u_cpu__DOT__core__DOT__dbg_ifop); } } }
-        { auto *Q = T; int rk = -1; if (Q->u_cpu__DOT__core__DOT__x_fire) rk = 0; else if (Q->u_cpu__DOT__core__DOT__rp_v) rk = 1; else if (Q->u_cpu__DOT__core__DOT__rr_e_v) rk = 2; else if (Q->u_cpu__DOT__core__DOT__rr_i_v) rk = 3; else if (Q->u_cpu__DOT__core__DOT__fe_qg) rk = 4; else if (Q->u_cpu__DOT__core__DOT__fe_dg) rk = 5; if (rk >= 0) { lrk = rk; if (!is_idle(pc)) frc[rk]++; } }
+          auto *Q = T; if (CPUI(core__DOT__iss)) { uint32_t ip = CPUI(core__DOT__dbg_pc); if (!ist_on && ip == ist_pc && cyc > ist_c) ist_on = true; if (ist_on && ist_n > 0) { ist_n--; printf("ISS %llu %08x fop %d\n", (unsigned long long)cyc, ip, (int)CPUI(core__DOT__dbg_ifop)); } } }
+        { auto *Q = T; int rk = -1; if (CPUI(core__DOT__x_fire)) rk = 0; else if (CPUI(core__DOT__rp_v)) rk = 1; else if (CPUI(core__DOT__rr_e_v)) rk = 2; else if (CPUI(core__DOT__rr_i_v)) rk = 3; else if (CPUI(core__DOT__fe_qg)) rk = 4; else if (CPUI(core__DOT__fe_dg)) rk = 5; if (rk >= 0) { lrk = rk; if (!is_idle(pc)) frc[rk]++; } }
         { bool idl = is_idle(pc), tab = T->u_gpu__DOT__u_ta__DOT__busy; int k;
           if (idl) k = busy ? 0 : (tab ? 1 : 2);                                     // waiting: render busy / TA busy / the rest (V-blank, flags)
           else if (m->ret_n) k = 3;                                                  // executing
           else if (T->ta_valid && !T->ta_ready) k = 4;                               // a store-queue beat waits for the TA
-          else if (T->u_cpu__DOT__dw_full) k = 5;                                    // stores wait (the store queue / write buffer busy) for another reason
-          else if (T->u_cpu__DOT__core__DOT__hz_fp) k = 6;                           // FPU
-          else if (T->u_cpu__DOT__replay_hold) k = 7;                                // data-side memory (cache miss, uncached access)
-          else if (!T->u_cpu__DOT__core__DOT__dq_v && !T->u_cpu__DOT__core__DOT__iss) k = 8;   // front end empty (instruction-cache miss, redirect)
+          else if (CPUI(dw_full)) k = 5;                                    // stores wait (the store queue / write buffer busy) for another reason
+          else if (CPUI(core__DOT__hz_fp)) k = 6;                           // FPU
+          else if (CPUI(replay_hold)) k = 7;                                // data-side memory (cache miss, uncached access)
+          else if (!CPUI(core__DOT__dq_v) && !CPUI(core__DOT__iss)) k = 8;   // front end empty (instruction-cache miss, redirect)
           else k = 9;                                                                // the rest: load-use, decode holds, pipeline latency
           bk[k]++; pb[k]++;
           if (!idl) { auto *C = T; int r;                                        // the issue slot: taken, or why not (the first reason in this order)
-            if (C->u_cpu__DOT__core__DOT__iss) r = 0; else if (!C->u_cpu__DOT__core__DOT__dbg_ib0_v) r = (C->u_cpu__DOT__core__DOT__rr_e_v || C->u_cpu__DOT__core__DOT__rr_i_v || C->u_cpu__DOT__core__DOT__rp_v) ? 1 : 2;
-            else if (C->u_cpu__DOT__core__DOT__rp_wait || C->u_cpu__DOT__core__DOT__rp_v) r = 3; else if (C->u_cpu__DOT__core__DOT__fp_ser_act) r = 4; else if (C->u_cpu__DOT__core__DOT__x_busy) r = 5;
-            else if (C->u_cpu__DOT__core__DOT__blk) r = 6; else if (C->u_cpu__DOT__core__DOT__hz_fp) r = 7; else if (C->u_cpu__DOT__core__DOT__hz_ld) r = 8; else if (C->u_cpu__DOT__core__DOT__hz_misc) r = 9;
-            else if (C->u_cpu__DOT__core__DOT__hz_cr) r = 10; else if (C->u_cpu__DOT__core__DOT__hz_mac) r = 11; else if (C->u_cpu__DOT__core__DOT__need_ds) r = 12; else if (C->u_cpu__DOT__core__DOT__rr_e_v || C->u_cpu__DOT__core__DOT__rr_i_v) r = 13; else r = 14;
+            if (CPUI(core__DOT__iss)) r = 0; else if (!CPUI(core__DOT__dbg_ib0_v)) r = (CPUI(core__DOT__rr_e_v) || CPUI(core__DOT__rr_i_v) || CPUI(core__DOT__rp_v)) ? 1 : 2;
+            else if (CPUI(core__DOT__rp_wait) || CPUI(core__DOT__rp_v)) r = 3; else if (CPUI(core__DOT__fp_ser_act)) r = 4; else if (CPUI(core__DOT__x_busy)) r = 5;
+            else if (CPUI(core__DOT__blk)) r = 6; else if (CPUI(core__DOT__hz_fp)) r = 7; else if (CPUI(core__DOT__hz_ld)) r = 8; else if (CPUI(core__DOT__hz_misc)) r = 9;
+            else if (CPUI(core__DOT__hz_cr)) r = 10; else if (CPUI(core__DOT__hz_mac)) r = 11; else if (CPUI(core__DOT__need_ds)) r = 12; else if (CPUI(core__DOT__rr_e_v) || CPUI(core__DOT__rr_i_v)) r = 13; else r = 14;
             if (r == 1 || r == 2) { auto *Q = T; int c;                          // FEPIC: the clocks the issue register is empty, by what the front end is doing
-              if (Q->u_cpu__DOT__ic__DOT__st != 0) c = 0; else if (!Q->u_cpu__DOT__core__DOT__dq_v && Q->u_cpu__DOT__core__DOT__qc == 0) c = 1 + lrk; else if (Q->u_cpu__DOT__core__DOT__dq_v) { c = Q->u_cpu__DOT__core__DOT__srw_pend ? 8 : (Q->u_cpu__DOT__core__DOT__x_busy ? 10 : (Q->u_cpu__DOT__core__DOT__rp_fe || Q->u_cpu__DOT__core__DOT__rp_v) ? 11 : Q->u_cpu__DOT__core__DOT__fe_redir ? 12 : 13); } else c = 9;
+              if (CPUI(ic__DOT__st) != 0) c = 0; else if (!CPUI(core__DOT__dq_v) && CPUI(core__DOT__qc) == 0) c = 1 + lrk; else if (CPUI(core__DOT__dq_v)) { c = CPUI(core__DOT__srw_pend) ? 8 : (CPUI(core__DOT__x_busy) ? 10 : (CPUI(core__DOT__rp_fe) || CPUI(core__DOT__rp_v)) ? 11 : CPUI(core__DOT__fe_redir) ? 12 : 13); } else c = 9;
               feb[c]++; }
             isb[r]++; if (!profp.empty() && cyc >= proffrom) prf2[(pc & 0xFFFFFF) >> 5][r]++; } if (!profp.empty() && cyc >= proffrom) prf[(pc & 0xFFFFFF) >> 5][k]++;
           { auto *G = T; int ms = G->u_gpu__DOT__u_ta__DOT__mst & 15; tah[ms]++; if (ms == 11) tab_[G->u_gpu__DOT__u_ta__DOT__bst & 7]++; if (!G->u_gpu__DOT__u_ta__DOT__drained) tadr++; }
           { static uint32_t lip = 0; auto *C = T;                                     // extra micro-ops: an issue at the same pc as the previous issue, by opcode
-            if (C->u_cpu__DOT__core__DOT__iss) { uint32_t ip = C->u_cpu__DOT__core__DOT__dbg_pc; if (ip == lip) uops[C->u_cpu__DOT__core__DOT__dq_ir & 0xFFFF]++; lip = ip; } }
-          if (k == 6) { fstall[T->u_cpu__DOT__core__DOT__dbg_pc]++; } if (k == 6) { int h = T->u_cpu__DOT__core__DOT__fpu_dbg_hz; fh[(h & 1) ? 0 : (h & 2) ? 1 : (h & 4) ? 2 : (h & 8) ? 3 : 4]++; if (h & 1) xop[T->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__c_fop & 31]++; }
+            if (CPUI(core__DOT__iss)) { uint32_t ip = CPUI(core__DOT__dbg_pc); if (ip == lip) uops[CPUI(core__DOT__dq_ir) & 0xFFFF]++; lip = ip; } }
+          if (k == 6) { fstall[CPUI(core__DOT__dbg_pc)]++; } if (k == 6) { int h = CPUI(core__DOT__fpu_dbg_hz); fh[(h & 1) ? 0 : (h & 2) ? 1 : (h & 4) ? 2 : (h & 8) ? 3 : 4]++; if (h & 1) xop[CPUI(core__DOT__g_fpu__DOT__fpu__DOT__c_fop) & 31]++; }
           if (k == 9) { auto *C = T; int r;                                          // the rest, by the issue stage's first reason
-            if (C->u_cpu__DOT__core__DOT__iss) r = 7; else if (!C->u_cpu__DOT__core__DOT__stall) r = 6; else if (C->u_cpu__DOT__core__DOT__hz_ld) r = 0; else if (C->u_cpu__DOT__core__DOT__hz_misc) r = 1; else if (C->u_cpu__DOT__core__DOT__hz_cr) r = 2;
-            else if (C->u_cpu__DOT__core__DOT__hz_mac) r = 3; else if (C->u_cpu__DOT__core__DOT__blk) r = 4; else if (C->u_cpu__DOT__core__DOT__need_ds) r = 5; else r = 3;
+            if (CPUI(core__DOT__iss)) r = 7; else if (!CPUI(core__DOT__stall)) r = 6; else if (CPUI(core__DOT__hz_ld)) r = 0; else if (CPUI(core__DOT__hz_misc)) r = 1; else if (CPUI(core__DOT__hz_cr)) r = 2;
+            else if (CPUI(core__DOT__hz_mac)) r = 3; else if (CPUI(core__DOT__blk)) r = 4; else if (CPUI(core__DOT__need_ds)) r = 5; else r = 3;
             rb[r]++; } }
         if (T->ta_valid) { if (T->ta_ready) w_taacc++; else w_tastall++; }
         auto ev = [&](const char *n, int a = 0) { printf("%11llu EV %s %d ret=%llu idle=%llu pc=%08x\n", (unsigned long long)cyc, n, a, (unsigned long long)n_ret, (unsigned long long)n_idle, pc); };
@@ -288,24 +301,24 @@ int main(int argc, char **argv)
             { static uint64_t clo = getenv("CLO") ? strtoull(getenv("CLO"), 0, 10) : ~0ull, chi = getenv("CHI") ? strtoull(getenv("CHI"), 0, 10) : 0;   // CLO/CHI: every operand-cache access in those clocks
               static uint32_t alo = getenv("ALO") ? strtoul(getenv("ALO"), 0, 16) : 0, ahi = getenv("AHI") ? strtoul(getenv("AHI"), 0, 16) : 0xFFFFFFFF;
               if (cyc >= clo && cyc < chi) {
-                uint32_t ea = T->u_cpu__DOT__dc__DOT__e_addr, wa = T->u_cpu__DOT__dc__DOT__w_addr, ipc = T->u_cpu__DOT__core__DOT__dbg_pc;
-                if (T->u_cpu__DOT__dc__DOT__e_req && (ea & 0x1FFFFFFF) >= alo && (ea & 0x1FFFFFFF) < ahi) fprintf(talog, "E %llu %08x st%d hold%d %08x\n", (unsigned long long)cyc, ea, (int)T->u_cpu__DOT__dc__DOT__e_st, (int)T->u_cpu__DOT__dc__DOT__hold, ipc);
-                if (T->u_cpu__DOT__dc__DOT__m_mv && T->u_cpu__DOT__dc__DOT__m_done) fprintf(talog, "Q %llu %08x miss%d %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__dc__DOT__m_rdata, (int)T->u_cpu__DOT__dc__DOT__m_miss, ipc);
-                if (T->u_cpu__DOT__dc__DOT__w_req && T->u_cpu__DOT__dc__DOT__w_op == 1) { auto *D = T; fprintf(talog, "O %llu %08x tag_hit%d st_hit%d cach%d ea_q %08x tq0 %04x tq1 %04x st%d fill_w%d tag_we%d wa %03x wd %04x we %d%d wa_we%d\n", (unsigned long long)cyc, wa,
-                    (int)D->u_cpu__DOT__dc__DOT__tag_hit, (int)D->u_cpu__DOT__dc__DOT__st_hit, (int)D->u_cpu__DOT__dc__DOT__w_cacheable, (unsigned)D->u_cpu__DOT__dc__DOT__ea_q << 0,
-                    (unsigned)D->u_cpu__DOT__dc__DOT__g_tb__DOT__tq0, (unsigned)D->u_cpu__DOT__dc__DOT__g_tb__DOT__tq1, (int)D->u_cpu__DOT__dc__DOT__st, (int)D->u_cpu__DOT__dc__DOT__fill_w,
-                    (int)D->u_cpu__DOT__dc__DOT__tag_we, (unsigned)D->u_cpu__DOT__dc__DOT__tag_wa, (unsigned)D->u_cpu__DOT__dc__DOT__tag_wd, (int)D->u_cpu__DOT__dc__DOT__g_tb__DOT__we0, (int)D->u_cpu__DOT__dc__DOT__g_tb__DOT__we1, (int)D->u_cpu__DOT__dc__DOT__g_tb__DOT__wa_we); }
-                if (T->u_cpu__DOT__dc__DOT__w_req && (wa & 0x1FFFFFFF) >= alo && (wa & 0x1FFFFFFF) < ahi) fprintf(talog, "S %llu %08x %08x be%x op%d full%d %08x\n", (unsigned long long)cyc, wa, (unsigned)T->u_cpu__DOT__dc__DOT__w_data, (unsigned)T->u_cpu__DOT__dc__DOT__w_be, (int)T->u_cpu__DOT__dc__DOT__w_op, (int)T->u_cpu__DOT__dc__DOT__w_full, ipc);
+                uint32_t ea = CPUI(dc__DOT__e_addr), wa = CPUI(dc__DOT__w_addr), ipc = CPUI(core__DOT__dbg_pc);
+                if (CPUI(dc__DOT__e_req) && (ea & 0x1FFFFFFF) >= alo && (ea & 0x1FFFFFFF) < ahi) fprintf(talog, "E %llu %08x st%d hold%d %08x\n", (unsigned long long)cyc, ea, (int)CPUI(dc__DOT__e_st), (int)CPUI(dc__DOT__hold), ipc);
+                if (CPUI(dc__DOT__m_mv) && CPUI(dc__DOT__m_done)) fprintf(talog, "Q %llu %08x miss%d %08x\n", (unsigned long long)cyc, (unsigned)CPUI(dc__DOT__m_rdata), (int)CPUI(dc__DOT__m_miss), ipc);
+                if (CPUI(dc__DOT__w_req) && CPUI(dc__DOT__w_op) == 1) { auto *D = T; fprintf(talog, "O %llu %08x tag_hit%d st_hit%d cach%d ea_q %08x tq0 %04x tq1 %04x st%d fill_w%d tag_we%d wa %03x wd %04x we %d%d wa_we%d\n", (unsigned long long)cyc, wa,
+                    (int)CPUI(dc__DOT__tag_hit), (int)CPUI(dc__DOT__st_hit), (int)CPUI(dc__DOT__w_cacheable), (unsigned)CPUI(dc__DOT__ea_q) << 0,
+                    (unsigned)CPUI(dc__DOT__g_tb__DOT__tq0), (unsigned)CPUI(dc__DOT__g_tb__DOT__tq1), (int)CPUI(dc__DOT__st), (int)CPUI(dc__DOT__fill_w),
+                    (int)CPUI(dc__DOT__tag_we), (unsigned)CPUI(dc__DOT__tag_wa), (unsigned)CPUI(dc__DOT__tag_wd), (int)CPUI(dc__DOT__g_tb__DOT__we0), (int)CPUI(dc__DOT__g_tb__DOT__we1), (int)CPUI(dc__DOT__g_tb__DOT__wa_we)); }
+                if (CPUI(dc__DOT__w_req) && (wa & 0x1FFFFFFF) >= alo && (wa & 0x1FFFFFFF) < ahi) fprintf(talog, "S %llu %08x %08x be%x op%d full%d %08x\n", (unsigned long long)cyc, wa, (unsigned)CPUI(dc__DOT__w_data), (unsigned)CPUI(dc__DOT__w_be), (int)CPUI(dc__DOT__w_op), (int)CPUI(dc__DOT__w_full), ipc);
               } }
             if (S->u_dma__DOT__m_rd_valid && S->u_dma__DOT__d == 2 && !S->u_dma__DOT__who)                   // the channel-2 DMA's reads (D_RDW): source address, data
                 fprintf(talog, "D %llu %07x %016llx\n", (unsigned long long)cyc, (unsigned)S->u_dma__DOT__src << 3, (unsigned long long)S->u_dma__DOT__m_rd_data);
             { static uint32_t wlo = getenv("WLO") ? strtoul(getenv("WLO"), 0, 16) : 1, whi = getenv("WHI") ? strtoul(getenv("WHI"), 0, 16) : 0;   // WLO/WHI: the CPU's bus writes in [WLO, WHI) (29-bit addresses)
-              if (T->u_cpu__DOT__wr_req && T->u_cpu__DOT__wr_ready && T->u_cpu__DOT__wr_addr >= wlo && T->u_cpu__DOT__wr_addr < whi)
-                fprintf(talog, "M %llu %07x %016llx %02x b%d l%d %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__wr_addr, (unsigned long long)T->u_cpu__DOT__wr_data,
-                        (unsigned)T->u_cpu__DOT__wr_be, (int)T->u_cpu__DOT__wr_burst, (int)T->u_cpu__DOT__wr_last, pc); }
-            if (T->u_cpu__DOT__wr_req && T->u_cpu__DOT__wr_ready && ((T->u_cpu__DOT__wr_addr >> 25) & 0xF) == 0x8)   // the CPU's writes into 0x10000000-0x11FFFFFF (the TA's area)
-                fprintf(talog, "W %llu %07x %016llx %02x b%d l%d %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__wr_addr, (unsigned long long)T->u_cpu__DOT__wr_data,
-                        (unsigned)T->u_cpu__DOT__wr_be, (int)T->u_cpu__DOT__wr_burst, (int)T->u_cpu__DOT__wr_last, pc);
+              if (CPUI(wr_req) && CPUI(wr_ready) && CPUI(wr_addr) >= wlo && CPUI(wr_addr) < whi)
+                fprintf(talog, "M %llu %07x %016llx %02x b%d l%d %08x\n", (unsigned long long)cyc, (unsigned)CPUI(wr_addr), (unsigned long long)CPUI(wr_data),
+                        (unsigned)CPUI(wr_be), (int)CPUI(wr_burst), (int)CPUI(wr_last), pc); }
+            if (CPUI(wr_req) && CPUI(wr_ready) && ((CPUI(wr_addr) >> 25) & 0xF) == 0x8)   // the CPU's writes into 0x10000000-0x11FFFFFF (the TA's area)
+                fprintf(talog, "W %llu %07x %016llx %02x b%d l%d %08x\n", (unsigned long long)cyc, (unsigned)CPUI(wr_addr), (unsigned long long)CPUI(wr_data),
+                        (unsigned)CPUI(wr_be), (int)CPUI(wr_burst), (int)CPUI(wr_last), pc);
             if (T->u_gpu__DOT__reg_we) { uint32_t ra = (uint32_t)T->u_gpu__DOT__reg_addr << 2; if (ra == 0x144 || ra == 0x160 || ra == 0x14 || ra == 0x2C || ra == 0x124) fprintf(talog, "R %llu %03x %08x\n", (unsigned long long)cyc, ra, (unsigned)T->u_gpu__DOT__reg_wdata); }
         }
         if (busy && !pbusy) { ev("STARTRENDER"); t_start = cyc; n_start++;
@@ -342,8 +355,8 @@ int main(int argc, char **argv)
         }
         if (T->irq_render_done) { ev("RENDERDONE"); ren_sum += cyc - t_start; printf("%11llu render took %llu clocks\n", (unsigned long long)cyc, (unsigned long long)(cyc - t_start)); n_rd++; }
         pbusy = busy;
-        { static uint32_t pe = 0xFFFF; uint32_t e = T->u_cpu__DOT__core__DOT__reg_intevt; if (e != pe) { pe = e; if (nintev++ < 4000) printf("%11llu INTEVT %03x pc %08x istnrm %06x\n", (unsigned long long)cyc, e, pc, (unsigned)T->u_sb__DOT__istnrm); } }
-        { static bool inv = false; bool nv = m->ret_n && vbr && (pc - (vbr + 0x600)) < 0x20; if (m->ret_n) { if (nv && !inv && nintev < 4000) { nintev++; printf("%11llu IRQ-TAKEN intevt %03x istnrm %06x ret=%llu pc %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__core__DOT__reg_intevt, (unsigned)T->u_sb__DOT__istnrm, (unsigned long long)n_ret, pc); } inv = nv; } }
+        { static uint32_t pe = 0xFFFF; uint32_t e = CPUI(core__DOT__reg_intevt); if (e != pe) { pe = e; if (nintev++ < 4000) printf("%11llu INTEVT %03x pc %08x istnrm %06x\n", (unsigned long long)cyc, e, pc, (unsigned)T->u_sb__DOT__istnrm); } }
+        { static bool inv = false; bool nv = m->ret_n && vbr && (pc - (vbr + 0x600)) < 0x20; if (m->ret_n) { if (nv && !inv && nintev < 4000) { nintev++; printf("%11llu IRQ-TAKEN intevt %03x istnrm %06x ret=%llu pc %08x\n", (unsigned long long)cyc, (unsigned)CPUI(core__DOT__reg_intevt), (unsigned)T->u_sb__DOT__istnrm, (unsigned long long)n_ret, pc); } inv = nv; } }
         if (T->u_gpu__DOT__reg_we && ((uint32_t)T->u_gpu__DOT__reg_addr << 2) == 0x144 && (T->u_gpu__DOT__reg_wdata >> 31)) ev("LISTINIT");
         if (T->irq_vblank_in) ev("VBI"); if (T->irq_vblank_out) ev("VBO");
         if (T->irq_list_end) ev("LISTEND", T->irq_list_end);
@@ -354,7 +367,7 @@ int main(int argc, char **argv)
 #endif
             printf("%11llu VM rd: long %llu v32b %llu v64b %llu single %llu; rd busy clocks %llu (front %llu walker %llu readout %llu, while rendering %llu); wr beats v32b %llu v64b %llu single %llu, wr stalled clocks %llu (TA %llu), TA writing during render %llu\n", (unsigned long long)cyc, (unsigned long long)vc[0], (unsigned long long)vc[1], (unsigned long long)vc[2], (unsigned long long)vc[3], (unsigned long long)vc[4], (unsigned long long)vc[6], (unsigned long long)vc[7], (unsigned long long)vc[8], (unsigned long long)vc[9], (unsigned long long)vc[11], (unsigned long long)vc[12], (unsigned long long)vc[13], (unsigned long long)vc[14], (unsigned long long)vc[15], (unsigned long long)vc[16]); memset(vc, 0, sizeof vc);
             printf("%11llu IRQ istnrm %06x istext %x iml2/4/6 %06x %06x %06x irl_req %d lvl %d; sr.bl %d imask %d md %d; ipra %04x iprb %04x iprc %04x icr %04x; tcr0 %04x tstr %x\n", (unsigned long long)cyc, T->u_sb__DOT__istnrm, T->u_sb__DOT__istext, (uint32_t)T->u_sb__DOT__m_nrm[0], (uint32_t)T->u_sb__DOT__m_nrm[1], (uint32_t)T->u_sb__DOT__m_nrm[2], (int)T->u_sb__DOT__irl_req, (int)T->u_sb__DOT__irl_lvl,
-                   (int)T->u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__core__DOT__sr_imask, (int)T->u_cpu__DOT__core__DOT__sr_md, (unsigned)S->u_onchip__DOT__ipra, (unsigned)S->u_onchip__DOT__iprb, (unsigned)S->u_onchip__DOT__iprc, (unsigned)S->u_onchip__DOT__icr, (unsigned)S->u_onchip__DOT__tcr0, (unsigned)S->u_onchip__DOT__tstr);
+                   (int)CPUI(core__DOT__sr_bl), (int)CPUI(core__DOT__sr_imask), (int)CPUI(core__DOT__sr_md), (unsigned)S->u_onchip__DOT__ipra, (unsigned)S->u_onchip__DOT__iprb, (unsigned)S->u_onchip__DOT__iprc, (unsigned)S->u_onchip__DOT__icr, (unsigned)S->u_onchip__DOT__tcr0, (unsigned)S->u_onchip__DOT__tstr);
             printf("%11llu BK wait-render %llu wait-TA %llu wait-other %llu exec %llu TA-beat-stall %llu store-wait %llu fpu %llu dmem %llu front %llu rest %llu\n", (unsigned long long)cyc, (unsigned long long)bk[0], (unsigned long long)bk[1], (unsigned long long)bk[2], (unsigned long long)bk[3], (unsigned long long)bk[4], (unsigned long long)bk[5], (unsigned long long)bk[6], (unsigned long long)bk[7], (unsigned long long)bk[8], (unsigned long long)bk[9]);
             memset(bk, 0, sizeof bk);
             printf("%11llu WIN %llu clocks: ret %llu (idle %llu), idle-pc clocks %llu, render busy %llu, TA stalled %llu accepted %llu, SQ busy %llu, store wait (dw_full) %llu, hz_misc %llu hz_fp %llu hz_ld %llu; pc %08x\n", (unsigned long long)cyc, (unsigned long long)w_cyc,

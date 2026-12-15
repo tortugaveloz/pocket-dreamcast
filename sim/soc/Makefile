@@ -22,9 +22,9 @@ CPU += $(if $(filter 1,$(CPU200)),$(B200),)
 SOC = ../../rtl/soc/dc_sb.sv ../../rtl/soc/dc_vram_arb.sv ../../rtl/soc/dc_top.sv
 # CPU200=1: the incremental 200 MHz CPU (rtl/bu2 + rtl/fp2, bu2_top) in place of sh4_top, on the one clock of the testbench (functional integration)
 CPU200 ?= 0
-B200 = ../../rtl/bu2/bu2_pkg.sv ../../rtl/bu2/bu2_ram.sv ../../rtl/bu2/bu2_ifq.sv ../../rtl/bu2/bu2_dec0.sv ../../rtl/bu2/bu2_decw.sv ../../rtl/bu2/bu2_rf.sv ../../rtl/bu2/bu2_rr.sv ../../rtl/bu2/bu2_tflag.sv ../../rtl/bu2/bu2_dc.sv ../../rtl/bu2/bu2_dfill.sv ../../rtl/bu2/bu2_wb.sv ../../rtl/bu2/bu2_mulu.sv ../../rtl/bu2/bu2_shd.sv ../../rtl/bu2/bu2_x.sv ../../rtl/bu2/bu2_core.sv ../../rtl/bu2/bu2_fpw.sv ../../rtl/bu2/bu2_mixfpu.sv ../../rtl/bu2/bu2_top.sv ../../rtl/fp2/fp2_pkg.sv ../../rtl/fp2/fp2_fma.sv ../../rtl/fp2/fp2_misc.sv ../../rtl/fp2/fp2_divsqrt.sv ../../rtl/fp2/fp2_trig.sv ../../rtl/fp2/fp2_vseq.sv ../../rtl/fp2/fp2_fpu.sv ../../rtl/fp2/fp2_cop.sv
+B200 = ../../rtl/bu2/bu2_pkg.sv ../../rtl/bu2/bu2_ram.sv ../../rtl/bu2/bu2_ifq.sv ../../rtl/bu2/bu2_dec0.sv ../../rtl/bu2/bu2_decw.sv ../../rtl/bu2/bu2_rf.sv ../../rtl/bu2/bu2_rr.sv ../../rtl/bu2/bu2_tflag.sv ../../rtl/bu2/bu2_dc.sv ../../rtl/bu2/bu2_dfill.sv ../../rtl/bu2/bu2_wb.sv ../../rtl/bu2/bu2_mulu.sv ../../rtl/bu2/bu2_shd.sv ../../rtl/bu2/bu2_x.sv ../../rtl/bu2/bu2_core.sv ../../rtl/bu2/bu2_fpw.sv ../../rtl/bu2/bu2_mixfpu.sv ../../rtl/bu2/bu2_top.sv ../../rtl/soc/dc_cpu2x.sv ../../rtl/fp2/fp2_pkg.sv ../../rtl/fp2/fp2_fma.sv ../../rtl/fp2/fp2_misc.sv ../../rtl/fp2/fp2_divsqrt.sv ../../rtl/fp2/fp2_trig.sv ../../rtl/fp2/fp2_vseq.sv ../../rtl/fp2/fp2_fpu.sv ../../rtl/fp2/fp2_cop.sv
 VEXTRA ?=
-VFLAGS = $(if $(filter 1,$(CPU200)),-DCPU200BU,) -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../gpu $(VEXTRA)
+VFLAGS = $(if $(filter 1,$(CPU200)),-DCPU200BU -CFLAGS -DCPU200BU -I../../rtl/fp2 -I../../rtl/bu2,) -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --cc --exe --build -O2 -CFLAGS -O2 -CFLAGS -I$(CURDIR)/../gpu $(VEXTRA)
 
 all: $(B)/Vdc_top
 $(B)/Vdc_top: $(CPU) $(GPU) $(AICA) $(SOC) tb_soc.cpp ../gpu/isp_model.h ../gpu/tsp_model.h ../gpu/front_model.h ../gpu/ta_model.h
@@ -42,7 +42,7 @@ $(BS)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_soc.cpp ../mem/sdram_chip.
 
 # the BIOS (a file the owner supplies, never in the repository) on dc_sys: what it touches and where it stops (tb_bios.cpp)
 #   make bios [FIPR_SER=1];  build_bios_s1/Vdc_sys <bios.bin> [+cycles=N] [+trace]
-BB = build_bios$(if $(filter 1,$(FIPR_SER)),_s1,)
+BB = build_bios$(if $(filter 1,$(FIPR_SER)),_s1,)$(if $(filter 1,$(CPU200)),_c200,)
 bios: $(BB)/Vdc_sys
 $(BB)/Vdc_sys: $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_bios.cpp ../mem/sdram_chip.h
 	$(VERILATOR) $(VFLAGS) -Wno-MULTIDRIVEN --public-flat-rw -CFLAGS -I$(CURDIR)/../mem --top-module dc_sys -GOBS=1 -GFIPR_SER=$(FIPR_SER) -GT_INIT=300 --Mdir $(BB) $(CPU) $(GPU) $(AICA) $(SOC) $(MEM) tb_bios.cpp

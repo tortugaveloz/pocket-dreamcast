@@ -3,6 +3,22 @@
 // runs the CPU from reset and reports what the program touches that the system does not answer (ext reads that return
 // zeros, writes that are dropped), the interrupts it enables, the most visited program counters, and the last ones.
 //   Vdc_sys <bios.bin> [+cycles=N] [+trace]
+#include "ck2.h"
+#ifdef CPU200BU
+#define CPU_SPC u_cpu__DOT__u_cpu__DOT__core__DOT__spc_cap
+#define CPU_SSR u_cpu__DOT__u_cpu__DOT__core__DOT__ssr_cap
+#define CPU_BL u_cpu__DOT__u_cpu__DOT__core__DOT__sr_bl
+#define CPU_IM u_cpu__DOT__u_cpu__DOT__core__DOT__sr_im
+#define CPU_MD u_cpu__DOT__u_cpu__DOT__core__DOT__sr_md
+#define CPU_VBR u_cpu__DOT__u_cpu__DOT__core__DOT__vbr_q
+#else
+#define CPU_SPC u_cpu__DOT__core__DOT__spc
+#define CPU_SSR u_cpu__DOT__core__DOT__ssr
+#define CPU_BL u_cpu__DOT__core__DOT__sr_bl
+#define CPU_IM u_cpu__DOT__core__DOT__sr_imask
+#define CPU_MD u_cpu__DOT__core__DOT__sr_md
+#define CPU_VBR u_cpu__DOT__core__DOT__vbr
+#endif
 #include "Vdc_sys.h"
 #include "verilated.h"
 #include "Vdc_sys___024root.h"
@@ -64,7 +80,7 @@ int main(int argc, char **argv)
     m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0; m->pad_btn = 0; m->pad_lt = 0; m->pad_rt = 0;
     m->pad_jx = 0x80; m->pad_jy = 0x80; m->pad_j2x = 0x80; m->pad_j2y = 0x80;
     int excn = 0; long v_ce = 0, v_de = 0, v_vs = 0, v_hs = 0; bool v_pvs = false, v_phs = false;
-    for (int i = 0; i < 8; i++) { m->clk = 0; m->eval(); m->clk = 1; m->eval(); }
+    for (int i = 0; i < 8; i++) { CLK_FALL(m); CLK_RISE(m); }
     m->rst_n = 1;
     auto *R = m->rootp->dc_sys;
     std::map<uint32_t, long> rd_zero, wr_drop, pcs; std::vector<uint32_t> lastpc;
@@ -151,7 +167,7 @@ int main(int argc, char **argv)
             if (win && (int)R->u_g1__DOT__d_np != win_np) { win = false; win_done = true; printf("%11llu next GD packet (opcode %02x) after %ld retired instructions: %zu blocks visited\n", (unsigned long long)cyc, (unsigned)R->u_g1__DOT__d_op, win_ret, wblocks.size()); for (auto &b : wblocks) printf("   %11llu %08x\n", (unsigned long long)b.first, b.second << 4); maxcyc = cyc + 2000; }
             if ((int)R->u_g1__DOT__d_np != last_np) { last_np = R->u_g1__DOT__d_np; pk_total++; g_pk = pk_total; printf("%11llu GD packet #%d opcode %02x (CD_READs %d) FAD %u scnt %u status %02x\n", (unsigned long long)cyc, pk_total, (unsigned)R->u_g1__DOT__d_op, (int)R->u_g1__DOT__d_nr, (unsigned)R->u_g1__DOT__fad, (unsigned)R->u_g1__DOT__scnt, (unsigned)R->u_g1__DOT__status); fflush(stdout); }
         }
-        m->clk = 0; m->eval();
+        CLK_FALL(m);
         // what the system does not answer
         if (R->ext_rd_req && R->ext_rd_ready) {
             uint32_t a = (uint32_t)R->ext_rd_addr << 3 | (R->ext_rd_a2 ? 4 : 0);
@@ -202,16 +218,17 @@ int main(int argc, char **argv)
             if (st == 8 && pst != 8 && nml < 400) { nml++; printf("%11llu MAPLE cmd %02x to %02x from %02x (card formatted %d) pc %08x\n", (unsigned long long)cyc, (unsigned)(R->u_maple__DOT__hdr & 0xFF), (unsigned)((R->u_maple__DOT__hdr >> 8) & 0xFF), (unsigned)((R->u_maple__DOT__hdr >> 16) & 0xFF), (int)R->u_maple__DOT__fmt_ok, pc); }
             pst = st;
         }
+        static long pclog = getenv("PCLOG") ? atol(getenv("PCLOG")) : 0; if (m->ret_n && cyc < (uint64_t)pclog) printf("PC %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc);
         if (m->ret_n) { pc = m->dbg_pc; if (!seen[pc >> 5]) { seen[pc >> 5] = true; firstvisit.push_back({cyc, pc}); } pcs[pc >> 4]++; if (trace && cyc % 50 == 0) printf("%llu pc %08x\n", (unsigned long long)cyc, pc); lastpc.push_back(pc); if (lastpc.size() > 400) lastpc.erase(lastpc.begin()); }
         if (m->ret_n && pc == 0x8c00c104 && excn < 3) {          // the general exception vector: who raised it
             excn++;
             auto *Tc = m->rootp->dc_sys->u_top;
-            printf("== exception #%d at cycle %llu: spc %08x ssr %08x; the 40 retired PCs before:", excn, (unsigned long long)cyc, (unsigned)Tc->u_cpu__DOT__core__DOT__spc, (unsigned)Tc->u_cpu__DOT__core__DOT__ssr);
+            printf("== exception #%d at cycle %llu: spc %08x ssr %08x; the 40 retired PCs before:", excn, (unsigned long long)cyc, (unsigned)Tc->CPU_SPC, (unsigned)Tc->CPU_SSR);
             for (size_t i = lastpc.size() > 40 ? lastpc.size() - 40 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]);
             printf("\n"); fflush(stdout);
             if (excn == 3) maxcyc = cyc + 1;
         }
-        m->clk = 1; m->eval();
+        CLK_RISE(m);
         { auto *Ta = m->rootp->dc_sys->u_top;               // the sound block: the main CPU's accesses (dc_top's port to it), the sound CPU's state
           static bool pa = false; bool acc = Ta->s_req && Ta->s_ack;
           if (acc && !pa) { aw_ram++; if (aw_reg++ < 80) printf("%11llu AICA access a_a %07x pc %08x\n", (unsigned long long)cyc, (unsigned)Ta->a_a, pc); }
@@ -228,7 +245,10 @@ int main(int argc, char **argv)
         if (m->exit_v) { printf("exit register written: %08x\n", m->exit_code); break; }
     }
     { auto *Tc = m->rootp->dc_sys->u_top;
-      printf("== fpu busy %d st %d fop %d fpul %08x; fetch/issue pc %08x\n", (int)Tc->u_cpu__DOT__core__DOT__fpu_busy, (int)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__st, (int)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__c_fop, (unsigned)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fpul, pc); }
+#ifndef CPU200BU
+      printf("== fpu busy %d st %d fop %d fpul %08x; fetch/issue pc %08x\n", (int)Tc->u_cpu__DOT__core__DOT__fpu_busy, (int)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__st, (int)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__c_fop, (unsigned)Tc->u_cpu__DOT__core__DOT__g_fpu__DOT__fpu__DOT__fpul, pc);
+#endif
+    }
     printf("== audio: %ld samples, %ld non-zero, largest %d; main CPU accesses to the sound block %ld; sound CPU fetches %ld; channel RAM reads %ld\n", aud_n, aud_nz, aud_max, aw_ram, arm_f, ch_r);
     printf("== video: %ld pixel enables, %ld with DE, %ld VS, %ld HS pulses\n", v_ce, v_de, v_vs, v_hs);
     printf("== %llu cycles, last pc %08x, sleeping %d, video memory reads %ld writes %ld, SDRAM chip errors %ld\n", (unsigned long long)maxcyc, pc, (int)m->sleeping, nvr, nvw, chip_err);
@@ -244,7 +264,7 @@ int main(int argc, char **argv)
     { std::map<uint32_t, long> p2; for (auto &e : pcs) p2[e.first << 4] = e.second; top(p2, "program counters (16-byte blocks) by visits", 12); }
     {   // the interrupt state at the end
         auto *T = R->u_top; auto *O = R;
-        printf("== CPU sr.bl %d sr.imask %d sr.md %d vbr %08x\n", (int)T->u_cpu__DOT__core__DOT__sr_bl, (int)T->u_cpu__DOT__core__DOT__sr_imask, (int)T->u_cpu__DOT__core__DOT__sr_md, (uint32_t)T->u_cpu__DOT__core__DOT__vbr);
+        printf("== CPU sr.bl %d sr.imask %d sr.md %d vbr %08x\n", (int)T->CPU_BL, (int)T->CPU_IM, (int)T->CPU_MD, (uint32_t)T->CPU_VBR);
         printf("== INTC icr %04x ipra %04x iprb %04x iprc %04x; TMU tstr %x tcr0 %04x tcnt0 %08x tcor0 %08x tcr1 %04x tcr2 %04x; irl_req %d lvl %d\n",
                O->u_onchip__DOT__icr, O->u_onchip__DOT__ipra, O->u_onchip__DOT__iprb, O->u_onchip__DOT__iprc, O->u_onchip__DOT__tstr,
                O->u_onchip__DOT__tcr0, O->u_onchip__DOT__tm[0], O->u_onchip__DOT__tcor0, O->u_onchip__DOT__tcr1, O->u_onchip__DOT__tcr2,

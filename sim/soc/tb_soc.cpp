@@ -15,6 +15,7 @@
 // the TA FIFO's YUV area: the converter's texture is among those the render reads. After the program exits: the exit
 // code, all of video memory against the expected contents, and the words the program read back.
 //   Vdc_top <smoke.bin> [+seed=N] [+tiles=N] [+ta=0|1] [+walker=0|1] [+maxcyc=N] [+lat=N] [+v]
+#include "ck2.h"
 #ifdef SYS
 // dc_sys: the same program on the SDRAM controller (rtl/mem/dc_sdram.sv, a chip model for main RAM, sound RAM and the
 // boot ROM image in the aux space); video memory stays the testbench's array behind dc_top's port
@@ -573,7 +574,7 @@ int main(int argc, char **argv) {
 
     // ---- run
     Vdc_top *m = new Vdc_top;
-    auto tick = [&]() { m->clk = 0; m->eval(); main_time++; m->clk = 1; m->eval(); main_time++; };
+    auto tick = [&]() { CLK_FALL(m); main_time++; CLK_RISE(m); main_time++; };
 #ifdef SYS
     m->rst_n = 0; m->man_rst_n = 1; m->nmi_in = 0; m->run = 1; m->ld_req = 0; m->ld_main = 0; m->ld_addr = 0; m->ld_data = 0; m->ld_be = 0; m->lr_req = 0; m->lr_main = 0; m->lr_addr = 0;
     m->vram_rd_ready = 0; m->vram_rd_valid = 0; m->vram_wr_ready = 0; m->pad_dq_i = 0;
@@ -662,11 +663,11 @@ int main(int argc, char **argv) {
           chip.step((long)cyc, m->pad_cke, m->pad_ras_n, m->pad_cas_n, m->pad_we_n, m->pad_ba, m->pad_a, m->pad_dqm, m->pad_dq_oe, m->pad_dq_o, dq,
                     [&](const char *e) { if (chip_err++ < 10) printf("cyc %llu: SDRAM chip: %s\n", (unsigned long long)cyc, e); });
           m->pad_dq_i = dq; }
-        m->clk = 0; m->eval();
+        CLK_FALL(m);
         if (m->ld_req && m->ld_ready) ld_acc = true;
 #else
         m->snd_ack = 0;
-        m->clk = 0; m->eval();
+        CLK_FALL(m);
         if (m->snd_req) {
             uint32_t acc = m->snd_addr | m->snd_we << 20 | m->snd_be << 21 | (m->snd_we ? m->snd_wdata : 0) << 23;
             if (snd_wait < 0) { snd_rng = snd_rng * 1664525u + 1013904223u; snd_wait = (snd_rng >> 24) & 3; snd_acc = acc; }
@@ -740,7 +741,7 @@ int main(int argc, char **argv) {
             }
         }
 #endif
-        m->clk = 1; m->eval(); main_time += 2; cyc++;
+        CLK_RISE(m); main_time += 2; cyc++;
     }
     for (int k = 0; k < 100; k++) tick();
 #ifdef SYS

@@ -12,7 +12,8 @@ module bu2_top #(
   parameter bit FP2 = 1'b0,
   parameter bit MIX = 1'b0,                  // 1: the 100 MHz coprocessor on a real half-rate clock behind a toggle bridge (bu2_mixfpu: a side measurement)
   parameter bit COP2 = 1'b0,                 // 1: the 200 MHz FPU coprocessor (fp2_cop: pipelined front end + fp2_fpu), the golden bu2_fpw otherwise                  // 1: the 200 MHz FPU (rtl/fp2) instead of the 100 MHz one
-  parameter bit OBS = 1'b1
+  parameter bit OBS = 1'b1,
+  parameter bit ORA = 1'b1                   // 0: no operand cache as RAM (CCR.ORA reads as set but the window 0x7C000000 is plain uncached memory): drops the 8 M10K of ora_m0..3 (the 100 MHz sh4_top has none either)
 ) (
   input  logic        clk,
   input  logic        rst_n,
@@ -59,6 +60,9 @@ module bu2_top #(
   logic        core_wr_req, core_wr_ready; logic [31:0] core_wr_addr, core_wr_data; logic [1:0] core_wr_size;   // (the core's write buffer output)
   logic        c_ack; logic [11:0] expevt, intevt; logic [7:0] tra; logic [31:0] tea;
   logic        c_unk;
+  // EXPEVT after a POWER-ON reset reads 0x000 (SH7750), after a manual reset 0x020: the core resets it to 0x020 whatever the reset was (one reset signal inside), so the wrapper answers 0 until a manual reset
+  // or an exception changes it (the Dreamcast boot ROM reads it first and takes another path for a manual reset)
+  logic        pon; always_ff @(posedge clk) begin if (~rst_n) pon <= 1'b1; else if (~man_rst_n | (expevt != 12'h020)) pon <= 1'b0; end
   logic        ext_v, ext_all, ext_ack; logic [8:0] ext_idx;
   logic        wb_we_u; logic [4:0] wb_wi_u; logic [31:0] wb_wd_u;
 `ifdef BU2_DBG
@@ -83,6 +87,8 @@ module bu2_top #(
   // stage 2 is empty (so the flags see the on-chip registers as the previous write left them).  Reads from the bus wait until both stages are empty (the core's fill waits for its buffer only).
   logic        s1_v; logic [31:0] s1_a, s1_d; logic [1:0] s1_s;
   assign core_wr_ready = ~s1_v;
+  logic [31:0] ccr; logic [4:2] qacr0, qacr1;
+  wire         ora_on = ORA & ccr[5];
   logic        f_cmd, f_sfp, f_sq, f_pg, f_oc, f_p4, f_ora, f_pref, f_loc, f_lp, f_bus, f_ccrw, f_sqw; logic [3:0] f_bem; logic [31:0] f_d32; logic [10:0] f_oi; logic [3:0] f_wa;
   // the decode of stage 1 is formed every clock into registers (s1f_*: independent of the on-chip registers), and copied with the CCR-dependent terms when the write moves to stage 2
   logic        s1f_cmd, s1f_sfp, s1f_sq, s1f_pg, s1f_p4m, s1f_oraa, s1f_pref, s1f_ccr; logic [3:0] s1f_bem; logic [31:0] s1f_d32; logic [3:0] s1f_wa; logic s1_rdy;
@@ -112,10 +118,10 @@ module bu2_top #(
       c_wr_addr <= s1_a; k_wr_data <= s1_d; k_wr_size <= s1_s;
       f_cmd <= s1f_cmd; f_sfp <= s1f_sfp; f_sq <= s1f_sq; f_pg <= s1f_pg; f_pref <= s1f_pref; f_ccrw <= s1f_ccr; f_bem <= s1f_bem; f_d32 <= s1f_d32; f_wa <= s1f_wa;
       f_oc <= 1'b0; f_p4 <= s1f_p4m;
-      f_ora  <= s1f_oraa & ccr[5];
-      f_loc  <= s1f_p4m | (s1f_oraa & ccr[5]);
-      f_lp   <= s1f_p4m | (s1f_oraa & ccr[5]) | s1f_pref;
-      f_bus  <= ~s1f_cmd & ~s1f_p4m & ~(s1f_oraa & ccr[5]) & ~s1f_pref;
+      f_ora  <= s1f_oraa & ora_on;
+      f_loc  <= s1f_p4m | (s1f_oraa & ora_on);
+      f_lp   <= s1f_p4m | (s1f_oraa & ora_on) | s1f_pref;
+      f_bus  <= ~s1f_cmd & ~s1f_p4m & ~(s1f_oraa & ora_on) & ~s1f_pref;
       f_sqw  <= s1f_sq & ~s1f_pref;
       f_oi   <= {ccr[7] ? s1_a[25] : s1_a[13], s1_a[11:2]};
     end
@@ -150,7 +156,6 @@ module bu2_top #(
     assign cw_ready = 1'b1; assign sw_have = 1'b1; assign sw_data = 32'd0; assign fx_have = 1'b0; assign fx_data = 32'd0; assign fpe_v = 1'b0;
   end endgenerate
   // ---------------------------------------------------------------- on-chip registers of the P4 window
-  logic [31:0] ccr; logic [4:2] qacr0, qacr1;
   // the operand cache as RAM (CCR.ORA, bit 5): 0x7C000000-0x7FFFFFFF is an 8 KB RAM, offset {addr[13] (OIX = 0) or addr[25] (OIX = 1), addr[11:0]}; the core takes the region as uncached, the RAM is here
   (* ramstyle = "M10K, no_rw_check" *) logic [7:0] ora_m0 [0:2047]; (* ramstyle = "M10K, no_rw_check" *) logic [7:0] ora_m1 [0:2047];
   (* ramstyle = "M10K, no_rw_check" *) logic [7:0] ora_m2 [0:2047]; (* ramstyle = "M10K, no_rw_check" *) logic [7:0] ora_m3 [0:2047];   // four byte lanes (inferred as block RAM)
@@ -165,7 +170,7 @@ module bu2_top #(
   logic        loc_p, loc_ora; logic [31:0] loc_d;
   logic [31:0] creg_rd;
   logic [6:0] dq_cs;                                                                  // which on-chip register the request reads (one-hot, registered with the flags)
-  assign creg_rd = ({32{dq_cs[0]}} & tea) | ({32{dq_cs[1]}} & ccr) | ({32{dq_cs[2]}} & {22'd0, tra, 2'b00}) | ({32{dq_cs[3]}} & {20'd0, expevt}) | ({32{dq_cs[4]}} & {20'd0, intevt})
+  assign creg_rd = ({32{dq_cs[0]}} & tea) | ({32{dq_cs[1]}} & ccr) | ({32{dq_cs[2]}} & {22'd0, tra, 2'b00}) | ({32{dq_cs[3]}} & {20'd0, pon ? 12'h000 : expevt}) | ({32{dq_cs[4]}} & {20'd0, intevt})
                  | ({32{dq_cs[5]}} & {27'd0, qacr0, 2'd0}) | ({32{dq_cs[6]}} & {27'd0, qacr1, 2'd0});
   // ---------------------------------------------------------------- read arbiter (as sh4_top): the data side's request is the stage-2 register
   logic d_rd_req, d_rd_burst, d_rd_ready, d_rd_valid; logic [28:0] d_rd_addr;
@@ -221,9 +226,9 @@ module bu2_top #(
     if (da_mvc[1]) dq_oi <= {ccr[7] ? da_addr[25] : da_addr[13], da_addr[11:2]};
     if (da_mv) begin
       dq_fx  <= FPU & da_single & da_fx;
-      dq_ora <= da_single & da_ora & ccr[5];
-      dq_loc <= (da_single & da_p4) | (da_single & da_ora & ccr[5]);
-      dq_rd  <= ~((da_single & da_p4) | (da_single & da_ora & ccr[5]));
+      dq_ora <= da_single & da_ora & ora_on;
+      dq_loc <= (da_single & da_p4) | (da_single & da_ora & ora_on);
+      dq_rd  <= ~((da_single & da_p4) | (da_single & da_ora & ora_on));
       dq_pg  <= da_pgh;
       dq_cs  <= {7{da_pgh}} & da_csl;
     end

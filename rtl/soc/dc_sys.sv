@@ -20,6 +20,9 @@ module dc_sys #(
     parameter bit VID_LONG   = 1'b0
 ) (
     input  logic        clk,
+`ifdef CPU200BU
+    input  logic        clk2,                   // 200 MHz CPU clock (the same PLL, edges together)
+`endif
     input  logic        rst_n,
     input  logic        man_rst_n,
     input  logic        run,                    // the loader is done: the CPU may start
@@ -171,7 +174,11 @@ module dc_sys #(
              , .VID_XSH(4)                                  // 1/16 of SPG_LOAD.vcount extra lines of vertical blanking (the CPU is slower than the original's; see gpu_spg)
              , .VID_FD(1024), .VID_URG(768)                 // the read-out's FIFO: six lines of a 640 pixel picture, urgent (first in line for the memory) below 4.8 of them: it ran dry under a heavy render (black lines)
              ) u_top (
-        .clk, .rst_n(core_rst_n), .man_rst_n,
+        .clk,
+`ifdef CPU200BU
+        .clk2,
+`endif
+        .rst_n(core_rst_n), .man_rst_n,
         .ram_rd_req, .ram_rd_addr, .ram_rd_burst, .ram_rd_kind, .ram_rd_ready, .ram_rd_valid, .ram_rd_data, .ram_rd_last,
         .ram_wr_req, .ram_wr_addr, .ram_wr_data, .ram_wr_be, .ram_wr_burst, .ram_wr_last, .ram_wr_ready,
         .vram_rd_req, .vram_rd_addr, .vram_rd_burst, .vram_rd_v32, .vram_rd_long, .vram_rd_ready, .vram_rd_valid, .vram_rd_data, .vram_rd_last,

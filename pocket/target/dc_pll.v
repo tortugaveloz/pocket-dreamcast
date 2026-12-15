@@ -5,20 +5,30 @@
 `timescale 1 ps / 1 ps
 module dc_pll (
     input  wire refclk,
-    output wire clk, clkp, clk_dram, locked,
+    output wire clk, clk2, clkp, clk_dram, locked,
     output wire clk_vid, clk_vid_90, locked_vid
 );
     altera_pll #(
         .fractional_vco_multiplier("true"),
         .reference_clock_frequency("74.25 MHz"),
         .operation_mode("normal"),
+`ifdef CPU200BU
+        // the 200 MHz CPU clock (general[3]): the same VCO as clk, a rising edge together with every second one of it (rtl/soc/dc_cpu2x.sv)
+        .number_of_clocks(4),
+        .output_clock_frequency3("200.000000 MHz"), .phase_shift3("0 ps"), .duty_cycle3(50),
+`else
         .number_of_clocks(3),
+`endif
         .output_clock_frequency0("100.000000 MHz"), .phase_shift0("0 ps"), .duty_cycle0(50),
         .output_clock_frequency1("50.000000 MHz"),  .phase_shift1("0 ps"), .duty_cycle1(50),
         .output_clock_frequency2("100.000000 MHz"), .phase_shift2("7000 ps"), .duty_cycle2(50),
         .pll_type("General"), .pll_subtype("General")
     ) pll_sys (
-        .rst(1'b0), .outclk({clk_dram, clkp, clk}), .locked(locked), .fboutclk(), .fbclk(1'b0), .refclk(refclk)
+`ifdef CPU200BU
+        .rst(1'b0), .outclk({clk2, clk_dram, clkp, clk}), .locked(locked),
+`else
+        .rst(1'b0), .outclk({clk_dram, clkp, clk}), .locked(locked),
+`endif .fboutclk(), .fbclk(1'b0), .refclk(refclk)
     );
     altera_pll #(
         .fractional_vco_multiplier("true"),

@@ -15,6 +15,8 @@ check_macros "$MACROS" || exit 2
 D=${DC_SCRATCH:-/tmp/pocket-dreamcast}/pocket_${tag}_s${seed}
 rm -rf $D; mkdir -p $D/rtl; cp -r $T/pocket/platform $T/pocket/target $T/pocket/project $D/
 cp $T/rtl/*.sv $T/rtl/gpu/*.sv $T/rtl/aica/*.sv $T/rtl/soc/*.sv $T/rtl/mem/*.sv $D/rtl/
+# CPU200BU (macro): the 200 MHz CPU behind the 2:1 crossing (rtl/soc/dc_cpu2x.sv, docs/soc-cpu200.md): its sources rtl/bu2 + rtl/fp2 go into the project, or CPU_VQM=<netlist of tools/cpu200_vqm.sh>
+case " $MACROS " in *" CPU200BU "*) [ -z "$CPU_VQM" ] && cp $T/rtl/bu2/*.sv $T/rtl/bu2/*.svh $T/rtl/fp2/*.sv $T/rtl/fp2/*.svh $D/rtl/ 2>/dev/null;; esac
 # CPU_VQM=<netlist of tools/cpu_vqm.sh>: the CPU as that mapped netlist (its own synthesis), not from rtl/sh4_*.sv (with its RAM contents, cpu_mif/)
 [ -n "$CPU_VQM" ] && { rm -f $D/rtl/sh4_*.sv; cp $CPU_VQM $D/rtl/sh4_cpu.vqm; mkdir -p $D/project/cpu_mif; cp $(dirname $CPU_VQM)/cpu_mif/* $D/project/cpu_mif/ 2>/dev/null; }
 {
