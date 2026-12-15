@@ -420,3 +420,78 @@ Not measured: JSR / ChuChu, BIOS, closure of this RTL (core-alone fit of an earl
 ### 12.4 What was not done in this session
 
 FCMP / STS FPUL (step 2), FP latency forwarding (step 3), unpredicted taken branches (step 4), option 4 (`fp2_trig` as a sequence on the FMA: an experiment without the duplicate register stages `rq_r`, `rh_r`, `tr_aq / bq / cq` passes `tools/test_fsca.py` (407 values, 0 wrong); its fit was not run), the whole-design closure of the committed state (16 seeds flat).
+## 13. Fourth session of `cpu200-soc` (2026-12-15 night): the miss path merged, the profile after it
+
+### 13.1 The two bugs behind the FP mix differences of the miss path (FIXED, merged: commit a7ac92b4)
+
+The hypothesis of 12.3 (the replay of an SZ = 1 pair repeating the first micro-op's FPU command) was **wrong**: with the cases below fixed, the mixes with line-crossing pairs (new mix `x`, below) and the directed pair test pass, and
+a pair that is replayed repeats an idempotent command (a load) or none (a store has no FPU side effect before its write buffer entry).  Found by shrinking the failing programs (`tools/fp_bisect.sh` / `fp_shrink.py` method, work copies in the scratchpad) and a debug print in `bu2_dc` / `bu2_dfill`:
+1. **An FP store never reached the fill's dirty logic.**  In the data cache an `fmov FRm,@Rn` (STFP, size 3) is a *cache maintenance micro-op* (`m2_cop` = 1: it invalidates the line of its index when the tag is valid, `oc_d`); the store-to-the-line-under-fill terms
+   `s_ln` / `s_la` were written `m2_st & ~m2_cop & ...`, so the store was invisible to them: a load that hit under the fill (or the tag written valid at the end of the fill) returned the memory word from before the store.  Minimal program: `fmov.s @r9,fr14 ; fmov.s fr7,@r9 ; fmov.s @r9,fr2` on a cold line (fr2 got 0).  Fix: `(~m2_cop | m2_fps)` in both terms.
+2. **The tag was written valid in the clock after a store had been seen** (`f_twd` looked at `dirty` and `fl_dirty`, but `st_hit_line` = `fl_dirty` one clock later was not in the T-state clock's term and the watch states start a clock after T): a store to a word the fill had
+   not yet written (the written-word count is three clocks late), seen two clocks before T, left a valid line holding the memory word.  Fix: `~st_hit_line` in the tag write data.  Found by the plain quick mix on seeds 26 / 32 / 38 ... (7 of 100 with the first fix alone).
+Tests: `tests/asm/fppair1.S` (SZ = 1 pairs across a line boundary: load / store / load; passes before and after, a regression test for the hypothesis), `tests/asm/fpfill1.S` (a store (FP or integer) at every delay 0 .. 39 after a miss (FP or integer load, word 0 or 7), words 0 / 3 / 7, read back by integer and FP loads: fails on the first bug
+with exit 1, does not reach the timing window of the second), the FP mix generator's new mix `x` (`tools/gen_fp.py`: the pointers start at word 7 of a line, so the SZ = 1 pairs cross a line; `tools/fp_fpcmp.sh` runs it).
+Verification of the merged tree: random FP mixes, 100 seeds each, mixes "" q v qf vf f p pf x qx vx fx: **0 differences** (before the fixes: 6 / 30 and 14 / 30); `tools/bu2_regress.sh 12 1` 34 / 34 and step 25 160 seeds x 4 latency sets all match; `tests/asm` 44 of 53 (the nine known failures, two new tests pass); CPI table unchanged
+(alu_dep 1.857, alu_ind 1.143, loop 2.000, calls_b/i 2.222, calls_s 7.712, memcpy_s 2.984, sumload_s 2.140).
+
+### 13.2 Closure of the miss path (core alone, 16 seeds, 5.0 ns)
+
+| RTL | ALM | closed | mean worst slack |
+|---|---|---|---|
+| committed before (BTB in M10K, `core_o2`) | 3,670 | 6 / 16 | -0.088 |
+| first complete miss path (`mp3`, 12 seeds) | 3,680 | 0 / 12 | -0.236 (worst families: `miss_qr -> fill wd_q / dd_req / Equal1`, `br_q -> fill wd_q`) |
+| **restructured (`mp4`, merged)** | 3,677 - 3,689 | **6 / 16** | **-0.037** |
+The restructuring (`bu2_dfill`, `bu2_core`, `bu2_rr`): the fill's request registers (`inv_r uc_r uw ltop lidx ltag wp` and the counters) follow the miss registers in **every idle clock** (the clock in which the request is accepted is the last one) instead of loading on `s[I] & miss_q`, so the enables of the line buffer
+path and of `wd_q / wa_q` no longer depend on the decision of the load that missed (physical synthesis had retimed `miss_qr` into those cones); `sw_last` (the last index of the sweep) and `fl_bsy` are registers; the front end `hold` is four registers (one per group of stall copies).
+
+### 13.3 Speed with the miss path (clocks of the 100 MHz domain; 100 MHz CPU / before (12) / after)
+
+| kernel | 100 MHz CPU | 200 MHz before | 200 MHz now |
+|---|---|---|---|
+| 0 dependent integer chain | 541,245 | 480,553 | 480,540 |
+| 1 cached loads / stores | 333,281 | 277,535 | 272,559 |
+| 2 calls + stack | 437,192 | 455,333 | 455,211 |
+| 3 FMAC chain + FIPR | 496,276 | 812,703 | 812,699 |
+| 4 streaming copy 256 KB | 650,606 | 606,653 | **465,548** |
+| 5 write 256 KB, read back, compare | 1,095,989 | 937,409 | **781,311** |
+| 6 4,000 dependent loads that miss | 83,969 | 161,923 | **100,306** |
+| 7 the same behind a store | 88,037 | 171,717 | **104,039** |
+
+Game snapshots (`build_snap_mp`, 50 M clocks): **JSR attract 6.31 pictures / s** (5.99 / 5.99 / 6.66; mean of the runs 6.22; before 5.62; 100 MHz CPU 9.99 / 9.99 / 10.42), CPU build phase 150 ms (164.5 before, 92 - 96 for the 100 MHz CPU);
+**ChuChu stage 1: 19.98 pictures / s** (50.0 ms, 3.00 V-blanks, build phase 47.5 ms: the 100 MHz CPU's pace; the rest is the render).
+
+### 13.4 Where the JSR time is now (retire trace of snapshot 5, 8 - 11 M clocks of the 100 MHz domain = 6.0 M clocks of 5 ns; `+rtrace`, `tools/fp_rtprof*.py`)
+
+655,817 instructions retired (CPI 9.15 in 5 ns clocks; before the miss path 600,968; **the 100 MHz CPU 1,512,519 in the same window, CPI 3.97 in the same units**).  Clocks by class: FCMP 22.2 % (9,997 x 133 clocks), alu / other 17.4 %, FMOV load 15.4 % (14.3 clocks each), FMOV store 10.1 %, integer load 8.9 %, pc-relative load 7.2 %,
+STS FPUL 5.3 % (2,351 x 136), branch 4.9 %, FP arithmetic 2.4 %.  The 100 MHz CPU in its window: FCMP 1.2 % of the time, FMOV load 4.9 %, FMOV store 3.0 %, FDIV 0.8 %.
+Stall lengths: 16 - 32 clocks 17.4 % of the time (42 K events: one replay = the refetch distance of 24 clocks: unpredicted branches, FSCHG, one-pass load misses), 48 - 100 clocks 24 %, 100 - 300 clocks 33 % (the FPU's dependent chains and the token path).
+* **One loop is 25 % of the time**: the vertex transform at 0x8c235026 .. 0x8c235078 (2,935 iterations of ~502 clocks): six `fmov @r3+` (the first misses: 31 clocks), `ftrv`, `fipr`, `fdiv`, then `fcmp/gt fr15,fr3` waits **214 clocks** (FTRV 78 -> FIPR 83 -> the FCMP's token path: 12 % of the whole window in this one instruction),
+  the second `fcmp/gt` 66, two `fschg` 24 each (**FSCHG serializes: the instruction behind it is refetched, 24 clocks; 15,296 FSCHG in the window = 6 % of the time**), `fmac` 24, `fmov fr0,@-r2` (store queue) 14.6.
+* FCMP / STS FPUL through the token path (28 % of the time): the FP work in front of them is intrinsic, the token path adds about 25 - 45 clocks to each (12.3 K of them: 5 - 8 % of the time).
+* What was designed and not built (see 13.6): FSCHG without refetch, FCMP / STS result FIFO.
+
+### 13.5 FP latency of the coprocessor against the 100 MHz unit (same units: clocks of 5 ns): FADD chain 30 / 18, FIPR 83 / 46, FTRV 78 / 52.  These dependent chains (FTRV -> FIPR -> FCMP in the loop above = 214 clocks) are the largest single cost of JSR now.
+
+### 13.7 FSCHG without the refetch (the decoder tracks SZ itself)
+
+FSCHG was a serializing instruction (class 18): the instructions behind it were decoded with the old FPSCR.SZ, so the commit of FSCHG at M4 refetched everything after it (24 clocks, 15,296 FSCHG in the JSR window = 6 % of the time).
+**Now** `bu2_dec0` (generator `tools/bu2_gen_dec.py`, regenerated) keeps its own copy of SZ: `dsz` toggles when an FSCHG passes the P -> B edge (`p_ir == 0xF3FD`), so the next instruction is decoded with the new SZ; `b_sz` = the SZ the instruction in stage B was decoded
+with (used for `b_seqc` at the P -> B edge via `dsz`, and for the step table `u_fid`, `u_more` and the immediate of `FMOV FRm,@-Rn` (-4 / -8: `g_infp`) in the stages behind it, where the old code read the live `fsz`); after every decoder flush `dsz` follows the architectural SZ (`fsz` of `bu2_tflag`)
+until the first instruction is decoded again (`dsz_sync`).  Why the recovery is safe: every flush of the decoder comes from an event at M4 (`br_q`, replays, exception entry: `flush_dec` is the registered redirect of RR), and an FSCHG older than the event has been committed at M4 (`r_fsz` toggles at the end of its M4 clock)
+before the flush reaches the decoder, one that is younger is killed with everything else (it never toggled `r_fsz`).  The FSCHG micro-op keeps class 22 (the architectural toggle at M4) and loses class 18 (the serialization); LDS Rm,FPSCR / LDS.L @Rm+,FPSCR still serialize.
+A latent bug showed first: the base micro-op's immediate of `FMOV FRm,@-Rn` read the live `fsz` (-4 or -8), a stored pair went to the wrong address with the decoder one FSCHG ahead of the architecture; now `b_sz`.
+
+### 13.8 Uncached reads: one word, the token 10 clocks sooner, the front end holds (FCMP / STS FPUL and every register read)
+
+An uncached read (P2 / P4: the FPU window of FCMP / STS FPUL, device registers, the boot ROM) was a line fill of eight junk words behind the one that matters: V, V2, W (8 words), S1, S2, T, W1 = the token 17 clocks after the data had arrived, and the replayed load
+(it comes back 16 - 24 clocks after the miss) found no token, missed again and came back 24 clocks later.  Changes in `bu2_dfill` / `bu2_core`:
+* **the word alone**: `rp` starts at the word and `sent` at 7 (one write, the address `{lidx, uw}`), no S2 / T / second tag write: the tag `{invalid, tag}` of the index (the hit compare of the token wants the tag bits) is written at V; V / V2 run at the accept beside the request (as for a cached fill) and W
+  starts at the end of F; the token (W1) follows the array write directly: **token 17 -> about 11 clocks after the answer** (STS FPUL: accept 240, answer 247, token 257 -> 253).
+* **hold**: the uncached accept (`uc_acc`) also arms the front-end hold of 12.3 (`h_acc`), released when the token is up (`h_sent` = 8 from W1): the replayed load waits in RR instead of missing again every 24 clocks.  A timeout of 255 clocks stays.
+Single instructions (`fcmp/gt` + `bt`, `sts fpul,r2`, clocks of 5 ns for the whole small program): FCMP 479 -> 442, STS 437 -> 413.
+JSR window (snapshot 5, 6.0 M clocks): retired 682,680 (FSCHG) -> 685,269 (one word) -> **693,297** (hold); FCMP 136 -> 121 clocks each.  Tests: bu2_regress 34 / 34 and step 25 160 seeds x 4 latency sets, `tests/asm` 45 of 54 (the nine known), FP mixes 100 seeds x 14 mixes.
+
+### 13.9 Tried and not kept
+* **BTB with 256 entries** (`BTI` = 8; M10K): JSR window 655,817 -> 670,245 retired (+2.2 %), but core alone closure 0 of 6 seeds (mean -0.27): rejected, as in 11.5.
+* **`fp2_trig` trimmed** (FSCA's registers are copies of the table's output: removing `rq_r / rh_r / tr_aq / tr_bq / tr_cq`: fp2_cop alone ALM 2,430 -> 2,393 (-37), closure 15 / 16 -> 10 / 16; only the copies `sac cac n6c s6c`: ALM about 2,420 (-10), 8 of 9 seeds closed): FSCA is already a sequence on the FMA unit (213 angles + 106 roots exact, 0 wrong in both), the area is flops, the gain is at the noise level: not committed.

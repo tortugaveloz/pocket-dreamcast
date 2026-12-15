@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # fpmeas.py : measured latency / throughput of FP operations on the wrapper (cycles per op = (cycles(N2) - cycles(N1)) / (N2 - N1))
 import subprocess, re, sys, os
-T=os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); W='/tmp/pocket-dreamcast/fpmeas'; os.makedirs(W, exist_ok=True)
+T=os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); W=os.environ.get('FPMW','/tmp/pocket-dreamcast/fpmeas'); os.makedirs(W, exist_ok=True)
 SIM=os.environ.get('SIMB', T+'/sim/bu2/'+os.environ.get('BTOP','b_top4')+'/Vsh4_top')
 env=dict(os.environ); env['LD_LIBRARY_PATH']=os.path.expanduser('~/local/usr/lib/x86_64-linux-gnu')+':'+os.path.expanduser('~/local/usr/lib'); env['PATH']=os.path.expanduser('~/local/usr/bin')+':'+env['PATH']; SH4='sh4-linux-gnu'
 HEAD='''#include "sys.inc"

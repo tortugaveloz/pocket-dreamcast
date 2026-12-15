@@ -33,11 +33,13 @@ module bu2_dfill (
   logic ahold; always_ff @(posedge clk) ahold <= (ahold | fl_ast) & (s[F] | s[Q]) & ~rst; assign wr_hold = ahold;
   wire ext_acc = s[I] & ext_v & ~miss_q; assign ext_ack = ext_acc;
   wire cf_acc = s[I] & miss_q & ~miss_inv & ~miss_uc;                   // a cached line fill is accepted: the old tag is invalidated first (V, V2), then the request goes out
-  assign h_acc = cf_acc;   assign h_kw = miss_addr[4:2]; assign h_sent = rcv; assign fl_line = {ltag, lidx}; assign fl_nv = nv2; logic sw_last; always_ff @(posedge clk) sw_last <= s[SW] & (lidx == 9'd510) & ~rst;      // (the last index of the sweep, a register: true in the clock lidx is 511)
+  wire uc_acc = s[I] & miss_q & ~miss_inv & miss_uc;      // an uncached read is accepted: the front end holds the replayed load until the token is up (an FPU window read: the replay found no token and took another 24 clocks)
+  assign h_acc = cf_acc | uc_acc;   assign h_kw = miss_addr[4:2]; assign h_sent = ucc[3] ? {s[W1] | s[W2] | s[W3] | s[W4] | s[W5], 3'b000} : rcv; assign fl_line = {ltag, lidx}; assign fl_nv = nv2; logic sw_last; always_ff @(posedge clk) sw_last <= s[SW] & (lidx == 9'd510) & ~rst;      // (the last index of the sweep, a register: true in the clock lidx is 511)
+  (* dont_merge, preserve *) logic [3:0] ucc;                  // copies of uc_r (one per user: the state logic, the write enable, the tag data, the hold output)
   logic inv_r, uc_r, ep_r; logic [2:0] uw; logic [2:0] ltop; wire ocb_acc = s[I] & miss_q & miss_inv;
   // uncached load (P2 / P4): ONE word is read from the bus (dd_single, the address keeps bits 31:29 and the word) into the line buffer position of its word, all eight words are written into the array at the
   // index of the load (the others are junk: the tag stays invalid), and the token (uc_done) is raised in the watch state W1, when a load that reads the array sees the new content; the load replays and passes.
-  assign dd_single = uc_r; assign uc_i = {lidx, uw}; assign uc_done = s[W1] & uc_r; assign tok_clr = s[I] & (miss_q | ext_v);
+  assign dd_single = uc_r; assign uc_i = {lidx, uw}; assign uc_done = s[W1] & ucc[0]; assign tok_clr = s[I] & (miss_q | ext_v);
   assign dd_req = s[Q] & wb_empty;
   assign dd_addr = {uc_r ? ltop : 3'b000, ltag, lidx, uc_r ? uw : 3'd0, 2'b00};
   logic fwq; (* dont_merge, preserve *) logic [3:0] fwc; assign f_dwe = fwq; assign f_dwe_c = fwc;                                   // (a register: the clock in which a word is written into the array; fan-out of the write multiplexers of the four lanes)
@@ -45,9 +47,9 @@ module bu2_dfill (
   wire  watch = s[W1] | s[W2] | s[W3] | s[W4] | s[W5];
   assign f_twe = s[V] | s[SW] | s[T] | (watch & st_hit_line);              // (watch: a store whose tag read came before the tag was set valid and that reached the write path after the dirty check: the line is invalidated again)
   assign f_twa = lidx;
-  assign f_twd = s[T] ? {ep_r, ~dirty & ~uc_r & ~fl_dirty & ~st_hit_line, ltag} : 17'd0;
+  assign f_twd = (s[T] | (s[V] & ucc[1])) ? {ep_r, ~dirty & ~ucc[1] & ~fl_dirty & ~st_hit_line, ltag} : 17'd0;      // (an uncached read: the tag {invalid, tag} of its index, written at V: the token's hit compare wants the tag bits; T is skipped)
   wire  accept = ~wv_q | f_dwe;                                    // the write register is free (or is written now)
-  wire  wgo = accept & ~sent[3] & (uc_r | av_nz);                  // a word is handed to the write register (a cached fill: when one has arrived)
+  wire  wgo = accept & ~sent[3] & (ucc[2] | av_nz);                  // a word is handed to the write register (a cached fill: when one has arrived)
   // the bus data in two registered steps (the enables of the line buffer words come from registers)
   logic dv_q, dl_q; logic [31:0] dr_q, dr2; logic fv2, fl2;
   always_ff @(posedge clk) begin dv_q <= dd_valid; dl_q <= dd_last; dr_q <= dd_data; fv2 <= dv_q & s[F]; fl2 <= dv_q & dl_q & s[F]; dr2 <= dr_q; end
@@ -73,14 +75,14 @@ module bu2_dfill (
       s[I]  <= (s[I] & ~miss_q & ~ext_v) | (s[V2] & inv_r) | (s[SW] & sw_last) | (s[W1] & st_hit_line) | (s[W2] & st_hit_line) | (s[W3] & st_hit_line) | (s[W4] & st_hit_line) | s[W5];
       s[Q]  <= (s[I] & miss_q & ~miss_inv) | (s[Q] & ~(dd_ready & wb_empty));       // (a cached fill: the old tag is invalidated (V, V2) while the request is on its way; the first word arrives many clocks later)
       s[F]  <= go_req | (s[F] & ~fl2);
-      s[V]  <= (s[F] & fl2 & uc_r) | ocb_acc | (ext_acc & ~ext_all) | cf_acc;
+      s[V]  <= uc_acc | ocb_acc | (ext_acc & ~ext_all) | cf_acc;               // (an uncached read invalidates the tag of its index at once, beside the request, like a cached fill)
       s[SW] <= (ext_acc & ext_all) | (s[SW] & ~sw_last);
       s[V2] <= s[V];                                               // (a store that read the old tag may still write the array two clocks later: the first fill word waits for it)
-      s[W]  <= (s[V2] & ~inv_r & ~cf_r) | (go_req & cf_r) | (s[W] & ~(sent[3] & accept));
-      s[S1] <= wr_done;
+      s[W]  <= (s[V2] & ~inv_r & ~cf_r & ~ucc[0]) | (s[F] & fl2 & ucc[0]) | (go_req & cf_r) | (s[W] & ~(sent[3] & accept));
+      s[S1] <= wr_done & ~ucc[0];
       s[S2] <= s[S1];                                              // (one clock for the dirty compare of a store of the last moment)
       s[T]  <= s[S2];
-      s[W1] <= s[T];
+      s[W1] <= s[T] | (wr_done & ucc[0]);                              // (an uncached read writes ONE word into the array (its own): no tag compare, no tag write: the token comes 10 clocks sooner)
       s[W2] <= s[W1] & ~st_hit_line; s[W3] <= s[W2] & ~st_hit_line; s[W4] <= s[W3] & ~st_hit_line; s[W5] <= s[W4] & ~st_hit_line;
       if (s[W]) begin
         if (f_dwe) wv_q <= 1'b0;
@@ -94,9 +96,9 @@ module bu2_dfill (
   always_ff @(posedge clk) begin
     if (s[I]) begin
       ep_r <= ep_in;
-      inv_r <= miss_inv; uc_r <= miss_uc; uw <= miss_addr[4:2]; ltop <= miss_addr[31:29]; lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; wp <= miss_uc ? miss_addr[4:2] : 3'd0;
-      rp <= 3'd0; sent <= 4'd0; rcv <= 4'd0; av <= 4'd0; av_nz <= 1'b0; nwr <= 4'd0; nv1 <= 4'd0; nv2 <= 4'd0; cf_r <= ~miss_inv & ~miss_uc;
-      if (ext_acc) begin inv_r <= 1'b1; uc_r <= 1'b0; lidx <= ext_all ? 9'd0 : ext_idx; cf_r <= 1'b0; end
+      inv_r <= miss_inv; uc_r <= miss_uc; ucc <= {4{miss_uc}}; uw <= miss_addr[4:2]; ltop <= miss_addr[31:29]; lidx <= miss_addr[13:5]; ltag <= miss_addr[28:14]; wp <= miss_uc ? miss_addr[4:2] : 3'd0;
+      rp <= miss_uc ? miss_addr[4:2] : 3'd0; sent <= miss_uc ? 4'd7 : 4'd0; rcv <= 4'd0; av <= 4'd0; av_nz <= 1'b0; nwr <= 4'd0; nv1 <= 4'd0; nv2 <= 4'd0; cf_r <= ~miss_inv & ~miss_uc;
+      if (ext_acc) begin inv_r <= 1'b1; uc_r <= 1'b0; ucc <= 4'b0; lidx <= ext_all ? 9'd0 : ext_idx; cf_r <= 1'b0; end
     end else begin
       if (s[SW]) lidx <= lidx + 9'd1;
       if (fv2) begin wp <= wp + 3'd1; rcv <= rcv + 4'd1; end
@@ -105,7 +107,7 @@ module bu2_dfill (
       if (fwq & s[W]) nwr <= nwr + 4'd1;
       nv1 <= nwr; nv2 <= nv1;
     end
-    if (s[W] && wgo) begin wd_q <= rd; wa_q <= {lidx, sent[2:0]}; end
+    if (s[W] && wgo) begin wd_q <= rd; wa_q <= {lidx, ucc[1] ? uw : sent[2:0]}; end
     ep_ok <= (ep_in == ep_r);
     fl_act <= cf_r & ~s[I] & ~dirty & ~st_hit_line & ep_ok;
   end

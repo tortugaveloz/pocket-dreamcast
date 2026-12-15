@@ -329,11 +329,22 @@ for r, c in PART: o.append('      %s <= %s;' % (r, orl(c)))
 o.append('    end')
 o.append('  end')
 o.append('  // ---- stage B: group flags = OR of the partials')
+o.append("  // the decoder's own copy of FPSCR.SZ (docs/soc-cpu200.md 13.7): FSCHG toggles it when it passes the P -> B edge, so the instructions behind it are decoded with the new SZ without a refetch;")
+o.append("  // after every flush it follows the architectural SZ (fsz: the commit of FSCHG at M4 is older than any flush it can meet) until the first instruction is decoded; b_sz = the SZ the instruction in stage B was decoded with")
+o.append("  logic dsz, dsz_sync, b_sz;")
+o.append("  always_ff @(posedge clk) begin")
+o.append("    if (rst | flush) begin dsz <= fsz; dsz_sync <= 1'b1; end")
+o.append("    else begin")
+o.append("      if (dsz_sync) dsz <= fsz;")
+o.append("      if (adv_b & p_v) begin dsz_sync <= 1'b0; if (p_ir == 16'hF3FD) dsz <= ~dsz; end")
+o.append("    end")
+o.append("  end")
 o.append('  logic [4:0] b_spa, b_spb, b_spc, b_spw; logic b_seqc; (* dont_merge, preserve *) logic [4:0] b_sa, b_sb, b_sc, b_sa1, b_sb1, b_sc1; logic b_v, b_unk, b_pneq; logic [15:0] b_ir; logic [31:0] b_pc4, b_rel;')
 o.append('  always_ff @(posedge clk) begin')
 o.append("    if (rst | flush) b_v <= 1'b0; else if (adv_b) b_v <= p_v;")
 o.append('    if (adv_b) begin')
 o.append("      b_pneq <= (p_ir[11:8] == p_ir[7:4]); b_ir <= p_ir; b_pc4 <= p_pc4; b_rel <= p_rel; b_unk <= 1'b0;")
+o.append("      b_sz <= dsz;")
 for t, regs in ORB: o.append('      %s <= %s;' % (t, ' | '.join(regs)))
 GR = {t: '(' + ' | '.join(regs) + ')' for t, regs in ORB}
 GP = {t: regs for t, regs in ORB}
@@ -356,7 +367,7 @@ def dist(t, field):      # (OR of partials) & field, as an OR of (partial & fiel
 def physp(hi, lo): return "{p_ir[%d], ~p_ir[%d] & ~rbk, p_ir[%d:%d]}" % (hi, hi, hi-1, lo)
 FQ_SZ1 = ('fst', 'fld', 'fldr0')      # the FP instructions with micro-ops 2 .. N only when SZ = 1
 _fq_always = ' | '.join(GR['g_fq_' + q] for q in FPQ if q not in FQ_SZ1) if (maxstep >= 23 and not NOFSEQ) else "1'b0"
-_fq_sz = '((%s) & fsz)' % ' | '.join(GR['g_fq_' + q] for q in FQ_SZ1) if (maxstep >= 23 and not NOFSEQ) else "1'b0"
+_fq_sz = '((%s) & dsz)' % ' | '.join(GR['g_fq_' + q] for q in FQ_SZ1) if (maxstep >= 23 and not NOFSEQ) else "1'b0"
 o.append("      b_seqc <= p_v & ((%s & ~(%s & (p_ir[11:8] == p_ir[7:4]))) | %s | %s | %s | %s);       // the instruction needs a second micro-op (registered here: no cone behind the group flags in stage C)" % (GR['g_mod'], GR['g_ldsame'], GR['g_ps'], GR['g_rmw'], _fq_always, _fq_sz))
 o.append("      // the three source indices, resolved at this edge (from the registered partial ORs): the hazard compares of stage C are plain 5-bit compares")
 
@@ -393,7 +404,7 @@ def SZOP(src, dep=1): return U(ub=1, rb=src, wt=1, xc=['lt1', 'lt3'], ts=[21, 19
 FPSEQ['ldsl'] = {z: [KD(), ADDP("fpn", 4)] for z in (0, 1)}
 FPSEQ['ldslf'] = {z: [KD(), SZOP("5'd28"), dict(ADDP("fpn", 4), ts=[18])] for z in (0, 1)}
 FPSEQ['ldsf'] = {z: [dict(SZOP("fpn"), ts=[21, 19, 18])] for z in (0, 1)}       # LDS Rm,FPSCR serializes like FSCHG (class 18): the instructions behind it were decoded with the old SZ (an FMOV right behind it moved 8 bytes instead of 4: docs/soc-cpu200.md 4.3)
-FPSEQ['fsch'] = {z: [U(wt=1, ts=[22, 18, 19])] for z in (0, 1)}
+FPSEQ['fsch'] = {z: [U(wt=1, ts=[22, 19])] for z in (0, 1)}       # (no serialization since docs/soc-cpu200.md 13.7: the decoder tracks SZ itself, dsz)
 FPSEQ['stsl'] = {z: [U(st=1, ua=1, ra="fpn", uc=1, rc="5'd28", sz=2, bimm=1, imm="32'hFFFFFFFC", xc=['add', 'bimm'], dep=1), ADDP("fpn", -4)] for z in (0, 1)}
 def CHK(dep=1): return U(ua=1, ra="5'd28", bimm=1, imm="32'd0", xc=['bimm', 'fpc'], dep=dep)       # faults (FPU exception) when bit 1 of 28 is set
 def TST28(dep=1): return U(ua=1, ra="5'd28", bimm=1, imm="32'd1", xc=['bimm'], wt=1, ts=[10], dep=dep)
@@ -530,7 +541,7 @@ o.append("    u_ra  <= b_sa;")
 o.append("    u_rb  <= b_sb;")
 o.append("    u_w0i <= ({5{g_wn}} & pn) | ({5{g_w00}} & {1'b0, ~rbk, 3'b000}) | ({5{g_wB}} & {2'b00, rbk, b_ir[6:4]}) | b_spw;")
 o.append("    u_late <= g_late; u_bimm <= g_bimm; u_rt <= g_rt; u_rq <= g_rq;")
-IMM_EXPR = """({32{g_isx8}} & {{24{b_ir[7]}}, b_ir[7:0]}) | ({32{g_izx8}} & {24'd0, b_ir[7:0]}) | ({32{g_im1}} & 32'hFFFFFFFF) | ({32{g_id1}} & {28'd0, b_ir[3:0]}) | ({32{g_id2}} & {27'd0, b_ir[3:0], 1'b0}) | ({32{g_id4}} & {26'd0, b_ir[3:0], 2'b00}) | ({32{g_in1}} & 32'hFFFFFFFF) | ({32{g_in2}} & 32'hFFFFFFFE) | ({32{g_in4}} & 32'hFFFFFFFC) | ({32{g_iz2}} & {23'd0, b_ir[7:0], 1'b0}) | ({32{g_iz4}} & {22'd0, b_ir[7:0], 2'b00}) | ({32{g_ic80}} & 32'h80) | ({32{g_issr}} & 32'h700083F3) | ({32{g_fpa}} & {14'h38FC, b_ir[15:0], 2'b00}) | ({32{g_infp}} & {29'h1FFFFFFF, ~fsz, 2'b00})"""
+IMM_EXPR = """({32{g_isx8}} & {{24{b_ir[7]}}, b_ir[7:0]}) | ({32{g_izx8}} & {24'd0, b_ir[7:0]}) | ({32{g_im1}} & 32'hFFFFFFFF) | ({32{g_id1}} & {28'd0, b_ir[3:0]}) | ({32{g_id2}} & {27'd0, b_ir[3:0], 1'b0}) | ({32{g_id4}} & {26'd0, b_ir[3:0], 2'b00}) | ({32{g_in1}} & 32'hFFFFFFFF) | ({32{g_in2}} & 32'hFFFFFFFE) | ({32{g_in4}} & 32'hFFFFFFFC) | ({32{g_iz2}} & {23'd0, b_ir[7:0], 1'b0}) | ({32{g_iz4}} & {22'd0, b_ir[7:0], 2'b00}) | ({32{g_ic80}} & 32'h80) | ({32{g_issr}} & 32'h700083F3) | ({32{g_fpa}} & {14'h38FC, b_ir[15:0], 2'b00}) | ({32{g_infp}} & {29'h1FFFFFFF, ~b_sz, 2'b00})"""
 o.append("    u_imm <= b_imm; u_simm <= g_prw ? b_pc4 : (g_rmw | g_mpre) ? b_imm : (32'd1 << {g_sz2, g_sz1}); u_sxc <= g_rmw ? ((g_rmand ? (1 << bu2_pkg::XC_LT3) : 0) | (g_rmor ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2) | (1 << bu2_pkg::XC_LT3)) : 0) | (g_rmxor ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT2)) : 0) | (1 << bu2_pkg::XC_BIMM)) : g_clr ? ((1 << bu2_pkg::XC_LT1) | (1 << bu2_pkg::XC_LT3) | (1 << bu2_pkg::XC_BIMM)) : g_dm ? (1 << bu2_pkg::XC_MULH) : ((1 << bu2_pkg::XC_ADD) | (1 << bu2_pkg::XC_BIMM));      // (u_simm: the immediate of the second micro-op, prepared a stage ahead)")
 o.append('    u_xc <= b_xc; u_ts <= b_ts;')
 o.append('    u_br <= g_br; u_bt <= g_brbt; u_bf <= g_brbf; u_dly <= g_brdly; u_wpr <= g_brwpr; u_ind <= g_brind; u_rts <= g_brrts; u_brf <= g_brbrf;')
@@ -598,7 +609,7 @@ def fp_patch(txt):
         nonlocal txt
         assert txt.count(old) >= 1, old
         txt = txt.replace(old, new, cnt)
-    fid_terms = [(b, '(g_fq_%s_2 & %s%s)' % (q, '' if z else '~', 'b_pneq_2' if q == 'mac' else 'fsz')) for (q, z), b in FPBASE.items()]      # (MAC: the table index is Rm == Rn)
+    fid_terms = [(b, '(g_fq_%s_2 & %s%s)' % (q, '' if z else '~', 'b_pneq_2' if q == 'mac' else 'b_sz')) for (q, z), b in FPBASE.items()]      # (MAC: the table index is Rm == Rn)
     fid_base = '{' + ', '.join('(' + ' | '.join(t for b, t in fid_terms if (b >> bit) & 1) + ')' if any((b >> bit) & 1 for b, t in fid_terms) else "1'b0" for bit in reversed(range(FPIDW))) + '}'
     decl = "  assign fs_fir = u_fir;\n  logic [15:0] u_fir; wire [4:0] fpn = {u_fir[11], ~u_fir[11] & ~rbk, u_fir[10:8]}, fpm = {u_fir[7], ~u_fir[7] & ~rbk, u_fir[6:4]};\n  logic u_fq; logic [%d:0] u_fid;\n" % (FPIDW - 1) + '\n'.join(fpseq_sv()) + "\n"
     rep("  logic u_mpre; wire seq_c = b_v_2 & b_seqc_2;", decl + "  logic u_mpre; wire seq_c = b_v_2 & b_seqc_2;")
@@ -610,7 +621,7 @@ def fp_patch(txt):
             "    end\n")
     rep("    else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction", fpb1 + "    else if (adv_c && u_seq) begin                 // step 2 of a pointer-modify instruction")
     rep("      u_seq <= seq_c; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= b_v_2 & g_rmw_2 & ~g_rmtst_2;",
-        "      u_seq <= seq_c; u_fq <= seq_c & g_fqany_2; u_fid <= %s; u_fir <= b_ir_2; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= (b_v_2 & g_rmw_2 & ~g_rmtst_2) | (b_v_2 & (g_fqn3_2 | (fsz & g_fqn3z_2)));" % fid_base)
+        "      u_seq <= seq_c; u_fq <= seq_c & g_fqany_2; u_fid <= %s; u_fir <= b_ir_2; u_sec <= 1'b0; u_ph <= 1'b0; u_more <= (b_v_2 & g_rmw_2 & ~g_rmtst_2) | (b_v_2 & (g_fqn3_2 | (b_sz & g_fqn3z_2)));" % fid_base)
     fpb2 = ("  always_ff @(posedge clk) if (adv_cd && u_seq && u_fq) begin\n"
             "    u_flt <= 1'b0; u_trap <= 1'b0; u_nsl <= 1'b0; u_fd <= 1'b0; u_w0i <= nx_w0i; u_st <= nx_ok & nx_st;\n"
             "  end else if (adv_cd && u_seq) begin\n")
