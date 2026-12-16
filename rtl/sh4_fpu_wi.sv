@@ -81,11 +81,14 @@ module sh4_fpu_wi #(
   import "DPI-C" function int unsigned wi_cmp(input int unsigned gt, input int unsigned a, input int unsigned b);
 
   // ---------------------------------------------------------------- parameters (plusargs)
-  int p_q, p_fma, p_cmp, p_ipr, p_trv, p_trvg, p_div, p_sqrt, p_srra, p_misc, p_divocc, p_ipr_occ, p_trv_occ;
+  int p_mul, p_add, p_flt, p_ld, p_q, p_fma, p_cmp, p_ipr, p_trv, p_trvg, p_div, p_sqrt, p_srra, p_misc, p_divocc, p_ipr_occ, p_trv_occ;
   int p_xipr, p_xtrv, p_xdiv, p_xfpul, p_xpr, p_ovpass, p_fwd, p_wp1, p_ldq, p_xmisc;
   initial begin
     if (!$value$plusargs("wi_q=%d", p_q)) p_q = 3;
     if (!$value$plusargs("wi_fma=%d", p_fma)) p_fma = 9;
+    if (!$value$plusargs("wi_flt=%d", p_flt)) p_flt = p_fma;
+    if (!$value$plusargs("wi_mul=%d", p_mul)) p_mul = p_fma;
+    if (!$value$plusargs("wi_add=%d", p_add)) p_add = p_fma;
     if (!$value$plusargs("wi_cmp=%d", p_cmp)) p_cmp = 2;
     if (!$value$plusargs("wi_ipr=%d", p_ipr)) p_ipr = 23;
     if (!$value$plusargs("wi_trv=%d", p_trv)) p_trv = 23;
@@ -108,7 +111,7 @@ module sh4_fpu_wi #(
     if (!$value$plusargs("wi_wp1=%d", p_wp1)) p_wp1 = 1;
     if (!$value$plusargs("wi_ldq=%d", p_ldq)) p_ldq = 0;
     if (IDEAL) begin
-      p_q = 2; p_fma = 2; p_cmp = 2; p_ipr = 2; p_trv = 2; p_trvg = 1; p_div = 2; p_sqrt = 2; p_srra = 2; p_misc = 2; p_divocc = 1; p_ipr_occ = 1; p_trv_occ = 1;
+      p_q = 2; p_fma = 2; p_flt = 2; p_mul = 2; p_add = 2; p_cmp = 2; p_ipr = 2; p_trv = 2; p_trvg = 1; p_div = 2; p_sqrt = 2; p_srra = 2; p_misc = 2; p_divocc = 1; p_ipr_occ = 1; p_trv_occ = 1;
       p_xipr = 0; p_xtrv = 0; p_xdiv = 0; p_xfpul = 0; p_xpr = 0; p_xmisc = 0; p_wp1 = 0; p_fwd = 0;
     end
   end
@@ -167,6 +170,7 @@ module sh4_fpu_wi #(
   logic [5:0]  tpn;                                // T writes ahead
   always_comb begin
     pm = pend_ld; pu = 1'b0; tpn = 6'd0;
+    if ((p_fwd != 0) && ldw_v) pm[ldw_i] = 1'b0;                  // (forwarding: a reader may issue in the cycle the load data lands: cur[] has it)
     for (int k = 0; k < N; k++) if (e_v[k] & ~((p_fwd != 0) & (e_cnt[k] == 6'd0))) begin
       if (e_kind[k] == 2'd0) pm[e_idx[k]] = 1'b1;
       else if (e_kind[k] == 2'd1) pu = 1'b1;
@@ -217,7 +221,10 @@ module sh4_fpu_wi #(
     l_first = p_fma; l_n = 1; l_gap = 1;
     case (i_fop)
       F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS: l_first = p_q;
-      F_ADD, F_SUB, F_MUL, F_MAC, F_FLOAT, F_FTRC: l_first = p_fma;
+      F_ADD, F_SUB: l_first = p_add;
+      F_MUL: l_first = p_mul;
+      F_MAC: l_first = p_fma;
+      F_FLOAT, F_FTRC: l_first = p_flt;
       F_CMPEQ, F_CMPGT: l_first = p_cmp;
       F_IPR: l_first = p_ipr;
       F_TRV: begin l_first = p_trv; l_n = 4; l_gap = p_trvg; end
