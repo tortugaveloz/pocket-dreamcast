@@ -692,6 +692,29 @@ module sh4_core
                .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
                .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
                .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
+`ifdef WI_SHADOW
+    // the what-if FPU as a checker: it sees the issue stream of the real FPU (its own hazard output is ignored) and computes every result at once;
+    // every write of the real FPU into an FPR / FPUL is compared with it (docs/fps15.md)
+    logic wis_hz; logic [3:0] wis_dbg; logic [31:0] wis_st, wis_fpul, wis_fpscr; logic wis_busy, wis_tpend, wis_twe, wis_tval, wis_ser, wis_exc, wis_pser; logic [31:0] wis_excpc; logic [10:0] wis_dbgf; logic [87:0] wis_xf;
+    sh4_fpu_wi #(.FIPR_SER(FIPR_SER)) wis (.i_fop(ib0.u.fop), .clk(clk), .rst(rst_any), .flush(x_start | rp_v),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(wis_pser),
+               .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
+               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(wis_hz), .dbg_hz(wis_dbg), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
+               .st_data(wis_st), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
+               .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(wis_fpul), .fpscr_o(wis_fpscr),
+               .busy(wis_busy), .tpend(wis_tpend), .t_we(wis_twe), .t_val(wis_tval), .ser_needed(wis_ser),
+               .exc_v(wis_exc), .exc_pc(wis_excpc), .exc_ack(1'b0), .dbg_f(wis_dbgf), .dbg_xf(wis_xf));
+    logic [31:0] fpul_prev; logic [63:0] shn;
+    always @(posedge clk) if (!rst_any) begin
+      shn <= shn + 1;
+      if (fpu.we && !fpu.ldw_v) begin
+        if (fpu.wd !== wis.fpr[fpu.wi] && !(fpu.wd[30:0] == 31'h7fbfffff && wis.fpr[fpu.wi][30:0] == 31'h7fbfffff))
+          $display("SHADOW MISMATCH t=%0t r%0d real=%h wi=%h last op %0d q0=%h q1=%h q2=%h q3=%h", $time, fpu.wi, fpu.wd, wis.fpr[fpu.wi], wis.sh_fop[fpu.wi], wis.sh_q0[fpu.wi], wis.sh_q1[fpu.wi], wis.sh_q2[fpu.wi], wis.sh_q3[fpu.wi]);
+      end
+      fpul_prev <= fpul_o;
+      if (fpul_o !== fpul_prev && fpul_o !== wis_fpul) $display("SHADOW FPUL MISMATCH t=%0t real=%h wi=%h", $time, fpul_o, wis_fpul);
+    end
+`endif
   end else begin : g_nofpu
     assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0; assign fpu_hz = 1'b0; assign fpu_pser = 1'b0; assign fpu_dbg_hz = 4'd0;
     assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;

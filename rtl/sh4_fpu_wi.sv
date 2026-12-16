@@ -279,6 +279,10 @@ module sh4_fpu_wi #(
 
   // the computation (clocked: once per issue)
   logic [N-1:0] al_used;
+`ifdef WI_SHADOW
+  logic [4:0] sh_fop [32]; logic [31:0] sh_q0 [32], sh_q1 [32], sh_q2 [32], sh_q3 [32]; logic [31:0] sh_pc [32]; logic [4:0] sh_fop_u; logic [31:0] sh_q1_u, sh_q0_u;
+  logic [4:0] i_fn_q;
+`endif
   always_ff @(posedge clk) begin
     if (rst) begin
       fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01; fpul <= 32'd0;
@@ -333,6 +337,9 @@ module sh4_fpu_wi #(
         logic [31:0] r32; logic [63:0] r64; int w; int cnt0; logic [4:0] pn, pm1; logic [3:0] used;
         pn = i_phn; w = (l_first - 1 < 1) ? 1 : (l_first - 1);
         // compute and allocate
+`ifdef WI_SHADOW
+        for (int r2 = 0; r2 < 32; r2++) begin sh_fop[r2] <= i_fop; sh_q0[r2] <= q0; sh_q1[r2] <= q1; sh_q2[r2] <= q2; sh_q3[r2] <= q3; end
+`endif
         case (i_fop)
           F_ADD, F_SUB, F_MUL, F_MAC, F_DIV, F_SQRT, F_SRRA, F_FLOAT, F_FTRC, F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS: begin
             if (i_dbl) begin

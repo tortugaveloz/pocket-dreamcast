@@ -55,10 +55,18 @@ uint32_t wi_dot(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b0,
     fesetround(FE_TONEAREST);
     return o;
 }
-// FSCA: angle in 1/65536 turns; sel 0 sin, 1 cos
+// FSCA: the algorithm of rtl/sh4_fpu_trig.sv (table of the quarter turn in 256 steps + a third-order step on the FMA unit; the tables as tools/gen_trig_rom.py)
 uint32_t wi_sca(uint32_t ang, uint32_t sel) {
-    double x = (double)(ang & 0xffff) * 2.0 * M_PI / 65536.0;
-    return outz((float)(sel ? cos(x) : sin(x)));
+    const double K = 2.0 * M_PI / 65536.0;
+    uint32_t qd = (ang >> 14) & 3, r = ang & 0x3fff, i = r >> 6, j = r & 63;
+    float sa = (float)sin(i * 64 * K), ca = (float)cos(i * 64 * K), sa6 = (float)(sin(i * 64 * K) / 6), nca6 = (float)(-cos(i * 64 * K) / 6), h = (float)(j * K);
+    auto nh = [](float x) { return x == 0 ? 0.0f : -x / 2; };
+    volatile float u = fmaf(h, nca6, nh(sa)), u2 = fmaf(h, sa6, nh(ca));
+    volatile float v = fmaf(h, u, ca), v2 = fmaf(h, u2, -sa);
+    float S = fmaf(h, v, sa), C = fmaf(h, v2, ca);
+    float os, oc;
+    switch (qd) { case 0: os = S; oc = C; break; case 1: os = C; oc = -S; break; case 2: os = -S; oc = -C; break; default: os = -C; oc = S; }
+    return f2u(sel ? oc : os);
 }
 static float d2s(uint64_t d, uint32_t rm) { double x; memcpy(&x, &d, 8); rmode(rm); volatile float f = (float)x; return f; }
 static uint64_t s2d(float f) { double x = f; uint64_t d; memcpy(&d, &x, 8); return d; }
