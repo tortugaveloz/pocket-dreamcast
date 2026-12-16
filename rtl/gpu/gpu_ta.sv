@@ -291,25 +291,25 @@ module gpu_ta import gpu_ta_pkg::*; #(
             default: f2i_sh = 25'd0;
         endcase
     endfunction
-    function automatic logic [7:0] mb(input logic [7:0] b, input logic [8:0] i);
-        logic [16:0] pr;
-        pr = 17'(b) * 17'(i) + 17'd128;
-        mb = pr[15:8];
-    endfunction
+    logic [16:0] cvp [3];                       // the three products b * i, registered (they come out of DSP blocks)
+    logic [31:0] cvp_f;                         // the face colour with them
+    logic        cvp_v, cvp_o;
     wire         cv_en = c_vtx && !c_sv && g_ct[1] && list_open && opb_n != 6'd0;
     wire         cv_hit6 = cv_en && cw == 3'd6 && widx == 4'd6;
     wire         cv_hit7 = cv_en && g_tex && g_off && widx == 4'd7;
     wire  [31:0] cv_face = cv1_o ? fo_reg : fb_reg;
     wire         cv_we = cvq_n != 2'd0 && !sr_we && !in_we;
-    wire         cv_busy = cv0_v || cvb_v || cv1_v || cv2_v || cvq_n != 2'd0;
+    wire         cv_busy = cv0_v || cvb_v || cv1_v || cvp_v || cv2_v || cvq_n != 2'd0;
     always_ff @(posedge clk) begin
         cv0_v <= in_v && (cv_hit6 || cv_hit7); cv0_o <= cv_hit7; cv0_w <= wword;       // (the word registered first: the shifter is not behind the input FIFO's output)
         cvb_v <= cv0_v; cvb_o <= cv0_o; cvb_t <= f2i_sh(cv0_w);
         cvb_k <= (cv0_w[30:23] == 8'd0 || cv0_w[31]) ? 2'd2 : (cv0_w[30:23] >= 8'd127) ? 2'd1 : 2'd0;
         cv1_v <= cvb_v; cv1_o <= cvb_o;
         cv1_i <= cvb_k == 2'd2 ? 9'd0 : cvb_k == 2'd1 ? 9'd256 : 9'((cvb_t + 25'd1) >> 1);
-        cv2_v <= cv1_v; cv2_o <= cv1_o;
-        cv2_d <= {cv_face[31:24], mb(cv_face[23:16], cv1_i), mb(cv_face[15:8], cv1_i), mb(cv_face[7:0], cv1_i)};
+        cvp_v <= cv1_v; cvp_o <= cv1_o; cvp_f <= cv_face;
+        cvp[0] <= 17'(cv_face[7:0]) * 17'(cv1_i); cvp[1] <= 17'(cv_face[15:8]) * 17'(cv1_i); cvp[2] <= 17'(cv_face[23:16]) * 17'(cv1_i);
+        cv2_v <= cvp_v; cv2_o <= cvp_o;
+        cv2_d <= {cvp_f[31:24], 8'((cvp[2] + 17'd128) >> 8), 8'((cvp[1] + 17'd128) >> 8), 8'((cvp[0] + 17'd128) >> 8)};
         // the queue of the packed colours waiting for the write port (at most two: the base's and the offset's)
         if (cv_we) begin
             if (cv2_v) begin
@@ -321,7 +321,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
         end else if (cv2_v) begin
             cvq_d[cvq_n[0]] <= cv2_d; cvq_o[cvq_n[0]] <= cv2_o; cvq_n <= cvq_n + 2'd1;
         end
-        if (rst || list_init || list_cont) begin cv0_v <= 1'b0; cvb_v <= 1'b0; cv1_v <= 1'b0; cv2_v <= 1'b0; cvq_n <= 2'd0; end
+        if (rst || list_init || list_cont) begin cv0_v <= 1'b0; cvb_v <= 1'b0; cv1_v <= 1'b0; cvp_v <= 1'b0; cv2_v <= 1'b0; cvq_n <= 2'd0; end
     end
     wire         ram_we = sr_we || in_we || cv_we;
     wire  [6:0]  ram_wa = sr_we ? sr_wa : in_we ? in_wa : {2'b00, vslot, cvq_o[0] ? 3'(F_OFF) : 3'(F_BASE)};
@@ -984,7 +984,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
             4'd12: pneed = 5'd12; 4'd13: pneed = 5'd16; default: pneed = 5'd9;
         endcase
     endfunction
-    always_comb pg_ok = pk_done || wn >= pneed(todo_i);
+    // one flag a program, registered (a clock behind the words: safe; the new packet's first beat sets wn a clock before its M_GO): the next program's choice is one mux by todo_i, not a compare behind it
+    logic [14:0] okv_q;
+    always_ff @(posedge clk) for (int k = 0; k < 15; k++) okv_q[k] <= pk_done || wn >= pneed(4'(k));
+    always_comb pg_ok = okv_q[todo_i];
 `else
     always_comb pg_ok = 1'b1;
 `endif
