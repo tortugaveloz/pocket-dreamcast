@@ -1,22 +1,19 @@
-// dc_cpu2x: the 200 MHz SH-4 (bu2_top, rtl/bu2) behind a synchronous 2:1 clock crossing, with the port list of sh4_top on the 100 MHz side (docs/soc-cpu200.md).
+// dc_cpu2x: the incremental SH-4 (bu2_top, rtl/bu2) on its own clock `clk2` behind an ASYNCHRONOUS crossing to the SoC's clock `clk`, with the port list of sh4_top on the clk side
+// (docs/soc200.md section 10).
 //
 //   clk   100 MHz, the SoC's clock
-//   clk2  200 MHz, the CPU's clock: the SAME PLL, one VCO, the rising edges of clk are rising edges of clk2 (a clk2 edge every 5 ns, every second one coincides with a clk edge).
+//   clk2  the CPU's clock, 150 - 167 MHz: another output of the same PLL, but the crossing does not use that: no phase, no ratio, only dual-clock FIFOs with gray pointers and toggle handshakes
 //
-// Time is split into cycles of clk2.  An "aligned" edge E0 / E2 / ... is a clk2 edge that is also a clk edge, the edge in between E1 / E3 / ... is the "mid" edge.
-// `alq` (clk2 domain) is 1 during the cycle that ENDS at an aligned edge ([E1,E2)) and 0 during the cycle that ends at a mid edge ([E0,E1)).  It is formed from a toggle flop
-// of the 100 MHz domain (p100) and its copy in the 200 MHz domain (s_p): after the toggle at E0 the first differs from the second until E1.  That is the only phase information
-// the crossing needs, and it is derived from the clocks themselves (there is no phase counter that could be wrong after a reset).
-//
-// Every channel is a plain register-to-register hop; the STA sees both clocks as related (one PLL) and checks every hop against the 5 ns of the closest edge pair:
-//   * 100 -> 200 : direct hops of registers of the 100 MHz domain into registers of the 200 MHz domain (irq_*, nmi, oc_inv, the read answers): 5 ns paths, no exception.  The answer
-//     (rd_valid) is sampled at the MID edge only (a 100 MHz register is stable for two clk2 edges: the valid flag of two consecutive beats must not be seen as one), so rd_valid is a
-//     one clk2 pulse and a beat comes at most every second CPU clock (bu2_top needs that: its 64 -> 32 bit splitting).
-//   * 200 -> 100 : the read and the write request are held in register stages (x2o_*) that are loaded at ALIGNED edges only (rdr / wrr are 1 only in the cycle before an aligned edge,
-//     when the stage is empty or dc_top takes its content at that edge), so dc_top sees them for a whole 100 MHz cycle: multicycle path 2 counted from the launch edge (10 ns,
-//     core_constraints.sdc); one beat every 100 MHz cycle, the rate dc_top takes them.  The CPU's rd_ready / wr_ready are rdr / wrr (the stage accepted the request).
-//   * order: dc_top takes a read only when no write is queued and `wr_req` (= x2o_wv) is 0, so a read the CPU issues behind its writes (bu2_top: `dd_ok`, the write has left the
-//     CPU's stages = it is in x2o_w*) is taken after them, as with the 100 MHz CPU.
+//   * requests (clk2 -> clk): ONE in-order FIFO of read and write requests (u_rq).  A word is {write, burst, pick, last, be, addr, data}; a read puts its address in `addr`.  Program order
+//     is the FIFO's order, so a read that the CPU issues behind its writes (bu2_top: `dd_ok`, the write has left the CPU = it is in the FIFO) is taken by dc_top after them.  If a read and a
+//     write are presented in the same clk2 cycle the write goes first (dc_top's rule: a read is taken only when no write is at its port).  The CPU's wr_ready is the FIFO's not-full register;
+//     rd_ready is the same and "no write request this cycle".  On the clk side the FIFO's output is a register stage (o_*): dc_top's rd_req / wr_req come from registers.
+//   * answers (clk -> clk2): a FIFO (u_ra) of {last, data} written with every rd_valid beat (no flow control: the CPU has one read outstanding and the FIFO holds 32 beats); the clk2 side
+//     hands the beats to bu2_top as a one-cycle rd_valid pulse with at least one idle cycle between two pulses (bu2_top's 64 -> 32 bit split takes a beat every second clock).
+//   * interrupts: {nmi, irq_req, irq_lvl, irq_code} cross as ONE bus (a coherent value): the clk side holds a copy (ib_tx) that changes only after a toggle (ib_t) has gone over, at most every
+//     8 clk cycles; the clk2 side takes the copy when it sees the toggle through two flip-flops.  oc_inv (a one-cycle pulse) is a toggle too; `sleeping` and the resets are two-flop synchronisers.
+//   Latency (clk2 -> clk about 2.5 clk cycles, clk -> clk2 about 2.5 clk2 cycles) is what the gray pointers cost: two flip-flops of the destination clock and the pointer compare.
+//   SDC (pocket/target/core_constraints.sdc): the gray pointer hops and the toggles are max-delay paths without hold check, the bus copy ib_tx and the synchronisers are false paths.
 module dc_cpu2x #(
     parameter bit FPU      = 1'b1,
     parameter bit FIPR_SER = 1'b1,
@@ -52,22 +49,33 @@ module dc_cpu2x #(
     output logic [1:0]  ret_n,                     // observation (simulation with BU2_DBG): the instructions retired in the last two CPU clocks and the last retired pc
     output logic [31:0] dbg_pc
 );
-    // ================================================================================== phase
-    logic p100;                                   // toggles every clk edge
-    always_ff @(posedge clk) p100 <= ~p100;
-    logic s_p, alq;                               // clk2 domain
-    always_ff @(posedge clk2) begin s_p <= p100; alq <= p100 ^ s_p; end
-    wire  nxa = p100 ^ s_p;                       // (the cycle that is running now is the one before the coming aligned edge's cycle: alq is its copy a clk2 later)
-
-    // ================================================================================== the CPU's inputs (clk2 domain)
-    logic [1:0] rn_s, mn_s;
-    logic       irq_q, nmi_q, oc_s, oc_p, oc_f; logic [3:0] lvl_q; logic [11:0] code_q;
-    always_ff @(posedge clk2) begin
-        rn_s <= {rn_s[0], rst_n}; mn_s <= {mn_s[0], man_rst_n};
-        irq_q <= irq_req; lvl_q <= irq_lvl; code_q <= irq_code; nmi_q <= nmi_req;
-        oc_s <= oc_inv; oc_p <= oc_s; oc_f <= oc_s & ~oc_p;            // (oc_inv is a clk pulse: it is seen on two clk2 edges; the CPU flips its cache epoch on EVERY clk2 cycle it is high)
-    end
+    // ================================================================================== resets (clk2 domain)
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *) logic [1:0] rn_s, mn_s;
+    always_ff @(posedge clk2) begin rn_s <= {rn_s[0], rst_n}; mn_s <= {mn_s[0], man_rst_n}; end
     wire rst2 = ~rn_s[1];
+    wire rstc = ~rst_n;
+
+    // ================================================================================== interrupts and oc_inv: clk -> clk2
+    logic [17:0] ib_tx;                           // {nmi, req, lvl, code}: the copy, changes only behind a toggle
+    logic        ib_t; logic [2:0] ib_w;
+    wire  [17:0] ib_now = {nmi_req, irq_req, irq_lvl, irq_code};
+    logic        oc_t;
+    always_ff @(posedge clk) begin
+        if (rstc) begin ib_tx <= '0; ib_t <= 1'b0; ib_w <= 3'd0; oc_t <= 1'b0; end
+        else begin
+            if (ib_w != 3'd0) ib_w <= ib_w - 3'd1;
+            else if (ib_now != ib_tx) begin ib_tx <= ib_now; ib_t <= ~ib_t; ib_w <= 3'd7; end
+            if (oc_inv) oc_t <= ~oc_t;
+        end
+    end
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *) logic [2:0] ib_s, oc_s;                       // clk2: two synchronising flip-flops and the previous value
+    logic       irq_q, nmi_q, oc_f; logic [3:0] lvl_q; logic [11:0] code_q;
+    always_ff @(posedge clk2) begin
+        ib_s <= {ib_s[1:0], ib_t}; oc_s <= {oc_s[1:0], oc_t};
+        oc_f <= oc_s[2] ^ oc_s[1];                // (a one-cycle pulse: the CPU flips its cache epoch on EVERY cycle it is high)
+        if (rst2) begin irq_q <= 1'b0; nmi_q <= 1'b0; lvl_q <= '0; code_q <= '0; end
+        else if (ib_s[2] ^ ib_s[1]) {nmi_q, irq_q, lvl_q, code_q} <= ib_tx;
+    end
 
     // ================================================================================== the CPU
     logic        c_rd_req, c_rd_burst, c_rd_pick, c_sleeping;
@@ -95,44 +103,60 @@ module dc_cpu2x #(
         .wr_req(c_wr_req), .wr_addr(c_wr_addr), .wr_data(c_wr_data), .wr_be(c_wr_be), .wr_burst(c_wr_burst), .wr_last(c_wr_last), .wr_ready(c_wr_ready),
         .ret_n(c_ret_n), .dbg_pc(c_dbg_pc), .dbg_st(c_dbg_st), .trc_v(c_trc_v), .trc_pc(c_trc_pc));
 `endif
-    // (bu2_top's three read addresses / burst flags are one register each: the stage keeps one copy)
+    // (bu2_top's three read addresses / burst flags are one register each: the FIFO keeps one copy)
     assign irq_ack = 1'b0; assign irq_ack_nmi = 1'b0;            // (dc_top does not use them)
-    always_ff @(posedge clk) sleeping <= c_sleeping;
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *) logic [1:0] slp_s;
+    always_ff @(posedge clk) begin slp_s <= {slp_s[0], c_sleeping}; sleeping <= slp_s[1]; end
 
-    // ================================================================================== requests: clk2 -> clk through stages loaded at aligned edges (x2o_*)
-    // A stage is loaded only in the clk2 cycle that ends at an aligned edge (`rdr` / `wrr` are 1 only then), so its content is stable for a whole clk cycle and dc_top (clk) samples it
-    // at the next aligned edge: a 200 -> 100 path with 10 ns (multicycle path 2 counted from the launch edge, core_constraints.sdc).  `rdr` / `wrr` = the CPU's rd_ready / wr_ready:
-    // the stage is empty, or dc_top takes its content at the coming aligned edge (dc_top's rd_ready / wr_ready are flop-driven and stable from E0 to E2, so their value sampled at the
-    // mid edge E1 is the value at E2: a request that is in the stage is accepted at E2 exactly when `rd_req & rd_ready`, `wr_req & wr_ready` of dc_top say so).
-    logic rdr, wrr;
-    logic x2o_rv; logic [28:0] x2o_ra; logic x2o_rb, x2o_rp;
-    logic x2o_wv; logic [28:0] x2o_wa; logic [63:0] x2o_wd; logic [7:0] x2o_wbe; logic x2o_wb, x2o_wl;
-    always_ff @(posedge clk2) begin
-        rdr <= ~rst2 & nxa & (~x2o_rv | rd_ready);
-        wrr <= ~rst2 & nxa & (~x2o_wv | wr_ready);
-        if (rst2) begin x2o_rv <= 1'b0; x2o_wv <= 1'b0; end
-        else begin
-            if (rdr) x2o_rv <= c_rd_req;                         // (a request that was in the stage was taken at this aligned edge, or the stage was empty)
-            if (wrr) x2o_wv <= c_wr_req;
-        end
-        if (rdr) begin x2o_ra <= c_rd_addr; x2o_rb <= c_rd_burst; x2o_rp <= c_rd_pick; end
-        if (wrr) begin x2o_wa <= c_wr_addr; x2o_wd <= c_wr_data; x2o_wbe <= c_wr_be; x2o_wb <= c_wr_burst; x2o_wl <= c_wr_last; end
+    // ================================================================================== requests: clk2 -> clk, one in-order FIFO
+    // word = {wr, burst, pick, last, be[7:0], addr[28:0], data[63:0]}  (a read: wr 0, burst, pick, addr; the rest 0)
+    localparam int RQW = 1 + 1 + 1 + 1 + 8 + 29 + 64;
+    logic          rq_full;                       // clk2 domain register
+    wire           rq_pw = c_wr_req & ~rq_full;                      // a write goes in
+    wire           rq_pr = ~c_wr_req & c_rd_req & ~rq_full;          // a read goes in (when no write is presented)
+    wire  [RQW-1:0] rq_wd = c_wr_req ? {1'b1, c_wr_burst, 1'b0, c_wr_last, c_wr_be, c_wr_addr, c_wr_data}
+                                     : {1'b0, c_rd_burst, c_rd_pick, 1'b0, 8'd0, c_rd_addr, 64'd0};
+    logic          fo_v; logic [RQW-1:0] fo_d;                       // the FIFO's output (clk domain)
+    logic          fo_pop;
+    dc_xfifo #(.W(RQW), .AW(5)) u_rq (
+        .wclk(clk2), .wrst(rst2), .wr(rq_pw | rq_pr), .wd(rq_wd), .wfull(rq_full),
+        .rclk(clk), .rrst(rstc), .rv(fo_v), .rq(fo_d), .rpop(fo_pop));
+    assign c_wr_ready = ~rq_full;
+    assign c_rd_ready = ~rq_full & ~c_wr_req;
+
+    // the register stage towards dc_top
+    logic          o_v, o_w, o_b, o_p, o_l; logic [7:0] o_be; logic [28:0] o_a; logic [63:0] o_d;
+    wire           o_take = o_v & (o_w ? wr_ready : rd_ready);
+    wire           o_free = ~o_v | o_take;
+    assign fo_pop = fo_v & o_free;
+    always_ff @(posedge clk) begin
+        if (rstc) o_v <= 1'b0;
+        else if (o_free) o_v <= fo_v;
+        if (o_free & fo_v) {o_w, o_b, o_p, o_l, o_be, o_a, o_d} <= fo_d;
     end
-    assign c_rd_ready = rdr; assign c_wr_ready = wrr;
-    assign rd_req = x2o_rv; assign rd_addr = x2o_ra; assign rd_addr_d = x2o_ra; assign rd_addr_i = x2o_ra;
-    assign rd_burst = x2o_rb; assign rd_burst_d = x2o_rb; assign rd_burst_i = x2o_rb; assign rd_pick_d = x2o_rp;
-    assign wr_req = x2o_wv; assign wr_addr = x2o_wa; assign wr_data = x2o_wd; assign wr_be = x2o_wbe; assign wr_burst = x2o_wb; assign wr_last = x2o_wl;
+    assign rd_req = o_v & ~o_w; assign rd_addr = o_a; assign rd_addr_d = o_a; assign rd_addr_i = o_a;
+    assign rd_burst = o_b; assign rd_burst_d = o_b; assign rd_burst_i = o_b; assign rd_pick_d = o_p;
+    assign wr_req = o_v & o_w; assign wr_addr = o_a; assign wr_data = o_d; assign wr_be = o_be; assign wr_burst = o_b; assign wr_last = o_l;
 
-    // ================================================================================== read answer: clk -> clk2 (sampled at the mid edge)
-    logic rv, rl; logic [63:0] rdat;
-    always_ff @(posedge clk2) begin rv <= ~alq & rd_valid; rl <= rd_last; rdat <= rd_data; end
-    assign c_rd_valid = rv; assign c_rd_last = rl; assign c_rd_data = rdat;
+    // ================================================================================== read answers: clk -> clk2
+    logic          ra_v, ra_l; logic [64:0] ra_q; logic ra_pop;
+    wire           ra_full_unused;
+    dc_xfifo #(.W(65), .AW(5)) u_ra (
+        .wclk(clk), .wrst(rstc), .wr(rd_valid), .wd({rd_last, rd_data}), .wfull(ra_full_unused),
+        .rclk(clk2), .rrst(rst2), .rv(ra_v), .rq(ra_q), .rpop(ra_pop));
+    logic rvq; logic rl; logic [63:0] rdat;
+    assign ra_pop = ra_v & ~rvq;                                     // (a beat goes out at most every second clk2 cycle)
+    always_ff @(posedge clk2) begin
+        rvq <= ra_pop & ~rst2;
+        if (ra_pop) begin rl <= ra_q[64]; rdat <= ra_q[63:0]; end
+    end
+    assign c_rd_valid = rvq; assign c_rd_last = rl; assign c_rd_data = rdat;
 
-    // ================================================================================== observation (simulation: BU2_DBG gives bu2_top the retire trace)
+    // ================================================================================== observation (simulation: BU2_DBG gives bu2_top the retire trace; clk2 counters read by the clk side, no timing meaning)
 `ifdef BU2_DBG
-    logic u0, u1; logic [31:0] pc0, pcs;
-    always_ff @(posedge clk2) begin u0 <= c_ret_n[0]; u1 <= u0; if (c_ret_n[0]) pc0 <= c_dbg_pc; end      // (two successive CPU clocks per clk edge, none counted twice)
-    always_ff @(posedge clk) begin ret_n <= {1'b0, u0} + {1'b0, u1}; dbg_pc <= pc0; end
+    logic [1:0] rcnt, rcnt_p; logic [31:0] pc0;
+    always_ff @(posedge clk2) begin if (c_ret_n[0]) begin rcnt <= rcnt + 2'd1; pc0 <= c_dbg_pc; end end
+    always_ff @(posedge clk) begin rcnt_p <= rcnt; ret_n <= rcnt - rcnt_p; dbg_pc <= pc0; end
 `else
     assign ret_n = 2'd0; assign dbg_pc = 32'd0;
 `endif

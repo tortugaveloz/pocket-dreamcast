@@ -18,6 +18,7 @@
 #include "Vsnap_top_dc_sys__FBz1_Oz1_T12c_Vz2.h"
 #include "Vsnap_top_dc_top__pi1.h"
 #include "sdram_chip.h"
+#include "ck2.h"
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -104,11 +105,17 @@ int main(int argc, char **argv)
     FILE *rt_f = nullptr; uint64_t rt_from = arg(argc, argv, "+rtfrom=", 0), rt_to = arg(argc, argv, "+rtto=", 0); { std::string rtn = sarg(argc, argv, "+rtrace=", ""); if (!rtn.empty()) rt_f = fopen(rtn.c_str(), "wb"); }
     auto half = [&](int clk, int clkp) {                 // 5 ns: the delayed assignments of the chips' pads fall between the clock's edges
 #ifdef CPU200BU
-        m->clk = clk; m->clkp = clkp; m->clk2 = 1; m->eval();           // (clk2, the 200 MHz CPU clock: a rising edge with every edge of clk and one in the middle of each half: rises here, falls 2.5 ns later)
-        if (rt_f && cyc >= rt_from && cyc < rt_to) { auto *Tr = m->rootp->snap_top->u_sys->u_top; if (Tr->u_cpu__DOT__u_cpu__DOT__d_ret) { uint32_t rec[2] = {(uint32_t)(cyc * 2 + (clk ? 1 : 0)), (uint32_t)Tr->u_cpu__DOT__u_cpu__DOT__d_pc}; fwrite(rec, 4, 2, rt_f); } }   // +rtrace=<file> +rtfrom= +rtto=: every retired instruction of the 200 MHz CPU (clk2 index, pc)
-        { uint64_t mid = ctx->time() + 2500;
-          while (m->eventsPending() && m->nextTimeSlot() <= mid) { ctx->time(m->nextTimeSlot()); m->eval(); }
-          ctx->time(mid); m->clk2 = 0; m->eval(); }
+        // clk2, the CPU's clock (ck2.h: CK2_PN / CK2_PD ps a period, independent of clk's 10 ns): its edges inside this half; the one at the start goes with clk's edge
+        long T0 = (long)ctx->time(), T1 = T0 + 5000;
+        m->clk = clk; m->clkp = clkp;
+        { bool ch = false; while (ck2.t2() <= T0) { m->clk2 = (ck2.j2 & 1) ? 0 : 1; ck2.j2++; ch = true; } (void)ch; }
+        m->eval();
+        if (rt_f && cyc >= rt_from && cyc < rt_to) { auto *Tr = m->rootp->snap_top->u_sys->u_top; if (Tr->u_cpu__DOT__u_cpu__DOT__d_ret) { uint32_t rec[2] = {(uint32_t)(cyc * 2 + (clk ? 1 : 0)), (uint32_t)Tr->u_cpu__DOT__u_cpu__DOT__d_pc}; fwrite(rec, 4, 2, rt_f); } }   // +rtrace=<file> +rtfrom= +rtto=: every retired instruction of the 150 MHz CPU (clk index, pc; the trace is read by the clk side only: instructions retired in a clk2 cycle between two clk edges are missed when the CPU's d_ret pulses between samples)
+        while (ck2.t2() < T1) {
+            long te = ck2.t2();
+            while (m->eventsPending() && (long)m->nextTimeSlot() <= te) { ctx->time(m->nextTimeSlot()); m->eval(); }
+            ctx->time(te); m->clk2 = (ck2.j2 & 1) ? 0 : 1; ck2.j2++; m->eval();
+        }
 #else
         m->clk = clk; m->clkp = clkp; m->eval();
 #endif

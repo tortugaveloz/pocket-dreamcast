@@ -7,7 +7,7 @@ derive_clock_uncertainty
 
 # CPU200BU (docs/soc-cpu200.md): the 200 MHz CPU clock is the fourth output of the system PLL: one VCO with clk and clkp, so a related clock, in the group of clk.  Present only in that build.
 set cpu200_clks {}
-if {[get_collection_size [get_registers -nowarn {*dc_cpu2x*x2o_wv*}]] > 0} { set cpu200_clks { ic|u_pll|pll_sys|general[3].gpll~PLL_OUTPUT_COUNTER|divclk } }
+if {[get_collection_size [get_registers -nowarn {*dc_cpu2x*ib_tx*}]] > 0} { set cpu200_clks { ic|u_pll|pll_sys|general[3].gpll~PLL_OUTPUT_COUNTER|divclk } }
 
 set_clock_groups -asynchronous \
  -group { bridge_spiclk } \
@@ -26,10 +26,18 @@ set_clock_groups -asynchronous \
 set_multicycle_path -setup -end 2 -from [get_registers {*|dc_sys:u_sys|pbr_*}] -to [get_registers {*|dc_sys:u_sys|rq_mp[*] *|dc_sys:u_sys|rq_oc[*] *|dc_sys:u_sys|rq_hr[*]}]
 set_multicycle_path -hold -end 1 -from [get_registers {*|dc_sys:u_sys|pbr_*}] -to [get_registers {*|dc_sys:u_sys|rq_mp[*] *|dc_sys:u_sys|rq_oc[*] *|dc_sys:u_sys|rq_hr[*]}]
 
-# CPU200BU: the request stages of dc_cpu2x (x2o_*: the read and the write request towards dc_top) are loaded only at the 200 MHz edges that are also 100 MHz edges (rdr / wrr are 1 only in the
-# cycle before such an edge), so a value launched there is sampled by the 100 MHz registers one 100 MHz period (10 ns) later: setup 2 counted from the launch clock (the default relation of the
-# closest edge pair, launch at the mid edge, is 5 ns), hold 1.  Every other path between the two clocks keeps the 5 ns of the closest edge pair.
+# ---- dc_cpu2x crossing begin (tools/socf_fit.sh takes this block for its own SDC: keep it self-contained)
+# CPU200BU (rtl/soc/dc_cpu2x.sv, docs/soc200.md section 10): clk (100 MHz) and clk2 (the CPU, 150 MHz) are one PLL's outputs and stay RELATED clocks (every path between them that is not listed
+# here is timed against the closest edge pair), but the crossing itself does not use any edge relation: asynchronous FIFOs with gray pointers (dc_xfifo) and toggle handshakes.
+#  * gray pointers: the hop into the first synchroniser flop: max delay 4.0 ns (the bits of two successive pointer values must not overtake each other: less than one source period), no hold check
+#  * the toggles (ib_t, oc_t), the resets and `sleeping` into their first flop, and the interrupt bus copy ib_tx (stable for 8 clk after the toggle): false paths
+#  * the FIFO memories are M10K blocks written in one clock and read in the other: not a timed path (an entry is read at least two read clocks after its write)
 if {[llength $cpu200_clks] > 0} {
-  set_multicycle_path -setup 2 -start -from [get_registers {*dc_cpu2x*x2o_*}] -to [get_clocks {ic|u_pll|pll_sys|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}]
-  set_multicycle_path -hold  1 -start -from [get_registers {*dc_cpu2x*x2o_*}] -to [get_clocks {ic|u_pll|pll_sys|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}]
+  set_max_delay -from [get_registers {*dc_xfifo*|wg[*]}] -to [get_registers {*dc_xfifo*|wg1[*]}] 4.0
+  set_max_delay -from [get_registers {*dc_xfifo*|rg[*]}] -to [get_registers {*dc_xfifo*|rg1[*]}] 4.0
+  set_false_path -hold -from [get_registers {*dc_xfifo*|wg[*]}] -to [get_registers {*dc_xfifo*|wg1[*]}]
+  set_false_path -hold -from [get_registers {*dc_xfifo*|rg[*]}] -to [get_registers {*dc_xfifo*|rg1[*]}]
+  set_false_path -to [get_registers {*dc_cpu2x*|ib_s[0] *dc_cpu2x*|oc_s[0] *dc_cpu2x*|rn_s[0] *dc_cpu2x*|mn_s[0] *dc_cpu2x*|slp_s[0]}]
+  set_false_path -from [get_registers {*dc_cpu2x*|ib_tx[*]}] -to [get_registers {*dc_cpu2x*|irq_q *dc_cpu2x*|nmi_q *dc_cpu2x*|lvl_q[*] *dc_cpu2x*|code_q[*]}]
 }
+# ---- dc_cpu2x crossing end

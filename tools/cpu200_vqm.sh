@@ -23,7 +23,7 @@ module bu2_cpu (
     .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready, .ret_n(), .dbg_pc(), .dbg_st(), .trc_v(), .trc_pc());
 endmodule
 EOT
-printf 'create_clock -name clk -period 5.0 [get_ports clk]\n' > p.sdc
+printf 'create_clock -name clk -period %s [get_ports clk]\n' ${CPU_NS:-5.0} > p.sdc
 {
   echo 'set_global_assignment -name FAMILY "Cyclone V"'
   echo 'set_global_assignment -name DEVICE 5CEBA4F23C8'

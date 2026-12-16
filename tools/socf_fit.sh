@@ -1,5 +1,5 @@
 #!/bin/bash
-# socf_fit.sh <tag> <seed>... : the "SoC flow" harness (docs/soc200.md section 9): the 200 MHz CPU behind dc_cpu2x (the crossing of the SoC, both clocks as ports: clk 10 ns, clk2 5 ns,
+# socf_fit.sh <tag> <seed>... : the "SoC flow" harness (docs/soc200.md section 9, 10): the CPU behind dc_cpu2x (the SoC crossing; both clocks as ports: `clk` 10 ns, `clk2` SOCF_CLK2_NS, default 6.667)
 #   edges together) fitted ALONE with the settings of the whole-SoC fit (pocket/project/dreamcast.qsf + tools/soc200.env + the router options of tools/gpusoc_sweep.sh: BALANCED, area technique
 #   for what is not the CPU netlist, no physical synthesis, OPTIMIZE_HOLD_TIMING ALL PATHS, ROUTER MAXIMUM x3.0) instead of the CPU campaign's (tools/bu2_fit.sh: HIGH PERFORMANCE, speed, physical synthesis).
 #   The CPU is the mapped netlist of tools/cpu200_vqm.sh ($CPU_VQM, as in the SoC) or, without it, the RTL of this tree (speed technique).  Every dc_cpu2x port is behind / in front of a register of clk.
@@ -14,9 +14,9 @@ Q=${QB:-$QUARTUS_BIN}
 SRC=$S/src_$tag; rm -rf $SRC; mkdir -p $SRC
 if [ -n "$CPU_VQM" ]; then
   cp $CPU_VQM $SRC/sh4_cpu.vqm; mkdir -p $SRC/cpu_mif; cp $(dirname $CPU_VQM)/cpu_mif/* $SRC/cpu_mif/ 2>/dev/null
-  cp $R/rtl/soc/dc_cpu2x.sv $SRC/
+  cp $R/rtl/soc/dc_cpu2x.sv $R/rtl/soc/dc_xfifo.sv $SRC/
 else
-  cp $R/rtl/bu2/*.sv $R/rtl/bu2/*.svh $R/rtl/fp2/*.sv $R/rtl/fp2/*.svh $R/rtl/sh4_pkg.sv $R/rtl/sh4_fp_pkg.sv $R/rtl/sh4_fpu_trigrom.sv $R/rtl/soc/dc_cpu2x.sv $SRC/ 2>/dev/null
+  cp $R/rtl/bu2/*.sv $R/rtl/bu2/*.svh $R/rtl/fp2/*.sv $R/rtl/fp2/*.svh $R/rtl/sh4_pkg.sv $R/rtl/sh4_fp_pkg.sv $R/rtl/sh4_fpu_trigrom.sv $R/rtl/soc/dc_cpu2x.sv $R/rtl/soc/dc_xfifo.sv $SRC/ 2>/dev/null
 fi
 BU_CLOCKS="clk clk2" python3 $T/tools/bu_wrap.py dc_cpu2x $SRC/dc_cpu2x.sv $SRC/dc_cpu2x_top.sv || exit 1
 if [ -n "$SOCF_FILL" ]; then python3 $T/tools/socf_fill.py $SOCF_FILL > $SRC/socf_fill.sv; python3 - $SRC <<'EOF'
@@ -47,13 +47,8 @@ one() {
   } > p.qsf
   [ -n "$SOCF_QSF" ] && cat $SOCF_QSF >> p.qsf
   echo 'PROJECT_REVISION = "p"' > p.qpf
-  cat > p.sdc <<'EOS'
-create_clock -name clk -period 10.0 [get_ports clk]
-create_clock -name clk2 -period 5.0 [get_ports clk2]
-derive_clock_uncertainty
-set_multicycle_path -setup 2 -start -from [get_registers {*dc_cpu2x*x2o_*}] -to [get_clocks clk]
-set_multicycle_path -hold  1 -start -from [get_registers {*dc_cpu2x*x2o_*}] -to [get_clocks clk]
-EOS
+  { echo "create_clock -name clk -period 10.0 [get_ports clk]"; echo "create_clock -name clk2 -period ${SOCF_CLK2_NS:-6.667} [get_ports clk2]"; echo "derive_clock_uncertainty"
+    echo 'set cpu200_clks {clk2}'; sed -n '/crossing begin/,/crossing end/p' $R/pocket/target/core_constraints.sdc; } > p.sdc
   $Q/quartus_map p > syn.log 2>&1 || { grep "Error (" syn.log | head -5 > $OUT/s$seed.err; echo "$tag s$seed MAP FAILED"; return; }
   $Q/quartus_fit p $SOCF_FITOPT > fit.log 2>&1 || { grep "Error (" fit.log | head -3 > $OUT/s$seed.err; echo "$tag s$seed FIT FAILED"; return; }
   $Q/quartus_sta p > sta.log 2>&1
