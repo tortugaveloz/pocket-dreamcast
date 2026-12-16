@@ -539,6 +539,8 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__mt_f;
     __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__ft_f 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ft_f;
+    __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age 
+        = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age;
     if (VL_UNLIKELY((((~ (IData)(vlSelf->sh4_core__DOT__rst_any)) 
                       & ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ldw_v) 
                          | (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qw_v))) 
@@ -546,12 +548,10 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
                         & ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__v_trv)
                             ? (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__wr_on)
                             : (~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__vex))))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:413: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: a load / quick write landed in a clock of a FIPR / FTRV result\n",
+        VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:416: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: a load / quick write landed in a clock of a FIPR / FTRV result\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-        VL_STOP_MT("../rtl/sh4_fpu.sv", 413, "");
+        VL_STOP_MT("../rtl/sh4_fpu.sv", 416, "");
     }
-    __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age 
-        = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age;
     __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__cal 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__cal;
     __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__rd_act 
@@ -566,10 +566,10 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__rs2;
     __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__vgot 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__vgot;
-    __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v 
-        = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v;
     __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__xb 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__xb;
+    __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v 
+        = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v;
     __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__pend 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__pend;
     __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__flagr 
@@ -606,9 +606,9 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
                                             + ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__p_wr)
                                                 ? 1U
                                                 : 0U))))) {
-            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:511: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: two overlapped writes in one clock\n",
+            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:515: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: two overlapped writes in one clock\n",
                       64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-            VL_STOP_MT("../rtl/sh4_fpu.sv", 511, "");
+            VL_STOP_MT("../rtl/sh4_fpu.sv", 515, "");
         }
         if (VL_UNLIKELY(((((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ldw_v) 
                            | (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qw_v)) 
@@ -619,9 +619,9 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
                              & (~ ((6U == (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st)) 
                                    & (~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__p_wr))))) 
                             | (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__start))))) {
-            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:512: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: an overlapped write during an exclusive operation\n",
+            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:516: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: an overlapped write during an exclusive operation\n",
                       64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-            VL_STOP_MT("../rtl/sh4_fpu.sv", 512, "");
+            VL_STOP_MT("../rtl/sh4_fpu.sv", 516, "");
         }
         if (VL_UNLIKELY((((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st_ds) 
                           != (3U == (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st))) 
@@ -629,32 +629,32 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
                             != (((3U == (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st)) 
                                  & (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v)) 
                                 & (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__du_v)))))) {
-            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:513: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: st_ds / bg_wr disagree with the state\n",
+            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:517: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: st_ds / bg_wr disagree with the state\n",
                       64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-            VL_STOP_MT("../rtl/sh4_fpu.sv", 513, "");
+            VL_STOP_MT("../rtl/sh4_fpu.sv", 517, "");
         }
         if (VL_UNLIKELY(((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_wr) 
                          & (((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ldw_v) 
                              | (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qw_v)) 
                             | (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__p_wr))))) {
-            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:514: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: a background divide's write with another write\n",
+            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:518: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: a background divide's write with another write\n",
                       64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-            VL_STOP_MT("../rtl/sh4_fpu.sv", 514, "");
+            VL_STOP_MT("../rtl/sh4_fpu.sv", 518, "");
         }
         if (VL_UNLIKELY((((~ (IData)(vlSelf->sh4_core__DOT__rst_any)) 
                           & (~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__pend_nz))) 
                          & (0U != vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__pend)))) {
-            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:515: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: pend_nz 0 with pend %x\n",
+            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:519: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: pend_nz 0 with pend %x\n",
                       64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name(),
                       32,vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__pend);
-            VL_STOP_MT("../rtl/sh4_fpu.sv", 515, "");
+            VL_STOP_MT("../rtl/sh4_fpu.sv", 519, "");
         }
         if (VL_UNLIKELY(((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_wr) 
                          & (~ (vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__pend 
                                >> (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_wi)))))) {
-            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:516: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: a background divide's write without its scoreboard entry\n",
+            VL_WRITEF("[%0t] %%Error: sh4_fpu.sv:520: Assertion failed in %Nsh4_core.g_fpu.fpu: sh4_fpu: a background divide's write without its scoreboard entry\n",
                       64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-            VL_STOP_MT("../rtl/sh4_fpu.sv", 516, "");
+            VL_STOP_MT("../rtl/sh4_fpu.sv", 520, "");
         }
     }
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk5__DOT__k = 2U;
@@ -686,26 +686,6 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
             } else {
             }
         }
-    }
-    if (((~ (vlSelf->sh4_core__DOT__e[4U] >> 0x1eU)) 
-         & ((IData)(vlSelf->sh4_core__DOT__ft0) | (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__sq_sel)))) {
-        vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk2__DOT__i = 1U;
-        vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk2__DOT__i = 2U;
-        vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk2__DOT__i = 3U;
-        vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk2__DOT__i = 4U;
-        __Vdlyvval__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v0 
-            = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__q
-            [0U];
-        __Vdlyvset__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v0 = 1U;
-        __Vdlyvval__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v1 
-            = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__q
-            [1U];
-        __Vdlyvval__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v2 
-            = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__q
-            [2U];
-        __Vdlyvval__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v3 
-            = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__q
-            [3U];
     }
     if (vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__we) {
         __Vdlyvval__sh4_core__DOT__g_fpu__DOT__fpu__DOT__g_rd__BRA__3__KET____DOT__p__DOT__m__v0 
@@ -846,6 +826,49 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
         = ((0x3fU & (IData)(__Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__ft_f)) 
            | ((IData)(sh4_core__DOT__g_fpu__DOT__fpu__DOT____Vlvbound_h151a6e5c__0) 
               << 6U));
+    if (((~ (vlSelf->sh4_core__DOT__e[4U] >> 0x1eU)) 
+         & ((IData)(vlSelf->sh4_core__DOT__ft0) | (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__sq_sel)))) {
+        vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk2__DOT__i = 1U;
+        vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk2__DOT__i = 2U;
+        vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk2__DOT__i = 3U;
+        vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk2__DOT__i = 4U;
+    }
+    if (vlSelf->sh4_core__DOT__rst_any) {
+        __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age = 0U;
+    } else if ((((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__i_fire) 
+                 & (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__i_isx)) 
+                & (vlSelf->sh4_core__DOT__ib0[5U] >> 0x15U))) {
+        __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age = 0U;
+    } else if ((0x1fU != (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age))) {
+        __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age 
+            = (0x1fU & ((IData)(1U) + (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age)));
+    }
+    if (VL_UNLIKELY(((((IData)(vlSelf->sh4_core__DOT__ft0) 
+                       & (~ (IData)(vlSelf->sh4_core__DOT__rst_any))) 
+                      & (0U != (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st))) 
+                     & VL_GTS_III(32, 5U, vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__nidle_warn)))) {
+        vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__nidle_warn 
+            = ((IData)(1U) + vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__nidle_warn);
+        VL_WRITEF("WI_FPUFAST: the FPU is not idle at the core's edge (st %0#, op %0#)\n",
+                  4,vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st,
+                  5,(IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__c_fop));
+    }
+    if (((~ (vlSelf->sh4_core__DOT__e[4U] >> 0x1eU)) 
+         & ((IData)(vlSelf->sh4_core__DOT__ft0) | (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__sq_sel)))) {
+        __Vdlyvval__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v0 
+            = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__q
+            [0U];
+        __Vdlyvset__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v0 = 1U;
+        __Vdlyvval__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v1 
+            = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__q
+            [1U];
+        __Vdlyvval__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v2 
+            = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__q
+            [2U];
+        __Vdlyvval__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v3 
+            = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__q
+            [3U];
+    }
     __Vfunc_sh4_core__DOT__g_fpu__DOT__fpu__DOT__phys__267__frb 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fr;
     __Vfunc_sh4_core__DOT__g_fpu__DOT__fpu__DOT__phys__267__f 
@@ -927,16 +950,16 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__cn;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__trg__DOT__fma_a 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__trg__DOT__c_a;
-    if ((1U & (~ (IData)(vlSelf->sh4_core__DOT__ft0)))) {
-        if (vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__t_we) {
-            vlSelf->sh4_core__DOT__tv_s = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__t_val;
-        }
-    }
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__trg__DOT__fma_c 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__trg__DOT__c_c;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__d3 
         = (VL_LTS_III(10, 0x3fU, (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__dd))
             ? 0x3fU : (0x3fU & (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__dd)));
+    if ((1U & (~ (IData)(vlSelf->sh4_core__DOT__ft0)))) {
+        if (vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__t_we) {
+            vlSelf->sh4_core__DOT__tv_s = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__t_val;
+        }
+    }
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__trg__DOT__fma_b 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__trg__DOT__c_b;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ldw_d 
@@ -992,16 +1015,6 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
                                 * (QData)((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__mb1))));
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl7 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__sl6;
-    if (vlSelf->sh4_core__DOT__rst_any) {
-        __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age = 0U;
-    } else if ((((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__i_fire) 
-                 & (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__i_isx)) 
-                & (vlSelf->sh4_core__DOT__ib0[5U] >> 0x15U))) {
-        __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age = 0U;
-    } else if ((0x1fU != (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age))) {
-        __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age 
-            = (0x1fU & ((IData)(1U) + (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__xv_age)));
-    }
     if (vlSelf->sh4_core__DOT____Vcellinp__g_fpu__DOT__fpu__go) {
         vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__c_pc 
             = vlSelf->sh4_core__DOT____Vcellinp__g_fpu__DOT__fpu__g_pc;
@@ -2725,10 +2738,10 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
         = ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ms_ov) 
            & ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__mt_v) 
               >> 3U));
-    vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v 
-        = __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__xb 
         = __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__xb;
+    vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v 
+        = __Vdly__sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v;
     if (__Vdlyvset__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v0) {
         vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr[0U] 
             = __Vdlyvval__sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr__v0;
@@ -2925,9 +2938,6 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma_res;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__vres 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma_res;
-    vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__lds_v 
-        = ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__g_lds) 
-           & (~ (IData)(vlSelf->sh4_core__DOT__rst_any)));
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__in_i 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fpul;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__trg__DOT__angle 
@@ -2970,6 +2980,9 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
     }
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__wfpul 
         = vlSelf->__Vfunc_s2d__261__Vfuncout;
+    vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__lds_v 
+        = ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__g_lds) 
+           & (~ (IData)(vlSelf->sh4_core__DOT__rst_any)));
     vlSelf->sh4_core__DOT__fpu_exc_v = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__exc_v;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__cmpu32__DOT__a 
         = (((QData)((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr
@@ -3438,6 +3451,26 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__v4 
         = ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__v3) 
            & (~ (IData)(vlSelf->sh4_core__DOT__rst_any)));
+    vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qsc 
+        = ((0U == (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st)) 
+           & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__go_r)) 
+              & ((~ (IData)((0U != (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ft_v)))) 
+                 & ((~ (IData)((0U != (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__mt_v)))) 
+                    & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ldw_v)) 
+                       & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qw_v)) 
+                          & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__lds_v)) 
+                             & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__tw_p)) 
+                                & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__t_we_x)) 
+                                   & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__rs1_q)) 
+                                      & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__tr_on)) 
+                                         & (~ ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v) 
+                                               | ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ds_hold) 
+                                                  | ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__rd_act) 
+                                                     | ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__sq_sel) 
+                                                        | ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__lv) 
+                                                           | ((0U 
+                                                               != (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__lchq)) 
+                                                              | (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st_ds)))))))))))))))))));
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__vlast 
         = ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__vres_v) 
            & ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__vgot) 
@@ -3507,6 +3540,7 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__0(Vsh4_core___024root
         = (0x3ffU & ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__ep2) 
                      + (1U & (IData)((vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fma__DOT__pm2 
                                       >> 0x2fU)))));
+    vlSelf->sh4_core__DOT__fpu_qsc = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qsc;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__wd 
         = ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ldw_v)
             ? vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ldw_d
@@ -5220,20 +5254,20 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                         | ((IData)(vlSelf->sh4_core__DOT__ls_pg16) 
                            != (0xff00U == (vlSelf->dr_addr 
                                            >> 0x10U))))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:615: Assertion failed in %Nsh4_core: region compare: %x\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:621: Assertion failed in %Nsh4_core: region compare: %x\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name(),
                   32,vlSelf->dr_addr);
-        VL_STOP_MT("../rtl/sh4_core.sv", 615, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 621, "");
     }
     if (VL_UNLIKELY(((IData)(vlSelf->sh4_core__DOT__dq_v) 
                      & ((IData)(vlSelf->sh4_core__DOT__d_seq) 
                         != (1U & ((vlSelf->sh4_core__DOT__dec__DOT__up[4U] 
                                    >> 8U) | (vlSelf->sh4_core__DOT__dec__DOT__up[0U] 
                                              & (IData)(vlSelf->sh4_core__DOT__fp_sz)))))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:312: Assertion failed in %Nsh4_core: seq_of disagrees with the decoder: %x\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:318: Assertion failed in %Nsh4_core: seq_of disagrees with the decoder: %x\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name(),
                   16,(IData)(vlSelf->sh4_core__DOT__d_ir));
-        VL_STOP_MT("../rtl/sh4_core.sv", 312, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 318, "");
     }
     if (VL_UNLIKELY((((IData)(vlSelf->sh4_core__DOT__dq_v) 
                       & (~ (vlSelf->sh4_core__DOT__dec__DOT__up[4U] 
@@ -5247,21 +5281,21 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                                                 : (
                                                    vlSelf->sh4_core__DOT__d_entp[6U] 
                                                    >> 0xcU))))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:311: Assertion failed in %Nsh4_core: h_shd disagrees with the decoder: %x\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:317: Assertion failed in %Nsh4_core: h_shd disagrees with the decoder: %x\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name(),
                   16,(IData)(vlSelf->sh4_core__DOT__d_ir));
-        VL_STOP_MT("../rtl/sh4_core.sv", 311, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 317, "");
     }
     if (VL_UNLIKELY(((((IData)(vlSelf->sh4_core__DOT__dq_v) 
                        & (IData)(vlSelf->sh4_core__DOT__d_seq)) 
                       & (~ (vlSelf->sh4_core__DOT__dec__DOT__up[4U] 
                             >> 0xfU))) & ((IData)(vlSelf->sh4_core__DOT__d_last) 
                                           != (IData)(vlSelf->sh4_core__DOT__dsl))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:313: Assertion failed in %Nsh4_core: seq_lastidx disagrees with the decoder: %x %1#\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:319: Assertion failed in %Nsh4_core: seq_lastidx disagrees with the decoder: %x %1#\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name(),
                   16,(IData)(vlSelf->sh4_core__DOT__d_ir),
                   3,vlSelf->sh4_core__DOT__dstep);
-        VL_STOP_MT("../rtl/sh4_core.sv", 313, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 319, "");
     }
     __Vdlyvset__sh4_core__DOT__bht_a__v0 = 0U;
     __Vdly__sh4_core__DOT__x_spcv = vlSelf->sh4_core__DOT__x_spcv;
@@ -5297,9 +5331,9 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                         != (0U != ((IData)(vlSelf->sh4_core__DOT__cr_r_u) 
                                    & ((IData)(vlSelf->sh4_core__DOT__cr_w_e) 
                                       | (IData)(vlSelf->sh4_core__DOT__cr_w_m)))))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:1048: Assertion failed in %Nsh4_core: control-register hazard register disagrees\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:1067: Assertion failed in %Nsh4_core: control-register hazard register disagrees\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-        VL_STOP_MT("../rtl/sh4_core.sv", 1048, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 1067, "");
     }
     __Vdly__sh4_core__DOT__sr_q = vlSelf->sh4_core__DOT__sr_q;
     __Vdly__sh4_core__DOT__sr_t = vlSelf->sh4_core__DOT__sr_t;
@@ -5312,9 +5346,9 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                                       - (IData)(vlSelf->sh4_core__DOT__dq_load)) 
                                      + (IData)(vlSelf->sh4_core__DOT__enq_n)) 
                                     + (IData)(vlSelf->sh4_core__DOT__pzw))))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:1054: Assertion failed in %Nsh4_core: queue count candidates disagree\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:1073: Assertion failed in %Nsh4_core: queue count candidates disagree\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-        VL_STOP_MT("../rtl/sh4_core.sv", 1054, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 1073, "");
     }
     __Vdly__sh4_core__DOT__sr_md = vlSelf->sh4_core__DOT__sr_md;
     __Vdly__sh4_core__DOT__rp_v = vlSelf->sh4_core__DOT__rp_v;
@@ -5360,12 +5394,12 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                                      << 6U) | (vlSelf->sh4_core__DOT__e[2U] 
                                                >> 0x1aU)) 
                                    != vlSelf->sh4_core__DOT__ri_chk)))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:550: Assertion failed in %Nsh4_core: ISS redirect: e.va is not the target: %x %x\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:556: Assertion failed in %Nsh4_core: ISS redirect: e.va is not the target: %x %x\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name(),
                   32,((vlSelf->sh4_core__DOT__e[3U] 
                        << 6U) | (vlSelf->sh4_core__DOT__e[2U] 
                                  >> 0x1aU)),32,vlSelf->sh4_core__DOT__ri_chk);
-        VL_STOP_MT("../rtl/sh4_core.sv", 550, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 556, "");
     }
     if (VL_UNLIKELY(((((~ (IData)(vlSelf->sh4_core__DOT__rst_any)) 
                        & (~ (IData)(vlSelf->sh4_core__DOT__x_start_q))) 
@@ -5390,18 +5424,18 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                                                      >> 0x10U)) 
                                                  == (IData)(vlSelf->sh4_core__DOT__e_ldi))))) 
                                        != (IData)(vlSelf->sh4_core__DOT__hz_ld_q))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:1051: Assertion failed in %Nsh4_core: load-use hazard register disagrees\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:1070: Assertion failed in %Nsh4_core: load-use hazard register disagrees\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-        VL_STOP_MT("../rtl/sh4_core.sv", 1051, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 1070, "");
     }
     if (VL_UNLIKELY(((~ (IData)(vlSelf->sh4_core__DOT__rst_any)) 
                      & (((IData)(vlSelf->sh4_core__DOT__x_busy_q) 
                          != (0U != (IData)(vlSelf->sh4_core__DOT__x_cnt))) 
                         | ((IData)(vlSelf->sh4_core__DOT__x_fire_q) 
                            != (1U == (IData)(vlSelf->sh4_core__DOT__x_cnt))))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:1047: Assertion failed in %Nsh4_core: x_busy / x_fire registers disagree with x_cnt\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:1066: Assertion failed in %Nsh4_core: x_busy / x_fire registers disagree with x_cnt\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-        VL_STOP_MT("../rtl/sh4_core.sv", 1047, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 1066, "");
     }
     __Vdlyvset__sh4_core__DOT__rf_ref__v0 = 0U;
     __Vdlyvset__sh4_core__DOT__rf_ref__v1 = 0U;
@@ -5426,9 +5460,9 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                       != (((IData)((vlSelf->sh4_core__DOT__m_p1 
                                     >> 0x26U)) & (IData)(vlSelf->sh4_core__DOT__shd_a_q)) 
                           | (IData)(vlSelf->sh4_core__DOT__shd_b_q)))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:1050: Assertion failed in %Nsh4_core: shift-amount hazard registers disagree\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:1069: Assertion failed in %Nsh4_core: shift-amount hazard registers disagree\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-        VL_STOP_MT("../rtl/sh4_core.sv", 1050, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 1069, "");
     }
     if (VL_UNLIKELY(((IData)(vlSelf->rst_n) & ((IData)(vlSelf->sh4_core__DOT__if_hx) 
                                                != ([&]() {
@@ -5440,9 +5474,9 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                                             ^ (__Vfunc_sh4_core__DOT__hx__67__a 
                                                >> 0xfU)));
                         }(), (IData)(__Vfunc_sh4_core__DOT__hx__67__Vfuncout)))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:972: Assertion failed in %Nsh4_core: sh4_core: if_hx disagrees with if_addr\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:985: Assertion failed in %Nsh4_core: sh4_core: if_hx disagrees with if_addr\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-        VL_STOP_MT("../rtl/sh4_core.sv", 972, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 985, "");
     }
     if (VL_UNLIKELY((((~ (IData)(vlSelf->sh4_core__DOT__rst_any)) 
                       & (2U != (IData)(vlSelf->sh4_core__DOT__x_cnt))) 
@@ -5469,7 +5503,7 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                                         : vlSelf->sh4_core__DOT__rf_ref
                                        [__Vfunc_sh4_core__DOT__rf_rd__33__i]));
                         }(), __Vfunc_sh4_core__DOT__rf_rd__33__Vfuncout))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:416: Assertion failed in %Nsh4_core: R0 port: prepared selects disagree: %x %x\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:422: Assertion failed in %Nsh4_core: R0 port: prepared selects disagree: %x %x\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name(),
                   32,vlSelf->sh4_core__DOT__bvr,32,
                   ([&]() {
@@ -5494,7 +5528,7 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                                     : vlSelf->sh4_core__DOT__rf_ref
                                    [__Vfunc_sh4_core__DOT__rf_rd__34__i]));
                     }(), __Vfunc_sh4_core__DOT__rf_rd__34__Vfuncout));
-        VL_STOP_MT("../rtl/sh4_core.sv", 416, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 422, "");
     }
     if (VL_UNLIKELY(((~ (IData)(vlSelf->sh4_core__DOT__rst_any)) 
                      & ((vlSelf->sh4_core__DOT__bva 
@@ -5547,9 +5581,9 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                                             : vlSelf->sh4_core__DOT__rf_ref
                                            [__Vfunc_sh4_core__DOT__rf_rd__36__i]));
                             }(), __Vfunc_sh4_core__DOT__rf_rd__36__Vfuncout)))))) {
-        VL_WRITEF("[%0t] %%Error: sh4_core.sv:417: Assertion failed in %Nsh4_core: register read disagrees with the reference\n",
+        VL_WRITEF("[%0t] %%Error: sh4_core.sv:423: Assertion failed in %Nsh4_core: register read disagrees with the reference\n",
                   64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-        VL_STOP_MT("../rtl/sh4_core.sv", 417, "");
+        VL_STOP_MT("../rtl/sh4_core.sv", 423, "");
     }
     if (vlSelf->sh4_core__DOT__bht_wv) {
         __Vdlyvval__sh4_core__DOT__bht_a__v0 = vlSelf->sh4_core__DOT__bht_wt;
@@ -6861,9 +6895,9 @@ VL_INLINE_OPT void Vsh4_core___024root___nba_sequent__TOP__1(Vsh4_core___024root
                          & ((IData)(vlSelf->sh4_core__DOT__dqds) 
                             != ((IData)(vlSelf->sh4_core__DOT__dq_v) 
                                 & (IData)(vlSelf->sh4_core__DOT__dec_ds)))))) {
-            VL_WRITEF("[%0t] %%Error: sh4_core.sv:1239: Assertion failed in %Nsh4_core: dqds disagrees with dq_v & dec_ds\n",
+            VL_WRITEF("[%0t] %%Error: sh4_core.sv:1258: Assertion failed in %Nsh4_core: dqds disagrees with dq_v & dec_ds\n",
                       64,VL_TIME_UNITED_Q(1),-12,vlSymsp->name());
-            VL_STOP_MT("../rtl/sh4_core.sv", 1239, "");
+            VL_STOP_MT("../rtl/sh4_core.sv", 1258, "");
         }
         if (((IData)(vlSelf->dr_xflush) | ((IData)(vlSelf->sh4_core__DOT__fe_redir) 
                                            & (~ (IData)(vlSelf->sh4_core__DOT__dq_keep))))) {

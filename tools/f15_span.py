@@ -8,12 +8,16 @@ for fn in sys.argv[1:]:
     for l in open(fn, errors='ignore'):
         m = re.match(r'\s*(\d+) EV (\w+) (\d+)', l)
         if m: ev.append((int(m.group(1)), m.group(2), int(m.group(3))))
-    st = [c for c, n, a in ev if n == 'STARTRENDER']
     li = [c for c, n, a in ev if n == 'LISTINIT']
+    st = [c for c, n, a in ev if n == 'STARTRENDER']
     rows = []
-    for a, b in zip(st, st[1:]):
-        l0 = [c for c in li if a <= c < b]
+    for a, b in zip(li, li[1:] + [1 << 60]):
         le = [c for c, n, x in ev if n == 'LISTEND' and a <= c < b]
-        if l0 and le:
-            rows.append((min(l0), min(le) - min(l0), max(le) - min(l0), (b - a) / VBL))
-    print(fn.split('/')[-2] + '/' + fn.split('/')[-1], ' | '.join('span %.2f (build %.2f) %.1f vbl' % (s / 1e6, bd / 1e6, v) for _, bd, s, v in rows))
+        if len(le) < 5: continue                       # the picture's lists are not all in (a run cut short)
+        s2 = [c for c in st if a <= c < b]
+        nxt = [c for c in st if c > a]
+        vb = ((s2[0] if s2 else (nxt[0] if nxt else 0)) and 0)
+        rows.append((a, min(le) - a, max(le) - a, 0))
+    # V-blanks of the picture's period: from the STARTRENDER events
+    per = [(b - a) / VBL for a, b in zip(st, st[1:])]
+    print(fn.split('/')[-2] + '/' + fn.split('/')[-1], ' | '.join('span %.2f (build %.2f)' % (s / 1e6, bd / 1e6) for _, bd, s, v in rows), '  periods(vbl):', ' '.join('%.0f' % p for p in per))

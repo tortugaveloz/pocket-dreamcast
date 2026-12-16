@@ -294,6 +294,25 @@ VL_INLINE_OPT void Vsh4_core___024root___ico_sequent__TOP__1(Vsh4_core___024root
     __Vtableidx1 = 0;
     IData/*31:0*/ __Vtemp_29;
     // Body
+    vlSelf->sh4_core__DOT__mul_wr_h = ((IData)(vlSelf->sh4_core__DOT__ok) 
+                                       & (0x1700U == 
+                                          (0x1f00U 
+                                           & vlSelf->sh4_core__DOT__m[0U])));
+    vlSelf->sh4_core__DOT__mul_wr_l = ((IData)(vlSelf->sh4_core__DOT__ok) 
+                                       & (0x1800U == 
+                                          (0x1f00U 
+                                           & vlSelf->sh4_core__DOT__m[0U])));
+    vlSelf->creg_re = ((IData)(vlSelf->sh4_core__DOT__ok) 
+                       & ((vlSelf->sh4_core__DOT__m[1U] 
+                           >> 6U) & (IData)(vlSelf->sh4_core__DOT__m_creg)));
+    vlSelf->sh4_core__DOT__fpul_wr = ((IData)(vlSelf->sh4_core__DOT__ok) 
+                                      & (0x1a00U == 
+                                         (0x1f00U & 
+                                          vlSelf->sh4_core__DOT__m[0U])));
+    vlSelf->sh4_core__DOT__fpscr_wr = ((IData)(vlSelf->sh4_core__DOT__ok) 
+                                       & (0x1b00U == 
+                                          (0x1f00U 
+                                           & vlSelf->sh4_core__DOT__m[0U])));
     vlSelf->sh4_core__DOT____VdfgTmp_h6f2b929d__0 = 
         ((IData)(vlSelf->sh4_core__DOT__ok) & (vlSelf->sh4_core__DOT__m[2U] 
                                                >> 6U));

@@ -81,6 +81,9 @@ module sh4_fpu #(
   output logic [31:0] fpscr_o,
   // status
   output logic        busy,
+`ifdef WI_FPUFAST
+  output logic        qsc,            // what-if: the FPU has nothing left to do by itself (the testbench stops ticking its clock)
+`endif
   output logic        tpend,
   output logic        t_we,
   output logic        t_val,
@@ -496,6 +499,7 @@ module sh4_fpu #(
   assign pw_v = ldw_v | qw_v | p_wr | bg_wr;
   assign pw_i = ldw_v ? ldw_i : qw_v ? qw_i : bg_wr ? bg_wi : p_wi;
 `ifdef WI_FPUFAST
+  assign qsc = (st == S_IDLE) & ~go_r & ~(|ft_v) & ~(|mt_v) & ~ldw_v & ~qw_v & ~lds_v & ~tw_p & ~t_we_x & ~rs1_q & ~tr_on & ~bg_v & ~ds_hold & ~rd_act & ~sq_sel & ~lv & ~(|lchq) & ~st_ds;
   assign busy = xb | (|pend) | pend_u | go_lv | go_r | (st != S_IDLE) | ldw_v | qw_v | lds_v;
 `else
   assign busy = xb | (|pend) | pend_u | go | go_r | (st != S_IDLE) | ldw_v | qw_v | lds_v;
@@ -517,6 +521,13 @@ module sh4_fpu #(
   end
 `endif
 
+`ifdef WI_FPUFAST
+`ifdef VERILATOR
+  // the fast ticks must have finished every operation by the core's next edge
+  integer nidle_warn = 0;
+  always @(posedge clk) if (ftick0 && !rst && st != S_IDLE && nidle_warn < 5) begin nidle_warn <= nidle_warn + 1; $display("WI_FPUFAST: the FPU is not idle at the core's edge (st %0d, op %0d)", st, c_fop); end
+`endif
+`endif
 `ifdef WI_FPUDBG
   integer dbg_cc = 0; logic [31:0] fpul_dbg;
 `ifdef WI_FPUFAST

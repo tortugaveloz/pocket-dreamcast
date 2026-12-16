@@ -95,9 +95,13 @@ int main(int argc, char** argv) {
   int fticks = 48; for (int i = 1; i < argc; i++) if (!strncmp(argv[i], "+fticks=", 8)) fticks = atoi(argv[i] + 8);
   int gotick = 0; for (int i = 1; i < argc; i++) if (!strncmp(argv[i], "+gotick=", 8)) gotick = atoi(argv[i] + 8);   // 0: the one-shot go at the core's edge (an FP op's results land in the clock after E), 1: in the first fast tick of E's own clock (results land before the end of E)
   auto *RT = top->rootp;
-  auto ticks = [&]() { RT->sh4_core__DOT__ft0 = 0;
-                       for (int k = 1; k < fticks; k++) { RT->sh4_core__DOT__fclk = 0; top->eval(); RT->sh4_core__DOT__ftl = (k == fticks - 2); RT->sh4_core__DOT__ftg = (gotick == 1 && k == 1); RT->sh4_core__DOT__fclk = 1; top->eval(); RT->sh4_core__DOT__ftl = 0; RT->sh4_core__DOT__ftg = 0; }
-                       RT->sh4_core__DOT__fclk = 0; top->eval(); };
+  auto ticks = [&]() {
+    auto tick = [&](bool g, bool l) { RT->sh4_core__DOT__fclk = 0; top->eval(); RT->sh4_core__DOT__ftg = g; RT->sh4_core__DOT__ftl = l; RT->sh4_core__DOT__fclk = 1; top->eval(); RT->sh4_core__DOT__ftg = 0; RT->sh4_core__DOT__ftl = 0; };
+    auto settle = [&](int mx) { for (int k = 0; k < mx && !RT->sh4_core__DOT__fpu_qsc; k++) tick(false, false); };
+    RT->sh4_core__DOT__ft0 = 0;
+    bool lpend = RT->sh4_core__DOT__fpu_ld_v || RT->sh4_core__DOT__fpul_wr || RT->sh4_core__DOT__fpscr_wr;
+    if (RT->sh4_core__DOT__fpu_busy || lpend) { if (gotick == 1) tick(true, false); settle(fticks); if (lpend) { tick(false, true); settle(fticks); } }
+    RT->sh4_core__DOT__fclk = 0; top->eval(); };
   auto rise = [&]() { RT->sh4_core__DOT__ft0 = 1; RT->sh4_core__DOT__ftg = (gotick == 0); RT->sh4_core__DOT__fclk = 1; top->clk = 1; top->eval(); RT->sh4_core__DOT__fclk = 0; RT->sh4_core__DOT__ft0 = 0; RT->sh4_core__DOT__ftg = 0; };
 #else
   auto rise = [&]() { top->clk = 1; top->eval(); };

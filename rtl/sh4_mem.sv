@@ -133,7 +133,9 @@ module sh4_dcache (
   logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
                                             // CCR.OCI sweep (no miss then) bits 13:5 count the lines
   // 32 KiB, direct mapped (1024 lines: the index is address bits 14:5; the tag keeps bits 28:14, bit 14 being then the index's own)
-`ifdef WI_BIGD
+`ifdef WI_DIW
+  localparam int IW = `WI_DIW;                // what-if (docs/fps15.md): 2^(IW+5) bytes operand cache, direct mapped (11: 64 KiB, 12: 128 KiB, 13: 256 KiB)
+`elsif WI_BIGD
   localparam int IW = 14;                     // what-if (docs/fps100.md bounds): a 512 KiB operand cache
 `else
   localparam int IW = 10;

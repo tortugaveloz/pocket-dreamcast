@@ -115,8 +115,14 @@ module sh4_core
     cr_wmask = mk;
   endfunction
   function automatic logic srw_of(input uop_t u);
+`ifdef FSCHG_SPEC
+    // FSCHG_SPEC: FSCHG is not a writer the decode waits for: the decode toggles its own copy of SZ (fp_sz_d) as it goes (docs/fps15.md)
+    srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
+           | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG));
+`else
     srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
            | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG || u.fop == F_SCHG));
+`endif
   endfunction
   function automatic logic [2:0] mk_frf(input uop_t uu, input logic pr);
     logic dbl;
@@ -681,6 +687,9 @@ module sh4_core
   logic [87:0] fpu_xf;
   logic        fpu_t_we_f, fpu_t_val_f;
 `ifdef WI_FPUFAST
+  logic        fpu_qsc;
+`endif
+`ifdef WI_FPUFAST
   // FCMP's T write is a one-tick pulse of the fast clock: held until the core's next edge
   logic tw_s, tv_s;
   always_ff @(posedge fclk) if (ft0) tw_s <= 1'b0; else if (fpu_t_we_f) begin tw_s <= 1'b1; tv_s <= fpu_t_val_f; end
@@ -714,7 +723,11 @@ module sh4_core
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(`FPG(iss & ~ib0_ex)), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(`FPL(fpu_ld_v)), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(`FPL(fpul_wr)), .fpscr_wr(`FPL(fpscr_wr)), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
-               .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we_f), .t_val(fpu_t_val_f), .ser_needed(fpu_ser),
+               .busy(fpu_busy),
+`ifdef WI_FPUFAST
+               .qsc(fpu_qsc),
+`endif
+               .tpend(fpu_tpend), .t_we(fpu_t_we_f), .t_val(fpu_t_val_f), .ser_needed(fpu_ser),
                .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(`FPG(fpu_exc_ack)), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
   end else begin : g_nofpu
     assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0; assign fpu_hz = 1'b0; assign fpu_pser = 1'b0; assign fpu_dbg_hz = 4'd0;
@@ -1011,7 +1024,13 @@ module sh4_core
   // the queue count: the four candidates from registers (the response's offset, pzw), the late terms (the response flag, iss, the decode's last step) only choose.
   // qk_*: stays (+ the response's halfwords, + pzw); qd_*: one leaves. Written as lookups on qc, pzw and the offset (no "- 1" of an expression: the mapper
   // turned "late ? x - 1 : x" into a chain of four LUTs behind d_last)
+`ifdef FSCHG_SPEC
+  // SZ as the decode must see it: the FPU's, toggled by every FSCHG ahead of the instruction being decoded that the FPU has not executed yet (the issue register's, EX's, MEM's:
+  // the FPU toggles SZ at the end of the clock the FSCHG is in MEM, a clock after its E)
+  assign fp_sz_d = fp_sz ^ (ib0.v & ib0.fsw) ^ (e.v & e.fsw) ^ (m.v & m.fsw); assign sz_ok = 1'b1;
+`else
   assign fp_sz_d = fp_sz; assign sz_ok = 1'b1;
+`endif
   logic dt_base;
   assign dt_base = dq_v & ~srw_pend & sz_ok & ~x_busy & ~rp_fe & ~rp_v;
   logic [QB:0] qk_n, qd_n, qk_r, qd_r;          // no response: stays / one leaves; a response: stays / one leaves

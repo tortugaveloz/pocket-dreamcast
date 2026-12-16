@@ -55,7 +55,11 @@ module sh4_top #(
   logic        ccr_ice, ici_pulse;
 
   logic [1:0] c_ret_n; logic [31:0] c_dbg_pc, c_trc_pc; logic [35:0] c_dbg_st; logic c_trc_v;
+`ifdef WI_ICSB
+  localparam int HXL = `WI_ICSB;                // (the hashed index's top bits: the core forms their hash before its address select)
+`else
   localparam int HXL = 10;
+`endif
   sh4_core #(.FPU(FPU), .FIPR_SER(FIPR_SER), .HXL(HXL)) core (.clk, .rst_n, .man_rst_n, .big_endian,
     .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .dr_req, .dr_st, .dr_addr, .dr_size, .dr_regpg, .dr_mv, .dr_done, .dr_xflush, .dr_data, .dr_miss, .replay_hold,
@@ -83,12 +87,24 @@ module sh4_top #(
     .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready);
   localparam int ISETB = 7;                     // 2 ways x 128 sets = 8 KiB
   localparam bit IHASH = 1'b1;                  // the instruction cache's set index hashed (sh4_icache IHASH)
-`ifdef WI_BIGI
+`ifdef WI_ICSB
+  // what-if (docs/fps15.md): WI_ICW ways (default 1) of 2^(ICSB+5) bytes, the hashed index with WI_ICH
+ `ifdef WI_ICH
+  localparam int IC_SETB = `WI_ICSB; localparam bit IC_HASH = 1'b1;
+ `else
+  localparam int IC_SETB = `WI_ICSB; localparam bit IC_HASH = 1'b0;
+ `endif
+`elsif WI_BIGI
   localparam int IC_SETB = 14; localparam bit IC_HASH = 1'b0;      // what-if (docs/fps100.md bounds): a 512 KiB instruction cache
 `else
   localparam int IC_SETB = 10; localparam bit IC_HASH = IHASH;
 `endif
-  sh4_icache #(.IWAYS(1), .ISETB(IC_SETB), .IHASH(IC_HASH)) ic (               // (experiment) direct mapped, 1024 sets = 32 KiB
+`ifdef WI_ICW
+  localparam int IC_WAYS = `WI_ICW;
+`else
+  localparam int IC_WAYS = 1;
+`endif
+  sh4_icache #(.IWAYS(IC_WAYS), .ISETB(IC_SETB), .IHASH(IC_HASH)) ic (               // (experiment) direct mapped, 1024 sets = 32 KiB
     .clk, .rst, .ice(ccr_ice), .ici(ici_pulse | oc_inv),
     .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_burst(i_rd_burst), .rd_ready(i_rd_ready),

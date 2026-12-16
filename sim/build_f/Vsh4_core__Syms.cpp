@@ -302,6 +302,7 @@ Vsh4_core__Syms::Vsh4_core__Syms(VerilatedContext* contextp, const char* namep, 
         __Vscope_sh4_core.varInsert(__Vfinal,"fpu_ld_fn", &(TOP.sh4_core__DOT__fpu_ld_fn), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,1 ,4,0);
         __Vscope_sh4_core.varInsert(__Vfinal,"fpu_ld_v", &(TOP.sh4_core__DOT__fpu_ld_v), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,0);
         __Vscope_sh4_core.varInsert(__Vfinal,"fpu_pser", &(TOP.sh4_core__DOT__fpu_pser), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,0);
+        __Vscope_sh4_core.varInsert(__Vfinal,"fpu_qsc", &(TOP.sh4_core__DOT__fpu_qsc), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,0);
         __Vscope_sh4_core.varInsert(__Vfinal,"fpu_ser", &(TOP.sh4_core__DOT__fpu_ser), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,0);
         __Vscope_sh4_core.varInsert(__Vfinal,"fpu_st_data", &(TOP.sh4_core__DOT__fpu_st_data), false, VLVT_UINT32,VLVD_NODIR|VLVF_PUB_RW,1 ,31,0);
         __Vscope_sh4_core.varInsert(__Vfinal,"fpu_t_val", &(TOP.sh4_core__DOT__fpu_t_val), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,0);
@@ -793,6 +794,7 @@ Vsh4_core__Syms::Vsh4_core__Syms(VerilatedContext* contextp, const char* namep, 
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"mt_f", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__mt_f), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,1 ,3,0);
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"mt_i", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__mt_i), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,2 ,4,0 ,0,3);
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"mt_v", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__mt_v), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,1 ,3,0);
+        __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"nidle_warn", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__nidle_warn), false, VLVT_UINT32,VLVD_NODIR|VLVF_PUB_RW,1 ,31,0);
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"op_cmp", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__op_cmp), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,0);
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"op_ds", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__op_ds), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,0);
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"op_fma", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__op_fma), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,0);
@@ -823,6 +825,7 @@ Vsh4_core__Syms::Vsh4_core__Syms(VerilatedContext* contextp, const char* namep, 
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"q", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__q), false, VLVT_UINT32,VLVD_NODIR|VLVF_PUB_RW,2 ,31,0 ,0,3);
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"qimm", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__qimm), false, VLVT_UINT32,VLVD_NODIR|VLVF_PUB_RW,1 ,31,0);
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"qr", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__qr), false, VLVT_UINT32,VLVD_NODIR|VLVF_PUB_RW,2 ,31,0 ,0,3);
+        __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"qsc", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__qsc), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,0);
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"qw_d", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__qw_d), false, VLVT_UINT32,VLVD_NODIR|VLVF_PUB_RW,1 ,31,0);
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"qw_i", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__qw_i), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,1 ,4,0);
         __Vscope_sh4_core__g_fpu__fpu.varInsert(__Vfinal,"qw_v", &(TOP.sh4_core__DOT__g_fpu__DOT__fpu__DOT__qw_v), false, VLVT_UINT8,VLVD_NODIR|VLVF_PUB_RW,0);

@@ -106,7 +106,15 @@ int main(int argc, char **argv)
         auto *KC = R->snap_top->u_sys->u_top;
         if (clk) { KC->u_cpu__DOT__core__DOT__ft0 = 1; KC->u_cpu__DOT__core__DOT__ftg = (gotick == 0); KC->u_cpu__DOT__core__DOT__fclk = 1; m->clk = clk; m->clkp = clkp; m->eval(); KC->u_cpu__DOT__core__DOT__fclk = 0; KC->u_cpu__DOT__core__DOT__ft0 = 0; KC->u_cpu__DOT__core__DOT__ftg = 0; }
         else { m->clk = clk; m->clkp = clkp; m->eval();
-               for (int k = 1; k < fticks; k++) { KC->u_cpu__DOT__core__DOT__fclk = 0; m->eval(); KC->u_cpu__DOT__core__DOT__ftl = (k == fticks - 2); KC->u_cpu__DOT__core__DOT__ftg = (gotick == 1 && k == 1); KC->u_cpu__DOT__core__DOT__fclk = 1; m->eval(); KC->u_cpu__DOT__core__DOT__ftl = 0; KC->u_cpu__DOT__core__DOT__ftg = 0; }
+               // the FPU's fast ticks: until it has nothing left to do (at most fticks); a go in the first tick (gotick 1), the one-shot loads / FPUL / FPSCR writes after it has settled
+               auto tick = [&](bool g, bool l) { KC->u_cpu__DOT__core__DOT__fclk = 0; m->eval(); KC->u_cpu__DOT__core__DOT__ftg = g; KC->u_cpu__DOT__core__DOT__ftl = l; KC->u_cpu__DOT__core__DOT__fclk = 1; m->eval(); KC->u_cpu__DOT__core__DOT__ftg = 0; KC->u_cpu__DOT__core__DOT__ftl = 0; };
+               auto settle = [&](int mx) { for (int k = 0; k < mx && !KC->u_cpu__DOT__core__DOT__fpu_qsc; k++) tick(false, false); };
+               bool lpend = KC->u_cpu__DOT__core__DOT__fpu_ld_v || KC->u_cpu__DOT__core__DOT__fpul_wr || KC->u_cpu__DOT__core__DOT__fpscr_wr;
+               if (KC->u_cpu__DOT__core__DOT__fpu_busy || lpend) {
+                   if (gotick == 1) tick(true, false);
+                   settle(fticks);
+                   if (lpend) { tick(false, true); settle(fticks); }
+               }
                KC->u_cpu__DOT__core__DOT__fclk = 0; m->eval(); }
 #else
         m->clk = clk; m->clkp = clkp; m->eval();

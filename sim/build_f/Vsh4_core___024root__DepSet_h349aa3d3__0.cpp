@@ -2140,6 +2140,26 @@ VL_INLINE_OPT void Vsh4_core___024root___ico_sequent__TOP__0(Vsh4_core___024root
         = __Vfunc_info_result__298__Vfuncout;
     vlSelf->sh4_core__DOT____VdfgTmp_h1218ab09__0 = 
         vlSelf->sh4_core__DOT__q_h[vlSelf->sh4_core__DOT__qh];
+    vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qsc 
+        = ((0U == (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st)) 
+           & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__go_r)) 
+              & ((~ (IData)((0U != (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ft_v)))) 
+                 & ((~ (IData)((0U != (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__mt_v)))) 
+                    & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ldw_v)) 
+                       & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qw_v)) 
+                          & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__lds_v)) 
+                             & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__tw_p)) 
+                                & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__t_we_x)) 
+                                   & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__rs1_q)) 
+                                      & ((~ (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__tr_on)) 
+                                         & (~ ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_v) 
+                                               | ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__ds_hold) 
+                                                  | ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__rd_act) 
+                                                     | ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__sq_sel) 
+                                                        | ((IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__lv) 
+                                                           | ((0U 
+                                                               != (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__lchq)) 
+                                                              | (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st_ds)))))))))))))))))));
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sq_u 
         = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sq_c;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__a31_u 
@@ -3545,6 +3565,7 @@ VL_INLINE_OPT void Vsh4_core___024root___ico_sequent__TOP__0(Vsh4_core___024root
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT____Vcellinp__dsq__in_sqrt 
         = ((9U == (IData)(vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__c_fop)) 
            | (IData)(sh4_core__DOT__g_fpu__DOT__fpu__DOT____VdfgTmp_h49f54830__0));
+    vlSelf->sh4_core__DOT__fpu_qsc = vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qsc;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sp_fl = 0U;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sp_c = 0U;
     if (vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__dsq__DOT__sq_u) {
@@ -10447,23 +10468,4 @@ VL_INLINE_OPT void Vsh4_core___024root___ico_sequent__TOP__0(Vsh4_core___024root
     vlSelf->sh4_core__DOT__miss = (((IData)(vlSelf->dr_mv) 
                                     & (IData)(vlSelf->dr_miss)) 
                                    | (IData)(vlSelf->sh4_core__DOT__sq_conf));
-    vlSelf->sh4_core__DOT__mul_wr_h = ((IData)(vlSelf->sh4_core__DOT__ok) 
-                                       & (0x1700U == 
-                                          (0x1f00U 
-                                           & vlSelf->sh4_core__DOT__m[0U])));
-    vlSelf->sh4_core__DOT__mul_wr_l = ((IData)(vlSelf->sh4_core__DOT__ok) 
-                                       & (0x1800U == 
-                                          (0x1f00U 
-                                           & vlSelf->sh4_core__DOT__m[0U])));
-    vlSelf->creg_re = ((IData)(vlSelf->sh4_core__DOT__ok) 
-                       & ((vlSelf->sh4_core__DOT__m[1U] 
-                           >> 6U) & (IData)(vlSelf->sh4_core__DOT__m_creg)));
-    vlSelf->sh4_core__DOT__fpul_wr = ((IData)(vlSelf->sh4_core__DOT__ok) 
-                                      & (0x1a00U == 
-                                         (0x1f00U & 
-                                          vlSelf->sh4_core__DOT__m[0U])));
-    vlSelf->sh4_core__DOT__fpscr_wr = ((IData)(vlSelf->sh4_core__DOT__ok) 
-                                       & (0x1b00U == 
-                                          (0x1f00U 
-                                           & vlSelf->sh4_core__DOT__m[0U])));
 }

@@ -23,7 +23,7 @@ B=build_jsr_$TAG
 make snap SB=$B SNAPDEF="$D $DEFS" SNAPCF="$CF" > /tmp/jsr_build_$TAG.log 2>&1 || { tail -5 /tmp/jsr_build_$TAG.log; exit 1; }
 mkdir -p $OUT
 for n in $SNAPS; do
-  ./$B/Vsnap_top $SNAPDIR/snap$n $JSR/t$n.rom +flash=$JSR/t$n.flash +disc=$JSR/jsr.dcimg +cycles=$CYCLES +every=10000000 +idle=${IDLE:-0} $PROF $TBARGS > $OUT/snap$n.log 2>&1 &
+  ./$B/Vsnap_top $SNAPDIR/snap$n $JSR/t$n.rom +flash=$JSR/t$n.flash +disc=$JSR/jsr.dcimg +cycles=$CYCLES +every=10000000 +idle=${IDLE:-0} $PROF ${TBARGS//@N/$n} > $OUT/snap$n.log 2>&1 &
 done
 wait
 python3 ../../tools/jsr_report.py $(for n in $SNAPS; do echo $OUT/snap$n.log; done)

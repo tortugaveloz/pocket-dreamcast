@@ -5,10 +5,22 @@
 #include "Vsh4_core__pch.h"
 #include "Vsh4_core___024root.h"
 
+VL_ATTR_COLD void Vsh4_core___024root___eval_static__TOP(Vsh4_core___024root* vlSelf);
+
 VL_ATTR_COLD void Vsh4_core___024root___eval_static(Vsh4_core___024root* vlSelf) {
     if (false && vlSelf) {}  // Prevent unused
     Vsh4_core__Syms* const __restrict vlSymsp VL_ATTR_UNUSED = vlSelf->vlSymsp;
     VL_DEBUG_IF(VL_DBG_MSGF("+    Vsh4_core___024root___eval_static\n"); );
+    // Body
+    Vsh4_core___024root___eval_static__TOP(vlSelf);
+}
+
+VL_ATTR_COLD void Vsh4_core___024root___eval_static__TOP(Vsh4_core___024root* vlSelf) {
+    if (false && vlSelf) {}  // Prevent unused
+    Vsh4_core__Syms* const __restrict vlSymsp VL_ATTR_UNUSED = vlSelf->vlSymsp;
+    VL_DEBUG_IF(VL_DBG_MSGF("+    Vsh4_core___024root___eval_static__TOP\n"); );
+    // Body
+    vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__nidle_warn = 0U;
 }
 
 VL_ATTR_COLD void Vsh4_core___024root___eval_initial__TOP(Vsh4_core___024root* vlSelf);
@@ -1921,6 +1933,7 @@ VL_ATTR_COLD void Vsh4_core___024root___ctor_var_reset(Vsh4_core___024root* vlSe
     VL_RAND_RESET_W(88, vlSelf->sh4_core__DOT__fpu_xf);
     vlSelf->sh4_core__DOT__fpu_t_we_f = VL_RAND_RESET_I(1);
     vlSelf->sh4_core__DOT__fpu_t_val_f = VL_RAND_RESET_I(1);
+    vlSelf->sh4_core__DOT__fpu_qsc = VL_RAND_RESET_I(1);
     vlSelf->sh4_core__DOT__tw_s = VL_RAND_RESET_I(1);
     vlSelf->sh4_core__DOT__tv_s = VL_RAND_RESET_I(1);
     vlSelf->sh4_core__DOT__fclk = VL_RAND_RESET_I(1);
@@ -2345,6 +2358,7 @@ VL_ATTR_COLD void Vsh4_core___024root___ctor_var_reset(Vsh4_core___024root* vlSe
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fpul_o = VL_RAND_RESET_I(32);
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__fpscr_o = VL_RAND_RESET_I(32);
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__busy = VL_RAND_RESET_I(1);
+    vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__qsc = VL_RAND_RESET_I(1);
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__tpend = VL_RAND_RESET_I(1);
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__t_we = VL_RAND_RESET_I(1);
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__t_val = VL_RAND_RESET_I(1);
@@ -2590,6 +2604,7 @@ VL_ATTR_COLD void Vsh4_core___024root___ctor_var_reset(Vsh4_core___024root* vlSe
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__p_fu = VL_RAND_RESET_I(1);
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__st_ds = VL_RAND_RESET_I(1);
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__bg_wr = VL_RAND_RESET_I(1);
+    vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__nidle_warn = VL_RAND_RESET_I(32);
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk1__DOT__i = 0;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk2__DOT__i = 0;
     vlSelf->sh4_core__DOT__g_fpu__DOT__fpu__DOT__unnamedblk5__DOT__k = 0;
