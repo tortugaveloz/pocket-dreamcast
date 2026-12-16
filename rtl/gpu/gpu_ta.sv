@@ -259,15 +259,79 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic [6:0]  sr_wa;
     logic [35:0] sr_wd, qa, qb, qc, qd;
     logic        eb_v;
+`ifdef TA_INTCV
+    // ---- TA_INTCV: a vertex's intensity (the colour type's intensity modes, JSR's: INT6 / INTO programs, 17 slots a vertex with the datapath's 9-clock wait) is made while its words come in:
+    // the word 6 (7) as a float -> 0 .. 256 (round half up of x * 256, as the datapath's FX_INT), then each colour byte of the face colour (the header's T[FB] / T[FO], kept
+    // in a register as they are written) times it, (b * i + 128) >> 8 (FX_B8), the alpha byte as it is; the packed colour is written to the vertex's base (offset) field of
+    // its slot as the CREG operation would. The programs are not made for these packets (todo_n); the pipeline's busy (cv_busy) holds the vertex's end back.
+    logic [31:0] fb_reg, fo_reg;
+    logic        cv1_v, cv1_o, cv2_v, cv2_o;
+    logic [8:0]  cv1_i;
+    logic [31:0] cv2_d;
+    logic [1:0]  cvq_n;
+    logic [31:0] cvq_d [2];
+    logic        cvq_o [2];
+    always_ff @(posedge clk) begin
+        if (sr_we && sr_wa == 7'(SR_FB)) fb_reg <= sr_wd[31:0];
+        if (sr_we && sr_wa == 7'(SR_FO)) fo_reg <= sr_wd[31:0];
+    end
+    function automatic logic [8:0] f2i256(input logic [31:0] w);       // clamp(round(x * 256), 0, 256)
+        logic [7:0] e; logic [24:0] t; logic [24:0] r; logic [5:0] sh;
+        e = w[30:23]; f2i256 = 9'd0;
+        if (e == 8'd0 || w[31]) f2i256 = 9'd0;
+        else if (e >= 8'd127) f2i256 = 9'd256;
+        else if (e >= 8'd117) begin
+            sh = 6'(8'd142 - e);
+            t = {1'b1, w[22:0], 1'b0} >> sh;
+            r = (t + 25'd1) >> 1;
+            f2i256 = r[8:0];
+        end
+    endfunction
+    function automatic logic [7:0] mb(input logic [7:0] b, input logic [8:0] i);
+        logic [16:0] pr;
+        pr = 17'(b) * 17'(i) + 17'd128;
+        mb = pr[15:8];
+    endfunction
+    wire         cv_en = c_vtx && !c_sv && g_ct[1] && list_open && opb_n != 6'd0;
+    wire         cv_hit6 = cv_en && cw == 3'd6 && widx == 4'd6;
+    wire         cv_hit7 = cv_en && g_tex && g_off && widx == 4'd7;
+    wire  [31:0] cv_face = cv1_o ? fo_reg : fb_reg;
+    wire         cv_we = cvq_n != 2'd0 && !sr_we && !in_we;
+    wire         cv_busy = cv1_v || cv2_v || cvq_n != 2'd0;
+    always_ff @(posedge clk) begin
+        cv1_v <= in_v && (cv_hit6 || cv_hit7); cv1_o <= cv_hit7; cv1_i <= f2i256(wword);
+        cv2_v <= cv1_v; cv2_o <= cv1_o;
+        cv2_d <= {cv_face[31:24], mb(cv_face[23:16], cv1_i), mb(cv_face[15:8], cv1_i), mb(cv_face[7:0], cv1_i)};
+        // the queue of the packed colours waiting for the write port (at most two: the base's and the offset's)
+        if (cv_we) begin
+            if (cv2_v) begin
+                if (cvq_n == 2'd2) begin cvq_d[0] <= cvq_d[1]; cvq_o[0] <= cvq_o[1]; cvq_d[1] <= cv2_d; cvq_o[1] <= cv2_o; end
+                else begin cvq_d[0] <= cv2_d; cvq_o[0] <= cv2_o; end
+            end else begin
+                cvq_d[0] <= cvq_d[1]; cvq_o[0] <= cvq_o[1]; cvq_n <= cvq_n - 2'd1;
+            end
+        end else if (cv2_v) begin
+            cvq_d[cvq_n[0]] <= cv2_d; cvq_o[cvq_n[0]] <= cv2_o; cvq_n <= cvq_n + 2'd1;
+        end
+        if (rst || list_init || list_cont) begin cv1_v <= 1'b0; cv2_v <= 1'b0; cvq_n <= 2'd0; end
+    end
+    wire         ram_we = sr_we || in_we || cv_we;
+    wire  [6:0]  ram_wa = sr_we ? sr_wa : in_we ? in_wa : {2'b00, vslot, cvq_o[0] ? 3'(F_OFF) : 3'(F_BASE)};
+`else
     wire         ram_we = sr_we || in_we;
     wire  [6:0]  ram_wa = sr_we ? sr_wa : in_wa;
+`endif
     // an input word carries, in bits 33:32, "the exponent is zero" of its low half and of the word as floats
     // a vertex parameter's x / y (words 1 / 2; a sprite's or a volume's triangle 1, 4, 7, 10 / 2, 5, 8, 11) halved in the 240p build: the exponent - 1
     // (0 for a zero or a tiny number)
     wire         is_xw = c_vtx && (c_sv ? (widx == 4'd1 || widx == 4'd4 || widx == 4'd7 || widx == 4'd10) : widx == 4'd1);
     wire         is_yw = c_vtx && (c_sv ? (widx == 4'd2 || widx == 4'd5 || widx == 4'd8 || widx == 4'd11) : widx == 4'd2);
     wire  [31:0] wword_s = ((is_xw && rs_x) || (is_yw && rs_y)) ? {wword[31], wword[30:23] > 8'd1 ? wword[30:23] - 8'd1 : 8'd0, wword[22:0]} : wword;
+`ifdef TA_INTCV
+    wire  [35:0] ram_wd = sr_we ? sr_wd : in_we ? {2'b0, wword_s[14:7] == 8'd0, wword_s[30:23] == 8'd0, wword_s} : {4'b0, cvq_d[0]};
+`else
     wire  [35:0] ram_wd = sr_we ? sr_wd : {2'b0, wword_s[14:7] == 8'd0, wword_s[30:23] == 8'd0, wword_s};
+`endif
     gpu_sdpram #(.W(36), .D(128)) u_sra (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.a)), .q(qa));
     gpu_sdpram #(.W(36), .D(128)) u_srb (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.b)), .q(qb));
     gpu_sdpram #(.W(36), .D(128)) u_src (.clk(clk), .we(ram_we), .wa(ram_wa), .wd(ram_wd), .ra(phys(u0.c)), .q(qc));
@@ -306,11 +370,22 @@ module gpu_ta import gpu_ta_pkg::*; #(
     end
     always_comb begin
         drained = !running && !rq_v && !c[1].em && !eb_v && !c[1].wr && !c_wrp;      // a record's beat is done two stages in
+`ifdef TA_INTCV
+        if (cv_busy) drained = 1'b0;
+`endif
     end
 `ifdef TA_STREAM
     // the datapath writes the scratch RAM in this clock (sr_we) or the next (stage 7's operation)
+`ifdef TA_INTCV
+    assign di_ok = !running && !rq_v && !c[1].em && !eb_v && !cv_busy;
+`else
     assign di_ok = !running && !rq_v && !c[1].em && !eb_v;
+`endif
+`ifdef TA_INTCV
+    assign pk_consume = mst == M_PROG && todo == 15'd0 && strm_act && pk_done && !cv_busy;
+`else
     assign pk_consume = mst == M_PROG && todo == 15'd0 && strm_act && pk_done;
+`endif
     assign wp_ok = !sr_we && !(c[7].post == 3'(PO_NORM) || c[7].post == 3'(PO_FIX) || c[7].post == 3'(PO_CREG) || c[7].post == 3'(PO_DIV));
 `endif
 `ifdef TA_BINOV
@@ -504,11 +579,26 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire  [26:0] dtry = {drem, 1'b1};
     wire         dq1 = dtry >= {1'b0, dd};
     wire  [25:0] dr1 = dq1 ? 26'(dtry - {1'b0, dd}) : dtry[25:0];
+`ifdef TA_DIVR4
+    wire  [26:0] dtry2 = {dr1, 1'b1};
+    wire         dq2 = dtry2 >= {1'b0, dd};
+    wire  [25:0] dr2 = dq2 ? 26'(dtry2 - {1'b0, dd}) : dtry2[25:0];
+`endif
     always_ff @(posedge clk) begin
         r7 <= (t6 + 57'sd1) >>> 1;
         nm7 <= nm6; ne7 <= ne6; vz7 <= vz6; vs7 <= vs6; shneg7 <= shneg6;
         l7 <= ((12'(ne6) + 12'sd25) <<< 4) + $signed({8'b0, nm6[24:21] ^ {4{nm6[26]}}});
         l7v <= nm6[25] != nm6[26];
+`ifdef TA_DIVR4
+        // TA_DIVR4: two quotient bits a clock (13 clocks for the 26 bits: the triangle's program TRI4, 13 slots shorter than TRI)
+        if (dcnt != 0) begin
+            dcnt <= dcnt - 5'd1;
+            drem <= dr2; dq <= {dq[23:0], dq1, dq2};
+        end
+        if (c[6].sp == 3'(SP_SWAP)) begin
+            drem <= 26'h1FFFFFF; dd <= nm6[25:0]; dq <= '0; dcnt <= 5'd13; ed <= ne6[8:0]; dzero <= vz6;
+        end
+`else
         if (dcnt != 0) begin
             dcnt <= dcnt - 5'd1;
             drem <= dr1; dq <= {dq[24:0], dq1};
@@ -516,6 +606,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
         if (c[6].sp == 3'(SP_SWAP)) begin
             drem <= 26'h1FFFFFF; dd <= nm6[25:0]; dq <= '0; dcnt <= 5'd26; ed <= ne6[8:0]; dzero <= vz6;
         end
+`endif
         if (rst) dcnt <= '0;
     end
 
@@ -904,11 +995,21 @@ module gpu_ta import gpu_ta_pkg::*; #(
         else begin
             todo_n[0] = 1'b1; todo_n[1] = g_tex && !g_uv16; todo_n[2] = g_tex && g_uv16;
             if (g_ct == 2'd1) begin todo_n[3] = !g_tex; todo_n[4] = g_tex; todo_n[5] = g_tex && g_off; end
+`ifdef TA_INTCV
+            if (g_ct[1]) begin todo_n[7] = cw == 3'd4; end                                // (INT6 and INTO are made as the words come in: cv_*)
+`else
             if (g_ct[1]) begin todo_n[6] = cw == 3'd6; todo_n[7] = cw == 3'd4; todo_n[8] = g_tex && g_off; end
+`endif
         end
     end
     always_comb begin
-        pg_start = 1'b0; pg_entry = PG_TRI; tri_init = 1'b0; emit_start = 1'b0;
+        pg_start = 1'b0;
+`ifdef TA_DIVR4
+        pg_entry = PG_TRI4;
+`else
+        pg_entry = PG_TRI;
+`endif
+        tri_init = 1'b0; emit_start = 1'b0;
         // (a vertex's next program starts as the one before issues its last operation: the pipeline is in order, and none
         // of them reads what another one of the same parameter writes)
         if ((mst == M_PROG || (mst == M_PWAIT && pg_done)) && todo != 0 && pg_ok) begin pg_start = 1'b1; pg_entry = pg_of(todo_i); end
@@ -999,10 +1100,16 @@ module gpu_ta import gpu_ta_pkg::*; #(
 `ifdef TA_STREAM
                 if (todo != 0) begin if (pg_ok) begin todo[todo_i] <= 1'b0; mst <= M_PWAIT; end end
                 else if (strm_act && !pk_done) begin end                          // (the packet's last words are still to come)
+`ifdef TA_INTCV
+                else if (cv_busy) begin end                                       // (the vertex's intensity colours are still on their way to its slot)
+`endif
                 else if (c_vtx && !c_gok && tri_due) begin
                     strm_act <= 1'b0;
 `else
                 if (todo != 0) begin todo[todo_i] <= 1'b0; mst <= M_PWAIT; end
+`ifdef TA_INTCV
+                else if (cv_busy) begin end                                       // (the vertex's intensity colours are still on their way to its slot)
+`endif
                 else if (c_vtx && !c_gok && tri_due) begin
 `endif
                     mst <= M_TRI; spr_t2 <= 1'b0; par_t <= strip_v && par;
@@ -1117,11 +1224,16 @@ module gpu_ta import gpu_ta_pkg::*; #(
         end
     end
 
+`ifdef TA_INTCV
+    wire         cv_busy_b = cv_busy;
+`else
+    wire         cv_busy_b = 1'b0;
+`endif
 `ifdef TA_STREAM
     // (a streamed packet whose rest has not come is waiting for input, not working: a stream that ends inside a packet leaves the TA idle, as before)
     wire         in_wait = mst == M_PROG && strm_act && !pk_done && bcnt != 3'd0 && drained && (todo == 15'd0 || !pg_ok);
-    assign busy = (mst != M_IN && !in_wait) || bin_act || hi_pend || pk_done || !drained || wburst || f_cnt != 0 || !sf_empty;
+    assign busy = (mst != M_IN && !in_wait) || bin_act || cv_busy_b || hi_pend || pk_done || !drained || wburst || f_cnt != 0 || !sf_empty;
 `else
-    assign busy = mst != M_IN || bin_act || hi_pend || pk_done || !drained || wburst || f_cnt != 0 || !sf_empty;
+    assign busy = mst != M_IN || bin_act || cv_busy_b || hi_pend || pk_done || !drained || wburst || f_cnt != 0 || !sf_empty;
 `endif
 endmodule
