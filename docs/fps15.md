@@ -105,7 +105,7 @@ Pictures a second (mean of the six pictures) as a function of the share of the F
 | 100 % | 14.40 | 15.00 | 15.00 | 15.00 | 15.00 | 15.00 | 15.00 |
 
 All six pictures at 4 V-blanks need (FP stalls removed -> other clocks): 100 % -> 0.15 M, 90 % -> 0.40, 80 % -> 0.60, 70 % -> 0.85, 60 % -> 1.05, 50 % -> 1.30 M clocks.
-The 100 % row is the model's zero-latency FPU; the RTL ideal FPU (3 clocks between dependent operations) leaves 0.3 .. 0.5 M of the FP stalls behind (6.81 / 7.02 against the model's 6.45 / 6.75), so it stands for about 87 %.
+The 100 % row is the model's zero-latency FPU; the RTL ideal FPU (3 clocks between dependent operations) leaves 0.3 .. 0.5 M of the FP stalls behind (6.81 / 7.02 against the model's 6.45 / 6.75), so it stands for **77 %** (the issue stage's FP stall clocks of snapshot 9's picture: 2.18 M in the base, 0.50 M with it; the rest is the 3-clock interface and the loads' latency).
 **The picture of the answer: 15 a second needs the FPU to remove 70 - 90 % of the FP stalls (2.0 - 2.3 M clocks a picture, 25 - 28 % of the build) *and* 0.4 - 0.85 M clocks from everything else together.**
 
 ## 2. The integer / front-end side: what exists, what each lever is worth, what it costs
