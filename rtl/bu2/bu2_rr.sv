@@ -67,7 +67,7 @@ module bu2_rr
   logic        d_pt, d_pk, d_spec;
   logic        d_br, d_wpr, d_ind, d_rts, d_brf, d_nbt, d_nbf, d_dun, d_dbt, d_dbf; logic [31:0] d_tgt, d_pc4;     // d_nbt / d_nbf: BT / BF without slot; d_dun: BRA BSR RTS; d_dbt / d_dbf: BT/S BF/S
   logic        d_ws, d_wl; logic c_seq, d_seq, slot_cont; logic mac_tok;         // mac_tok: LD1 of the MAC in progress has delivered its data (bu2_mulu): a replay of the instruction skips LD1
-  logic        d_v, d_w0, d_wt, d_ubq, d_uaq, d_ucq, d_ld, d_sec; logic [4:0] d_w0i; logic [TSW-1:0] d_ts; (* dont_merge, preserve *) logic [1:0][4:0] d_rac, d_rbc, d_rcc; logic d_st; logic [1:0] d_sz; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
+  logic        d_v, d_w0, d_wt, d_ubq, d_uaq, d_ucq, d_ld, d_sec; logic [4:0] d_w0i; logic [TSW-1:0] d_ts; (* dont_merge, preserve *) logic [RF_NS-1:0][4:0] d_rac, d_rbc, d_rcc; logic d_st; logic [1:0] d_sz; logic [31:0] d_immg; logic [XCW-1:0] d_xc;   // (read indices: four copies each; the immediate is gated by bimm)
   // ---- scoreboard: destinations issued 1 / 2 clocks ago (X, M1)
   (* dont_merge, preserve *) logic [4:0] d_w0ic, sx_ic, s1_ic, s2_ic;     // copies of the destination indices for the decoder's compares
   logic        sx_ws, sx_wl, s1_ws, s1_wl, s2_ws, s2_wl;
@@ -128,7 +128,7 @@ module bu2_rr
   always_ff @(posedge clk) begin
     if (~stall_c[3]) begin d_pt <= u_pt; d_pk <= u_pk; d_spec <= u_spec; end
     if (~stall_c[7]) c_seq <= u_seq_i; if (~stall_c[3]) d_seq <= c_seq;
-    if (~stall_c[3]) begin d_flt <= u_flt; d_trap <= u_trap; d_nsl <= u_nsl; d_fd <= u_fd; d_t8 <= u_imm8; for (int k = 0; k < 2; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; d_rcc[k] <= u_rc; end d_ubq <= u_ub; d_uaq <= u_ua; d_ucq <= u_uc; d_st <= u_st; d_sz <= u_sz; d_w0i <= u_w0i; d_w0ic <= u_w0i; end
+    if (~stall_c[3]) begin d_flt <= u_flt; d_trap <= u_trap; d_nsl <= u_nsl; d_fd <= u_fd; d_t8 <= u_imm8; for (int k = 0; k < RF_NS; k++) begin d_rac[k] <= u_ra; d_rbc[k] <= u_rb; d_rcc[k] <= u_rc; end d_ubq <= u_ub; d_uaq <= u_ua; d_ucq <= u_uc; d_st <= u_st; d_sz <= u_sz; d_w0i <= u_w0i; d_w0ic <= u_w0i; end
     if (~stall_c[4]) d_immg <= u_immg;    // (u_immg: the operand-select merge of the immediate / pc-relative target, formed in the decoder's stage C)
     if (~stall_c[5]) begin d_xc <= u_xc; d_xc[XC_MA1] <= u_xc[XC_MA1] & ~mac_tok; end
     if (rstv[0] | flush) begin d_v <= 1'b0; d_w0 <= 1'b0; d_wt <= 1'b0; d_ld <= 1'b0; d_ws <= 1'b0; d_wl <= 1'b0; end

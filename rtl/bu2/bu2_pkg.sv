@@ -58,4 +58,11 @@ package bu2_pkg;
   localparam int XC_FPL = 53;
   localparam int FSCW = 5;
   localparam bit MAC_EN = 1'b0;      // decoder step >= 24: MAC.W / MAC.L (the unit in bu2_mulu is pruned when 0: its inputs are constants)
+  // RF_NS: slices per read port of the register file (bu2_rf) = copies of the read address registers of bu2_rr. RF4 (docs/soc200.md section 9): four 32 x 8 slices per port, one address register copy each
+  // (the address net of a 16-load copy was 1.75 ns in the worst RF read path); default: two 32 x 16 slices.
+`ifdef RF4
+  localparam int RF_NS = 4;
+`else
+  localparam int RF_NS = 2;
+`endif
 endpackage
