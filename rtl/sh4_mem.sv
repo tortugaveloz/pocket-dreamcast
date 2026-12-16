@@ -133,7 +133,11 @@ module sh4_dcache (
   logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
                                             // CCR.OCI sweep (no miss then) bits 13:5 count the lines
   // 32 KiB, direct mapped (1024 lines: the index is address bits 14:5; the tag keeps bits 28:14, bit 14 being then the index's own)
+`ifdef WI_BIGD
+  localparam int IW = 14;                     // what-if (docs/fps100.md bounds): a 512 KiB operand cache
+`else
   localparam int IW = 10;
+`endif
   localparam int IH = IW + 4;                 // the index's top address bit
   logic [IW-1:0] fill_idx; logic [14:0] fill_tag; logic [1:0] beat;
   assign fill_idx = ms_a[IH:5]; assign fill_tag = ms_a[28:14];
@@ -377,7 +381,11 @@ module sh4_dcache (
 `else
   localparam bit PF_ANY = 1'b0;
 `endif
+`ifdef PF_NEXT
+  localparam bit PF_EN = 1'b1;                  // next-line prefetch on a miss (fps100: docs/fps100.md)
+`else
   localparam bit PF_EN = 1'b0;                  // no next-line prefetch (area: docs/cpu-perf.md, merge section)
+`endif
   // The game's own PREF @Rn of a cacheable main-RAM address names the line as the prefetch candidate (the machinery of the next-line prefetch, which the release leaves off:
   // the release has only this trigger; without the macro PREF it is gone too)
 

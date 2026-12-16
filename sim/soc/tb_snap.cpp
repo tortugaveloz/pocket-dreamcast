@@ -9,7 +9,11 @@
 #include "verilated.h"
 #include "Vsnap_top___024root.h"
 #include "Vsnap_top_snap_top.h"
+#if __has_include("Vsnap_top_dc_sys__FBz1_Oz1_T12c_Vz2.h")
 #include "Vsnap_top_dc_sys__FBz1_Oz1_T12c_Vz2.h"
+#elif __has_include("Vsnap_top_dc_sys__FBz1_Oz2_T12c_Vz3.h")
+#include "Vsnap_top_dc_sys__FBz1_Oz2_T12c_Vz3.h"
+#endif
 #include "Vsnap_top_dc_top__pi1.h"
 #include "sdram_chip.h"
 #include <cstdio>
@@ -167,6 +171,8 @@ int main(int argc, char **argv)
             }
             pstart = sv;
         }
+        { static FILE *rtf = nullptr; static uint64_t rtfrom = arg(argc, argv, "+rtfrom=", 0), rtto = arg(argc, argv, "+rtto=", 0); static bool rtinit = false; if (!rtinit) { rtinit = true; std::string rtn = sarg(argc, argv, "+rtrace=", ""); if (!rtn.empty()) rtf = fopen(rtn.c_str(), "wb"); }
+          if (rtf && cyc >= rtfrom && cyc < rtto && m->ret_n) { uint32_t rec[2] = {(uint32_t)cyc, (uint32_t)((m->dbg_pc & 0xffffff) | ((uint32_t)m->ret_n << 24))}; fwrite(rec, 4, 2, rtf); } }   // +rtrace=<file> +rtfrom= +rtto=: every retiring clock (clock, pc | ret_n << 24)
         if (m->ret_n) { { static FILE *ptf = nullptr; static uint64_t ptn = 0, ptmax = arg(argc, argv, "+pctracen=", 0); static std::string ptn_ = sarg(argc, argv, "+pctrace=", "");   // +pctrace=<file> +pctracen=N: the first N game pcs (>= 0x8c000000), 32-bit words
             if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
           pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
@@ -312,10 +318,12 @@ int main(int argc, char **argv)
                 uint32_t ea = T->u_cpu__DOT__dc__DOT__e_addr, wa = T->u_cpu__DOT__dc__DOT__w_addr, ipc = T->u_cpu__DOT__core__DOT__dbg_pc;
                 if (T->u_cpu__DOT__dc__DOT__e_req && (ea & 0x1FFFFFFF) >= alo && (ea & 0x1FFFFFFF) < ahi) fprintf(talog, "E %llu %08x st%d hold%d %08x\n", (unsigned long long)cyc, ea, (int)T->u_cpu__DOT__dc__DOT__e_st, (int)T->u_cpu__DOT__dc__DOT__hold, ipc);
                 if (T->u_cpu__DOT__dc__DOT__m_mv && T->u_cpu__DOT__dc__DOT__m_done) fprintf(talog, "Q %llu %08x miss%d %08x\n", (unsigned long long)cyc, (unsigned)T->u_cpu__DOT__dc__DOT__m_rdata, (int)T->u_cpu__DOT__dc__DOT__m_miss, ipc);
-                if (T->u_cpu__DOT__dc__DOT__w_req && T->u_cpu__DOT__dc__DOT__w_op == 1) { auto *D = T; fprintf(talog, "O %llu %08x tag_hit%d st_hit%d cach%d ea_q %08x tq0 %04x tq1 %04x st%d fill_w%d tag_we%d wa %03x wd %04x we %d%d wa_we%d\n", (unsigned long long)cyc, wa,
+                #ifndef WI_NOTB
+if (T->u_cpu__DOT__dc__DOT__w_req && T->u_cpu__DOT__dc__DOT__w_op == 1) { auto *D = T; fprintf(talog, "O %llu %08x tag_hit%d st_hit%d cach%d ea_q %08x tq0 %04x tq1 %04x st%d fill_w%d tag_we%d wa %03x wd %04x we %d%d wa_we%d\n", (unsigned long long)cyc, wa,
                     (int)D->u_cpu__DOT__dc__DOT__tag_hit, (int)D->u_cpu__DOT__dc__DOT__st_hit, (int)D->u_cpu__DOT__dc__DOT__w_cacheable, (unsigned)D->u_cpu__DOT__dc__DOT__ea_q << 0,
                     (unsigned)D->u_cpu__DOT__dc__DOT__g_tb__DOT__tq0, (unsigned)D->u_cpu__DOT__dc__DOT__g_tb__DOT__tq1, (int)D->u_cpu__DOT__dc__DOT__st, (int)D->u_cpu__DOT__dc__DOT__fill_w,
                     (int)D->u_cpu__DOT__dc__DOT__tag_we, (unsigned)D->u_cpu__DOT__dc__DOT__tag_wa, (unsigned)D->u_cpu__DOT__dc__DOT__tag_wd, (int)D->u_cpu__DOT__dc__DOT__g_tb__DOT__we0, (int)D->u_cpu__DOT__dc__DOT__g_tb__DOT__we1, (int)D->u_cpu__DOT__dc__DOT__g_tb__DOT__wa_we); }
+#endif
                 if (T->u_cpu__DOT__dc__DOT__w_req && (wa & 0x1FFFFFFF) >= alo && (wa & 0x1FFFFFFF) < ahi) fprintf(talog, "S %llu %08x %08x be%x op%d full%d %08x\n", (unsigned long long)cyc, wa, (unsigned)T->u_cpu__DOT__dc__DOT__w_data, (unsigned)T->u_cpu__DOT__dc__DOT__w_be, (int)T->u_cpu__DOT__dc__DOT__w_op, (int)T->u_cpu__DOT__dc__DOT__w_full, ipc);
               } }
             if (S->u_dma__DOT__m_rd_valid && S->u_dma__DOT__d == 2 && !S->u_dma__DOT__who)                   // the channel-2 DMA's reads (D_RDW): source address, data

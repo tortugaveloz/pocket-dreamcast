@@ -11,7 +11,7 @@
 cd "$(dirname "$0")/.." || exit 1
 T=$(pwd)
 . tools/env.sh
-set -a; . tools/nightly.env; set +a
+set -a; . ${FIT_ENV:-tools/nightly.env}; set +a      # FIT_ENV=<file>: another fit's macros / qsf lines (tools/fps100.env)
 tag=$1; maxj=$2; shift 2
 export DC_SCRATCH=${DC_SCRATCH:-/tmp/pocket-dreamcast/gpusoc_fit}
 OUT=${OUT:-$DC_SCRATCH/out_$tag}; KEEP=${KEEP:-/tmp/pocket-dreamcast/gpusoc_keep}

@@ -83,7 +83,12 @@ module sh4_top #(
     .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready);
   localparam int ISETB = 7;                     // 2 ways x 128 sets = 8 KiB
   localparam bit IHASH = 1'b1;                  // the instruction cache's set index hashed (sh4_icache IHASH)
-  sh4_icache #(.IWAYS(1), .ISETB(10), .IHASH(IHASH)) ic (               // (experiment) direct mapped, 1024 sets = 32 KiB
+`ifdef WI_BIGI
+  localparam int IC_SETB = 14; localparam bit IC_HASH = 1'b0;      // what-if (docs/fps100.md bounds): a 512 KiB instruction cache
+`else
+  localparam int IC_SETB = 10; localparam bit IC_HASH = IHASH;
+`endif
+  sh4_icache #(.IWAYS(1), .ISETB(IC_SETB), .IHASH(IC_HASH)) ic (               // (experiment) direct mapped, 1024 sets = 32 KiB
     .clk, .rst, .ice(ccr_ice), .ici(ici_pulse | oc_inv),
     .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_burst(i_rd_burst), .rd_ready(i_rd_ready),
