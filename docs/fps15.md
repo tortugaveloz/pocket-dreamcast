@@ -65,6 +65,8 @@ of the 3.9 - 4.6 M they cost now (a 40 - 50 % cut), or the issue slots must shri
 | ideal FPU + 512 KiB caches | 5.95 / 6.21 / 5.30 | 4 / 4 / 4 | **15.00** |
 | ideal FPU + 512 KiB caches + TA's video memory free | 5.81 / 6.05 / 5.21 | 4 / 4 / 4 | 15.00 |
 
+(`FSCHG_SPEC` does not combine with `WI_FPUFAST`: the decode's SZ prediction assumes the FPU toggles SZ at the end of the clock FSCHG is in MEM; with the fast ticks it has toggled already: a run of that mix hangs; the sum of the separate gains stands: ideal FPU + 64 KiB D cache + `IC_EF` = 6.81 - 0.21 - 0.04 = 6.56 / 6.77 / 5.90 by arithmetic.)
+
 The ideal FPU alone leaves snapshots 5 and 9 at 5 V-blanks (12 a second, 0.3 and 0.5 M clocks short of 6.5) and puts snapshot 13 at 4 V-blanks (6.15, 15 a second). The three of them reach 15 only when the caches are
 ideal as well (not buildable) or when the same 0.3 - 0.5 M clocks are found elsewhere. `IC_EF` and `FSCHG_SPEC` are real but small (-0.04 and -0.03 M, the same in all three snapshots): they were not fitted.
 
