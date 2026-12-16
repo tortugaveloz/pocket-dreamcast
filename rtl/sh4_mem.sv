@@ -602,9 +602,19 @@ module sh4_icache #(
   logic        a_cacheable, a_fill;
   logic [ISETB-1:0] inv_cnt; logic [1:0] beat; logic [63:0] ubuf; logic ici_pend;
   logic        fill_way;                          // the way being filled (IWAYS = 2), and the one read back in S_RESP
+`ifdef IC_EF
+  // IC_EF (docs/fps15.md): the fill of a main-RAM line asks for the missing 8 bytes first (the SDRAM controller wraps the line's beats, as for the operand cache's early fill) and answers
+  // the fetch from the first beat (written into the data RAM, read back, a clock later) while the other three come in; the next request waits for the end of the fill as before
+  wire         efi = a_fill && (a_addr[28:26] == 3'b011) && (IWAYS == 1);
+  logic [1:0]  er;                                // the early answer: 0 none, 1 the first beat is written, the RAM is read, 2 the answer is on the bus, 3 answered
+`endif
 
   logic [31:0] ra_addr;
+`ifdef IC_EF
+  assign ra_addr = (st == S_RE || er == 2'd1) ? a_addr : if_addr;
+`else
   assign ra_addr = (st == S_RE) ? a_addr : if_addr;
+`endif
   function automatic logic [ISETB-1:0] ix(input logic [31:0] a);
     ix = a[ISETB+4:5];
     if (IHASH) ix[ISETB-1 -: 5] = a[ISETB+4 -: 5] ^ a[ISETB+9 -: 5];
@@ -613,7 +623,11 @@ module sh4_icache #(
   logic [ISETB-1:0] ra_ix;
   always_comb begin
     ra_ix = ix(ra_addr);
-    if (IHASH && st != S_RE) ra_ix[ISETB-1 -: 5] = if_hx;          // (the XOR not behind the core's address select: the redirect -> index was a worst path)
+`ifdef IC_EF
+    if (IHASH && st != S_RE && er != 2'd1) ra_ix[ISETB-1 -: 5] = if_hx;
+`else
+    if (IHASH && st != S_RE) ra_ix[ISETB-1 -: 5] = if_hx;
+`endif          // (the XOR not behind the core's address select: the redirect -> index was a worst path)
   end
   logic [TW:0] tag_q [IWAYS]; logic [63:0] data_q [IWAYS];
   logic        tag_we [IWAYS]; logic [ISETB-1:0] tag_wa; logic [TW:0] tag_wd;
@@ -656,10 +670,17 @@ module sh4_icache #(
     if_rvalid = 1'b0; if_rdata = data_q[IWAYS == 1 ? 0 : rsel]; if_rtag = a_tag;
     if (st == S_IDLE && a_v && a_cacheable && hit) if_rvalid = 1'b1;
     if (st == S_RESP) begin if_rvalid = 1'b1; if_rdata = a_cacheable ? data_q[IWAYS == 1 ? 0 : rsel] : ubuf; end
+`ifdef IC_EF
+    if (er == 2'd2) if_rvalid = 1'b1;               // (if_rdata: the data RAM's output, read at the first beat's address)
+`endif
     fill_w = (st == S_DATA) && a_fill && rd_valid;
     inv_w  = (st == S_INV);
     tag_wa = inv_w ? inv_cnt : a_ix; tag_wd = {1'b1, a_addr[28:ISETB+5]};
+`ifdef IC_EF
+    d_wa = {a_ix, efi ? (beat + a_addr[4:3]) : beat};
+`else
     d_wa = {a_ix, beat};
+`endif
     for (int w = 0; w < IWAYS; w++) begin
       d_we[w] = fill_w && (IWAYS == 1 || fill_way == (w != 0));
       tag_we[w] = (fill_w && rd_last && (IWAYS == 1 || fill_way == (w != 0))) || inv_w;
@@ -671,13 +692,20 @@ module sh4_icache #(
       if (fill_w && rd_last) begin mru_we = 1'b1; mru_wd = fill_way; end
     end
     rd_req   = (st == S_RD);
+`ifdef IC_EF
+    rd_addr  = a_fill ? {a_addr[28:5], efi ? a_addr[4:3] : 2'b00, 3'd0} : {a_addr[28:3], 3'd0};
+`else
     rd_addr  = a_fill ? {a_addr[28:5], 5'd0} : {a_addr[28:3], 3'd0};
+`endif
     rd_burst = a_fill;
   end
 
   always_ff @(posedge clk) begin
     if (rst) begin
       st <= S_IDLE; a_v <= 1'b0; inv_cnt <= '0; beat <= 2'd0; a_fill <= 1'b0; ici_pend <= 1'b0; fill_way <= 1'b0;
+`ifdef IC_EF
+      er <= 2'd0;
+`endif
     end else begin
       if (ici) ici_pend <= 1'b1;
       if (ici_pend && st == S_IDLE && !a_v) begin st <= S_INV; inv_cnt <= '0; ici_pend <= 1'b0; end
@@ -685,13 +713,32 @@ module sh4_icache #(
       case (st)
         S_IDLE: if (a_v) begin
           if (a_cacheable && hit) a_v <= 1'b0;                      // answered above
-          else begin a_fill <= a_cacheable; st <= S_RD; fill_way <= victim; end
+          else begin a_fill <= a_cacheable; st <= S_RD; fill_way <= victim;
+`ifdef IC_EF
+            er <= 2'd0;
+`endif
+          end
         end
         S_RD:   if (rd_ready) begin st <= S_DATA; beat <= 2'd0; end
+`ifdef IC_EF
+        S_DATA: begin
+          if (rd_valid) begin
+            if (a_fill) begin beat <= beat + 2'd1; if (rd_last) st <= (er == 2'd2 || er == 2'd3) ? S_IDLE : S_RE; end
+            else begin ubuf <= rd_data; st <= S_RESP; end
+          end
+          // the early answer: the first beat is written (er 1), read back (er 2: the answer is on the bus), answered (er 3)
+          if (rd_valid && a_fill && rd_last) er <= 2'd0;
+          else if (efi && er == 2'd0 && rd_valid && beat == 2'd0) er <= 2'd1;
+          else if (er == 2'd1) er <= 2'd2;
+          else if (er == 2'd2) er <= 2'd3;
+          if (er == 2'd2) a_v <= 1'b0;                                                   // (the request is done, the fill goes on)
+        end
+`else
         S_DATA: if (rd_valid) begin
           if (a_fill) begin beat <= beat + 2'd1; if (rd_last) st <= S_RE; end
           else begin ubuf <= rd_data; st <= S_RESP; end
         end
+`endif
         S_RE:   st <= S_RESP;                                       // re-read the filled line
         S_RESP: begin a_v <= 1'b0; st <= S_IDLE; end
         S_INV:  begin inv_cnt <= inv_cnt + 1'b1; if (&inv_cnt) st <= S_IDLE; end

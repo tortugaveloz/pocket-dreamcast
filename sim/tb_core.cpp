@@ -92,6 +92,7 @@ int main(int argc, char** argv) {
 #ifdef WI_FPUFAST
   // what-if WI_FPUFAST: the FPU's clock fclk ticks fticks times per core clock: fticks - 1 ticks in the low phase (the inputs of the cycle applied) and the last
   // together with the core's rising edge (sh4_core fclk / ft0 / ftl)
+  uint64_t dbgc = 0; for (int i = 1; i < argc; i++) if (!strncmp(argv[i], "+dbgc=", 6)) dbgc = strtoull(argv[i] + 6, 0, 10);
   int fticks = 48; for (int i = 1; i < argc; i++) if (!strncmp(argv[i], "+fticks=", 8)) fticks = atoi(argv[i] + 8);
   int gotick = 0; for (int i = 1; i < argc; i++) if (!strncmp(argv[i], "+gotick=", 8)) gotick = atoi(argv[i] + 8);   // 0: the one-shot go at the core's edge (an FP op's results land in the clock after E), 1: in the first fast tick of E's own clock (results land before the end of E)
   auto *RT = top->rootp;
@@ -133,6 +134,9 @@ int main(int argc, char** argv) {
     top->creg_rdata = creg.count(creg_a) ? creg[creg_a] : 0; top->eval();
     if (top->dr_miss) nmiss++;
     if (top->irq_ack || top->irq_ack_nmi) { top->irq_req = 0; top->nmi_req = 0; irq_cycle = 0; }
+#ifdef WI_FPUFAST
+    if (dbgc && cyc >= dbgc && cyc < dbgc + 40) { auto *Rr = top->rootp; printf("c%llu iss %d ib0v %d pc %08x dq_v %d qc %d fe_redir %d rr_d_v %d rr_q_v %d d_go %d rr_e_v %d rr_i_v %d if_req %d rvalid %d\n", (unsigned long long)cyc, (int)Rr->sh4_core__DOT__iss, (int)Rr->sh4_core__DOT__dbg_ib0_v, (unsigned)Rr->sh4_core__DOT__dbg_pc, (int)Rr->sh4_core__DOT__dq_v, (int)Rr->sh4_core__DOT__qc, (int)Rr->sh4_core__DOT__fe_redir, (int)Rr->sh4_core__DOT__rr_d_v, (int)Rr->sh4_core__DOT__rr_q_v, (int)Rr->sh4_core__DOT__d_go, (int)Rr->sh4_core__DOT__rr_e_v, (int)Rr->sh4_core__DOT__rr_i_v, (int)top->if_req, (int)top->if_rvalid); }
+#endif
     if (verbose && top->trc_v) printf("%8llu  %08x\n", (unsigned long long)cyc, top->trc_pc);
     if (creg_we) creg[creg_a] = creg_wd;
     (void)creg_re;

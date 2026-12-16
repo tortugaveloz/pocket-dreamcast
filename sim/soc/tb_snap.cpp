@@ -102,6 +102,10 @@ int main(int argc, char **argv)
     int fticks = (int)arg(argc, argv, "+fticks=", 48), gotick = (int)arg(argc, argv, "+gotick=", 0);   // what-if WI_FPUFAST: the FPU runs on fclk, ticked fticks times per core clock (the first together with the core's edge)
 #endif
     auto half = [&](int clk, int clkp) {                 // 5 ns: the delayed assignments of the chips' pads fall between the clock's edges
+#ifdef WI_TAFAST
+        auto *TC = R->snap_top->u_sys->u_top;
+        if (clk) { TC->u_gpu__DOT__tt0 = 1; TC->u_gpu__DOT__tclk = 1; } else TC->u_gpu__DOT__tt0 = 0;
+#endif
 #ifdef WI_FPUFAST
         auto *KC = R->snap_top->u_sys->u_top;
         if (clk) { KC->u_cpu__DOT__core__DOT__ft0 = 1; KC->u_cpu__DOT__core__DOT__ftg = (gotick == 0); KC->u_cpu__DOT__core__DOT__fclk = 1; m->clk = clk; m->clkp = clkp; m->eval(); KC->u_cpu__DOT__core__DOT__fclk = 0; KC->u_cpu__DOT__core__DOT__ft0 = 0; KC->u_cpu__DOT__core__DOT__ftg = 0; }
@@ -118,6 +122,10 @@ int main(int argc, char **argv)
                KC->u_cpu__DOT__core__DOT__fclk = 0; m->eval(); }
 #else
         m->clk = clk; m->clkp = clkp; m->eval();
+#endif
+#ifdef WI_TAFAST
+        if (clk) { TC->u_gpu__DOT__tclk = 0; TC->u_gpu__DOT__tt0 = 0; }
+        else { for (int k = 0; k < 4096 && TC->u_gpu__DOT__u_ta__DOT__busy; k++) { TC->u_gpu__DOT__tclk = 0; m->eval(); TC->u_gpu__DOT__tclk = 1; m->eval(); } TC->u_gpu__DOT__tclk = 0; m->eval(); }
 #endif
         uint64_t target = ctx->time() + 5000;
         while (m->eventsPending() && m->nextTimeSlot() <= target) { ctx->time(m->nextTimeSlot()); m->eval(); }

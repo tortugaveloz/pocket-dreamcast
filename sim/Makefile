@@ -31,3 +31,7 @@ build_f/Vsh4_core: $(RTL) tb_core.cpp
 	$(VERILATOR) $(VFLAGS) --public-flat-rw -CFLAGS -DWI_FPUFAST $(FASTDEF) -GFIPR_SER=1 --top-module sh4_core --Mdir build_f $(RTL) tb_core.cpp
 build_ft/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 	$(VERILATOR) $(VFLAGS) --public-flat-rw -CFLAGS -DWI_FPUFAST $(FASTDEF) -DPF_ALL -GFIPR_SER=1 --top-module sh4_top --Mdir build_ft $(RTL) $(RTLT) tb_top.cpp
+
+# a core + caches build with extra defines (XDEF), for a macro under test: make build_x/Vsh4_top XDEF="+define+IC_EF +define+DIV4 +define+PREF +define+FPUOV +define+FPUSHARE"; FIPR_SER = 1
+build_x/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
+	$(VERILATOR) $(VFLAGS) -DPF_ALL $(XDEF) -GFIPR_SER=1 --top-module sh4_top --Mdir build_x $(RTL) $(RTLT) tb_top.cpp
