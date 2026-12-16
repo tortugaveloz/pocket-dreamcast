@@ -145,3 +145,47 @@ stalls must go for 13.3 pictures a second and 80 - 90 % for 15.
 * `WI_FPUFAST`: `tools/diff_fp.sh` mixes `v p q f`, 100 seeds each, identical to the normal build (adaptive ticks too); `tools/run_fp.sh` 200 seeds, 100 with +dwait +ilat, all equal to qemu.
 * `FSCHG_SPEC`: `diff_fp.sh` mixes v p q f identical; `IC_EF`: 60 random programs on core + caches with misses and the cache system tests.
 * The JSR runs: `tools/jsr_bench.sh` (`CF=` and `TBARGS=` for the testbench's C++ flags and arguments), snapshots 5 / 9 / 13, 22 M or 40 M clocks; the traces `/tmp/f15` are not kept.
+
+## 5. The integer side build (branch `fps15-int`, 2026-12-17)
+
+Measured in the RTL (whole console, `tools/jsr_bench.sh` through `/tmp/f15i/bench.sh`-style runs: lean + TA levers + `NO_AUDIO`, snapshots 5 / 9 / 13, 22 M clocks). **Figure of merit: the CPI of the build phase** (`tools/fps15_cpi.py`, LISTINIT to
+the first list end, clocks per retired instruction) on the same picture of the same snapshot (the instruction counts of the first two pictures are identical in all runs below: no config changed a V-blank of those pictures, so
+the spans are comparable too). Base CPI of the 2nd picture of snaps 5 / 9 / 13: 2.378 / 2.340 / 2.413; spans 8.52 / 8.92 / 7.67 M.
+
+| lever (macro, all off by default) | what | span 5 / 9 / 13 (M clocks) | CPI vs base | area | state |
+|---|---|---|---|---|---|
+| `D64K` | 64 KiB operand cache, direct mapped, four tag banks of 512 lines (the address-array store writes all banks: the bank named by the tag's bits 15:14 takes the tag, the others are invalidated: exact for software that flushes with the array), `rtl/sh4_mem.sv` | 8.31 / 8.72 / 7.47 (-0.21 / -0.20 / -0.20) | 0.974 / 0.977 / 0.973 | +34 ALM (map), **+30 M10K (267 -> 297 of 308: only without the sound)** | built, tested |
+| `BTB` (`BTB_IB`, default 7 = 128 entries) | a branch target buffer in the fetch unit (`sh4_core`): per 64-bit window the taken PC-relative branch last seen (BRA BSR BT BF BT/S BF/S, a delayed branch in the window's last halfword through a second 'slot window' request), looked up a clock after a request is taken (the cache takes one request in two clocks), the response keeps the halfwords up to the branch and its slot, the next request is the target's window, DEC does not redirect the flagged branch, EX writes / forgets the entry (weak / strong), cleared by an instruction-cache invalidation. 3 M10K (M10K read: the lookup is registered), the fetch tag grows to 8 bits | 8.39 / 8.80 / 7.55 (-0.13 / -0.12 / -0.12) | 0.984 / 0.985 / 0.984 | **+118 ALM** (map, first version; +about 150 with slot windows / strength) | built, tested |
+| `IC_EF` (fps15 bounds) | I cache answers from the first beat | -0.04 | -0.5 % | +30 ALM | built before, combined below |
+| `FSCHG_SPEC` (bounds) | decode does not wait for FSCHG | -0.03 | -0.4 % | ~0 | built before, combined below |
+| `IC_PF` (`IC_PFD`) | next-line prefetch in the instruction cache (hits served while the prefetch runs, a miss waits for it, tags copy, prefetched-line bit) | 8.50 / 8.91 / 7.65 (-0.02; with distance 2: +0.03) | 0.997 | +66 ALM | **dropped**: 26 K prefetches, 25 K first uses, but 14 K demand misses still wait for the running prefetch (the prefetch starts ~10-20 clocks before the line is needed, a fill is 30) |
+| `WF16` | write buffer of 16 entries (stores wait at 13 queued) | 8.50 / 8.90 / 7.65 (-0.02) | 0.998 | +2 MLAB | dropped: the 120 K `dw_full` stall clocks are a sustained store rate above the bus's drain rate, not bursts |
+| `BTB_IB = 9 / 11` | 512 / 2048 entries | 8.39 / 8.79 / 7.55 | = | +0 M10K (9) | no gain: capacity is not the limit |
+| **D64K + BTB + IC_EF + FSCHG_SPEC** | all four | see section 5.3 | **0.949 / 0.953 / 0.947** (first picture) | **+273 ALM (map, CPU alone: 5,773 -> 6,046; before the slot window / strength additions, which are in)** | built, tested |
+
+### 5.1 What the measurements say
+
+* The branch cost after the BTB: per build about 100 K conditional branches are mispredicted at EX (25 % of 531 K conditional branches in 18 M clocks; BTB-flagged 37 K of them), each 4-5 clocks: 0.4 M clocks. By class (mispredicted / correct,
+  `{delay slot, backward, taken, flagged}`): forward taken without entry 20 K / 19 K, delayed forward taken without entry 25 K, flagged forward not taken 13 K + 15 K, unflagged forward not taken (BHT said taken) 14 K. These are data-dependent
+  branches; entries kept through one wrong outcome (strong / weak) changed nothing, a 512 / 2048-entry table changed nothing.
+* Jumps: JSR / JMP (24.6 K, 5.3 clocks each with the I fill of the target) and RTS (25.9 K, 2.8) redirect at issue / EX (200 K bubble clocks of 398 K left). RTS needs a return stack (PR is stale at fetch for the epilogue `lds.l @r15+,pr; rts`);
+  JSR / JMP a target compare in EX and the target carried to EX: **est. -0.10 M, +150 ALM, not built** (the FIFO of targets pops before the jump reaches EX, so the predicted target needs its own register path).
+* `MT` followed by `BT / BF` (compare + branch): 96 K + 13 K (`dt`) adjacent pairs, 63 K for FCMP; fusing them in one micro-op saves the issue slot (-0.1 M if the branch still resolves from the registered T): needs the branch halfword
+  consumed together with the compare (a second raw-opcode decode at the queue head, an adder for the target: the `pq` machinery in DEC already does the raw peek for the prediction). **Not built.**
+* **Dual issue with this front end does not pay as the model of 1.4 says.** DQ -> ib0 moves one decoded instruction a clock: a pair (X in ib0, Y in DQ) issues together, but the clock after, ib0 is empty (the next instruction is still in the queue, DQ has
+  to be loaded first): 2 instructions in 2 clocks, no gain, except right after a stall (backlog). A real gain needs a 2-wide front end (two halfwords from the queue to two DQ registers, two decoders (+260 ALM), a second issue register, a fourth register read port with bypass
+  (+100 ALM), a second set of operand selects and hazard terms in ISS): estimated +1,000 .. 1,500 ALM and the issue stage's timing. Pairs of a plain integer load / store with an ALU / MT instruction (no pointer update, no dependency): 149 K = -0.15 M (-1.9 % CPI); a delayed branch with an ALU slot 111 K more
+  (-0.11 M); all together 298 K = -0.30 M (-3.8 %). **Not built.**
+* `h_mf & e_ld` (an FP operation may not issue right behind a load in EX) costs 83 K clocks per build (1.1 %). Removing it (`FP_BEHIND_LD`, tried, not kept) breaks the random FP programs with cache misses: the FPU needs a replay-safe start first (the fps15-fpu agent's side).
+* The store path stalls (`dw_full`, 120 K clocks) and the replay episodes (44.9 K a build, mean 15 stall clocks, 0.68 M) are bus limits: a 29.5-clock line fill, first beat after 15; D64K is the only lever found that removes fills (22 K -> 16 K).
+
+### 5.2 Verification
+
+* `tools/regress.sh quick` (macros off): PASS (after the D64K / BTB / IC_PF code, and again at the end).
+* Random programs on core + caches with misses (`tools/run_rand.sh ... +cache +dwait +ilat`) with D64K, BTB, IC_PF, WF16 and all of D64K BTB IC_EF FSCHG_SPEC WF16 together; the core alone with BTB (`sim/Makefile build_sb`); `tools/gen_loops.py`
+  (new: loops, BF / BF/S at every halfword of a window, forward skips, BRA, BSR + RTS) 500+ seeds with BTB, all equal to the ISS; random FP programs (mixes) with the combination, the cache system tests with D64K.
+* BIOS boot simulation (`make bios`): see 5.3.
+
+### 5.3 Combination and closure
+
+(see the end of this section: numbers are added when the runs end)
