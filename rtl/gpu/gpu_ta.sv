@@ -214,7 +214,9 @@ module gpu_ta import gpu_ta_pkg::*; #(
 `ifdef TA_NOMIPK
     // TA_NOMIPK: a textured triangle whose texture is not mipmapped (tex[31] = 0) ends at its first KFIN, as one without a texture: the mip level's logs (16 operations and
     // their wait, 25 slots) are not made, the level constant is the one the clamp makes of the empty maxima (tsp_front does not read it without the mipmap bit)
-    wire         lastc_hit = (x_lcem && mv) || (x_lcne && (!texon || !tex[31]));
+    logic        nomip_r;                       // tex[31] = 0 (registered: the bit has other users, and the end of a program is a late decision)
+    always_ff @(posedge clk) nomip_r <= !tex[31];
+    wire         lastc_hit = (x_lcem && mv) || (x_lcne && (!texon || nomip_r));
 `else
     wire         lastc_hit = (x_lcem && mv) || (x_lcne && !texon);
 `endif
@@ -265,8 +267,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
     // in a register as they are written) times it, (b * i + 128) >> 8 (FX_B8), the alpha byte as it is; the packed colour is written to the vertex's base (offset) field of
     // its slot as the CREG operation would. The programs are not made for these packets (todo_n); the pipeline's busy (cv_busy) holds the vertex's end back.
     logic [31:0] fb_reg, fo_reg;
-    logic        cv0_v, cv0_o, cv1_v, cv1_o, cv2_v, cv2_o;
+    logic        cv0_v, cv0_o, cvb_v, cvb_o, cv1_v, cv1_o, cv2_v, cv2_o;
     logic [31:0] cv0_w;
+    logic [24:0] cvb_t;
+    logic [1:0]  cvb_k;                         // 0: the shifted value, 1: 256, 2: 0
     logic [8:0]  cv1_i;
     logic [31:0] cv2_d;
     logic [1:0]  cvq_n;
@@ -276,17 +280,16 @@ module gpu_ta import gpu_ta_pkg::*; #(
         if (sr_we && sr_wa == 7'(SR_FB)) fb_reg <= sr_wd[31:0];
         if (sr_we && sr_wa == 7'(SR_FO)) fo_reg <= sr_wd[31:0];
     end
-    function automatic logic [8:0] f2i256(input logic [31:0] w);       // clamp(round(x * 256), 0, 256)
-        logic [7:0] e; logic [24:0] t; logic [24:0] r; logic [5:0] sh;
-        e = w[30:23]; f2i256 = 9'd0;
-        if (e == 8'd0 || w[31]) f2i256 = 9'd0;
-        else if (e >= 8'd127) f2i256 = 9'd256;
-        else if (e >= 8'd117) begin
-            sh = 6'(8'd142 - e);
-            t = {1'b1, w[22:0], 1'b0} >> sh;
-            r = (t + 25'd1) >> 1;
-            f2i256 = r[8:0];
-        end
+    // clamp(round(x * 256), 0, 256): stage 1 the class and the shifted mantissa, stage 2 the rounding. e >= 127: 256; e == 0 or negative: 0; e in 117 .. 126: the 25-bit
+    // mantissa (a half bit under it) shifted right by 142 - e (16 .. 25), then (t + 1) >> 1; below: 0
+    function automatic logic [24:0] f2i_sh(input logic [31:0] w);
+        logic [24:0] m;
+        m = {1'b1, w[22:0], 1'b0};
+        case (w[30:23])
+            8'd126: f2i_sh = m >> 16;  8'd125: f2i_sh = m >> 17;  8'd124: f2i_sh = m >> 18;  8'd123: f2i_sh = m >> 19;  8'd122: f2i_sh = m >> 20;
+            8'd121: f2i_sh = m >> 21;  8'd120: f2i_sh = m >> 22;  8'd119: f2i_sh = m >> 23;  8'd118: f2i_sh = m >> 24;  8'd117: f2i_sh = m >> 25;
+            default: f2i_sh = 25'd0;
+        endcase
     endfunction
     function automatic logic [7:0] mb(input logic [7:0] b, input logic [8:0] i);
         logic [16:0] pr;
@@ -298,10 +301,13 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire         cv_hit7 = cv_en && g_tex && g_off && widx == 4'd7;
     wire  [31:0] cv_face = cv1_o ? fo_reg : fb_reg;
     wire         cv_we = cvq_n != 2'd0 && !sr_we && !in_we;
-    wire         cv_busy = cv0_v || cv1_v || cv2_v || cvq_n != 2'd0;
+    wire         cv_busy = cv0_v || cvb_v || cv1_v || cv2_v || cvq_n != 2'd0;
     always_ff @(posedge clk) begin
         cv0_v <= in_v && (cv_hit6 || cv_hit7); cv0_o <= cv_hit7; cv0_w <= wword;       // (the word registered first: the shifter is not behind the input FIFO's output)
-        cv1_v <= cv0_v; cv1_o <= cv0_o; cv1_i <= f2i256(cv0_w);
+        cvb_v <= cv0_v; cvb_o <= cv0_o; cvb_t <= f2i_sh(cv0_w);
+        cvb_k <= (cv0_w[30:23] == 8'd0 || cv0_w[31]) ? 2'd2 : (cv0_w[30:23] >= 8'd127) ? 2'd1 : 2'd0;
+        cv1_v <= cvb_v; cv1_o <= cvb_o;
+        cv1_i <= cvb_k == 2'd2 ? 9'd0 : cvb_k == 2'd1 ? 9'd256 : 9'((cvb_t + 25'd1) >> 1);
         cv2_v <= cv1_v; cv2_o <= cv1_o;
         cv2_d <= {cv_face[31:24], mb(cv_face[23:16], cv1_i), mb(cv_face[15:8], cv1_i), mb(cv_face[7:0], cv1_i)};
         // the queue of the packed colours waiting for the write port (at most two: the base's and the offset's)
@@ -315,7 +321,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
         end else if (cv2_v) begin
             cvq_d[cvq_n[0]] <= cv2_d; cvq_o[cvq_n[0]] <= cv2_o; cvq_n <= cvq_n + 2'd1;
         end
-        if (rst || list_init || list_cont) begin cv0_v <= 1'b0; cv1_v <= 1'b0; cv2_v <= 1'b0; cvq_n <= 2'd0; end
+        if (rst || list_init || list_cont) begin cv0_v <= 1'b0; cvb_v <= 1'b0; cv1_v <= 1'b0; cv2_v <= 1'b0; cvq_n <= 2'd0; end
     end
     wire         ram_we = sr_we || in_we || cv_we;
     wire  [6:0]  ram_wa = sr_we ? sr_wa : in_we ? in_wa : {2'b00, vslot, cvq_o[0] ? 3'(F_OFF) : 3'(F_BASE)};
