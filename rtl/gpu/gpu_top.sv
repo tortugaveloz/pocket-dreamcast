@@ -699,7 +699,12 @@ module gpu_top #(
         .list_cont(ta_list_cont), .next_opb(ta_next_opb), .itp(ta_itp), .dbg(ta_dbg), .rs_x, .rs_y,
         .ta_valid(tf_v), .ta_ready(tap_ready), .ta_data(tf_d),
         .vm_req(tw_req), .vm_addr(tw_addr), .vm_data(tw_data), .vm_be(tw_be), .vm_burst(tw_burst), .vm_last(tw_last), .vm_long(tw_long),
-        .vm_ready(wsel_ta && !y_req && vm_wr_ready), .irq_list_end, .busy(ta_busy));
+        `ifdef WI_TAFREE
+        .vm_ready(1'b1),
+`else
+        .vm_ready(wsel_ta && !y_req && vm_wr_ready),
+`endif
+        .irq_list_end, .busy(ta_busy));
     logic        y_req;
     logic [22:3] y_addr;
     logic [63:0] y_data;
