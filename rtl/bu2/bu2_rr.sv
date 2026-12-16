@@ -424,8 +424,8 @@ module bu2_rr
   end endgenerate
 `ifdef BYP2_MOCK
   // ---- TIMING-ONLY MOCK of the two-stage bypass (NOT functional, only for tools/socf_fit.sh closure measurements, docs/soc200.md section 9):
-  //      BYP2_MOCK = 1: no bypass at all (register file term + immediate): the ceiling of what a free bypass could give;
-  //      BYP2_MOCK = 2: the producers older than M2 are merged one clock ahead into a register (PRE), the final operand LUT sees rf, m2_r and PRE only (one level).
+  //      BYP2_MOCK: no bypass at all (register file term + immediate): the ceiling of what a free bypass could give;
+  //      BYP2_MOCK + BYP2_MOCK_ONE: the producers older than M2 are merged one clock ahead into a register (PRE), the final operand LUT sees rf, m2_r and PRE only (one level).
   (* dont_merge, preserve *) logic [31:0] pre_a, pre_b, pre_c;
  `ifdef BYP2_MOCK_ONE
   always_ff @(posedge clk) begin
