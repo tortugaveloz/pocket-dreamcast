@@ -468,14 +468,14 @@ module sh4_core
     e_n.fov = ib0.f_ov;
     e_n.fsw = ib0.fsw;
 `ifdef FPUSHARE_FTRC
-    e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT || u.fop == F_FTRC);
+    e_n.fsf = iss & (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT || u.fop == F_FTRC);
     e_n.fsm = 1'b0;
 `elsif FPUSHARE_FLOAT
-    e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT);
-    e_n.fsm = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FTRC);
+    e_n.fsf = iss & (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT);
+    e_n.fsm = iss & (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FTRC);
 `else
-    e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC);
-    e_n.fsm = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FLOAT || u.fop == F_FTRC);
+    e_n.fsf = iss & (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC);
+    e_n.fsm = iss & (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FLOAT || u.fop == F_FTRC);
 `endif
     // address generation operands are arranged here so that the load / store unit adds two registered-select values:
     // base = register / GBR / zero, index = R0 / displacement / minus size / zero, store data from R0 when asked
@@ -680,7 +680,11 @@ module sh4_core
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
   logic [87:0] fpu_xf;
   generate if (FPU) begin : g_fpu
+`ifdef WI_FPU
+    sh4_fpu_wi #(.FIPR_SER(FIPR_SER)) fpu (.i_fop(ib0.u.fop), .clk(clk), .rst(rst_any), .flush(x_start | rp_v),
+`else
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
+`endif
                .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(fpu_pser),
                .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
