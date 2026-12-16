@@ -260,7 +260,7 @@ module tsp_front #(
         if (zero) return 21'd0;
         if (sat || big) return 21'h100000;
         t = q >> s;
-        return (t > 28'h100000) ? 21'h100000 : 21'(t);
+        return (|t[27:20]) ? 21'h100000 : {1'b0, t[19:0]};     // (t >= 2^20 gives 2^20, and t = 2^20 is that value: no compare, the bits above 19 are enough)
     endfunction
     // stage 7: the barycentrics; the U, V differences arrive
     logic [20:0] b1_7, b2_7;
@@ -494,12 +494,13 @@ module tsp_front #(
     logic        tvm_req, tvm_burst, tvm_ready, tvm_valid, tvm_long;
     logic [22:3] tvm_addr;
     logic        tc_idle;
+    logic [63:0] pd_q;                          // the record beat / the texel cache's line beat, registered (below)
     tsp_tcache #(.PW(PW), .YUV(YUV), .SLACK(20)) u_tc (
         .clk, .rst, .inval, .in_valid(vs[15]), .in_ready(tc_ready), .in_addr(tx_a), .in_nib(tx_n), .in_sub(tx_s), .in_fmt(fmt15),
         .in_vq(vq15), .in_cbase(cb15), .in_palsel(ps15), .in_none(bg15 || !fl15[12]), .in_pay(pay), .pal_fmt,
         .pal_we, .pal_re, .pal_a, .pal_wd, .pal_q,
         .vm_req(tvm_req), .vm_addr(tvm_addr), .vm_burst(tvm_burst), .vm_long(tvm_long), .vm_ready(tvm_ready), .vm_valid(tvm_valid),
-        .vm_data, .vm_last, .out_valid, .out_argb(out_t), .out_pay(opay), .idle(tc_idle));
+        .vm_data, .vm_dq(pd_q), .vm_last, .out_valid, .out_argb(out_t), .out_pay(opay), .idle(tc_idle));
     assign credit = tc_ready;
     assign {out_pix, out_buf, out_fu, out_fv, out_base, out_off, out_fogf, out_tex, out_inst, out_ita, out_ua, out_offs,
             out_fog, out_fogv, out_sf, out_df, out_shd} = opay;
@@ -523,7 +524,6 @@ module tsp_front #(
     // the record's beats taken a clock after they come (pv_q: a beat of this block's read): the memory's answer -> the slots' valid bits and the
     // beats' RAM crossed the chip in one clock, a worst path of the area-technique fits; a record read takes one clock more
     logic        pv_q, pl_q;
-    logic [63:0] pd_q;
     always_ff @(posedge clk) begin pv_q <= vm_valid && own == 2'd1 && !rst; pl_q <= vm_last; pd_q <= vm_data; end
     assign       fill_end = !rst && ps == P_DATA && pv_q && pl_q && pb == 2'd2;
     wire         grant_p = own == 2'd0 && p_req;
@@ -536,8 +536,12 @@ module tsp_front #(
     assign vm_long  = grant_t && tvm_long;
     assign tvm_ready = grant_t && vm_ready;
     assign tvm_valid = own == 2'd2 && vm_valid;
+    // the beat's RAM write straight from the registered beat (pd_q): no second register stage (bw_d, 64 flip-flops) behind it
+    assign bw_we   = ps == P_DATA && pv_q;
+    assign bw_beat = {pb, pcnt};
+    assign bw_slot = victim;
+    assign bw_d    = pd_q;
     always_ff @(posedge clk) begin
-        bw_we <= 1'b0;
         if (rst) begin own <= '0; ps <= P_IDLE; sv <= '0; rr <= '0; end
         else begin
             if (vm_req && vm_ready) own <= grant_p ? 2'd1 : 2'd2;
@@ -550,7 +554,6 @@ module tsp_front #(
                 end
                 P_REQ: if (vm_ready && own == 2'd0) begin pcnt <= '0; ps <= P_DATA; end
                 P_DATA: if (pv_q) begin
-                    bw_we <= 1'b1; bw_beat <= {pb, pcnt}; bw_slot <= victim; bw_d <= pd_q;
                     {pb, pcnt} <= {pb, pcnt} + 4'd1;
                     if (pl_q) begin ps <= P_IDLE; stag[victim] <= tag1[RW-1:0]; sv[victim] <= 1'b1; end
                 end

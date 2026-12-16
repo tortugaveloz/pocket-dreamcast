@@ -73,6 +73,7 @@ module tsp_tcache #(
     input  logic        vm_ready,
     input  logic        vm_valid,
     input  logic [63:0] vm_data,
+    input  logic [63:0] vm_dq,                  // vm_data registered (one clock later): the RAMs' write data (the front end's record beat register, shared)
     input  logic        vm_last,
     // ---- texels
     output logic        out_valid,
@@ -367,6 +368,12 @@ module tsp_tcache #(
         if (bb_we) bb_ram[bb_wa] <= dt_wd;       // the data RAM's write register carries the block's beats too (it is loaded with every beat of a block read: no register of its own)
         bb_q <= bb_ram[bb_ra];
     end
+    // the RAMs' write data: the beat registered every clock with no enable (the write enable is registered with it), the front end's record beat register
+    // (tsp_front pd_q) shared: no register of its own here (TC_BLK: dt_wd also carries the block buffer's beats)
+`ifndef TC_BLK
+    assign dt_wd = vm_dq;
+`endif
+    assign cb_wd = vm_dq;
     logic [7:0]  swc;
     fst_t        fs;
     // an older group in K3-K5 that a later stage may still squash (a code-book or palette texel: sq5, sq4): a fill for a younger group could evict a line of it and
@@ -496,7 +503,7 @@ module tsp_tcache #(
                 if (lbeat[3:2] == {ml[fk][1], ml[fk][0] ^ ml[fk][6]}) begin dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], lbeat[1:0]}; end
                 if (vm_last) begin bb_tag[bb_e] <= ml[fk][17:2]; bb_v[bb_e] <= 1'b1; bb_rr <= (bb_rr == BBL'(BBN - 1)) ? '0 : bb_rr + 1'b1; end
 `else
-                dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], beat}; dt_wd <= vm_data;
+                dt_we <= 1'b1; dt_wa <= {fway, ml[fk][5:0], beat};
 `endif
                 beat <= beat + 1'b1;
                 if (vm_last) begin
@@ -519,14 +526,14 @@ module tsp_tcache #(
                 if (vm_ready) fs <= F_CDAT;
             end
             F_CDAT: if (vm_valid) begin
-                cb_we <= 1'b1; cb_wa <= ce[fkc][7:0]; cb_wt <= {1'b1, ce[fkc][19:8]}; cb_wd <= vm_data;
+                cb_we <= 1'b1; cb_wa <= ce[fkc][7:0]; cb_wt <= {1'b1, ce[fkc][19:8]};
                 cm <= cnx; fkc <= first(cnx);
                 if (cnx == 0) begin fs <= F_IDLE; busy <= 1'b0; end else fs <= F_CREQ;
             end
             F_SWEEP: begin
                 bb_v <= '0;
                 tg_we <= 1'b1; tg_wa <= swc[5:0]; tg_wd <= '0;
-                cb_we <= 1'b1; cb_wa <= swc; cb_wt <= '0; cb_wd <= '0;
+                cb_we <= 1'b1; cb_wa <= swc; cb_wt <= '0;
                 swc <= swc + 1'b1;
                 if (swc == 8'd255) begin fs <= F_IDLE; busy <= 1'b0; end
             end

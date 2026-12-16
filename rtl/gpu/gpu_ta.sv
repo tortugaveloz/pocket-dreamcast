@@ -247,6 +247,8 @@ module gpu_ta import gpu_ta_pkg::*; #(
     typedef struct packed {
         logic v, wr, ben, den; logic [2:0] am; logic [1:0] cm, acc; logic [2:0] post; logic [3:0] fx; logic [6:0] w;
         logic [1:0] lane; logic [2:0] sp; logic box, em, xy;
+        logic s_i, s_ib, s_b, s_c, s_fn, s_fh, s_fl, s_fz;                // port a's mode one-hot (E1 only: the decode is a clock earlier, not in front of the pre-adder)
+        logic t_i, t_id, t_1, t_4, t_w;                                  // port c's: INT, INT with the second operand, one, four, the 25-bit wrap
     } ctl_t;
     ctl_t c [1:8];
     ctl_t c0;
@@ -257,6 +259,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
         c0.sp = (op0 && !sup0) ? u0.sp : 3'(SP_NONE); c0.box = op0 && u0.box; c0.em = em0;
         c0.wr = op0;
         c0.xy = op0 && u0.post == 3'(PO_FIX) && u0.fx == 4'(FX_XY);          // a vertex's x or y: the first thing a triangle reads
+        c0.s_i  = u0.am == 3'(AM_INT);  c0.s_ib = u0.am == 3'(AM_INT) && u0.ben;  c0.s_b = u0.am == 3'(AM_BYTE);  c0.s_c = u0.am == 3'(AM_CEN);
+        c0.t_i = u0.cm == 2'(CM_INT); c0.t_id = u0.cm == 2'(CM_INT) && u0.den; c0.t_1 = u0.cm == 2'(CM_ONE); c0.t_4 = u0.cm == 2'(CM_FOUR); c0.t_w = u0.cm == 2'(CM_W25);
+        c0.s_fh = u0.am == 3'(AM_FHI);  c0.s_fl = u0.am == 3'(AM_FLO);            c0.s_fz = u0.am == 3'(AM_FLTZ);
+        c0.s_fn = u0.am != 3'(AM_INT) && u0.am != 3'(AM_BYTE) && u0.am != 3'(AM_CEN) && u0.am != 3'(AM_FHI) && u0.am != 3'(AM_FLO);   // the plain float (FLT, FLTZ, the unused code)
     end
     // (c_wrp / c_xyp: the OR of stages 2..8's wr / xy flags, registered from stages 1..7: the same value a clock earlier, so that `drained` and
     //  `tri_go` - which gate the input FIFO's read and the sequencer's starts - are one LUT of registers, not an eight-input OR behind them)
@@ -279,15 +285,16 @@ module gpu_ta import gpu_ta_pkg::*; #(
     end
 
     // ---------------------------------------------------------------- E1: operands, the pre-adders, the exponent
-    logic [31:0] fw;                            // port a as a float
-    always_comb begin
-        fw = qa[31:0];
-        if (c[1].am == 3'(AM_FHI)) fw = {qa[31:16], 16'b0};
-        if (c[1].am == 3'(AM_FLO)) fw = {qa[15:0], 16'b0};
-    end
-    wire         f_neg = fw[31];
-    wire         f_ez = c[1].am == 3'(AM_FLO) ? qa[33] : qa[32];
-    wire  [23:0] f_m = (f_ez || (f_neg && c[1].am == 3'(AM_FLTZ))) ? 24'd0 : {1'b1, fw[22:0]};
+    // port a: as an integer (INT), a byte of the word (BYTE), a pixel coordinate clamped to the tile row's range (CEN), or a float (FLT, FLTZ: a negative one is
+    // zero; FHI / FLO: the word's high / low half is the float's top 16 bits). The pre-adder takes ax - ay: a float goes to ax when positive, to ay when negative
+    // (the sign made a difference of the pair), a zero (exponent zero) to neither. The selects are one-hot registers of the control and the float's sign and zero flags
+    // one LUT of the RAM's word, so that the operand is one more LUT behind them (the RAM's word -> the clamp -> the mode mux -> the float's gating was three).
+    wire         f_neg = c[1].s_fl ? qa[15] : qa[31];
+    wire         f_ez  = c[1].s_fl ? qa[33] : qa[32];
+    wire         f_fl  = c[1].s_fn || c[1].s_fh || c[1].s_fl;
+    wire         f_pos = f_fl && !f_neg && !f_ez;                          // a positive float with a mantissa: its value goes to ax
+    wire         f_ngv = f_fl && f_neg && !f_ez && !c[1].s_fz;             // a negative one (not for FLTZ): to ay
+    wire  [22:0] f_mt  = c[1].s_fl ? {qa[6:0], 16'b0} : c[1].s_fh ? {qa[22:16], 16'b0} : qa[22:0];
     wire  [7:0]  a_byte = qa[8 * c[1].lane +: 8];
     wire signed [15:0] a_pix = $signed(qa[19:4]);
     wire  [10:0] a_cen = a_pix < 0 ? 11'd0 : a_pix > 16'sd2047 ? 11'd2047 : a_pix[10:0];
@@ -296,20 +303,13 @@ module gpu_ta import gpu_ta_pkg::*; #(
     always_comb begin
         // the exponent: one three-input sum (a's exponent, c's, the float's bias), the constant from the control alone (the scratch
         // RAM's word -> two chained adds -> ea[2] was a worst path)
-        ax = '0; ay = '0; ea_a = '0; ea_k = '0;
-        case (c[1].am)
-            3'(AM_INT): begin ax = qa[26:0]; ay = c[1].ben ? qb[26:0] : 27'd0; ea_a = 10'($signed(qa[35:27])); end
-            3'(AM_BYTE): ax = {19'd0, a_byte};
-            3'(AM_CEN): begin ax = {12'd0, a_cen, 4'b1000}; ay = 27'($signed(qa[19:0])); end
-            default: begin ax = f_neg ? 27'd0 : {3'd0, f_m}; ay = f_neg ? {3'd0, f_m} : 27'd0; ea_a = $signed({2'b0, fw[30:23]}); ea_k = -10'sd150; end
-        endcase
-        cx = '0; cy = '0; ea_c = '0;
-        case (c[1].cm)
-            2'(CM_INT): begin cx = qc[26:0]; cy = c[1].den ? qd[26:0] : 27'd0; ea_c = 10'($signed(qc[35:27])); end
-            2'(CM_ONE): cx = 27'sd1;
-            2'(CM_FOUR): cx = 27'sd4;
-            default: begin cx = qc[26:0]; cy = qd[26:0]; end      // 25 bits modulo: wrapped below
-        endcase
+        ax = ({27{c[1].s_i}} & qa[26:0]) | ({27{c[1].s_b}} & {19'd0, a_byte}) | ({27{c[1].s_c}} & {12'd0, a_cen, 4'b1000}) | ({27{f_pos}} & {3'd0, 1'b1, f_mt});
+        ay = ({27{c[1].s_ib}} & qb[26:0]) | ({27{c[1].s_c}} & 27'($signed(qa[19:0]))) | ({27{f_ngv}} & {3'd0, 1'b1, f_mt});
+        ea_a = ({10{c[1].s_i}} & 10'($signed(qa[35:27]))) | ({10{f_fl}} & {2'b0, c[1].s_fl ? qa[14:7] : qa[30:23]});
+        ea_k = {10{f_fl}} & -10'sd150;
+        cx = ({27{c[1].t_i || c[1].t_w}} & qc[26:0]) | 27'({c[1].t_4, 2'b00}) | 27'(c[1].t_1);
+        cy = {27{c[1].t_id || c[1].t_w}} & qd[26:0];                         // (W25: 25 bits modulo, wrapped below)
+        ea_c = {10{c[1].t_i}} & 10'($signed(qc[35:27]));
         ea1 = ea_a + ea_c + ea_k;
     end
     logic signed [26:0] pa, pb;
@@ -320,7 +320,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic [19:0] bx_x, bx_y;
     always_ff @(posedge clk) begin
         pa <= ax - ay; pb <= cx - cy; ea[2] <= ea1;
-        if (c[1].cm == 2'(CM_W25)) pb[26:25] <= {2{pb_d[24]}};
+        if (c[1].t_w) pb[26:25] <= {2{pb_d[24]}};
         for (int k = 3; k <= 6; k++) ea[k] <= ea[k - 1];
         ez_e[0] <= qa[31] ? 9'd0 : {1'b0, qa[30:23]}; ez_e[1] <= qb[31] ? 9'd0 : {1'b0, qb[30:23]}; ez_e[2] <= qc[31] ? 9'd0 : {1'b0, qc[30:23]};
         ez_m0 <= qa[22:19]; ez_m1 <= qb[22:19]; ez_m2 <= qc[22:19];
@@ -413,7 +413,16 @@ module gpu_ta import gpu_ta_pkg::*; #(
     always_comb begin
         for (int i = 0; i < 56; i++) shx[i + 1] = fix5 ? v1[i] : v1[55 - i];
         shx[0] = 1'b0;
-        shw = {{56{fix5 && v1[55]}}, shx} >> (fix5 ? sh5 : nc5);
+        // the right shift of the 57 bits (the sign filling from the left) as three levels of four-way selects, the largest step first: one six-input LUT a bit and a level
+        // (the shifter of the 113-bit value with its top half the sign, as Quartus makes of it, is a third larger)
+        begin
+            logic [5:0] amt; logic sg; logic [56:0] y0, y1, y2;
+            amt = fix5 ? sh5 : nc5; sg = fix5 && v1[55];
+            for (int k = 0; k < 57; k++) y0[k] = (amt[5:4] == 2'd0) ? shx[k] : (amt[5:4] == 2'd1) ? (k + 16 < 57 ? shx[(k + 16) % 57] : sg) : (amt[5:4] == 2'd2) ? (k + 32 < 57 ? shx[(k + 32) % 57] : sg) : (k + 48 < 57 ? shx[(k + 48) % 57] : sg);
+            for (int k = 0; k < 57; k++) y1[k] = (amt[3:2] == 2'd0) ? y0[k] : (amt[3:2] == 2'd1) ? (k + 4 < 57 ? y0[(k + 4) % 57] : sg) : (amt[3:2] == 2'd2) ? (k + 8 < 57 ? y0[(k + 8) % 57] : sg) : (k + 12 < 57 ? y0[(k + 12) % 57] : sg);
+            for (int k = 0; k < 57; k++) y2[k] = (amt[1:0] == 2'd0) ? y1[k] : (amt[1:0] == 2'd1) ? (k + 1 < 57 ? y1[(k + 1) % 57] : sg) : (amt[1:0] == 2'd2) ? (k + 2 < 57 ? y1[(k + 2) % 57] : sg) : (k + 3 < 57 ? y1[(k + 3) % 57] : sg);
+            shw = {56'b0, y2};
+        end
         for (int i = 0; i < 27; i++) nm6[i] = t6[27 - i];
     end
     always_ff @(posedge clk) begin
