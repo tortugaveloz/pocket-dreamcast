@@ -152,6 +152,6 @@ int main(int argc, char** argv) {
     fwrite(&mem[dumpbase & (MEMSZ - 1)], 1, dumplen, o);
     fclose(o);
   }
-  delete top;
+  top->final(); delete top;
   return done ? 0 : 3;
 }

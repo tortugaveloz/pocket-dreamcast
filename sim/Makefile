@@ -35,3 +35,7 @@ build_ft/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 # a core + caches build with extra defines (XDEF), for a macro under test: make build_x/Vsh4_top XDEF="+define+IC_EF +define+DIV4 +define+PREF +define+FPUOV +define+FPUSHARE"; FIPR_SER = 1
 build_x/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 	$(VERILATOR) $(VFLAGS) -DPF_ALL $(XDEF) -GFIPR_SER=1 --top-module sh4_top --Mdir build_x $(RTL) $(RTLT) tb_top.cpp
+
+# the core alone with the branch target buffer (BTB, docs/fps15.md); XDEF as for build_x
+build_sb/Vsh4_core: $(RTL) tb_core.cpp
+	$(VERILATOR) $(VFLAGS) $(XDEF) -GBTBE=1 -GTGW=6 -GFIPR_SER=1 --top-module sh4_core --Mdir build_sb $(RTL) ../rtl/sh4_mem.sv tb_core.cpp
