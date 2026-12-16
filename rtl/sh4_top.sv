@@ -48,7 +48,7 @@ module sh4_top #(
   assign rst = ~rst_n | ~man_rst_n;
 
 `ifdef BTB
-  localparam bit BTBE = 1'b1; localparam int TGW = 6;           // the fetch unit's branch target buffer (docs/fps15.md)
+  localparam bit BTBE = 1'b1; localparam int TGW = 8;           // the fetch unit's branch target buffer (docs/fps15.md)
  `ifdef BTB_IB
   localparam int BTB_IB = `BTB_IB;
  `else

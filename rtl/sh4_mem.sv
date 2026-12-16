@@ -189,7 +189,8 @@ module sh4_dcache (
     always_ff @(posedge clk) if (!rst && ((|we_b) != tag_we || (!oaa_w && tag_we && we_b != NBK'(1 << tag_wa[IW-1:9])))) $error("sh4_dcache: the tag banks' write enables disagree with the tag write");
 `endif
     // an address-array store writes every bank at its entry: the bank its tag's bits IH:14 name takes the tag, the others are invalidated
-    for (genvar k = 0; k < NBK; k++) begin : g_bank
+    genvar k;
+    for (k = 0; k < NBK; k++) begin : g_bank
       wire [15:0] wdk = (oaa_w && w_data[IH:14] != (IW-9)'(k)) ? {1'b0, tag_wd[14:0]} : tag_wd;
       sh4_sdp #(.AW(9), .DW(16)) tags (.clk, .ra(e_addr[13:5]), .rq(tq[k]), .we(we_b[k]), .be(2'b11), .wa(tag_wa[8:0]), .wd(wdk));
       assign hit_b[k] = tq[k][15] && (tq[k][14:0] == ea_q[28:14]);
@@ -219,7 +220,13 @@ module sh4_dcache (
   sq_t sq_st; logic sq_sel; logic [28:5] sq_dest;
 
   // ---------------------------------------------------------------- write buffer
-  logic [2:0]  wf_w, wf_r; logic [3:0] wf_n;
+`ifdef WF16
+  localparam int WFB = 4;                         // WF16 (docs/fps15.md): a write buffer of 16 entries (the stores wait at 13 queued), the store queues behind it
+`else
+  localparam int WFB = 3;
+`endif
+  localparam int WFT = (1 << WFB) - 3;            // w_full when this many are queued
+  logic [WFB-1:0] wf_w, wf_r; logic [WFB:0] wf_n;
   logic        push, pop;
   // w_full = (wf_n >= 5) | (sq_st != SQ_IDLE), kept as two flags registered with the state they describe (the core's issue
   // decision uses it late in the clock)
@@ -234,9 +241,9 @@ module sh4_dcache (
   // no_rw_check: a read of the entry being written in the same cycle happens only with an empty write buffer (the head is not
   // used then) or for a store-queue store that lands during its own burst; the MLAB write takes effect at the clock edge, so
   // that read still returns the old word, as the flip-flops did.
-  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] bq_lo [16];
-  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] bq_hi [16];
-  logic        bq_we_lo, bq_we_hi; logic [3:0] bq_wa, bq_ra; logic [31:0] bq_wd_hi, bq_lo_q, bq_hi_q;
+  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] bq_lo [2 << WFB];
+  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] bq_hi [2 << WFB];
+  logic        bq_we_lo, bq_we_hi; logic [WFB:0] bq_wa, bq_ra; logic [31:0] bq_wd_hi, bq_lo_q, bq_hi_q;
   always_ff @(posedge clk) begin
     if (bq_we_lo) bq_lo[bq_wa] <= w_data;
     if (bq_we_hi) bq_hi[bq_wa] <= bq_wd_hi;
@@ -260,7 +267,7 @@ module sh4_dcache (
   sh4_sdp #(.AW(11), .DW(32)) ocram (.clk, .ra({ccr_oix ? e_addr[25] : e_addr[13], e_addr[11:2]}), .rq(ocr_q),
       .we(st_commit && w_ocr), .be(w_be), .wa({ccr_oix ? w_addr[25] : w_addr[13], w_addr[11:2]}), .wd(w_data));
   // write buffer / store queue RAM write port
-  assign bq_wa    = w_p4 ? {1'b1, w_addr[5:3]} : {1'b0, wf_w};
+  assign bq_wa    = w_p4 ? (((WFB+1)'(1) << WFB) | (WFB+1)'(w_addr[5:3])) : (WFB+1)'(wf_w);
   assign bq_wd_hi = w_p4 ? w_data : {1'b0, w_addr[28:2], w_be};
   assign bq_we_lo = !rst && st_commit && (w_sq ? !w_addr[2] : !w_p4);
   assign bq_we_hi = !rst && st_commit && (w_sq ?  w_addr[2] : !w_p4);
@@ -287,7 +294,7 @@ module sh4_dcache (
   logic [31:0] ub_rd;
   assign ub_hit  = ub_rp ? (ub_v[1] && ub_a1 == ea_c[28:2]) : (ub_v[0] && ub_a0 == ea_c[28:2]);
   assign ub_rd   = ub_rp ? ub_d1 : ub_d0;
-  assign wb_empty = (wf_n == 4'd0) && (sq_st == SQ_IDLE) && !o_v && !w_req;
+  assign wb_empty = (wf_n == '0) && (sq_st == SQ_IDLE) && !o_v && !w_req;
   assign busy    = (st != S_IDLE) || oci_pend;
   logic busy_hit;                               // a hit is not served while a demand fill or the invalidation sweep runs (a prefetch leaves the other lines alone)
   assign busy_hit = ((st != S_IDLE) && !kind_pf && !(ef && st == S_DATA)) || oci_pend;   // (an early fill's victim is invalid before its data phase)
@@ -406,7 +413,7 @@ module sh4_dcache (
       SQ_B0: sq_k = 2'd0; SQ_B1: sq_k = 2'd1; SQ_B2: sq_k = 2'd2; default: sq_k = 2'd3;
     endcase
   logic sq_active;  assign sq_active = (sq_st >= SQ_B0);
-  assign bq_ra = sq_active ? {1'b1, sq_sel, sq_k} : {1'b0, wf_r};
+  assign bq_ra = sq_active ? (((WFB+1)'(1) << WFB) | (WFB+1)'({sq_sel, sq_k})) : (WFB+1)'(wf_r);
   // the write channel is registered: a candidate beat (store-queue burst or the head of the write buffer) is loaded into the
   // output register when it is free or being accepted
   logic        c_v, c_burst, c_last; logic [28:0] c_addr; logic [63:0] c_data; logic [7:0] c_be;
@@ -420,7 +427,7 @@ module sh4_dcache (
     if (sq_active) begin
       c_v = 1'b1; c_addr = {sq_dest, sq_k, 3'b000}; c_data = {bq_hi_q, bq_lo_q}; c_be = 8'hFF; c_burst = 1'b1; c_last = (sq_st == SQ_B3);
     end else begin
-      c_v     = (wf_n != 4'd0) && (sq_st == SQ_IDLE || sq_st == SQ_WAIT);
+      c_v     = (wf_n != '0) && (sq_st == SQ_IDLE || sq_st == SQ_WAIT);
       c_addr  = {bq_hi_q[30:5], 3'b000};
       c_data  = {bq_lo_q, bq_lo_q};
       c_be    = bq_hi_q[4] ? {bq_hi_q[3:0], 4'h0} : {4'h0, bq_hi_q[3:0]};
@@ -442,15 +449,15 @@ module sh4_dcache (
   always_ff @(posedge clk) begin
     ici_pulse <= 1'b0;
     if (rst) begin
-      st <= S_IDLE; oci_pend <= 1'b0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
+      st <= S_IDLE; oci_pend <= 1'b0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; wf_w <= '0; wf_r <= '0; wf_n <= '0;
       ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0;
       fhv <= 1'b0; bin <= 4'd0; wf_hi <= 1'b0; sq_nz <= 1'b0; kind_pf <= 1'b0; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0; pf_last_q <= 1'b0; dm_v <= 1'b0;
     end else begin
       // write buffer
-      if (push) wf_w <= wf_w + 3'd1;
-      if (pop)  wf_r <= wf_r + 3'd1;
-      wf_n <= wf_n + {3'd0, push} - {3'd0, pop};
-      wf_hi <= (push & ~pop) ? (wf_n >= 4'd4) : (pop & ~push) ? (wf_n >= 4'd6) : (wf_n >= 4'd5);
+      if (push) wf_w <= wf_w + 1'b1;
+      if (pop)  wf_r <= wf_r + 1'b1;
+      wf_n <= wf_n + (WFB+1)'(push) - (WFB+1)'(pop);
+      wf_hi <= (push & ~pop) ? (wf_n >= (WFT - 1)) : (pop & ~push) ? (wf_n >= (WFT + 1)) : (wf_n >= WFT);
       // stores clear the uncached word buffer (it may hold the word being written)
       if (st_commit) ub_v <= 2'b00;
       if (oc_inv) oci_pend <= 1'b1;
@@ -482,7 +489,7 @@ module sh4_dcache (
         SQ_IDLE: if (pref_commit && w_sq) begin
           sq_sel <= w_addr[5]; sq_dest <= {(w_addr[5] ? qacr1 : qacr0), w_addr[25:5]}; sq_st <= SQ_WAIT;
         end
-        SQ_WAIT: if (wf_n == 4'd0 && !o_v) sq_st <= SQ_B0;
+        SQ_WAIT: if (wf_n == '0 && !o_v) sq_st <= SQ_B0;
         SQ_B0: if (take) sq_st <= SQ_B1;
         SQ_B1: if (take) sq_st <= SQ_B2;
         SQ_B2: if (take) sq_st <= SQ_B3;
@@ -520,11 +527,11 @@ module sh4_dcache (
             dm_v <= 1'b0;
             if (!dm_drop) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= dm_a; pf_bad <= 1'b0; pf_invd <= 1'b0; end      // (the line that the prefetch brought needs no fetch; this fill starts clean: with the previous prefetch's pf_invd still set its victim was never invalidated and the beats of the line went under the old line's valid tag)
           end
-          else if (pf_v && pf_rdy && !oci_pend && wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req && (PF_ANY || pf_a[28:26] == 3'b011)) begin
+          else if (pf_v && pf_rdy && !oci_pend && wf_n == '0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req && (PF_ANY || pf_a[28:26] == 3'b011)) begin
             st <= S_RD; kind_fill <= 1'b1; kind_pf <= 1'b1; ms_a <= {pf_a, 5'd0}; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0;
           end
         end
-        S_WAIT: if (wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v) st <= S_RD;
+        S_WAIT: if (wf_n == '0 && sq_st == SQ_IDLE && !o_v) st <= S_RD;
         S_RD:   if (pf_inval) pf_invd <= 1'b1;
                 else if (rd_req && rd_ready) begin st <= S_DATA; beat <= ef ? ms_a[4:3] : 2'd0; bin <= 4'd0; fhv <= ef; end
         S_DATA: if (rd_valid) begin
@@ -564,7 +571,7 @@ module sh4_dcache (
   always_ff @(posedge clk) if (st_commit && w_addr[31:24] == 8'hF0) begin iaa_n <= iaa_n + 1; if (iaa_n < 8 || iaa_n % 256 == 0) $display("IAA store %0d: %h data %h", iaa_n, w_addr, w_data); end
 `endif
 `ifdef VERILATOR
-  always_ff @(posedge clk) if (!rst && w_full != ((wf_n >= 4'd5) | (sq_st != SQ_IDLE))) $error("w_full flags disagree with the state");
+  always_ff @(posedge clk) if (!rst && w_full != ((wf_n >= WFT) | (sq_st != SQ_IDLE))) $error("w_full flags disagree with the state");
 `endif
 endmodule
 

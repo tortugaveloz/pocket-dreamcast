@@ -184,12 +184,14 @@ module sh4_core
   logic [15:0] q_h  [FQ];
   logic        q_pz [FQ];
   logic        q_bf [FQ], q_jp [FQ];      // BTB: the halfword is a branch that the fetch followed to its target; the last halfword before the fetch's jump
-  logic        dq_bf;                     // ... the halfword in DQ is such a branch (it needs no prediction of DEC's)
-  logic [63-BTB_IB:0] bt_rq;
+  logic        dq_bf, dq_bs, q_bs [FQ];                     // ... the halfword in DQ is such a branch (it needs no prediction of DEC's)
+  logic [64-BTB_IB:0] bt_rq;
   logic        bt_stab, bt_we, bt_swp, bt_push, bt_pop, bt_use, bt_ent_hit;
-  logic [BTB_IB-1:0] bt_wa_m, bt_sw;  logic [63-BTB_IB:0] bt_wd_m;
-  logic        bt_wi, bt_wn;  logic [BTB_IB-1:0] bt_wa;  logic [63-BTB_IB:0] bt_wd;
+  logic [BTB_IB-1:0] bt_wa_m, bt_sw;  logic [64-BTB_IB:0] bt_wd_m;
+  logic        bt_wi, bt_wn;  logic [BTB_IB-1:0] bt_wa;  logic [64-BTB_IB:0] bt_wd;
   logic [31:0] bt_t0, bt_t1;  logic [1:0] bt_n;
+  logic        bt_sp_v;  logic [31:1] bt_sp_t;       // a delayed branch in the last halfword of a window was followed: its slot is the next window's first halfword, then the target
+  logic        bt_p3, bt_hop;                      // the request follows an entry whose delayed branch is in the window's last halfword; the request hops to the target
   logic [QB-1:0] qh, qt;
   logic [QB:0]   qc;
   logic [31:0] fpc;                       // address of the queue's head entry
@@ -317,6 +319,7 @@ module sh4_core
     d_ent.ill = dp.ill | (dec_ds & dp.noslot) | (~FPU & dp.fpu); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
     // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
     d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && ((d_ir[7] && !(&d_ir[6:1])) || (bht_d && !dp.dly))));
+    d_ent.bs   = BTBE & dq_bs;
     d_ent.bf   = BTBE & dq_bf;                              // the fetch followed this branch to its target (BTB): predicted taken, and nothing to redirect
     if (BTBE & dq_bf) d_ent.pred = 1'b1;
     d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_last;
@@ -465,7 +468,7 @@ module sh4_core
     e_n = '0;
     e_n.v = iss;
     e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ecode_c(ib0_ecode); e_n.pred = ib0.pred | jp_iss;
-    e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop); e_n.bf = ib0.bf;
+    e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop); e_n.bf = ib0.bf; e_n.bs = ib0.bs;
     e_n.ef = {u.fop == F_CMPEQ || u.fop == F_CMPGT, u.fp, u.fe | u.fpl, u.wr1, u.is_ld, u.mulk != MU_NONE, u.br && u.bk == B_RTE, srw_of(u)};
     e_n.ef[7:4] = e_n.ef[7:4] & {4{~ib0_ex}};
     e_n.fcl = (ib0.fc == 3'd2) ? (fpu_pser ? 2'd0 : 2'd2) : (ib0.fc == 3'd1) ? 2'd1 : 2'd0;
@@ -1005,7 +1008,7 @@ module sh4_core
   // has not changed. EX writes the entry (a clock late) when a PC-relative branch is taken, and clears it when a flagged conditional branch is not taken. Entries
   // are not looked at against the code (the instruction cache's coherence applies: they go with an instruction cache invalidation).
   generate if (BTBE) begin : g_btb
-    sh4_sdp #(.AW(BTB_IB), .DW(64 - BTB_IB)) bt_ram (.clk, .ra(fa[BTB_IB-1:0]), .rq(bt_rq), .we(bt_we), .be(8'hFF), .wa(bt_wa_m), .wd(bt_wd_m));
+    sh4_sdp #(.AW(BTB_IB), .DW(65 - BTB_IB)) bt_ram (.clk, .ra(fa[BTB_IB-1:0]), .rq(bt_rq), .we(bt_we), .be(8'hFF), .wa(bt_wa_m), .wd(bt_wd_m));
   end else begin : g_nobtb
     assign bt_rq = '0;
   end endgenerate
@@ -1013,21 +1016,33 @@ module sh4_core
   assign bt_wa_m = bt_swp ? bt_sw : bt_wa;
   assign bt_wd_m = (bt_swp | bt_wn) ? '0 : bt_wd;
   // entry = {tag (fa[28:BTB_IB]), target[31:1], delay slot, position, valid}
-  wire [28-BTB_IB:0] bt_tag  = bt_rq[63-BTB_IB:35];
-  wire [31:1]        bt_tgt  = bt_rq[34:4];
-  wire               bt_dly  = bt_rq[3];
-  assign bt_ent_hit = bt_rq[0] & (bt_tag == fa[28:BTB_IB]) & (bt_rq[2:1] >= f_off);
-  assign bt_use = BTBE & bt_stab & bt_ent_hit & sr_md & ~bt_swp & (bt_n != 2'd2);
-  wire [5:0] if_tag6 = BTBE ? {bt_use, bt_rq[2:1], bt_dly, f_off} : {4'b0000, f_off};
+  // entry = {tag, target[31:1], delay slot, position, strong, valid}
+  wire [28-BTB_IB:0] bt_tag  = bt_rq[64-BTB_IB:36];
+  wire [31:1]        bt_tgt  = bt_rq[35:5];
+  wire               bt_dly  = bt_rq[4];
+  wire [1:0]         bt_pos  = bt_rq[3:2];
+  wire               bt_str  = bt_rq[1];
+  assign bt_ent_hit = bt_rq[0] & (bt_tag == fa[28:BTB_IB]) & (bt_pos >= f_off);
+  assign bt_use = BTBE & bt_stab & bt_ent_hit & sr_md & ~bt_swp & (bt_n != 2'd2) & ~bt_sp_v;
+  wire [31:1] bt_hp_t = bt_sp_v ? bt_sp_t : bt_tgt;
+  assign bt_p3  = bt_use & bt_dly & (&bt_pos);
+  assign bt_hop = bt_sp_v | (bt_use & ~bt_p3);
+  // the tag: {slot window, hit, branch position, delay slot, offset}; the slot window keeps only its first halfword and hops
+  wire [7:0] if_tag6 = BTBE ? (bt_sp_v ? {1'b0, 1'b1, 1'b1, 2'b00, 1'b0, 2'b00} : {bt_str, 1'b0, bt_use, bt_pos, bt_dly, f_off}) : {6'b000000, f_off};
   wire [TGW-1:0] if_tag_s = if_tag6[TGW-1:0];
   assign if_tag    = fe_fast_a ? {{(TGW-2){1'b0}}, tgt_f[2:1]} : if_tag_s;
   assign resp_ok   = if_rvalid & (f_stale == 3'd0) & ~x_start;
   assign off_r     = {1'b0, if_rtag[1:0]};
-  wire [5:0]  rt6    = 6'(if_rtag);
+  wire [7:0]  rt6    = 8'(if_rtag);
+  wire        r_str  = BTBE & rt6[7];
   wire        r_hit  = BTBE & rt6[5];
+  wire        r_slw  = BTBE & rt6[6];                                  // the slot window of a delayed branch in the previous window's last halfword
   wire [1:0]  r_bpos = rt6[4:3];
   wire        r_dly  = BTBE & rt6[2];
-  wire [1:0]  r_last = r_hit ? (r_bpos + {1'b0, r_dly}) : 2'd3;       // the last halfword the response keeps
+  wire        r_p3   = r_hit & r_dly & (&r_bpos);                      // ... that branch's own window: it keeps everything, no hop
+  wire [1:0]  r_last = r_slw ? 2'd0 : r_p3 ? 2'd3 : r_hit ? (r_bpos + {1'b0, r_dly}) : 2'd3;       // the last halfword the response keeps
+  wire        r_jp   = r_hit & ~r_p3;                                  // the last halfword is the one before the fetch's jump
+  wire        r_bfl  = r_hit & ~r_slw;                                 // the branch at r_bpos is flagged
   wire [2:0]  enq_c  = {1'b0, r_last} - off_r + 3'd1;
   assign enq_n     = resp_ok ? enq_c : 3'd0;
   // the fetch queue's tail after a response: the candidates from registers, the late signals (the response's offset and valid) only choose
@@ -1129,9 +1144,10 @@ module sh4_core
   endfunction
   assign ld_ir = byp ? hw[off_r[1:0]] : q_h[qh];
   assign ld_pz = byp ? 1'b0 : q_pz[qh];
-  logic ld_bf, ld_jp;                                         // BTB flags of the halfword loaded now
-  assign ld_bf = BTBE & (byp ? (r_hit & (off_r[1:0] == r_bpos)) : q_bf[qh]);
-  assign ld_jp = BTBE & (byp ? (r_hit & (off_r[1:0] == r_last)) : q_jp[qh]);
+  logic ld_bf, ld_jp, ld_bs;                                         // BTB flags of the halfword loaded now
+  assign ld_bf = BTBE & (byp ? (r_bfl & (off_r[1:0] == r_bpos)) : q_bf[qh]);
+  assign ld_bs = BTBE & (byp ? r_str : q_bs[qh]);
+  assign ld_jp = BTBE & (byp ? (r_jp & (off_r[1:0] == r_last)) : q_jp[qh]);
   assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
   // (from the queue only: a halfword that comes straight from a response is predicted in DEC)
   assign dq_after_dp = (dec_take & d_ent.pred & ~dec_ds & ~dq_qp & ~dq_bf) | rr_d_v;
@@ -1145,23 +1161,29 @@ module sh4_core
   // BTB: the entry's write (a clock after the branch is in EX), the target FIFO, the sweep, the lookup's validity
   generate if (BTBE) begin : g_btbc
     wire bt_kind = (e.u.bk == B_BRA) | (e.u.bk == B_BSR) | (e.u.bk == B_BT) | (e.u.bk == B_BF);
-    assign bt_push = if_req & if_ready & bt_use & ~fe_redir & ~x_start;
+    assign bt_push = if_req & if_ready & bt_hop & ~fe_redir & ~x_start;
     assign bt_pop  = dq_load_nx & ld_jp;
     always_ff @(posedge clk) begin
-      bt_wi <= br_v & bt_kind & br_taken & ~(e.u.dly & (&e.pc[2:1])) & ~x_start & ~rp_v & ~rst_any;       // a taken PC-relative branch (a slot must be in the window)
-      bt_wn <= br_v & br_cond & ~br_taken & e.bf & ~x_start & ~rp_v & ~rst_any;                           // a conditional branch the BTB took and that did not
+      bt_wn <= br_v & br_cond & ~br_taken & e.bf & ~e.bs & ~x_start & ~rp_v & ~rst_any;                    // a conditional branch the BTB took (a weak entry) and that did not: forget it
       bt_wa <= e.pc[BTB_IB+2:3];
-      bt_wd <= {e.pc[31:BTB_IB+3], br_tgt_act[31:1], e.u.dly, e.pc[2:1], 1'b1};
+      // (a strong entry that was wrong becomes weak: rewritten as the taken case's data with the strength cleared)
+      bt_wd <= {e.pc[31:BTB_IB+3], br_tgt_act[31:1], e.u.dly, e.pc[2:1], br_taken, 1'b1};
+      bt_wi <= br_v & bt_kind & (br_taken | (br_cond & e.bf & e.bs)) & ~x_start & ~rp_v & ~rst_any;
       bt_stab <= ~(if_req & if_ready) & ~fe_redir & ~x_start & ~rst_any;
+      if (rst_any | x_start | fe_redir) bt_sp_v <= 1'b0;
+      else if (if_req & if_ready) begin
+        bt_sp_v <= bt_use & bt_p3 & ~bt_sp_v;                                   // (a delayed branch in a window's last halfword: its slot window is the next request)
+        bt_sp_t <= bt_tgt;
+      end
       if (rst_any) begin bt_swp <= 1'b1; bt_sw <= '0; end                          // (the sweep after a reset clears the RAM)
       else if (btb_inv) begin bt_swp <= 1'b1; bt_sw <= '0; end
       else if (bt_swp) begin bt_sw <= bt_sw + 1'b1; if (&bt_sw) bt_swp <= 1'b0; end
       if (rst_any | x_start | fe_redir) bt_n <= 2'd0;
       else begin
         case ({bt_push, bt_pop})
-          2'b10: begin if (bt_n == 2'd0) bt_t0 <= {bt_tgt, 1'b0}; else bt_t1 <= {bt_tgt, 1'b0}; bt_n <= bt_n + 2'd1; end
+          2'b10: begin if (bt_n == 2'd0) bt_t0 <= {bt_hp_t, 1'b0}; else bt_t1 <= {bt_hp_t, 1'b0}; bt_n <= bt_n + 2'd1; end
           2'b01: begin bt_t0 <= bt_t1; bt_n <= bt_n - 2'd1; end
-          2'b11: begin if (bt_n == 2'd1) bt_t0 <= {bt_tgt, 1'b0}; else begin bt_t0 <= bt_t1; bt_t1 <= {bt_tgt, 1'b0}; end end
+          2'b11: begin if (bt_n == 2'd1) bt_t0 <= {bt_hp_t, 1'b0}; else begin bt_t0 <= bt_t1; bt_t1 <= {bt_hp_t, 1'b0}; end end
           default: ;
         endcase
       end
@@ -1171,15 +1193,29 @@ module sh4_core
     always_comb begin bt_wi = 1'b0; bt_wn = 1'b0; bt_wa = '0; bt_wd = '0; bt_stab = 1'b0; bt_swp = 1'b0; bt_sw = '0; bt_n = 2'd0; bt_t0 = '0; bt_t1 = '0; end
   end endgenerate
 `ifdef VERILATOR
-  longint n_bt_push = 0, n_bt_wi = 0, n_bt_wn = 0, n_bt_flag = 0, n_bt_miss = 0;
+  longint n_bt_push = 0, n_bt_wi = 0, n_bt_wn = 0, n_bt_flag = 0, n_bt_miss = 0, n_bt_sp = 0;
   always_ff @(posedge clk) begin
     if (bt_push) n_bt_push <= n_bt_push + 1;
+    if (bt_push & bt_sp_v) n_bt_sp <= n_bt_sp + 1;
     if (bt_wi) n_bt_wi <= n_bt_wi + 1;
     if (bt_wn) n_bt_wn <= n_bt_wn + 1;
     if (dec_take & dq_bf) n_bt_flag <= n_bt_flag + 1;
     if (br_redir & e.bf) n_bt_miss <= n_bt_miss + 1;
   end
-  final if (BTBE) $display("BTB: %0d requests followed, %0d entries written, %0d forgotten, %0d flagged branches decoded, %0d flagged branches mispredicted", n_bt_push, n_bt_wi, n_bt_wn, n_bt_flag, n_bt_miss);
+  longint n_rdk [16], n_okk [16]; initial for (int i = 0; i < 16; i++) begin n_rdk[i] = 0; n_okk[i] = 0; end
+  longint n_rd_cond = 0, n_rd_jmp = 0, n_rd_ri = 0, n_rd_cond_bf = 0, n_br_cond = 0, n_br_taken = 0, n_rd_bra = 0, n_d_go = 0, n_q_go = 0;
+  always_ff @(posedge clk) begin
+    if (br_redir & ~x_start & ~rp_v) begin if (br_cond) begin n_rd_cond <= n_rd_cond + 1; if (e.bf) n_rd_cond_bf <= n_rd_cond_bf + 1; end else n_rd_jmp <= n_rd_jmp + 1; end
+    if (br_iss & ~x_start) n_rd_ri <= n_rd_ri + 1;
+    if (br_redir & br_cond & ~x_start & ~rp_v) n_rdk[{e.u.dly, (e.va < e.pc), br_taken, e.bf}] <= n_rdk[{e.u.dly, (e.va < e.pc), br_taken, e.bf}] + 1;
+    if (br_v & br_cond & ~x_start & ~rp_v & ~br_redir) n_okk[{e.u.dly, (e.va < e.pc), br_taken, e.bf}] <= n_okk[{e.u.dly, (e.va < e.pc), br_taken, e.bf}] + 1;
+    if (br_v & br_cond) begin n_br_cond <= n_br_cond + 1; if (br_taken) n_br_taken <= n_br_taken + 1; end
+    if (fe_dg) n_d_go <= n_d_go + 1;
+    if (fe_qg) n_q_go <= n_q_go + 1;
+  end
+  final $display("BRANCHES: cond %0d (taken %0d), EX redirects: cond %0d (of them BTB-flagged %0d) other %0d, ISS redirects %0d, DEC-predicted redirects %0d, DQ-predicted %0d", n_br_cond, n_br_taken, n_rd_cond, n_rd_cond_bf, n_rd_jmp, n_rd_ri, n_d_go, n_q_go);
+  final begin $write("COND mispredict / correct by {dly,backward,taken,flagged}:"); for (int i = 0; i < 16; i++) $write(" %b:%0d/%0d", i[3:0], n_rdk[i], n_okk[i]); $write("\n"); end
+  final if (BTBE) $display("BTB: %0d requests followed (%0d of them slot windows), %0d entries written, %0d forgotten, %0d flagged branches decoded, %0d flagged branches mispredicted", n_bt_push, n_bt_sp, n_bt_wi, n_bt_wn, n_bt_flag, n_bt_miss);
   always_ff @(posedge clk) if (BTBE && !rst_any && dq_v && dq_bf && !(dp.br && (dp.bk == B_BRA || dp.bk == B_BSR || dp.bk == B_BT || dp.bk == B_BF))) $error("BTB: a flagged halfword is not a PC-relative branch: %h", d_ir);
 `endif
 
@@ -1353,7 +1389,7 @@ module sh4_core
       if (!rst_any && dqds != (dq_v & dec_ds)) $error("dqds disagrees with dq_v & dec_ds");
 `endif
       if (x_start || (fe_redir && !dq_keep)) dq_bf <= 1'b0;
-      else if (dq_load_nx) dq_bf <= ld_bf;
+      else if (dq_load_nx) begin dq_bf <= ld_bf; dq_bs <= ld_bs; end
       else if (dec_take_nx && d_last) dq_bf <= 1'b0;
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
       else if (dq_load_nx) begin
@@ -1374,7 +1410,8 @@ module sh4_core
           qh <= qh; qc <= '0; qt <= qh;
         end else begin
           if (if_req && if_ready) begin
-            if (BTBE & bt_use) begin fa <= bt_tgt[31:3]; f_off <= bt_tgt[2:1]; end        // (the BTB: the next request is the target's window)
+            if (BTBE & bt_sp_v) begin fa <= bt_sp_t[31:3]; f_off <= bt_sp_t[2:1]; end      // (the slot window: next the target's)
+            else if (BTBE & bt_use & ~bt_p3) begin fa <= bt_tgt[31:3]; f_off <= bt_tgt[2:1]; end        // (the BTB: the next request is the target's window)
             else begin fa <= fa + 29'd1; f_off <= 2'd0; end
           end
           qh <= qh + QB'(dq_load_nx); if (dq_load_nx) fpc <= (BTBE & ld_jp) ? bt_t0 : fpc + 32'd2;
@@ -1390,8 +1427,9 @@ module sh4_core
             if (j >= off_r && j <= r_last) begin
               q_h[qt + QB'(j) - QB'(off_r)]  <= hw[j];
               q_pz[qt + QB'(j) - QB'(off_r)] <= 1'b0;
-              q_bf[qt + QB'(j) - QB'(off_r)] <= r_hit & (2'(j) == r_bpos);
-              q_jp[qt + QB'(j) - QB'(off_r)] <= r_hit & (2'(j) == r_last);
+              q_bf[qt + QB'(j) - QB'(off_r)] <= r_bfl & (2'(j) == r_bpos);
+              q_bs[qt + QB'(j) - QB'(off_r)] <= r_str;
+              q_jp[qt + QB'(j) - QB'(off_r)] <= r_jp & (2'(j) == r_last);
             end
         end
         if (pzw) begin q_h[qt] <= 16'd0; q_pz[qt] <= 1'b1; q_bf[qt] <= 1'b0; q_jp[qt] <= 1'b0; end
