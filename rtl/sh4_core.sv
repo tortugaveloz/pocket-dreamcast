@@ -681,7 +681,7 @@ module sh4_core
   logic [87:0] fpu_xf;
   generate if (FPU) begin : g_fpu
 `ifdef WI_FPU
-    sh4_fpu_wi #(.FIPR_SER(FIPR_SER)) fpu (.i_fop(ib0.u.fop), .clk(clk), .rst(rst_any), .flush(x_start | rp_v),
+    sh4_fpu_wi #(.FIPR_SER(FIPR_SER)) fpu (.i_fop(ib0.u.fop), .i_v(ib0.v & ~blk & ~rp_wait & ~x_busy), .clk(clk), .rst(rst_any), .flush(x_start | rp_v),
 `else
     sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
 `endif
@@ -696,7 +696,7 @@ module sh4_core
     // the what-if FPU as a checker: it sees the issue stream of the real FPU (its own hazard output is ignored) and computes every result at once;
     // every write of the real FPU into an FPR / FPUL is compared with it (docs/fps15.md)
     logic wis_hz; logic [3:0] wis_dbg; logic [31:0] wis_st, wis_fpul, wis_fpscr; logic wis_busy, wis_tpend, wis_twe, wis_tval, wis_ser, wis_exc, wis_pser; logic [31:0] wis_excpc; logic [10:0] wis_dbgf; logic [87:0] wis_xf;
-    sh4_fpu_wi #(.FIPR_SER(FIPR_SER)) wis (.i_fop(ib0.u.fop), .clk(clk), .rst(rst_any), .flush(x_start | rp_v),
+    sh4_fpu_wi #(.FIPR_SER(FIPR_SER)) wis (.i_fop(ib0.u.fop), .i_v(1'b0), .clk(clk), .rst(rst_any), .flush(x_start | rp_v),
                .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(wis_pser),
                .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(wis_hz), .dbg_hz(wis_dbg), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
@@ -711,8 +711,33 @@ module sh4_core
         if (fpu.wd !== wis.fpr[fpu.wi] && !(fpu.wd[30:0] == 31'h7fbfffff && wis.fpr[fpu.wi][30:0] == 31'h7fbfffff))
           $display("SHADOW MISMATCH t=%0t r%0d real=%h wi=%h last op %0d q0=%h q1=%h q2=%h q3=%h", $time, fpu.wi, fpu.wd, wis.fpr[fpu.wi], wis.sh_fop[fpu.wi], wis.sh_q0[fpu.wi], wis.sh_q1[fpu.wi], wis.sh_q2[fpu.wi], wis.sh_q3[fpu.wi]);
       end
+      if (fpu_t_we !== wis_twe || (fpu_t_we && fpu_t_val !== wis_tval)) $display("SHADOW T MISMATCH t=%0t real we=%b val=%b wi we=%b val=%b", $time, fpu_t_we, fpu_t_val, wis_twe, wis_tval);
+      if ((fpscr_o[21:18] !== wis_fpscr[21:18]) || (fpscr_o[1:0] !== wis_fpscr[1:0])) $display("SHADOW FPSCR MISMATCH t=%0t real=%h wi=%h", $time, fpscr_o, wis_fpscr);
+      if (ev && e.u.fps && wis_st !== fpu_st_data) $display("SHADOW STORE DATA MISMATCH t=%0t real=%h wi=%h fm=%0d", $time, fpu_st_data, wis_st, e.u.fm);
       fpul_prev <= fpul_o;
       if (fpul_o !== fpul_prev && fpul_o !== wis_fpul) $display("SHADOW FPUL MISMATCH t=%0t real=%h wi=%h", $time, fpul_o, wis_fpul);
+    end
+`endif
+`ifdef WI_CHECK2
+    // WI_FPU + WI_CHECK2: a second, ideal instance (every latency 2) sees the same issue stream; every landing of the table-driven FPU is compared with it
+    // (a hazard the model misses shows as a stale read: the ideal instance has the newest value)
+    logic wib_hz; logic [3:0] wib_dbg; logic [31:0] wib_st, wib_fpul, wib_fpscr; logic wib_busy, wib_tpend, wib_twe, wib_tval, wib_ser, wib_exc, wib_pser; logic [31:0] wib_excpc; logic [10:0] wib_dbgf; logic [87:0] wib_xf;
+    sh4_fpu_wi #(.FIPR_SER(FIPR_SER), .IDEAL(1'b1)) wib (.i_fop(ib0.u.fop), .i_v(1'b0), .clk(clk), .rst(rst_any), .flush(x_start | rp_v),
+               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(wib_pser),
+               .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
+               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex & ~fpu_hz), .hz(wib_hz), .dbg_hz(wib_dbg), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
+               .st_data(wib_st), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
+               .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(wib_fpul), .fpscr_o(wib_fpscr),
+               .busy(wib_busy), .tpend(wib_tpend), .t_we(wib_twe), .t_val(wib_tval), .ser_needed(wib_ser),
+               .exc_v(wib_exc), .exc_pc(wib_excpc), .exc_ack(1'b0), .dbg_f(wib_dbgf), .dbg_xf(wib_xf));
+    logic [31:0] fpul_prev2;
+    always @(posedge clk) if (!rst_any) begin
+      if (ev && e.u.fps && wib_st !== fpu_st_data) $display("CHECK2 STORE DATA MISMATCH t=%0t table=%h ideal=%h fm=%0d", $time, fpu_st_data, wib_st, e.u.fm);
+      if (fpu_t_we !== wib_twe || (fpu_t_we && fpu_t_val !== wib_tval)) $display("CHECK2 T MISMATCH t=%0t table we=%b val=%b ideal we=%b val=%b", $time, fpu_t_we, fpu_t_val, wib_twe, wib_tval);
+      fpul_prev2 <= fpul_o;
+      if (fpul_o !== fpul_prev2 && fpul_o !== wib_fpul) $display("CHECK2 FPUL MISMATCH t=%0t table=%h ideal=%h", $time, fpul_o, wib_fpul);
+      for (int r = 0; r < 32; r++) if (fpu.lw_v[r] && !fpu.ldw_v && fpu.lw_d[r] !== wib.fpr[r] && !(fpu.lw_d[r][30:0] == 31'h7fbfffff && wib.fpr[r][30:0] == 31'h7fbfffff))
+        $display("CHECK2 MISMATCH t=%0t r%0d table=%h ideal=%h last op %0d table q0=%h q1=%h q2=%h q3=%h ideal q0=%h q1=%h q2=%h q3=%h fn=%0d fm=%0d", $time, r, fpu.lw_d[r], wib.fpr[r], fpu.sh_fop[r], fpu.sh_q0[r], fpu.sh_q1[r], fpu.sh_q2[r], fpu.sh_q3[r], wib.sh_q0[r], wib.sh_q1[r], wib.sh_q2[r], wib.sh_q3[r], ib0.u.fn, ib0.u.fm);
     end
 `endif
   end else begin : g_nofpu

@@ -14,7 +14,8 @@
 //   +wi_xipr=1 +wi_xtrv=1 (exclusive)  +wi_xdiv=1 (a divide waits for idle FPU, then runs in the background)  +wi_xfpul=1  +wi_xpr=1  +wi_ovpass=1 (loads / FLDI pass FIPR / FTRV)
 //   +wi_fwd=0  +wi_wp1=1 (one write port: the calendar)  +wi_ldq=0 (quick results need no calendar slot)
 module sh4_fpu_wi #(
-  parameter bit FIPR_SER = 1'b0
+  parameter bit FIPR_SER = 1'b0,
+  parameter bit IDEAL = 1'b0         // every latency 2, nothing exclusive, no write port limit: the checker's instance (WI_CHECK)
 ) (
   input  logic        clk,
   input  logic        rst,
@@ -41,6 +42,7 @@ module sh4_fpu_wi #(
   input  logic [2:0]  i_ws,
   input  logic [4:0]  i_fn, i_fm,
   input  logic [4:0]  i_fop,
+  input  logic        i_v,                // the issue register holds an instruction (statistics only)
   input  logic        i_iss,
   output logic        hz,
   output logic [3:0]  dbg_hz,
@@ -105,6 +107,10 @@ module sh4_fpu_wi #(
     if (!$value$plusargs("wi_fwd=%d", p_fwd)) p_fwd = 0;
     if (!$value$plusargs("wi_wp1=%d", p_wp1)) p_wp1 = 1;
     if (!$value$plusargs("wi_ldq=%d", p_ldq)) p_ldq = 0;
+    if (IDEAL) begin
+      p_q = 2; p_fma = 2; p_cmp = 2; p_ipr = 2; p_trv = 2; p_trvg = 1; p_div = 2; p_sqrt = 2; p_srra = 2; p_misc = 2; p_divocc = 1; p_ipr_occ = 1; p_trv_occ = 1;
+      p_xipr = 0; p_xtrv = 0; p_xdiv = 0; p_xfpul = 0; p_xpr = 0; p_xmisc = 0; p_wp1 = 0; p_fwd = 0;
+    end
   end
 
   // ---------------------------------------------------------------- architectural state
@@ -121,17 +127,17 @@ module sh4_fpu_wi #(
   localparam int N = 40;                           // in-flight results
   logic [32*32-1:0] fpr_p;
   // in-flight table
-  logic [N-1:0] e_v; logic [N*6-1:0] e_cnt_p; logic [N*2-1:0] e_age_p; logic [N*2-1:0] e_kind_p; logic [N*5-1:0] e_idx_p; logic [N*32-1:0] e_d_p;   // kind 0 FPR, 1 FPUL, 2 T
+  logic [N-1:0] e_v; logic [N*6-1:0] e_cnt_p; logic [N*3-1:0] e_age_p; logic [N*2-1:0] e_kind_p; logic [N*5-1:0] e_idx_p; logic [N*32-1:0] e_d_p;   // kind 0 FPR, 1 FPUL, 2 T
   logic [N-1:0] e_land, e_cancel;
-  logic [5:0] e_cnt [N]; logic [1:0] e_age [N]; logic [1:0] e_kind [N]; logic [4:0] e_idx [N]; logic [31:0] e_d [N]; logic [31:0] fpr [32];
+  logic [5:0] e_cnt [N]; logic [2:0] e_age [N]; logic [1:0] e_kind [N]; logic [4:0] e_idx [N]; logic [31:0] e_d [N]; logic [31:0] fpr [32];
   always_comb begin
-    for (int k = 0; k < N; k++) begin e_cnt[k] = e_cnt_p[k*6 +: 6]; e_age[k] = e_age_p[k*2 +: 2]; e_kind[k] = e_kind_p[k*2 +: 2]; e_idx[k] = e_idx_p[k*5 +: 5]; e_d[k] = e_d_p[k*32 +: 32]; end
+    for (int k = 0; k < N; k++) begin e_cnt[k] = e_cnt_p[k*6 +: 6]; e_age[k] = e_age_p[k*3 +: 3]; e_kind[k] = e_kind_p[k*2 +: 2]; e_idx[k] = e_idx_p[k*5 +: 5]; e_d[k] = e_d_p[k*32 +: 32]; end
     for (int r = 0; r < 32; r++) fpr[r] = fpr_p[r*32 +: 32];
   end
   logic        go_r, kill_r; logic [4:0] c_fop;
   always_ff @(posedge clk) begin go_r <= go & ~rst; kill_r <= kill; if (go) c_fop <= g_fop; end
   always_comb for (int k = 0; k < N; k++) begin
-    e_cancel[k] = e_v[k] & (((e_age[k] == 2'd1) & (kill | ~go)) | ((e_age[k] == 2'd2) & kill) | ((e_age[k] == 2'd3) & kill_rp));
+    e_cancel[k] = e_v[k] & (((e_age[k] == 3'd1) & (kill | ~go)) | ((e_age[k] == 3'd2) & kill) | ((e_age[k] == 3'd3) & kill_rp));
     e_land[k]   = e_v[k] & (e_cnt[k] == 6'd0) & ~e_cancel[k];
   end
   // loads: data lands the clock after ld_v
@@ -278,23 +284,21 @@ module sh4_fpu_wi #(
   assign st_data = st_q;
 
   // the computation (clocked: once per issue)
-  logic [N-1:0] al_used;
-`ifdef WI_SHADOW
+  logic [2:0] al_age; logic [N-1:0] al_used; logic sca_s1, sca_s2; logic [4:0] sca_i, sca_i2; int sca_w, sca_w2;
   logic [4:0] sh_fop [32]; logic [31:0] sh_q0 [32], sh_q1 [32], sh_q2 [32], sh_q3 [32]; logic [31:0] sh_pc [32]; logic [4:0] sh_fop_u; logic [31:0] sh_q1_u, sh_q0_u;
   logic [4:0] i_fn_q;
-`endif
   always_ff @(posedge clk) begin
     if (rst) begin
       fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01; fpul <= 32'd0;
       e_v <= '0; e_cnt_p <= '0; e_age_p <= '0;
       pend_ld <= 32'd0; s1v <= 1'b0; s2v <= 1'b0; s3v <= 1'b0; ldw_v <= 1'b0;
-      xb <= 1'b0; xb_cnt <= 7'd0; xv <= 1'b0; xv_age <= 5'd0; div_busy <= 7'd0; dot_busy <= 7'd0; cal <= 48'd0; bg_iss_q <= 1'b0;
+      sca_s1 <= 1'b0; sca_s2 <= 1'b0; xb <= 1'b0; xb_cnt <= 7'd0; xv <= 1'b0; xv_age <= 5'd0; div_busy <= 7'd0; dot_busy <= 7'd0; cal <= 48'd0; bg_iss_q <= 1'b0;
       fpr_p <= '0;
     end else begin
       // ---- aging, landing
       for (int k = 0; k < N; k++) if (e_v[k]) begin
         if (e_cnt[k] != 6'd0) e_cnt_p[k*6 +: 6] <= e_cnt[k] - 6'd1;
-        if (e_age[k] != 2'd3) e_age_p[k*2 +: 2] <= e_age[k] + 2'd1;
+        if (e_age[k] != 3'd4) e_age_p[k*3 +: 3] <= e_age[k] + 3'd1;
         if (e_land[k] | e_cancel[k]) e_v[k] <= 1'b0;
       end
       for (int r = 0; r < 32; r++) if (lw_v[r]) fpr_p[r*32 +: 32] <= lw_d[r];
@@ -327,19 +331,31 @@ module sh4_fpu_wi #(
         fr <= cw_data[21]; sz <= cw_data[20]; pr <= cw_data[19]; dn <= cw_data[18]; cause <= cw_data[17:12];
         enable <= cw_data[11:7]; flagr <= cw_data[6:2]; rm <= cw_data[1:0];
       end
-      // ---- the issue
+      // ---- FSCA staged: s1 = in E, s2 = the start (FPUL read), results allocated with their landing unchanged
+      sca_s1 <= 1'b0; sca_s2 <= sca_s1 & ~(kill | ~go); sca_i2 <= sca_i; sca_w2 <= sca_w;
       al_used = '0;
+      al_age = 3'd1;
+      if (sca_s2 & ~kill) begin
+        al_age = 3'd4;
+        alloc_one(sca_i2, 2'd0, wi_sca(fpul[15:0], 0), sca_w2 - 2);
+        alloc_one(sca_i2 + 5'd1, 2'd0, wi_sca(fpul[15:0], 1), sca_w2 - 1);
+        al_age = 3'd1;
+      end
+      // ---- the issue
 `ifdef WI_DBG
-      if (i_fire) $display("WI issue fop=%0d fn=%0d fm=%0d q0=%h q1=%h q2=%h q3=%h fpul=%h fr=%b sz=%b", i_fop, i_fn, i_fm, q0, q1, q2, q3, fpul, fr, sz);
-      if (ldw_v) $display("WI load lands r%0d = %h", ldw_i, ldw_d);
+      if (i_fire) $display("WI %0t issue fop=%0d fn=%0d fm=%0d q0=%h q1=%h q2=%h q3=%h fpul=%h fr=%b sz=%b", $time, i_fop, i_fn, i_fm, q0, q1, q2, q3, fpul, fr, sz);
+      if (ldw_v) $display("WI %0t load lands r%0d = %h", $time, ldw_i, ldw_d);
+      for (int k = 0; k < N; k++) begin
+        if (e_land[k] && e_kind[k] == 2'd0) $display("WI %0t land r%0d = %h", $time, e_idx[k], e_d[k]);
+        if (e_cancel[k]) $display("WI %0t CANCEL r%0d kind %0d age %0d kill=%b go=%b rp=%b", $time, e_idx[k], e_kind[k], e_age[k], kill, go, kill_rp);
+      end
+      if (i_v && hz && i_fp) $display("WI %0t hz fop=%0d", $time, i_fop);
 `endif
       if (i_fire) begin
         logic [31:0] r32; logic [63:0] r64; int w; int cnt0; logic [4:0] pn, pm1; logic [3:0] used;
         pn = i_phn; w = (l_first - 1 < 1) ? 1 : (l_first - 1);
         // compute and allocate
-`ifdef WI_SHADOW
         for (int r2 = 0; r2 < 32; r2++) begin sh_fop[r2] <= i_fop; sh_q0[r2] <= q0; sh_q1[r2] <= q1; sh_q2[r2] <= q2; sh_q3[r2] <= q3; end
-`endif
         case (i_fop)
           F_ADD, F_SUB, F_MUL, F_MAC, F_DIV, F_SQRT, F_SRRA, F_FLOAT, F_FTRC, F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS: begin
             if (i_dbl) begin
@@ -384,9 +400,8 @@ module sh4_fpu_wi #(
               alloc_one(phys({1'b0, i_fvn, 2'(r)}, fr), 2'd0, r32, w + r * l_gap);
             end
           end
-          F_SCA: begin
-            alloc_one(phys({i_fn[4:1], 1'b0}, fr), 2'd0, wi_sca(fpul[15:0], 0), w);
-            alloc_one(phys({i_fn[4:1], 1'b1}, fr), 2'd0, wi_sca(fpul[15:0], 1), w + 1);
+          F_SCA: begin                       // FSCA reads FPUL when its unit starts (two clocks after the issue: an LDS just before it has written it); the results are allocated then
+            sca_s1 <= 1'b1; sca_i <= phys({i_fn[4:1], 1'b0}, fr); sca_w <= w;
           end
           F_CNVSD: begin
             r64 = wi_cnvsd(fpul); alloc_pair(phys({i_fn[4:1], 1'b0}, fr), r64, w);
@@ -414,6 +429,69 @@ module sh4_fpu_wi #(
       end
     end
   end
+
+  // ---------------------------------------------------------------- statistics: the clocks an FP micro-op waits in the issue stage, by reason, producer and consumer class (printed every 2.5 M clocks)
+  logic [63:0] cyc_q; logic [63:0] st_n [8][10][9];
+  logic [3:0] prod_cls [32]; logic [3:0] pu_cls;
+  initial begin for (int a = 0; a < 8; a++) for (int b = 0; b < 10; b++) for (int c = 0; c < 9; c++) st_n[a][b][c] = 64'd0; for (int r = 0; r < 32; r++) prod_cls[r] = 4'd0; pu_cls = 4'd0; end
+  function automatic logic [3:0] pcls(input logic [4:0] f);
+    case (f)
+      F_LD: pcls = 4'd1;
+      F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS: pcls = 4'd2;
+      F_ADD, F_SUB, F_MUL: pcls = 4'd3;
+      F_MAC: pcls = 4'd4;
+      F_FLOAT, F_FTRC: pcls = 4'd5;
+      F_DIV, F_SQRT, F_SRRA: pcls = 4'd6;
+      F_IPR: pcls = 4'd7;
+      F_TRV: pcls = 4'd8;
+      F_CMPEQ, F_CMPGT: pcls = 4'd9;
+      default: pcls = 4'd0;
+    endcase
+  endfunction
+  function automatic logic [3:0] ccls(input logic [4:0] f);
+    case (f)
+      F_ST: ccls = 4'd0;
+      F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS: ccls = 4'd1;
+      F_ADD, F_SUB, F_MUL, F_MAC: ccls = 4'd2;
+      F_DIV, F_SQRT, F_SRRA: ccls = 4'd3;
+      F_CMPEQ, F_CMPGT: ccls = 4'd4;
+      F_FLOAT, F_FTRC: ccls = 4'd5;
+      F_IPR, F_TRV: ccls = 4'd6;
+      F_LD: ccls = 4'd7;
+      default: ccls = 4'd8;
+    endcase
+  endfunction
+  logic [3:0] hz_p; logic [2:0] hz_rs;
+  always_comb begin
+    hz_p = 4'd0; hz_rs = 3'd0;
+    if (xb & ~ov_pass) hz_rs = 3'd0;
+    else if (bg_iss_q) hz_rs = 3'd1;
+    else if (needidle & ~idle_all) begin hz_rs = 3'd2; end
+    else if (hz_r) begin
+      hz_rs = 3'd3;
+      if ((i_rn | i_wn) & pm[i_phn]) hz_p = prod_cls[i_phn];
+      else if (i_rm & pm[i_phm]) hz_p = prod_cls[i_phm];
+      else if (i_r0 & pm[i_ph0]) hz_p = prod_cls[i_ph0];
+      else for (int r = 0; r < 32; r++) if (vm_need[r] & pm[r]) hz_p = prod_cls[r];
+    end
+    else if (hz_u) begin hz_rs = 3'd4; hz_p = pu_cls; end
+    else if (hz_c) hz_rs = 3'd5;
+    else if (hz_s) hz_rs = 3'd6;
+  end
+  always_ff @(posedge clk) begin
+    cyc_q <= rst ? 64'd0 : cyc_q + 64'd1;
+    if (i_fire) begin
+      if (i_wn && i_fop != F_IPR && i_fop != F_TRV) prod_cls[i_phn] <= pcls(i_fop);
+      if (i_fop == F_IPR) prod_cls[phys({1'b0, i_fvn, 2'd3}, fr)] <= pcls(i_fop);
+      if (i_fop == F_TRV) for (int r = 0; r < 4; r++) prod_cls[phys({1'b0, i_fvn, 2'(r)}, fr)] <= pcls(i_fop);
+      if (i_wu) pu_cls <= pcls(i_fop);
+    end
+    if (i_v && i_fp && hz) st_n[hz_rs][hz_p][ccls(i_fop)] <= st_n[hz_rs][hz_p][ccls(i_fop)] + 64'd1;
+    if (!rst && (cyc_q % 64'd2500000) == 64'd0 && cyc_q != 64'd0) begin
+      for (int a = 0; a < 7; a++) for (int b = 0; b < 10; b++) for (int c = 0; c < 9; c++) if (st_n[a][b][c] != 64'd0)
+        $display("WISTALL %0d rs=%0d prod=%0d cons=%0d n=%0d", cyc_q, a, b, c, st_n[a][b][c]);
+    end
+  end
   assign busy = any_inf | (|pend_ld) | xb | go | go_r | ldw_v;
 
   // allocation helpers: the first free table slot (the tasks run inside the clocked block; al_used keeps the slots taken in this clock)
@@ -421,7 +499,7 @@ module sh4_fpu_wi #(
     logic done;
     done = 1'b0;
     for (int k = 0; k < N; k++) if (!done && !al_used[k] && (!e_v[k] || e_land[k] || e_cancel[k])) begin
-      e_v[k] <= 1'b1; e_cnt_p[k*6 +: 6] <= 6'(w - 1); e_age_p[k*2 +: 2] <= 2'd1; e_kind_p[k*2 +: 2] <= kind; e_idx_p[k*5 +: 5] <= idx; e_d_p[k*32 +: 32] <= data;
+      e_v[k] <= 1'b1; e_cnt_p[k*6 +: 6] <= 6'((w < 1 ? 1 : w) - 1); e_age_p[k*3 +: 3] <= al_age; e_kind_p[k*2 +: 2] <= kind; e_idx_p[k*5 +: 5] <= idx; e_d_p[k*32 +: 32] <= data;
       al_used[k] = 1'b1; done = 1'b1;
     end
   endtask
