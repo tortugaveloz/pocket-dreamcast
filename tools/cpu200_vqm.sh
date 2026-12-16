@@ -8,7 +8,7 @@ T=$(cd "$(dirname "$0")/.." && pwd)
 out=$1
 W=${DC_SCRATCH:-/tmp/pocket-dreamcast}/cpu200vqm${TAG}
 rm -rf $W; mkdir -p $W; cp $T/rtl/bu2/*.sv $T/rtl/bu2/*.svh $T/rtl/fp2/*.sv $T/rtl/fp2/*.svh $T/rtl/sh4_pkg.sv $T/rtl/sh4_fp_pkg.sv $T/rtl/sh4_decode.sv $T/rtl/sh4_fpu_fma.sv $T/rtl/sh4_fpu_divsqrt.sv $T/rtl/sh4_fpu_misc.sv $T/rtl/sh4_fpu_dot.sv $T/rtl/sh4_fpu_trigrom.sv $T/rtl/sh4_fpu_trig.sv $T/rtl/sh4_fpu.sv $W/ 2>/dev/null; cd $W
-cat > bu2_cpu.sv <<'EOT'
+cat > bu2_cpu.sv <<EOT
 module bu2_cpu (
   input  logic        clk, rst_n, man_rst_n, oc_inv,
   input  logic        irq_req, input logic [3:0] irq_lvl, input logic [11:0] irq_code, input logic nmi_req,
@@ -17,7 +17,7 @@ module bu2_cpu (
   input  logic        rd_ready, rd_valid, input logic [63:0] rd_data, input logic rd_last,
   output logic        wr_req, output logic [28:0] wr_addr, output logic [63:0] wr_data, output logic [7:0] wr_be, output logic wr_burst, wr_last,
   input  logic        wr_ready);
-  bu2_top #(.FPU(1'b1), .FIPR_SER(1'b1), .FP2(1'b1), .COP2(1'b1), .OBS(1'b0), .ORA(1'b0)) u_cpu (
+  bu2_top #(.FPU(1'b${CPU_FPU:-1}), .FIPR_SER(1'b1), .FP2(1'b${CPU_FP2:-1}), .COP2(1'b${CPU_COP2:-1}), .OBS(1'b0), .ORA(1'b0)) u_cpu (
     .clk, .rst_n, .man_rst_n, .big_endian(1'b0), .oc_inv, .irq_req, .irq_lvl, .irq_code, .nmi_req, .nmi_bl_en(1'b0), .irq_ack, .irq_ack_nmi, .sleeping,
     .rd_req, .rd_addr, .rd_addr_d, .rd_addr_i, .rd_burst_d, .rd_burst_i, .rd_pick_d, .rd_burst, .rd_ready, .rd_valid, .rd_data, .rd_last,
     .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready, .ret_n(), .dbg_pc(), .dbg_st(), .trc_v(), .trc_pc());
