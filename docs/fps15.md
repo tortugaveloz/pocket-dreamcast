@@ -56,6 +56,7 @@ of the 3.9 - 4.6 M they cost now (a 40 - 50 % cut), or the issue slots must shri
 | `FSCHG_SPEC` (the decode does not wait for FSCHG; `rtl/sh4_core.sv`) | 8.49 / 8.90 / 7.64 | 6 / 6 / 5 | 10.59 |
 | `IC_EF` (the instruction cache asks for the missing 8 bytes first and answers from the first beat; `rtl/sh4_mem.sv`) | 8.48 / 8.89 / 7.63 | 6 / 6 / 5 | 10.59 |
 | `WI_TAFREE` (the video memory free for the TA) | 8.37 / 8.76 / 7.57 | 6 / 6 / 5 | 10.59 |
+| **64 KiB operand cache (`WI_DIW=11`, an index bit: 0 ALM, +30 M10K: fits without the sound (267 -> 297 of 308), **not with it** (the ship build is 282))** | 8.31 / 8.72 / 7.47 | 6 / 6 / 5 | 10.59 |
 | 128 KiB operand cache (`WI_DIW=12`; **not buildable**: the device has 308 M10K, this build uses 267, with the sound about 280) | 8.16 / 8.60 / 7.34 | 5 / 6 / 5 | 11.25 |
 | 128 KiB instruction cache, direct mapped, not hashed (`WI_ICSB=12`) | 8.34 / 8.76 / 7.49 | 6 / 6 / 5 | 10.59 |
 | 512 KiB instruction cache (`WI_BIGI`) | 8.23 / 8.64 / 7.40 | 6 / 6 / 5 | 10.59 |
@@ -118,7 +119,7 @@ missing beat.
 
 | lever | bound (model, M clocks a picture) | measured / estimated | area | state |
 |---|---|---|---|---|
-| bigger operand cache | 128 KiB: -0.33 (measured), ideal -0.57 | | **M10K: 308 in the device, 267 used (about 280 with the sound)**: at most +30 blocks = 64 KiB | impossible beyond 64 KiB |
+| bigger operand cache | 64 KiB -0.21 / -0.20 / -0.20, 128 KiB -0.33, 512 KiB -0.57 (measured) | `WI_DIW=11` | **M10K: 308 in the device, 267 used without the sound, 282 with it (ship build)**: 64 KiB is +30 blocks | 64 KiB fits only without the sound; nothing larger |
 | bigger / better instruction cache | 512 KiB -0.28 (measured), I-fill bubbles 0.32 | `IC_EF` (the first beat answers the fetch; the rest of the line fills behind it) -0.04 in all three snapshots; a hit under the fill would need per-beat valid bits | +30 ALM | `IC_EF` built (`rtl/sh4_mem.sv`, off); random core + cache programs (`tools/run_rand.sh` +cache +dwait +ilat) and the cache system tests pass; not fitted |
 | FSCHG: the decode toggles its own SZ and does not wait | front-end bubbles of FSCHG 0.14 | `FSCHG_SPEC` -0.03 (the FP serialisation behind it and the memory chaos give back the rest); a loop of fschg / fmov dr / fschg: 16.2 -> 10.2 clocks | 3 XOR in the decode | built (`rtl/sh4_core.sv`, off); `diff_fp.sh` mixes v p q f identical |
 | zero-bubble taken branches (a target buffer or BTB) | 0.5 M of bubbles, 0.3 M of static targets | estimated -0.17 (one clock a predicted transfer: the I cache's request / answer round trip stays) | +300 ALM, 1 - 2 M10K, the fetch queue's redirect paths (the timing's worst class) | not built |
