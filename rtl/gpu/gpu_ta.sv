@@ -319,6 +319,24 @@ module gpu_ta import gpu_ta_pkg::*; #(
     assign bin_blk = 1'b0;
 `endif
     wire         emit_idle = !c[1].em && !eb_v;                  // the record's beats are all read and queued
+`ifdef TA_EMDLY
+    // TA_EMDLY: the record's program starts as soon as the triangle's program has issued its last operation, not when everything it wrote has been written
+    // (docs/prof-soc-ta-binovl-emdly.patch of the prof-soc campaign; TA_EMDLY=n: n clocks after it, n = 3 with TA_NOMIPK: the level constant's chain, 11 clocks after KFIN, is read by beat 8): the record's first beats read what the vertex programs and the triangle's first operations
+    // wrote long before, and the ones it reads late (A1 .. C2, the level constant) are ready by the time its beats 5 .. 8 come; the testbench compares every byte of the
+    // records and an assertion (below) checks that no operand of a record's beat is the destination of a write still on its way
+    logic [3:0]  em_age;
+    always_ff @(posedge clk) if (mst != M_EMIT) em_age <= 4'd0; else if (em_age != 4'd15) em_age <= em_age + 4'd1;
+    wire         emit_ok = drained || (em_age >= 4'(`TA_EMDLY) && !running && !rq_v && emit_idle);
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!rst && em0) begin
+        for (int k = 1; k <= 8; k++) if (c[k].wr && (c[k].post == 3'(PO_NORM) || c[k].post == 3'(PO_FIX) || c[k].post == 3'(PO_CREG) || c[k].post == 3'(PO_DIV)) &&
+            ((u0.a != 7'd0 && phys(u0.a) == c[k].w) || (u0.ben && u0.b != 7'd0 && phys(u0.b) == c[k].w) || (u0.c != 7'd0 && phys(u0.c) == c[k].w) || (u0.den && u0.d != 7'd0 && phys(u0.d) == c[k].w)))
+            $error("gpu_ta: a record's operand is read while its write is on its way (stage %0d, fx %0d)", k, u0.fx);
+    end
+`endif
+`else
+    wire         emit_ok = drained;
+`endif
     // a triangle starts once no vertex x / y is on its way to the scratch RAM (the rest that a vertex's programs write is read
     // DEP slots or more into the triangle's program, or by its record)
     logic        tri_go;
@@ -895,7 +913,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
         // of them reads what another one of the same parameter writes)
         if ((mst == M_PROG || (mst == M_PWAIT && pg_done)) && todo != 0 && pg_ok) begin pg_start = 1'b1; pg_entry = pg_of(todo_i); end
         if (mst == M_TRI && tri_go) begin pg_start = 1'b1; tri_init = 1'b1; end
-        if (mst == M_EMIT && drained && fc_le16 && !bin_act) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end
+        if (mst == M_EMIT && emit_ok && fc_le16 && !bin_act) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end
     end
     assign s_req  = ((mst == M_BIN || bin_act) && (bst == B_LINK || bst == B_ENT)) || (mst == M_CLOSE && bst == B_ENT);
     assign s_ptr  = cp;
