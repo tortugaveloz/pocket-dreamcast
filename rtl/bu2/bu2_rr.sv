@@ -38,7 +38,7 @@ module bu2_rr
   input  logic [31:0] m4_wdq,                     // the store data chain of M4 (a conditional branch carries its target in it)
   output logic        bt_we_o, bt_v_o, output logic [31:1] bt_pc_o, bt_tgt_o,   // training of the branch target buffer
   input  logic        u_v, u_ua, u_ub, u_w0, u_wt, u_bimm, u_n6, u_n5, u_n4, u_s5, u_s4, u_s3, u_s2, u_s1, u_ld, u_pcimm, u_sec,
-  input  logic        u_n2, u_inh, u_cws, u_cwl, input logic [5:0] u_sa, u_sb, u_sc,       // operand bypass: wait one clock for a class A producer directly ahead, the positions of the youngest bypassable producers of the sources a / b / c, the class flags of the micro-op in C
+  input  logic        u_n2, u_x1, u_inh, u_cws, u_cwl, input logic [5:0] u_sa, u_sb, u_sc,       // operand bypass: wait one clock for a class A producer directly ahead, the positions of the youngest bypassable producers of the sources a / b / c, the class flags of the micro-op in C
   output logic        d_ws_o, d_wl_o, x_ws_o, x_wl_o, m1_ws_o, m1_wl_o, m2_ws_o, m2_wl_o,         // the class flags of the producers in RR, X, M1, M2 (valid and bypassable / a load)
   input  logic [TSW-1:0] u_ts,
   output logic        d_w0_o, d_wt_o, d_ld_o, x_w0_o, x_ld_o, m1_w0_o, m1_ld_o, output logic [4:0] d_w0i_o, x_w0i_o, m1_w0i_o,
@@ -91,27 +91,39 @@ module bu2_rr
   logic [2:0] rem_q;                                      // clocks to wait after this one
   // every source is read from the register file (written at the end of M3): a consumer waits until its producer has been written. No bypass network (yet).
   logic rem_nz;                                           // rem_q != 0 as a register (no compare in the stall cone)
+`ifdef BYP2
+  wire  any_w = u_n6 | u_n5 | u_n4 | u_s5 | u_s4 | u_s3 | u_s2 | u_s1 | u_n2 | u_x1;       // (BYP2: every wait one clock longer, see bu2_decw)
+  wire  u_n2e = u_n2 | u_x1 | u_s1;
+`else
   wire  any_w = u_n6 | u_n5 | u_n4 | u_s5 | u_s4 | u_s3 | u_s2 | u_s1 | u_n2;
+  wire  u_n2e = u_n2;
+`endif
   wire  stall_nx = stall_q ? (rem_nz | (hold[3] & d_v)) : (any_w | (hold[3] & u_v));        // (the wait flags are registers of stage C: the hazard compare was finished at its entry)
   (* keep *) wire [8:0] sc_d;                                // one private copy of the cone per stall copy (a shared cone puts its output far from some of its flops)
-  assign sc_d[0] = (stall_q ? (rem_nz | (hold[0] & d_v)) : ((hold[0] & u_v) | (u_n2 | (u_n6 | u_n5) | (u_n4 | u_s5) | (u_s4 | u_s3 | u_s2 | u_s1)))) | seq_nx;
-  assign sc_d[1] = (stall_q ? (rem_nz | (hold[0] & d_v)) : ((hold[0] & u_v) | (u_n2 | (u_s1 | u_s2) | (u_s3 | u_s4) | (u_s5 | u_n4 | u_n5 | u_n6)))) | seq_nx;
-  assign sc_d[2] = (stall_q ? (rem_nz | (hold[0] & d_v)) : ((hold[0] & u_v) | (u_n2 | (u_s2 | u_s3) | (u_s4 | u_s5) | (u_n4 | u_n5 | u_n6 | u_s1))));
-  assign sc_d[3] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2 | (u_s3 | u_s4) | (u_s5 | u_n4) | (u_n5 | u_n6 | u_s1 | u_s2))));
-  assign sc_d[4] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2 | (u_s4 | u_s5) | (u_n4 | u_n5) | (u_n6 | u_s1 | u_s2 | u_s3))));
-  assign sc_d[5] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2 | (u_s5 | u_n4) | (u_n5 | u_n6) | (u_s1 | u_s2 | u_s3 | u_s4))));
-  assign sc_d[6] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2 | (u_n4 | u_n5) | (u_n6 | u_s1) | (u_s2 | u_s3 | u_s4 | u_s5))));
+  assign sc_d[0] = (stall_q ? (rem_nz | (hold[0] & d_v)) : ((hold[0] & u_v) | (u_n2e | (u_n6 | u_n5) | (u_n4 | u_s5) | (u_s4 | u_s3 | u_s2 | u_s1)))) | seq_nx;
+  assign sc_d[1] = (stall_q ? (rem_nz | (hold[0] & d_v)) : ((hold[0] & u_v) | (u_n2e | (u_s1 | u_s2) | (u_s3 | u_s4) | (u_s5 | u_n4 | u_n5 | u_n6)))) | seq_nx;
+  assign sc_d[2] = (stall_q ? (rem_nz | (hold[0] & d_v)) : ((hold[0] & u_v) | (u_n2e | (u_s2 | u_s3) | (u_s4 | u_s5) | (u_n4 | u_n5 | u_n6 | u_s1))));
+  assign sc_d[3] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2e | (u_s3 | u_s4) | (u_s5 | u_n4) | (u_n5 | u_n6 | u_s1 | u_s2))));
+  assign sc_d[4] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2e | (u_s4 | u_s5) | (u_n4 | u_n5) | (u_n6 | u_s1 | u_s2 | u_s3))));
+  assign sc_d[5] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2e | (u_s5 | u_n4) | (u_n5 | u_n6) | (u_s1 | u_s2 | u_s3 | u_s4))));
+  assign sc_d[6] = (stall_q ? (rem_nz | (hold[1] & d_v)) : ((hold[1] & u_v) | (u_n2e | (u_n4 | u_n5) | (u_n6 | u_s1) | (u_s2 | u_s3 | u_s4 | u_s5))));
   (* keep *) wire [3:0] sc_ds;
-  assign sc_ds[0] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | (u_n2 | (u_n6 | u_s1) | (u_s2 | u_s3) | (u_s4 | u_s5 | u_n4 | u_n5))));
-  assign sc_ds[1] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | ((u_n2 | u_n5) | (u_s2 | u_s1) | (u_s3 | u_s4 | u_s5 | u_n4 | u_n6))));
-  assign sc_ds[2] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | ((u_s5 | u_n6) | (u_n2 | u_s3) | (u_s1 | u_s2 | u_s4 | u_n4 | u_n5))));
-  assign sc_ds[3] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | ((u_s4 | u_n5) | (u_s2 | u_s3) | (u_n2 | u_s1 | u_s5 | u_n4 | u_n6))));
-  assign sc_d[8] = (stall_q ? (rem_nz | (hold[3] & d_v)) : ((hold[3] & u_v) | (u_n2 | (u_s2 | u_s1) | (u_n6 | u_s3) | (u_n5 | u_s4 | u_s5 | u_n4))));      // (the private copy of sc[2] for the sequencer's own look at the stall: its decision is part of the cone)
-  assign sc_d[7] = (stall_q ? (rem_nz | (hold[3] & d_v)) : ((hold[3] & u_v) | (u_n2 | (u_n5 | u_n6) | (u_s1 | u_s2) | (u_s3 | u_s4 | u_s5 | u_n4))));
+  assign sc_ds[0] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | (u_n2e | (u_n6 | u_s1) | (u_s2 | u_s3) | (u_s4 | u_s5 | u_n4 | u_n5))));
+  assign sc_ds[1] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | ((u_n2e | u_n5) | (u_s2 | u_s1) | (u_s3 | u_s4 | u_s5 | u_n4 | u_n6))));
+  assign sc_ds[2] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | ((u_s5 | u_n6) | (u_n2e | u_s3) | (u_s1 | u_s2 | u_s4 | u_n4 | u_n5))));
+  assign sc_ds[3] = (stall_q ? (rem_nz | (hold[2] & d_v)) : ((hold[2] & u_v) | ((u_s4 | u_n5) | (u_s2 | u_s3) | (u_n2e | u_s1 | u_s5 | u_n4 | u_n6))));
+  assign sc_d[8] = (stall_q ? (rem_nz | (hold[3] & d_v)) : ((hold[3] & u_v) | (u_n2e | (u_s2 | u_s1) | (u_n6 | u_s3) | (u_n5 | u_s4 | u_s5 | u_n4))));      // (the private copy of sc[2] for the sequencer's own look at the stall: its decision is part of the cone)
+  assign sc_d[7] = (stall_q ? (rem_nz | (hold[3] & d_v)) : ((hold[3] & u_v) | (u_n2e | (u_n5 | u_n6) | (u_s1 | u_s2) | (u_s3 | u_s4 | u_s5 | u_n4))));
   always_ff @(posedge clk) begin
     if (rstv[0]) begin stall_q <= 1'b0; sc <= 9'b0; sc_s <= 4'b0; rem_q <= 3'd0; rem_nz <= 1'b0; end       // (a flush does not clear the stall state: a stale wait of at most 6 clocks ends by itself before the refetched code arrives)
-    else begin stall_q <= stall_nx; sc <= sc_d; sc_s <= sc_ds; rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_n6 ? 3'd5 : (u_n5 | u_s5) ? 3'd4 : (u_n4 | u_s4) ? 3'd3 : u_s3 ? 3'd2 : (u_s2 | u_n2) ? 3'd1 : 3'd0);
+    else begin stall_q <= stall_nx; sc <= sc_d; sc_s <= sc_ds; 
+`ifdef BYP2
+      rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_n6 ? 3'd6 : (u_n5 | u_s5) ? 3'd5 : (u_n4 | u_s4) ? 3'd4 : u_s3 ? 3'd3 : (u_s2 | u_n2) ? 3'd2 : u_s1 ? 3'd1 : 3'd0);
+      rem_nz <= stall_q ? (rem_q > 3'd1) : (u_n6 | u_n5 | u_n4 | u_s5 | u_s4 | u_s3 | u_s2 | u_n2 | u_s1); end
+`else
+      rem_q <= stall_q ? (rem_q - {2'b0, rem_nz}) : (u_n6 ? 3'd5 : (u_n5 | u_s5) ? 3'd4 : (u_n4 | u_s4) ? 3'd3 : u_s3 ? 3'd2 : (u_s2 | u_n2) ? 3'd1 : 3'd0);
       rem_nz <= stall_q ? (rem_q > 3'd1) : (u_n6 | u_n5 | u_n4 | u_s5 | u_s4 | u_s3 | u_s2 | u_n2); end
+`endif
   end
   always_ff @(posedge clk) begin
     if (~stall_c[3]) begin d_pt <= u_pt; d_pk <= u_pk; d_spec <= u_spec; end
@@ -384,8 +396,21 @@ module bu2_rr
   // a private last LUT per register copy: two registers on one LUT make the second one take its data through the `asdata` input of its ALM (about +1 ns, tools/bu2_pack.py)
   (* keep *) wire [2:0][13:0] iar_d, ibr_d;
   wire [13:0] rfai = rfa_q[13:0] & {{6{srai[1]}}, {8{srai[0]}}}, rfbi = rfb_q[13:0] & {{6{srbi[1]}}, {8{srbi[0]}}};
+`ifdef BYP2_MOCK
+ `ifdef BYP2_MOCK_ONE
+  (* dont_merge, preserve *) logic [13:0] prei_a, prei_b;
+  always_ff @(posedge clk) begin prei_a <= (m3_ri & {14{sai[3]}}) | (m4_ri & {14{sai[4]}}) | (wf_wdi & {14{sai[5]}}); prei_b <= (m3_ri & {14{sbi[3]}}) | (m4_ri & {14{sbi[4]}}) | (wf_wdi & {14{sbi[5]}}); end
+  wire [13:0] t0ai = (m2_ri & {14{sai[2]}}) | prei_a, t0bi = (m2_ri & {14{sbi[2]}}) | d_immi | prei_b;
+  assign iar_d[0] = rfai | t0ai;  assign iar_d[1] = t0ai | rfai;  assign iar_d[2] = rfai | t0ai;
+  assign ibr_d[0] = rfbi | t0bi;  assign ibr_d[1] = t0bi | rfbi;  assign ibr_d[2] = rfbi | t0bi;
+ `else
+  assign iar_d[0] = rfai;  assign iar_d[1] = rfai;  assign iar_d[2] = rfai;
+  assign ibr_d[0] = rfbi | d_immi;  assign ibr_d[1] = d_immi | rfbi;  assign ibr_d[2] = rfbi | d_immi;
+ `endif
+`else
   assign iar_d[0] = rfai | t1ai | t2ai;  assign iar_d[1] = t2ai | rfai | t1ai;  assign iar_d[2] = t1ai | t2ai | rfai;
   assign ibr_d[0] = rfbi | t1bi | t2bi;  assign ibr_d[1] = t2bi | rfbi | t1bi;  assign ibr_d[2] = t1bi | t2bi | rfbi;
+`endif
   genvar bi;
   generate for (bi = 0; bi < 32; bi++) begin : g_by
     localparam int c = bi / 8;
@@ -397,9 +422,32 @@ module bu2_rr
     assign t1c[bi] = (m2_r[bi] & sc2[c]) | (m3_r[bi] & sc3[c]) | cdat[bi];
     assign t2c[bi] = (w4[bi] & sc4[c]) | (wf_wd[bi] & sc5[c]) | d_tgc[bi];
   end endgenerate
+`ifdef BYP2_MOCK
+  // ---- TIMING-ONLY MOCK of the two-stage bypass (NOT functional, only for tools/socf_fit.sh closure measurements, docs/soc200.md section 9):
+  //      BYP2_MOCK = 1: no bypass at all (register file term + immediate): the ceiling of what a free bypass could give;
+  //      BYP2_MOCK = 2: the producers older than M2 are merged one clock ahead into a register (PRE), the final operand LUT sees rf, m2_r and PRE only (one level).
+  (* dont_merge, preserve *) logic [31:0] pre_a, pre_b, pre_c;
+ `ifdef BYP2_MOCK_ONE
+  always_ff @(posedge clk) begin
+    for (int j = 0; j < 32; j++) begin
+      pre_a[j] <= (m3_r[j] & sa3[j/8]) | (w4[j] & sa4[j/8]) | (wf_wd[j] & sa5[j/8]);
+      pre_b[j] <= (m3_r[j] & sb3[j/8]) | (w4[j] & sb4[j/8]) | (wf_wd[j] & sb5[j/8]);
+      pre_c[j] <= (m3_r[j] & sc3[j/8]) | (w4[j] & sc4[j/8]) | (wf_wd[j] & sc5[j/8]) | d_tgc[j];
+    end
+  end
+  wire [31:0] opa_n = (rfa_q & {{8{sra[3] & ~sdv[3]}}, {8{sra[2] & ~sdv[2]}}, {8{sra[1] & ~sdv[1]}}, {8{sra[0] & ~sdv[0]}}}) | {rfa_q[30:0] & {31{sdv[0]}}, sr_tb & sdv[0]} | (m2_r & {{8{sa2[3]}}, {8{sa2[2]}}, {8{sa2[1]}}, {8{sa2[0]}}}) | pre_a;
+  wire [31:0] opb_n = ((rfb_q ^ dsv) & {{8{srb[3]}}, {8{srb[2]}}, {8{srb[1]}}, {8{srb[0]}}}) | (m2_r & {{8{sb2[3]}}, {8{sb2[2]}}, {8{sb2[1]}}, {8{sb2[0]}}}) | d_immg | pre_b;
+  wire [31:0] opc_n = (rfc_q & {{8{src[3]}}, {8{src[2]}}, {8{src[1]}}, {8{src[0]}}}) | (m2_r & {{8{sc2[3]}}, {8{sc2[2]}}, {8{sc2[1]}}, {8{sc2[0]}}}) | cdat | pre_c;
+ `else
+  wire [31:0] opa_n = (rfa_q & {{8{sra[3] & ~sdv[3]}}, {8{sra[2] & ~sdv[2]}}, {8{sra[1] & ~sdv[1]}}, {8{sra[0] & ~sdv[0]}}}) | {rfa_q[30:0] & {31{sdv[0]}}, sr_tb & sdv[0]};
+  wire [31:0] opb_n = ((rfb_q ^ dsv) & {{8{srb[3]}}, {8{srb[2]}}, {8{srb[1]}}, {8{srb[0]}}}) | d_immg;
+  wire [31:0] opc_n = (rfc_q & {{8{src[3]}}, {8{src[2]}}, {8{src[1]}}, {8{src[0]}}}) | cdat | d_tgc;
+ `endif
+`else
   wire [31:0] opa_n = (rfa_q & {{8{sra[3] & ~sdv[3]}}, {8{sra[2] & ~sdv[2]}}, {8{sra[1] & ~sdv[1]}}, {8{sra[0] & ~sdv[0]}}}) | t1a | t2a;
   wire [31:0] opb_n = ((rfb_q ^ dsv) & {{8{srb[3]}}, {8{srb[2]}}, {8{srb[1]}}, {8{srb[0]}}}) | t1b | t2b;
   wire [31:0] opc_n = (rfc_q & {{8{src[3]}}, {8{src[2]}}, {8{src[1]}}, {8{src[0]}}}) | t1c | t2c;
+`endif
   bu2_rf rf (.clk, .ra_idx(d_rac), .rb_idx(d_rbc), .rc_idx(d_rcc), .ra_data(rfa_q), .rb_data(rfb_q), .rc_data(rfc_q), .we(wf_we), .wi(wf_wi), .wd(wf_wd));
   bu2_mulu mu (.clk, .sq(sqv), .rst(rstv[4]), .ld_d(m4_r), .m4_hw, .xf_ma1(MAC_EN & x_v & x_xc[XC_MA1]), .xf_ma2(MAC_EN & x_v & x_xc[XC_MA2]), .xf_ach(MAC_EN & x_v & x_xc[XC_ACH]), .xf_acl(MAC_EN & x_v & x_xc[XC_ACL]), .c_acs(MAC_EN & issue & d_xc[XC_ACS]), .c_aw(d_xc[XC_MMW]), .s_bit(sr_s_i), .cm(wf_we[0]), .ev_clr(m4_fv | br_q), .tok(mac_tok), .mgo, .ra(rfa_q), .rb(rfb_q), .mw(d_xc[XC_MMW]), .shi(d_xc[XC_MSHI]), .slo(d_xc[XC_MSLO]), .v0(d_xc[XC_MUL] & d_v & ~stall_q & ~flush_i & ~flush_x), .h0(d_xc[XC_MULH] & d_v & ~stall_q & ~flush_i & ~flush_x), .lo(mul_lo), .hi(mul_hi), .sl_q(mul_sl), .sh_q(mul_sh));      // (the unit's commit gate is the register file write enable of M4 (LD1 / LD2 write the scratch register), valid in M5)
   logic wf_i31; always_ff @(posedge clk) wf_i31 <= (s4_i == 5'd31) | (inj_wi == 5'd31 & inj_we);     // (the index of the write in M5 is VBR (entry 31): a register)

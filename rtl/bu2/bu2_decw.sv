@@ -29,7 +29,7 @@ module bu2_dec
   output logic [31:0] u_tgt, u_pc4, u_imm, u_immg,
   output logic [XCW-1:0] u_xc,
   output logic [TSW-1:0] u_ts, output logic u_pt, u_pk, u_spec,
-  output logic        u_n6, u_n5, u_n4, u_s5, u_s4, u_s3, u_s2, u_s1, u_n2,
+  output logic        u_n6, u_n5, u_n4, u_s5, u_s4, u_s3, u_s2, u_s1, u_n2, u_x1,
   // operand bypass: the class flags of the producers in RR, X, M1, M2 (valid and bypassable / valid and a load); the position of the youngest bypassable producer of each source (k = 1 .. 6 = the stage it
   // will be in when this micro-op is in RR for the first time: X, M1, M2, M3, M4, M5); u_inh: the second micro-op of a pointer update inherits the state of its first (shifted); the class flags of the micro-op in C
   input  logic        d_ws, d_wl, x_ws, x_wl, m1_ws, m1_wl, m2_ws, m2_wl,
@@ -68,14 +68,30 @@ module bu2_dec
   wire [5:0] ll = ml0 | ml1 | ml2;                                // class L matches
   wire a0 = (ms0[0] & ~ml0[0]) | (ms1[0] & ~ml1[0]) | (ms2[0] & ~ml2[0]);       // a class A producer directly ahead (wait 2: its result is read from M2)
   wire a1 = (ms0[1] & ~ml0[1]) | (ms1[1] & ~ml1[1]) | (ms2[1] & ~ml2[1]);       // a class A producer two ahead (wait 1)
+`ifdef BYP2
+  // BYP2 (docs/soc200.md section 9): EMULATION of the dependency cost of a two-stage operand bypass (one more stage between RR and X: every producer's result is one clock later in the sources).
+  // Every wait of a dependent consumer is one clock longer (bu2_rr), and the two positions that were read without a wait now wait one clock: a class A producer three ahead (m2_r) and a class L producer five ahead (w4).
+  wire x1_d = (ms0[2] & ~ml0[2] & ~(|mm0[1:0])) | (ms1[2] & ~ml1[2] & ~(|mm1[1:0])) | (ms2[2] & ~ml2[2] & ~(|mm2[1:0]))
+            | (ml0[4] & ~(|mm0[3:0])) | (ml1[4] & ~(|mm1[3:0])) | (ml2[4] & ~(|mm2[3:0]));
+`else
+  wire x1_d = 1'b0;
+`endif
   always_ff @(posedge clk) begin
-    if (rstv[0] | flush) begin u_v <= 1'b0; u_n6 <= 1'b0; u_n5 <= 1'b0; u_n4 <= 1'b0; u_s5 <= 1'b0; u_s4 <= 1'b0; u_s3 <= 1'b0; u_s2 <= 1'b0; u_s1 <= 1'b0; u_n2 <= 1'b0; u_sa <= '0; u_sb <= '0; u_sc <= '0; u_inh <= 1'b0; u_cws <= 1'b0; u_cwl <= 1'b0; end
+    if (rstv[0] | flush) begin u_v <= 1'b0; u_n6 <= 1'b0; u_n5 <= 1'b0; u_n4 <= 1'b0; u_s5 <= 1'b0; u_s4 <= 1'b0; u_s3 <= 1'b0; u_s2 <= 1'b0; u_s1 <= 1'b0; u_n2 <= 1'b0; u_x1 <= 1'b0; u_sa <= '0; u_sb <= '0; u_sc <= '0; u_inh <= 1'b0; u_cws <= 1'b0; u_cwl <= 1'b0; end
     else if (adv_cc) begin
       u_v <= g_v;
-      u_n6 <= nn[0] | h_ov6 | h_q[0]; u_n5 <= h_t[0] | h_q[1]; u_n4 <= ll[0] | h_st[0]; u_n2 <= a0; u_sa <= sa_d; u_sb <= sb_d; u_sc <= sc_dd; u_inh <= g_inh; u_cws <= g_ws; u_cwl <= g_wl;
+`ifdef BYP2_SLOW
+      u_n6 <= nn[0] | h_ov6 | h_q[0]; u_n5 <= h_t[0] | h_q[1] | ll[0]; u_n4 <= h_st[0]; u_n2 <= a0; u_x1 <= 1'b0; u_sa <= sa_d;
+`else
+      u_n6 <= nn[0] | h_ov6 | h_q[0]; u_n5 <= h_t[0] | h_q[1]; u_n4 <= ll[0] | h_st[0]; u_n2 <= a0; u_x1 <= x1_d; u_sa <= sa_d;
+`endif u_sb <= sb_d; u_sc <= sc_dd; u_inh <= g_inh; u_cws <= g_ws; u_cwl <= g_wl;
+`ifdef BYP2_SLOW
+      u_s5 <= nn[1]; u_s4 <= nn[2] | h_t[1] | h_q[2] | ll[1]; u_s3 <= nn[3] | ll[2] | h_t[2] | h_q[3] | h_st[1]; u_s2 <= nn[4] | ll[3] | h_t[3] | h_q[4] | h_st[2]; u_s1 <= nn[5] | ll[4] | a1 | h_t[4] | h_q[5] | h_st[3];
+`else
       u_s5 <= nn[1]; u_s4 <= nn[2] | h_t[1] | h_q[2]; u_s3 <= nn[3] | ll[1] | h_t[2] | h_q[3] | h_st[1]; u_s2 <= nn[4] | ll[2] | h_t[3] | h_q[4] | h_st[2]; u_s1 <= nn[5] | ll[3] | a1 | h_t[4] | h_q[5] | h_st[3];
+`endif
     end else begin       // (C waits: the producers beyond RR move on; the one in RR stays)
-      u_s1 <= u_s2; u_s2 <= u_s3; u_s3 <= u_s4; u_s4 <= u_s5; u_s5 <= 1'b0;
+      u_x1 <= 1'b0; u_s1 <= u_s2; u_s2 <= u_s3; u_s3 <= u_s4; u_s4 <= u_s5; u_s5 <= 1'b0;
       u_sa <= {u_sa[4:1], 1'b0, u_sa[0]}; u_sb <= {u_sb[4:1], 1'b0, u_sb[0]}; u_sc <= {u_sc[4:1], 1'b0, u_sc[0]};
     end
     if (adv_cc) begin
