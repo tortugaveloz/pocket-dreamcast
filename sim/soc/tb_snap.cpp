@@ -98,8 +98,19 @@ int main(int argc, char **argv)
     m->pad_dq_i = 0; m->disc_present = df ? 1 : 0; m->disc_done = 0; m->cd_l = 0; m->cd_r = 0; m->rtc_set = 0; m->rtc_val = 0;
     m->pad_btn = padbtn; m->pad_lt = 0; m->pad_rt = 0; m->pad_jx = 0x80; m->pad_jy = jy; m->pad_j2x = 0x80; m->pad_j2y = 0x80; m->wake = 0;
     uint64_t cyc = 0;
+#ifdef WI_FPUFAST
+    int fticks = (int)arg(argc, argv, "+fticks=", 48), gotick = (int)arg(argc, argv, "+gotick=", 0);   // what-if WI_FPUFAST: the FPU runs on fclk, ticked fticks times per core clock (the first together with the core's edge)
+#endif
     auto half = [&](int clk, int clkp) {                 // 5 ns: the delayed assignments of the chips' pads fall between the clock's edges
+#ifdef WI_FPUFAST
+        auto *KC = R->snap_top->u_sys->u_top;
+        if (clk) { KC->u_cpu__DOT__core__DOT__ft0 = 1; KC->u_cpu__DOT__core__DOT__ftg = (gotick == 0); KC->u_cpu__DOT__core__DOT__fclk = 1; m->clk = clk; m->clkp = clkp; m->eval(); KC->u_cpu__DOT__core__DOT__fclk = 0; KC->u_cpu__DOT__core__DOT__ft0 = 0; KC->u_cpu__DOT__core__DOT__ftg = 0; }
+        else { m->clk = clk; m->clkp = clkp; m->eval();
+               for (int k = 1; k < fticks; k++) { KC->u_cpu__DOT__core__DOT__fclk = 0; m->eval(); KC->u_cpu__DOT__core__DOT__ftl = (k == fticks - 2); KC->u_cpu__DOT__core__DOT__ftg = (gotick == 1 && k == 1); KC->u_cpu__DOT__core__DOT__fclk = 1; m->eval(); KC->u_cpu__DOT__core__DOT__ftl = 0; KC->u_cpu__DOT__core__DOT__ftg = 0; }
+               KC->u_cpu__DOT__core__DOT__fclk = 0; m->eval(); }
+#else
         m->clk = clk; m->clkp = clkp; m->eval();
+#endif
         uint64_t target = ctx->time() + 5000;
         while (m->eventsPending() && m->nextTimeSlot() <= target) { ctx->time(m->nextTimeSlot()); m->eval(); }
         ctx->time(target);
@@ -173,6 +184,20 @@ int main(int argc, char **argv)
         }
         { static FILE *rtf = nullptr; static uint64_t rtfrom = arg(argc, argv, "+rtfrom=", 0), rtto = arg(argc, argv, "+rtto=", 0); static bool rtinit = false; if (!rtinit) { rtinit = true; std::string rtn = sarg(argc, argv, "+rtrace=", ""); if (!rtn.empty()) rtf = fopen(rtn.c_str(), "wb"); }
           if (rtf && cyc >= rtfrom && cyc < rtto && m->ret_n) { uint32_t rec[2] = {(uint32_t)cyc, (uint32_t)((m->dbg_pc & 0xffffff) | ((uint32_t)m->ret_n << 24))}; fwrite(rec, 4, 2, rtf); } }   // +rtrace=<file> +rtfrom= +rtto=: every retiring clock (clock, pc | ret_n << 24)
+        { // +ctrace=<file> +ctfrom= +ctto=: one 16-byte record per clock (fps15 bounds model): pc of the instruction in the issue register / queue head, pc of the micro-op committed in MEM,
+          // a mask of the issue stage's state (bit 0 issue, 1 ib0 valid, 2 replay, 3 fp_ser_act, 4 x_busy, 5 blk, 6 hz_fp, 7 hz_ld, 8 hz_misc, 9 hz_cr, 10 hz_mac, 11 need_ds, 12 redirect pending, 13 dq_v, 14 I-cache busy, 15 retire, 16 commit, 17 dw_full,
+          // 18 ta stall, 19 replay_hold, 20 dec_take, 21 fpu busy) and the FPU hazard reason / queue count
+          static FILE *ctf = nullptr; static uint64_t ctfrom = arg(argc, argv, "+ctfrom=", 0), ctto = arg(argc, argv, "+ctto=", 0); static bool ctinit = false;
+          if (!ctinit) { ctinit = true; std::string cn = sarg(argc, argv, "+ctrace=", ""); if (!cn.empty()) ctf = fopen(cn.c_str(), "wb"); }
+          if (ctf && cyc >= ctfrom && cyc < ctto) { auto *Q = T; uint32_t k = 0; auto C = [&](bool b, int i) { if (b) k |= 1u << i; };
+            C(Q->u_cpu__DOT__core__DOT__iss, 0); C(Q->u_cpu__DOT__core__DOT__dbg_ib0_v, 1); C(Q->u_cpu__DOT__core__DOT__rp_wait || Q->u_cpu__DOT__core__DOT__rp_v, 2); C(Q->u_cpu__DOT__core__DOT__fp_ser_act, 3);
+            C(Q->u_cpu__DOT__core__DOT__x_busy, 4); C(Q->u_cpu__DOT__core__DOT__blk, 5); C(Q->u_cpu__DOT__core__DOT__hz_fp, 6); C(Q->u_cpu__DOT__core__DOT__hz_ld, 7); C(Q->u_cpu__DOT__core__DOT__hz_misc, 8);
+            C(Q->u_cpu__DOT__core__DOT__hz_cr, 9); C(Q->u_cpu__DOT__core__DOT__hz_mac, 10); C(Q->u_cpu__DOT__core__DOT__need_ds, 11); C(Q->u_cpu__DOT__core__DOT__rr_e_v || Q->u_cpu__DOT__core__DOT__rr_i_v || Q->u_cpu__DOT__core__DOT__rp_v, 12);
+            C(Q->u_cpu__DOT__core__DOT__dq_v, 13); C(Q->u_cpu__DOT__ic__DOT__st != 0, 14); C(Q->u_cpu__DOT__core__DOT__ret_n != 0, 15); C(Q->u_cpu__DOT__core__DOT__trc_v, 16); C(Q->u_cpu__DOT__dw_full, 17);
+            C(Q->ta_valid && !Q->ta_ready, 18); C(Q->u_cpu__DOT__replay_hold, 19); C(Q->u_cpu__DOT__core__DOT__dec_take, 20); C(Q->u_cpu__DOT__core__DOT__fpu_busy, 21);
+            uint32_t rec[4] = {(uint32_t)Q->u_cpu__DOT__core__DOT__dbg_pc, (uint32_t)Q->u_cpu__DOT__core__DOT__trc_pc, k,
+                               (uint32_t)(Q->u_cpu__DOT__core__DOT__fpu_dbg_hz & 15) | ((uint32_t)(Q->u_cpu__DOT__core__DOT__qc & 15) << 4) | ((uint32_t)(Q->u_cpu__DOT__core__DOT__ret_n & 3) << 8)};
+            fwrite(rec, 4, 4, ctf); } }
         if (m->ret_n) { { static FILE *ptf = nullptr; static uint64_t ptn = 0, ptmax = arg(argc, argv, "+pctracen=", 0); static std::string ptn_ = sarg(argc, argv, "+pctrace=", "");   // +pctrace=<file> +pctracen=N: the first N game pcs (>= 0x8c000000), 32-bit words
             if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
           pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }

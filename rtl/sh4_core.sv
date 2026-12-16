@@ -468,14 +468,14 @@ module sh4_core
     e_n.fov = ib0.f_ov;
     e_n.fsw = ib0.fsw;
 `ifdef FPUSHARE_FTRC
-    e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT || u.fop == F_FTRC);
+    e_n.fsf = iss & (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT || u.fop == F_FTRC);
     e_n.fsm = 1'b0;
 `elsif FPUSHARE_FLOAT
-    e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT);
-    e_n.fsm = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FTRC);
+    e_n.fsf = iss & (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC || u.fop == F_FLOAT);
+    e_n.fsm = iss & (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FTRC);
 `else
-    e_n.fsf = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC);
-    e_n.fsm = (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FLOAT || u.fop == F_FTRC);
+    e_n.fsf = iss & (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_ADD || u.fop == F_SUB || u.fop == F_MUL || u.fop == F_MAC);
+    e_n.fsm = iss & (ib0.fc == 3'd2) & ~fpu_pser & (u.fop == F_FLOAT || u.fop == F_FTRC);
 `endif
     // address generation operands are arranged here so that the load / store unit adds two registered-select values:
     // base = register / GBR / zero, index = R0 / displacement / minus size / zero, store data from R0 when asked
@@ -679,18 +679,46 @@ module sh4_core
   logic [31:0] ld_val;
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
   logic [87:0] fpu_xf;
+  logic        fpu_t_we_f, fpu_t_val_f;
+`ifdef WI_FPUFAST
+  // FCMP's T write is a one-tick pulse of the fast clock: held until the core's next edge
+  logic tw_s, tv_s;
+  always_ff @(posedge fclk) if (ft0) tw_s <= 1'b0; else if (fpu_t_we_f) begin tw_s <= 1'b1; tv_s <= fpu_t_val_f; end
+  assign fpu_t_we  = fpu_t_we_f | tw_s;
+  assign fpu_t_val = fpu_t_we_f ? fpu_t_val_f : tv_s;
+`else
+  assign fpu_t_we = fpu_t_we_f; assign fpu_t_val = fpu_t_val_f;
+`endif
+`ifdef WI_FPUFAST
+  // what-if (docs/fps15.md): the FPU runs on a clock the testbench ticks N times per core clock (the first tick together with the core's edge): every latency inside the FPU
+  // is below one core clock; the one-shot inputs reach it in the first tick only. Simulation only.
+  logic fclk, ft0, ftl, ftg;                // ftg: the tick of the one-shot 'go' (the first tick, or the first of the low phase)                    // ft0: the first tick (the core's edge); ftl: the tick before the last (the MEM stage's loads / FPUL / FPSCR writes land when every operation of the clock is done)
+  `define FPU_CLK fclk
+  `define FPG(x) ((x) & ft0)
+  `define FPL(x) ((x) & ftl)
+  `define FPGO(x) ((x) & ftg)
+`else
+  `define FPU_CLK clk
+  `define FPG(x) (x)
+  `define FPL(x) (x)
+  `define FPGO(x) (x)
+`endif
   generate if (FPU) begin : g_fpu
-    sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(fpu_pser),
+    sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(`FPU_CLK), .rst(rst_any), .flush(x_start | rp_v),
+`ifdef WI_FPUFAST
+               .ftick0(ft0), .go_lv(fp_go),
+`endif
+
+               .go(`FPGO(fp_go)), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(fpu_pser),
                .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
-               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
-               .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
-               .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
-               .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
-               .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
+               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(`FPG(iss & ~ib0_ex)), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
+               .st_data(fpu_st_data), .ld_v(`FPL(fpu_ld_v)), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
+               .fpul_wr(`FPL(fpul_wr)), .fpscr_wr(`FPL(fpscr_wr)), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
+               .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we_f), .t_val(fpu_t_val_f), .ser_needed(fpu_ser),
+               .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(`FPG(fpu_exc_ack)), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
   end else begin : g_nofpu
     assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0; assign fpu_hz = 1'b0; assign fpu_pser = 1'b0; assign fpu_dbg_hz = 4'd0;
-    assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
+    assign fpu_t_we_f = 1'b0; assign fpu_t_val_f = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
   end endgenerate
   assign fp_sz = fpscr_o[20];
 

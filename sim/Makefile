@@ -24,3 +24,10 @@ build_t1/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 build_t/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 	$(VERILATOR) $(VFLAGS) -DPF_ALL --top-module sh4_top --Mdir build_t $(RTL) $(RTLT) tb_top.cpp
 
+
+# what-if WI_FPUFAST (docs/fps15.md): the FPU on a clock ticked N times per core clock; core alone, FIPR_SER = 1, the lean build's CPU macros
+FASTDEF = +define+WI_FPUFAST +define+DIV4 +define+PREF +define+FPUOV +define+FPUSHARE
+build_f/Vsh4_core: $(RTL) tb_core.cpp
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -CFLAGS -DWI_FPUFAST $(FASTDEF) -GFIPR_SER=1 --top-module sh4_core --Mdir build_f $(RTL) tb_core.cpp
+build_ft/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -CFLAGS -DWI_FPUFAST $(FASTDEF) -DPF_ALL -GFIPR_SER=1 --top-module sh4_top --Mdir build_ft $(RTL) $(RTLT) tb_top.cpp

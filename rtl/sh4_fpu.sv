@@ -36,6 +36,10 @@ module sh4_fpu #(
   input  logic        clk,
   input  logic        rst,
   input  logic        flush,          // exception taken: forget a load that will never arrive
+`ifdef WI_FPUFAST
+  input  logic        go_lv,          // 'go' as a level over the whole E clock (go itself is a pulse of one fast tick)
+  input  logic        ftick0,         // what-if (docs/fps15.md): the first of the N fast ticks of a core clock (the issue stage's operand read is registered then only)
+`endif
   // the FP-class micro-op in the E stage (fields are valid whenever it is there); 'go' once, when it advances
   input  logic        go,
   input  logic [4:0]  g_fop,
@@ -210,7 +214,11 @@ module sh4_fpu #(
   // the converted operands are registered (cv) and copied into qr one cycle later (S_CVA): the conversion is not in a loop
   // through qr and the FPR read
   always_ff @(posedge clk) begin
-    if (!g_x) for (int i = 0; i < 4; i++) qr[i] <= q[i];                       // (held while an exclusive operation is in E; a flushed one holds it a clock too many: harmless)
+`ifdef WI_FPUFAST
+    if (!g_x && (ftick0 || sq_sel)) for (int i = 0; i < 4; i++) qr[i] <= q[i];
+`else
+    if (!g_x) for (int i = 0; i < 4; i++) qr[i] <= q[i];
+`endif                       // (held while an exclusive operation is in E; a flushed one holds it a clock too many: harmless)
     if (start & dbl) begin cpa <= d2s_a({qr[0], qr[1]}, rm[0]); cpb <= d2s_a({qr[2], qr[3]}, rm[0]); end
     if (st == S_CVA) begin qr[0] <= cvn[31:0]; qr[1] <= cvm[31:0]; end
   end
@@ -355,7 +363,11 @@ module sh4_fpu #(
   logic        hz_r, hz_u, hz_c, idle_all, x_fin;
   assign hz_r = ((i_rn | i_wn) & pend[i_phn]) | (i_rm & pend[i_phm]) | (i_r0 & pend[i_ph0]);
   assign hz_u = (i_ru | i_wu) & pend_u;
+`ifdef WI_FPUFAST
+  assign hz_c = 1'b0;
+`else
   assign hz_c = ((i_ws == 3'd1) & cal[3]) | ((i_ws == 3'd2) & cal[2]) | ((i_ws == 3'd3) & cal[8]) | ((i_ws == 3'd4) & cal[5]);   // the clock this result would land in is taken
+`endif
   // (|pend as a register, conservative by one clock: the OR of this clock's entries plus the one issued; an entry that ends shows one clock longer.
   // Only the exclusive operations look at it (they may start one clock late); the 32-input OR is off the issue decision's path and has no late input.)
   logic pend_nz;
@@ -363,7 +375,11 @@ module sh4_fpu #(
   logic ov_pass;                                    // an exclusive FIPR / FTRV is in flight and this instruction may pass it (below)
   assign hz = (i_cls != 3'd0) & ((xb & ~ov_pass) | bg_iss_q | ((i_isx | i_isd | i_isb) & ~idle_all) | ((i_isq | i_isp) & (hz_r | hz_u | hz_c)));
   assign dbg_hz = {hz_c & (i_isq | i_isp) & ~hz_r & ~hz_u & ~xb, (hz_r | hz_u) & (i_isq | i_isp) & ~xb, (i_isx | i_isd | i_isb) & ~idle_all & ~xb, xb & (i_cls != 3'd0)};
-  assign x_fin = ~go & ~go_r & (st_n == S_IDLE);          // (the next state: the exclusive operation is done in the clock its last state is left)
+`ifdef WI_FPUFAST
+  assign x_fin = ~go_lv & ~go_r & (st_n == S_IDLE);
+`else
+  assign x_fin = ~go & ~go_r & (st_n == S_IDLE);
+`endif          // (the next state: the exclusive operation is done in the clock its last state is left)
   logic i_fire, i_tag;
   assign i_fire = i_iss & ~kill;          // (an operation issued in the clock a flush starts is discarded with it)
   assign i_tag  = i_fire & (i_isq | i_isp | i_isb);
@@ -403,9 +419,15 @@ module sh4_fpu #(
   logic        s1v, s2v, s3v, s1n, s2n, s3n, s1u, s2u, s3u;  logic [4:0] s1i, s2i, s3i;
   logic [31:0] s1m, s2m, s3m;             // s1i..s3i one-hot with their write flag (s*n), registered: a flush's clear is not behind a decoder
   logic        c1, c2, c3;
+`ifdef WI_FPUFAST
+  assign c1 = s1v & ftick0 & (kill | ~go_lv);
+  assign c2 = s2v & ftick0 & kill;
+  assign c3 = s3v & ftick0 & kill_rp;
+`else
   assign c1 = s1v & (kill | ~go);         // in E: flushed, or killed in the issue-to-E step (a mispredicted branch's shadow)
   assign c2 = s2v & kill;                 // in M
   assign c3 = s3v & kill_rp;              // the load that missed (an exception does not take the older operation in W with it)
+`endif
   logic [31:0] clr_k; logic clr_ku;
   // the scoreboard's next value with the issue in the last level only: the entries kept (the clears, from registers) and the entry the operation
   // would set (from the issue register's fields) are formed apart (keep), the late issue decision only picks (the issue -> pend was the worst path of
@@ -473,11 +495,19 @@ module sh4_fpu #(
   wire   bg_wr = st_ds & bg_v & (ds_ov | ds_hold) & ~bg_col;                     // = (st == S_DS) & bg_v & du_v (only in a clock without another write: bg_col)
   assign pw_v = ldw_v | qw_v | p_wr | bg_wr;
   assign pw_i = ldw_v ? ldw_i : qw_v ? qw_i : bg_wr ? bg_wi : p_wi;
+`ifdef WI_FPUFAST
+  assign busy = xb | (|pend) | pend_u | go_lv | go_r | (st != S_IDLE) | ldw_v | qw_v | lds_v;
+`else
   assign busy = xb | (|pend) | pend_u | go | go_r | (st != S_IDLE) | ldw_v | qw_v | lds_v;
+`endif
 `ifdef VERILATOR
   // the calendar must have promised every write that happens, and nothing else may write in the same clock
   always_ff @(posedge clk) if (!rst) begin
+`ifdef WI_FPUFAST
+    // (the calendar counts ticks from the issue; the operation starts a core clock later: not used)
+`else
     if ((ldw_v | qw_v | p_wr) & ~cal[0]) $error("sh4_fpu: a write landed in a clock the calendar did not reserve");
+`endif
     if (((ldw_v ? 1 : 0) + (qw_v ? 1 : 0) + (p_wr ? 1 : 0)) > 1) $error("sh4_fpu: two overlapped writes in one clock");
     if ((ldw_v | qw_v | p_wr) & (((st != S_IDLE) & ~((st == S_DS) & bg_v) & ~((st == S_VEC) & ~p_wr)) | start)) $error("sh4_fpu: an overlapped write during an exclusive operation");
     if (st_ds != (st == S_DS) || bg_wr != ((st == S_DS) & bg_v & du_v)) $error("sh4_fpu: st_ds / bg_wr disagree with the state");
@@ -487,6 +517,32 @@ module sh4_fpu #(
   end
 `endif
 
+`ifdef WI_FPUDBG
+  integer dbg_cc = 0; logic [31:0] fpul_dbg;
+`ifdef WI_FPUFAST
+  wire DBGQR = ftick0;
+`else
+  wire DBGQR = 1'b1;
+`endif
+  always @(posedge clk) begin
+`ifdef WI_FPUFAST
+    if (ftick0) dbg_cc <= dbg_cc + 1;
+`else
+    dbg_cc <= dbg_cc + 1;
+`endif
+    if (ld_v) $display("c%0d LDV fn=%0d d=%h fr=%b", dbg_cc, ld_fn, ld_data, fr);
+    if (we) $display("c%0d W wi=%0d wd=%h", dbg_cc, wi, wd);
+    if (go) $display("c%0d GO fop=%0d fn=%0d fm=%0d", dbg_cc, g_fop, g_fn, g_fm);
+    if (i_iss) $display("c%0d ISS cls=%0d fn=%0d fm=%0d", dbg_cc, i_cls, i_fn, i_fm);
+    if (p_fu | fpul_wr | lds_v) $display("c%0d FPUL p_fu=%b fpul_wr=%b lds=%b res=%h pend_u=%b", dbg_cc, p_fu, fpul_wr, lds_v, fma_res, pend_u);
+    if (pend_u != 0 || i_tag) $display("c%0d t=%0d pend_u=%b i_tag=%b i_cls=%0d xb=%b st=%0d", dbg_cc, $time, pend_u, i_tag, i_cls, xb, st);
+    if (DBGQR && dbg_cc >= 88 && dbg_cc <= 92) $display("c%0d QR q0=%h q1=%h qr0=%h qr1=%h ra0=%0d ra1=%0d sq_sel=%b g_x=%b i_ri=%h", dbg_cc, q[0], q[1], qr[0], qr[1], ra[0], ra[1], sq_sel, g_x, i_ri);
+    if (dbg_cc >= 91 && dbg_cc <= 92 && (|ft_v || fma_ov || fma_v)) $display("c%0d FMA fma_v=%b ov=%b ft_v=%b go_pf=%b g_sf=%b kind=%b res=%h ft_f=%b kill_r=%b", dbg_cc, fma_v, fma_ov, ft_v, go_pf, g_sf, g_kind, fma_res, ft_f, kill_r);
+    if (fpul != fpul_dbg) $display("c%0d FPULCHG %h -> %h p_fu=%b st=%0d c_fop=%0d du_v=%b", dbg_cc, fpul_dbg, fpul, p_fu, st, c_fop, du_v);
+    fpul_dbg <= fpul;
+    if (fpscr_wr | (go & g_fop == F_SCHG)) $display("c%0d FPSCR sz=%b fpscr_wr=%b", dbg_cc, sz, fpscr_wr);
+  end
+`endif
   // the write port: data and index chosen by registered state only (the load data is registered: ld_v only enables
   // the write in the next cycle); flags and the comparator only decide the enable
   always_comb begin
@@ -552,11 +608,21 @@ module sh4_fpu #(
       else if (bg_wr) ds_hold <= 1'b0;
       // ---- overlap bookkeeping (scoreboard, calendar, exclusive operation in flight)
       xb <= (i_fire & i_isx) | (xb & ~x_fin);
+`ifdef WI_FPUFAST
+      if (ftick0) bg_iss_q <= i_fire & i_isb;
+`else
       bg_iss_q <= i_fire & i_isb;
+`endif
+`ifdef WI_FPUFAST
+      if (ftick0) begin                       // (the E / M / W tracking steps once per core clock)
+`endif
       s1v <= i_tag & (i_wn | i_wu);  s1i <= i_phn;  s1n <= i_wn;  s1u <= i_wu;
       s2v <= s1v;  s2i <= s1i;  s2n <= s1n;  s2u <= s1u;
       s3v <= s2v;  s3i <= s2i;  s3n <= s2n;  s3u <= s2u;
       s1m <= i_wn ? (32'd1 << i_phn) : 32'd0;  s2m <= s1m;  s3m <= s2m;
+`ifdef WI_FPUFAST
+      end
+`endif
       // (the background divide's write, late, only masks its register's bit: decoded from bg_wi, a register; the other writes share one decoder)
       pend <= p_hold | ({32{i_fire}} & p_set);
       // (the issued entry: a same-clock clear of its own register cannot happen, its write lands 2 clocks or more later; clr_k takes only older ones)

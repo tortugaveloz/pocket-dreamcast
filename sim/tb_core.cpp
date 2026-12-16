@@ -18,6 +18,9 @@
 #include <string>
 #include <vector>
 #include "Vsh4_core.h"
+#ifdef WI_FPUFAST
+#include "Vsh4_core___024root.h"
+#endif
 #include "verilated.h"
 
 static const uint32_t MEMSZ = 64u << 20;
@@ -86,7 +89,21 @@ int main(int argc, char** argv) {
   top->clk = 0; top->rst_n = 0; top->man_rst_n = 1; top->big_endian = be;
   top->if_ready = 1; top->if_rvalid = 0; top->dr_miss = 0; top->replay_hold = 0; top->dw_full = 0; top->dw_sqbusy = 0; top->dw_sqsel = 0; top->creg_rdata = 0; top->irq_req = 0; top->nmi_req = 0; top->irq_lvl = 0; top->irq_code = 0;
   top->nmi_bl_en = 0;
-  for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); }
+#ifdef WI_FPUFAST
+  // what-if WI_FPUFAST: the FPU's clock fclk ticks fticks times per core clock: fticks - 1 ticks in the low phase (the inputs of the cycle applied) and the last
+  // together with the core's rising edge (sh4_core fclk / ft0 / ftl)
+  int fticks = 48; for (int i = 1; i < argc; i++) if (!strncmp(argv[i], "+fticks=", 8)) fticks = atoi(argv[i] + 8);
+  int gotick = 0; for (int i = 1; i < argc; i++) if (!strncmp(argv[i], "+gotick=", 8)) gotick = atoi(argv[i] + 8);   // 0: the one-shot go at the core's edge (an FP op's results land in the clock after E), 1: in the first fast tick of E's own clock (results land before the end of E)
+  auto *RT = top->rootp;
+  auto ticks = [&]() { RT->sh4_core__DOT__ft0 = 0;
+                       for (int k = 1; k < fticks; k++) { RT->sh4_core__DOT__fclk = 0; top->eval(); RT->sh4_core__DOT__ftl = (k == fticks - 2); RT->sh4_core__DOT__ftg = (gotick == 1 && k == 1); RT->sh4_core__DOT__fclk = 1; top->eval(); RT->sh4_core__DOT__ftl = 0; RT->sh4_core__DOT__ftg = 0; }
+                       RT->sh4_core__DOT__fclk = 0; top->eval(); };
+  auto rise = [&]() { RT->sh4_core__DOT__ft0 = 1; RT->sh4_core__DOT__ftg = (gotick == 0); RT->sh4_core__DOT__fclk = 1; top->clk = 1; top->eval(); RT->sh4_core__DOT__fclk = 0; RT->sh4_core__DOT__ft0 = 0; RT->sh4_core__DOT__ftg = 0; };
+#else
+  auto rise = [&]() { top->clk = 1; top->eval(); };
+  auto ticks = [&]() {};
+#endif
+  for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); ticks(); rise(); }
   top->rst_n = 1;
 
   while (!done && cyc < maxcyc) {
@@ -102,7 +119,7 @@ int main(int argc, char** argv) {
     if (irq_cycle && cyc >= irq_cycle) {
       if (nmi) top->nmi_req = 1; else { top->irq_req = 1; top->irq_lvl = irq_lvl; top->irq_code = irq_code; }
     }
-    top->clk = 0; top->eval();
+    top->clk = 0; top->eval(); ticks();
     // ---- sample outputs (combinational from state + inputs)
     bool if_req = top->if_req, dr_req = top->dr_req, dw_req = top->dw_req;
     uint32_t if_addr = top->if_addr, dr_addr = top->dr_addr, dw_addr = top->dw_addr, dw_data = top->dw_data;
@@ -144,7 +161,7 @@ int main(int argc, char** argv) {
       if (dwait && (dr_addr >> 29) != 7 && cline[ix] != ln) { pend_miss = true; if (hold == 0) { cline[ix] = ln; hold = 1 + rnd() % 4; } }
     }
     if (dwait && (int)(rnd() % 100) < dwait / 4) cline[rnd() & 7] = 0xFFFFFFFF;
-    top->clk = 1; top->eval();
+    rise();
     cyc++;
   }
   printf("cycles=%llu retired=%llu cpi=%.3f misses=%llu done=%d exit=%u\n", (unsigned long long)cyc, (unsigned long long)retired,
