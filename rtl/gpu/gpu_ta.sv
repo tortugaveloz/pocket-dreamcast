@@ -1022,7 +1022,11 @@ module gpu_ta import gpu_ta_pkg::*; #(
         // of them reads what another one of the same parameter writes)
         if ((mst == M_PROG || (mst == M_PWAIT && pg_done)) && todo != 0 && pg_ok) begin pg_start = 1'b1; pg_entry = pg_of(todo_i); end
         if (mst == M_TRI && tri_go) begin pg_start = 1'b1; tri_init = 1'b1; end
+`ifdef WI_NOBINGATE
+        if (mst == M_EMIT && emit_ok && fc_le16) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end      // (what-if: the record does not wait for the binning engine)
+`else
         if (mst == M_EMIT && emit_ok && fc_le16 && !bin_act) begin pg_start = 1'b1; pg_entry = PG_EMIT; emit_start = 1'b1; end
+`endif
     end
     assign s_req  = ((mst == M_BIN || bin_act) && (bst == B_LINK || bst == B_ENT)) || (mst == M_CLOSE && bst == B_ENT);
     assign s_ptr  = cp;
