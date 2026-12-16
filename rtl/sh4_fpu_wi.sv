@@ -83,6 +83,7 @@ module sh4_fpu_wi #(
   // ---------------------------------------------------------------- parameters (plusargs)
   int p_mul, p_add, p_flt, p_ld, p_q, p_fma, p_cmp, p_ipr, p_trv, p_trvg, p_div, p_sqrt, p_srra, p_misc, p_divocc, p_ipr_occ, p_trv_occ;
   int p_xipr, p_xtrv, p_xdiv, p_xfpul, p_xpr, p_ovpass, p_fwd, p_wp1, p_ldq, p_xmisc;
+  int p_fwdm;                                        // forwarding mask: 1 quick results, 2 pipelined (FMA unit) results, 4 long results (FIPR FTRV FDIV FSCA ...), 8 FP loads; +wi_fwd=1 means all (15)
   initial begin
     if (!$value$plusargs("wi_q=%d", p_q)) p_q = 3;
     if (!$value$plusargs("wi_fma=%d", p_fma)) p_fma = 9;
@@ -108,11 +109,13 @@ module sh4_fpu_wi #(
     if (!$value$plusargs("wi_xmisc=%d", p_xmisc)) p_xmisc = 1;
     if (!$value$plusargs("wi_ovpass=%d", p_ovpass)) p_ovpass = 1;
     if (!$value$plusargs("wi_fwd=%d", p_fwd)) p_fwd = 0;
+    p_fwdm = (p_fwd == 1) ? 15 : p_fwd;
+    if ($value$plusargs("wi_fwdm=%d", p_fwdm)) p_fwd = 2;
     if (!$value$plusargs("wi_wp1=%d", p_wp1)) p_wp1 = 1;
     if (!$value$plusargs("wi_ldq=%d", p_ldq)) p_ldq = 0;
     if (IDEAL) begin
       p_q = 2; p_fma = 2; p_flt = 2; p_mul = 2; p_add = 2; p_cmp = 2; p_ipr = 2; p_trv = 2; p_trvg = 1; p_div = 2; p_sqrt = 2; p_srra = 2; p_misc = 2; p_divocc = 1; p_ipr_occ = 1; p_trv_occ = 1;
-      p_xipr = 0; p_xtrv = 0; p_xdiv = 0; p_xfpul = 0; p_xpr = 0; p_xmisc = 0; p_wp1 = 0; p_fwd = 0;
+      p_xipr = 0; p_xtrv = 0; p_xdiv = 0; p_xfpul = 0; p_xpr = 0; p_xmisc = 0; p_wp1 = 0; p_fwd = 0; p_fwdm = 0;
     end
   end
 
@@ -130,11 +133,11 @@ module sh4_fpu_wi #(
   localparam int N = 40;                           // in-flight results
   logic [32*32-1:0] fpr_p;
   // in-flight table
-  logic [N-1:0] e_v; logic [N*6-1:0] e_cnt_p; logic [N*3-1:0] e_age_p; logic [N*2-1:0] e_kind_p; logic [N*5-1:0] e_idx_p; logic [N*32-1:0] e_d_p;   // kind 0 FPR, 1 FPUL, 2 T
+  logic [N-1:0] e_v; logic [N*6-1:0] e_cnt_p; logic [N*3-1:0] e_age_p; logic [N*2-1:0] e_kind_p; logic [N*5-1:0] e_idx_p; logic [N*2-1:0] e_fc_p; logic [N*32-1:0] e_d_p;   // kind 0 FPR, 1 FPUL, 2 T
   logic [N-1:0] e_land, e_cancel;
-  logic [5:0] e_cnt [N]; logic [2:0] e_age [N]; logic [1:0] e_kind [N]; logic [4:0] e_idx [N]; logic [31:0] e_d [N]; logic [31:0] fpr [32];
+  logic [5:0] e_cnt [N]; logic [2:0] e_age [N]; logic [1:0] e_kind [N]; logic [4:0] e_idx [N]; logic [1:0] e_fc [N]; logic [31:0] e_d [N]; logic [31:0] fpr [32];
   always_comb begin
-    for (int k = 0; k < N; k++) begin e_cnt[k] = e_cnt_p[k*6 +: 6]; e_age[k] = e_age_p[k*3 +: 3]; e_kind[k] = e_kind_p[k*2 +: 2]; e_idx[k] = e_idx_p[k*5 +: 5]; e_d[k] = e_d_p[k*32 +: 32]; end
+    for (int k = 0; k < N; k++) begin e_cnt[k] = e_cnt_p[k*6 +: 6]; e_age[k] = e_age_p[k*3 +: 3]; e_kind[k] = e_kind_p[k*2 +: 2]; e_idx[k] = e_idx_p[k*5 +: 5]; e_fc[k] = e_fc_p[k*2 +: 2]; e_d[k] = e_d_p[k*32 +: 32]; end
     for (int r = 0; r < 32; r++) fpr[r] = fpr_p[r*32 +: 32];
   end
   logic        go_r, kill_r; logic [4:0] c_fop;
@@ -148,32 +151,32 @@ module sh4_fpu_wi #(
   logic [31:0] pend_ld;                            // FP loads in flight
   logic        s1v, s2v, s3v; logic [4:0] s1i, s2i, s3i;
   // landing per register
-  logic [31:0] lw_v; logic [31:0] lw_d [32];
+  logic [31:0] lw_v, lw_f; logic [31:0] lw_d [32];
   logic        fpul_land; logic [31:0] fpul_ld;  logic t_land, t_ld;
   always_comb begin
-    lw_v = 32'd0; for (int r = 0; r < 32; r++) lw_d[r] = 32'd0;
+    lw_v = 32'd0; lw_f = 32'd0; for (int r = 0; r < 32; r++) lw_d[r] = 32'd0;
     fpul_land = 1'b0; fpul_ld = 32'd0; t_land = 1'b0; t_ld = 1'b0;
     for (int k = 0; k < N; k++) if (e_land[k]) begin
-      if (e_kind[k] == 2'd0) begin lw_v[e_idx[k]] = 1'b1; lw_d[e_idx[k]] = e_d[k]; end
+      if (e_kind[k] == 2'd0) begin lw_v[e_idx[k]] = 1'b1; lw_d[e_idx[k]] = e_d[k]; lw_f[e_idx[k]] = (p_fwdm >> e_fc[k]) & 1; end
       else if (e_kind[k] == 2'd1) begin fpul_land = 1'b1; fpul_ld = e_d[k]; end
       else begin t_land = 1'b1; t_ld = e_d[k][0]; end
     end
-    if (ldw_v) begin lw_v[ldw_i] = 1'b1; lw_d[ldw_i] = ldw_d; end
+    if (ldw_v) begin lw_v[ldw_i] = 1'b1; lw_d[ldw_i] = ldw_d; lw_f[ldw_i] = (p_fwdm >> 3) & 1; end
   end
   logic [31:0] cur [32];                           // register values seen by a reader in this cycle (a landing write forwarded)
-  always_comb for (int r = 0; r < 32; r++) cur[r] = (lw_v[r] & (p_fwd != 0)) ? lw_d[r] : fpr[r];
+  always_comb for (int r = 0; r < 32; r++) cur[r] = lw_f[r] ? lw_d[r] : fpr[r];
   assign t_we = t_land; assign t_val = t_ld;
   logic [31:0] fpul_c;                              // FPUL as a reader of this cycle sees it (a landing write forwarded)
-  assign fpul_c = (fpul_land & (p_fwd != 0)) ? fpul_ld : fpul;
+  assign fpul_c = (fpul_land & (p_fwdm != 0)) ? fpul_ld : fpul;
 
   // ---------------------------------------------------------------- pending registers
   logic [31:0] pm;                                 // FPRs with a write ahead (not landing this cycle when forwarding)
-  logic        pu;                                 // FPUL with a write ahead
+  logic        pu; logic pu_l, s1ul, s2ul, s3ul;   // FPUL with a write ahead (pu_l: an LDS Rm,FPUL that is an FP-class micro-op: its write lands at the commit, fpul_wr)
   logic [5:0]  tpn;                                // T writes ahead
   always_comb begin
-    pm = pend_ld; pu = 1'b0; tpn = 6'd0;
-    if ((p_fwd != 0) && ldw_v) pm[ldw_i] = 1'b0;                  // (forwarding: a reader may issue in the cycle the load data lands: cur[] has it)
-    for (int k = 0; k < N; k++) if (e_v[k] & ~((p_fwd != 0) & (e_cnt[k] == 6'd0))) begin
+    pm = pend_ld; pu = pu_l; tpn = 6'd0;
+    if (((p_fwdm >> 3) & 1) && ldw_v) pm[ldw_i] = 1'b0;                  // (forwarding: a reader may issue in the cycle the load data lands: cur[] has it)
+    for (int k = 0; k < N; k++) if (e_v[k] & ~(((p_fwdm >> e_fc[k]) & 1) & (e_cnt[k] == 6'd0))) begin
       if (e_kind[k] == 2'd0) pm[e_idx[k]] = 1'b1;
       else if (e_kind[k] == 2'd1) pu = 1'b1;
     end
@@ -293,7 +296,7 @@ module sh4_fpu_wi #(
   assign st_data = st_q;
 
   // the computation (clocked: once per issue)
-  logic [2:0] al_age; logic [N-1:0] al_used; logic sca_s1, sca_s2; logic [4:0] sca_i, sca_i2; int sca_w, sca_w2;
+  logic [2:0] al_age; logic [1:0] al_fc; logic [N-1:0] al_used; logic sca_s1, sca_s2; logic [4:0] sca_i, sca_i2; int sca_w, sca_w2;
   logic [4:0] sh_fop [32]; logic [31:0] sh_q0 [32], sh_q1 [32], sh_q2 [32], sh_q3 [32]; logic [31:0] sh_pc [32]; logic [4:0] sh_fop_u; logic [31:0] sh_q1_u, sh_q0_u;
   logic [4:0] i_fn_q;
   always_ff @(posedge clk) begin
@@ -301,7 +304,7 @@ module sh4_fpu_wi #(
       fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01; fpul <= 32'd0;
       e_v <= '0; e_cnt_p <= '0; e_age_p <= '0;
       pend_ld <= 32'd0; s1v <= 1'b0; s2v <= 1'b0; s3v <= 1'b0; ldw_v <= 1'b0;
-      sca_s1 <= 1'b0; sca_s2 <= 1'b0; xb <= 1'b0; xb_cnt <= 7'd0; xv <= 1'b0; xv_age <= 5'd0; div_busy <= 7'd0; dot_busy <= 7'd0; cal <= 48'd0; bg_iss_q <= 1'b0;
+      sca_s1 <= 1'b0; sca_s2 <= 1'b0; pu_l <= 1'b0; s1ul <= 1'b0; s2ul <= 1'b0; s3ul <= 1'b0; xb <= 1'b0; xb_cnt <= 7'd0; xv <= 1'b0; xv_age <= 5'd0; div_busy <= 7'd0; dot_busy <= 7'd0; cal <= 48'd0; bg_iss_q <= 1'b0;
       fpr_p <= '0;
     end else begin
       // ---- aging, landing
@@ -311,6 +314,9 @@ module sh4_fpu_wi #(
         if (e_land[k] | e_cancel[k]) e_v[k] <= 1'b0;
       end
       for (int r = 0; r < 32; r++) if (lw_v[r]) fpr_p[r*32 +: 32] <= lw_d[r];
+      // an LDS Rm,FPUL issued as an FP-class micro-op (quick class, writes FPUL at its commit): FPUL is pending until fpul_wr (the real FPU's pend_u)
+      s1ul <= i_fire & (i_fop == F_NONE) & (i_cls == 3'd1) & i_wu; s2ul <= s1ul; s3ul <= s2ul;
+      pu_l <= (pu_l | (i_fire & (i_fop == F_NONE) & (i_cls == 3'd1) & i_wu)) & ~(fpul_wr | (s1ul & (kill | ~go)) | (s2ul & kill) | (s3ul & kill_rp));
       if (fpul_wr) fpul <= cw_data;
       else if (fpul_land) fpul <= fpul_ld;
       ldw_v <= ld_v; ldw_i <= phys(ld_fn, fr); ldw_d <= ld_data;
@@ -343,7 +349,7 @@ module sh4_fpu_wi #(
       // ---- FSCA staged: s1 = in E, s2 = the start (FPUL read), results allocated with their landing unchanged
       sca_s1 <= 1'b0; sca_s2 <= sca_s1 & ~(kill | ~go); sca_i2 <= sca_i; sca_w2 <= sca_w;
       al_used = '0;
-      al_age = 3'd1;
+      al_age = 3'd1; al_fc = 2'd2;
       if (sca_s2 & ~kill) begin
         al_age = 3'd4;
         alloc_one(sca_i2, 2'd0, wi_sca(fpul_c[15:0], 0), sca_w2 - 2);
@@ -363,6 +369,11 @@ module sh4_fpu_wi #(
       if (i_fire) begin
         logic [31:0] r32; logic [63:0] r64; int w; int cnt0; logic [4:0] pn, pm1; logic [3:0] used;
         pn = i_phn; w = (l_first - 1 < 1) ? 1 : (l_first - 1);
+        case (i_fop)
+          F_MOV, F_NEG, F_ABS, F_LDI0, F_LDI1, F_STS, F_LDS: al_fc = 2'd0;
+          F_ADD, F_SUB, F_MUL, F_MAC, F_FLOAT, F_FTRC, F_CMPEQ, F_CMPGT: al_fc = 2'd1;
+          default: al_fc = 2'd2;
+        endcase
         // compute and allocate
         for (int r2 = 0; r2 < 32; r2++) begin sh_fop[r2] <= i_fop; sh_q0[r2] <= q0; sh_q1[r2] <= q1; sh_q2[r2] <= q2; sh_q3[r2] <= q3; end
         case (i_fop)
@@ -508,7 +519,7 @@ module sh4_fpu_wi #(
     logic done;
     done = 1'b0;
     for (int k = 0; k < N; k++) if (!done && !al_used[k] && (!e_v[k] || e_land[k] || e_cancel[k])) begin
-      e_v[k] <= 1'b1; e_cnt_p[k*6 +: 6] <= 6'((w < 1 ? 1 : w) - 1); e_age_p[k*3 +: 3] <= al_age; e_kind_p[k*2 +: 2] <= kind; e_idx_p[k*5 +: 5] <= idx; e_d_p[k*32 +: 32] <= data;
+      e_v[k] <= 1'b1; e_cnt_p[k*6 +: 6] <= 6'((w < 1 ? 1 : w) - 1); e_age_p[k*3 +: 3] <= al_age; e_kind_p[k*2 +: 2] <= kind; e_idx_p[k*5 +: 5] <= idx; e_fc_p[k*2 +: 2] <= al_fc; e_d_p[k*32 +: 32] <= data;
       al_used[k] = 1'b1; done = 1'b1;
     end
   endtask
