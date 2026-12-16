@@ -30,6 +30,7 @@ EOF
 if [ -n "$CPU_PCOUT" ]; then
   sed -i -e 's/  input  logic        wr_ready);/  input  logic        wr_ready, output logic [1:0] ret_n, output logic [31:0] dbg_pc);/' -e "s/\.OBS(1'b0)/.OBS(1'b1)/" -e 's/\.ret_n(), \.dbg_pc()/.ret_n, .dbg_pc/' sh4_cpu.sv
 fi
+[ -n "$CPU_FIPR_SER" ] && sed -i "s/\.FIPR_SER(1'b1)/.FIPR_SER(1'b$CPU_FIPR_SER)/" sh4_cpu.sv    # CPU_FIPR_SER=0: the dot-product unit (docs/fps100.md)
 printf 'create_clock -name clk -period 10.0 [get_ports clk]\n' > p.sdc
 {
   echo 'set_global_assignment -name FAMILY "Cyclone V"'

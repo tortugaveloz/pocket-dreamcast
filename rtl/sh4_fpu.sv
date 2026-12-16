@@ -372,10 +372,18 @@ module sh4_fpu #(
   // divide) wait for it for nothing: they read no register, and their write lands in the first clocks (issue + 2 / 3) while the sequencer writes its results only
   // from the 21st clock on (measured: xv_age 21 for a FIPR, 21 - 24 for a FTRV; xv_age counts the clocks since the vector operation issued; OVW keeps the write well before that). They must not write a register the
   // vector operation still reads or will write (its FVn, for FIPR also FVm; the other bank is the matrix) and the FPU must not be in the exceptions-enabled mode.
+`ifdef FPUOV_DOT
+  localparam int OVW = (FIPR_SER != 0) ? 8 : 6;       // FPUOV_DOT: also with the dot-product unit (its first write comes at the 12th clock: a load issued up to 6 clocks after it lands by the 9th)
+`else
   localparam int OVW = 8;
+`endif
   wire ov_pass_q = i_ov & xv & ~ser_q & (xv_age <= 5'(OVW)) &
                    ~((i_phn[4] ^ fr) | (i_phn[3:2] == xv_gn) | (~xv_trv & (i_phn[3:2] == xv_gm)));
-  assign ov_pass = (FIPR_SER != 0) & ov_pass_q;                       // (with the dot-product unit the first write comes at the 12th clock: not measured, not used)
+`ifdef FPUOV_DOT
+  assign ov_pass = ov_pass_q;
+`else
+  assign ov_pass = (FIPR_SER != 0) & ov_pass_q;
+`endif                       // (with the dot-product unit the first write comes at the 12th clock: not measured, not used)
   always_ff @(posedge clk) begin
     if (rst) begin xv <= 1'b0; xv_age <= 5'd0; end
     else if (i_fire & i_isx & i_vx[0]) begin xv <= 1'b1; xv_trv <= i_vx[1]; xv_gn <= i_fvn; xv_gm <= i_fvm; xv_age <= 5'd0; end

@@ -161,7 +161,11 @@ module sh4_core
   logic  e_kill;                          // the bundle in EX was issued behind a mispredicted non-delayed branch
 
   // fetch queue
+`ifdef FQ16
+  localparam int FQ = 16;                 // halfword entries (four 64-bit windows; fps100 experiment)
+`else
   localparam int FQ = 8;                  // halfword entries (two 64-bit windows)
+`endif
   localparam int QB = $clog2(FQ);
   logic [28:0] fa;
   logic [1:0]  f_off;
