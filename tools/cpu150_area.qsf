@@ -1,3 +1,6 @@
 # VQM_QSF of the 150 MHz CPU's area netlist (docs/soc200.md 10.4):  CPU_NS=6.667 TECH=AREA OPTMODE=BALANCED VQM_QSF=tools/cpu150_area.qsf tools/cpu200_vqm.sh <out.vqm>
-# the shift registers of the pipeline (FMA / FPU tag chains, delays) recognised as altshift_taps (M10K): -1,831 registers, -254 ALM in the harness, +16 M10K, 150 MHz slack unchanged
+# the shift registers of the pipeline recognised as altshift_taps (M10K), except those of the FMA and the trig sequencer (data on the critical path: in the whole SoC the M10K versions cost 0.6 ns of CPU slack):
+# harness: all chains -254 ALM; map estimate: none 8,458, all 7,632, this 7,983
 set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION ALWAYS
+set_instance_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF -to "*fp2_fma:fma|*"
+set_instance_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF -to "*fp2_trig:trg|*"
