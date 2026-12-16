@@ -103,7 +103,7 @@ module sh4_fpu #(
   endfunction
 
   // ------------------------------------------------------------ FPR file: 4 read ports, 1 write port
-  logic [4:0]  ra [4]; logic [31:0] q [4];
+  logic [4:0]  ra [4]; logic [31:0] q [4]; logic [31:0] qb [4];     // qb: what the issue stage's reads see (FPU_FWD: a result landing in this cycle is taken from the write data)
   logic        we; logic [4:0] wi; logic [31:0] wd;
   genvar gi;
   generate for (gi = 0; gi < 4; gi++) begin : g_rd
@@ -210,7 +210,7 @@ module sh4_fpu #(
   // the converted operands are registered (cv) and copied into qr one cycle later (S_CVA): the conversion is not in a loop
   // through qr and the FPR read
   always_ff @(posedge clk) begin
-    if (!g_x) for (int i = 0; i < 4; i++) qr[i] <= q[i];                       // (held while an exclusive operation is in E; a flushed one holds it a clock too many: harmless)
+    if (!g_x) for (int i = 0; i < 4; i++) qr[i] <= qb[i];                       // (held while an exclusive operation is in E; a flushed one holds it a clock too many: harmless)
     if (start & dbl) begin cpa <= d2s_a({qr[0], qr[1]}, rm[0]); cpb <= d2s_a({qr[2], qr[3]}, rm[0]); end
     if (st == S_CVA) begin qr[0] <= cvn[31:0]; qr[1] <= cvm[31:0]; end
   end
@@ -353,7 +353,13 @@ module sh4_fpu #(
   logic [8:0]  cal;                       // cal[k]: the FPR write port is used k clocks from now (reserved at issue)
   logic        xb;                        // an exclusive operation has issued and is not done
   logic        hz_r, hz_u, hz_c, idle_all, x_fin;
-  assign hz_r = ((i_rn | i_wn) & pend[i_phn]) | (i_rm & pend[i_phm]) | (i_r0 & pend[i_ph0]);
+`ifdef FPU_FWD
+  logic [31:0] fwd_oh;                                   // the register that lands in this cycle (one-hot): no hazard
+  wire  [31:0] pend_h = pend & ~fwd_oh;
+`else
+  wire  [31:0] pend_h = pend;
+`endif
+  assign hz_r = ((i_rn | i_wn) & pend_h[i_phn]) | (i_rm & pend_h[i_phm]) | (i_r0 & pend_h[i_ph0]);
   assign hz_u = (i_ru | i_wu) & pend_u;
   assign hz_c = ((i_ws == 3'd1) & cal[3]) | ((i_ws == 3'd2) & cal[2]) | ((i_ws == 3'd3) & cal[8]) | ((i_ws == 3'd4) & cal[5]);   // the clock this result would land in is taken
   // (|pend as a register, conservative by one clock: the OR of this clock's entries plus the one issued; an entry that ends shows one clock longer.
@@ -468,6 +474,18 @@ module sh4_fpu #(
   assign p_wi = p_fv ? ft_i[6] : mt_i[3];
   assign p_wd = p_fv ? fma_res : ms_res;
   assign p_fl = p_fv ? fma_fl : ms_fl;
+`ifdef FPU_FWD
+  // FPU_FWD: result forwarding (docs/fps15.md): a load / quick / pipelined result that lands in this cycle (the write data, from registered state only) is what the issue stage
+  // reads for the register it writes, and the register is not hazardous for the issue in this cycle: every dependent link of an FP chain is one clock shorter
+  logic        fwd_v; logic [4:0] fwd_i; logic [31:0] fwd_d;
+  assign fwd_v = ldw_v | qw_v | p_wr;
+  assign fwd_i = ldw_v ? ldw_i : qw_v ? qw_i : p_wi;
+  assign fwd_d = ldw_v ? ldw_d : qw_v ? qw_d : p_wd;
+  always_comb for (int i = 0; i < 4; i++) qb[i] = (fwd_v && fwd_i == ra[i]) ? fwd_d : q[i];
+  always_comb fwd_oh = fwd_v ? (32'd1 << fwd_i) : 32'd0;
+`else
+  always_comb for (int i = 0; i < 4; i++) qb[i] = q[i];
+`endif
   // (st_ds = st == S_DS, a register of its own from st_n; du_v of S_DS spelled out: st -> its decode -> bg_wr -> the scoreboard was a worst path)
   logic  st_ds;
   wire   bg_wr = st_ds & bg_v & (ds_ov | ds_hold) & ~bg_col;                     // = (st == S_DS) & bg_v & du_v (only in a clock without another write: bg_col)

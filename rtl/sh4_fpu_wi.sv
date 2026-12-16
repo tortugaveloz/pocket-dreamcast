@@ -163,6 +163,8 @@ module sh4_fpu_wi #(
   logic [31:0] cur [32];                           // register values seen by a reader in this cycle (a landing write forwarded)
   always_comb for (int r = 0; r < 32; r++) cur[r] = (lw_v[r] & (p_fwd != 0)) ? lw_d[r] : fpr[r];
   assign t_we = t_land; assign t_val = t_ld;
+  logic [31:0] fpul_c;                              // FPUL as a reader of this cycle sees it (a landing write forwarded)
+  assign fpul_c = (fpul_land & (p_fwd != 0)) ? fpul_ld : fpul;
 
   // ---------------------------------------------------------------- pending registers
   logic [31:0] pm;                                 // FPRs with a write ahead (not landing this cycle when forwarding)
@@ -344,8 +346,8 @@ module sh4_fpu_wi #(
       al_age = 3'd1;
       if (sca_s2 & ~kill) begin
         al_age = 3'd4;
-        alloc_one(sca_i2, 2'd0, wi_sca(fpul[15:0], 0), sca_w2 - 2);
-        alloc_one(sca_i2 + 5'd1, 2'd0, wi_sca(fpul[15:0], 1), sca_w2 - 1);
+        alloc_one(sca_i2, 2'd0, wi_sca(fpul_c[15:0], 0), sca_w2 - 2);
+        alloc_one(sca_i2 + 5'd1, 2'd0, wi_sca(fpul_c[15:0], 1), sca_w2 - 1);
         al_age = 3'd1;
       end
       // ---- the issue
@@ -368,7 +370,7 @@ module sh4_fpu_wi #(
             if (i_dbl) begin
               case (i_fop)
                 F_FTRC: begin r32 = wi_dtrc({q1, q2}, rm[0]); alloc_one(1, 2'd1, r32, w); end
-                F_FLOAT: begin r64 = wi_dfloat(fpul, rm[0]); alloc_pair(pn, r64, w); end
+                F_FLOAT: begin r64 = wi_dfloat(fpul_c, rm[0]); alloc_pair(pn, r64, w); end
                 default: begin
                   r64 = wi_dop(i_fop, {q0, q1}, {q2, q3}, rm[0]); alloc_pair({i_phn[4:1], 1'b0}, r64, w);
                 end
@@ -378,14 +380,14 @@ module sh4_fpu_wi #(
                 F_ADD, F_SUB, F_MUL, F_DIV: r32 = wi_f(i_fop, q0, q1, 0, rm[0]);
                 F_MAC: r32 = wi_f(i_fop, q2, q1, q0, rm[0]);
                 F_SQRT, F_SRRA: r32 = wi_f(i_fop, q0, 0, 0, rm[0]);
-                F_FLOAT: r32 = wi_f(F_FLOAT, fpul, 0, 0, rm[0]);
+                F_FLOAT: r32 = wi_f(F_FLOAT, fpul_c, 0, 0, rm[0]);
                 F_FTRC: r32 = wi_f(F_FTRC, 0, q1, 0, rm[0]);
                 F_MOV: r32 = q1;
                 F_NEG: r32 = {~q0[31], q0[30:0]};
                 F_ABS: r32 = {1'b0, q0[30:0]};
                 F_LDI0: r32 = 32'd0;
                 F_LDI1: r32 = 32'h3F800000;
-                F_STS: r32 = fpul;
+                F_STS: r32 = fpul_c;
                 F_LDS: r32 = q1;
                 default: r32 = 32'd0;
               endcase
@@ -411,7 +413,7 @@ module sh4_fpu_wi #(
             sca_s1 <= 1'b1; sca_i <= phys({i_fn[4:1], 1'b0}, fr); sca_w <= w;
           end
           F_CNVSD: begin
-            r64 = wi_cnvsd(fpul); alloc_pair(phys({i_fn[4:1], 1'b0}, fr), r64, w);
+            r64 = wi_cnvsd(fpul_c); alloc_pair(phys({i_fn[4:1], 1'b0}, fr), r64, w);
           end
           F_CNVDS: begin
             alloc_one(1, 2'd1, wi_cnvds({q2, q3}, rm[0]), w);
