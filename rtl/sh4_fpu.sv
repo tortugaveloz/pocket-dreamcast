@@ -622,7 +622,6 @@ module sh4_fpu #(
   function automatic logic [4:0] phys_n(input logic [4:0] f, input logic frb); phys_n = {f[4] ^ frb, f[3:0]}; endfunction
   wire [4:0]  h_pn = phys_n(i_fn, fr_nx), h_pm = phys_n(i_fm, fr_nx), h_p0 = phys_n(5'd0, fr_nx);          // the issue register's fields if it stays
   wire [4:0]  w_pn = phys_n(n_fn, fr_nx), w_pm = phys_n(n_fm, fr_nx);                                     // the decode's entry if it is loaded (R0: h_p0)
-  wire        o_set = n_take & i_v & (i_isq | i_isp | i_isb) & i_wn;                                            // the issue register issues now: its destination is in the scoreboard of the next clock (the new entry may read it)
   wire [4:0]  o_dst = i_phn;
   // the lookup of a register in the scoreboard of the next clock: its bit, and no write clears it (the compares run beside the 32:1 selection: no decoder in front of it)
   function automatic logic lkp(input logic [4:0] x);
@@ -632,10 +631,19 @@ module sh4_fpu #(
 `endif
                       );
   endfunction
+  // (the two candidates are formed apart (keep), the late n_take only chooses)
+  wire        o_cs = i_v & (i_isq | i_isp | i_isb) & i_wn;                                                     // (o_set without n_take)
+  (* keep *) logic hq_nn, hq_nm, hq_n0, hq_hn, hq_hm, hq_h0;
+  assign hq_nn = (n_rn | n_wn) & (lkp(w_pn) | (o_cs & (w_pn == o_dst)));
+  assign hq_nm = n_rm & (lkp(w_pm) | (o_cs & (w_pm == o_dst)));
+  assign hq_n0 = n_r0 & (lkp(h_p0) | (o_cs & (h_p0 == o_dst)));
+  assign hq_hn = (i_rn | i_wn) & lkp(h_pn);
+  assign hq_hm = i_rm & lkp(h_pm);
+  assign hq_h0 = i_r0 & lkp(h_p0);
   always_ff @(posedge clk) begin
-    hzq_n <= ~rst & (n_take ? ((n_rn | n_wn) & (lkp(w_pn) | (o_set & (w_pn == o_dst)))) : ((i_rn | i_wn) & lkp(h_pn)));
-    hzq_m <= ~rst & (n_take ? (n_rm & (lkp(w_pm) | (o_set & (w_pm == o_dst)))) : (i_rm & lkp(h_pm)));
-    hzq_0 <= ~rst & (n_take ? (n_r0 & (lkp(h_p0) | (o_set & (h_p0 == o_dst)))) : (i_r0 & lkp(h_p0)));
+    hzq_n <= ~rst & (n_take ? hq_nn : hq_hn);
+    hzq_m <= ~rst & (n_take ? hq_nm : hq_hm);
+    hzq_0 <= ~rst & (n_take ? hq_n0 : hq_h0);
   end
 `endif
   assign pw_i = ldw_v ? ldw_i : qw_v ? qw_i : bg_wr ? bg_wi : p_wi;
