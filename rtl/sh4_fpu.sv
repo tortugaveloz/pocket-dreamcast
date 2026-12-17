@@ -382,7 +382,7 @@ module sh4_fpu #(
   logic hz_r_old;                                             // (the lookup of this clock, for the simulation's check)
 `ifdef FPST_E
   logic        fn2q_v; logic [4:0] fn2q_i;
-  wire         st_early = i_st & fn2q_v & (fn2q_i == i_phm);
+  wire         st_early = i_st & fn2q_v & (fn2q_i == i_fm);                        // (fn2q_i: the landing register as a number relative to the FR bit of this clock: no FR in the compare)
   assign hz_r = hzq_n | (hzq_m & ~st_early) | hzq_0;
   assign hz_r_old = ((i_rn | i_wn) & pend_h[i_phn]) | (i_rm & pend_h[i_phm] & ~st_early) | (i_r0 & pend_h[i_ph0]);
 `else
@@ -609,7 +609,11 @@ module sh4_fpu #(
   wire         fn2_p = ft_v[4] | (mt_v[1] & ~mt_f[1]);  wire [4:0] fn2_pi = ft_v[4] ? ft_i[4] : mt_i[1];
 `endif
   wire         fn2_v = s1l | fn2_p;  wire [4:0] fn2_i = s1l ? s1i : fn2_pi;
+`ifdef FPU_HZQ
+  always_ff @(posedge clk) begin fn2q_v <= fn2_v & ~rst; fn2q_i <= {fn2_i[4] ^ fr_nx, fn2_i[3:0]}; end
+`else
   always_ff @(posedge clk) begin fn2q_v <= fn2_v & ~rst; fn2q_i <= fn2_i; end
+`endif
 `endif
 `ifdef FPST_E
   // FPST_E (docs/fps15.md): the FP store's data is read in E (a fifth read port at the register the issue stage named, with the write data of a result that lands in this clock): a store

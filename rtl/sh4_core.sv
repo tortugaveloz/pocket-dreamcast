@@ -1469,7 +1469,11 @@ module sh4_core
       else if (dec_take_nx && d_last) dq_bf <= 1'b0;
 `ifdef FPC_SEL
 `ifdef DQ_PRE
-      if (dq_load_nx) begin dq_sqa <= seq_of(ld_ir, 1'b0); dq_sqb <= (ld_ir[15:12] == 4'hF) && (ld_ir[3:0] >= 4'h6) && (ld_ir[3:0] <= 4'hC); dq_lidx <= seq_lastidx(ld_ir); end
+      if (dq_load_nx) begin       // (each decoded on both sources of ld_ir, the late select (byp) last)
+        dq_sqa  <= byp ? seq_of(hw[off_r[1:0]], 1'b0) : seq_of(q_h[qh], 1'b0);
+        dq_sqb  <= byp ? ((hw[off_r[1:0]][15:12] == 4'hF) && (hw[off_r[1:0]][3:0] >= 4'h6) && (hw[off_r[1:0]][3:0] <= 4'hC)) : ((q_h[qh][15:12] == 4'hF) && (q_h[qh][3:0] >= 4'h6) && (q_h[qh][3:0] <= 4'hC));
+        dq_lidx <= byp ? seq_lastidx(hw[off_r[1:0]]) : seq_lastidx(q_h[qh]);
+      end
 `endif
       if (dq_load_nx) begin dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc; end     // (the data registers: the late select only; they mean nothing while dq_v is 0)
 `endif
