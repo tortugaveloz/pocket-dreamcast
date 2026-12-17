@@ -38,4 +38,4 @@ build_x/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 
 # the core alone with the branch target buffer (BTB, docs/fps15.md); XDEF as for build_x
 build_sb/Vsh4_core: $(RTL) tb_core.cpp
-	$(VERILATOR) $(VFLAGS) $(XDEF) -GBTBE=1 -GTGW=6 -GFIPR_SER=1 --top-module sh4_core --Mdir build_sb $(RTL) ../rtl/sh4_mem.sv tb_core.cpp
+	$(VERILATOR) $(VFLAGS) $(XDEF) -GBTBE=1 -GTGW=8 -GFIPR_SER=1 --top-module sh4_core --Mdir build_sb $(RTL) ../rtl/sh4_mem.sv tb_core.cpp
