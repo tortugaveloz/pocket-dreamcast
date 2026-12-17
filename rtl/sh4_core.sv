@@ -189,7 +189,8 @@ module sh4_core
   logic        bt_stab, bt_we, bt_swp, bt_push, bt_pop, bt_use, bt_ent_hit;
   logic [BTB_IB-1:0] bt_wa_m, bt_sw;  logic [64-BTB_IB:0] bt_wd_m;
   logic        bt_wi, bt_wn;  logic [BTB_IB-1:0] bt_wa;  logic [64-BTB_IB:0] bt_wd;
-  logic [31:0] bt_t0, bt_t1;  logic [1:0] bt_n;
+  logic [31:0] bt_t0, bt_t1;  logic [1:0] bt_n;  logic bt_wp, bt_rp;
+  wire  [31:0] bt_head = bt_rp ? bt_t1 : bt_t0;
   logic        bt_sp_v;  logic [31:1] bt_sp_t;       // a delayed branch in the last halfword of a window was followed: its slot is the next window's first halfword, then the target
   logic        bt_p3, bt_hop;                      // the request follows an entry whose delayed branch is in the window's last halfword; the request hops to the target
   logic [QB-1:0] qh, qt;
@@ -1178,19 +1179,17 @@ module sh4_core
       if (rst_any) begin bt_swp <= 1'b1; bt_sw <= '0; end                          // (the sweep after a reset clears the RAM)
       else if (btb_inv) begin bt_swp <= 1'b1; bt_sw <= '0; end
       else if (bt_swp) begin bt_sw <= bt_sw + 1'b1; if (&bt_sw) bt_swp <= 1'b0; end
-      if (rst_any | x_start | fe_redir) bt_n <= 2'd0;
+      // (a two-entry ring: a push writes the entry the write pointer names, a pop only moves the read pointer: the late pop (the decode's last step) reaches three flip-flops)
+      if (rst_any | x_start | fe_redir) begin bt_n <= 2'd0; bt_wp <= 1'b0; bt_rp <= 1'b0; end
       else begin
-        case ({bt_push, bt_pop})
-          2'b10: begin if (bt_n == 2'd0) bt_t0 <= {bt_hp_t, 1'b0}; else bt_t1 <= {bt_hp_t, 1'b0}; bt_n <= bt_n + 2'd1; end
-          2'b01: begin bt_t0 <= bt_t1; bt_n <= bt_n - 2'd1; end
-          2'b11: begin if (bt_n == 2'd1) bt_t0 <= {bt_hp_t, 1'b0}; else begin bt_t0 <= bt_t1; bt_t1 <= {bt_hp_t, 1'b0}; end end
-          default: ;
-        endcase
+        if (bt_push) begin if (bt_wp) bt_t1 <= {bt_hp_t, 1'b0}; else bt_t0 <= {bt_hp_t, 1'b0}; bt_wp <= ~bt_wp; end
+        if (bt_pop) bt_rp <= ~bt_rp;
+        bt_n <= bt_n + {1'b0, bt_push} - {1'b0, bt_pop};
       end
     end
   end else begin : g_nobtbc
     assign bt_push = 1'b0; assign bt_pop = 1'b0;
-    always_comb begin bt_wi = 1'b0; bt_wn = 1'b0; bt_wa = '0; bt_wd = '0; bt_stab = 1'b0; bt_swp = 1'b0; bt_sw = '0; bt_n = 2'd0; bt_t0 = '0; bt_t1 = '0; end
+    always_comb begin bt_wi = 1'b0; bt_wn = 1'b0; bt_wa = '0; bt_wd = '0; bt_stab = 1'b0; bt_swp = 1'b0; bt_sw = '0; bt_n = 2'd0; bt_t0 = '0; bt_t1 = '0; bt_wp = 1'b0; bt_rp = 1'b0; end
   end endgenerate
 `ifdef VERILATOR
   longint n_bt_push = 0, n_bt_wi = 0, n_bt_wn = 0, n_bt_flag = 0, n_bt_miss = 0, n_bt_sp = 0;
@@ -1213,9 +1212,11 @@ module sh4_core
     if (fe_dg) n_d_go <= n_d_go + 1;
     if (fe_qg) n_q_go <= n_q_go + 1;
   end
+`ifdef BR_STATS
   final $display("BRANCHES: cond %0d (taken %0d), EX redirects: cond %0d (of them BTB-flagged %0d) other %0d, ISS redirects %0d, DEC-predicted redirects %0d, DQ-predicted %0d", n_br_cond, n_br_taken, n_rd_cond, n_rd_cond_bf, n_rd_jmp, n_rd_ri, n_d_go, n_q_go);
   final begin $write("COND mispredict / correct by {dly,backward,taken,flagged}:"); for (int i = 0; i < 16; i++) $write(" %b:%0d/%0d", i[3:0], n_rdk[i], n_okk[i]); $write("\n"); end
-  final if (BTBE) $display("BTB: %0d requests followed (%0d of them slot windows), %0d entries written, %0d forgotten, %0d flagged branches decoded, %0d flagged branches mispredicted", n_bt_push, n_bt_sp, n_bt_wi, n_bt_wn, n_bt_flag, n_bt_miss);
+`endif
+  final if (BTBE && $test$plusargs("btbstats")) $display("BTB: %0d requests followed (%0d of them slot windows), %0d entries written, %0d forgotten, %0d flagged branches decoded, %0d flagged branches mispredicted", n_bt_push, n_bt_sp, n_bt_wi, n_bt_wn, n_bt_flag, n_bt_miss);
   always_ff @(posedge clk) if (BTBE && !rst_any && dq_v && dq_bf && !(dp.br && (dp.bk == B_BRA || dp.bk == B_BSR || dp.bk == B_BT || dp.bk == B_BF))) $error("BTB: a flagged halfword is not a PC-relative branch: %h", d_ir);
 `endif
 
@@ -1414,7 +1415,7 @@ module sh4_core
             else if (BTBE & bt_use & ~bt_p3) begin fa <= bt_tgt[31:3]; f_off <= bt_tgt[2:1]; end        // (the BTB: the next request is the target's window)
             else begin fa <= fa + 29'd1; f_off <= 2'd0; end
           end
-          qh <= qh + QB'(dq_load_nx); if (dq_load_nx) fpc <= (BTBE & ld_jp) ? bt_t0 : fpc + 32'd2;
+          qh <= qh + QB'(dq_load_nx); if (dq_load_nx) fpc <= (BTBE & ld_jp) ? bt_head : fpc + 32'd2;
           // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
           qc <= qc_nx;
 

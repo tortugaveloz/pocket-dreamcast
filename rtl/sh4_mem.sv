@@ -130,6 +130,7 @@ module sh4_dcache (
   st_t st;
   logic        kind_fill;                   // the running miss is a line fill (else an uncached word)
   logic        oci_pend;                    // a CCR write with OCI waits for the cache to be idle (the sweep starts then; a miss that starts in the same clock or is running must not drop it)
+  logic [7:0]  msb_q;                       // D64K: the bank (ms_a[IH:14]) of the miss in progress, one-hot, set where ms_a is
   logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
                                             // CCR.OCI sweep (no miss then) bits 13:5 count the lines
   // 32 KiB, direct mapped (1024 lines: the index is address bits 14:5; the tag keeps bits 28:14, bit 14 being then the index's own)
@@ -176,6 +177,8 @@ module sh4_dcache (
     logic [15:0] tq [NBK];
     logic [NBK-1:0] we_b, hit_b;
     logic        oaa_w;
+    // the bank of the miss in progress, one-hot and registered (ms_a is set when the miss starts and the tag is written many clocks later; ms_a -> compare -> enable was a worst path)
+    // (loaded where ms_a is: the sweep (S_INV) writes every bank at the index it counts)
     // the write enable of each bank from the write's own source and the bank bits of its own address (both early), not from the address mux
     wire         fw_we = fill_w && !tw_steal && rd_valid && rd_last && pf_last_ok;
     wire         ms_we = fw_we || st == S_INV || (!fill_w && st != S_INV && pf_inval);
@@ -183,10 +186,10 @@ module sh4_dcache (
     always_comb begin
       oaa_w = st_commit && w_oaa && st != S_INV;                  // (the address-array write of the tag write mux below)
       for (int k = 0; k < NBK; k++)
-        we_b[k] = (ms_we && ms_a[IH:14] == (IW-9)'(k)) || (wa_we && w_addr[IH:14] == (IW-9)'(k)) || oaa_w;
+        we_b[k] = (ms_we && (msb_q[k] || st == S_INV)) || (wa_we && w_addr[IH:14] == (IW-9)'(k)) || oaa_w;
     end
 `ifdef VERILATOR
-    always_ff @(posedge clk) if (!rst && ((|we_b) != tag_we || (!oaa_w && tag_we && we_b != NBK'(1 << tag_wa[IW-1:9])))) $error("sh4_dcache: the tag banks' write enables disagree with the tag write");
+    always_ff @(posedge clk) if (!rst && ((|we_b) != tag_we || (!oaa_w && tag_we && st != S_INV && we_b != NBK'(1 << tag_wa[IW-1:9])))) $error("sh4_dcache: the tag banks' write enables disagree with the tag write");
 `endif
     // an address-array store writes every bank at its entry: the bank its tag's bits IH:14 name takes the tag, the others are invalidated
     genvar k;
@@ -521,14 +524,14 @@ module sh4_dcache (
       case (st)
         S_IDLE: begin
           if (oci_pend && !(creg_we && creg_addr == 32'hFF00001C)) begin st <= S_INV; ms_a[IH:5] <= '0; oci_pend <= 1'b0; end
-          else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; ms_a <= ea_m; pf_bad <= 1'b0; pf_invd <= 1'b0; end
-          else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ms_a <= ea_m; ub_slot <= ub_rp; end
+          else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; ms_a <= ea_m; msb_q <= 8'b00000001 << ea_m[IH:14]; pf_bad <= 1'b0; pf_invd <= 1'b0; end
+          else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ms_a <= ea_m; msb_q <= 8'b00000001 << ea_m[IH:14]; ub_slot <= ub_rp; end
           else if (dm_v) begin
             dm_v <= 1'b0;
-            if (!dm_drop) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= dm_a; pf_bad <= 1'b0; pf_invd <= 1'b0; end      // (the line that the prefetch brought needs no fetch; this fill starts clean: with the previous prefetch's pf_invd still set its victim was never invalidated and the beats of the line went under the old line's valid tag)
+            if (!dm_drop) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= dm_a; msb_q <= 8'b00000001 << dm_a[IH:14]; pf_bad <= 1'b0; pf_invd <= 1'b0; end      // (the line that the prefetch brought needs no fetch; this fill starts clean: with the previous prefetch's pf_invd still set its victim was never invalidated and the beats of the line went under the old line's valid tag)
           end
           else if (pf_v && pf_rdy && !oci_pend && wf_n == '0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req && (PF_ANY || pf_a[28:26] == 3'b011)) begin
-            st <= S_RD; kind_fill <= 1'b1; kind_pf <= 1'b1; ms_a <= {pf_a, 5'd0}; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0;
+            st <= S_RD; kind_fill <= 1'b1; kind_pf <= 1'b1; ms_a <= {pf_a, 5'd0}; msb_q <= 8'b00000001 << pf_a[IH:14]; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0;
           end
         end
         S_WAIT: if (wf_n == '0 && sq_st == SQ_IDLE && !o_v) st <= S_RD;
@@ -635,7 +638,7 @@ module sh4_icache #(
 `endif
 `ifdef VERILATOR
   longint n_pf_start = 0, n_pf_wait = 0, n_pf_hit = 0;
-  final $display("IC_PF: %0d prefetches started, %0d demand misses that waited for one, %0d first hits on a prefetched line", n_pf_start, n_pf_wait, n_pf_hit);
+  final if ($test$plusargs("btbstats")) $display("IC_PF: %0d prefetches started, %0d demand misses that waited for one, %0d first hits on a prefetched line", n_pf_start, n_pf_wait, n_pf_hit);
 `endif
 `endif
 `ifdef IC_EF
