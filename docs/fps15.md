@@ -188,4 +188,17 @@ the spans are comparable too). Base CPI of the 2nd picture of snaps 5 / 9 / 13: 
 
 ### 5.3 Combination and closure
 
-(see the end of this section: numbers are added when the runs end)
+
+**Combination, measured in the RTL** (D64K + BTB + IC_EF + FSCHG_SPEC, the lean + TA build, 22 M clocks): spans of the 2nd pictures 8.10 / 8.52 / 7.27 M (base 8.52 / 8.92 / 7.67: -0.42 / -0.40 / -0.40 M); CPI of the build 2.255 / 2.227 / 2.280
+(base 2.378 / 2.340 / 2.413) = **0.948 / 0.952 / 0.945, -5.2 %**; the sum of the single levers (-0.21 -0.12 -0.04 -0.03) is the same -0.4 M: they do not overlap. ChuChu stage 1 (snap60): 20.04 pictures/s in both (render bound).
+BIOS boot simulation (`make bios`, 60 M clocks, base and the four macros): the same last pc (8c1840e6), registers, INTC / TMU / Holly status, ISTNRM 000038 and no video memory access in both (the pixel and sound counters differ by the timing only).
+
+**Closure (whole SoC, `tools/fps100ta.env`, the CPU as the mapped netlist of `tools/cpu_vqm.sh`, `tools/gpusoc_sweep.sh`; 100 MHz CPU clock):**
+
+| fit | ALM | M10K | setup (worst of 4 corners) |
+|---|---|---|---|
+| fps100ta reference (lean + TA levers) | about 16,950 | 267 | (4 of 10 close for the lean build) |
+| D64K alone, seed 15201 | 17,046 | 303 | -0.032 (slow85) / -0.181 (slow0): the worst path `ms_a -> bank compare -> tag RAM write enable` |
+| BTB alone, seed 15202 | 17,073 | 269 | -0.164: `dstep -> d_last -> dq_load_nx -> ld_jp -> the target FIFO's enables` |
+| all four, seeds 15101 - 15104 (first version) | 17,225 - 17,258 | 305 | -0.56 / -0.71 / -0.89 / -0.30: 0 of 4 |
+| all four after the two path fixes (ring pointer for the FIFO, registered one-hot bank, sweep writes all banks), seeds 15111 - 15114 | see below | | |
