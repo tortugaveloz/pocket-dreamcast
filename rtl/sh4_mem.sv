@@ -291,7 +291,19 @@ module sh4_dcache (
   end
   logic        conflict;
   always_ff @(posedge clk) oaa_q <= st_commit && w_oaa;
+`ifdef DC_CONF
+  // DC_CONF (docs/fps15.md): the three address compares of the conflict check are made a clock ahead, in EX, on the address that ea_c will hold against the registers that lst_a / pw2_a will hold
+  // (lst_a <= w_addr, pw2_a <= pw_a: the same registers' inputs): the check in MEM is an AND-OR of registers (ea_c -> the compares -> serve -> the miss machine was a worst path)
+  logic cf_l5_q, cf_l2_q, cf_p_q;
+  always_ff @(posedge clk) begin
+    cf_l5_q <= (e_addr[28:5] == w_addr[28:5]);
+    cf_l2_q <= (e_addr[28:2] == w_addr[28:2]);
+    cf_p_q  <= (e_addr[28:2] == pw_a);
+  end
+  assign conflict = oaa_q || (lst_v && (lst_line ? cf_l5_q : cf_l2_q)) || (pw2_v && cf_p_q);
+`else
   assign conflict = oaa_q || (lst_v && (lst_line ? (lst_a[28:5] == ea_c[28:5]) : (lst_a[28:2] == ea_c[28:2]))) || (pw2_v && pw2_a == ea_c[28:2]);
+`endif
 
   // ---------------------------------------------------------------- loads
   // uncached words fetched for a load that is being replayed: two entries (an instruction can load twice), forgotten when
