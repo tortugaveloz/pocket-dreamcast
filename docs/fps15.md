@@ -115,3 +115,24 @@ The chain is `ftrv` (26) -> `fdiv` -> `fmac`: only a dot unit that does not hold
 `r_nxD` `+wi_xipr=0 +wi_xtrv=0 +wi_ipr=12 +wi_trv=15 +wi_ipr_occ=1 +wi_trv_occ=4`; `c2` = `+wi_fwdm=11 +wi_stk=1 +wi_fma=8 +wi_flt=8 +wi_mul=8 +wi_add=8` (8 + forwarding = 7); `c3` = `c2` + `r_nxS`'s;
 `c4` = `c2` + `r_nxD`'s; `r_c6` = `c3` + `+wi_xdiv=0 +wi_xfpul=0`; `c5` = `c3` with `+wi_mul=6`; `r_real` = `+wi_fma=3 +wi_flt=3 +wi_mul=3 +wi_add=3 +wi_q=2 +wi_ipr=5 +wi_trv=7 +wi_div=12 +wi_sqrt=11 +wi_srra=12 +wi_misc=5 +wi_cmp=2 +wi_divocc=10 +wi_wp1=0 +wi_xipr=0
 +wi_xtrv=0 +wi_xdiv=0 +wi_xfpul=0 +wi_xmisc=0 +wi_xpr=0 +wi_ipr_occ=1 +wi_trv_occ=4`; `r_ideal` all of them 2 (`+wi_divocc=1 +wi_ipr_occ=1 +wi_trv_occ=1`), `r_idealF` the same with `+wi_fwd=1`.
+
+### 8. What 15 pictures a second asks of the FPU (measured bounds, and what each step costs)
+
+A picture needs 4 V-blanks: span < 6.5 M clocks. With the base's build (7.91 / 8.13 / 7.23 M on snapshots 5 / 9 / 13) and tail (0.60 / 0.79 / 0.43 M) the build's CPI must fall by **25 % / 30 % / 16 %** (the tail unchanged; the TA's levers of fps100-ta are in the base).
+The FPU's share, measured:
+
+| step | CPI | cost | verdict |
+|---|---|---|---|
+| `FPU_FWD` (built) | -3.0 % | +83 .. +118 ALM at map level (the CPU netlist 5,775 -> 5,858 .. 5,893), 0 DSP, 0 M10K | built, bit-identical; closure: see 9 |
+| FP store reads its data in E (a 5th read port, the landing predicted two clocks ahead for stores) | -1.0 % more | about +100 ALM, a path in the issue decision | not built (1 % for the most critical path of the core) |
+| FMA 9 -> 7 (start the unit from the register read: R1's unpack on `qb`, the valid bit gated by the issue) | -1.7 % more (c2 - bs11) | 0 ALM | not built: the FMA's R5 / R6 (`ss4 -> lz6`) already fails by -0.29 / -0.50 ns in the fits, and the issue stage's late `iss` would feed the first stage |
+| FIPR / FTRV not exclusive on the serial FMA (dedicated sequencer read ports, a calendar of the FMA's input slots and of the 4 result writes, a WAR guard) | -1.9 % more (c3 - c2) | about +150 ALM, a rework of `S_VEC` | not built |
+| FIPR / FTRV on the dot unit (`FIPR_SER = 0` + not exclusive) | -3.2 % more than c3 (c4 - c2 = -5.2 %) | +1,100 ALM (fits of 18,157 .. 18,214: 0 / 4 closed), 4 DSP | not affordable with the sound |
+| FMUL / FADD fast paths (5 / 7 stages) | -0.9 % | +150 ALM, output arbitration | not built |
+| FLOAT / FTRC on `sh4_fpu_misc` (FPUSHARE off) | -1.0 % | +185 .. 359 ALUT | a macro choice, not measured in a fit |
+| FDIV / FPUL transfers do not wait for an idle FPU | -0.7 % | small | not built |
+| everything above except the dot unit | about -8.5 % (c5: 0.914) | +500 ALM | |
+| **ideal FPU** (every operation 2 clocks, nothing exclusive) | **-20 %** | impossible at 100 MHz on this device | the bound |
+
+So an FPU alone cannot reach 15 / s: its ideal is -20 % (span 6.9 / 7.3 / 6.0 M), a buildable one -3 % (built) to -11 %. The other 14 .. 22 % (snapshots 5 and 9) have to come from the rest of the pipeline (the issue slots lost to the empty instruction buffer 14 %, replays 8 %, load use),
+or from a CPU that issues past an FP stall (dual issue / a small window: the FP stalls are overlapped by what is behind them), which is the other agent's part: **15 pictures a second needs the FPU's -8 .. -11 % AND about -15 % from the rest**.
