@@ -130,6 +130,7 @@ module sh4_dcache (
   st_t st;
   logic        kind_fill;                   // the running miss is a line fill (else an uncached word)
   logic        oci_pend;                    // a CCR write with OCI waits for the cache to be idle (the sweep starts then; a miss that starts in the same clock or is running must not drop it)
+  logic        ocbi_ih;                     // an OCBI invalidates its index: only if the tag hits (the hit is late), or, with D64K, always (an invalidated line that did not match is a refetch, the cache is write-through: the tag RAMs' write enables no longer wait for the four banks' hit)
   logic [7:0]  msb_q;                       // D64K: the bank (ms_a[IH:14]) of the miss in progress, one-hot, set where ms_a is
   logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
                                             // CCR.OCI sweep (no miss then) bits 13:5 count the lines
@@ -182,7 +183,7 @@ module sh4_dcache (
     // the write enable of each bank from the write's own source and the bank bits of its own address (both early), not from the address mux
     wire         fw_we = fill_w && !tw_steal && rd_valid && rd_last && pf_last_ok;
     wire         ms_we = fw_we || st == S_INV || (!fill_w && st != S_INV && pf_inval);
-    wire         wa_we = st != S_INV && (fill_w ? ocbi_commit : (pf_late || (ocbi_commit && st_hit)));
+    wire         wa_we = st != S_INV && (fill_w ? ocbi_commit : (pf_late || ocbi_ih));
     always_comb begin
       oaa_w = st_commit && w_oaa && st != S_INV;                  // (the address-array write of the tag write mux below)
       for (int k = 0; k < NBK; k++)
@@ -267,6 +268,11 @@ module sh4_dcache (
   assign w_cacheable = ccr_oce && (w_addr[31:29] != 3'b101) && (w_addr[31:29] != 3'b111) && !w_ocr;
   assign st_hit      = w_cacheable && tag_hit;          // (the access in MEM is the one whose tag was read in EX)
   assign push        = st_commit && !w_p4 && !w_ocr;
+`ifdef D64K
+  assign ocbi_ih     = ocbi_commit;
+`else
+  assign ocbi_ih     = ocbi_commit && st_hit;
+`endif
   sh4_sdp #(.AW(11), .DW(32)) ocram (.clk, .ra({ccr_oix ? e_addr[25] : e_addr[13], e_addr[11:2]}), .rq(ocr_q),
       .we(st_commit && w_ocr), .be(w_be), .wa({ccr_oix ? w_addr[25] : w_addr[13], w_addr[11:2]}), .wd(w_data));
   // write buffer / store queue RAM write port
@@ -359,7 +365,7 @@ module sh4_dcache (
   assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || ocbi_commit) && (w_addr[IH:5] == ms_a[IH:5]);
   assign pf_bad_eff = pf_bad || pf_beat_lost || pf_same;
   assign pf_last_ok = !lf || !pf_bad_eff;
-  assign other_tag_w = (ocbi_commit && st_hit) || (st_commit && w_oaa);
+  assign other_tag_w = ocbi_ih || (st_commit && w_oaa);
   // A store or OCBI that reads the tags (in EX) before a prefetch's last beat and commits (in MEM) right after it, to that line, saw it invalid: it updated nothing, so the line is
   // invalidated again in that clock.
   logic pf_last_q, pf_last_k; logic [28:5] pf_last_a; logic pf_late;
@@ -386,7 +392,7 @@ module sh4_dcache (
       tag_we = 1'b1;
     end else begin
       if (pf_inval || pf_late) begin tag_we = 1'b1; tag_wd[15] = 1'b0; end                       // (the victim of a prefetch, no other tag write in this clock; a prefetched line that a store or OCBI missed)
-      if (ocbi_commit && st_hit) tag_we = 1'b1;
+      if (ocbi_ih) tag_we = 1'b1;
       if (st_commit && w_oaa) begin tag_we = 1'b1; tag_wd = {w_data[0], w_data[28:14]}; end   // (the entry's tag is written too, as the real array does)
     end
     // the first hit on a prefetched line clears its bit (not in a clock where a fill ends)
