@@ -373,3 +373,36 @@ install this build, and the FPU agent's area comes on top (the budget for both a
 
 Sum of everything that could still be built on this side: about **-5 .. -8 % CPI** for +1,300 .. 1,800 ALM; with the built -5.2 % that is -10 .. -13 %, **at the very top of what the 4-V-blank target asks of the integer side (-10 .. -13 %)**, at a cost the area budget does not have (the budget of both agents is ~1,550 ALM).
 
+
+# fps15 max package (branch `fps15-max`, 2026-12-17): everything that measures a gain and fits, without sound
+
+Base: `fps15-fpu` (325d176f: `FPU_FWD`, the TA levers of fps100-ta) with `fps15-int` merged (`D64K`, `BTB`, `IC_EF`, `FSCHG_SPEC`); the merge's conflicts were the FPU instance of `sh4_core.sv` (the integer branch's WI_FPUFAST ports and
+the fast-clock `t_we` hold next to this branch's `qb` read bypass and WI_FPU model), `qr <= qb` in `sh4_fpu.sv`, `tools/macros.sh`, this file (both sections kept); the bounds agent's `sim/build_f` build products were committed in the integer branch and are
+not in the merge. Checks: `tools/max_check.sh [quick]` (the checks of `tools/regress.sh` on the package's builds: core alone with the BTB `sim/build_sb`, core + caches `sim/build_x`, `tests/asm` 24 + 13 tests incl. `fpvecfl1`, random integer programs, random FP programs against
+qemu, and the same FP programs on the shipping CPU (`sim/build_t1`) and on the package **byte for byte** in the four mixes), `tools/fp_stress.sh` (the same, plus the interrupt test, on `sim/build_xv`), the macro list is `tools/max.def`.
+
+## M.1 Levers, measured on the real RTL (build-phase CPI of the 2nd picture of snapshots 5 / 9 / 13; 22 M clocks; `tools/max_bench.sh`)
+
+| tag | CPU macros (SoC: lean + TA set, `NO_AUDIO`) | CPI snap 5 / 9 / 13 | vs base | spans of the 2nd pictures (M clocks) |
+|---|---|---|---|---|
+| base | `FPUSHARE FPUOV PREF DIV4` | 2.378 / 2.340 / 2.413 | 1.000 | 8.52 / 8.92 / 7.67 |
+| m1 merged | + `D64K BTB IC_EF FSCHG_SPEC FPU_FWD` | 2.176 / 2.145 / 2.210 | 0.915 / 0.917 / 0.916 | 7.95 / 8.24 / 7.06 |
+| m3 | m1 + `FPBL` (class-2 FP operations issue behind a load in EX; the unit's tag is dropped by the replay) | 2.173 / 2.143 / 2.208 | -0.1 % | **dropped** (bit-exact, but the 83 K clocks were mostly something else) |
+| m5 | m1 + `FPUL_ND` (LDS / STS FPUL do not drain) | 2.176 / 2.145 / 2.210 | 0 | **dropped** |
+| m4 | m1 + `FDIV_ND` + `FPUL_ND` | 2.171 / 2.140 / 2.206 | -0.2 % | `FDIV_ND` kept (0 ALM) |
+| m6 | m1 + `FDIV_ND` + `FPST_E` | 2.146 / 2.118 / 2.179 | 0.902 / 0.905 / 0.903 | 7.82 / 8.1 / 6.94 |
+| m7 | m6 + `SDR_SB` (SoC) | 2.121 / 2.088 / 2.151 | -1.2 % more | |
+| m8 | m6 without `FPUSHARE` | 2.123 / 2.093 / 2.157 | -1.1 % more | |
+
+New macros of this branch (all default off, `tools/macros.sh`): `FPST_E` (an FP store reads its data in E: a fifth FPR read port `st_ra` at the register named at the issue, the write data of a result that lands in that clock is bypassed; the store's hazard on its source register is dropped when the register lands in the next clock: a compare of `ib0.f_rm` with the registered landing `fn2q_*` (a load issued one clock before or a pipelined result two stages before its end; a quick result is not predicted two clocks ahead, so a store behind a quick producer waits as before), in parallel with the scoreboard's selection; needs `FPU_FWD`),
+`FDIV_ND` (a background FDIV / FSQRT (PR = 0, no exception) checks its operands and destination in the scoreboard and the divider's busy state instead of waiting for an idle FPU), `FPU_FWD_Q1` (timing: the quick-landing prediction of `FPU_FWD` from a register `s1q` (set at issue) and the one-hots `s1m / s2m` instead of `go & the opcode's decode` and a decoder: `e.u.fop -> fn_q -> pend` was the worst path of the FPST_E fits), `DC_CONF` (timing: the three address compares of the operand cache's conflict check are made a clock ahead, in EX, against the registers the check will use in MEM: `ea_c -> compares -> serve -> miss -> ms_a / kind_fill` was 5 of 10 ns of the worst path). Dropped after measurement: `FPBL`, `FPUL_ND` (table M.1).
+
+## M.2 Closure rounds (whole SoC, `NO_AUDIO`, TA set, 100 MHz, `tools/gpusoc_sweep.sh`, `tools/fps15max.env`; a fit takes 12 - 15 minutes)
+
+| round | CPU netlist | ALM | seeds | worst setup (slow 85 / 0 C) | worst paths |
+|---|---|---|---|---|---|
+| r1 | merged (`FPU_FWD D64K BTB IC_EF FSCHG_SPEC`), no new lever | 17,369 - 17,405 | 4 | -0.05 .. -0.45 | `sq_nz -> bht rdaddr / fpc`; D64K tag bank -> hit -> `ms_a / ldw_v`; `ea_c -> ms_a` |
+| r2 | + FPST_E FDIV_ND, **without FPUSHARE, + SDR_SB** | 18,022 - 18,095 (307 M10K) | 3 | -0.49 .. -0.89 | `dstep -> fpc / bht` (BTB); 97.9 %: not a candidate |
+| r3 | + FPST_E (pend_st version) FDIV_ND | 17,385 - 17,400 | 2 | -0.34 .. -0.74 | `ib0.u.fm -> fpc` (the second 32:1 selection), `e.u.fop -> pend` |
+| r5 | + hazard as a compare, `FPU_FWD_Q1`, `DC_CONF` | 17,345 - 17,398 | 4 | -0.29 .. -0.76 | `pend / ib0.u.fn -> hz -> stall -> fpc / dq_ir / bht rdaddr` (the FPU's hazard in the issue stall) |
+| r6 | r5's netlist + `SDR_SB` | 17,519 | 1 | -1.02 | |
