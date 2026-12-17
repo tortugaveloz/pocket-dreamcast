@@ -67,7 +67,7 @@ module sh4_fpu #(
 `ifdef FPU_HZQ
   // FPU_HZQ: the register hazard of the issue register is formed a clock ahead (the scoreboard of the next clock against the fields the issue register will hold): n_* = the entry the decode hands over
   // (n_take: it is loaded now), else the issue register's own fields hold
-  input  logic        n_take, i_v, n_rn, n_rm, n_r0, n_wn,    // i_v: the issue register holds an instruction (the decode hands over a new one only when it issues: n_take & i_v)
+  input  logic        n_take, i_v, n_seq, n_rn, n_rm, n_r0, n_wn,     // n_seq: the entry is a step of a sequence (SZ = 1 FMOV): its register numbers are not the opcode's fields: a hazard is assumed for its first clock    // i_v: the issue register holds an instruction (the decode hands over a new one only when it issues: n_take & i_v)
   input  logic [4:0]  n_fn, n_fm,
 `endif
   input  logic [2:0]  i_ws,
@@ -634,8 +634,8 @@ module sh4_fpu #(
   // (the two candidates are formed apart (keep), the late n_take only chooses)
   wire        o_cs = i_v & (i_isq | i_isp | i_isb) & i_wn;                                                     // (o_set without n_take)
   (* keep *) logic hq_nn, hq_nm, hq_n0, hq_hn, hq_hm, hq_h0;
-  assign hq_nn = (n_rn | n_wn) & (lkp(w_pn) | (o_cs & (w_pn == o_dst)));
-  assign hq_nm = n_rm & (lkp(w_pm) | (o_cs & (w_pm == o_dst)));
+  assign hq_nn = (n_rn | n_wn) & (n_seq | lkp(w_pn) | (o_cs & (w_pn == o_dst)));
+  assign hq_nm = n_rm & (n_seq | lkp(w_pm) | (o_cs & (w_pm == o_dst)));
   assign hq_n0 = n_r0 & (lkp(h_p0) | (o_cs & (h_p0 == o_dst)));
   assign hq_hn = (i_rn | i_wn) & lkp(h_pn);
   assign hq_hm = i_rm & lkp(h_pm);
