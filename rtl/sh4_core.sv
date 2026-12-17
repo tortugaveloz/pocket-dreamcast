@@ -1449,14 +1449,24 @@ module sh4_core
       if (x_start || (fe_redir && !dq_keep)) dq_bf <= 1'b0;
       else if (dq_load_nx) begin dq_bf <= ld_bf; dq_bs <= ld_bs; end
       else if (dec_take_nx && d_last) dq_bf <= 1'b0;
+`ifdef FPC_SEL
+      if (dq_load_nx) begin dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc; end     // (the data registers: the late select only; they mean nothing while dq_v is 0)
+`endif
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
       else if (dq_load_nx) begin
         dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
-        dq_v <= 1'b1; dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc;
+        dq_v <= 1'b1;
+`ifndef FPC_SEL
+        dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc;
+`endif
       end else if (dec_take_nx) begin
         if (d_last) dq_v <= 1'b0; else dstep <= dstep + 3'd1;
         dq_res <= 1'b0;
       end
+`ifdef FPC_SEL
+      // FPC_SEL (docs/fps15.md): the fetch pc as one last-level select: the late dq_load_nx (behind the FPU's hazard and the stall) picks between the next-line / BTB value and the held / redirect one (formed apart)
+      fpc <= (dq_load_nx & ~x_start) ? ((BTBE & ld_jp) ? bt_head : fpc + 32'd2) : ((fe_redir & ~x_start) ? tgt_f : fpc);
+`endif
       if (x_start) begin
         f_halt <= 1'b1; pz_pend <= 1'b0; qc <= '0; qt <= qh;
       end else begin
@@ -1464,7 +1474,9 @@ module sh4_core
           f_halt <= tgt_fault; pz_pend <= tgt_fault;
           if (fe_fast & if_ready) begin fa <= tgt_f[31:3] + 29'd1; f_off <= 2'd0; end
           else begin fa <= tgt_f[31:3]; f_off <= tgt_f[2:1]; end
+`ifndef FPC_SEL
           fpc <= tgt_f;
+`endif
           qh <= qh; qc <= '0; qt <= qh;
         end else begin
           if (if_req && if_ready) begin
@@ -1472,7 +1484,11 @@ module sh4_core
             else if (BTBE & bt_use & ~bt_p3) begin fa <= bt_tgt[31:3]; f_off <= bt_tgt[2:1]; end        // (the BTB: the next request is the target's window)
             else begin fa <= fa + 29'd1; f_off <= 2'd0; end
           end
+`ifdef FPC_SEL
+          qh <= qh + QB'(dq_load_nx);
+`else
           qh <= qh + QB'(dq_load_nx); if (dq_load_nx) fpc <= (BTBE & ld_jp) ? bt_head : fpc + 32'd2;
+`endif
           // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
           qc <= qc_nx;
 
