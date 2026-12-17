@@ -482,7 +482,7 @@ module sh4_fpu #(
   logic        fwd_v; logic [4:0] fwd_i; logic [1:0] fwd_s; logic [31:0] fwd_d;          // fwd_s: 0 load, 1 quick, 2 pipelined
   logic        s1l, s2l;                                                                   // a load issued 1 / 2 clocks ago
   logic        fn_v; logic [4:0] fn_i; logic [1:0] fn_s;                                   // the landing of the next clock
-  wire         fn_q = g_qw;                                                                // (a quick result with a destination FPR: FMOV FNEG FABS FLDI FSTS; not FLDS)
+  wire         fn_q = go & (g_fop == F_MOV || g_fop == F_NEG || g_fop == F_ABS || g_fop == F_LDI0 || g_fop == F_LDI1 || g_fop == F_STS);   // (a quick result with a destination FPR, not FLDS; without kill: a late signal, and a flushed operation's consumer is flushed too)
 `ifdef FPUSHARE_FTRC
   wire         fn_p = ft_v[5] & ~ft_f[5];  wire [4:0] fn_pi = ft_i[5];
 `else
@@ -490,7 +490,7 @@ module sh4_fpu #(
 `endif
   logic [31:0] fn_oh;
   always_comb begin
-    fn_v = (s2l & ~kill) | fn_q | fn_p;
+    fn_v = s2l | fn_q | fn_p;
     fn_i = s2l ? s2i : fn_q ? phys(g_fn, fr) : fn_pi;
     fn_s = s2l ? 2'd0 : fn_q ? 2'd1 : 2'd2;
     fn_oh = fn_v ? (32'd1 << fn_i) : 32'd0;
