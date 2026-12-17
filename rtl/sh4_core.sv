@@ -267,7 +267,12 @@ module sh4_core
     endcase
   endfunction
   logic        d_seq, d_last;
+`ifdef DQ_PRE
+  logic        dq_sqa, dq_sqb; logic [2:0] dq_lidx;       // DQ_PRE: the sequence decode of DQ's opcode, formed when it is loaded (FPC_SEL's data registers): d_last is no longer three levels from dq_ir
+  assign d_seq  = dq_sqa | (dq_sqb & fp_sz_d);
+`else
   assign d_seq  = seq_of(d_ir, fp_sz_d);
+`endif
   // index of the last micro-op of a sequence, flat from the opcode (for an illegal opcode the value does not matter: it faults)
   function automatic logic [2:0] seq_lastidx(input logic [15:0] x);
     case (x[15:12])
@@ -277,7 +282,11 @@ module sh4_core
       default: seq_lastidx = (x[3:0] == 4'h6 || x[3:0] == 4'h7 || x[3:0] == 4'h9) ? 3'd2 : 3'd1;   // FMOV, SZ = 1
     endcase
   endfunction
+`ifdef DQ_PRE
+  assign d_last = ~d_seq | (dstep == dq_lidx);
+`else
   assign d_last = ~d_seq | (dstep == seq_lastidx(d_ir));   // the micro-op decoded now is the instruction's last
+`endif
   // the fields derived from a micro-op are formed for the plain decode and the sequence step in parallel, selected last
   function automatic ibe_t mk_ent(input uop_t uu, input logic bank, input logic pr);
     ibe_t r;
@@ -1459,6 +1468,9 @@ module sh4_core
       else if (dq_load_nx) begin dq_bf <= ld_bf; dq_bs <= ld_bs; end
       else if (dec_take_nx && d_last) dq_bf <= 1'b0;
 `ifdef FPC_SEL
+`ifdef DQ_PRE
+      if (dq_load_nx) begin dq_sqa <= seq_of(ld_ir, 1'b0); dq_sqb <= (ld_ir[15:12] == 4'hF) && (ld_ir[3:0] >= 4'h6) && (ld_ir[3:0] <= 4'hC); dq_lidx <= seq_lastidx(ld_ir); end
+`endif
       if (dq_load_nx) begin dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc; end     // (the data registers: the late select only; they mean nothing while dq_v is 0)
 `endif
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
