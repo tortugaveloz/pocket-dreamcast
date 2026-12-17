@@ -26,3 +26,69 @@ Validation of the model (it must not change what the game does):
   (after FSCA was taken from the RTL's algorithm: the game's atan2 searches an angle with FSCA / FCMP/EQ and needs the exact bits).
 * `WI_CHECK2`: a second, ideal instance (latency 2 for everything) on the same issue stream compares every landing of the table-driven model (a hazard the model misses would be a stale read): 0 differences after the entry age was fixed.
 * Calibration: the model with the current FPU's table reproduces the real build: span snap 5 / 9 / 13 **8.42 / 8.82 / 7.58 M** against the real 8.51 / 8.92 / 7.66 M (-1.0 %), the same DMA sizes and instruction counts (3,378,824 against 3,378,821 retired at the first list end), tails 0.61 / 0.79 / 0.43 M as the real.
+
+### 2. The figure of merit: the build phase's CPI, not the span (a trap found on the way)
+
+JSR's content depends on the timing: when a configuration moves a picture by a whole V-blank (6 -> 5), the next picture is a different, smaller scene (DMA of the opaque list 287 KB against 317 KB, 61 K TA beats against 68 K). The CPU + TA span of such a run is not comparable
+with the base's. The first spans of this branch (forwarding "-0.6 .. -0.9 M") were wrong for that reason (corrected to the main agent the same day). **The figure of merit is the CPI of the build phase** (LISTINIT to the first list end, clocks / retired
+instructions: `tools/fps15_cpi.py`, mean over snapshots 5 / 9 / 13, relative to the real build: 2.381 / 2.345 / 2.414); the span for the base's content is then (base build x CPI ratio) + the tail (0.60 / 0.79 / 0.43 M).
+The CPI of the real forwarding build (-3.0 %) and of the model with forwarding (-3.1 %) agree.
+
+### 3. What-if table (calibrated model; CPI of the build phase relative to the real build; span = estimate for the base's content; 22 M clocks, snapshots 5 / 9 / 13)
+
+| configuration | CPI | span snap 5 / 9 / 13 (M clocks) | tag |
+|---|---|---|---|
+| real build (fps100-ta kept set) | 1.000 | 8.51 / 8.92 / 7.66 | |
+| what-if, the current FPU's table | 0.991 | 8.44 / 8.85 / 7.59 | b0 |
+| **real RTL: `FPU_FWD` (built)** | **0.970** | 8.27 / 8.67 / 7.45 | fwdr |
+| what-if: forwarding of quick + FMA-unit + load results | 0.969 | 8.21 / 8.80 / 7.36 | b11 |
+| ... of quick results only / of loads only | 0.985 / 0.978 | | fq / fl |
+| FP store reads its data in E (one clock after the issue) | 0.972 | 8.29 / 8.68 / 7.47 | bs1 |
+| forwarding + store data in E | 0.960 | 8.14 / 8.73 / 7.30 | bs11 |
+| FMA 9 -> 7 (no forwarding) | 0.959 | 8.18 / 8.61 / 7.35 | r_fma7 |
+| FMA 9 -> 5 | 0.925 | 7.91 / 8.31 / 7.11 | fma5 |
+| FLOAT / FTRC 9 -> 5 (FPUSHARE off: `sh4_fpu_misc` back) | 0.981 | 8.36 / 8.78 / 7.51 | r_flt5 |
+| FMUL 6, FADD / FSUB 8 (fast paths in the FMA unit) | 0.967 | 8.25 / 8.65 / 7.42 | mul6add8 |
+| FIPR / FTRV not exclusive, serial on the FMA unit (23 / 26 clocks, FMA slots 13 / 16) | 0.974 | 8.29 / 8.73 / 7.46 | r_nxS |
+| FIPR / FTRV not exclusive, dot unit (12 / 15 clocks) | 0.945 | 8.06 / 8.51 / 7.24 | r_nxD |
+| FDIV / FPUL transfers do not wait for an idle FPU (alone) | 0.997 | | xd / xf |
+| forwarding + store in E + FMA 7 (the unit started from the register read) | 0.942 | 7.99 / 8.59 / 7.17 | c2 |
+| c2 + FIPR / FTRV serial, not exclusive | 0.922 | 7.84 / 8.41 / 7.04 | c3 |
+| c3 + FDIV / FPUL transfers do not drain | 0.915 | 7.78 / 8.37 / 6.96 | r_c6 |
+| c3 + FMUL fast path (5) | 0.914 | 7.78 / 8.35 / 6.97 | c5 |
+| c2 + FIPR / FTRV on the dot unit, not exclusive | 0.890 | 7.58 / 8.14 / 6.81 | c4 |
+| the real SH-4's latency table (FADD / FMUL 3, FIPR 5, FTRV 7, FDIV 12, FLOAT / FTRC 3, quick 2; FP loads stay at 4: the core's) | 0.812 | 7.01 / 7.43 / 6.29 | r_real |
+| ideal: every FP operation 2 clocks, nothing exclusive, no port limit | 0.801 | 6.93 / 7.36 / 6.17 | r_ideal |
+| ideal + forwarding (1 clock; FP loads 3) | 0.789 | 6.89 / 7.31 / 6.00 | r_idealF |
+
+(`wi_*` arguments of every row: `tools/fps15_run.sh <tag> "<args>"`; the table's arguments are in section 7.) The 2x slower table of the order was not run: the table shows the slope (FMA 9 -> 7 -> 5: -4.1 / -7.5 %).
+
+**What the ideal FPU is worth: 20 % of the build CPI** (21 % with forwarding): span 6.9 / 7.3 / 6.0 M. It does not reach 6.5 M on snapshots 5 and 9 on its own (they need CPI ratios of 0.75 and 0.70).
+What a buildable FPU is worth (100 MHz, Cyclone V C8, no hard floating point): forwarding 3.0 %, + store data in E 1 %, + FMA 7 1.7 %, + FIPR / FTRV overlapped 2 % (serial) or 5 % (dot unit), + FDIV / FPUL drains 0.7 %: **8 to 11 %**.
+The remaining 9 - 13 % of the way to 6.5 M must come from the rest of the pipeline (instruction buffer empty 14 %, replays 8 %, load use).
+
+### 4. The anatomy of the FP stalls (model, `WISTALL` counters; clocks in which the issue register holds an FP micro-op that cannot issue, 3 snapshots x 20 M clocks)
+
+| | base | c3 | ideal |
+|---|---|---|---|
+| FP stall clocks | 13.4 M (22 %) | 4.6 M | 2.95 M |
+| RAW / WAW on a register | 8.4 M | 3.2 M | 2.9 M |
+| ... producer FADD / FSUB / FMUL | 3.95 M | 1.28 M | 0.26 M |
+| ... FP load | 1.57 M | 0.29 M | 2.09 M (4 clocks: the core's) |
+| ... FMAC / FLOAT / FTRC | 0.97 / 0.86 M | 0.28 / 0.29 M | |
+| ... consumer FP store | 2.75 M | 0.78 M | 1.43 M |
+| exclusive FIPR / FTRV / FSCA in flight | 3.7 M | 0.06 M | 0 |
+| drain (FDIV / FPUL / FPSCR wait for an idle FPU) | 0.45 M | 0.67 M | 0 |
+| FPUL pending, write port | 0.47 / 0.26 M | 0.21 / 0.14 M | |
+
+A removed FP stall clock gives back only about 0.4 clocks of CPI (the next stall, a load use or a replay, takes its place): base 22 % FP stall clocks -> ideal 5 %, CPI -20 %.
+
+### 5. Result forwarding (`FPU_FWD`, built; default off)
+
+`sh4_fpu.sv`: the issue stage's four reads (`q[i]`) take the write data in the cycle a load / quick / pipelined result lands (`fwd_v / fwd_i / fwd_d`: the first three branches of the write port's mux, registered state only) and the scoreboard does not
+count that register as pending in that cycle (`pend_h = pend & ~fwd_oh`, the decoder shared with `p_hold`). Every dependent link of an FP chain is one clock shorter: FADD / FMUL / FMAC chain 9 -> 8, FP load -> use 4 -> 3, quick (FMOV FLDI FNEG) -> use 3 -> 2
+(`tools/bench_fp.sh`: fadd 9 -> 8, fmovld 9 -> 8, float_ftrc 18 -> 17; the loops of `tests/bench_fp` + 8 more kernels of `/tmp`: fmul -> store 13 -> 12, load -> fmul 9 -> 8, FMUL -> FCMP 15 -> 14).
+Exclusive results (FIPR, FTRV, FDIV, FSCA) and FPUL are not forwarded (the sequencer's reads and the exclusive release stay as they were).
+* **Exactness**: 400 random FP programs (mixes `q`, `p`, `v` and the plain one: 100 seeds each) identical to the build without the macro, byte for byte (`tools/diff_fp.sh`), the FP directed tests and `tests/asm` as before, `tools/regress.sh quick` with `FIPR_SER=1` PASS (with the `fsf / fsm` fix of section 0).
+* **Gain** (JSR, real RTL, snapshots 5 / 9 / 13, 22 M clocks): build CPI 2.381 / 2.345 / 2.414 -> 2.310 / 2.272 / 2.344 (-3.0 %); span of the 2nd picture 8.51 / 8.92 / 7.66 -> 8.31 / 8.65 / 7.47 M (-0.20 / -0.27 / -0.19); the vertex loop `0x8c235026` as a program on the core alone (`/tmp`, the 26 words
+  of the loop, ideal memory): 104.5 -> 102.5 clocks a vertex (the measured median of the console's run: 104).
