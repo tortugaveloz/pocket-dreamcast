@@ -174,6 +174,9 @@ module sh4_fpu #(
   logic go_pf, go_pm;                                                          // a pipelined FMA-class / FLOAT-class operation starts in E (a flush in the same clock stops it)
   assign start   = go_r & ~kill_r & c_x & (st == S_IDLE);
   assign start_q = go_r & ~kill_r & c_q;
+`ifdef FPU_HZQ
+  wire        fr_nx = (start_q && c_fop == F_RCHG) ? ~fr : fpscr_wr ? cw_data[21] : fr;                        // FR of the next clock (the update below)
+`endif
   assign go_pf   = go & g_sf;                                     // (a flush in this clock is applied to the tag one clock later: the unit's result is then ignored)
   assign go_pm   = go & g_sm;
   assign dbg_f   = {st, c_fop, rs2, 1'b0};
@@ -485,27 +488,6 @@ module sh4_fpu #(
                   & ~fn_oh                 // (FPU_FWD: the register that lands in the next clock is cleared a clock early, the landing's own clear stays)
 `endif
                   ;
-`ifdef FPU_HZQ
-  // the scoreboard of the next clock without the flush's clears (the clears are late: a flush leaves the issue register empty, and the clock after it the lookup is made on the cleared scoreboard): never fewer
-  // bits than pend will have, so a hazard is never missed (checked in the simulation)
-  logic [31:0] p_hold0;
-  assign p_hold0 = pend & ~((ldw_v | qw_v | p_wr) ? (32'd1 << (ldw_v ? ldw_i : qw_v ? qw_i : p_wi)) : 32'd0) & ~({32{bg_wr}} & (32'd1 << bg_wi))
-`ifdef FPU_FWD
-                   & ~fn_oh
-`endif
-                   ;
-  wire        fr_nx = (start_q && c_fop == F_RCHG) ? ~fr : fpscr_wr ? cw_data[21] : fr;                        // FR of the next clock (the update below)
-  function automatic logic [4:0] phys_n(input logic [4:0] f, input logic frb); phys_n = {f[4] ^ frb, f[3:0]}; endfunction
-  wire [4:0]  h_pn = phys_n(i_fn, fr_nx), h_pm = phys_n(i_fm, fr_nx), h_p0 = phys_n(5'd0, fr_nx);          // the issue register's fields if it stays
-  wire [4:0]  w_pn = phys_n(n_fn, fr_nx), w_pm = phys_n(n_fm, fr_nx);                                     // the decode's entry if it is loaded (R0: h_p0)
-  wire        o_set = n_take & i_v & (i_isq | i_isp | i_isb) & i_wn;                                            // the issue register issues now: its destination is in the scoreboard of the next clock (the new entry may read it)
-  wire [4:0]  o_dst = i_phn;
-  always_ff @(posedge clk) begin
-    hzq_n <= ~rst & (n_take ? ((n_rn | n_wn) & (p_hold0[w_pn] | (o_set & (w_pn == o_dst)))) : ((i_rn | i_wn) & p_hold0[h_pn]));
-    hzq_m <= ~rst & (n_take ? (n_rm & (p_hold0[w_pm] | (o_set & (w_pm == o_dst)))) : (i_rm & p_hold0[h_pm]));
-    hzq_0 <= ~rst & (n_take ? (n_r0 & (p_hold0[h_p0] | (o_set & (h_p0 == o_dst)))) : (i_r0 & p_hold0[h_p0]));
-  end
-`endif
   always_comb begin
     clr_k = 32'd0;
     clr_k = ({32{c1}} & s1m) | ({32{c2}} & s2m) | ({32{c3}} & s3m);
@@ -634,6 +616,28 @@ module sh4_fpu #(
   logic  st_ds;
   wire   bg_wr = st_ds & bg_v & (ds_ov | ds_hold) & ~bg_col;                     // = (st == S_DS) & bg_v & du_v (only in a clock without another write: bg_col)
   assign pw_v = ldw_v | qw_v | p_wr | bg_wr;
+`ifdef FPU_HZQ
+  // the scoreboard of the next clock without the flush's clears (the clears are late: a flush leaves the issue register empty, and the clock after it the lookup is made on the cleared scoreboard): never fewer
+  // bits than pend will have, so a hazard is never missed (checked in the simulation)
+  function automatic logic [4:0] phys_n(input logic [4:0] f, input logic frb); phys_n = {f[4] ^ frb, f[3:0]}; endfunction
+  wire [4:0]  h_pn = phys_n(i_fn, fr_nx), h_pm = phys_n(i_fm, fr_nx), h_p0 = phys_n(5'd0, fr_nx);          // the issue register's fields if it stays
+  wire [4:0]  w_pn = phys_n(n_fn, fr_nx), w_pm = phys_n(n_fm, fr_nx);                                     // the decode's entry if it is loaded (R0: h_p0)
+  wire        o_set = n_take & i_v & (i_isq | i_isp | i_isb) & i_wn;                                            // the issue register issues now: its destination is in the scoreboard of the next clock (the new entry may read it)
+  wire [4:0]  o_dst = i_phn;
+  // the lookup of a register in the scoreboard of the next clock: its bit, and no write clears it (the compares run beside the 32:1 selection: no decoder in front of it)
+  function automatic logic lkp(input logic [4:0] x);
+    lkp = pend[x] & ~((ldw_v & (ldw_i == x)) | (qw_v & (qw_i == x)) | (p_wr & (p_wi == x)) | (bg_wr & (bg_wi == x))
+`ifdef FPU_FWD
+                      | (fn_v & (fn_i == x))
+`endif
+                      );
+  endfunction
+  always_ff @(posedge clk) begin
+    hzq_n <= ~rst & (n_take ? ((n_rn | n_wn) & (lkp(w_pn) | (o_set & (w_pn == o_dst)))) : ((i_rn | i_wn) & lkp(h_pn)));
+    hzq_m <= ~rst & (n_take ? (n_rm & (lkp(w_pm) | (o_set & (w_pm == o_dst)))) : (i_rm & lkp(h_pm)));
+    hzq_0 <= ~rst & (n_take ? (n_r0 & (lkp(h_p0) | (o_set & (h_p0 == o_dst)))) : (i_r0 & lkp(h_p0)));
+  end
+`endif
   assign pw_i = ldw_v ? ldw_i : qw_v ? qw_i : bg_wr ? bg_wi : p_wi;
 `ifdef WI_FPUFAST
   assign qsc = (st == S_IDLE) & ~go_r & ~(|ft_v) & ~(|mt_v) & ~ldw_v & ~qw_v & ~lds_v & ~tw_p & ~t_we_x & ~rs1_q & ~tr_on & ~bg_v & ~ds_hold & ~rd_act & ~sq_sel & ~lv & ~(|lchq) & ~st_ds;
