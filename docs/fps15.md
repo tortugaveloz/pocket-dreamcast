@@ -129,7 +129,7 @@ The FPU's share, measured:
 | FIPR / FTRV not exclusive on the serial FMA (dedicated sequencer read ports, a calendar of the FMA's input slots and of the 4 result writes, a WAR guard) | -1.9 % more (c3 - c2) | about +150 ALM, a rework of `S_VEC` | not built |
 | FIPR / FTRV on the dot unit (`FIPR_SER = 0` + not exclusive) | -3.2 % more than c3 (c4 - c2 = -5.2 %) | +1,100 ALM (fits of 18,157 .. 18,214: 0 / 4 closed), 4 DSP | not affordable with the sound |
 | FMUL / FADD fast paths (5 / 7 stages) | -0.9 % | +150 ALM, output arbitration | not built |
-| FLOAT / FTRC on `sh4_fpu_misc` (FPUSHARE off) | -1.0 % | +185 .. 359 ALUT | a macro choice, not measured in a fit |
+| FLOAT / FTRC on `sh4_fpu_misc` (FPUSHARE off) | -1.0 % (real RTL with `FPU_FWD`: CPI 0.962 against 0.970 = -0.8 %, span 8.21 / 8.58 / 7.42 M) | +185 .. 359 ALUT | a macro choice; not fitted |
 | FDIV / FPUL transfers do not wait for an idle FPU | -0.7 % | small | not built |
 | everything above except the dot unit | about -8.5 % (c5: 0.914) | +500 ALM | |
 | **ideal FPU** (every operation 2 clocks, nothing exclusive) | **-20 %** | impossible at 100 MHz on this device | the bound |
