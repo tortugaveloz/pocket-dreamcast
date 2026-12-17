@@ -743,6 +743,9 @@ module sh4_core
 `ifdef FPST_E
                .i_st(ib0.frf[0]),
 `endif
+`ifdef FPU_HZQ
+               .n_take(dec_take), .n_rn(d_ent.f_rn), .n_rm(d_ent.f_rm), .n_r0(d_ent.f_r0), .n_wn(d_ent.f_wn), .n_fn(d_ent.u.fn), .n_fm(d_ent.u.fm),
+`endif
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(`FPG(iss & ~ib0_ex)), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(`FPL(fpu_ld_v)), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(`FPL(fpul_wr)), .fpscr_wr(`FPL(fpscr_wr)), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
@@ -752,6 +755,12 @@ module sh4_core
 `endif
                .tpend(fpu_tpend), .t_we(fpu_t_we_f), .t_val(fpu_t_val_f), .ser_needed(fpu_ser),
                .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(`FPG(fpu_exc_ack)), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
+`ifdef FPU_HZQ
+`ifdef VERILATOR
+    // the register hazard formed a clock ahead never misses what the lookup of this clock finds
+    always_ff @(posedge clk) if (!rst_any && ib0.v && fpu.hz_r_old && !fpu.hz_r) $error("sh4_fpu: FPU_HZQ missed a register hazard (fn %0d fm %0d)", ib0.u.fn, ib0.u.fm);
+`endif
+`endif
 `ifdef WI_SHADOW
     // the what-if FPU as a checker: it sees the issue stream of the real FPU (its own hazard output is ignored) and computes every result at once;
     // every write of the real FPU into an FPR / FPUL is compared with it (docs/fps15.md)
