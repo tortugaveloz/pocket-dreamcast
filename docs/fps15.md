@@ -12,13 +12,13 @@ The figure of merit is the CPU + TA span of a picture (LISTINIT to the last list
 switched the FMA unit's `in_fl` / `in_ft` / `in_op` and corrupted the vector operation (reported by the fps15-bounds agent). Fix: `iss &` in both (as `e_n.fxq`). Directed test `tests/asm/fpvecfl1.S`
 (fails without the fix, exit 1, passes with it) and a FLOAT / FTRC / FADD right behind the vector operation in the `v` mix of `tools/gen_fp.py`.
 
-### 1. The what-if FPU (`rtl/sh4_fpu_wi.sv`, macro `WI_FPU`, simulation only)
+### 1. The what-if FPU (`sim/soc/sh4_fpu_wi.sv`, macro `WI_FPU`, simulation only)
 
 A table-driven timing model with the interface of `sh4_fpu`: every FP micro-op is computed at its issue cycle from the register values by host arithmetic (DPI, `sim/soc/fpwi.cpp`: FSCA as the RTL's
 own algorithm, FCMP / FTRC by value, flush to zero) and its results land in the FPR file after the latency of its class; a younger micro-op issues when the registers it reads / writes have no landing
 ahead. Parameters are plusargs (`+wi_fma=9 +wi_q=3 +wi_cmp=2 +wi_ipr=23 +wi_trv=23 +wi_trvg=1 +wi_div=16 +wi_sqrt=15 +wi_misc=12`, structural: `+wi_divocc= +wi_ipr_occ= +wi_trv_occ= +wi_wp1=`,
 exclusive: `+wi_xipr= +wi_xtrv= +wi_xdiv= +wi_xfpul= +wi_xmisc= +wi_xpr= +wi_ovpass=`, forwarding `+wi_fwd=`), the defaults are the current FPU. Build: `make snap SB=build_wi SNAPDEF="+define+WI_FPU ..."
-SNAPXTRA="../../rtl/sh4_fpu_wi.sv fpwi.cpp"`; run: `tools/fps15_run.sh <tag> "<plusargs>" "5 9 13"`.
+SNAPXTRA="../../sim/soc/sh4_fpu_wi.sv fpwi.cpp"`; run: `tools/fps15_run.sh <tag> "<plusargs>" "5 9 13"`.
 
 Validation of the model (it must not change what the game does):
 * `tools/diff_fp.sh` real FPU against the model: mixes `q` (quick operations between arithmetic) 150 seeds identical, `p` (PR = 1, FR) identical but the payload of double NaNs; `v` (FIPR / FTRV) differs in the last bits of cancelling sums (the real chain truncates the partial sums).

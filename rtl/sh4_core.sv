@@ -715,7 +715,7 @@ module sh4_core
       if ((fpscr_o[21:18] !== wis_fpscr[21:18]) || (fpscr_o[1:0] !== wis_fpscr[1:0])) $display("SHADOW FPSCR MISMATCH t=%0t real=%h wi=%h", $time, fpscr_o, wis_fpscr);
       if (ev && e.u.fps && wis_st !== fpu_st_data) $display("SHADOW STORE DATA MISMATCH t=%0t real=%h wi=%h fm=%0d", $time, fpu_st_data, wis_st, e.u.fm);
 `ifdef WI_HZCMP
-      if (ib0.v && !blk && !x_busy && (fpu_hz !== wis_hz)) $display("HZCMP t=%0t real=%b wi=%b fop=%0d cls=%0d fn=%0d fm=%0d rn=%b rm=%b r0=%b wn=%b dbg_real=%b dbg_wi=%b pend=%h pm=%h pu=%b/%b fwd_oh=%h", $time, fpu_hz, wis_hz, ib0.u.fop, ib0.fc, ib0.u.fn, ib0.u.fm, ib0.f_rn, ib0.f_rm, ib0.f_r0, ib0.f_wn, fpu_dbg_hz, wis_dbg, fpu.pend, wis.pm, fpu.pend_u, wis.pu, fpu.fwd_oh);
+      if (ib0.v && !blk && !x_busy && (fpu_hz !== wis_hz)) $display("HZCMP t=%0t real=%b wi=%b fop=%0d cls=%0d fn=%0d fm=%0d rn=%b rm=%b r0=%b wn=%b dbg_real=%b dbg_wi=%b pend=%h pm=%h pu=%b/%b fwd_oh=%h st=%0d bg=%b hold=%b bgwi=%0d cal=%h ftv=%b", $time, fpu_hz, wis_hz, ib0.u.fop, ib0.fc, ib0.u.fn, ib0.u.fm, ib0.f_rn, ib0.f_rm, ib0.f_r0, ib0.f_wn, fpu_dbg_hz, wis_dbg, fpu.pend, wis.pm, fpu.pend_u, wis.pu, fpu.fwd_oh, fpu.st, fpu.bg_v, fpu.ds_hold, fpu.bg_wi, fpu.cal, fpu.ft_v);
 `endif
       fpul_prev <= fpul_o;
       if (fpul_o !== fpul_prev && fpul_o !== wis_fpul) $display("SHADOW FPUL MISMATCH t=%0t real=%h wi=%h", $time, fpul_o, wis_fpul);

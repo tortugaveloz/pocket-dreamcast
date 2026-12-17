@@ -76,3 +76,4 @@ PROF_WAIT PROF_WBITS AICA_NULL AICA_STUBCH AICA_STUBCH_CA0 NO_AUDIO_ARM BRINGUP`
 * Synthesis alone, per entity: `tools/area_prof.sh <tag>` (`$DC_SCRATCH/area_<tag>.txt`).
 * A build with a macro: `MACROS="TC_BLK" tools/prof_fit.sh <tag> "" <seed>...` (whole-system macros), `tools/prof_fit.sh <tag> "DIV4 PREF" <seed>...` (the CPU's).
 * The simulators take the same names: `make -C sim/soc snap SNAPDEF="+define+TC_BLK"`, `DEFS="+define+SDR_SB" tools/jsr_bench.sh`.
+| `FPU_FWD` | result forwarding in the FPU's issue stage: a load / quick / pipelined result that lands in this cycle is taken from the write data by the issue stage's reads and is no hazard for the issue (every dependent link of an FP chain is one clock shorter: FADD chain 9 -> 8, FP load -> use 4 -> 3, quick 3 -> 2) | off | `rtl/sh4_fpu.sv` | real build CPI -3.0 % on JSR (build phase of snapshots 5 / 9 / 13); results bit for bit those of the build without it (400 random FP programs); docs/fps15.md |

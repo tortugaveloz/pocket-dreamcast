@@ -81,22 +81,24 @@ module sh4_fpu_wi #(
   import "DPI-C" function int unsigned wi_cmp(input int unsigned gt, input int unsigned a, input int unsigned b);
 
   // ---------------------------------------------------------------- parameters (plusargs)
-  int p_mul, p_add, p_flt, p_ld, p_q, p_fma, p_cmp, p_ipr, p_trv, p_trvg, p_div, p_sqrt, p_srra, p_misc, p_divocc, p_ipr_occ, p_trv_occ;
+  int p_ovall, p_stk, p_mul, p_add, p_flt, p_ld, p_q, p_fma, p_cmp, p_ipr, p_trv, p_trvg, p_div, p_sqrt, p_srra, p_misc, p_divocc, p_ipr_occ, p_trv_occ;
   int p_xipr, p_xtrv, p_xdiv, p_xfpul, p_xpr, p_ovpass, p_fwd, p_wp1, p_ldq, p_xmisc;
   int p_fwdm;                                        // forwarding mask: 1 quick results, 2 pipelined (FMA unit) results, 4 long results (FIPR FTRV FDIV FSCA ...), 8 FP loads; +wi_fwd=1 means all (15)
   initial begin
     if (!$value$plusargs("wi_q=%d", p_q)) p_q = 3;
     if (!$value$plusargs("wi_fma=%d", p_fma)) p_fma = 9;
     if (!$value$plusargs("wi_flt=%d", p_flt)) p_flt = p_fma;
+    if (!$value$plusargs("wi_ovall=%d", p_ovall)) p_ovall = 0;                   // 1: quick operations and FP stores also pass a FIPR / FTRV in flight (registers that do not conflict, a sequencer read port of their own)
+    if (!$value$plusargs("wi_stk=%d", p_stk)) p_stk = 0;                         // 1: an FP store reads its data in E (one clock after the issue), not at the issue
     if (!$value$plusargs("wi_mul=%d", p_mul)) p_mul = p_fma;
     if (!$value$plusargs("wi_add=%d", p_add)) p_add = p_fma;
     if (!$value$plusargs("wi_cmp=%d", p_cmp)) p_cmp = 2;
-    if (!$value$plusargs("wi_ipr=%d", p_ipr)) p_ipr = 23;
-    if (!$value$plusargs("wi_trv=%d", p_trv)) p_trv = 23;
+    if (!$value$plusargs("wi_ipr=%d", p_ipr)) p_ipr = 22;
+    if (!$value$plusargs("wi_trv=%d", p_trv)) p_trv = 22;
     if (!$value$plusargs("wi_trvg=%d", p_trvg)) p_trvg = 1;
-    if (!$value$plusargs("wi_div=%d", p_div)) p_div = 16;
-    if (!$value$plusargs("wi_sqrt=%d", p_sqrt)) p_sqrt = 15;
-    if (!$value$plusargs("wi_srra=%d", p_srra)) p_srra = 31;
+    if (!$value$plusargs("wi_div=%d", p_div)) p_div = 20;
+    if (!$value$plusargs("wi_sqrt=%d", p_sqrt)) p_sqrt = 33;
+    if (!$value$plusargs("wi_srra=%d", p_srra)) p_srra = 52;
     if (!$value$plusargs("wi_misc=%d", p_misc)) p_misc = 12;
     if (!$value$plusargs("wi_divocc=%d", p_divocc)) p_divocc = p_div;
     if (!$value$plusargs("wi_ipr_occ=%d", p_ipr_occ)) p_ipr_occ = p_ipr;
@@ -115,7 +117,7 @@ module sh4_fpu_wi #(
     if (!$value$plusargs("wi_ldq=%d", p_ldq)) p_ldq = 0;
     if (IDEAL) begin
       p_q = 2; p_fma = 2; p_flt = 2; p_mul = 2; p_add = 2; p_cmp = 2; p_ipr = 2; p_trv = 2; p_trvg = 1; p_div = 2; p_sqrt = 2; p_srra = 2; p_misc = 2; p_divocc = 1; p_ipr_occ = 1; p_trv_occ = 1;
-      p_xipr = 0; p_xtrv = 0; p_xdiv = 0; p_xfpul = 0; p_xpr = 0; p_xmisc = 0; p_wp1 = 0; p_fwd = 0; p_fwdm = 0;
+      p_xipr = 0; p_xtrv = 0; p_xdiv = 0; p_xfpul = 0; p_xpr = 0; p_xmisc = 0; p_wp1 = 0; p_fwd = 1; p_fwdm = 15; p_stk = 1; p_ovall = 0;
     end
   end
 
@@ -170,16 +172,19 @@ module sh4_fpu_wi #(
   assign fpul_c = (fpul_land & (p_fwdm != 0)) ? fpul_ld : fpul;
 
   // ---------------------------------------------------------------- pending registers
-  logic [31:0] pm;                                 // FPRs with a write ahead (not landing this cycle when forwarding)
+  logic [31:0] pm, pms;                            // FPRs with a write ahead (not landing this cycle when forwarding); pms: the same for an FP store's data (read in E: a write landing next cycle does not count)
+  logic [63:0] ld_age;                             // clocks since the pending load of each register issued (saturating at 3)
   logic        pu; logic pu_l, s1ul, s2ul, s3ul;   // FPUL with a write ahead (pu_l: an LDS Rm,FPUL that is an FP-class micro-op: its write lands at the commit, fpul_wr)
   logic [5:0]  tpn;                                // T writes ahead
   always_comb begin
     pm = pend_ld; pu = pu_l; tpn = 6'd0;
+    pms = pend_ld; for (int r = 0; r < 32; r++) if (pend_ld[r] && ld_age[2*r +: 2] >= 2'd1) pms[r] = 1'b0;
     if (((p_fwdm >> 3) & 1) && ldw_v) pm[ldw_i] = 1'b0;                  // (forwarding: a reader may issue in the cycle the load data lands: cur[] has it)
     for (int k = 0; k < N; k++) if (e_v[k] & ~(((p_fwdm >> e_fc[k]) & 1) & (e_cnt[k] == 6'd0))) begin
       if (e_kind[k] == 2'd0) pm[e_idx[k]] = 1'b1;
       else if (e_kind[k] == 2'd1) pu = 1'b1;
     end
+    for (int k = 0; k < N; k++) if (e_v[k] & (e_cnt[k] > 6'd1) & (e_kind[k] == 2'd0)) pms[e_idx[k]] = 1'b1;
     for (int k = 0; k < N; k++) if (e_v[k] & e_kind[k] == 2'd2 & e_cnt[k] != 6'd0) tpn = tpn + 6'd1;
   end
   assign tpend = (tpn != 6'd0);
@@ -248,8 +253,12 @@ module sh4_fpu_wi #(
   logic        xb; logic [6:0] xb_cnt;
   logic        xv; logic xv_trv; logic [1:0] xv_gn, xv_gm; logic [4:0] xv_age;
   logic        ov_pass;
-  assign ov_pass = (p_ovpass != 0) & i_ov & xv & (xv_age <= 5'd8) &
-                   ~((i_phn[4] ^ fr) | (i_phn[3:2] == xv_gn) | (~xv_trv & (i_phn[3:2] == xv_gm)));
+  wire [4:0] ov_src = (i_fop == F_NEG || i_fop == F_ABS) ? i_phn : i_phm;
+  wire ov_quick = (p_ovall != 0) & xv & (xv_age <= 5'd18) & (i_cls == 3'd1) & ((i_fop == F_MOV) | (i_fop == F_NEG) | (i_fop == F_ABS) | (i_fop == F_ST) | (i_fop == F_LD) | (i_fop == F_LDI0) | (i_fop == F_LDI1)) &
+                  ~(i_wn & ((i_phn[4] ^ fr) | (i_phn[3:2] == xv_gn) | (~xv_trv & (i_phn[3:2] == xv_gm)))) &
+                  ~((i_rm | i_rn) & ~(ov_src[4] ^ fr) & (ov_src[3:2] == xv_gn));
+  assign ov_pass = ov_quick | ((p_ovpass != 0) & i_ov & xv & (xv_age <= 5'd8) &
+                   ~((i_phn[4] ^ fr) | (i_phn[3:2] == xv_gn) | (~xv_trv & (i_phn[3:2] == xv_gm))));
   logic [6:0] div_busy, dot_busy;                   // clocks until the divider / the dot unit take a new operation
   logic [47:0] cal;                                 // write port calendar: cal[k] = used k clocks from now
   logic        bg_iss_q;
@@ -261,7 +270,7 @@ module sh4_fpu_wi #(
     vm_need = 32'd0;
     if (i_isipr) vm_need = fvn_m | fvm_m;
     if (i_istrv) vm_need = fvn_m | xf_m;
-    hz_r = ((i_rn | i_wn) & pm[i_phn]) | (i_rm & pm[i_phm]) | (i_r0 & pm[i_ph0]);
+    hz_r = ((i_rn | i_wn) & pm[i_phn]) | (i_rm & ((p_stk != 0 && i_fop == F_ST) ? pms[i_phm] : pm[i_phm])) | (i_r0 & pm[i_ph0]);
     if (i_vec) hz_r = |(vm_need & pm);
     hz_u = (i_ru | i_wu) & pu;
     // loads in flight: the same checks through pm (pend_ld is in pm)
@@ -291,9 +300,9 @@ module sh4_fpu_wi #(
   always_comb begin
     q0 = rdp(i_ri[4:0]); q1 = rdp(i_ri[9:5]); q2 = rdp(i_ri[14:10]); q3 = rdp(i_ri[19:15]);
   end
-  logic [31:0] st_q;
-  always_ff @(posedge clk) st_q <= q0;
-  assign st_data = st_q;
+  logic [31:0] st_q; logic [4:0] st_ix;
+  always_ff @(posedge clk) begin st_q <= q0; st_ix <= i_phm; end
+  assign st_data = (p_stk != 0) ? (lw_v[st_ix] ? lw_d[st_ix] : fpr[st_ix]) : st_q;     // (p_stk: read in E, a result landing in this cycle forwarded)
 
   // the computation (clocked: once per issue)
   logic [2:0] al_age; logic [1:0] al_fc; logic [N-1:0] al_used; logic sca_s1, sca_s2; logic [4:0] sca_i, sca_i2; int sca_w, sca_w2;
@@ -303,7 +312,7 @@ module sh4_fpu_wi #(
     if (rst) begin
       fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01; fpul <= 32'd0;
       e_v <= '0; e_cnt_p <= '0; e_age_p <= '0;
-      pend_ld <= 32'd0; s1v <= 1'b0; s2v <= 1'b0; s3v <= 1'b0; ldw_v <= 1'b0;
+      pend_ld <= 32'd0; ld_age <= 64'd0; s1v <= 1'b0; s2v <= 1'b0; s3v <= 1'b0; ldw_v <= 1'b0;
       sca_s1 <= 1'b0; sca_s2 <= 1'b0; pu_l <= 1'b0; s1ul <= 1'b0; s2ul <= 1'b0; s3ul <= 1'b0; xb <= 1'b0; xb_cnt <= 7'd0; xv <= 1'b0; xv_age <= 5'd0; div_busy <= 7'd0; dot_busy <= 7'd0; cal <= 48'd0; bg_iss_q <= 1'b0;
       fpr_p <= '0;
     end else begin
@@ -327,7 +336,8 @@ module sh4_fpu_wi #(
       if (s1v & (kill | ~go)) pend_ld[s1i] <= 1'b0;
       if (s2v & kill) pend_ld[s2i] <= 1'b0;
       if (s3v & kill_rp) pend_ld[s3i] <= 1'b0;
-      if (i_fire && i_fop == F_LD && i_wn) begin pend_ld[i_phn] <= 1'b1; s1v <= 1'b1; s1i <= i_phn; end
+      for (int r = 0; r < 32; r++) if (pend_ld[r] && ld_age[2*r +: 2] != 2'd3) ld_age[2*r +: 2] <= ld_age[2*r +: 2] + 2'd1;
+      if (i_fire && i_fop == F_LD && i_wn) begin pend_ld[i_phn] <= 1'b1; s1v <= 1'b1; s1i <= i_phn; ld_age[2*i_phn +: 2] <= 2'd0; end
       // ---- calendar, unit occupancy, exclusive
       cal <= {1'b0, cal[47:1]};
       if (div_busy != 7'd0) div_busy <= div_busy - 7'd1;
