@@ -419,3 +419,40 @@ JSR attract mode, snapshots 5 / 9 / 13, 40 M clocks (8 - 9 pictures; `tools/jsr_
 
 (30 M-clock runs of `tools/max_games.sh`, the same base config: JSR 11.10 -> 11.99; ChuChu stage 1 (snap60) 19.99 -> 19.99; Sonic Adventure snap4 11.99 -> 13.32, snap6 11.99 -> 11.99; Sonic Adventure 2 snap54 8.56 -> 9.99 (the disc image of that run is the Sonic Adventure one: the snapshot reads no disc in the window).)
 Video memory, TA stream and registers of JSR snapshot 9 picture 1, ChuChu snap60 pictures 1 and 2, SA2 snap54 picture 1: **byte-identical** to the base build. BIOS boot (60 M clocks, `make bios`): the same last pc (8c1840e6), registers, INTC / TMU / Holly status and ISTNRM 000038, no video memory access in both (the sound CPU's fetch count differs by the timing only).
+
+## M.4 Closure (whole SoC, `NO_AUDIO`, the kept TA set, 100 MHz CPU, `tools/fps15max.env`): the structural timing fixes and the closing seed
+
+The package has the area of a build with the TA levers + 400 ALM (17.3 - 17.47 K of 18,480; 305 of 308 M10K, 61 of 66 DSP) and, as built first, closed in 0 of ~60 seeds: the worst paths were the issue stall's chain `FPU hazard (pend / ib0.u.fm -> hz) -> stall -> dq_load_nx -> fpc / dq_ir / bht address`, the operand cache's `ea_c -> conflict -> serve -> miss -> ms_a`, and the fetch-side decodes. Every fix below changes **no clock** (JSR cycle counts and the BIOS run are identical with and without; the checks of `tools/max_check.sh` and `tools/fp_stress.sh` pass with every macro):
+
+| macro | what | effect on the worst paths |
+|---|---|---|
+| `FPU_FWD_Q1` | the quick-landing prediction of `FPU_FWD` from a register set at issue and the issue stage's one-hots (`s1m / s2m`), not `go & the opcode's decode` and a decoder | `e.u.fop -> pend` gone |
+| `DC_CONF` | the operand cache's three conflict compares made a clock ahead in EX (against the registers MEM will use) | 5 of 10 ns of `ea_c -> ms_a` gone |
+| `FPC_SEL` | the fetch pc as one last-level select behind the late `dq_load_nx`; DQ's data registers (`dq_ir`, `dq_pc`) enabled by `dq_load_nx` alone | 3 LUT levels after `dq_load_nx` -> 1 |
+| `FPU_HZQ` | the FPU's register hazard of the issue register formed **a clock ahead** (the scoreboard of the next clock, the lookups as bit selects + compares of the write indices, candidates for 'the issue register stays' and 'the decode's entry is loaded' apart, `dec_take_nx` chooses; the register numbers of the new entry from the opcode's bits, only bit 0 from the decode) | the 32:1 selection leaves the stall chain; a simulation assertion checks that it never misses a hazard the in-clock lookup finds |
+| `DQ_PRE` | the sequence decode of DQ's opcode (`seq_of`, `seq_lastidx`) registered when DQ is loaded | `d_last` no longer 3 levels from `dq_ir` |
+| `IC_ACLS` | the instruction cache's address class of the request in flight as a register | `a_addr[31] -> a_cacheable -> response mux -> DQ_PRE's decode` gone |
+
+Rounds (`/tmp/f15x/fit`, 17 rounds, about 80 fits of 12 - 15 minutes, at most 5 whole-SoC fits at once; worst setup of the seeds): r1 merged only -0.05 .. -0.45; FPST_E added (second scoreboard vector) -0.34 .. -0.74; + `FPU_FWD_Q1` + `DC_CONF` -0.29 .. -0.76; + `FPC_SEL` (13 seeds) -0.07 .. -0.60; + `FPU_HZQ` -0.15 .. -0.75; + `DQ_PRE`, raw register numbers -0.06 .. -1.26; + `IC_ACLS` (r17): -0.13, -0.34, -0.18, -0.31, -0.28 and **seed 17606 closes**.
+
+**The closing seed: 17606**, 17,466 ALM (94.5 %), 305 M10K, 61 DSP, 21,685 registers. Setup / hold / minimum pulse per corner: slow 85 C +0.110 / +0.293 / +0.500, slow 0 C +0.029 / +0.282 / +0.500, fast 85 C +5.042 / +0.075 / +0.500, fast 0 C +5.583 / +0.010 / +0.500; worst of the 16 analyses **+0.010 ns**.
+CPU macros `FPUSHARE FPUOV PREF DIV4 D64K BTB IC_EF FSCHG_SPEC FPU_FWD FPU_FWD_Q1 FPST_E FDIV_ND DC_CONF FPC_SEL FPU_HZQ DQ_PRE IC_ACLS` (CPU netlist of `tools/cpu_vqm.sh`); SoC macros `NO_AUDIO=1 TA_SPILL PADS=4 PADS_SHARE PADS_PULL PADS_A TRIG_BIN TA_STREAM TA_BINOV TA_NOMIPK TA_EMDLY=3 TA_INTCV TA_MVSKIP` (no `CDDA`; `VMU` and four pads as shipped, nothing cut for area). Kit `~/pocket-kits/fps15-max-s17606-noaudio` (made by `tools/pocket_kit.sh`, **not on the SD**), the fit's output files, qsf, sta.log and the CPU netlist in `~/pocket-kits/fps15-max-s17606-fit`.
+
+## M.5 The measured ceiling, and what blocks 15 pictures a second
+
+Final package, whole-console simulation (`tools/max_bench.sh final40`, `tools/max_games.sh`): JSR 8-picture bench **11.15 -> 11.99 pictures/s** (all nine pictures at 5 V-blanks), snapshot 5 / 9 / 13 span of the 2nd picture 7.85 / 8.14 / 6.94 M clocks (the lean base 8.52 / 8.92 / 7.67; later pictures of snapshot 13 reach **6.77 M**), build CPI -9.8 %; ChuChu stage 1 19.99 (no change), Sonic Adventure snap4 11.99 -> 13.32, snap6 11.99, Sonic Adventure 2 snap54 8.56 -> 9.99; pictures of JSR snap9 / ChuChu snap60 / SA2 snap54 and the BIOS run identical to the base.
+**15 pictures a second needs a span under about 6.5 M clocks (4 V-blanks)**: snapshot 13 is 0.27 M (-4.3 % of its build CPI) short, snapshots 5 and 9 are 1.0 M (-14 %) and 1.3 M (-19 %) short. What is left (real-RTL gains are 0.3 - 1.0 of the what-if model's):
+
+| lever | gain (real / model) | area | state |
+|---|---|---|---|
+| `FPUSHARE` off (FLOAT / FTRC back on `sh4_fpu_misc`) | -1.1 % measured | +300 ALM | with `SDR_SB` the SoC is 18.0 K ALM (97.9 %): 0 of 3 seeds close (-0.49 .. -0.89) |
+| `SDR_SB` | -1.2 % measured | +170 ALM, a suspect of the 2026-12 hardware freeze | snapshot 13 6.77 -> 6.73 M: no V-blank changes |
+| FMA 9 -> 7 (unit started from the register read) | -1.7 % model | 0 | the FMA's R5 / R6 path and the late issue decision: not built |
+| FIPR / FTRV not exclusive (serial) | -1.9 % model | +150 ALM | not built: the loop's FIPR waits for the FTRV's result anyway (516 K of the build's 6.8 M clocks are 'an exclusive FP operation in flight', 156 K of them the vertex loop `0x8c235038`) |
+| FMUL / FADD fast paths | -0.9 % model | +150 ALM | not built (calendar, forwarding and `pend_st` predictions all shift) |
+| jump prediction (JSR / JMP last target, RTS stack) | -1.3 % model | +150 ALM | not built |
+| compare + branch fusion | -1.3 % model | +100 .. 150 ALM | not built |
+| dot unit (`FIPR_SER = 0`) | -3 .. -5 % | **+1,100 ALM** (18.5 K: does not fit; with VMU_OFF and one pad port 18.2 K, 0 of 4 close) | not affordable |
+| 2-wide front end + pairs | -3.8 % model | **+1,000 .. 1,500 ALM** | not affordable |
+
+All the unbuilt FPU / front-end levers together would be -5 .. -8 % of the model, about -3 % real: snapshot 13 only, at the area the SoC does not have. The vertex loop's dependent chain `FTRV (26) -> FIPR (23) -> FDIV -> FMAC` is the bound: only a dot unit shortens it.
