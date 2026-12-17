@@ -406,3 +406,16 @@ New macros of this branch (all default off, `tools/macros.sh`): `FPST_E` (an FP 
 | r3 | + FPST_E (pend_st version) FDIV_ND | 17,385 - 17,400 | 2 | -0.34 .. -0.74 | `ib0.u.fm -> fpc` (the second 32:1 selection), `e.u.fop -> pend` |
 | r5 | + hazard as a compare, `FPU_FWD_Q1`, `DC_CONF` | 17,345 - 17,398 | 4 | -0.29 .. -0.76 | `pend / ib0.u.fn -> hz -> stall -> fpc / dq_ir / bht rdaddr` (the FPU's hazard in the issue stall) |
 | r6 | r5's netlist + `SDR_SB` | 17,519 | 1 | -1.02 | |
+
+## M.3 Measured in the whole-console simulation (the package of `tools/max.def` without `FPC_SEL` / `DC_CONF` (timing only, same clocks); `NO_AUDIO`, TA set; `tools/max_bench.sh`, `tools/max_games.sh`)
+
+JSR attract mode, snapshots 5 / 9 / 13, 40 M clocks (8 - 9 pictures; `tools/jsr_bench.sh`):
+
+| config | pictures / s | V-blanks per picture (snap 5 / 9 / 13) | build CPI of the 2nd picture (snap 5 / 9 / 13) | span of the 2nd picture (M clocks) |
+|---|---|---|---|---|
+| lean CPU (`FPUSHARE FPUOV PREF DIV4`), the fps100-ta base | 11.15 (8 pictures) | 6 5 5 / 6 6 / 5 5 5 | 2.378 / 2.340 / 2.413 | 8.52 / 8.92 / 7.67 |
+| **max package** | **11.99** (9 pictures) | 5 5 5 / 5 5 5 / 5 5 5 | 2.146 / 2.118 / 2.179 (-9.8 %) | 7.85 / 8.14 / 6.94; the 4th picture of snapshot 13: **6.77** |
+| max + `SDR_SB` (SoC) | 11.99 | 5 5 5 each | 2.121 / 2.088 / 2.151 (-11 %) | 7.76 / 8.04 / 6.86; snapshot 13: **6.73** |
+
+(30 M-clock runs of `tools/max_games.sh`, the same base config: JSR 11.10 -> 11.99; ChuChu stage 1 (snap60) 19.99 -> 19.99; Sonic Adventure snap4 11.99 -> 13.32, snap6 11.99 -> 11.99; Sonic Adventure 2 snap54 8.56 -> 9.99 (the disc image of that run is the Sonic Adventure one: the snapshot reads no disc in the window).)
+Video memory, TA stream and registers of JSR snapshot 9 picture 1, ChuChu snap60 pictures 1 and 2, SA2 snap54 picture 1: **byte-identical** to the base build. BIOS boot (60 M clocks, `make bios`): the same last pc (8c1840e6), registers, INTC / TMU / Holly status and ISTNRM 000038, no video memory access in both (the sound CPU's fetch count differs by the timing only).
