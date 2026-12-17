@@ -354,8 +354,7 @@ module sh4_fpu #(
   logic        xb;                        // an exclusive operation has issued and is not done
   logic        hz_r, hz_u, hz_c, idle_all, x_fin;
 `ifdef FPU_FWD
-  logic [31:0] fwd_oh;                                   // the register that lands in this cycle (one-hot): no hazard
-  wire  [31:0] pend_h = pend & ~fwd_oh;
+  logic [31:0] pend_h;                                   // pend without it: a register of its own (next-state logic = pend's, the landing's one-hot ANDed in: one more input of the same LUT)
 `else
   wire  [31:0] pend_h = pend;
 `endif
@@ -477,7 +476,7 @@ module sh4_fpu #(
 `ifdef FPU_FWD
   // FPU_FWD: result forwarding (docs/fps15.md): a load / quick / pipelined result that lands in this cycle is what the issue stage reads for the register it writes, and the register is
   // not hazardous for the issue in this cycle: every dependent link of an FP chain is one clock shorter. The landing is known one clock ahead from tags that are registers (a
-  // pipelined result: the tag one stage before the end; a quick result: the operation in E; a load: the one issued two clocks ago, a hit): the one-hot of the register (fwd_oh), its
+  // pipelined result: the tag one stage before the end; a quick result: the operation in E; a load: the one issued two clocks ago, a hit): the one-hot of the register (pend_h), its
   // number and the source of the data are registers of their own, so the issue decision (hz) and the read bypass see flip-flops, not the write port's decode. A prediction that fails
   // (the quick operation or the load is flushed / replayed in this clock: kill) is harmless: the instruction that would have used it is flushed in the same clock.
   logic        fwd_v; logic [4:0] fwd_i; logic [1:0] fwd_s; logic [31:0] fwd_d;          // fwd_s: 0 load, 1 quick, 2 pipelined
@@ -489,14 +488,16 @@ module sh4_fpu #(
 `else
   wire         fn_p = ft_v[5] | (mt_v[2] & ~mt_f[2]);  wire [4:0] fn_pi = ft_v[5] ? ft_i[5] : mt_i[2];
 `endif
+  logic [31:0] fn_oh;
   always_comb begin
     fn_v = (s2l & ~kill) | fn_q | fn_p;
     fn_i = s2l ? s2i : fn_q ? phys(g_fn, fr) : fn_pi;
     fn_s = s2l ? 2'd0 : fn_q ? 2'd1 : 2'd2;
+    fn_oh = fn_v ? (32'd1 << fn_i) : 32'd0;
   end
   always_ff @(posedge clk) begin
     s1l <= i_tag & i_wn & (i_ws == 3'd1) & ~rst;  s2l <= s1l & ~(kill | ~go) & ~rst;
-    fwd_v <= fn_v & ~rst;  fwd_i <= fn_i;  fwd_s <= fn_s;  fwd_oh <= (fn_v & ~rst) ? (32'd1 << fn_i) : 32'd0;
+    fwd_v <= fn_v & ~rst;  fwd_i <= fn_i;  fwd_s <= fn_s;
   end
   assign fwd_d = (fwd_s == 2'd0) ? ldw_d : (fwd_s == 2'd1) ? qw_d : p_wd;
   always_comb for (int i = 0; i < 4; i++) qb[i] = (fwd_v && fwd_i == ra[i]) ? fwd_d : q[i];
@@ -577,6 +578,9 @@ module sh4_fpu #(
     if (rst) begin
       ser_q <= 1'b0; fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01;
       st <= S_IDLE; st_ds <= 1'b0; exc_v <= 1'b0; rd_act <= 1'b0; sq_sel <= 1'b0; rs2 <= 1'b0; bg_v <= 1'b0; ds_hold <= 1'b0; bg_iss_q <= 1'b0;
+`ifdef FPU_FWD
+      pend_h <= 32'd0;
+`endif
       pend <= 32'd0; pend_nz <= 1'b0; pend_u <= 1'b0; cal <= 9'd0; xb <= 1'b0; s1v <= 1'b0; s2v <= 1'b0; s3v <= 1'b0;
     end else begin
       st <= st_n; st_ds <= st_n == S_DS;
@@ -594,6 +598,9 @@ module sh4_fpu #(
       s1m <= i_wn ? (32'd1 << i_phn) : 32'd0;  s2m <= s1m;  s3m <= s2m;
       // (the background divide's write, late, only masks its register's bit: decoded from bg_wi, a register; the other writes share one decoder)
       pend <= p_hold | ({32{i_fire}} & p_set);
+`ifdef FPU_FWD
+      pend_h <= (p_hold | ({32{i_fire}} & p_set)) & ~fn_oh;      // (the registers that land in the next clock are no hazard then)
+`endif
       // (the issued entry: a same-clock clear of its own register cannot happen, its write lands 2 clocks or more later; clr_k takes only older ones)
       pend_nz <= (|pend) | (i_tag & i_wn);
 `ifdef FPUSHARE_FTRC
