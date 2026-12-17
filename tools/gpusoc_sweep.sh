@@ -59,6 +59,20 @@ cols = ' '.join('%s:%+.3f/%+.3f/%+.3f' % (c, g(c, 'setup'), g(c, 'hold'), g(c, '
 ok = worst is not None and worst >= 0 and len(blocks) == 4
 print('\t'.join([k, alm, m10, dsp, regs, cols, 'worst %s' % ('none' if worst is None else '%+.3f' % worst), 'CLOSED' if ok else 'no']))
 EOF
+  if [ -n "$KEEP_PATHS" ] && ! tail -1 $OUT/summary.tsv | grep -q CLOSED; then      # KEEP_PATHS=1: the worst setup paths of a seed that did not close (slow 85 C and 0 C, one per endpoint) -> $s/paths_85.txt, paths_0.txt
+    ( cd $d && cat > keep_paths.tcl <<TCL
+project_open dreamcast
+create_timing_netlist -model slow
+read_sdc
+update_timing_netlist
+report_timing -setup -npaths 60 -nworst 1 -detail summary -file $s/paths_85.txt
+set_operating_conditions -model slow -temperature 0 -voltage 1100
+update_timing_netlist
+report_timing -setup -npaths 60 -nworst 1 -detail summary -file $s/paths_0.txt
+delete_timing_netlist
+TCL
+      $QUARTUS_BIN/quartus_sta -t keep_paths.tcl > $s/paths.log 2>&1 )
+  fi
   if tail -1 $OUT/summary.tsv | grep -q CLOSED; then
     mkdir -p $KEEP/${tag}_s$k; cp -r $d/output_files $d/sta.log $d/fit.log $d/syn.log $d/dreamcast.qsf $d/dreamcast.sdc $KEEP/${tag}_s$k/ 2>/dev/null
     touch $OUT/CLOSED_$k

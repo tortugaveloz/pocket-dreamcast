@@ -475,14 +475,31 @@ module sh4_fpu #(
   assign p_wd = p_fv ? fma_res : ms_res;
   assign p_fl = p_fv ? fma_fl : ms_fl;
 `ifdef FPU_FWD
-  // FPU_FWD: result forwarding (docs/fps15.md): a load / quick / pipelined result that lands in this cycle (the write data, from registered state only) is what the issue stage
-  // reads for the register it writes, and the register is not hazardous for the issue in this cycle: every dependent link of an FP chain is one clock shorter
-  logic        fwd_v; logic [4:0] fwd_i; logic [31:0] fwd_d;
-  assign fwd_v = ldw_v | qw_v | p_wr;
-  assign fwd_i = ldw_v ? ldw_i : qw_v ? qw_i : p_wi;
-  assign fwd_d = ldw_v ? ldw_d : qw_v ? qw_d : p_wd;
+  // FPU_FWD: result forwarding (docs/fps15.md): a load / quick / pipelined result that lands in this cycle is what the issue stage reads for the register it writes, and the register is
+  // not hazardous for the issue in this cycle: every dependent link of an FP chain is one clock shorter. The landing is known one clock ahead from tags that are registers (a
+  // pipelined result: the tag one stage before the end; a quick result: the operation in E; a load: the one issued two clocks ago, a hit): the one-hot of the register (fwd_oh), its
+  // number and the source of the data are registers of their own, so the issue decision (hz) and the read bypass see flip-flops, not the write port's decode. A prediction that fails
+  // (the quick operation or the load is flushed / replayed in this clock: kill) is harmless: the instruction that would have used it is flushed in the same clock.
+  logic        fwd_v; logic [4:0] fwd_i; logic [1:0] fwd_s; logic [31:0] fwd_d;          // fwd_s: 0 load, 1 quick, 2 pipelined
+  logic        s1l, s2l;                                                                   // a load issued 1 / 2 clocks ago
+  logic        fn_v; logic [4:0] fn_i; logic [1:0] fn_s;                                   // the landing of the next clock
+  wire         fn_q = g_qw;                                                                // (a quick result with a destination FPR: FMOV FNEG FABS FLDI FSTS; not FLDS)
+`ifdef FPUSHARE_FTRC
+  wire         fn_p = ft_v[5] & ~ft_f[5];  wire [4:0] fn_pi = ft_i[5];
+`else
+  wire         fn_p = ft_v[5] | (mt_v[2] & ~mt_f[2]);  wire [4:0] fn_pi = ft_v[5] ? ft_i[5] : mt_i[2];
+`endif
+  always_comb begin
+    fn_v = (s2l & ~kill) | fn_q | fn_p;
+    fn_i = s2l ? s2i : fn_q ? phys(g_fn, fr) : fn_pi;
+    fn_s = s2l ? 2'd0 : fn_q ? 2'd1 : 2'd2;
+  end
+  always_ff @(posedge clk) begin
+    s1l <= i_tag & i_wn & (i_ws == 3'd1) & ~rst;  s2l <= s1l & ~(kill | ~go) & ~rst;
+    fwd_v <= fn_v & ~rst;  fwd_i <= fn_i;  fwd_s <= fn_s;  fwd_oh <= (fn_v & ~rst) ? (32'd1 << fn_i) : 32'd0;
+  end
+  assign fwd_d = (fwd_s == 2'd0) ? ldw_d : (fwd_s == 2'd1) ? qw_d : p_wd;
   always_comb for (int i = 0; i < 4; i++) qb[i] = (fwd_v && fwd_i == ra[i]) ? fwd_d : q[i];
-  always_comb fwd_oh = fwd_v ? (32'd1 << fwd_i) : 32'd0;
 `else
   always_comb for (int i = 0; i < 4; i++) qb[i] = q[i];
 `endif
