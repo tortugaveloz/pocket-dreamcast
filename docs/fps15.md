@@ -92,3 +92,26 @@ Exclusive results (FIPR, FTRV, FDIV, FSCA) and FPUL are not forwarded (the seque
 * **Exactness**: 400 random FP programs (mixes `q`, `p`, `v` and the plain one: 100 seeds each) identical to the build without the macro, byte for byte (`tools/diff_fp.sh`), the FP directed tests and `tests/asm` as before, `tools/regress.sh quick` with `FIPR_SER=1` PASS (with the `fsf / fsm` fix of section 0).
 * **Gain** (JSR, real RTL, snapshots 5 / 9 / 13, 22 M clocks): build CPI 2.381 / 2.345 / 2.414 -> 2.310 / 2.272 / 2.344 (-3.0 %); span of the 2nd picture 8.51 / 8.92 / 7.66 -> 8.31 / 8.65 / 7.47 M (-0.20 / -0.27 / -0.19); the vertex loop `0x8c235026` as a program on the core alone (`/tmp`, the 26 words
   of the loop, ideal memory): 104.5 -> 102.5 clocks a vertex (the measured median of the console's run: 104).
+
+### 6. The vertex-transform loop (`0x8c235026..0x8c235079`, 31 instructions a vertex)
+
+The 26 words of the loop as a program on the core alone (ideal memory; `FIPR_SER = 1`, the lean CPU; the console's measured median is 104 clocks a vertex):
+
+| FPU | clocks a vertex |
+|---|---|
+| real FPU | 104.5 |
+| real FPU + `FPU_FWD` | 102.5 |
+| what-if: the current table | 101.5 |
+| + forwarding / + store data in E / + FMA 7 | 99.5 / 98.5 / 98.0 |
+| + FIPR / FTRV serial, not exclusive | 85.0 |
+| + FIPR / FTRV on a dot unit (12 / 15), not exclusive | 65.0 |
+| the real SH-4's table | 54.5 |
+
+The chain is `ftrv` (26) -> `fdiv` -> `fmac`: only a dot unit that does not hold the FPU brings the loop to 60 - 70 clocks (the vertex loop is 5.4 K iterations = 0.56 M clocks of a picture: 6.6 %, so 30 clocks a vertex are 0.16 M of the span, 2 %).
+
+### 7. Arguments of the table's rows (`tools/fps15_run.sh <tag> "<args>"`, build `build_wi8`)
+
+`b0` none; `b11` `+wi_fwdm=11`; `bs1` `+wi_stk=1`; `bs11` both; `r_fma7` `+wi_fma=7 +wi_flt=7 +wi_mul=7 +wi_add=7`; `r_flt5` `+wi_flt=5`; `r_nxS` `+wi_xipr=0 +wi_xtrv=0 +wi_ipr_occ=13 +wi_trv_occ=16`;
+`r_nxD` `+wi_xipr=0 +wi_xtrv=0 +wi_ipr=12 +wi_trv=15 +wi_ipr_occ=1 +wi_trv_occ=4`; `c2` = `+wi_fwdm=11 +wi_stk=1 +wi_fma=8 +wi_flt=8 +wi_mul=8 +wi_add=8` (8 + forwarding = 7); `c3` = `c2` + `r_nxS`'s;
+`c4` = `c2` + `r_nxD`'s; `r_c6` = `c3` + `+wi_xdiv=0 +wi_xfpul=0`; `c5` = `c3` with `+wi_mul=6`; `r_real` = `+wi_fma=3 +wi_flt=3 +wi_mul=3 +wi_add=3 +wi_q=2 +wi_ipr=5 +wi_trv=7 +wi_div=12 +wi_sqrt=11 +wi_srra=12 +wi_misc=5 +wi_cmp=2 +wi_divocc=10 +wi_wp1=0 +wi_xipr=0
++wi_xtrv=0 +wi_xdiv=0 +wi_xfpul=0 +wi_xmisc=0 +wi_xpr=0 +wi_ipr_occ=1 +wi_trv_occ=4`; `r_ideal` all of them 2 (`+wi_divocc=1 +wi_ipr_occ=1 +wi_trv_occ=1`), `r_idealF` the same with `+wi_fwd=1`.
