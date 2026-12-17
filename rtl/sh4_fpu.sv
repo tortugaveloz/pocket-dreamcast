@@ -67,7 +67,7 @@ module sh4_fpu #(
 `ifdef FPU_HZQ
   // FPU_HZQ: the register hazard of the issue register is formed a clock ahead (the scoreboard of the next clock against the fields the issue register will hold): n_* = the entry the decode hands over
   // (n_take: it is loaded now), else the issue register's own fields hold
-  input  logic        n_take, n_rn, n_rm, n_r0, n_wn,
+  input  logic        n_take, i_v, n_rn, n_rm, n_r0, n_wn,    // i_v: the issue register holds an instruction (the decode hands over a new one only when it issues: n_take & i_v)
   input  logic [4:0]  n_fn, n_fm,
 `endif
   input  logic [2:0]  i_ws,
@@ -498,7 +498,7 @@ module sh4_fpu #(
   function automatic logic [4:0] phys_n(input logic [4:0] f, input logic frb); phys_n = {f[4] ^ frb, f[3:0]}; endfunction
   wire [4:0]  h_pn = phys_n(i_fn, fr_nx), h_pm = phys_n(i_fm, fr_nx), h_p0 = phys_n(5'd0, fr_nx);          // the issue register's fields if it stays
   wire [4:0]  w_pn = phys_n(n_fn, fr_nx), w_pm = phys_n(n_fm, fr_nx);                                     // the decode's entry if it is loaded (R0: h_p0)
-  wire        o_set = i_fire & (i_isq | i_isp | i_isb) & i_wn;                                            // the issue register issues now: its destination is in the scoreboard of the next clock (the new entry may read it)
+  wire        o_set = n_take & i_v & (i_isq | i_isp | i_isb) & i_wn;                                            // the issue register issues now: its destination is in the scoreboard of the next clock (the new entry may read it)
   wire [4:0]  o_dst = i_phn;
   always_ff @(posedge clk) begin
     hzq_n <= ~rst & (n_take ? ((n_rn | n_wn) & (p_hold0[w_pn] | (o_set & (w_pn == o_dst)))) : ((i_rn | i_wn) & p_hold0[h_pn]));

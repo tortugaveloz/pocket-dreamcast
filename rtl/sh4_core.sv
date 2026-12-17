@@ -753,7 +753,7 @@ module sh4_core
                .i_st(ib0.frf[0]),
 `endif
 `ifdef FPU_HZQ
-               .n_take(dec_take), .n_rn(d_ent.f_rn), .n_rm(d_ent.f_rm), .n_r0(d_ent.f_r0), .n_wn(d_ent.f_wn), .n_fn(d_ent.u.fn), .n_fm(d_ent.u.fm),
+               .n_take(dec_take), .i_v(ib0.v), .n_rn(d_ent.f_rn), .n_rm(d_ent.f_rm), .n_r0(d_ent.f_r0), .n_wn(d_ent.f_wn), .n_fn(d_ent.u.fn), .n_fm(d_ent.u.fm),
 `endif
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(`FPG(iss & ~ib0_ex)), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(`FPL(fpu_ld_v)), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
