@@ -201,4 +201,23 @@ BIOS boot simulation (`make bios`, 60 M clocks, base and the four macros): the s
 | D64K alone, seed 15201 | 17,046 | 303 | -0.032 (slow85) / -0.181 (slow0): the worst path `ms_a -> bank compare -> tag RAM write enable` |
 | BTB alone, seed 15202 | 17,073 | 269 | -0.164: `dstep -> d_last -> dq_load_nx -> ld_jp -> the target FIFO's enables` |
 | all four, seeds 15101 - 15104 (first version) | 17,225 - 17,258 | 305 | -0.56 / -0.71 / -0.89 / -0.30: 0 of 4 |
-| all four after the two path fixes (ring pointer for the FIFO, registered one-hot bank, sweep writes all banks), seeds 15111 - 15114 | see below | | |
+| all four after the two path fixes (ring pointer for the FIFO, registered one-hot bank, sweep writes all banks), seeds 15111 - 15114, 15131 - 15138 (six ran) | 17,202 - 17,261 | 305 | -0.21 .. -0.71: 0 of 10; the failing paths were all `tag bank read -> hit -> another bank's write enable` (the OCBI's `ocbi_commit && st_hit`) |
+| + OCBI invalidates its index without the hit (`ocbi_ih`, D64K only: an unmatched line invalidated is a refetch), seeds 15141 - 15144, 15151 - 15158 | 17,213 - 17,280 | 305 | **1 of 12 closes: seed 15154, 17,238 ALM, setup +0.032 (slow85) / +0.040 (slow0), hold +0.004 (fast0)**; the others -0.11 .. -0.45 |
+
+The kept closing fit: `/tmp/f15i/keep/a5_s15154` (rbf, sta.log; not installed anywhere). The CPU netlist of that fit: `/tmp/f15i/cv_a3/out/sh4_cpu.vqm` (macros `FPUSHARE FPUOV PREF DIV4 D64K BTB IC_EF FSCHG_SPEC` on `tools/cpu_vqm.sh`; SoC macros `tools/fps100ta.env`).
+The closing rate (1 of 12 here, 4 of 10 for the lean build, 7 of 32 for the shipping one) is low because the whole SoC is at 93 % of the ALMs (17,238 of 18,480) and the issue stage is the worst class: more seeds are needed to
+install this build, and the FPU agent's area comes on top (the budget for both agents together is about 1,550 ALM over the lean build's 16,762; this build uses 17,238 - 16,950 = about +290 over the fps100ta fit, the FPU agent's +ALMs are not in it).
+
+### 5.4 What is left (integer side), what it would cost
+
+| item | est. gain (CPI) | est. area | why not built here |
+|---|---|---|---|
+| jump prediction (JSR / JMP last target, RTS return stack) | -1.3 % (-0.10 M) | +150 ALM | the predicted target has to travel to EX for the check (the FIFO pops before), RTS needs a speculative return stack |
+| compare + branch fusion (`cmp/xx; bt/bf`: 96 K + 13 K adjacent, FCMP 63 K) | -1.3 % (issue slot only) | +100 .. 150 ALM | the branch halfword must be consumed with the compare (peek + target adder), timing of the redirect path |
+| DQ bypass (first halfword after a redirect decoded straight from the response, one clock less per redirect restart: ~150 K restarts a build, up to -2 %) | -2 % | +60 ALM | the cache RAM's output -> decode -> ib0 in one clock does not fit 100 MHz |
+| 2-wide front end + pairs (plain LS + ALU / MT 149 K, delayed branch + ALU slot 111 K) | -3.8 % | +1,000 .. 1,500 ALM | see 5.1: with one decoded instruction a clock into ib0 a pair gains nothing |
+| FP start behind a load (`h_mf & e_ld`, 83 K clocks) | -1.1 % | 0 | needs a replay-safe FPU start (fps15-fpu agent) |
+| better direction prediction (2-bit, bigger, tagged): measured no gain from hysteresis / 512-2048 entries | ~0 | | the mispredicted branches are data dependent |
+
+Sum of everything that could still be built on this side: about **-5 .. -8 % CPI** for +1,300 .. 1,800 ALM; with the built -5.2 % that is -10 .. -13 %, **at the very top of what the 4-V-blank target asks of the integer side (-10 .. -13 %)**, at a cost the area budget does not have (the budget of both agents is ~1,550 ALM).
+
