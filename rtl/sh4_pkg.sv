@@ -298,6 +298,7 @@ package sh4_pkg;
     uop_t        u;
     logic [4:0]  pa, pb, pr, pw0, pw1;     // physical registers (bank resolved at decode)
     logic        pred;      // branch predicted taken
+    logic        bf, bs;    // ... by the fetch unit's BTB (it followed the branch to its target); the entry was strong
     logic        sq;        // inside a multi-micro-op instruction
     logic [2:0]  sqstep;
     logic        sqlast;
@@ -313,6 +314,7 @@ package sh4_pkg;
     logic        exc;
     logic [4:0]  ecode;          // ecode_c: the exception code with its constant bits dropped
     logic        pred;
+    logic        bf, bs;         // ... by the BTB (the entry's strength)
     logic [4:0]  pw0, pw1;
     logic [2:0]  sqs;            // index of the micro-op within its instruction
     logic [11:0] cwm;            // control registers the micro-op writes

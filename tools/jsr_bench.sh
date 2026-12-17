@@ -8,6 +8,7 @@
 #                 TAG=base              the build directory sim/soc/build_jsr_<TAG> and the logs in $OUT
 #                 OUT=/tmp/jsr_<TAG>    logs (<OUT>/snap<N>.log)
 #                 IDLE=8c227a,8c227b,8c225b   256-byte blocks of the game's wait loops (their clocks are left out of the issue-slot / front-end accounting)
+#                 CF="-CFLAGS -DWI_FPUFAST"   extra C++ flags of the testbench build; TBARGS="+gotick=1"   extra testbench arguments
 #                 PROF="+prof=/path"    per-block clock profile (10 times slower: only for one snapshot at a time)
 #   Runs: one process a snapshot, all at once (about 60 K clocks a second each when the machine is idle: 50 M clocks = 15 minutes).
 #   Needs the capture directory $JSR (default ~/dc-capture/jsr: stubs t<N>.rom/.flash made by tools/snap_stub.py with SKIP_ADST=1 from the Flycast snapshots of
@@ -19,10 +20,10 @@ SNAPDIR=${SNAPDIR:-$HOME/dc-capture/gfly/jsr1}
 # the Pocket core as released (no macro: docs/macros.md); DEFS adds some
 D=""
 B=build_jsr_$TAG
-make snap SB=$B SNAPDEF="$D $DEFS" > /tmp/jsr_build_$TAG.log 2>&1 || { tail -5 /tmp/jsr_build_$TAG.log; exit 1; }
+make snap SB=$B SNAPDEF="$D $DEFS" SNAPCF="$CF" > /tmp/jsr_build_$TAG.log 2>&1 || { tail -5 /tmp/jsr_build_$TAG.log; exit 1; }
 mkdir -p $OUT
 for n in $SNAPS; do
-  ./$B/Vsnap_top $SNAPDIR/snap$n $JSR/t$n.rom +flash=$JSR/t$n.flash +disc=$JSR/jsr.dcimg +cycles=$CYCLES +every=10000000 +idle=${IDLE:-0} $PROF > $OUT/snap$n.log 2>&1 &
+  ./$B/Vsnap_top $SNAPDIR/snap$n $JSR/t$n.rom +flash=$JSR/t$n.flash +disc=$JSR/jsr.dcimg +cycles=$CYCLES +every=10000000 +idle=${IDLE:-0} $PROF ${TBARGS//@N/$n} > $OUT/snap$n.log 2>&1 &
 done
 wait
 python3 ../../tools/jsr_report.py $(for n in $SNAPS; do echo $OUT/snap$n.log; done)

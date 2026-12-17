@@ -1,7 +1,7 @@
 #!/bin/bash
 # gpusoc_sweep.sh <tag> <maxjobs> <seed>... : the release fit (tools/nightly.env: macros, QSF_LINES, router options of tools/pocket_batch.sh, the CPU as the mapped
 #   netlist $CPU_VQM of tools/cpu_vqm.sh) of many seeds, at most <maxjobs> at once of this script's own, and fewer when the machine is full:
-#   the machine's cap is 10 distinct Quartus fits (work areas counted by the cwd of the quartus_* processes, not the processes), a launch also waits
+#   the machine's cap is MACHINE_FITS_MAX (default 8, the user's rule of 2026-12-16; was 10) distinct Quartus fits (work areas counted by the cwd of the quartus_* processes, not the processes), a launch also waits
 #   for free memory (MEM_MIN_GB, default 7 of "available") and disk (DISK_MIN_GB, default 45 free on $DC_SCRATCH).
 #   Per seed it appends a line to $OUT/summary.tsv:  seed ALM M10K DSP regs | setup hold pulse of the four corners (slow85 slow0 fast85 fast0) | worst of the 16 analyses | CLOSED / no
 #   A seed that closes keeps its output_files (rbf, sof, reports), logs and qsf in $KEEP/<tag>_s<seed>; every seed keeps sta.log, fit.summary, the reports' summaries in $OUT/seeds/s<seed>;
@@ -85,7 +85,7 @@ for k in "$@"; do
     [ -e $OUT/STOP ] && break 2
     mj=$(my_jobs); mf=$(machine_fits)
     avail=$(free -g | awk '/^Mem:/{print $7}'); disk=$(df -BG --output=avail $DC_SCRATCH | tail -1 | tr -dc 0-9)
-    if [ $mj -lt $maxj ] && [ $mf -lt 10 ] && [ $avail -ge $MEM_MIN_GB ] && [ $disk -ge $DISK_MIN_GB ]; then break; fi
+    if [ $mj -lt $maxj ] && [ $mf -lt ${MACHINE_FITS_MAX:-8} ] && [ $avail -ge $MEM_MIN_GB ] && [ $disk -ge $DISK_MIN_GB ]; then break; fi
     sleep 60
   done
   echo "$(date +%H:%M) launch s$k (mine $mj, machine $mf, avail ${avail}G, disk ${disk}G)" >> $OUT/log.txt

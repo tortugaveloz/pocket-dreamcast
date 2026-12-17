@@ -31,7 +31,10 @@ module sh4_core
   parameter bit FPU = 1'b1,         // 0: no FPU (all FPU instructions are illegal): for the area breakdown
   parameter bit FIPR_SER = 1'b0,    // 1: FIPR / FTRV run serially on the FMA unit (no dot-product unit)
   parameter bit BE = 1'b0,          // 1: big-endian mode built (selected by the big_endian pin); 0: little endian only
-  parameter int HXL = 10            // if_hx: the fetch address's bits HXL+4..HXL XOR bits HXL+9..HXL+5 (the hashed I-cache index's top five bits)
+  parameter int HXL = 10,           // if_hx: the fetch address's bits HXL+4..HXL XOR bits HXL+9..HXL+5 (the hashed I-cache index's top five bits)
+  parameter bit BTBE = 1'b0,        // BTB (docs/fps15.md): a branch target buffer in the fetch unit (taken PC-relative branches cost no fetch bubble)
+  parameter int BTB_IB = 7,         // ... 2^BTB_IB entries, indexed by the 64-bit window's address
+  parameter int TGW = 3             // width of the fetch tag (3: {0, offset}; BTBE: {hit, branch position, delay slot, offset})
 ) (
   input  logic        clk,
   input  logic        rst_n,
@@ -42,11 +45,12 @@ module sh4_core
   output logic        if_req,
   output logic [31:0] if_addr,
   output logic [4:0]  if_hx,                 // hx(if_addr), from each candidate before the select (sh4_icache IHASH: not behind the address select)
-  output logic [2:0]  if_tag,
+  output logic [TGW-1:0] if_tag,
   input  logic        if_ready,
   input  logic        if_rvalid,
   input  logic [63:0] if_rdata,
-  input  logic [2:0]  if_rtag,
+  input  logic [TGW-1:0] if_rtag,
+  input  logic        btb_inv,                 // the instruction cache is invalidated: the branch target buffer is too
 
   // data port: request in EX (virtual address), data and miss flag in MEM
   output logic        dr_req,         // any load / store / maintenance access in EX (the cache reads its tags now)
@@ -115,8 +119,14 @@ module sh4_core
     cr_wmask = mk;
   endfunction
   function automatic logic srw_of(input uop_t u);
+`ifdef FSCHG_SPEC
+    // FSCHG_SPEC: FSCHG is not a writer the decode waits for: the decode toggles its own copy of SZ (fp_sz_d) as it goes (docs/fps15.md)
+    srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
+           | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG));
+`else
     srw_of = (u.crw && u.cr == CR_SR) | u.clrs | u.sets | (u.br && u.bk == B_RTE) | u.sleep
            | (u.crw && u.cr == CR_FPSCR) | (u.fp && (u.fop == F_RCHG || u.fop == F_SCHG));
+`endif
   endfunction
   function automatic logic [2:0] mk_frf(input uop_t uu, input logic pr);
     logic dbl;
@@ -173,6 +183,16 @@ module sh4_core
   logic [2:0]  f_infl, f_stale, f_infl_n;
   logic [15:0] q_h  [FQ];
   logic        q_pz [FQ];
+  logic        q_bf [FQ], q_jp [FQ];      // BTB: the halfword is a branch that the fetch followed to its target; the last halfword before the fetch's jump
+  logic        dq_bf, dq_bs, q_bs [FQ];                     // ... the halfword in DQ is such a branch (it needs no prediction of DEC's)
+  logic [64-BTB_IB:0] bt_rq;
+  logic        bt_stab, bt_we, bt_swp, bt_push, bt_pop, bt_use, bt_ent_hit;
+  logic [BTB_IB-1:0] bt_wa_m, bt_sw;  logic [64-BTB_IB:0] bt_wd_m;
+  logic        bt_wi, bt_wn;  logic [BTB_IB-1:0] bt_wa;  logic [64-BTB_IB:0] bt_wd;
+  logic [31:0] bt_t0, bt_t1;  logic [1:0] bt_n;  logic bt_wp, bt_rp;
+  wire  [31:0] bt_head = bt_rp ? bt_t1 : bt_t0;
+  logic        bt_sp_v;  logic [31:1] bt_sp_t;       // a delayed branch in the last halfword of a window was followed: its slot is the next window's first halfword, then the target
+  logic        bt_p3, bt_hop;                      // the request follows an entry whose delayed branch is in the window's last halfword; the request hops to the target
   logic [QB-1:0] qh, qt;
   logic [QB:0]   qc;
   logic [31:0] fpc;                       // address of the queue's head entry
@@ -300,6 +320,9 @@ module sh4_core
     d_ent.ill = dp.ill | (dec_ds & dp.noslot) | (~FPU & dp.fpu); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
     // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
     d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && ((d_ir[7] && !(&d_ir[6:1])) || (bht_d && !dp.dly))));
+    d_ent.bs   = BTBE & dq_bs;
+    d_ent.bf   = BTBE & dq_bf;                              // the fetch followed this branch to its target (BTB): predicted taken, and nothing to redirect
+    if (BTBE & dq_bf) d_ent.pred = 1'b1;
     d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_last;
     d_ent.crm = crm_of(d_ir, dstep);           // flat from the opcode (= cr_rmask of the micro-op)
     d_ent.h_shd = (d_ir[15:12] == 4'h4) && (d_ir[3:1] == 3'b110) && (dstep != '0);   // SHAD / SHLD, flat from the opcode (= the micro-op's test, which is the second micro-op's only: the first is A_SHPRE): one level, not the decoder's output
@@ -446,7 +469,7 @@ module sh4_core
     e_n = '0;
     e_n.v = iss;
     e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ecode_c(ib0_ecode); e_n.pred = ib0.pred | jp_iss;
-    e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop);
+    e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop); e_n.bf = ib0.bf; e_n.bs = ib0.bs;
     e_n.ef = {u.fop == F_CMPEQ || u.fop == F_CMPGT, u.fp, u.fe | u.fpl, u.wr1, u.is_ld, u.mulk != MU_NONE, u.br && u.bk == B_RTE, srw_of(u)};
     e_n.ef[7:4] = e_n.ef[7:4] & {4{~ib0_ex}};
     e_n.fcl = (ib0.fc == 3'd2) ? (fpu_pser ? 2'd0 : 2'd2) : (ib0.fc == 3'd1) ? 2'd1 : 2'd0;
@@ -679,19 +702,53 @@ module sh4_core
   logic [31:0] ld_val;
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
   logic [87:0] fpu_xf;
+  logic        fpu_t_we_f, fpu_t_val_f;
+`ifdef WI_FPUFAST
+  logic        fpu_qsc;
+`endif
+`ifdef WI_FPUFAST
+  // FCMP's T write is a one-tick pulse of the fast clock: held until the core's next edge
+  logic tw_s, tv_s;
+  always_ff @(posedge fclk) if (ft0) tw_s <= 1'b0; else if (fpu_t_we_f) begin tw_s <= 1'b1; tv_s <= fpu_t_val_f; end
+  assign fpu_t_we  = fpu_t_we_f | tw_s;
+  assign fpu_t_val = fpu_t_we_f ? fpu_t_val_f : tv_s;
+`else
+  assign fpu_t_we = fpu_t_we_f; assign fpu_t_val = fpu_t_val_f;
+`endif
+`ifdef WI_FPUFAST
+  // what-if (docs/fps15.md): the FPU runs on a clock the testbench ticks N times per core clock (the first tick together with the core's edge): every latency inside the FPU
+  // is below one core clock; the one-shot inputs reach it in the first tick only. Simulation only.
+  logic fclk, ft0, ftl, ftg;                // ftg: the tick of the one-shot 'go' (the first tick, or the first of the low phase)                    // ft0: the first tick (the core's edge); ftl: the tick before the last (the MEM stage's loads / FPUL / FPSCR writes land when every operation of the clock is done)
+  `define FPU_CLK fclk
+  `define FPG(x) ((x) & ft0)
+  `define FPL(x) ((x) & ftl)
+  `define FPGO(x) ((x) & ftg)
+`else
+  `define FPU_CLK clk
+  `define FPG(x) (x)
+  `define FPL(x) (x)
+  `define FPGO(x) (x)
+`endif
   generate if (FPU) begin : g_fpu
 `ifdef WI_FPU
     sh4_fpu_wi #(.FIPR_SER(FIPR_SER)) fpu (.i_fop(ib0.u.fop), .i_v(ib0.v & ~blk & ~rp_wait & ~x_busy), .clk(clk), .rst(rst_any), .flush(x_start | rp_v),
 `else
-    sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(clk), .rst(rst_any), .flush(x_start | rp_v),
+    sh4_fpu #(.FIPR_SER(FIPR_SER)) fpu (.clk(`FPU_CLK), .rst(rst_any), .flush(x_start | rp_v),
+`ifdef WI_FPUFAST
+               .ftick0(ft0), .go_lv(fp_go),
 `endif
-               .go(fp_go), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(fpu_pser),
+`endif
+               .go(`FPGO(fp_go)), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(fpu_pser),
                .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
-               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(iss & ~ib0_ex), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
-               .st_data(fpu_st_data), .ld_v(fpu_ld_v), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
-               .fpul_wr(fpul_wr), .fpscr_wr(fpscr_wr), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
-               .busy(fpu_busy), .tpend(fpu_tpend), .t_we(fpu_t_we), .t_val(fpu_t_val), .ser_needed(fpu_ser),
-               .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(fpu_exc_ack), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
+               .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(`FPG(iss & ~ib0_ex)), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
+               .st_data(fpu_st_data), .ld_v(`FPL(fpu_ld_v)), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
+               .fpul_wr(`FPL(fpul_wr)), .fpscr_wr(`FPL(fpscr_wr)), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),
+               .busy(fpu_busy),
+`ifdef WI_FPUFAST
+               .qsc(fpu_qsc),
+`endif
+               .tpend(fpu_tpend), .t_we(fpu_t_we_f), .t_val(fpu_t_val_f), .ser_needed(fpu_ser),
+               .exc_v(fpu_exc_v), .exc_pc(fpu_exc_pc), .exc_ack(`FPG(fpu_exc_ack)), .dbg_f(fpu_dbg), .dbg_xf(fpu_xf));
 `ifdef WI_SHADOW
     // the what-if FPU as a checker: it sees the issue stream of the real FPU (its own hazard output is ignored) and computes every result at once;
     // every write of the real FPU into an FPR / FPUL is compared with it (docs/fps15.md)
@@ -745,7 +802,7 @@ module sh4_core
 `endif
   end else begin : g_nofpu
     assign fpu_dbg = 11'd0; assign fpu_xf = 88'd0; assign fpu_st_data = 32'd0; assign fpul_o = 32'd0; assign fpscr_o = 32'd0; assign fpu_busy = 1'b0; assign fpu_tpend = 1'b0; assign fpu_hz = 1'b0; assign fpu_pser = 1'b0; assign fpu_dbg_hz = 4'd0;
-    assign fpu_t_we = 1'b0; assign fpu_t_val = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
+    assign fpu_t_we_f = 1'b0; assign fpu_t_val_f = 1'b0; assign fpu_ser = 1'b0; assign fpu_exc_v = 1'b0; assign fpu_exc_pc = 32'd0;
   end endgenerate
   assign fp_sz = fpscr_o[20];
 
@@ -998,19 +1055,63 @@ module sh4_core
 `ifdef VERILATOR
   always_ff @(posedge clk) if (rst_n && if_hx != hx(if_addr)) $error("sh4_core: if_hx disagrees with if_addr");
 `endif
-  assign if_tag    = fe_fast_a ? {1'b0, tgt_f[2:1]} : {1'b0, f_off};
+  // ---------------------------------------------------------------- branch target buffer (BTBE, docs/fps15.md)
+  // An entry per 64-bit window (the index: the window's address bits): the taken PC-relative branch last seen in it (BRA BSR BT BF, BT/S BF/S; a branch with a delay slot
+  // only when the slot is in the same window), its position, its target. A fetch request for a window with an entry whose branch lies at or after the request's offset
+  // follows it: the response keeps the halfwords up to the branch (and its slot), the next request is the target's window, and DEC does not redirect (the branch
+  // arrives flagged). The lookup is made in the clock after a request is taken (the cache takes one request in two clocks) from the registered fa, and is valid while fa
+  // has not changed. EX writes the entry (a clock late) when a PC-relative branch is taken, and clears it when a flagged conditional branch is not taken. Entries
+  // are not looked at against the code (the instruction cache's coherence applies: they go with an instruction cache invalidation).
+  generate if (BTBE) begin : g_btb
+    sh4_sdp #(.AW(BTB_IB), .DW(65 - BTB_IB)) bt_ram (.clk, .ra(fa[BTB_IB-1:0]), .rq(bt_rq), .we(bt_we), .be(8'hFF), .wa(bt_wa_m), .wd(bt_wd_m));
+  end else begin : g_nobtb
+    assign bt_rq = '0;
+  end endgenerate
+  assign bt_we   = BTBE & (bt_swp | bt_wi | bt_wn);
+  assign bt_wa_m = bt_swp ? bt_sw : bt_wa;
+  assign bt_wd_m = (bt_swp | bt_wn) ? '0 : bt_wd;
+  // entry = {tag (fa[28:BTB_IB]), target[31:1], delay slot, position, valid}
+  // entry = {tag, target[31:1], delay slot, position, strong, valid}
+  wire [28-BTB_IB:0] bt_tag  = bt_rq[64-BTB_IB:36];
+  wire [31:1]        bt_tgt  = bt_rq[35:5];
+  wire               bt_dly  = bt_rq[4];
+  wire [1:0]         bt_pos  = bt_rq[3:2];
+  wire               bt_str  = bt_rq[1];
+  assign bt_ent_hit = bt_rq[0] & (bt_tag == fa[28:BTB_IB]) & (bt_pos >= f_off);
+  assign bt_use = BTBE & bt_stab & bt_ent_hit & sr_md & ~bt_swp & (bt_n != 2'd2) & ~bt_sp_v;
+  wire [31:1] bt_hp_t = bt_sp_v ? bt_sp_t : bt_tgt;
+  assign bt_p3  = bt_use & bt_dly & (&bt_pos);
+  assign bt_hop = bt_sp_v | (bt_use & ~bt_p3);
+  // the tag: {slot window, hit, branch position, delay slot, offset}; the slot window keeps only its first halfword and hops
+  wire [7:0] if_tag6 = BTBE ? (bt_sp_v ? {1'b0, 1'b1, 1'b1, 2'b00, 1'b0, 2'b00} : {bt_str, 1'b0, bt_use, bt_pos, bt_dly, f_off}) : {6'b000000, f_off};
+  wire [TGW-1:0] if_tag_s = if_tag6[TGW-1:0];
+  assign if_tag    = fe_fast_a ? {{(TGW-2){1'b0}}, tgt_f[2:1]} : if_tag_s;
   assign resp_ok   = if_rvalid & (f_stale == 3'd0) & ~x_start;
   assign off_r     = {1'b0, if_rtag[1:0]};
-  assign enq_n     = resp_ok ? (3'd4 - off_r) : 3'd0;
+  wire [7:0]  rt6    = 8'(if_rtag);
+  wire        r_str  = BTBE & rt6[7];
+  wire        r_hit  = BTBE & rt6[5];
+  wire        r_slw  = BTBE & rt6[6];                                  // the slot window of a delayed branch in the previous window's last halfword
+  wire [1:0]  r_bpos = rt6[4:3];
+  wire        r_dly  = BTBE & rt6[2];
+  wire        r_p3   = r_hit & r_dly & (&r_bpos);                      // ... that branch's own window: it keeps everything, no hop
+  wire [1:0]  r_last = r_slw ? 2'd0 : r_p3 ? 2'd3 : r_hit ? (r_bpos + {1'b0, r_dly}) : 2'd3;       // the last halfword the response keeps
+  wire        r_jp   = r_hit & ~r_p3;                                  // the last halfword is the one before the fetch's jump
+  wire        r_bfl  = r_hit & ~r_slw;                                 // the branch at r_bpos is flagged
+  wire [2:0]  enq_c  = {1'b0, r_last} - off_r + 3'd1;
+  assign enq_n     = resp_ok ? enq_c : 3'd0;
   // the fetch queue's tail after a response: the candidates from registers, the late signals (the response's offset and valid) only choose
   wire [QB-1:0] qt_pz = qt + QB'(pzw);
   logic [QB-1:0] qt_enq;
-  always_comb case (off_r[1:0])
-    2'd0: qt_enq = qt_pz + QB'(3'd4);
-    2'd1: qt_enq = qt_pz + QB'(3'd3);
-    2'd2: qt_enq = qt_pz + QB'(3'd2);
-    default: qt_enq = qt_pz + QB'(3'd1);
-  endcase
+  always_comb begin
+    if (BTBE) qt_enq = qt_pz + QB'(enq_c);                    // (the response keeps the halfwords up to the BTB's branch: the tag's fields come from the cache's register)
+    else case (off_r[1:0])
+      2'd0: qt_enq = qt_pz + QB'(3'd4);
+      2'd1: qt_enq = qt_pz + QB'(3'd3);
+      2'd2: qt_enq = qt_pz + QB'(3'd2);
+      default: qt_enq = qt_pz + QB'(3'd1);
+    endcase
+  end
   assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
   assign pzw       = pz_pend | pz_seq;
   // dec_take = dq_v & (~ib0.v | iss) & ~srw_pend & sz_ok & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_fe & ~rp_v, as two terms apart (dtn0: the
@@ -1038,13 +1139,23 @@ module sh4_core
   // the queue count: the four candidates from registers (the response's offset, pzw), the late terms (the response flag, iss, the decode's last step) only choose.
   // qk_*: stays (+ the response's halfwords, + pzw); qd_*: one leaves. Written as lookups on qc, pzw and the offset (no "- 1" of an expression: the mapper
   // turned "late ? x - 1 : x" into a chain of four LUTs behind d_last)
+`ifdef FSCHG_SPEC
+  // SZ as the decode must see it: the FPU's, toggled by every FSCHG ahead of the instruction being decoded that the FPU has not executed yet (the issue register's, EX's, MEM's:
+  // the FPU toggles SZ at the end of the clock the FSCHG is in MEM, a clock after its E)
+  assign fp_sz_d = fp_sz ^ (ib0.v & ib0.fsw) ^ (e.v & e.fsw) ^ (m.v & m.fsw); assign sz_ok = 1'b1;
+`else
   assign fp_sz_d = fp_sz; assign sz_ok = 1'b1;
+`endif
   logic dt_base;
   assign dt_base = dq_v & ~srw_pend & sz_ok & ~x_busy & ~rp_fe & ~rp_v;
   logic [QB:0] qk_n, qd_n, qk_r, qd_r;          // no response: stays / one leaves; a response: stays / one leaves
   always_comb begin
     qk_n = pzw ? (qc + (QB+1)'(1)) : qc;
     qd_n = pzw ? qc : (qc - (QB+1)'(1));
+    if (BTBE) begin
+      qk_r = qc + (QB+1)'(enq_c) + (QB+1)'(pzw);               // qc + kept + pzw
+      qd_r = qc + (QB+1)'(enq_c) + (QB+1)'(pzw) - (QB+1)'(1);
+    end else begin
     case ({pzw, off_r[1:0]})                    // qc + (4 - off) + pzw
       3'd0: qk_r = qc + (QB+1)'(4);  3'd1: qk_r = qc + (QB+1)'(3);  3'd2: qk_r = qc + (QB+1)'(2);  3'd3: qk_r = qc + (QB+1)'(1);
       3'd4: qk_r = qc + (QB+1)'(5);  3'd5: qk_r = qc + (QB+1)'(4);  3'd6: qk_r = qc + (QB+1)'(3);  default: qk_r = qc + (QB+1)'(2);
@@ -1053,6 +1164,7 @@ module sh4_core
       3'd0: qd_r = qc + (QB+1)'(3);  3'd1: qd_r = qc + (QB+1)'(2);  3'd2: qd_r = qc + (QB+1)'(1);  3'd3: qd_r = qc;
       3'd4: qd_r = qc + (QB+1)'(4);  3'd5: qd_r = qc + (QB+1)'(3);  3'd6: qd_r = qc + (QB+1)'(2);  default: qd_r = qc + (QB+1)'(1);
     endcase
+    end
   end
   // one leaves (the queue's head moves on) when the issue / DEC takes the last micro-op of DQ's instruction and the queue has a halfword for it (qc != 0, or the
   // response's first one: not with a pzw ahead of it). d_last (the decode of DQ's opcode and step: three LUT levels from dq_ir / dstep) is the latest term:
@@ -1087,14 +1199,80 @@ module sh4_core
   endfunction
   assign ld_ir = byp ? hw[off_r[1:0]] : q_h[qh];
   assign ld_pz = byp ? 1'b0 : q_pz[qh];
+  logic ld_bf, ld_jp, ld_bs;                                         // BTB flags of the halfword loaded now
+  assign ld_bf = BTBE & (byp ? (r_bfl & (off_r[1:0] == r_bpos)) : q_bf[qh]);
+  assign ld_bs = BTBE & (byp ? r_str : q_bs[qh]);
+  assign ld_jp = BTBE & (byp ? (r_jp & (off_r[1:0] == r_last)) : q_jp[qh]);
   assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
   // (from the queue only: a halfword that comes straight from a response is predicted in DEC)
-  assign dq_after_dp = (dec_take & d_ent.pred & ~dec_ds & ~dq_qp) | rr_d_v;
+  assign dq_after_dp = (dec_take & d_ent.pred & ~dec_ds & ~dq_qp & ~dq_bf) | rr_d_v;
   assign pq = BP & (qc != '0) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start & ~q_pz[qh] & ~ld_ds &
-              ((q_h[qh][15:8] == 8'h89) | (q_h[qh][15:8] == 8'h8B)) & ((q_h[qh][7] & ~(&q_h[qh][6:1])) | bht_q) & ~dq_after_dp;
+              ((q_h[qh][15:8] == 8'h89) | (q_h[qh][15:8] == 8'h8B)) & ((q_h[qh][7] & ~(&q_h[qh][6:1])) | bht_q) & ~dq_after_dp & ~(BTBE & q_bf[qh]);
   always_comb begin
     for (int j = 0; j < 4; j++) hw[j] = be_m ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
   end
+
+
+  // BTB: the entry's write (a clock after the branch is in EX), the target FIFO, the sweep, the lookup's validity
+  generate if (BTBE) begin : g_btbc
+    wire bt_kind = (e.u.bk == B_BRA) | (e.u.bk == B_BSR) | (e.u.bk == B_BT) | (e.u.bk == B_BF);
+    assign bt_push = if_req & if_ready & bt_hop & ~fe_redir & ~x_start;
+    assign bt_pop  = dq_load_nx & ld_jp;
+    always_ff @(posedge clk) begin
+      bt_wn <= br_v & br_cond & ~br_taken & e.bf & ~e.bs & ~x_start & ~rp_v & ~rst_any;                    // a conditional branch the BTB took (a weak entry) and that did not: forget it
+      bt_wa <= e.pc[BTB_IB+2:3];
+      // (a strong entry that was wrong becomes weak: rewritten as the taken case's data with the strength cleared)
+      bt_wd <= {e.pc[31:BTB_IB+3], br_tgt_act[31:1], e.u.dly, e.pc[2:1], br_taken, 1'b1};
+      bt_wi <= br_v & bt_kind & (br_taken | (br_cond & e.bf & e.bs)) & ~x_start & ~rp_v & ~rst_any;
+      bt_stab <= ~(if_req & if_ready) & ~fe_redir & ~x_start & ~rst_any;
+      if (rst_any | x_start | fe_redir) bt_sp_v <= 1'b0;
+      else if (if_req & if_ready) begin
+        bt_sp_v <= bt_use & bt_p3 & ~bt_sp_v;                                   // (a delayed branch in a window's last halfword: its slot window is the next request)
+        bt_sp_t <= bt_tgt;
+      end
+      if (rst_any) begin bt_swp <= 1'b1; bt_sw <= '0; end                          // (the sweep after a reset clears the RAM)
+      else if (btb_inv) begin bt_swp <= 1'b1; bt_sw <= '0; end
+      else if (bt_swp) begin bt_sw <= bt_sw + 1'b1; if (&bt_sw) bt_swp <= 1'b0; end
+      // (a two-entry ring: a push writes the entry the write pointer names, a pop only moves the read pointer: the late pop (the decode's last step) reaches three flip-flops)
+      if (rst_any | x_start | fe_redir) begin bt_n <= 2'd0; bt_wp <= 1'b0; bt_rp <= 1'b0; end
+      else begin
+        if (bt_push) begin if (bt_wp) bt_t1 <= {bt_hp_t, 1'b0}; else bt_t0 <= {bt_hp_t, 1'b0}; bt_wp <= ~bt_wp; end
+        if (bt_pop) bt_rp <= ~bt_rp;
+        bt_n <= bt_n + {1'b0, bt_push} - {1'b0, bt_pop};
+      end
+    end
+  end else begin : g_nobtbc
+    assign bt_push = 1'b0; assign bt_pop = 1'b0;
+    always_comb begin bt_wi = 1'b0; bt_wn = 1'b0; bt_wa = '0; bt_wd = '0; bt_stab = 1'b0; bt_swp = 1'b0; bt_sw = '0; bt_n = 2'd0; bt_t0 = '0; bt_t1 = '0; bt_wp = 1'b0; bt_rp = 1'b0; end
+  end endgenerate
+`ifdef VERILATOR
+  longint n_bt_push = 0, n_bt_wi = 0, n_bt_wn = 0, n_bt_flag = 0, n_bt_miss = 0, n_bt_sp = 0;
+  always_ff @(posedge clk) begin
+    if (bt_push) n_bt_push <= n_bt_push + 1;
+    if (bt_push & bt_sp_v) n_bt_sp <= n_bt_sp + 1;
+    if (bt_wi) n_bt_wi <= n_bt_wi + 1;
+    if (bt_wn) n_bt_wn <= n_bt_wn + 1;
+    if (dec_take & dq_bf) n_bt_flag <= n_bt_flag + 1;
+    if (br_redir & e.bf) n_bt_miss <= n_bt_miss + 1;
+  end
+  longint n_rdk [16], n_okk [16]; initial for (int i = 0; i < 16; i++) begin n_rdk[i] = 0; n_okk[i] = 0; end
+  longint n_rd_cond = 0, n_rd_jmp = 0, n_rd_ri = 0, n_rd_cond_bf = 0, n_br_cond = 0, n_br_taken = 0, n_rd_bra = 0, n_d_go = 0, n_q_go = 0;
+  always_ff @(posedge clk) begin
+    if (br_redir & ~x_start & ~rp_v) begin if (br_cond) begin n_rd_cond <= n_rd_cond + 1; if (e.bf) n_rd_cond_bf <= n_rd_cond_bf + 1; end else n_rd_jmp <= n_rd_jmp + 1; end
+    if (br_iss & ~x_start) n_rd_ri <= n_rd_ri + 1;
+    if (br_redir & br_cond & ~x_start & ~rp_v) n_rdk[{e.u.dly, (e.va < e.pc), br_taken, e.bf}] <= n_rdk[{e.u.dly, (e.va < e.pc), br_taken, e.bf}] + 1;
+    if (br_v & br_cond & ~x_start & ~rp_v & ~br_redir) n_okk[{e.u.dly, (e.va < e.pc), br_taken, e.bf}] <= n_okk[{e.u.dly, (e.va < e.pc), br_taken, e.bf}] + 1;
+    if (br_v & br_cond) begin n_br_cond <= n_br_cond + 1; if (br_taken) n_br_taken <= n_br_taken + 1; end
+    if (fe_dg) n_d_go <= n_d_go + 1;
+    if (fe_qg) n_q_go <= n_q_go + 1;
+  end
+`ifdef BR_STATS
+  final $display("BRANCHES: cond %0d (taken %0d), EX redirects: cond %0d (of them BTB-flagged %0d) other %0d, ISS redirects %0d, DEC-predicted redirects %0d, DQ-predicted %0d", n_br_cond, n_br_taken, n_rd_cond, n_rd_cond_bf, n_rd_jmp, n_rd_ri, n_d_go, n_q_go);
+  final begin $write("COND mispredict / correct by {dly,backward,taken,flagged}:"); for (int i = 0; i < 16; i++) $write(" %b:%0d/%0d", i[3:0], n_rdk[i], n_okk[i]); $write("\n"); end
+`endif
+  final if (BTBE && $test$plusargs("btbstats")) $display("BTB: %0d requests followed (%0d of them slot windows), %0d entries written, %0d forgotten, %0d flagged branches decoded, %0d flagged branches mispredicted", n_bt_push, n_bt_sp, n_bt_wi, n_bt_wn, n_bt_flag, n_bt_miss);
+  always_ff @(posedge clk) if (BTBE && !rst_any && dq_v && dq_bf && !(dp.br && (dp.bk == B_BRA || dp.bk == B_BSR || dp.bk == B_BT || dp.bk == B_BF))) $error("BTB: a flagged halfword is not a PC-relative branch: %h", d_ir);
+`endif
 
   // =====================================================================================
   //  sequential logic
@@ -1118,7 +1296,7 @@ module sh4_core
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 12'h20 : 12'h0;
       fa <= 29'(32'hA000_0000 >> 3); f_off <= 2'd0; f_halt <= 1'b0; f_infl <= 3'd0; f_stale <= 3'd0; pz_pend <= 1'b0;
-      qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dqds <= 1'b0; dq_v <= 1'b0;
+      qh <= '0; qt <= '0; qc <= '0; fpc <= 32'hA000_0000; dec_ds <= 1'b0; dqds <= 1'b0; dq_v <= 1'b0; dq_bf <= 1'b0;
       sleep_q <= 1'b0; x_cnt <= 2'd0; x_busy_q <= 1'b0; x_fire_q <= 1'b0; fp_ser_act <= 1'b0;
       rr_e_v <= 1'b0; rr_i_v <= 1'b0; rr_keep <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
     end else begin
@@ -1156,7 +1334,7 @@ module sh4_core
       if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
         rr_id_tgt <= d_rel;                      // (the decoder's PC-relative address: pc + 4 + the displacement)
       // (a BT / BF without slot is predicted from DQ unless it came straight from a response: then here)
-      if (dec_take & d_ent.pred & ~dec_ds & (dp.dly | ~dq_qp)) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
+      if (dec_take & d_ent.pred & ~dec_ds & (dp.dly | ~dq_qp) & ~(BTBE & dq_bf)) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
       else if (fe_redir | x_start) rr_d_v <= 1'b0;         // acted on, or the branch was flushed by an older redirect
       rr_q_v <= pq;
       // (two adders: the queue head and the bypassed response, the late response flag selects last)
@@ -1265,6 +1443,9 @@ module sh4_core
 `ifdef VERILATOR
       if (!rst_any && dqds != (dq_v & dec_ds)) $error("dqds disagrees with dq_v & dec_ds");
 `endif
+      if (x_start || (fe_redir && !dq_keep)) dq_bf <= 1'b0;
+      else if (dq_load_nx) begin dq_bf <= ld_bf; dq_bs <= ld_bs; end
+      else if (dec_take_nx && d_last) dq_bf <= 1'b0;
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
       else if (dq_load_nx) begin
         dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
@@ -1283,8 +1464,12 @@ module sh4_core
           fpc <= tgt_f;
           qh <= qh; qc <= '0; qt <= qh;
         end else begin
-          if (if_req && if_ready) begin fa <= fa + 29'd1; f_off <= 2'd0; end
-          qh <= qh + QB'(dq_load_nx); if (dq_load_nx) fpc <= fpc + 32'd2;
+          if (if_req && if_ready) begin
+            if (BTBE & bt_sp_v) begin fa <= bt_sp_t[31:3]; f_off <= bt_sp_t[2:1]; end      // (the slot window: next the target's)
+            else if (BTBE & bt_use & ~bt_p3) begin fa <= bt_tgt[31:3]; f_off <= bt_tgt[2:1]; end        // (the BTB: the next request is the target's window)
+            else begin fa <= fa + 29'd1; f_off <= 2'd0; end
+          end
+          qh <= qh + QB'(dq_load_nx); if (dq_load_nx) fpc <= (BTBE & ld_jp) ? bt_head : fpc + 32'd2;
           // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
           qc <= qc_nx;
 
@@ -1294,12 +1479,15 @@ module sh4_core
         end
         if (resp_ok) begin
           for (int j = 0; j < 4; j++)
-            if (j >= off_r) begin
+            if (j >= off_r && j <= r_last) begin
               q_h[qt + QB'(j) - QB'(off_r)]  <= hw[j];
               q_pz[qt + QB'(j) - QB'(off_r)] <= 1'b0;
+              q_bf[qt + QB'(j) - QB'(off_r)] <= r_bfl & (2'(j) == r_bpos);
+              q_bs[qt + QB'(j) - QB'(off_r)] <= r_str;
+              q_jp[qt + QB'(j) - QB'(off_r)] <= r_jp & (2'(j) == r_last);
             end
         end
-        if (pzw) begin q_h[qt] <= 16'd0; q_pz[qt] <= 1'b1; end
+        if (pzw) begin q_h[qt] <= 16'd0; q_pz[qt] <= 1'b1; q_bf[qt] <= 1'b0; q_jp[qt] <= 1'b0; end
       end
     end
   end
