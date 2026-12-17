@@ -701,7 +701,13 @@ module sh4_icache #(
   sh4_sdp #(.AW(ISETB), .DW(TW + 1)) tags_pf (.clk, .ra(pf_ix), .rq(pf_tq), .we(tag_we[0]), .be(3'b111), .wa(tag_wa), .wd(tag_wd));
   sh4_sdp #(.AW(ISETB), .DW(1)) pfbits (.clk, .ra(ra_ix), .rq(pfb_q), .we(pfb_we), .be(1'b1), .wa(pfb_wa), .wd(pfb_wd));
 `endif
+`ifdef IC_ACLS
+  logic        a_acls;                                                    // IC_ACLS: the address class (not P2, not P4) of the request in flight, a register of its own (a_addr[31:29] -> a_cacheable -> the response's data mux -> DQ_PRE's decode was a worst path)
+  always_ff @(posedge clk) if (if_req && if_ready) a_acls <= (if_addr[31:29] != 3'b101) && (if_addr[31:29] != 3'b111);
+  assign a_cacheable = ice && a_acls;
+`else
   assign a_cacheable = ice && (a_addr[31:29] != 3'b101) && (a_addr[31:29] != 3'b111);
+`endif
   logic [IWAYS-1:0] hit_w; logic hit;
   always_comb begin
     for (int w = 0; w < IWAYS; w++) hit_w[w] = tag_q[w][TW] && (tag_q[w][TW-1:0] == a_addr[28:ISETB+5]);
