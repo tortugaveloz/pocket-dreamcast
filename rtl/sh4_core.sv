@@ -740,6 +740,9 @@ module sh4_core
 `endif
                .go(`FPGO(fp_go)), .g_fop(e.u.fop), .g_fn(e.u.fn), .g_fm(e.u.fm), .g_fvn(e.u.fvn), .g_fvm(e.u.fvm), .g_pc(e.isds ? e_pcd : e.pc), .kill(x_start | rp_v), .kill_rp(rp_v), .g_cls(e.fcl), .g_kind(e.fkd), .g_fmaop(e.fmo), .g_ftrc(e.ftr), .g_x(e.fxq), .g_sf(e.fsf), .g_sm(e.fsm), .g_ov(e.fov), .pser_o(fpu_pser),
                .i_cls(ib0.fc), .i_rn(ib0.f_rn), .i_rm(ib0.f_rm), .i_r0(ib0.f_r0), .i_wn(ib0.f_wn), .i_ru(ib0.f_ru), .i_wu(ib0.f_wu), .i_ws(ib0.f_ws), .i_ov(ib0.f_ov), .i_vx(ib0.f_vx), .i_fvn(ib0.u.fvn), .i_fvm(ib0.u.fvm),
+`ifdef FPST_E
+               .i_st(ib0.frf[0]),
+`endif
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(`FPG(iss & ~ib0_ex)), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(`FPL(fpu_ld_v)), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
                .fpul_wr(`FPL(fpul_wr)), .fpscr_wr(`FPL(fpscr_wr)), .cw_data(fpu_cw_data), .fpul_o(fpul_o), .fpscr_o(fpscr_o),

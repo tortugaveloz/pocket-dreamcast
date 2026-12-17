@@ -61,6 +61,9 @@ module sh4_fpu #(
   input  logic [1:0]  i_vx,           // ... or a FIPR / FTRV: {FTRV, either}, with its vector numbers
   input  logic [1:0]  i_fvn, i_fvm,
   input  logic        i_rn, i_rm, i_r0, i_wn, i_ru, i_wu,
+`ifdef FPST_E
+  input  logic        i_st,           // ... it is an FP store (FPST_E: its data is read in E, a clock after the issue)
+`endif
   input  logic [2:0]  i_ws,
   input  logic [4:0]  i_fn, i_fm,
   input  logic        i_iss,          // it issues now
@@ -170,7 +173,9 @@ module sh4_fpu #(
   assign dbg_f   = {st, c_fop, rs2, 1'b0};
   assign dbg_xf = 88'd0;
   assign tpend   = tpend_q;
+`ifndef FPST_E
   assign st_data = qr[0];
+`endif
   assign exc_pc  = c_pc;
 
   always_comb for (int i = 0; i < 4; i++) ra[i] = phys(sq_sel ? sq_ri[5*i +: 5] : i_ri[5*i +: 5], fr);
@@ -364,9 +369,15 @@ module sh4_fpu #(
   logic [8:0]  cal;                       // cal[k]: the FPR write port is used k clocks from now (reserved at issue)
   logic        xb;                        // an exclusive operation has issued and is not done
   logic        hz_r, hz_u, hz_c, idle_all, x_fin;
+  logic [31:0] fn2_oh;                                   // FPST_E: the register that lands in the clock after next (one-hot)
   logic [31:0] fn_oh;                                    // FPU_FWD: the register that lands in the next clock (one-hot): pend drops it a clock early (see p_hold), so that it is no hazard in the landing clock (without FPU_FWD: 0)
   wire  [31:0] pend_h = pend;
+`ifdef FPST_E
+  logic [31:0] pend_st;                  // pend without the registers that land in the next clock as well (what an FP store, reading in E, can issue behind)
+  assign hz_r = ((i_rn | i_wn) & pend_h[i_phn]) | (i_rm & (i_st ? pend_st[i_phm] : pend_h[i_phm])) | (i_r0 & pend_h[i_ph0]);
+`else
   assign hz_r = ((i_rn | i_wn) & pend_h[i_phn]) | (i_rm & pend_h[i_phm]) | (i_r0 & pend_h[i_ph0]);
+`endif
   assign hz_u = (i_ru | i_wu) & pend_u;
 `ifdef WI_FPUFAST
   assign hz_c = 1'b0;
@@ -378,7 +389,15 @@ module sh4_fpu #(
   logic pend_nz;
   assign idle_all = ~pend_nz & ~pend_u;
   logic ov_pass;                                    // an exclusive FIPR / FTRV is in flight and this instruction may pass it (below)
+`ifdef FDIV_ND
+  // FDIV_ND (docs/fps15.md): a background divide / square root does not wait for an idle FPU: its operands and its destination are checked in the scoreboard (hz_r) and the
+  // divider must be free (bgs2: started a clock ago, bg_v: running); the pipelined operations in flight go on beside it (the write port's arbitration, bg_col, is the same as for younger ones)
+  logic bgs2;
+  always_ff @(posedge clk) bgs2 <= bg_iss_q & ~kill & ~rst;
+  assign hz = (i_cls != 3'd0) & ((xb & ~ov_pass) | bg_iss_q | ((i_isx | i_isd) & ~idle_all) | (i_isb & (hz_r | bgs2 | bg_v)) | ((i_isq | i_isp) & (hz_r | hz_u | hz_c)));
+`else
   assign hz = (i_cls != 3'd0) & ((xb & ~ov_pass) | bg_iss_q | ((i_isx | i_isd | i_isb) & ~idle_all) | ((i_isq | i_isp) & (hz_r | hz_u | hz_c)));
+`endif
   assign dbg_hz = {hz_c & (i_isq | i_isp) & ~hz_r & ~hz_u & ~xb, (hz_r | hz_u) & (i_isq | i_isp) & ~xb, (i_isx | i_isd | i_isb) & ~idle_all & ~xb, xb & (i_cls != 3'd0)};
 `ifdef WI_FPUFAST
   assign x_fin = ~go_lv & ~go_r & (st_n == S_IDLE);
@@ -526,9 +545,29 @@ module sh4_fpu #(
   end
   assign fwd_d = (fwd_s == 2'd0) ? ldw_d : (fwd_s == 2'd1) ? qw_d : p_wd;
   always_comb for (int i = 0; i < 4; i++) qb[i] = (fwd_v && fwd_i == ra[i]) ? fwd_d : q[i];
+`ifdef FPST_E
+  // FPST_E: the register that lands in the clock after next (a load issued one clock ago, a pipelined result two stages before its end; a quick result is known one clock ahead only): the stores' scoreboard drops it
+`ifdef FPUSHARE_FTRC
+  wire         fn2_p = ft_v[4] & ~ft_f[4];  wire [4:0] fn2_pi = ft_i[4];
+`else
+  wire         fn2_p = ft_v[4] | (mt_v[1] & ~mt_f[1]);  wire [4:0] fn2_pi = ft_v[4] ? ft_i[4] : mt_i[1];
+`endif
+  assign fn2_oh = (s1l | fn2_p) ? (32'd1 << (s1l ? s1i : fn2_pi)) : 32'd0;
+`endif
+`ifdef FPST_E
+  // FPST_E (docs/fps15.md): the FP store's data is read in E (a fifth read port at the register the issue stage named, with the write data of a result that lands in this clock): a store
+  // issues one clock earlier than its source register is in the file (the scoreboard of the stores, pend_st, drops what lands in the next clock too)
+  logic [4:0]  st_ra; logic [31:0] q5;
+  always_ff @(posedge clk) st_ra <= ra[0];
+  sh4_fpu_rfport p5 (.clk, .ra(st_ra), .rd(q5), .we, .wi, .wd);
+  assign st_data = (fwd_v && fwd_i == st_ra) ? fwd_d : q5;
+`endif
 `else
   always_comb for (int i = 0; i < 4; i++) qb[i] = q[i];
   assign fn_oh = 32'd0;
+`ifdef FPST_E
+  initial $error("FPST_E needs FPU_FWD");
+`endif
 `endif
   // (st_ds = st == S_DS, a register of its own from st_n; du_v of S_DS spelled out: st -> its decode -> bg_wr -> the scoreboard was a worst path)
   logic  st_ds;
@@ -550,7 +589,7 @@ module sh4_fpu #(
     if ((ldw_v | qw_v | p_wr) & ~cal[0]) $error("sh4_fpu: a write landed in a clock the calendar did not reserve");
 `endif
     if (((ldw_v ? 1 : 0) + (qw_v ? 1 : 0) + (p_wr ? 1 : 0)) > 1) $error("sh4_fpu: two overlapped writes in one clock");
-    if ((ldw_v | qw_v | p_wr) & (((st != S_IDLE) & ~((st == S_DS) & bg_v) & ~((st == S_VEC) & ~p_wr)) | start)) $error("sh4_fpu: an overlapped write during an exclusive operation");
+    if ((ldw_v | qw_v | p_wr) & (((st != S_IDLE) & ~((st == S_DS) & bg_v) & ~((st == S_VEC) & ~p_wr)) | (start & ~((c_fop == F_DIV || c_fop == F_SQRT) & ~pser)))) $error("sh4_fpu: an overlapped write during an exclusive operation");
     if (st_ds != (st == S_DS) || bg_wr != ((st == S_DS) & bg_v & du_v)) $error("sh4_fpu: st_ds / bg_wr disagree with the state");
     if (bg_wr & (ldw_v | qw_v | p_wr)) $error("sh4_fpu: a background divide's write with another write");
     if (!rst && !pend_nz && (|pend)) $error("sh4_fpu: pend_nz 0 with pend %h", pend);
@@ -646,6 +685,9 @@ module sh4_fpu #(
     if (rst) begin
       ser_q <= 1'b0; fr <= 1'b0; sz <= 1'b0; pr <= 1'b0; dn <= 1'b1; cause <= 6'd0; enable <= 5'd0; flagr <= 5'd0; rm <= 2'b01;
       st <= S_IDLE; st_ds <= 1'b0; exc_v <= 1'b0; rd_act <= 1'b0; sq_sel <= 1'b0; rs2 <= 1'b0; bg_v <= 1'b0; ds_hold <= 1'b0; bg_iss_q <= 1'b0;
+`ifdef FPST_E
+      pend_st <= 32'd0;
+`endif
       pend <= 32'd0; pend_nz <= 1'b0; pend_u <= 1'b0; cal <= 9'd0; xb <= 1'b0; s1v <= 1'b0; s2v <= 1'b0; s3v <= 1'b0;
     end else begin
       st <= st_n; st_ds <= st_n == S_DS;
@@ -673,6 +715,9 @@ module sh4_fpu #(
 `endif
       // (the background divide's write, late, only masks its register's bit: decoded from bg_wi, a register; the other writes share one decoder)
       pend <= p_hold | ({32{i_fire}} & p_set);
+`ifdef FPST_E
+      pend_st <= (p_hold | ({32{i_fire}} & p_set)) & ~fn2_oh;
+`endif
       // (the issued entry: a same-clock clear of its own register cannot happen, its write lands 2 clocks or more later; clr_k takes only older ones)
       pend_nz <= (|pend) | (i_tag & i_wn);
 `ifdef FPUSHARE_FTRC
