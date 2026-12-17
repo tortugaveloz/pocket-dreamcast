@@ -136,3 +136,16 @@ The FPU's share, measured:
 
 So an FPU alone cannot reach 15 / s: its ideal is -20 % (span 6.9 / 7.3 / 6.0 M), a buildable one -3 % (built) to -11 %. The other 14 .. 22 % (snapshots 5 and 9) have to come from the rest of the pipeline (the issue slots lost to the empty instruction buffer 14 %, replays 8 %, load use),
 or from a CPU that issues past an FP stall (dual issue / a small window: the FP stalls are overlapped by what is behind them), which is the other agent's part: **15 pictures a second needs the FPU's -8 .. -11 % AND about -15 % from the rest**.
+
+### 9. Closure of `FPU_FWD` (whole SoC, `NO_AUDIO`, the kept TA set, the CPU as a netlist of `tools/cpu_vqm.sh`, 100 MHz; `tools/fps15fpu.env`, `tools/gpusoc_sweep.sh` with `KEEP_PATHS=1`)
+
+| variant | map-level ALM of the CPU netlist | seeds | closed | worst setup of the others |
+|---|---|---|---|---|
+| base (no `FPU_FWD`, same flow, same day) | 5,775 | 15401 - 15404 | **1 of 4** (15402: +0.011, 16,857 ALM) | -0.63, -0.41, -0.66 |
+| v1: the write port's decode in the issue decision | 5,751 | 15001 - 15002 | 0 of 2 | -2.4, -1.2 (the decode in `hz`) |
+| v2: the landing predicted a clock ahead as a registered one-hot / number | 5,893 | 15101 - 15104 | 0 of 4 | -0.33, -0.55, -0.05, -0.04 (`pend -> qc / fpc`) |
+| v3 / v4: a second scoreboard vector `pend_h` (v4: the prediction without `kill`) | 5,858 / 5,895 | 15201 - 15204, 15301 - 15304 | 0 of 8 | -0.08 .. -0.74 (`pend_h -> dstep / fpc`, `m.v -> pend_h`) |
+| **v5: `pend` itself drops the register that lands in the next clock a clock early** (`p_hold & ~fn_oh`; `hz` reads `pend` as before) | **5,851 (+76)** | 15501 - 15504 | **1 of 2 so far** (15502: setup +0.108 / +0.156, hold +0.023, 17,099 ALM) | 15501: -0.136 (`ram_block -> st.S_RD`, not an FPU path) |
+
+The failing paths of every variant are the base's own blocks (GPU `sfr`, the core's `w_p1 -> m_p0`, `m.v -> dstep`, the FMA's `ss4 -> lz6`); the FPU paths that `FPU_FWD` touched (`pend -> iss`) are out of the worst list in v5.
+Whole-SoC ALM 17,085 .. 17,099 (v5) against 16,857 .. 16,898 (base): +200 ALM in the fit, 0 DSP, 0 M10K. Closing seed's work area: `/tmp/pocket-dreamcast/fps15fpu_keep/fwd5_s15502` (nothing on the SD, no kit made).
