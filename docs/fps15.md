@@ -456,3 +456,82 @@ Final package, whole-console simulation (`tools/max_bench.sh final40`, `tools/ma
 | 2-wide front end + pairs | -3.8 % model | **+1,000 .. 1,500 ALM** | not affordable |
 
 All the unbuilt FPU / front-end levers together would be -5 .. -8 % of the model, about -3 % real: snapshot 13 only, at the area the SoC does not have. The vertex loop's dependent chain `FTRV (26) -> FIPR (23) -> FDIV -> FMAC` is the bound: only a dot unit shortens it.
+
+
+# fps15 sound back (branch `fps15-snd`, 2026-12-18): audio + CD-DA in the max package
+
+Goal: the max package's whole SoC (`tools/fps15max.env`: seed 17606 closes at 17,466 ALM, 305 M10K, `NO_AUDIO`, no CD-DA) with the sound block (AICA) and CD-DA back, closing, VMU and four pads kept. The permission to make room was "make the GPU somewhat slower".
+Result in one line: **M10K is solved without any cost in speed; the ALMs are not: the GPU's slow-downs return nothing the fit can see (inside its +-50 ALM noise), and audio + CD-DA need about 350 - 450 ALM more than any GPU lever gives.** No closing seed with audio + CD-DA exists. Env files: `tools/fps15snd.env` (audio + CD-DA), `tools/fps15snd_a.env` (audio only).
+
+## S.1 What audio and CD-DA cost (CPU netlist of seed 17606, `tools/cpu_vqm.sh`; synthesis `MAP_ONLY`, then the fitter's early stage)
+
+| config | map ALUT / registers | fitter's ALM estimate at its RAM / LAB check | M10K |
+|---|---|---|---|
+| max package, `NO_AUDIO` (the closing build) | 26,803 / 22,682 | 17,466 final (305 M10K, 1,847 LABs of 1,848) | 305 |
+| + audio | 27,930 / 23,266 (+1,127 / +584) | 19,136 (its first check: the RAM count) | est. +16 |
+| + audio + CD-DA | 28,245 / 23,422 (+1,442 / +740) | 19,343 | est. +16 (310 counted by the fitter) |
+
+Audio + CD-DA = about **+1,030 ALM** (the fitter's `Logic utilization` field 17,466 -> 18,497 with the same CPU minus `D64K`: 18,433 - 18,497 over four netlists) and **+12 .. 16 M10K**. 18,480 ALM / 1,848 LABs are the device; the max package already fills 1,847 LABs at 17,466 ALM.
+Where the M10K went (fitter, audio build): the sound block's per-channel RAMs are 16 blocks of 64 words (one M10K each at 10 - 20 % use), the three KYONB bit RAMs (64 x 1) one block each, `vbad` of the TA three blocks of 4 bits.
+
+## S.2 M10K, no cost in speed (all bit-exact; kept)
+
+| change | M10K | check |
+|---|---|---|
+| `aica_ramw` / `aica_ram5` (`rtl/aica`): the channels' state (frac, pos, prev, cur, ads, lcur, lstep, e; l, g, y with `NO_CUTS`) in one RAM of byte lanes, the 9 register RAMs in another (blocks of five lanes = 40 bits, the form of `aica_ram4`; a first version with a loop over the lanes was inferred as 26 RAMs or as flip-flops: +1,235 registers) | -7 (16 -> 9) | `sim/aica` `chan`, `chan_cut` 32 seeds x 3,000 samples and `top_cut` 24 seeds: every line equal to the old RTL's (`tb_chan.cpp` / `tb_top.cpp` read the new RAM names) |
+| `aica_ram1`: the three KYONB bit RAMs (64 x 1) forced into MLABs | -3 | same benches |
+| `gpu_ta` `vbad` written bit by bit (a variable-index write and three reads made it three M10K blocks of 4 bits; `ramstyle` on a vector is ignored) | -3 | the 12 pictures of `sim/gpun`: video memory after the TA and the render identical, clocks identical |
+| `dc_onchip`: the kept registers' four byte RAMs (512 x 8) as one RAM of four lanes | -2 | BIOS boot 60 M clocks: output byte-identical (md5) to the old RTL's |
+
+With these the audio + CD-DA build with `D64K` **passes the fitter's RAM stage** (before: "needs 310 of 308", then "cannot place" at 307 - 308; the max package had 305). Not touched, and not needed: the 1024-deep audio FIFO (`pocket/target/audio.sv`, 4 M10K; a 512 / 256 deep one frees 2 / 3 but changes the output buffer's drift tolerance, not measurable here), the loader FIFO (1024 x 55, 6 M10K), the video FIFO (7 M10K; docs/gpu-soc.md: 1024 was chosen because the read-out ran dry under a heavy render).
+
+## S.3 The GPU levers, measured
+
+Render clocks on the 12 captured pictures (`sim/gpun` `tools/gpun_run.sh`, the max package's TA macros; video memory after the TA and after the render **byte-identical** to the reference on all 12 for every row; `ISP_NOREJ` is new: `rtl/gpu/isp_tile.sv`, the row rejection of docs/gpu-new.md D4 and its three setup products left out):
+
+| lever | render, 12 pictures (sum) | ChuChu cap60 / c31 / g54 / jsrcap13 | map ALUT / registers (whole SoC) | fitter ALM / LABs needed |
+|---|---|---|---|---|
+| reference (D4 on, `ISP_HOLD` off, `TA_INTCV`) | 38,684,220 | | 28,245 / 23,422 | 18,433 / 1,861 (CPU without `D64K`; same netlist class) |
+| `ISP_HOLD` | **+4.71 %** | +2.3 / +5.7 / +6.4 / +7.1 % | +17 / **-249** | 18,464 / 1,866 (**+5 LABs**) |
+| `ISP_NOREJ` | **+4.21 %** | +1.2 / +10.9 / +7.9 / +3.5 % | **-128** / -166 | 18,529 / 1,875 (**+14**, a second netlist 18,376 / 1,859) |
+| both | +8.04 % | +2.8 / +15.2 / +13.6 / +9.2 % | | f_hnrv (with VMU off) 18,248 / 1,850 |
+| no `TA_INTCV` | TA phase +10 % | | **-182** / -241 | 18,409 / 1,863 (-24 ALM) |
+
+The map's ALUT / register counts fall as the notes of docs/isp-copies.md and docs/gpu-new.md say, **the fit does not see it**: the ALM figure of a netlist moves +-50 ALM (+-14 LABs) with no change at all (the same RTL with the AICA merge alone: 18,497 -> 18,433). The three levers together return **0 .. 60 ALM**, against the 350 - 450 that are missing.
+Whole-console sim (`tools/max_games.sh`, 30 M clocks, `NO_AUDIO`, the max package; pictures a second / V-blanks, render time in ms):
+
+| | JSR snap 5 / 9 / 13 | ChuChu stage 1 | SA1 snap4 / snap6 | SA2 snap54 |
+|---|---|---|---|---|
+| reference (max package) | 11.99 5 5 / 11.99 5 5 / 11.99 5 5 (render 41 / 31 / 57) | 19.99, 3 V-blanks (render 47) | 13.32 / 11.99 (26 / 32) | 9.99 (24) |
+| `ISP_NOREJ` | same, render 44 / 34 / 59 | 19.99 (47 - 48) | 13.32 / 11.99 (27 / 34) | 9.99 (26) |
+| `ISP_HOLD` + `ISP_NOREJ` | same, render 46 / 35 / 62 | 19.99 (48) | 13.32 / 11.99 (29 / 36) | 9.99 (27) |
+| `ISP_HOLD` + `ISP_NOREJ` + no `TA_INTCV` | **snap 9: 6 V-blanks, 10.90** (the others 11.99); JSR attract 11.60 | 19.99 (48) | same | same |
+
+Two limits that bound any GPU slow-down: **ChuChu stage 1 renders 47 ms in a 50 ms period** (3 V-blanks; CPU build phase 47.7 ms), so it has room for about +6 % of render; JSR snapshot 9's span is 0.06 M clocks under its 5-V-blank limit, so `TA_INTCV` (and every TA lever) must stay. `ISP_HOLD` and `ISP_NOREJ` keep every picture rate of the references and are not enough area; they stay macros, off.
+
+## S.4 What the fit says (whole SoC, `tools/gpusoc_sweep.sh`, area flow, one seed unless noted)
+
+| config | fitter's check | note |
+|---|---|---|
+| audio + CD-DA, `D64K`, reference GPU, all of S.2 | RAM stage passes; **1,895 LABs needed of 1,848** (18,731 ALM) | -47 LABs (about -470 ALM) short |
+| the same, `NO_AUDIO` max package | 1,847 LABs, closes (seed 17606) | |
+| audio + CD-DA, max package without `D64K`, all GPU levers (`ISP_HOLD ISP_NOREJ`, no `TA_INTCV`) | 1,856 LABs | -8 LABs; but no `TA_INTCV` breaks JSR |
+
+Experiments with the **VMU switched off (`VMU_OFF`, which the user did not allow; not for a kit)**, only to measure what is missing: audio + CD-DA, `D64K`, `ISP_NOREJ` (+ `ISP_HOLD`), the M10K temporarily cut further by a 256-deep loader and audio FIFO (not kept): the fitter places at 18,221 - 18,233 ALM, 308 M10K, 62 DSP, and **fails timing**: seed 1: setup -0.907 / -1.189 ns (slow 85 / 0 C, `VMU_OFF` alone), -0.624 / -0.641 ns (+ `ISP_NOREJ`); hold +0.29 / +0.28 / +0.13 / +0.08, minimum pulse +0.5. With the legit M10K (S.2 only) the same variants need 1,850 - 1,861 LABs and 4 of 7 seeds stop at the LAB check. 98.6 % of the device is above anything the max package's CPU has closed at (94.5 %: 1 seed in about 60).
+
+## S.5 What is missing, and the next options (nothing below is applied)
+
+Missing: **about 47 LABs (470 ALM) for a fit that starts, and a margin of 30 - 60 ALM more for the closure the max package had (1,847 LABs at 17,466 ALM)**. The GPU cannot give it: its slow-downs are worth under 60 ALM in the fit, the one that returns more (`TA_INTCV` -24 .. -190 ALM) takes pictures a second from JSR.
+
+| option | ALM (fit) | cost |
+|---|---|---|
+| VMU card cut (`VMU_OFF`) | -330 (early-stage estimate 19,296 -> 18,963; 1,895 -> about 1,861 LABs) | the memory card slot; not enough alone (1,850 - 1,861 LABs measured) |
+| + `ISP_HOLD` + `ISP_NOREJ` | 0 .. -60 | render +8 % (ChuChu +2.8 %): pictures a second unchanged |
+| max package's CPU levers (docs/fps15.md M.1, map ALM / CPI): `BTB` +150 (-1.6 %), `D64K` +34 (+30 M10K, -2.6 %), `IC_EF` +30 (-0.5 %), `FPST_E` / `FDIV_ND` (-1.2 %), `FPUSHARE` -300 | | JSR snapshot 9 has 0.7 % of its limit left: any of them flips a V-blank |
+| rework of `dc_g1`'s CD-DA (+315 ALUT in the map, ~160 ALM) and the AICA's mixer | maybe -60 .. -100 | days of work, bench: `sim/cdda`, `tools/cdda_check.sh` |
+| pads 4 -> 2 (`PADS=2`) | -50 .. -100 | two controllers |
+| `AUTOSORT` off (translucent autosort) | -66 ALM, -14 M10K | translucent sorting |
+
+## S.6 Verification of what is kept
+
+`sim/aica` `chan` / `chan_cut` (32 seeds) and `top_cut` (24 seeds) equal to the old RTL's line by line; BIOS boot 60 M clocks byte-identical output (md5); `sim/gpun` 12 pictures: memory after TA and render and the clocks identical to the reference (`vbad`). **Not run**: `top_sdr_cut`, `drv` (a game's sound driver), `sim/cdda` (CD-DA RTL not touched), `tools/max_check.sh` / `fp_stress.sh` (CPU not touched), hardware.
