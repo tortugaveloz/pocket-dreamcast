@@ -60,10 +60,18 @@ module aica_chan (
     // ---- the channel registers: 18 x 16 bits a channel, written by bytes; two registers a RAM word
     logic [17:0][15:0] R;
     genvar j;
+    // (one RAM of 9 x 4 byte lanes: the registers of a channel that nothing reads are not built, and the lanes of the others share M10K blocks)
+    wire [35:0] reg_be;
     generate
         for (j = 0; j < 9; j = j + 1) begin : g_reg
-            wire [3:0] be = {4{rw_we}} & {{2{rw_reg == 5'(2 * j + 1)}}, {2{rw_reg == 5'(2 * j)}}} & {rw_be, rw_be};
-            aica_ram4 u (.clk, .ra, .q({R[2 * j + 1], R[2 * j]}), .be, .wa(rw_ch), .d({rw_data, rw_data}));
+            assign reg_be[4*j +: 4] = {4{rw_we}} & {{2{rw_reg == 5'(2 * j + 1)}}, {2{rw_reg == 5'(2 * j)}}} & {rw_be, rw_be};
+        end
+    endgenerate
+    logic [287:0] reg_q;
+    aica_ramw #(36) u_regs (.clk, .ra, .q(reg_q), .be(reg_be), .wa(rw_ch), .d({9{rw_data, rw_data}}));
+    generate
+        for (j = 0; j < 9; j = j + 1) begin : g_regq
+            assign {R[2 * j + 1], R[2 * j]} = reg_q[32 * j +: 32];
         end
     endgenerate
     wire        loop = R[0][9];
@@ -106,17 +114,16 @@ module aica_chan (
     logic [14:0] tcst;
     logic        adp;
     logic signed [26:0] t;
-    aica_ram #(18) u_l    (.clk, .ra, .q(lq),     .we(w_l),     .wa(ch), .d(d_l));
-    aica_ram #(18) u_frac (.clk, .ra, .q(fracq),  .we(w_frac),  .wa(ch), .d(d_frac));
-    aica_ram #(16) u_pos  (.clk, .ra, .q(posq),   .we(w_pos),   .wa(ch), .d(t[15:0]));
-    aica_ram #(16) u_prev (.clk, .ra, .q(prevq),  .we(w_prev),  .wa(ch), .d(d_prev));
-    aica_ram #(16) u_cur  (.clk, .ra, .q(curq),   .we(w_cur),   .wa(ch), .d(d_cur));
-    aica_ram #(15) u_ads  (.clk, .ra, .q(adsq),   .we(w_ads),   .wa(ch), .d(d_ads));
-    aica_ram #(16) u_lcur (.clk, .ra, .q(lcurq),  .we(w_lcur),  .wa(ch), .d(tc16));
-    aica_ram #(15, 15'd127) u_lstp (.clk, .ra, .q(lstepq), .we(w_lstep), .wa(ch), .d(tcst));
-    aica_ram #(14, 14'h0fff) u_e (.clk, .ra, .q(eq), .we(w_e),  .wa(ch), .d(d_e));     // active, loop flag, state, level
-    aica_ram #(15, 15'h6000) u_g    (.clk, .ra, .q(gq),     .we(w_g),     .wa(ch), .d(d_g));     // the filter envelope: state, value
-    aica_ram #(32) u_y    (.clk, .ra, .q(yq),     .we(w_y),     .wa(ch), .d(d_y));     // the filter's y1, y2
+    // the state of the channels: one RAM of byte lanes, a write enable a field's lanes (the fields nothing reads, the filter's with the cuts, are not built)
+    //   lanes: l 0-2, frac 3-5, pos 6-7, prev 8-9, cur 10-11, ads 12-13, lcur 14-15, lstep 16-17, e 18-19, g 20-21, y 22-25
+    localparam logic [26*8-1:0] ST_INIT = {32'd0, 16'h6000, 16'h0fff, 16'd127, 16'd0, 16'd0, 16'd0, 16'd0, 16'd0, 24'd0, 24'd0};
+    wire [26*8-1:0] st_q;
+    wire [25:0]  st_be = {{4{w_y}}, {2{w_g}}, {2{w_e}}, {2{w_lstep}}, {2{w_lcur}}, {2{w_ads}}, {2{w_cur}}, {2{w_prev}}, {2{w_pos}}, {3{w_frac}}, {3{w_l}}};
+    wire [26*8-1:0] st_d = {d_y, 1'b0, d_g, 2'b0, d_e, 1'b0, tcst, tc16, 1'b0, d_ads, d_cur, d_prev, t[15:0], 6'b0, d_frac, 6'b0, d_l};
+    aica_ramw #(26, ST_INIT) u_st (.clk, .ra, .q(st_q), .be(st_be), .wa(ch), .d(st_d));
+    assign lq = st_q[0 +: 18];  assign fracq = st_q[24 +: 18];  assign posq = st_q[48 +: 16];  assign prevq = st_q[64 +: 16];
+    assign curq = st_q[80 +: 16];  assign adsq = st_q[96 +: 15];  assign lcurq = st_q[112 +: 16];  assign lstepq = st_q[128 +: 15];
+    assign eq = st_q[144 +: 14];  assign gq = st_q[160 +: 15];  assign yq = st_q[176 +: 32];
     wire        act_q = eq[13], lp_q = eq[12];
     wire [7:0]  lph = lq[17:10];
     wire [15:0] y1q = yq[31:16], y2q = yq[15:0];
