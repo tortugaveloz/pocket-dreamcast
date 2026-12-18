@@ -793,7 +793,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     // Sonic Adventure 2's City Escape sends strips with x, y, z = inf (a sky dome with w = 0); the saturating conversions below made each of them a triangle of the
     // whole screen at the nearest depth that hid the picture. Flycast drops such vertices (core/hw/pvr/ta_util.cpp: |x|, |y| > 1e25, z > 3.4e37, NaN).
     // The flag of a vertex is kept in the slot its words were written to (a strip's three slots; a sprite's or volume's four corners: words 1-3, 4-6, 7-9, 10-11).
-    logic [3:0]  vbad;
+    (* ramstyle = "logic" *) logic [3:0]  vbad;      // flip-flops: as an array read at three indexes it was three M10K blocks of 4 bits
     logic        bad_tri;
     wire  [1:0]  bslot  = c_sv ? ((widx >= 4'd10) ? 2'd3 : (widx >= 4'd7) ? 2'd2 : (widx >= 4'd4) ? 2'd1 : 2'd0) : vslot;
     wire         bw_z   = c_sv ? (widx == 4'd3 || widx == 4'd6 || widx == 4'd9) : widx == 4'd3;
