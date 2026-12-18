@@ -561,11 +561,11 @@ Max package (all levers) 6,239 map ALM, CPI 2.148, **11.99 (5 / 5 / 5)**. Taken 
 | `BTB FPST_E FPU_FWD_Q1 IC_EF` | | | 1,865 |
 | `BTB D64K` | +4.6 % | 11.24 | 1,857 |
 | `BTB D64K FPST_E` | +5.7 % | 11.24 | |
-| `BTB FPU_FWD FPU_FWD_Q1 FPST_E` ("nofwd") | +6.7 % | 10.58 (6 6 5) | **passes the check: 18,176 - 18,279 ALM, 308 M10K, 62 DSP** (14 of the 15 seeds tried fit; seed 8 stops at the check) |
+| `BTB FPU_FWD FPU_FWD_Q1 FPST_E` ("nofwd") | +6.7 % | 10.58 over the first picture of each snapshot (6 6 5 V-blanks, 22 M clocks); **11.24 over the six pictures of the 30 M-clock run** (snapshot 5: 6 5, 9: 6 5, 13: 5 5; re-measured 2026-12-18, S.8) | **passes the check: 18,176 - 18,279 ALM, 308 M10K, 62 DSP** (14 of the 15 seeds tried fit; seed 8 stops at the check) |
 | `BTB D64K FPU_FWD FPU_FWD_Q1 FPST_E` | +9.5 % | 10.58 | passes (18,208, -1.214) |
 | lean | +10.7 % | 10.58 | |
 
-30 M-clock whole-console runs (`tools/max_games.sh`): max package JSR 11.99, ChuChu stage 1 20.00 (3 V-blanks, render 47 ms), Sonic Adventure 2 snap54 9.99; "nofwd" JSR 11.24 over six pictures (snapshots 5 / 9 at 6 V-blanks, 13 at 5), ChuChu 19.99, Sonic Adventure 2 8.56 (the lean base's 8.56). (Sonic Adventure 1's stubs of `/tmp/f100` are gone: not rerun.)
+30 M-clock whole-console runs (`tools/max_games.sh`): max package JSR 11.99, ChuChu stage 1 20.00 (3 V-blanks, render 47 ms), Sonic Adventure 2 snap54 9.99; "nofwd" JSR 11.24 over the six pictures of the 30 M run (6 5 / 6 5 / 5 5 V-blanks; the 22 M-clock bench of the table above sees only the first picture of each snapshot: 6 6 5 = 10.58, the same netlist), ChuChu 19.99, Sonic Adventure 2 8.56 (the lean base's 8.56). (Sonic Adventure 1's stubs of `/tmp/f100` are gone: not rerun.)
 
 ### S.7.3 A lever that costs no fps: the CPU netlist synthesised with the area technique
 
@@ -584,3 +584,53 @@ The area netlist gets the FPS package into the device (or 2 LABs from it), but i
 Balanced CPU, "nofwd" (JSR 11.24 over six pictures, the fastest balanced netlist that fits): worst setup over the 16 analyses of the 14 fitted seeds 1 - 7 and 9 - 15: -0.206, -0.509, **-0.100** (seed 3, `slow85` -0.014), -0.416, -0.141 (seed 5: `slow0` +0.125), -0.740, -0.324, -0.427, -0.372, -0.258, -0.535, -0.521, -0.283, -0.526 (seeds 1 - 7 are the tree before the `dc_g1` change, 9 - 15 after; seed 3 again after it: -0.194); hold +0.0 .. +0.29, minimum pulse +0.5. At 18.2 K ALM (98.5 %) this is the closing rate the max package had at 94.5 % (about 1 seed in 60) or worse: what fails changes from seed to seed (the CPU's data-cache tag RAM write enable, `rr_e_v`, the FPU's `pend_u`, and in the paths kept of seed 3 a GPU path `gpu_top.bq_avail -> gpu_ta.sfr`, -0.194, the write-channel arbiter). `notim` (the five timing-only macros out as well) gives no area (18,239) and -0.115.
 
 No seed of any config closed in this round (0 of about 20 fits that got through the LAB check: 15 balanced "nofwd", 2 other balanced netlists, 3 with the area CPU; 3 more area-CPU fits were stopped after the first one showed -1.5). Nothing was installed; no kit was made (a kit only for a timing-clean bitstream).
+
+## S.8 Third round (2026-12-18, evening): a closing whole SoC with audio + CD-DA + VMU + 4 pads + AUTOSORT all in
+
+**Result: seed 104 of the "nofwd" balanced CPU closes everything.** 18,203 ALM (98.5 %), 308 M10K, 62 DSP, 21,802 registers; worst setup **+0.005 ns** (slow 85 C; slow 0 C +0.024, fast 85 C +4.718, fast 0 C +5.284), hold +0.295 / +0.239 / +0.133 / +0.090, minimum pulse +0.500 in all four, recovery / removal positive (16 analyses, worst +0.005). Kit `~/pocket-kits/fps15-snd-s104` (`tools/pocket_kit.sh`; `dreamcast.sta.log` in it: "worst slack of 16 analyses: 0.005 ns -> CLEAN"; bitstream md5 of the rbf `eb157234...`). Not installed anywhere. The fit was repeated from scratch (own work area, same inputs): the same rbf byte for byte and the same slacks, and an independent `quartus_sta` on that database with the original sdc gives +0.005 as worst setup (`dq_ir[12]` -> ...; the next paths +0.020, +0.026: a thin margin, as every closure at this fill).
+
+What is in: CPU macros `FPUSHARE FPUOV PREF DIV4 D64K IC_EF FSCHG_SPEC FDIV_ND DC_CONF FPC_SEL FPU_HZQ DQ_PRE IC_ACLS` (the max package minus `BTB FPU_FWD FPU_FWD_Q1 FPST_E`: `IC_EF` and `FSCHG_SPEC` were in it already; the netlist is `~/fps15snd/v2/nobtb_nofwd/sh4_cpu.vqm`, `tools/cpu_vqm.sh` balanced); SoC macros of `tools/fps15snd.env` (`CDDA TA_SPILL PADS=4 PADS_SHARE PADS_PULL PADS_A TRIG_BIN TA_STREAM TA_BINOV TA_NOMIPK TA_EMDLY=3 TA_INTCV TA_MVSKIP`, no `NO_AUDIO`, no `VMU_OFF`, AUTOSORT on), `OPTIMIZATION_TECHNIQUE AREA`, router level MAXIMUM, router effort 3.0, **`FIT_UNCERT=0.4`** (below).
+
+### S.8.1 What made it close
+
+* **`FIT_UNCERT=<ns>` (`tools/pocket_build.sh`)**: the fit runs against a system clock that is tightened by that many ns (`set_clock_uncertainty -setup -add` from the 100 MHz clock to itself, appended to `core_constraints.sdc` for the fitter only; the sdc is put back before `quartus_sta`, so every slack reported is against the real 10 ns, checked: the sdc of the work area is byte-equal to `pocket/target/core_constraints.sdc` and a fresh `quartus_sta` agrees). The fitter keeps working on paths that are nearly met instead of stopping at zero. Without it, 24 seeds of the same netlist (3 stopped at the LAB check): worst setup -0.135 .. -1.944, median -0.47; with `FIT_UNCERT=0.4` 8 seeds: **+0.005 (closed)**, -0.166, -0.192, -0.197, -0.275, -0.365, -0.727, -0.949 (median -0.28). Same RTL and netlist; the effect is a shift of about 0.2 ns, not a different design.
+* **`gpu_top`: `wb_req` (= `bq_avail != 0`) is a register `bq_nz` of its own** (`e20d44d6`, `rtl/gpu/gpu_top.sv`): the zero test of the write-back queue's count was the first level of the GPU path of an earlier seed (`bq_avail -> vm_wr_req -> dc_vram_arb sel_g -> g_wr_ready -> the TA's list-word queue -> sfr`, -0.194). Clock-exact by construction (its next value from the terms of `bq_avail`'s: with a pop, non-zero if the count was 2 or more or a beat becomes readable; without, if non-zero or one becomes readable) and checked: an `$error` in the simulation if `bq_nz != (bq_avail != 0)`; `sim/gpun` on 12 captured pictures (`c31 cap13 cap93 chu2_cap60 / 88 / 98 g54 sa1s4.pic1 / pic3 sa1s6 sf3s2 sf3s3`, the max package's TA macros): **clocks (ta, render) and the video memory after the TA and after the render identical** to the tree before the change (`d72478a3`), `late=0`. The seeds 17 .. 108 have it; seed 16 not.
+* The seed lottery: seeds 16 - 39 (plain) and 101 - 108 (`FIT_UNCERT=0.4`), 32 seeds in all, 3 of them stopped at the LAB check (1,849 LABs: seeds 21, 25, 32). Worst setup per seed, plain: 16 -1.944, 17 -0.478, 18 -0.794, 19 -0.738, 20 -0.279, 22 -0.135, 23 -0.416, 24 -0.649, 26 -0.651, 27 -0.426, 28 -0.450, 29 -0.494, 30 -0.238, 31 -0.687, 33 -0.570, 34 -0.201, 35 -0.475, 36 -0.242, 37 -0.753, 38 -0.303, 39 -0.676.
+* What fails in the plain seeds (worst paths of the failing seeds, `KEEP_PATHS`): the data cache's tag RAM -> hit -> the miss machine (`pf_invd`, `pf_bad`, `st.S_RD`, `kind_fill`, `ub_v`, `ms_a`, `w_p0.en`: in 7 of 16 seeds with path files), the FPU's hazard queue `dq_ir -> hzq_m / hzq_n` (5 / 4), `e.sa2 / e.va -> cf_p_q / cf_l5_q / cf_l2_q` (the `DC_CONF` compares, 3 / 3 / 2), `sh4_fpu_fma pm2 / c_fmaop -> sw3 / ep1` (2), `dc_maple`, `dc_g1 fad -> sbeat`, `gpu_ta sq_v -> sfn`. A flat wall of near-critical paths, none worth a rewrite alone (each rewrite is a new netlist and a new lottery; none was made).
+
+### S.8.2 Verification of the final RTL
+
+BIOS boot, 60 M clocks (`make bios FIPR_SER=1` with the nofwd CPU macros and the SoC macros above; `~/fps15snd/bios_check.sh`): output md5 `45397f9e...` **identical** between the tree before the change (`d72478a3`) and the final one. The CPU netlist is the one of the earlier seeds (no CPU RTL was touched). `tools/max_check.sh` / `fp_stress.sh` not rerun (no CPU RTL change). Not run: hardware (nothing is installed).
+
+### S.8.3 fps of the closing config against the max package (whole-console simulation, `tools/max_games.sh`, 30 M clocks, `NO_AUDIO` as every bench of this document: the audio block costs no clocks in it)
+
+| | max package | **closing nofwd config (seed 104)** |
+|---|---|---|
+| JSR snapshots 5 / 9 / 13, six pictures (V-blanks) | 11.99 (5 5 / 5 5 / 5 5) | **11.24** (6 5 / 6 5 / 5 5) |
+| JSR, first picture of each snapshot, 22 M clocks (`tools/max_bench.sh`) | 11.99 (5 5 5) | 10.58 (6 6 5) |
+| ChuChu stage 1 (snap60) | 19.99 (3 V-blanks) | **19.99** (3 3 3 3 3) |
+| Sonic Adventure 2 snap54 | 9.99 | 8.56 (7 V-blanks) (S.7.2: the lean base's 8.56) |
+| Sonic Adventure 1 snap4 / snap6 | 13.32 / 11.99 | not rerun (the stubs of `/tmp/f100` are gone) |
+
+(The two JSR lines are the two benches of one netlist: the 22 M-clock bench sees only the first picture of each snapshot, the 30 M-clock run six; S.7.2 / S.7.4 now say so.)
+
+### S.8.4 Phase 2: adding the dropped levers back (16 seeds, `FIT_UNCERT=0.4`, 8 at once)
+
+`IC_EF` and `FSCHG_SPEC` are in the closing config already: **what can be added back is `FPST_E`, and it needs `FPU_FWD`** (`sh4_fpu.sv` stops the simulation: "FPST_E needs FPU_FWD"; `FPU_FWD` is the lever of the three that was taken out for area). Whole-console runs (`tools/max_games.sh`, 30 M clocks, six JSR pictures), pictures a second / V-blanks:
+
+| config | JSR (6 pictures) | ChuChu | SA2 snap54 | LABs the fitter needs (seeds) |
+|---|---|---|---|---|
+| nofwd (closing) | 11.24 (6 5 / 6 5 / 5 5) | 19.99 | 8.56 | 1,840 - 1,849 (seed 104 closes) |
+| + `FPU_FWD` | **11.6** (5 5 / 6 5 / 5 5) | 19.99 | 8.56 | **1,855 - 1,859** (seeds 211 - 218: all 8 stop at the LAB check) |
+| + `FPU_FWD` + `FPST_E` | 11.6 (5 5 / 6 5 / 5 5) | 19.99 | 8.56 | **1,858 - 1,863** (seeds 201 - 208: all 8 stop at the LAB check) |
+| + `FPU_FWD` + `FPU_FWD_Q1` + `FPST_E` ("nobtb") | 11.6 (5 5 / 6 5 / 5 5) | 19.99 | 8.56 | 1,859 at seed 1 (S.7.2), not repeated |
+| max package (BTB too) | 11.99 | 19.99 | 9.99 | |
+
+`FPST_E` adds nothing to the picture rate over `FPU_FWD` in these runs (it is -1.1 % CPI, S.7.2); `FPU_FWD` is +3 % pictures a second on JSR. **None of the 16 seeds reaches the timing stage**: the lever costs 10 - 15 LABs that the device does not have (the LAB count varies by +-5 between seeds, never below 1,855). Phase 2 does not close with this area; to get `FPU_FWD` in, about 10 - 15 LABs (100 - 150 ALM) must be found elsewhere (the options of S.5 that are not feature cuts do not return that: S.7.1).
+
+### S.8.5 Still open
+
+* The margin of seed 104 is 5 ps (setup, slow 85 C): every other analysis is above +0.02. Timing-clean for Quartus, hardware not tried.
+* `FPU_FWD` (+3 % JSR) does not fit; the max package's BTB neither. `FIT_UNCERT` with a larger value (0.6 - 0.8) was not tried; the closing rate of the nofwd netlist with 0.4 is 1 in 8 (plain: 0 in 24).
+* The clock-exact rewrites of the recurring paths (the data cache's tag compare -> miss machine, the FPU's hazard queue) were not made: each is a new netlist and a new lottery, and the gain per path is below the seed noise (+-0.3 ns).
+* Not rerun: Sonic Adventure 1 (stubs missing), `tools/max_check.sh` / `fp_stress.sh` (CPU RTL unchanged), hardware.
