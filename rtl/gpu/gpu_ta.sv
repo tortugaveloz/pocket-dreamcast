@@ -793,7 +793,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     // Sonic Adventure 2's City Escape sends strips with x, y, z = inf (a sky dome with w = 0); the saturating conversions below made each of them a triangle of the
     // whole screen at the nearest depth that hid the picture. Flycast drops such vertices (core/hw/pvr/ta_util.cpp: |x|, |y| > 1e25, z > 3.4e37, NaN).
     // The flag of a vertex is kept in the slot its words were written to (a strip's three slots; a sprite's or volume's four corners: words 1-3, 4-6, 7-9, 10-11).
-    (* ramstyle = "logic" *) logic [3:0]  vbad;      // flip-flops: as an array read at three indexes it was three M10K blocks of 4 bits
+    logic [3:0]  vbad;                          // (written bit by bit: a write at a variable index and three reads made it three M10K blocks of 4 bits)
     logic        bad_tri;
     wire  [1:0]  bslot  = c_sv ? ((widx >= 4'd10) ? 2'd3 : (widx >= 4'd7) ? 2'd2 : (widx >= 4'd4) ? 2'd1 : 2'd0) : vslot;
     wire         bw_z   = c_sv ? (widx == 4'd3 || widx == 4'd6 || widx == 4'd9) : widx == 4'd3;
@@ -801,7 +801,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire         bw_new = c_sv ? (widx == 4'd1 || widx == 4'd4 || widx == 4'd7 || widx == 4'd10) : widx == 4'd1;
     wire         bad_e  = bw_z ? wword[30:23] >= 8'd252 : wword[30:23] >= 8'd211;
     always_ff @(posedge clk) begin
-        if (in_v && c_vtx && (bw_xy || bw_z)) vbad[bslot] <= (bw_new ? 1'b0 : vbad[bslot]) || bad_e;
+        for (int i = 0; i < 4; i++) if (in_v && c_vtx && (bw_xy || bw_z) && bslot == 2'(i)) vbad[i] <= (bw_new ? 1'b0 : vbad[i]) || bad_e;
         bad_tri <= vbad[rs0] || vbad[rs1] || vbad[rs2];
     end
 
