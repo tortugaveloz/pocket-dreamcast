@@ -300,8 +300,6 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
     __Vdly__eq_top__DOT__b__DOT__pw = 0;
     SData/*8:0*/ __Vdly__eq_top__DOT__b__DOT__rp;
     __Vdly__eq_top__DOT__b__DOT__rp = 0;
-    IData/*20:0*/ __Vdly__eq_top__DOT__b__DOT__br_a;
-    __Vdly__eq_top__DOT__b__DOT__br_a = 0;
     CData/*0:0*/ __Vdly__eq_top__DOT__b__DOT__nw;
     __Vdly__eq_top__DOT__b__DOT__nw = 0;
     CData/*7:0*/ __Vdly__eq_top__DOT__b__DOT__dtype;
@@ -343,7 +341,6 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
     __Vdly__eq_top__DOT__b__DOT__ntoc = vlSelf->eq_top__DOT__b__DOT__ntoc;
     __Vdly__eq_top__DOT__b__DOT__dtype = vlSelf->eq_top__DOT__b__DOT__dtype;
     __Vdly__eq_top__DOT__b__DOT__nw = vlSelf->eq_top__DOT__b__DOT__nw;
-    __Vdly__eq_top__DOT__b__DOT__br_a = vlSelf->eq_top__DOT__b__DOT__br_a;
     __Vdly__eq_top__DOT__b__DOT__rp = vlSelf->eq_top__DOT__b__DOT__rp;
     __Vdly__eq_top__DOT__b__DOT__pw = vlSelf->eq_top__DOT__b__DOT__pw;
     __Vdly__eq_top__DOT__b__DOT__dflag = vlSelf->eq_top__DOT__b__DOT__dflag;
@@ -351,6 +348,8 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
     __Vdly__eq_top__DOT__b__DOT__dma_wa = vlSelf->eq_top__DOT__b__DOT__dma_wa;
     __Vdly__eq_top__DOT__b__DOT__dfin = vlSelf->eq_top__DOT__b__DOT__dfin;
     __Vdly__eq_top__DOT__b__DOT__br_go = vlSelf->eq_top__DOT__b__DOT__br_go;
+    __Vdly__eq_top__DOT__b__DOT__sbeat = vlSelf->eq_top__DOT__b__DOT__sbeat;
+    __Vdly__eq_top__DOT__b__DOT__g = vlSelf->eq_top__DOT__b__DOT__g;
     __Vdly__eq_top__DOT__a__DOT__fw = vlSelf->eq_top__DOT__a__DOT__fw;
     __Vdly__eq_top__DOT__a__DOT__fleft = vlSelf->eq_top__DOT__a__DOT__fleft;
     __Vdly__eq_top__DOT__a__DOT__fa = vlSelf->eq_top__DOT__a__DOT__fa;
@@ -369,11 +368,9 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
     __Vdly__eq_top__DOT__a__DOT__dma_wa = vlSelf->eq_top__DOT__a__DOT__dma_wa;
     __Vdly__eq_top__DOT__a__DOT__dfin = vlSelf->eq_top__DOT__a__DOT__dfin;
     __Vdly__eq_top__DOT__a__DOT__br_go = vlSelf->eq_top__DOT__a__DOT__br_go;
-    __Vdly__eq_top__DOT__b__DOT__sbeat = vlSelf->eq_top__DOT__b__DOT__sbeat;
-    __Vdly__eq_top__DOT__a__DOT__sbeat = vlSelf->eq_top__DOT__a__DOT__sbeat;
-    __Vdly__eq_top__DOT__b__DOT__g = vlSelf->eq_top__DOT__b__DOT__g;
-    __Vdly__eq_top__DOT__a__DOT__g = vlSelf->eq_top__DOT__a__DOT__g;
     __Vdly__eq_top__DOT__b__DOT__gd_lend = vlSelf->eq_top__DOT__b__DOT__gd_lend;
+    __Vdly__eq_top__DOT__a__DOT__sbeat = vlSelf->eq_top__DOT__a__DOT__sbeat;
+    __Vdly__eq_top__DOT__a__DOT__g = vlSelf->eq_top__DOT__a__DOT__g;
     __Vdly__eq_top__DOT__a__DOT__gd_lend = vlSelf->eq_top__DOT__a__DOT__gd_lend;
     __Vdly__eq_top__DOT__b__DOT__wp = vlSelf->eq_top__DOT__b__DOT__wp;
     __Vdly__eq_top__DOT__a__DOT__wp = vlSelf->eq_top__DOT__a__DOT__wp;
@@ -733,7 +730,7 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
     if ((((IData)(vlSelf->disc_present) & (~ (IData)(vlSelf->eq_top__DOT__b__DOT__pres_q))) 
          & (0U == (IData)(vlSelf->eq_top__DOT__b__DOT__g)))) {
         __Vdly__eq_top__DOT__b__DOT__br_go = 1U;
-        __Vdly__eq_top__DOT__b__DOT__br_a = 0xffe80U;
+        vlSelf->eq_top__DOT__b__DOT__br_a = 0xffe80U;
         __Vdly__eq_top__DOT__b__DOT__g = 0x11U;
     }
     if ((0xaU != (IData)(vlSelf->eq_top__DOT__b__DOT__g))) {
@@ -806,7 +803,7 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
                         __Vdly__eq_top__DOT__b__DOT__g = 0xaU;
                     } else {
                         __Vdly__eq_top__DOT__b__DOT__br_go = 1U;
-                        __Vdly__eq_top__DOT__b__DOT__br_a 
+                        vlSelf->eq_top__DOT__b__DOT__br_a 
                             = vlSelf->eq_top__DOT__b__DOT__sect_b;
                         __Vdly__eq_top__DOT__b__DOT__g = 0xfU;
                     }
@@ -957,7 +954,7 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
             }
         } else {
             __Vdly__eq_top__DOT__b__DOT__br_go = 1U;
-            __Vdly__eq_top__DOT__b__DOT__br_a = vlSelf->eq_top__DOT__b__DOT__fa;
+            vlSelf->eq_top__DOT__b__DOT__br_a = vlSelf->eq_top__DOT__b__DOT__fa;
             __Vdly__eq_top__DOT__b__DOT__g = 5U;
         }
     } else if ((2U & (IData)(vlSelf->eq_top__DOT__b__DOT__g))) {
@@ -1583,9 +1580,9 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
     vlSelf->eq_top__DOT__b__DOT__dfin = __Vdly__eq_top__DOT__b__DOT__dfin;
     if (vlSelf->rst) {
         vlSelf->eq_top__DOT__b__DOT__dma_dir = 0U;
-        vlSelf->eq_top__DOT__b__DOT__drvsel = 0U;
         vlSelf->eq_top__DOT__b__DOT__dma_a = 0U;
         vlSelf->eq_top__DOT__b__DOT__nien = 0U;
+        vlSelf->eq_top__DOT__b__DOT__drvsel = 0U;
         vlSelf->eq_top__DOT__a__DOT__dma_dir = 0U;
         vlSelf->eq_top__DOT__a__DOT__drvsel = 0U;
         vlSelf->eq_top__DOT__a__DOT__dma_a = 0U;
@@ -1685,6 +1682,7 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
     vlSelf->eq_top__DOT__a__DOT__g = __Vdly__eq_top__DOT__a__DOT__g;
     vlSelf->eq_top__DOT__a__DOT__gd_lend = __Vdly__eq_top__DOT__a__DOT__gd_lend;
     vlSelf->eq_top__DOT__a__DOT__wp = __Vdly__eq_top__DOT__a__DOT__wp;
+    vlSelf->b_raddr = vlSelf->eq_top__DOT__b__DOT__br_a;
     vlSelf->b_icmd = ((~ (IData)(vlSelf->eq_top__DOT__b__DOT__nien)) 
                       & (IData)(vlSelf->eq_top__DOT__b__DOT__intrq));
     vlSelf->eq_top__DOT__b__DOT__sect_b = (0x1fffffU 
@@ -1854,7 +1852,6 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
     vlSelf->eq_top__DOT__b__DOT__br_v = 0U;
     if (vlSelf->eq_top__DOT__b__DOT__br_go) {
         __Vdly__b_rreq = 1U;
-        vlSelf->b_raddr = vlSelf->eq_top__DOT__b__DOT__br_a;
         __Vdly__eq_top__DOT__b__DOT__br_busy = 1U;
     }
     if (((IData)(vlSelf->b_rreq) & (IData)(vlSelf->m_rd_ready))) {
@@ -2365,7 +2362,6 @@ VL_INLINE_OPT void Veq_top___024root___nba_sequent__TOP__0(Veq_top___024root* vl
     vlSelf->eq_top__DOT__a__DOT__o_30 = (0x30U == (IData)(eq_top__DOT__a__DOT__unnamedblk1__DOT__opn));
     vlSelf->eq_top__DOT__a__DOT__o_40 = (0x40U == (IData)(eq_top__DOT__a__DOT__unnamedblk1__DOT__opn));
     vlSelf->eq_top__DOT__b__DOT__br_go = __Vdly__eq_top__DOT__b__DOT__br_go;
-    vlSelf->eq_top__DOT__b__DOT__br_a = __Vdly__eq_top__DOT__b__DOT__br_a;
     vlSelf->b_rreq = __Vdly__b_rreq;
     vlSelf->eq_top__DOT__b__DOT__br_busy = __Vdly__eq_top__DOT__b__DOT__br_busy;
     vlSelf->eq_top__DOT__b__DOT__ntoc = __Vdly__eq_top__DOT__b__DOT__ntoc;

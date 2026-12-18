@@ -125,6 +125,9 @@ module dc_g1 (
     logic        br_go, br_busy, br_v;
     logic [23:3] br_a;
     logic [63:0] br_q;
+    // (the read request's address is the register that holds it: br_a is only written together with br_go, so it holds from the clock the request goes out until it is taken; no copy.
+    //  The DMA write's address and data stay registers of their own: the host may rewrite GDSTAR, or reset the drive and start a read, while a beat waits for its slot, and the beat keeps what it was made with)
+    assign m_rd_addr = br_a;
 
     // ---------------------------------------------------------------------------------------- the command
     typedef enum logic [4:0] {
@@ -281,7 +284,7 @@ module dc_g1 (
         disc_req <= 1'b0; irq_dma <= 1'b0; br_go <= 1'b0;
         // ---- the backing-store read (the FIFO fill takes br_q's words by index, bw)
         br_v <= 1'b0;
-        if (br_go) begin m_rd_req <= 1'b1; m_rd_addr <= br_a; br_busy <= 1'b1; end
+        if (br_go) begin m_rd_req <= 1'b1; br_busy <= 1'b1; end
         if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
         if (br_busy && m_rd_valid) begin br_q <= m_rd_data; br_v <= 1'b1; br_busy <= 1'b0; end
         pres_q <= disc_present;

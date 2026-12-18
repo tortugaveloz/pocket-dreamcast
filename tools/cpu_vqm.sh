@@ -38,7 +38,8 @@ printf 'create_clock -name clk -period 10.0 [get_ports clk]\n' > p.sdc
   echo 'set_global_assignment -name TOP_LEVEL_ENTITY sh4_cpu'
   echo 'set_global_assignment -name PROJECT_OUTPUT_DIRECTORY out'
   echo 'set_global_assignment -name SDC_FILE p.sdc'
-  echo 'set_global_assignment -name OPTIMIZATION_MODE "BALANCED"'
+  echo "set_global_assignment -name OPTIMIZATION_MODE \"${CPU_MODE:-BALANCED}\""
+  [ -n "$CPU_TECH" ] && echo "set_global_assignment -name OPTIMIZATION_TECHNIQUE $CPU_TECH"      # CPU_TECH=AREA | SPEED: the CPU's synthesis technique (default: the mode's); CPU_MODE="AGGRESSIVE AREA"
   echo 'set_global_assignment -name ALLOW_ANY_RAM_SIZE_FOR_RECOGNITION ON'
   echo 'set_global_assignment -name SYNTH_PROTECT_SDC_CONSTRAINT ON'
   for f in sh4_*pkg.sv; do echo "set_global_assignment -name SYSTEMVERILOG_FILE $f"; done

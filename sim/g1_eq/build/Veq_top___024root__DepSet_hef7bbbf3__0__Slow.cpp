@@ -112,6 +112,7 @@ VL_ATTR_COLD void Veq_top___024root___stl_sequent__TOP__0(Veq_top___024root* vlS
                                          | (0xffU & 
                                             (vlSelf->eq_top__DOT__a__DOT__pkt[2U] 
                                              >> 0x10U)));
+    vlSelf->b_raddr = vlSelf->eq_top__DOT__b__DOT__br_a;
     vlSelf->b_icmd = ((~ (IData)(vlSelf->eq_top__DOT__b__DOT__nien)) 
                       & (IData)(vlSelf->eq_top__DOT__b__DOT__intrq));
     vlSelf->a_icmd = ((~ (IData)(vlSelf->eq_top__DOT__a__DOT__nien)) 
