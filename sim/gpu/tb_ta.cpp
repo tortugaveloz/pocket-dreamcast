@@ -203,7 +203,7 @@ int main(int argc, char **argv) {
         }
         d->ta_valid = 0;
         for (int i = 0; i < 20; i++) tick();
-        if (guard >= 50000000) { printf("FAIL frame %d: the TA did not finish\n", f); fails++; }
+        if (guard >= 50000000) { printf("FAIL frame %d: the TA did not finish (dbg %02x, pos %zu of %zu)\n", f, (unsigned)d->dbg, pos, strm.size()); fails++; }
         if (mm != mr) {
             fails++;
             for (uint32_t a = 0; a < MEMSZ; a++) if (mm[a] != mr[a]) {

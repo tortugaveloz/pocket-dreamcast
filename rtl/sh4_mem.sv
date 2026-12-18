@@ -130,10 +130,20 @@ module sh4_dcache (
   st_t st;
   logic        kind_fill;                   // the running miss is a line fill (else an uncached word)
   logic        oci_pend;                    // a CCR write with OCI waits for the cache to be idle (the sweep starts then; a miss that starts in the same clock or is running must not drop it)
+  logic        ocbi_ih;                     // an OCBI invalidates its index: only if the tag hits (the hit is late), or, with D64K, always (an invalidated line that did not match is a refetch, the cache is write-through: the tag RAMs' write enables no longer wait for the four banks' hit)
+  logic [7:0]  msb_q;                       // D64K: the bank (ms_a[IH:14]) of the miss in progress, one-hot, set where ms_a is
   logic [28:0] ms_a;                        // address of the miss in progress (line fill or uncached word); during the
                                             // CCR.OCI sweep (no miss then) bits 13:5 count the lines
   // 32 KiB, direct mapped (1024 lines: the index is address bits 14:5; the tag keeps bits 28:14, bit 14 being then the index's own)
+`ifdef D64K
+  localparam int IW = 11;                     // D64K (docs/fps15.md): 64 KiB, direct mapped, 2048 lines (four tag banks of 512; +30 M10K)
+`elsif WI_DIW
+  localparam int IW = `WI_DIW;                // what-if (docs/fps15.md): 2^(IW+5) bytes operand cache, direct mapped (11: 64 KiB, 12: 128 KiB, 13: 256 KiB)
+`elsif WI_BIGD
+  localparam int IW = 14;                     // what-if (docs/fps100.md bounds): a 512 KiB operand cache
+`else
   localparam int IW = 10;
+`endif
   localparam int IH = IW + 4;                 // the index's top address bit
   logic [IW-1:0] fill_idx; logic [14:0] fill_tag; logic [1:0] beat;
   assign fill_idx = ms_a[IH:5]; assign fill_tag = ms_a[28:14];
@@ -163,31 +173,37 @@ module sh4_dcache (
   // the tags in two banks of 512 (address bit 14 picks the bank): a store to the address array (entries 0-511, as software sees a
   // 16 KiB cache) writes the line of its tag's bit 14 and invalidates the other line of the pair in the same clock, so a loop that
   // invalidates the array by its entries reaches all 1024 lines
-  generate if (IW == 10) begin : g_tb
-    logic [15:0] tq0, tq1, wd1;
-    logic        we0, we1, oaa_w;
-    // the write enable of each bank from the write's own source and the bit 14 of its own address (both early), not from the address mux
+  generate if (IW >= 10 && IW <= 12) begin : g_tb
+    localparam int NBK = 1 << (IW - 9);          // tag banks of 512 lines (address bits IH:14 pick the bank)
+    logic [15:0] tq [NBK];
+    logic [NBK-1:0] we_b, hit_b;
+    logic        oaa_w;
+    // the bank of the miss in progress, one-hot and registered (ms_a is set when the miss starts and the tag is written many clocks later; ms_a -> compare -> enable was a worst path)
+    // (loaded where ms_a is: the sweep (S_INV) writes every bank at the index it counts)
+    // the write enable of each bank from the write's own source and the bank bits of its own address (both early), not from the address mux
     wire         fw_we = fill_w && !tw_steal && rd_valid && rd_last && pf_last_ok;
     wire         ms_we = fw_we || st == S_INV || (!fill_w && st != S_INV && pf_inval);
-    wire         wa_we = st != S_INV && (fill_w ? ocbi_commit : (pf_late || (ocbi_commit && st_hit)));
+    wire         wa_we = st != S_INV && (fill_w ? ocbi_commit : (pf_late || ocbi_ih));
     always_comb begin
       oaa_w = st_commit && w_oaa && st != S_INV;                  // (the address-array write of the tag write mux below)
-      we0 = (ms_we && !ms_a[14]) || (wa_we && !w_addr[14]) || oaa_w;
-      we1 = (ms_we && ms_a[14]) || (wa_we && w_addr[14]) || oaa_w;
-      wd1 = tag_wd;
+      for (int k = 0; k < NBK; k++)
+        we_b[k] = (ms_we && (msb_q[k] || st == S_INV)) || (wa_we && w_addr[IH:14] == (IW-9)'(k)) || oaa_w;
     end
 `ifdef VERILATOR
-    always_ff @(posedge clk) if (!rst && ((we0 || we1) != tag_we || (!oaa_w && tag_we && we1 != tag_wa[9]))) $error("sh4_dcache: the tag banks' write enables disagree with the tag write");
+    always_ff @(posedge clk) if (!rst && ((|we_b) != tag_we || (!oaa_w && tag_we && st != S_INV && we_b != NBK'(1 << tag_wa[IW-1:9])))) $error("sh4_dcache: the tag banks' write enables disagree with the tag write");
 `endif
-    wire [15:0] wd0 = (oaa_w && w_data[14]) ? {1'b0, tag_wd[14:0]} : tag_wd;
-    wire [15:0] wd1x = (oaa_w && !w_data[14]) ? {1'b0, tag_wd[14:0]} : wd1;
-    sh4_sdp #(.AW(9), .DW(16)) tags0 (.clk, .ra(e_addr[13:5]), .rq(tq0), .we(we0), .be(2'b11), .wa(tag_wa[8:0]), .wd(wd0));
-    sh4_sdp #(.AW(9), .DW(16)) tags1 (.clk, .ra(e_addr[13:5]), .rq(tq1), .we(we1), .be(2'b11), .wa(tag_wa[8:0]), .wd(wd1x));
-    assign tag_q = ea_q[14] ? tq1 : tq0;
-    // the hit: each bank compared at once, then bit 14 picks (the bank mux in front of the compare was a level on the worst paths: the
-    // tags' read -> hit -> the data or tag RAM's write, seeds 61 / 64)
-    wire hit0 = tq0[15] && (tq0[14:0] == ea_q[28:14]), hit1 = tq1[15] && (tq1[14:0] == ea_q[28:14]);
-    assign tag_hit = ea_q[14] ? hit1 : hit0;
+    // an address-array store writes every bank at its entry: the bank its tag's bits IH:14 name takes the tag, the others are invalidated
+    genvar k;
+    for (k = 0; k < NBK; k++) begin : g_bank
+      wire [15:0] wdk = (oaa_w && w_data[IH:14] != (IW-9)'(k)) ? {1'b0, tag_wd[14:0]} : tag_wd;
+      sh4_sdp #(.AW(9), .DW(16)) tags (.clk, .ra(e_addr[13:5]), .rq(tq[k]), .we(we_b[k]), .be(2'b11), .wa(tag_wa[8:0]), .wd(wdk));
+      assign hit_b[k] = tq[k][15] && (tq[k][14:0] == ea_q[28:14]);
+    end
+    wire [15:0] tq0 = tq[0], tq1 = tq[1];        // (the testbench's probes)
+    wire        we0 = we_b[0], we1 = we_b[1];
+    // the hit: each bank compared at once, then the address bits pick (the bank mux in front of the compare was a level on the worst paths)
+    assign tag_q = tq[ea_q[IH:14]];
+    assign tag_hit = hit_b[ea_q[IH:14]];
   end else begin : g_t1
     sh4_sdp #(.AW(IW), .DW(16)) tags (.clk, .ra(e_addr[IH:5]), .rq(tag_q), .we(tag_we), .be(2'b11), .wa(tag_wa), .wd(tag_wd));
     assign tag_hit = tag_q[15] && (tag_q[14:0] == ea_q[28:14]);
@@ -208,7 +224,13 @@ module sh4_dcache (
   sq_t sq_st; logic sq_sel; logic [28:5] sq_dest;
 
   // ---------------------------------------------------------------- write buffer
-  logic [2:0]  wf_w, wf_r; logic [3:0] wf_n;
+`ifdef WF16
+  localparam int WFB = 4;                         // WF16 (docs/fps15.md): a write buffer of 16 entries (the stores wait at 13 queued), the store queues behind it
+`else
+  localparam int WFB = 3;
+`endif
+  localparam int WFT = (1 << WFB) - 3;            // w_full when this many are queued
+  logic [WFB-1:0] wf_w, wf_r; logic [WFB:0] wf_n;
   logic        push, pop;
   // w_full = (wf_n >= 5) | (sq_st != SQ_IDLE), kept as two flags registered with the state they describe (the core's issue
   // decision uses it late in the clock)
@@ -223,9 +245,9 @@ module sh4_dcache (
   // no_rw_check: a read of the entry being written in the same cycle happens only with an empty write buffer (the head is not
   // used then) or for a store-queue store that lands during its own burst; the MLAB write takes effect at the clock edge, so
   // that read still returns the old word, as the flip-flops did.
-  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] bq_lo [16];
-  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] bq_hi [16];
-  logic        bq_we_lo, bq_we_hi; logic [3:0] bq_wa, bq_ra; logic [31:0] bq_wd_hi, bq_lo_q, bq_hi_q;
+  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] bq_lo [2 << WFB];
+  (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] bq_hi [2 << WFB];
+  logic        bq_we_lo, bq_we_hi; logic [WFB:0] bq_wa, bq_ra; logic [31:0] bq_wd_hi, bq_lo_q, bq_hi_q;
   always_ff @(posedge clk) begin
     if (bq_we_lo) bq_lo[bq_wa] <= w_data;
     if (bq_we_hi) bq_hi[bq_wa] <= bq_wd_hi;
@@ -246,10 +268,15 @@ module sh4_dcache (
   assign w_cacheable = ccr_oce && (w_addr[31:29] != 3'b101) && (w_addr[31:29] != 3'b111) && !w_ocr;
   assign st_hit      = w_cacheable && tag_hit;          // (the access in MEM is the one whose tag was read in EX)
   assign push        = st_commit && !w_p4 && !w_ocr;
+`ifdef D64K
+  assign ocbi_ih     = ocbi_commit;
+`else
+  assign ocbi_ih     = ocbi_commit && st_hit;
+`endif
   sh4_sdp #(.AW(11), .DW(32)) ocram (.clk, .ra({ccr_oix ? e_addr[25] : e_addr[13], e_addr[11:2]}), .rq(ocr_q),
       .we(st_commit && w_ocr), .be(w_be), .wa({ccr_oix ? w_addr[25] : w_addr[13], w_addr[11:2]}), .wd(w_data));
   // write buffer / store queue RAM write port
-  assign bq_wa    = w_p4 ? {1'b1, w_addr[5:3]} : {1'b0, wf_w};
+  assign bq_wa    = w_p4 ? (((WFB+1)'(1) << WFB) | (WFB+1)'(w_addr[5:3])) : (WFB+1)'(wf_w);
   assign bq_wd_hi = w_p4 ? w_data : {1'b0, w_addr[28:2], w_be};
   assign bq_we_lo = !rst && st_commit && (w_sq ? !w_addr[2] : !w_p4);
   assign bq_we_hi = !rst && st_commit && (w_sq ?  w_addr[2] : !w_p4);
@@ -264,7 +291,19 @@ module sh4_dcache (
   end
   logic        conflict;
   always_ff @(posedge clk) oaa_q <= st_commit && w_oaa;
+`ifdef DC_CONF
+  // DC_CONF (docs/fps15.md): the three address compares of the conflict check are made a clock ahead, in EX, on the address that ea_c will hold against the registers that lst_a / pw2_a will hold
+  // (lst_a <= w_addr, pw2_a <= pw_a: the same registers' inputs): the check in MEM is an AND-OR of registers (ea_c -> the compares -> serve -> the miss machine was a worst path)
+  logic cf_l5_q, cf_l2_q, cf_p_q;
+  always_ff @(posedge clk) begin
+    cf_l5_q <= (e_addr[28:5] == w_addr[28:5]);
+    cf_l2_q <= (e_addr[28:2] == w_addr[28:2]);
+    cf_p_q  <= (e_addr[28:2] == pw_a);
+  end
+  assign conflict = oaa_q || (lst_v && (lst_line ? cf_l5_q : cf_l2_q)) || (pw2_v && cf_p_q);
+`else
   assign conflict = oaa_q || (lst_v && (lst_line ? (lst_a[28:5] == ea_c[28:5]) : (lst_a[28:2] == ea_c[28:2]))) || (pw2_v && pw2_a == ea_c[28:2]);
+`endif
 
   // ---------------------------------------------------------------- loads
   // uncached words fetched for a load that is being replayed: two entries (an instruction can load twice), forgotten when
@@ -276,7 +315,7 @@ module sh4_dcache (
   logic [31:0] ub_rd;
   assign ub_hit  = ub_rp ? (ub_v[1] && ub_a1 == ea_c[28:2]) : (ub_v[0] && ub_a0 == ea_c[28:2]);
   assign ub_rd   = ub_rp ? ub_d1 : ub_d0;
-  assign wb_empty = (wf_n == 4'd0) && (sq_st == SQ_IDLE) && !o_v && !w_req;
+  assign wb_empty = (wf_n == '0) && (sq_st == SQ_IDLE) && !o_v && !w_req;
   assign busy    = (st != S_IDLE) || oci_pend;
   logic busy_hit;                               // a hit is not served while a demand fill or the invalidation sweep runs (a prefetch leaves the other lines alone)
   assign busy_hit = ((st != S_IDLE) && !kind_pf && !(ef && st == S_DATA)) || oci_pend;   // (an early fill's victim is invalid before its data phase)
@@ -338,7 +377,7 @@ module sh4_dcache (
   assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || ocbi_commit) && (w_addr[IH:5] == ms_a[IH:5]);
   assign pf_bad_eff = pf_bad || pf_beat_lost || pf_same;
   assign pf_last_ok = !lf || !pf_bad_eff;
-  assign other_tag_w = (ocbi_commit && st_hit) || (st_commit && w_oaa);
+  assign other_tag_w = ocbi_ih || (st_commit && w_oaa);
   // A store or OCBI that reads the tags (in EX) before a prefetch's last beat and commits (in MEM) right after it, to that line, saw it invalid: it updated nothing, so the line is
   // invalidated again in that clock.
   logic pf_last_q, pf_last_k; logic [28:5] pf_last_a; logic pf_late;
@@ -365,7 +404,7 @@ module sh4_dcache (
       tag_we = 1'b1;
     end else begin
       if (pf_inval || pf_late) begin tag_we = 1'b1; tag_wd[15] = 1'b0; end                       // (the victim of a prefetch, no other tag write in this clock; a prefetched line that a store or OCBI missed)
-      if (ocbi_commit && st_hit) tag_we = 1'b1;
+      if (ocbi_ih) tag_we = 1'b1;
       if (st_commit && w_oaa) begin tag_we = 1'b1; tag_wd = {w_data[0], w_data[28:14]}; end   // (the entry's tag is written too, as the real array does)
     end
     // the first hit on a prefetched line clears its bit (not in a clock where a fill ends)
@@ -377,7 +416,11 @@ module sh4_dcache (
 `else
   localparam bit PF_ANY = 1'b0;
 `endif
+`ifdef PF_NEXT
+  localparam bit PF_EN = 1'b1;                  // next-line prefetch on a miss (fps100: docs/fps100.md)
+`else
   localparam bit PF_EN = 1'b0;                  // no next-line prefetch (area: docs/cpu-perf.md, merge section)
+`endif
   // The game's own PREF @Rn of a cacheable main-RAM address names the line as the prefetch candidate (the machinery of the next-line prefetch, which the release leaves off:
   // the release has only this trigger; without the macro PREF it is gone too)
 
@@ -391,7 +434,7 @@ module sh4_dcache (
       SQ_B0: sq_k = 2'd0; SQ_B1: sq_k = 2'd1; SQ_B2: sq_k = 2'd2; default: sq_k = 2'd3;
     endcase
   logic sq_active;  assign sq_active = (sq_st >= SQ_B0);
-  assign bq_ra = sq_active ? {1'b1, sq_sel, sq_k} : {1'b0, wf_r};
+  assign bq_ra = sq_active ? (((WFB+1)'(1) << WFB) | (WFB+1)'({sq_sel, sq_k})) : (WFB+1)'(wf_r);
   // the write channel is registered: a candidate beat (store-queue burst or the head of the write buffer) is loaded into the
   // output register when it is free or being accepted
   logic        c_v, c_burst, c_last; logic [28:0] c_addr; logic [63:0] c_data; logic [7:0] c_be;
@@ -405,7 +448,7 @@ module sh4_dcache (
     if (sq_active) begin
       c_v = 1'b1; c_addr = {sq_dest, sq_k, 3'b000}; c_data = {bq_hi_q, bq_lo_q}; c_be = 8'hFF; c_burst = 1'b1; c_last = (sq_st == SQ_B3);
     end else begin
-      c_v     = (wf_n != 4'd0) && (sq_st == SQ_IDLE || sq_st == SQ_WAIT);
+      c_v     = (wf_n != '0) && (sq_st == SQ_IDLE || sq_st == SQ_WAIT);
       c_addr  = {bq_hi_q[30:5], 3'b000};
       c_data  = {bq_lo_q, bq_lo_q};
       c_be    = bq_hi_q[4] ? {bq_hi_q[3:0], 4'h0} : {4'h0, bq_hi_q[3:0]};
@@ -427,15 +470,15 @@ module sh4_dcache (
   always_ff @(posedge clk) begin
     ici_pulse <= 1'b0;
     if (rst) begin
-      st <= S_IDLE; oci_pend <= 1'b0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; wf_w <= 3'd0; wf_r <= 3'd0; wf_n <= 4'd0;
+      st <= S_IDLE; oci_pend <= 1'b0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; wf_w <= '0; wf_r <= '0; wf_n <= '0;
       ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0;
       fhv <= 1'b0; bin <= 4'd0; wf_hi <= 1'b0; sq_nz <= 1'b0; kind_pf <= 1'b0; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0; pf_last_q <= 1'b0; dm_v <= 1'b0;
     end else begin
       // write buffer
-      if (push) wf_w <= wf_w + 3'd1;
-      if (pop)  wf_r <= wf_r + 3'd1;
-      wf_n <= wf_n + {3'd0, push} - {3'd0, pop};
-      wf_hi <= (push & ~pop) ? (wf_n >= 4'd4) : (pop & ~push) ? (wf_n >= 4'd6) : (wf_n >= 4'd5);
+      if (push) wf_w <= wf_w + 1'b1;
+      if (pop)  wf_r <= wf_r + 1'b1;
+      wf_n <= wf_n + (WFB+1)'(push) - (WFB+1)'(pop);
+      wf_hi <= (push & ~pop) ? (wf_n >= (WFT - 1)) : (pop & ~push) ? (wf_n >= (WFT + 1)) : (wf_n >= WFT);
       // stores clear the uncached word buffer (it may hold the word being written)
       if (st_commit) ub_v <= 2'b00;
       if (oc_inv) oci_pend <= 1'b1;
@@ -467,7 +510,7 @@ module sh4_dcache (
         SQ_IDLE: if (pref_commit && w_sq) begin
           sq_sel <= w_addr[5]; sq_dest <= {(w_addr[5] ? qacr1 : qacr0), w_addr[25:5]}; sq_st <= SQ_WAIT;
         end
-        SQ_WAIT: if (wf_n == 4'd0 && !o_v) sq_st <= SQ_B0;
+        SQ_WAIT: if (wf_n == '0 && !o_v) sq_st <= SQ_B0;
         SQ_B0: if (take) sq_st <= SQ_B1;
         SQ_B1: if (take) sq_st <= SQ_B2;
         SQ_B2: if (take) sq_st <= SQ_B3;
@@ -499,17 +542,17 @@ module sh4_dcache (
       case (st)
         S_IDLE: begin
           if (oci_pend && !(creg_we && creg_addr == 32'hFF00001C)) begin st <= S_INV; ms_a[IH:5] <= '0; oci_pend <= 1'b0; end
-          else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; ms_a <= ea_m; pf_bad <= 1'b0; pf_invd <= 1'b0; end
-          else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ms_a <= ea_m; ub_slot <= ub_rp; end
+          else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; ms_a <= ea_m; msb_q <= 8'b00000001 << ea_m[IH:14]; pf_bad <= 1'b0; pf_invd <= 1'b0; end
+          else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ms_a <= ea_m; msb_q <= 8'b00000001 << ea_m[IH:14]; ub_slot <= ub_rp; end
           else if (dm_v) begin
             dm_v <= 1'b0;
-            if (!dm_drop) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= dm_a; pf_bad <= 1'b0; pf_invd <= 1'b0; end      // (the line that the prefetch brought needs no fetch; this fill starts clean: with the previous prefetch's pf_invd still set its victim was never invalidated and the beats of the line went under the old line's valid tag)
+            if (!dm_drop) begin st <= S_WAIT; kind_fill <= 1'b1; ms_a <= dm_a; msb_q <= 8'b00000001 << dm_a[IH:14]; pf_bad <= 1'b0; pf_invd <= 1'b0; end      // (the line that the prefetch brought needs no fetch; this fill starts clean: with the previous prefetch's pf_invd still set its victim was never invalidated and the beats of the line went under the old line's valid tag)
           end
-          else if (pf_v && pf_rdy && !oci_pend && wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req && (PF_ANY || pf_a[28:26] == 3'b011)) begin
-            st <= S_RD; kind_fill <= 1'b1; kind_pf <= 1'b1; ms_a <= {pf_a, 5'd0}; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0;
+          else if (pf_v && pf_rdy && !oci_pend && wf_n == '0 && sq_st == SQ_IDLE && !o_v && !pf_present && !w_req && (PF_ANY || pf_a[28:26] == 3'b011)) begin
+            st <= S_RD; kind_fill <= 1'b1; kind_pf <= 1'b1; ms_a <= {pf_a, 5'd0}; msb_q <= 8'b00000001 << pf_a[IH:14]; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0;
           end
         end
-        S_WAIT: if (wf_n == 4'd0 && sq_st == SQ_IDLE && !o_v) st <= S_RD;
+        S_WAIT: if (wf_n == '0 && sq_st == SQ_IDLE && !o_v) st <= S_RD;
         S_RD:   if (pf_inval) pf_invd <= 1'b1;
                 else if (rd_req && rd_ready) begin st <= S_DATA; beat <= ef ? ms_a[4:3] : 2'd0; bin <= 4'd0; fhv <= ef; end
         S_DATA: if (rd_valid) begin
@@ -549,7 +592,7 @@ module sh4_dcache (
   always_ff @(posedge clk) if (st_commit && w_addr[31:24] == 8'hF0) begin iaa_n <= iaa_n + 1; if (iaa_n < 8 || iaa_n % 256 == 0) $display("IAA store %0d: %h data %h", iaa_n, w_addr, w_data); end
 `endif
 `ifdef VERILATOR
-  always_ff @(posedge clk) if (!rst && w_full != ((wf_n >= 4'd5) | (sq_st != SQ_IDLE))) $error("w_full flags disagree with the state");
+  always_ff @(posedge clk) if (!rst && w_full != ((wf_n >= WFT) | (sq_st != SQ_IDLE))) $error("w_full flags disagree with the state");
 `endif
 endmodule
 
@@ -560,8 +603,9 @@ endmodule
 module sh4_icache #(
   parameter int IWAYS = 2,
   parameter int ISETB = 7,
-  parameter bit IHASH = 1'b0                      // the set's top five bits XOR the five address bits above the index (pairs of routines
+  parameter bit IHASH = 1'b0,                     // the set's top five bits XOR the five address bits above the index (pairs of routines
                                                   // a multiple of the cache's size apart, which call each other, no longer share a set)
+  parameter int TGW = 3                           // width of the request's tag (passed through to the answer)
 ) (
   input  logic        clk,
   input  logic        rst,
@@ -571,11 +615,11 @@ module sh4_icache #(
   input  logic        if_req,
   input  logic [31:0] if_addr,
   input  logic [4:0]  if_hx,                      // with IHASH: the index's top five bits of if_addr, hashed (formed by the core before its address select)
-  input  logic [2:0]  if_tag,
+  input  logic [TGW-1:0] if_tag,
   output logic        if_ready,
   output logic        if_rvalid,
   output logic [63:0] if_rdata,
-  output logic [2:0]  if_rtag,
+  output logic [TGW-1:0] if_rtag,
   // bus read channel
   output logic        rd_req,
   output logic [28:0] rd_addr,
@@ -586,15 +630,48 @@ module sh4_icache #(
   input  logic        rd_last
 );
   localparam int TW = 24 - ISETB;                 // tag bits: address bits 28 .. ISETB + 5
-  typedef enum logic [2:0] {S_IDLE, S_RD, S_DATA, S_RE, S_RESP, S_INV} st_t;
+  typedef enum logic [2:0] {S_IDLE, S_RD, S_DATA, S_RE, S_RESP, S_INV, S_PW} st_t;
   st_t st;
-  logic        a_v; logic [31:0] a_addr; logic [2:0] a_tag;
+  logic        a_v; logic [31:0] a_addr; logic [TGW-1:0] a_tag;
   logic        a_cacheable, a_fill;
   logic [ISETB-1:0] inv_cnt; logic [1:0] beat; logic [63:0] ubuf; logic ici_pend;
   logic        fill_way;                          // the way being filled (IWAYS = 2), and the one read back in S_RESP
+`ifdef IC_PF
+  // IC_PF (docs/fps15.md): next-line prefetch for main RAM (IWAYS = 1): a demand fill, and the first hit on a prefetched line, name the line IC_PFD lines on as a candidate; if it is not in the
+  // cache (a second copy of the tags) its victim is invalidated and it is read beside the fetch: hits are served meanwhile, a miss waits for the end (S_PW), then looks again (chk).
+ `ifndef IC_PFD
+  `define IC_PFD 1
+ `endif
+  typedef enum logic [2:0] {P_IDLE, P_CHK, P_INV, P_RD, P_DATA} pst_t;
+  pst_t        pst;
+  logic        pf_v;  logic [28:5] pf_a;  logic [1:0] pf_beat;
+  logic        pf_busy;  assign pf_busy = (pst != P_IDLE);
+  logic        chk, pw_unc;                       // S_RESP after a wait: look at the tags first; the waiting miss is an uncached one
+  logic [TW:0] pf_tq;  logic pfb_q, pfb_we, pfb_wd;  logic [ISETB-1:0] pfb_wa;
+  wire [ISETB-1:0] pf_ix;
+`ifdef PF_ALL
+  localparam bit IPF_ANY = 1'b1;                  // (simulation: the tests' memory is not at 0x0C000000)
+`else
+  localparam bit IPF_ANY = 1'b0;
+`endif
+`ifdef VERILATOR
+  longint n_pf_start = 0, n_pf_wait = 0, n_pf_hit = 0;
+  final if ($test$plusargs("btbstats")) $display("IC_PF: %0d prefetches started, %0d demand misses that waited for one, %0d first hits on a prefetched line", n_pf_start, n_pf_wait, n_pf_hit);
+`endif
+`endif
+`ifdef IC_EF
+  // IC_EF (docs/fps15.md): the fill of a main-RAM line asks for the missing 8 bytes first (the SDRAM controller wraps the line's beats, as for the operand cache's early fill) and answers
+  // the fetch from the first beat (written into the data RAM, read back, a clock later) while the other three come in; the next request waits for the end of the fill as before
+  wire         efi = a_fill && (a_addr[28:26] == 3'b011) && (IWAYS == 1);
+  logic [1:0]  er;                                // the early answer: 0 none, 1 the first beat is written, the RAM is read, 2 the answer is on the bus, 3 answered
+`endif
 
   logic [31:0] ra_addr;
+`ifdef IC_EF
+  assign ra_addr = (st == S_RE || er == 2'd1) ? a_addr : if_addr;
+`else
   assign ra_addr = (st == S_RE) ? a_addr : if_addr;
+`endif
   function automatic logic [ISETB-1:0] ix(input logic [31:0] a);
     ix = a[ISETB+4:5];
     if (IHASH) ix[ISETB-1 -: 5] = a[ISETB+4 -: 5] ^ a[ISETB+9 -: 5];
@@ -603,7 +680,11 @@ module sh4_icache #(
   logic [ISETB-1:0] ra_ix;
   always_comb begin
     ra_ix = ix(ra_addr);
-    if (IHASH && st != S_RE) ra_ix[ISETB-1 -: 5] = if_hx;          // (the XOR not behind the core's address select: the redirect -> index was a worst path)
+`ifdef IC_EF
+    if (IHASH && st != S_RE && er != 2'd1) ra_ix[ISETB-1 -: 5] = if_hx;
+`else
+    if (IHASH && st != S_RE) ra_ix[ISETB-1 -: 5] = if_hx;
+`endif          // (the XOR not behind the core's address select: the redirect -> index was a worst path)
   end
   logic [TW:0] tag_q [IWAYS]; logic [63:0] data_q [IWAYS];
   logic        tag_we [IWAYS]; logic [ISETB-1:0] tag_wa; logic [TW:0] tag_wd;
@@ -615,7 +696,18 @@ module sh4_icache #(
     sh4_sdp #(.AW(ISETB + 2), .DW(64)) data (.clk, .ra({ra_ix, ra_addr[4:3]}), .rq(data_q[gw]), .we(d_we[gw]), .be(8'hFF), .wa(d_wa), .wd(rd_data));
   end endgenerate
 
+`ifdef IC_PF
+  assign pf_ix = ix({3'b000, pf_a, 5'd0});
+  sh4_sdp #(.AW(ISETB), .DW(TW + 1)) tags_pf (.clk, .ra(pf_ix), .rq(pf_tq), .we(tag_we[0]), .be(3'b111), .wa(tag_wa), .wd(tag_wd));
+  sh4_sdp #(.AW(ISETB), .DW(1)) pfbits (.clk, .ra(ra_ix), .rq(pfb_q), .we(pfb_we), .be(1'b1), .wa(pfb_wa), .wd(pfb_wd));
+`endif
+`ifdef IC_ACLS
+  logic        a_acls;                                                    // IC_ACLS: the address class (not P2, not P4) of the request in flight, a register of its own (a_addr[31:29] -> a_cacheable -> the response's data mux -> DQ_PRE's decode was a worst path)
+  always_ff @(posedge clk) if (if_req && if_ready) a_acls <= (if_addr[31:29] != 3'b101) && (if_addr[31:29] != 3'b111);
+  assign a_cacheable = ice && a_acls;
+`else
   assign a_cacheable = ice && (a_addr[31:29] != 3'b101) && (a_addr[31:29] != 3'b111);
+`endif
   logic [IWAYS-1:0] hit_w; logic hit;
   always_comb begin
     for (int w = 0; w < IWAYS; w++) hit_w[w] = tag_q[w][TW] && (tag_q[w][TW-1:0] == a_addr[28:ISETB+5]);
@@ -646,47 +738,145 @@ module sh4_icache #(
     if_rvalid = 1'b0; if_rdata = data_q[IWAYS == 1 ? 0 : rsel]; if_rtag = a_tag;
     if (st == S_IDLE && a_v && a_cacheable && hit) if_rvalid = 1'b1;
     if (st == S_RESP) begin if_rvalid = 1'b1; if_rdata = a_cacheable ? data_q[IWAYS == 1 ? 0 : rsel] : ubuf; end
+`ifdef IC_PF
+    if (st == S_RESP && chk && !hit) if_rvalid = 1'b0;     // (after a wait: the line is not there, it is fetched first)
+`endif
+`ifdef IC_EF
+    if (er == 2'd2) if_rvalid = 1'b1;               // (if_rdata: the data RAM's output, read at the first beat's address)
+`endif
     fill_w = (st == S_DATA) && a_fill && rd_valid;
     inv_w  = (st == S_INV);
     tag_wa = inv_w ? inv_cnt : a_ix; tag_wd = {1'b1, a_addr[28:ISETB+5]};
+`ifdef IC_EF
+    d_wa = {a_ix, efi ? (beat + a_addr[4:3]) : beat};
+`else
     d_wa = {a_ix, beat};
+`endif
     for (int w = 0; w < IWAYS; w++) begin
       d_we[w] = fill_w && (IWAYS == 1 || fill_way == (w != 0));
       tag_we[w] = (fill_w && rd_last && (IWAYS == 1 || fill_way == (w != 0))) || inv_w;
     end
     if (inv_w) tag_wd[TW] = 1'b0;                 // (the tag of an invalid line is not looked at)
+`ifdef IC_PF
+    pfb_we = 1'b0; pfb_wa = a_ix; pfb_wd = 1'b0;
+    if (pst == P_INV) begin tag_wa = pf_ix; tag_wd = {1'b0, pf_a[28:ISETB+5]}; tag_we[0] = 1'b1; end
+    if (pst == P_DATA) begin
+      d_wa = {pf_ix, pf_beat}; d_we[0] = rd_valid;
+      tag_wa = pf_ix; tag_wd = {1'b1, pf_a[28:ISETB+5]}; if (rd_valid && rd_last) tag_we[0] = 1'b1;
+      if (rd_valid && rd_last) begin pfb_we = 1'b1; pfb_wa = pf_ix; pfb_wd = 1'b1; end
+    end else if (st == S_IDLE && a_v && a_cacheable && hit && pfb_q) begin pfb_we = 1'b1; pfb_wa = a_ix; pfb_wd = 1'b0; end   // the first use of a prefetched line
+`endif
     mru_we = 1'b0; mru_wa = a_ix; mru_wd = 1'b0;
     if (IWAYS == 2) begin
       if (st == S_IDLE && a_v && a_cacheable && hit) begin mru_we = 1'b1; mru_wd = hit_w[1]; end
       if (fill_w && rd_last) begin mru_we = 1'b1; mru_wd = fill_way; end
     end
     rd_req   = (st == S_RD);
+`ifdef IC_PF
+    rd_req   = (st == S_RD) || (pst == P_RD);
+`endif
+`ifdef IC_EF
+    rd_addr  = a_fill ? {a_addr[28:5], efi ? a_addr[4:3] : 2'b00, 3'd0} : {a_addr[28:3], 3'd0};
+`else
     rd_addr  = a_fill ? {a_addr[28:5], 5'd0} : {a_addr[28:3], 3'd0};
+`endif
     rd_burst = a_fill;
+`ifdef IC_PF
+    if (pst == P_RD) begin rd_addr = {pf_a, 5'd0}; rd_burst = 1'b1; end
+`endif
   end
 
   always_ff @(posedge clk) begin
     if (rst) begin
       st <= S_IDLE; a_v <= 1'b0; inv_cnt <= '0; beat <= 2'd0; a_fill <= 1'b0; ici_pend <= 1'b0; fill_way <= 1'b0;
+`ifdef IC_PF
+      pst <= P_IDLE; pf_v <= 1'b0; chk <= 1'b0; pw_unc <= 1'b0;
+`endif
+`ifdef IC_EF
+      er <= 2'd0;
+`endif
     end else begin
       if (ici) ici_pend <= 1'b1;
+`ifdef IC_PF
+      if (ici_pend && st == S_IDLE && !a_v && !pf_busy) begin st <= S_INV; inv_cnt <= '0; ici_pend <= 1'b0; end
+`else
       if (ici_pend && st == S_IDLE && !a_v) begin st <= S_INV; inv_cnt <= '0; ici_pend <= 1'b0; end
+`endif
       if (if_req && if_ready) begin a_v <= 1'b1; a_addr <= if_addr; a_tag <= if_tag; end
       case (st)
         S_IDLE: if (a_v) begin
           if (a_cacheable && hit) a_v <= 1'b0;                      // answered above
-          else begin a_fill <= a_cacheable; st <= S_RD; fill_way <= victim; end
+`ifdef IC_PF
+          else if (pf_busy) begin st <= S_PW; pw_unc <= !a_cacheable; end   // (a prefetch has the bus: wait for it)
+`endif
+          else begin a_fill <= a_cacheable; st <= S_RD; fill_way <= victim;
+`ifdef IC_EF
+            er <= 2'd0;
+`endif
+          end
         end
         S_RD:   if (rd_ready) begin st <= S_DATA; beat <= 2'd0; end
+`ifdef IC_EF
+        S_DATA: begin
+          if (rd_valid) begin
+            if (a_fill) begin beat <= beat + 2'd1; if (rd_last) st <= (er == 2'd2 || er == 2'd3) ? S_IDLE : S_RE; end
+            else begin ubuf <= rd_data; st <= S_RESP; end
+          end
+          // the early answer: the first beat is written (er 1), read back (er 2: the answer is on the bus), answered (er 3)
+          if (rd_valid && a_fill && rd_last) er <= 2'd0;
+          else if (efi && er == 2'd0 && rd_valid && beat == 2'd0) er <= 2'd1;
+          else if (er == 2'd1) er <= 2'd2;
+          else if (er == 2'd2) er <= 2'd3;
+          if (er == 2'd2) a_v <= 1'b0;                                                   // (the request is done, the fill goes on)
+        end
+`else
         S_DATA: if (rd_valid) begin
           if (a_fill) begin beat <= beat + 2'd1; if (rd_last) st <= S_RE; end
           else begin ubuf <= rd_data; st <= S_RESP; end
         end
+`endif
         S_RE:   st <= S_RESP;                                       // re-read the filled line
+`ifdef IC_PF
+        S_PW:   if (!pf_busy) begin
+                  if (pw_unc) begin a_fill <= 1'b0; st <= S_RD; end
+                  else begin chk <= 1'b1; st <= S_RE; end
+                end
+        S_RESP: begin
+          if (chk && !hit) begin chk <= 1'b0; a_fill <= 1'b1; st <= S_RD; fill_way <= 1'b0; end
+          else begin a_v <= 1'b0; st <= S_IDLE; chk <= 1'b0; end
+        end
+`else
         S_RESP: begin a_v <= 1'b0; st <= S_IDLE; end
+`endif
         S_INV:  begin inv_cnt <= inv_cnt + 1'b1; if (&inv_cnt) st <= S_IDLE; end
         default: st <= S_IDLE;
       endcase
+`ifdef IC_PF
+`ifdef VERILATOR
+      if (pst == P_INV) n_pf_start <= n_pf_start + 1;
+      if (st == S_PW && !pf_busy) n_pf_wait <= n_pf_wait + 1;
+      if (st == S_IDLE && a_v && hit && pfb_q) n_pf_hit <= n_pf_hit + 1;
+`endif
+      // the prefetch: candidates, then check / invalidate / read
+      begin
+        // a candidate: the demand fill that ends, and the first hit on a prefetched line, name the line `IC_PFD lines on
+        logic       cand;  logic [28:5] cand_a;
+        cand = 1'b0; cand_a = (a_addr[28:5] + 24'(`IC_PFD));
+        if (a_cacheable && ((a_addr[28:26] == 3'b011 && cand_a[28:26] == 3'b011) || IPF_ANY)) begin
+          if (st == S_RESP && (!chk || hit) && (a_fill || pfb_q || chk)) cand = 1'b1;          // (a fill that ends, or a hit after the wait)
+          if (st == S_IDLE && a_v && hit && pfb_q) cand = 1'b1;                                 // (the first use of a prefetched line)
+        end
+        if (cand && !pf_v && pst == P_IDLE) begin pf_v <= 1'b1; pf_a <= cand_a; end
+        case (pst)
+          P_IDLE: if (pf_v && st == S_IDLE && !a_v && !ici_pend && !ici) begin pst <= P_CHK; pf_v <= 1'b0; end
+          P_CHK:  if (pf_tq[TW] && pf_tq[TW-1:0] == pf_a[28:ISETB+5]) pst <= P_IDLE; else pst <= P_INV;
+          P_INV:  pst <= P_RD;
+          P_RD:   if (rd_ready) begin pst <= P_DATA; pf_beat <= 2'd0; end
+          P_DATA: if (rd_valid) begin pf_beat <= pf_beat + 2'd1; if (rd_last) pst <= P_IDLE; end
+          default: pst <= P_IDLE;
+        endcase
+      end
+`endif
     end
   end
 endmodule

@@ -58,7 +58,7 @@ static bool culled(int mode, i64 d, int par) {
 // one triangle: v[0..2] in role order (v[0] the oldest vertex). zb3: >= 0 gives role 2's block-fixed depth directly
 // (a sprite's fourth corner); ezf: >= 0 forces the block exponent (the sprite's)
 // um, vm: the mask that brings U0, V0 into the texture's period (wrap, flip), -1 when clamped
-static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int32_t um, int32_t vm, Setup &s) {
+static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int32_t um, int32_t vm, Setup &s, bool nolog = false) {
     Vtx v[3] = {vin[0], vin[1], vin[2]};
     s.keep = false;
     if (v[0].bad || v[1].bad || v[2].bad) return;     // the TA drops the triangles of a vertex that is not a number (gpu_ta.sv, vbad)
@@ -117,6 +117,7 @@ static void setup(const Vtx vin[3], int par, int cullmode, i64 zb3, int ezf, int
         auto l2 = [&](i64 g, i64 q, i64 d1, i64 d21) { return log16(g - q * d1 + q * d21); };
         lmx[2] = std::max({l2(gx_u, qx, t.dU1, d21u), l2(gy_u, qy, t.dU1, d21u), l2(gx_v, qx, t.dV1, d21v), l2(gy_v, qy, t.dV1, d21v)});
     }
+    if (nolog) lmx[0] = lmx[1] = lmx[2] = -2048;        // TA_NOMIPK: a texture that is not mipmapped has no level: the logs are not made (the constant is not used)
     int kk[3]; bool kvld[3];
     for (int i = 0; i < 3; i++) {
         int ei = i == 0 ? e0 : i == 1 ? ee1 : ee2; uint32_t mi = i == 0 ? m0 : i == 1 ? mm1 : mm2;
@@ -242,7 +243,12 @@ struct TA {
         have = 0; param(buf);
     }
     void emit(const Vtx v[3], int par, i64 zb3, int ezf) {
-        Setup s; setup(v, par, (isp >> 27) & 3, zb3, ezf, uvmask(false), uvmask(true), s);
+#ifdef TA_NOMIPK
+        bool nolog = ((pcw >> 3) & 1) && !((tex >> 31) & 1);
+#else
+        bool nolog = false;
+#endif
+        Setup s; setup(v, par, (isp >> 27) & 3, zb3, ezf, uvmask(false), uvmask(true), s, nolog);
         size_t n0 = tris.size(); struct G { TA *t; size_t n; const Vtx *v; ~G() { if (t->dbg) printf("D %d x %d %d %d y %d %d %d\n", (int)(t->tris.size() > n), v[0].x, v[1].x, v[2].x, v[0].y, v[1].y, v[2].y); } } g{this, n0, v};
         // a modifier volume ends with the triangle whose instruction (the ISP word's 31:29) is not 0. The volume's
         // triangles reach the tiles of their own boxes; the end must reach every tile that holds one of them, so the

@@ -28,12 +28,20 @@ sed -i "s/^set_global_assignment -name SEED .*/set_global_assignment -name SEED 
 for m in $MACROS; do echo "set_global_assignment -name VERILOG_MACRO \"$m\"" >> $D/project/dreamcast.qsf; done
 [ -n "$EXTRA_QSF" ] && cat "$EXTRA_QSF" >> $D/project/dreamcast.qsf       # an experiment's extra assignments (a file of .qsf lines)
 [ -n "$PHASE_PS" ] && sed -i "s/\"7000 ps\"/\"$PHASE_PS ps\"/" $D/target/dc_pll.v
+# FIT_UNCERT=<ns>: the fit is made against a system clock tightened by that much (set_clock_uncertainty -setup -add on the CPU / GPU clock: the fitter keeps working on the paths that are close to zero);
+#   the timing analysis after it uses the real constraints (the sdc restored), so the slacks are the true ones
+if [ -n "$FIT_UNCERT" ]; then
+  cp $D/target/core_constraints.sdc $D/target/core_constraints.sdc.orig
+  C='ic|u_pll|pll_sys|general[0].gpll~PLL_OUTPUT_COUNTER|divclk'
+  printf 'set_clock_uncertainty -setup -add %s -from [get_clocks {%s}] -to [get_clocks {%s}]\n' "$FIT_UNCERT" "$C" "$C" >> $D/target/core_constraints.sdc
+fi
 cd $D/project
 Q=$QUARTUS_BIN
 if [ -n "$ELAB_ONLY" ]; then $Q/quartus_map --analysis_and_elaboration dreamcast > syn.log 2>&1 && echo "$tag s$seed: elaboration ok" || { grep "Error (" syn.log | head -10; echo "$tag s$seed: ELABORATION FAILED"; }; exit 0; fi   # ELAB_ONLY=1: parse and elaborate only (a few minutes): run it before a round
 $Q/quartus_map dreamcast > syn.log 2>&1 || { grep "Error (" syn.log | head -10; echo "$tag s$seed: SYNTHESIS FAILED"; exit 1; }
 if [ -n "$MAP_ONLY" ]; then grep -h "Estimate of Logic utilization" syn.log; echo "$tag s$seed: synthesis only"; exit 0; fi   # MAP_ONLY=1: synthesis alone (the per-entity ALM estimates are in output_files/dreamcast.map.rpt)
 $Q/quartus_fit dreamcast > fit.log 2>&1 || { grep "Error (" fit.log | head -10; echo "$tag s$seed: FIT FAILED"; exit 1; }
+[ -n "$FIT_UNCERT" ] && cp $D/target/core_constraints.sdc.orig $D/target/core_constraints.sdc
 $Q/quartus_sta dreamcast > sta.log 2>&1 || true
 $Q/quartus_asm dreamcast > asm.log 2>&1 || true
 grep -h "Worst-case setup\|Worst-case hold" sta.log | head -8

@@ -400,6 +400,9 @@ int main(int argc, char **argv) {
         pause_(); seek(3);
     }
     idle(2000);
+#ifdef EQREF
+    if (m->mism) fail("lock-step: an output differs from the reference dc_g1");
+#endif
     if (n_late && !allow_late) fail("%ld samples were given to the mixer within 85 clocks of the tick (the engine reads the sums in the first clocks of its step)", n_late);
     printf("seed %d: %ld clocks, %d tests, samples %ld, loops %ld, disc requests %ld, late %ld: %s (%ld differences)\n", seed, cyc, ntests, n_samples, n_loops, nreq, n_late, bad ? "FAIL" : "PASS", bad);
     return bad ? 1 : 0;

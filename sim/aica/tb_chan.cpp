@@ -137,7 +137,7 @@ int main(int argc, char **argv) {
         // a KYONEX written for another channel does not key it on again, and the driver's read-modify-write of the register (key off: read, set KYONEX, write
         // back) reads KYONB as 0 and does not key it on again either.
         clk();                                         // (the last sample's smp_valid is over)
-        auto act = [&](unsigned ch) { return (d->rootp->aica_chan__DOT__u_e__DOT__m[ch] >> 13) & 1; };
+        auto act = [&](unsigned ch) { return (d->rootp->aica_chan__DOT__u_st__DOT__g_blk__BRA__3__KET____DOT__u__DOT__m[ch] >> 37) & 1; };
         unsigned c = 0, o = 0;                         // two channels that the random part left idle
         for (unsigned ch = 0; ch < 64; ch++) if (!act(ch)) { if (!c) c = ch; else if (!o) o = ch; }
         if (!c || !o) { printf("directed: no idle channels\n"); return 1; }

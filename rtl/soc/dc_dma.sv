@@ -121,6 +121,13 @@ module dc_dma (
     logic [1:0]  infl;                          // units being read (accepted, their last beat not yet back)
     logic [19:0] ru;                            // units still to ask for (the port's address m_rd_addr is the next unit's, advanced when a request is taken; the end is the last beat of the last unit)
     logic        pe;                            // the PVR engine is running
+`ifdef TA_MVSKIP
+    // TA_MVSKIP: a transfer that starts with the header of a modifier-volume list (list type 1 or 3) is what the tile accelerator drops (gpu_top MODVOL = 0: the list is one of no
+    // blocks): after the first two units (the header, and the unit already asked for) only its last unit is read, the end-of-list parameter that raises the list's interrupt.
+    // JSR's two volume lists are 266 KB and 233 KB a picture, 0.28 M clocks of the SDRAM's 16 clocks a unit that nothing used.
+    logic        mv_first, mv_skip;             // the transfer's first beat has not been looked at; the transfer is a volume list
+    logic [23:3] mv_last;                       // its last unit's address
+`endif
     wire         take = pe && w_req && w_ready;
     wire         rpush = pe && m_rd_valid;
     // The ring RAM's own output register is the port register (no `od`: 64 registers less), at a beat every third clock (12 clocks a unit,
@@ -183,6 +190,13 @@ module dc_dma (
                 if (m_rd_req && m_rd_ready) m_rd_req <= 1'b0;
                 if (m_rd_req && m_rd_ready) m_rd_addr <= m_rd_addr + 21'd4;
                 if (issue) begin m_rd_req <= 1'b1; ru <= ru - 20'd1; end
+`ifdef TA_MVSKIP
+                if (rpush && mv_first) begin
+                    mv_first <= 1'b0;
+                    if (m_rd_data[31:29] == 3'd4 && (m_rd_data[26:24] == 3'd1 || m_rd_data[26:24] == 3'd3)) mv_skip <= 1'b1;
+                end
+                if (issue && mv_skip && ru > 20'd1) begin m_rd_addr <= mv_last; ru <= 20'd0; end
+`endif
                 res <= res + (issue ? 4'd4 : 4'd0) - (take ? 4'd1 : 4'd0);
                 if (rpush) rw <= rw + 3'd1;
                 fn <= fn + (rpush ? 4'd1 : 4'd0) - (take ? 4'd1 : 4'd0);
@@ -207,6 +221,9 @@ module dc_dma (
                     who <= 1'b0; dst <= pv_dst[28:3];
                     if (pv_len[24:0] == 25'd0) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'((sar2[23:3] + 21'd1) >> 2)}; end   // (nothing to send)
                     else begin
+`ifdef TA_MVSKIP
+                        mv_first <= 1'b1; mv_skip <= 1'b0; mv_last <= sar2[23:3] + {pv_lens - 20'd1, 2'b00};
+`endif
                         d <= D_PV; pe <= 1'b1; ru <= pv_len[24:5]; m_rd_addr <= sar2[23:3]; wb <= 2'd0; rw <= 3'd0; rr <= 3'd0; fn <= 4'd0; res <= 4'd0; fpend <= 1'b0;
                     end
                 end

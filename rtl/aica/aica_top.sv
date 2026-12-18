@@ -115,7 +115,7 @@ module aica_top #(
     assign st_ca = '0;
     assign mon_lp = 1'b1; assign mon_sgc = 2'd3; assign mon_eg = 10'h3FF; assign mon_fs = 2'd0; assign mon_feg = 13'h1FFF; assign mon_ca = st_ca;
     assign mix_we = 1'b0; assign mix_sel = '0; assign mix_val = '0;
-    aica_ram #(1) u_kbn (.clk, .ra(kb_ch), .q(kb_q), .we(ch_we && r_addr[6:2] == 5'd0 && r_be[1]), .wa(r_addr[12:7]), .d(w16[14]));   // KYONB as written
+    aica_ram1 u_kbn (.clk, .ra(kb_ch), .q(kb_q), .we(ch_we && r_addr[6:2] == 5'd0 && r_be[1]), .wa(r_addr[12:7]), .d(w16[14]));   // KYONB as written
     always_ff @(posedge clk) begin smp_valid <= tick; out_l <= 16'd0; out_r <= 16'd0; end
 `else
     aica_chan u_chan (.clk, .rst, .tick, .rw_we(ch_we), .rw_ch(r_addr[12:7]), .rw_reg(r_addr[6:2]), .rw_be(r_be),

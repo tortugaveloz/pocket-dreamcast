@@ -233,7 +233,14 @@ module isp_tile #(
     // the clamped box is empty (c_x0 > c_x1 or c_y0 > c_y1), written from the box and the tile without the clamps in series
     wire c_empty = (ix0 > ix1) || (ix0 > tx0 + 16'sd31) || (ix1 < tx0) || (iy0 > iy1) || (iy0 > ty0 + 16'sd31) || (iy1 < ty0);
     wire start   = p0_v && cst == 3'd3 && !issuing;    // the products begin
-    wire p0_done = issuing && k == 3'd7;
+`ifdef ISP_NOREJ
+    localparam bit REJ = 1'b0;                  // no row rejection (docs/fps15.md 'sound back'): the edges at the box's right end are not made, the setup is three products shorter
+    localparam logic [2:0] KLAST = 3'd4;
+`else
+    localparam bit REJ = 1'b1;
+    localparam logic [2:0] KLAST = 3'd7;
+`endif
+    wire p0_done = issuing && k == KLAST;
 
     always_ff @(posedge clk) begin
         if (rst) begin
@@ -272,8 +279,8 @@ module isp_tile #(
             endcase
             if (start) begin issuing <= 1'b1; k <= 3'd1; end
             else if (issuing) begin
-                k <= k + 1'b1;                          // (k is 0 whenever nothing is issued: it wraps after 7)
-                if (k == 3'd7) begin issuing <= 1'b0; cst <= 3'd4; end
+                k <= (k == KLAST) ? 3'd0 : k + 1'b1;     // (k is 0 whenever nothing is issued: it wraps after 7)
+                if (k == KLAST) begin issuing <= 1'b0; cst <= 3'd4; end
             end
             if (ro_take) p0_v <= 1'b0;                  // the walker has the triangle: P0's fields (the steps, the depth plane, the tag) were read at the same edge
         end
@@ -348,8 +355,9 @@ module isp_tile #(
                     // the depth at the box's first sample, modulo 2^35: exact for the covered pixels, whose depths
                     // are within [0, 2^32]; the lanes' arithmetic is modulo 2^35 too. (low + (high << 17)) >> 4 = low >> 4 + (high << 13)
                     ro_z <= ro_z + (EW'(m2_s) <<< 13);
+                    if (!REJ) ro_v <= 1'b1;
                 end
-                3'd5, 3'd6, 3'd7: begin
+                3'd5, 3'd6, 3'd7: if (REJ) begin
                     ro_er[m2_k - 3'd5] <= sat_e(m2_s);
                     if (m2_k == 3'd7) ro_v <= 1'b1;
                 end
@@ -448,7 +456,7 @@ module isp_tile #(
             w_v <= 1'b1; w_dir <= 1'b0;
             w_y <= bby0; w_y1 <= bby1; w_seg <= bseg0; w_seg0 <= bseg0; w_seg1 <= bseg1;
             w_e <= ro_e; w_z <= ro_z; rs_e <= ro_e; rs_z <= ro_z; rr_e <= ro_er;
-            rej_q <= (!st_a[0][20] && ro_er[0][EE-1]) || (!st_a[1][20] && ro_er[1][EE-1]) || (!st_a[2][20] && ro_er[2][EE-1]);
+            rej_q <= REJ && ((!st_a[0][20] && ro_er[0][EE-1]) || (!st_a[1][20] && ro_er[1][EE-1]) || (!st_a[2][20] && ro_er[2][EE-1]));
             // the edges' steps: the differences of P0's vertices (the same ones that feed the multipliers' operands), in 1/16 pixel units
             for (int e = 0; e < 3; e++) begin w_edx[e] <= {st_a[e], 4'b0}; w_edy[e] <= {st_b[e], 4'b0}; end
             {w_ze, w_dzx, w_dzy, w_tag, w_cmp, w_zwd} <= {p0_meta[MW-1 -: 8], p0_meta[MW-41 -: 34], p0_meta[MW-75 -: 34],
@@ -466,7 +474,7 @@ module isp_tile #(
                 begin
                     logic signed [EE-1:0] rn [3];
                     for (int e = 0; e < 3; e++) begin rn[e] = rr_e[e] + EE'(w_edy[e]); rr_e[e] <= rn[e]; end
-                    rej_q <= (!w_edx[0][24] && rn[0][EE-1]) || (!w_edx[1][24] && rn[1][EE-1]) || (!w_edx[2][24] && rn[2][EE-1]);
+                    rej_q <= REJ && ((!w_edx[0][24] && rn[0][EE-1]) || (!w_edx[1][24] && rn[1][EE-1]) || (!w_edx[2][24] && rn[2][EE-1]));
                 end
             end else if (w_rowend) begin
                 w_y <= w_y + 1'b1; w_dir <= ~w_dir;

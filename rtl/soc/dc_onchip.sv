@@ -46,17 +46,16 @@ module dc_onchip (
     wire        rkeep = rblk == 4'd0 || rblk == 4'd4 || rblk == 4'd8 || rblk == 4'd9 || rblk == 4'd12 || rblk == 4'd13 || rblk == 4'd14;
     wire [8:0]  rkidx = {rblk == 4'd0 ? 3'd0 : rblk == 4'd4 ? 3'd1 : rblk == 4'd8 ? 3'd2 : rblk == 4'd9 ? 3'd3 : rblk == 4'd12 ? 3'd4 : rblk == 4'd13 ? 3'd5 : 3'd6, rreg6};
     wire [8:0]  kidx = {blk == 4'd0 ? 3'd0 : blk == 4'd4 ? 3'd1 : blk == 4'd8 ? 3'd2 : blk == 4'd9 ? 3'd3 : blk == 4'd12 ? 3'd4 : blk == 4'd13 ? 3'd5 : 3'd6, reg6};
-    (* ramstyle = "M10K" *) logic [7:0] kr0 [512];
-    (* ramstyle = "M10K" *) logic [7:0] kr1 [512];
-    (* ramstyle = "M10K" *) logic [7:0] kr2 [512];
-    (* ramstyle = "M10K" *) logic [7:0] kr3 [512];
+    (* ramstyle = "M10K" *) logic [3:0][7:0] kr [512];           // one RAM of four byte lanes (the form of aica_ram4: two M10K blocks, not four at 40 %)
     logic [31:0] kq;
     always_ff @(posedge clk) begin
-        if (wr && keep_blk && p_be[0]) kr0[kidx] <= p_wdata[7:0];
-        if (wr && keep_blk && p_be[1]) kr1[kidx] <= p_wdata[15:8];
-        if (wr && keep_blk && p_be[2]) kr2[kidx] <= p_wdata[23:16];
-        if (wr && keep_blk && p_be[3]) kr3[kidx] <= p_wdata[31:24];
-        kq <= {kr3[rkidx], kr2[rkidx], kr1[rkidx], kr0[rkidx]};
+        if (wr && keep_blk) begin
+            if (p_be[0]) kr[kidx][0] <= p_wdata[7:0];
+            if (p_be[1]) kr[kidx][1] <= p_wdata[15:8];
+            if (p_be[2]) kr[kidx][2] <= p_wdata[23:16];
+            if (p_be[3]) kr[kidx][3] <= p_wdata[31:24];
+        end
+        kq <= kr[rkidx];
     end
     // (the RAMs answer a clock after the strobe: dc_sys captures the read word a clock after the strobe)
 

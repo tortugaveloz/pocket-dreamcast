@@ -104,6 +104,7 @@ def ops_v():                      # FIPR / FTRV with loads, FLDIs and every othe
     out = []
     for _ in range(R.randrange(0, 4)): out += one()
     out += [f"ftrv xmtrx,{fv()}"] if R.random() < 0.5 else [f"fipr {fv()},{fv()}"]
+    if R.random() < 0.4: out += [R.choice([f"ftrc {fr()},fpul", f"float fpul,{fr()}", f"fadd {fr()},{fr()}"])]       # right behind the vector operation (the issue stage's FMA-unit selects must not touch its steps)
     for _ in range(R.randrange(1, 7)): out += one()
     if R.random() < 0.5: out += [f"ftrv xmtrx,{fv()}"] if R.random() < 0.5 else [f"fipr {fv()},{fv()}"]
     if R.random() < 0.3: out += [f"fcmp/gt {fr()},{fr()}", "bt 3f", f"fadd {fr()},{fr()}", "3:"]

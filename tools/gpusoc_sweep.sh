@@ -1,7 +1,7 @@
 #!/bin/bash
 # gpusoc_sweep.sh <tag> <maxjobs> <seed>... : the release fit (tools/nightly.env: macros, QSF_LINES, router options of tools/pocket_batch.sh, the CPU as the mapped
 #   netlist $CPU_VQM of tools/cpu_vqm.sh) of many seeds, at most <maxjobs> at once of this script's own, and fewer when the machine is full:
-#   the machine's cap is 10 distinct Quartus fits (work areas counted by the cwd of the quartus_* processes, not the processes), a launch also waits
+#   the machine's cap is MACHINE_FITS_MAX (default 8, the user's rule of 2026-12-16; was 10) distinct Quartus fits (work areas counted by the cwd of the quartus_* processes, not the processes), a launch also waits
 #   for free memory (MEM_MIN_GB, default 7 of "available") and disk (DISK_MIN_GB, default 45 free on $DC_SCRATCH).
 #   Per seed it appends a line to $OUT/summary.tsv:  seed ALM M10K DSP regs | setup hold pulse of the four corners (slow85 slow0 fast85 fast0) | worst of the 16 analyses | CLOSED / no
 #   A seed that closes keeps its output_files (rbf, sof, reports), logs and qsf in $KEEP/<tag>_s<seed>; every seed keeps sta.log, fit.summary, the reports' summaries in $OUT/seeds/s<seed>;
@@ -11,7 +11,7 @@
 cd "$(dirname "$0")/.." || exit 1
 T=$(pwd)
 . tools/env.sh
-set -a; . tools/nightly.env; set +a
+set -a; . ${FIT_ENV:-tools/nightly.env}; set +a      # FIT_ENV=<file>: another fit's macros / qsf lines (tools/fps100.env)
 tag=$1; maxj=$2; shift 2
 export DC_SCRATCH=${DC_SCRATCH:-/tmp/pocket-dreamcast/gpusoc_fit}
 OUT=${OUT:-$DC_SCRATCH/out_$tag}; KEEP=${KEEP:-/tmp/pocket-dreamcast/gpusoc_keep}
@@ -59,6 +59,20 @@ cols = ' '.join('%s:%+.3f/%+.3f/%+.3f' % (c, g(c, 'setup'), g(c, 'hold'), g(c, '
 ok = worst is not None and worst >= 0 and len(blocks) == 4
 print('\t'.join([k, alm, m10, dsp, regs, cols, 'worst %s' % ('none' if worst is None else '%+.3f' % worst), 'CLOSED' if ok else 'no']))
 EOF
+  if [ -n "$KEEP_PATHS" ] && ! tail -1 $OUT/summary.tsv | grep -q CLOSED; then      # KEEP_PATHS=1: the worst setup paths of a seed that did not close (slow 85 C and 0 C, one per endpoint) -> $s/paths_85.txt, paths_0.txt
+    ( cd $d && cat > keep_paths.tcl <<TCL
+project_open dreamcast
+create_timing_netlist -model slow
+read_sdc
+update_timing_netlist
+report_timing -setup -npaths 60 -nworst 1 -detail summary -file $s/paths_85.txt
+set_operating_conditions -model slow -temperature 0 -voltage 1100
+update_timing_netlist
+report_timing -setup -npaths 60 -nworst 1 -detail summary -file $s/paths_0.txt
+delete_timing_netlist
+TCL
+      $QUARTUS_BIN/quartus_sta -t keep_paths.tcl > $s/paths.log 2>&1 )
+  fi
   if tail -1 $OUT/summary.tsv | grep -q CLOSED; then
     mkdir -p $KEEP/${tag}_s$k; cp -r $d/output_files $d/sta.log $d/fit.log $d/syn.log $d/dreamcast.qsf $d/dreamcast.sdc $KEEP/${tag}_s$k/ 2>/dev/null
     touch $OUT/CLOSED_$k
@@ -71,7 +85,7 @@ for k in "$@"; do
     [ -e $OUT/STOP ] && break 2
     mj=$(my_jobs); mf=$(machine_fits)
     avail=$(free -g | awk '/^Mem:/{print $7}'); disk=$(df -BG --output=avail $DC_SCRATCH | tail -1 | tr -dc 0-9)
-    if [ $mj -lt $maxj ] && [ $mf -lt 10 ] && [ $avail -ge $MEM_MIN_GB ] && [ $disk -ge $DISK_MIN_GB ]; then break; fi
+    if [ $mj -lt $maxj ] && [ $mf -lt ${MACHINE_FITS_MAX:-8} ] && [ $avail -ge $MEM_MIN_GB ] && [ $disk -ge $DISK_MIN_GB ]; then break; fi
     sleep 60
   done
   echo "$(date +%H:%M) launch s$k (mine $mj, machine $mf, avail ${avail}G, disk ${disk}G)" >> $OUT/log.txt

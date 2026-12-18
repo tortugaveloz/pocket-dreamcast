@@ -142,3 +142,71 @@ module aica_mixram (
         else bq <= m[ba];
     end
 endmodule
+
+// A 64-word block RAM of NL byte lanes, each lane with its own write enable: several narrow per-channel registers that are read at
+// the same address share the M10K blocks that one RAM each would have filled to 10-20 % (docs/fps15.md 'sound back'). Built from
+// blocks of five lanes (one M10K at 40 bits with its byte enables, the form of aica_ram4); a block whose lanes nothing reads is not built.
+// A read at the address being written gives the old word.
+module aica_ram5 #(parameter logic [39:0] INIT = '0) (
+    input  logic        clk,
+    input  logic [5:0]  ra,
+    output logic [39:0] q,
+    input  logic [4:0]  be,
+    input  logic [5:0]  wa,
+    input  logic [39:0] d
+);
+    logic [4:0][7:0] m [64];
+    initial for (int i = 0; i < 64; i++) m[i] = INIT;
+    wire we = |be;
+    always_ff @(posedge clk) begin
+        if (we) begin
+            if (be[0]) m[wa][0] <= d[7:0];
+            if (be[1]) m[wa][1] <= d[15:8];
+            if (be[2]) m[wa][2] <= d[23:16];
+            if (be[3]) m[wa][3] <= d[31:24];
+            if (be[4]) m[wa][4] <= d[39:32];
+        end
+        q <= m[ra];
+    end
+endmodule
+
+module aica_ramw #(parameter int NL = 5, parameter logic [NL*8-1:0] INIT = '0) (
+    input  logic            clk,
+    input  logic [5:0]      ra,
+    output logic [NL*8-1:0] q,
+    input  logic [NL-1:0]   be,
+    input  logic [5:0]      wa,
+    input  logic [NL*8-1:0] d
+);
+    localparam int NB = (NL + 4) / 5;
+    localparam int WB = NB * 40;
+    localparam logic [WB-1:0] IW = WB'(INIT);
+    logic [WB-1:0] qq, dd;
+    logic [NB*5-1:0] bb;
+    assign dd = WB'(d);
+    assign bb = (NB*5)'(be);
+    assign q = qq[NL*8-1:0];
+    genvar b;
+    generate
+        for (b = 0; b < NB; b++) begin : g_blk
+            aica_ram5 #(IW[40*b +: 40]) u (.clk, .ra, .q(qq[40*b +: 40]), .be(bb[5*b +: 5]), .wa, .d(dd[40*b +: 40]));
+        end
+    endgenerate
+endmodule
+
+// the one-bit flavour of aica_ram, forced into an MLAB (a 64-bit RAM that would fill an M10K block to 1 %)
+module aica_ram1 (
+    input  logic       clk,
+    input  logic [5:0] ra,
+    output logic       q,
+    input  logic       we,
+    input  logic [5:0] wa,
+    input  logic       d
+);
+    (* ramstyle = "MLAB" *) logic m [64];
+    initial for (int i = 0; i < 64; i++) m[i] = 1'b0;
+    always_ff @(posedge clk) begin
+        if (we) m[wa] <= d;
+        q <= m[ra];
+    end
+endmodule

@@ -24,3 +24,24 @@ build_t1/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 build_t/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 	$(VERILATOR) $(VFLAGS) -DPF_ALL --top-module sh4_top --Mdir build_t $(RTL) $(RTLT) tb_top.cpp
 
+
+# what-if WI_FPUFAST (docs/fps15.md): the FPU on a clock ticked N times per core clock; core alone, FIPR_SER = 1, the lean build's CPU macros
+FASTDEF = +define+WI_FPUFAST +define+DIV4 +define+PREF +define+FPUOV +define+FPUSHARE
+build_f/Vsh4_core: $(RTL) tb_core.cpp
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -CFLAGS -DWI_FPUFAST $(FASTDEF) -GFIPR_SER=1 --top-module sh4_core --Mdir build_f $(RTL) tb_core.cpp
+build_ft/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
+	$(VERILATOR) $(VFLAGS) --public-flat-rw -CFLAGS -DWI_FPUFAST $(FASTDEF) -DPF_ALL -GFIPR_SER=1 --top-module sh4_top --Mdir build_ft $(RTL) $(RTLT) tb_top.cpp
+
+# a core + caches build with extra defines (XDEF), for a macro under test: make build_x/Vsh4_top XDEF="+define+IC_EF +define+DIV4 +define+PREF +define+FPUOV +define+FPUSHARE"; FIPR_SER = 1
+build_x/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
+	$(VERILATOR) $(VFLAGS) -DPF_ALL $(XDEF) -GFIPR_SER=1 --top-module sh4_top --Mdir build_x $(RTL) $(RTLT) tb_top.cpp
+
+# the core alone with the branch target buffer (BTB, docs/fps15.md); XDEF as for build_x
+build_sb/Vsh4_core: $(RTL) tb_core.cpp
+	$(VERILATOR) $(VFLAGS) $(XDEF) -GBTBE=1 -GTGW=8 -GFIPR_SER=1 --top-module sh4_core --Mdir build_sb $(RTL) ../rtl/sh4_mem.sv tb_core.cpp
+
+# experiment builds of the max package (docs/fps15.md, tools/max_check.sh): a second build directory for XDEF variants (rm -rf build_xv build_sbv first: make does not see XDEF change)
+build_xv/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
+	$(VERILATOR) $(VFLAGS) -DPF_ALL $(XDEF) -GFIPR_SER=1 --top-module sh4_top --Mdir build_xv $(RTL) $(RTLT) tb_top.cpp
+build_sbv/Vsh4_core: $(RTL) tb_core.cpp
+	$(VERILATOR) $(VFLAGS) $(XDEF) -GBTBE=1 -GTGW=8 -GFIPR_SER=1 --top-module sh4_core --Mdir build_sbv $(RTL) ../rtl/sh4_mem.sv tb_core.cpp
