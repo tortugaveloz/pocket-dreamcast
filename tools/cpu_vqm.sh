@@ -41,6 +41,7 @@ printf 'create_clock -name clk -period 10.0 [get_ports clk]\n' > p.sdc
   echo "set_global_assignment -name OPTIMIZATION_MODE \"${CPU_MODE:-BALANCED}\""
   [ -n "$CPU_TECH" ] && echo "set_global_assignment -name OPTIMIZATION_TECHNIQUE $CPU_TECH"      # CPU_TECH=AREA | SPEED: the CPU's synthesis technique (default: the mode's); CPU_MODE="AGGRESSIVE AREA"
   echo 'set_global_assignment -name ALLOW_ANY_RAM_SIZE_FOR_RECOGNITION ON'
+  [ -n "$CPU_QSF_EXTRA" ] && printf '%s\n' "$CPU_QSF_EXTRA"                                  # more synthesis assignments of the experiment (lines of a .qsf)
   echo 'set_global_assignment -name SYNTH_PROTECT_SDC_CONSTRAINT ON'
   for f in sh4_*pkg.sv; do echo "set_global_assignment -name SYSTEMVERILOG_FILE $f"; done
   for f in *.sv; do case $f in *pkg.sv) ;; *) echo "set_global_assignment -name SYSTEMVERILOG_FILE $f" ;; esac; done

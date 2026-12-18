@@ -535,3 +535,50 @@ Missing: **about 47 LABs (470 ALM) for a fit that starts, and a margin of 30 - 6
 ## S.6 Verification of what is kept
 
 `sim/aica` `chan` / `chan_cut` (32 seeds) and `top_cut` (24 seeds) equal to the old RTL's line by line; BIOS boot 60 M clocks byte-identical output (md5); `sim/gpun` 12 pictures: memory after TA and render and the clocks identical to the reference (`vbad`). **Not run**: `top_sdr_cut`, `drv` (a game's sound driver), `sim/cdda` (CD-DA RTL not touched), `tools/max_check.sh` / `fp_stress.sh` (CPU not touched), hardware.
+
+## S.7 Second round (2026-12-18, afternoon): where the ALMs come from, the fps-vs-ALM curve, the closing attempts
+
+Tools made for it: `tools/cpu_vqm.sh` takes `CPU_TECH=AREA` (the CPU's synthesis technique), `CPU_MODE`, `CPU_QSF_EXTRA` (more synthesis lines); every number below is from `tools/cpu_vqm.sh` (5 - 6 minutes a CPU netlist), `tools/max_bench.sh` (JSR snapshots 5 / 9 / 13, 22 M clocks, `NO_AUDIO`, the max package's TA set; the CPU levers change no other block) and `tools/gpusoc_sweep.sh` with `tools/fps15snd.env` (audio + CD-DA + VMU + 4 pads + AUTOSORT all in; a fit that fails the fitter's LAB check is a "needs N LABs" line, one that passes goes on to timing).
+
+### S.7.1 Area rewrites: what was found
+
+Fitted ALM per block of the whole SoC with audio + CD-DA (fit of the passing netlist, `~/fps15snd/rpt/nobtb_nofwd_s2.rpt`, 18,215 ALM): CPU `sh4_core` 5,017 + caches 681; GPU 6,710 (`gpu_ta` 1,935, `isp_tile` 1,230, `tsp_front` 1,822 with its cache, `tsp_shade` 497, `gpu_top` own 523); **the sound block `aica_top` 1,533** (`aica_chan` 696, `arm7_core` 455, `aica_reg` 191, glue 137, `aica_cdmix` 54); **`dc_g1` 692** (the GD-ROM unit and CD-DA: 870 registers); `dc_sdram` 404, `dc_vmem` + psram 362, `dc_onchip` 269, `dc_dma` 248, `dc_maple` 228, `dc_vram_arb` 206, `core_bridge_cmd` 192, pad controller 160. These blocks went through three area campaigns already (docs/aica.md 10, docs/area.md, docs/cdda.md 4: the ARM7 walks the shifter a place a clock and the channel engine is micro-coded at 35 clocks a channel; the pad / Maple / DMA registers keep only the bits that do something). What is left in them is registers that copy registers:
+* `dc_g1`: the backing-store read's address is `br_a` itself (-21 registers, kept; sim/cdda `EQ=1` lock-step seeds 1-3 and sim/g1_eq seeds 1-8 identical, BIOS boot 60 M clocks md5 `3bffd2a4...` equal to the old RTL's). The same change on the DMA write's address and data (-85 registers more) is **not** bit-exact: sim/g1_eq seeds 3 and 5 differ (the random host rewrites GDSTAR, or resets the drive and starts a read, while a beat waits for its slot, and the old design kept the beat's own copy); reverted.
+* Worth about 1 LAB: below the fit's +-10 LAB netlist noise (the same RTL moves 1,854 / 1,857 / 1,863 / 1,865 LABs between netlists that differ by one macro: `nobtb_fwdonly`, `nobtb_nofpst`, `nobtb_ic_fs`, `nobtb_fwdonly_noicef`). **No rewrite of the audio blocks or of `dc_g1` can give 470 ALM (they would need to lose a quarter of 1,700 ALM); none was found that gives 50.**
+
+### S.7.2 The CPU levers: area (map ALM of the CPU alone, `quartus_map` estimate) against speed (build-phase CPI of the 2nd picture, mean of JSR snapshots 5 / 9 / 13; JSR pictures a second and V-blanks of snapshots 5 / 9 / 13 over the 22 M clocks)
+
+Max package (all levers) 6,239 map ALM, CPI 2.148, **11.99 (5 / 5 / 5)**. Taken out of it one at a time (map ALM, CPI): `BTB` -231 (+1.8 %), `D64K` -83 (+2.7 % on top of no BTB; +30 M10K freed), the FWD set `FPU_FWD FPU_FWD_Q1 FPST_E` -166 (+3.8 % on top of no BTB), `FPST_E` -24 (+1.1 %), `FSCHG_SPEC` -16 (+0.8 %), `IC_EF` -17 (+0.4 %, **no V-blank changes**), `FDIV_ND` 0, the five timing-only macros (`FPU_HZQ FPC_SEL DQ_PRE DC_CONF IC_ACLS`) -61 (no clock); lean (`FPUSHARE FPUOV PREF DIV4`) 5,767, CPI +10.7 %. The fps lost per ALM: `BTB` is the dearest in ALM (and the one whose removal flips JSR snapshot 9 from 5 to 6 V-blanks), `FSCHG_SPEC` / `FPST_E` / `IC_EF` the cheapest in fps but only 16 - 24 ALM each.
+
+| config (CPU macros removed from the max package) | CPI vs max | JSR pictures/s (V-blanks 5 / 9 / 13) | LABs the fitter needs, audio + CD-DA all in (seed 1) |
+|---|---|---|---|
+| none (the S.4 reference) | 1.000 | 11.99 (5 5 5) | 1,895 |
+| `IC_EF` | +0.3 % | 11.99 (5 5 5; with the area CPU netlist below) | |
+| `BTB` | +1.8 % | 11.24 (5 6 5) | 1,859 |
+| `BTB IC_EF FSCHG_SPEC` | +3.0 % | 11.24 | 1,863 |
+| `BTB FPST_E` | +2.9 % | 11.24 | 1,857 |
+| `BTB FPST_E FPU_FWD_Q1` (= FPU_FWD alone) | +2.9 % | 11.24 | 1,854 |
+| `BTB FPST_E FPU_FWD_Q1 IC_EF` | | | 1,865 |
+| `BTB D64K` | +4.6 % | 11.24 | 1,857 |
+| `BTB D64K FPST_E` | +5.7 % | 11.24 | |
+| `BTB FPU_FWD FPU_FWD_Q1 FPST_E` ("nofwd") | +6.7 % | 10.58 (6 6 5) | **passes the check: 18,176 - 18,279 ALM, 308 M10K, 62 DSP** (fits at seeds 1 - 7, 9 - 12, 14 of 15 tried; seed 8 stops at the check) |
+| `BTB D64K FPU_FWD FPU_FWD_Q1 FPST_E` | +9.5 % | 10.58 | passes (18,208, -1.214) |
+| lean | +10.7 % | 10.58 | |
+
+30 M-clock whole-console runs (`tools/max_games.sh`): max package JSR 11.99, ChuChu stage 1 20.00 (3 V-blanks, render 47 ms), Sonic Adventure 2 snap54 9.99; "nofwd" JSR 11.24 over six pictures (snapshots 5 / 9 at 6 V-blanks, 13 at 5), ChuChu 19.99, Sonic Adventure 2 8.56 (the lean base's 8.56). (Sonic Adventure 1's stubs of `/tmp/f100` are gone: not rerun.)
+
+### S.7.3 A lever that costs no fps: the CPU netlist synthesised with the area technique
+
+`CPU_TECH=AREA` on the same CPU RTL (identical clocks: the benches above are the same): CPU alone 6,239 -> 5,839 map ALM (-400; fitted alone 6,364 -> 6,094 ALM, worst setup +0.09 -> -0.47 ns). Whole SoC, audio + CD-DA all in:
+| config | LABs / result |
+|---|---|
+| max package, area CPU | **1,850** needed (of 1,848; the reference 1,895): 2 over |
+| max package without `FPST_E`, area CPU | 1,849 |
+| max package without `IC_EF` (11.99 pictures/s), area CPU | **passes**: 18,231 ALM, setup -1.522 / -1.232 ns |
+| the same without `FSCHG_SPEC` (11.24) | passes: 18,244, -1.442 |
+| `BTB FPST_E FPU_FWD_Q1` removed, area CPU | passes: 18,025 ALM (97.5 %), -0.995 |
+The area netlist gets the FPS package into the device (or 2 LABs from it), but its timing is 1 - 1.5 ns short at this fill; seeds 2 - 4 of the `IC_EF`-less netlist were stopped (the first seed is -1.5). `MUX_RESTRUCTURE`, `ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP` and `SYNTH_TIMING_DRIVEN_SYNTHESIS OFF` change the CPU by 0 / 0 / -20 map ALM. `tools/cpu_vqm.sh` keeps `BALANCED` as its default.
+
+### S.7.4 Closure: no whole-SoC seed closes yet
+
+Balanced CPU, "nofwd" (JSR 11.24 over six pictures, the fastest balanced netlist that fits): worst setup over the 16 analyses of 14 fitted seeds (1 - 7, 9 - 12 and the re-runs of the changed tree): -0.206, -0.509, **-0.100** (seed 3, `slow85` -0.014), -0.416, -0.141 (seed 5: `slow0` +0.125), -0.740, -0.324, -0.427, -0.372, -0.258, -0.535, -0.194 (the tree with the `dc_g1` change); hold +0.0 .. +0.29, minimum pulse +0.5. At 18.2 K ALM (98.5 %) this is the closing rate the max package had at 94.5 % (about 1 seed in 60) or worse: what fails changes from seed to seed (the CPU's data-cache tag RAM write enable, `rr_e_v`, the FPU's `pend_u`, and in the paths kept of seed 3 a GPU path `gpu_top.bq_avail -> gpu_ta.sfr`, -0.194, the write-channel arbiter). `notim` (the five timing-only macros out as well) gives no area (18,239) and -0.115.
