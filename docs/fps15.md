@@ -561,7 +561,7 @@ Max package (all levers) 6,239 map ALM, CPI 2.148, **11.99 (5 / 5 / 5)**. Taken 
 | `BTB FPST_E FPU_FWD_Q1 IC_EF` | | | 1,865 |
 | `BTB D64K` | +4.6 % | 11.24 | 1,857 |
 | `BTB D64K FPST_E` | +5.7 % | 11.24 | |
-| `BTB FPU_FWD FPU_FWD_Q1 FPST_E` ("nofwd") | +6.7 % | 10.58 (6 6 5) | **passes the check: 18,176 - 18,279 ALM, 308 M10K, 62 DSP** (fits at seeds 1 - 7, 9 - 12, 14 of 15 tried; seed 8 stops at the check) |
+| `BTB FPU_FWD FPU_FWD_Q1 FPST_E` ("nofwd") | +6.7 % | 10.58 (6 6 5) | **passes the check: 18,176 - 18,279 ALM, 308 M10K, 62 DSP** (14 of the 15 seeds tried fit; seed 8 stops at the check) |
 | `BTB D64K FPU_FWD FPU_FWD_Q1 FPST_E` | +9.5 % | 10.58 | passes (18,208, -1.214) |
 | lean | +10.7 % | 10.58 | |
 
@@ -581,4 +581,6 @@ The area netlist gets the FPS package into the device (or 2 LABs from it), but i
 
 ### S.7.4 Closure: no whole-SoC seed closes yet
 
-Balanced CPU, "nofwd" (JSR 11.24 over six pictures, the fastest balanced netlist that fits): worst setup over the 16 analyses of 14 fitted seeds (1 - 7, 9 - 12 and the re-runs of the changed tree): -0.206, -0.509, **-0.100** (seed 3, `slow85` -0.014), -0.416, -0.141 (seed 5: `slow0` +0.125), -0.740, -0.324, -0.427, -0.372, -0.258, -0.535, -0.194 (the tree with the `dc_g1` change); hold +0.0 .. +0.29, minimum pulse +0.5. At 18.2 K ALM (98.5 %) this is the closing rate the max package had at 94.5 % (about 1 seed in 60) or worse: what fails changes from seed to seed (the CPU's data-cache tag RAM write enable, `rr_e_v`, the FPU's `pend_u`, and in the paths kept of seed 3 a GPU path `gpu_top.bq_avail -> gpu_ta.sfr`, -0.194, the write-channel arbiter). `notim` (the five timing-only macros out as well) gives no area (18,239) and -0.115.
+Balanced CPU, "nofwd" (JSR 11.24 over six pictures, the fastest balanced netlist that fits): worst setup over the 16 analyses of the 14 fitted seeds 1 - 7 and 9 - 15: -0.206, -0.509, **-0.100** (seed 3, `slow85` -0.014), -0.416, -0.141 (seed 5: `slow0` +0.125), -0.740, -0.324, -0.427, -0.372, -0.258, -0.535, -0.521, -0.283, -0.526 (seeds 1 - 7 are the tree before the `dc_g1` change, 9 - 15 after; seed 3 again after it: -0.194); hold +0.0 .. +0.29, minimum pulse +0.5. At 18.2 K ALM (98.5 %) this is the closing rate the max package had at 94.5 % (about 1 seed in 60) or worse: what fails changes from seed to seed (the CPU's data-cache tag RAM write enable, `rr_e_v`, the FPU's `pend_u`, and in the paths kept of seed 3 a GPU path `gpu_top.bq_avail -> gpu_ta.sfr`, -0.194, the write-channel arbiter). `notim` (the five timing-only macros out as well) gives no area (18,239) and -0.115.
+
+No seed of any config closed in this round (0 of 25 fits that got through the LAB check: 15 balanced "nofwd", 7 other balanced netlists, 3 with the area CPU). Nothing was installed; no kit was made (a kit only for a timing-clean bitstream).
