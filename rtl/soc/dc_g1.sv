@@ -81,8 +81,9 @@ module dc_g1 (
     assign m_rd_main = 1'b0;
     // what the progress registers show: whole 32-byte units, and while the transfer runs one sector behind the writes (a reader that follows them never meets a
     // half-written cache line or a word still on its way to the RAM); the exact count once it is over
-    wire  [24:3] gd_beh   = (gd_lend > 22'd256) ? gd_lend - 22'd256 : 22'd0;
-    wire  [31:0] gd_shown = {7'd0, dma_busy ? gd_beh[24:5] : gd_lend[24:5], 5'd0};
+    // (a sector is 256 beats = 64 units of 32 bytes: the units behind the writes are the units done less 64, not below 0)
+    wire  [20:0] gd_u     = {1'b0, gd_lend[24:5]} - 21'd64;
+    wire  [31:0] gd_shown = {7'd0, dma_busy ? (gd_u[20] ? 20'd0 : gd_u[19:0]) : gd_lend[24:5], 5'd0};
     logic        dfin, dwt;                     // gd_lend >= dma_len, registered; the first clock of G_DB has passed
     logic [7:0]  dtype, ntoc, nsess;
     logic        pres_q;
@@ -112,25 +113,13 @@ module dc_g1 (
         if (ff_we) ff[ff_wa] <= ff_wd;
         fq <= ff[rp[7:0]];
     end
-    always_comb begin
-        p_rdata = 32'd0;
-        if (a_alt || a_stat) p_rdata = {24'd0, status};
-        else if (a_data) p_rdata = {16'd0, fq};
-        else if (a_err)  p_rdata = {24'd0, error};
-        else if (a_cnt)  p_rdata = {24'd0, ireason};
-        else if (a_sec)  p_rdata = {24'd0, secnum};
-        else if (a_cyl_l) p_rdata = {24'd0, cyl[7:0]};
-        else if (a_cyl_h) p_rdata = {24'd0, cyl[15:8]};
-        else if (a_drv)  p_rdata = {24'd0, drvsel};
-        else if (a_dadr) p_rdata = {3'd0, dma_a, 5'd0};
-        else if (a_dlen) p_rdata = dma_len;
-        else if (a_ddir) p_rdata = {31'd0, dma_dir};
-        else if (a_den)  p_rdata = {31'd0, dma_en};
-        else if (a_dgo)  p_rdata = {31'd0, dma_busy};
-        else if (a_bpst) p_rdata = 32'd3;                                  // the bus protection's check: passed
-        else if (a_ard)  p_rdata = {3'd0, dma_a, 5'd0} + gd_shown;   // (whole 32-byte units, like GDLEND: a reader that follows it never meets a half-written cache line)
-        else if (a_lend) p_rdata = gd_shown;
-    end
+    // (the register addresses are exclusive: an AND-OR of the words, not a priority chain)
+    wire [31:0] rd_ard = {3'd0, dma_a, 5'd0} + gd_shown;     // (whole 32-byte units, like GDLEND: a reader that follows it never meets a half-written cache line)
+    assign p_rdata = ({32{a_alt | a_stat}} & {24'd0, status}) | ({32{a_data}} & {16'd0, fq}) | ({32{a_err}} & {24'd0, error}) | ({32{a_cnt}} & {24'd0, ireason}) |
+                     ({32{a_sec}} & {24'd0, secnum}) | ({32{a_cyl_l}} & {24'd0, cyl[7:0]}) | ({32{a_cyl_h}} & {24'd0, cyl[15:8]}) | ({32{a_drv}} & {24'd0, drvsel}) |
+                     ({32{a_dadr}} & {3'd0, dma_a, 5'd0}) | ({32{a_dlen}} & dma_len) | ({32{a_ddir}} & {31'd0, dma_dir}) | ({32{a_den}} & {31'd0, dma_en}) |
+                     ({32{a_dgo}} & {31'd0, dma_busy}) | ({32{a_bpst}} & 32'd3) |            // (the bus protection's check: passed)
+                     ({32{a_ard}} & rd_ard) | ({32{a_lend}} & gd_shown);
 
     // ---------------------------------------------------------------------------------------- one beat of the aux space
     logic        br_go, br_busy, br_v;
