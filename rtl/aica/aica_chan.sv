@@ -266,8 +266,8 @@ module aica_chan (
     wire        kb_we  = kb_set || kb_end;
     wire  [5:0] kb_wa  = kb_set ? rw_ch : ch;
     wire        kb_d   = kb_set && rw_data[14];
-    aica_ram #(1) u_kb  (.clk, .ra, .q(kyonb), .we(kb_we), .wa(kb_wa), .d(kb_d));
-    aica_ram #(1) u_kb2 (.clk, .ra(kb_ch), .q(kb_q), .we(kb_we), .wa(kb_wa), .d(kb_d));
+    aica_ram1 u_kb  (.clk, .ra, .q(kyonb), .we(kb_we), .wa(kb_wa), .d(kb_d));
+    aica_ram1 u_kb2 (.clk, .ra(kb_ch), .q(kb_q), .we(kb_we), .wa(kb_wa), .d(kb_d));
     always_ff @(posedge clk) kcl_r <= st == E1 ? dead : st == CEND ? 1'b1 : st == NX ? 1'b0 : kcl_r;
 
 

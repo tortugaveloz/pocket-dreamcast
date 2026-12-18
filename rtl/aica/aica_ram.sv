@@ -193,3 +193,20 @@ module aica_ramw #(parameter int NL = 5, parameter logic [NL*8-1:0] INIT = '0) (
         end
     endgenerate
 endmodule
+
+// the one-bit flavour of aica_ram, forced into an MLAB (a 64-bit RAM that would fill an M10K block to 1 %)
+module aica_ram1 (
+    input  logic       clk,
+    input  logic [5:0] ra,
+    output logic       q,
+    input  logic       we,
+    input  logic [5:0] wa,
+    input  logic       d
+);
+    (* ramstyle = "MLAB" *) logic m [64];
+    initial for (int i = 0; i < 64; i++) m[i] = 1'b0;
+    always_ff @(posedge clk) begin
+        if (we) m[wa] <= d;
+        q <= m[ra];
+    end
+endmodule
