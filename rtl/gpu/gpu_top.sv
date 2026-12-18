@@ -572,7 +572,14 @@ module gpu_top #(
     logic [8:0]  bq_q [8];                      // the head's eight byte lanes, {byte enable, byte}
     logic [9:0]  bt_n;                          // beats of the tile written
     logic wsel_ta;                              // the write channel is the tile accelerator's
-    wire  wb_req = bq_avail != 0;
+    // wb_req = (bq_avail != 0), kept as a register of its own (bq_avail's zero test was the first level of the worst GPU path of a fit: bq_avail -> the write
+    // request -> dc_vram_arb's select -> the ready -> the TA's list-word queue). Its next value from the same terms as bq_avail's: with a pop (which needs wb_req) the
+    // count after is non-zero if it was 2 or more or a beat becomes readable, without one if it is non-zero or one becomes readable.
+    logic bq_nz;
+    wire  wb_req = bq_nz;
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!rst && bq_nz != (bq_avail != 5'd0)) $error("gpu_top: bq_nz differs from bq_avail != 0");
+`endif
     wire  pop = wb_req && !wsel_ta && vm_wr_ready;
     wire rd_ok = wbr_v && !wbr_n[10] && (bq_n + bq_cred) < 5'd12;
     wire new_beat = rd_ok && (wb32 ? !wbr_n[0] : wbr_n[1:0] == 2'd0);
@@ -609,7 +616,7 @@ module gpu_top #(
         irq_render_done <= 1'b0; bq_we1 <= bq_we;
         if (rst) begin
             wbr_v <= 1'b0; wb_busy[0] <= 1'b0; wb_busy[1] <= 1'b0; accn <= '0; bq_w <= '0; bq_r <= '0; bq_n <= '0;
-            bq_cred <= '0; bq_avail <= '0; bt_n <= '0;
+            bq_cred <= '0; bq_avail <= '0; bq_nz <= 1'b0; bt_n <= '0;
         end else begin
             if (wb_start) begin
                 wbr_v <= 1'b1; wbr_n <= '0; wb_busy[wb_sel] <= 1'b1; wbr_buf <= wb_sel;
@@ -622,6 +629,7 @@ module gpu_top #(
             bq_n <= bq_n + (bq_we ? 5'd1 : 5'd0) - (pop ? 5'd1 : 5'd0);
             // a beat is readable from the queue's RAM the second clock after it was written
             bq_avail <= bq_avail + (bq_we1 ? 5'd1 : 5'd0) - (pop ? 5'd1 : 5'd0);
+            bq_nz <= pop ? (bq_avail[4:1] != 4'd0 || bq_we1) : (bq_nz || bq_we1);
             if (pop) begin
                 bq_r <= bq_r + 1'b1; bt_n <= bt_n + 1'b1; bt_c <= row_end ? 4'd0 : bt_c + 1'b1;
                 if (bt_n == (wb32 ? 10'd511 : 10'd255)) begin
