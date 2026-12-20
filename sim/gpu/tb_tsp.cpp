@@ -41,6 +41,14 @@ int main(int argc, char **argv) {
         x.sf = I(0, 7); x.df = I(0, 7); x.at = I(0, 3) == 0; x.shf = I(0, 2) ? 256 : shadf;
         q.push_back(x);
     }
+    // directed: UseAlpha = 0 with a textured modulate polygon keeps the texture's alpha (the font of Power Stone 2's Display Mode
+    // Select: transparent white texels around opaque white lettering, source alpha / inverse source alpha over black)
+    const uint32_t dir_tex[3] = {0x00FFFFFFu, 0x8CFFFFFFu, 0xFFFFFFFFu};
+    for (int k = 0; k < 3; k++) {
+        Px z{}; z.buf = 0; z.pix = 1000 + k; z.base = 0xFF000000u; z.tex = 0; z.ua = 1; z.sf = 1; z.df = 0; q.push_back(z);
+        Px x{}; x.buf = 0; x.pix = 1000 + k; for (int j = 0; j < 4; j++) x.t[j] = dir_tex[k];
+        x.fu = 0; x.fv = 0; x.base = 0xFFFFFFFFu; x.tex = 1; x.inst = 1; x.ita = 0; x.ua = 0; x.sf = 4; x.df = 5; q.push_back(x);
+    }
     long cycles = 0; int errors = 0;
     while (!q.empty()) {
         Px &x = q.front();
@@ -59,6 +67,12 @@ int main(int argc, char **argv) {
     }
     m->in_valid = 0;
     for (int k = 0; k < 20; k++) tick();
+    {   // the directed pixels: transparent -> black, opaque -> white, in between -> a grey that follows the texel's alpha
+        uint32_t c0 = buf[0][1000] & 0xFFFFFF, c1 = buf[0][1001] & 0xFFFFFF, c2 = buf[0][1002] & 0xFFFFFF;
+        bool ok = c0 == 0 && c2 == 0xFFFFFF && c1 != 0 && c1 != 0xFFFFFF && (c1 & 0xFF) == ((c1 >> 8) & 0xFF);
+        printf("directed UseAlpha = 0 texels: %06x %06x %06x: %s\n", c0, c1, c2, ok ? "ok" : "WRONG");
+        if (!ok) errors++;
+    }
     // read both buffers back in every format
     for (int b = 0; b < 2; b++) for (int mode = 0; mode < 7; mode++) {
         int dither = I(0, 1), athr = I(0, 255), kk = I(0, 1);

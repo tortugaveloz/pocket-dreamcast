@@ -21,9 +21,9 @@ static uint32_t shade(const Px &p, uint32_t dst, uint32_t fogc, uint32_t fogcv, 
         int tt = C(tex, i), bs = (C(p.base, i) * p.shf) >> 8;
         col[i] = !p.tex ? bs : p.inst == 0 ? tt : p.inst == 2 ? blend8(bs, tt, ta) : mul8(tt, bs);
     }
-    col[3] = !p.tex ? C(p.base, 3) : (p.inst <= 1) ? ta : p.inst == 2 ? C(p.base, 3) : mul8(ta, C(p.base, 3));
+    int ba = p.ua ? C(p.base, 3) : 255;     // UseAlpha = 0: the vertex alpha is 255; the texture's alpha is kept
+    col[3] = !p.tex ? ba : (p.inst <= 1) ? ta : p.inst == 2 ? ba : mul8(ta, ba);
     for (int i = 0; i < 3; i++) { int sum = col[i] + (p.offs ? (C(p.off, i) * p.shf) >> 8 : 0); col[i] = sum > 255 ? 255 : sum; }
-    if (!p.ua) col[3] = 255;
     if (p.fog) for (int i = 0; i < 3; i++) col[i] = blend8(col[i], C(p.fogv ? fogcv : fogc, i), p.fogf);
     int sa = col[3], da = C(dst, 3); uint32_t out = 0;
     for (int i = 0; i < 4; i++) {

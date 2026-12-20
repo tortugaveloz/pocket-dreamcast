@@ -113,7 +113,7 @@ module tsp_shade #(
     logic [7:0]  base4a, base6a;                // alpha; R, G and B come scaled from stage 2 (s4_b, b6, o6)
     logic [23:0] b6, o6;
     logic [1:0]  inst4, inst6;
-    logic        tex6, ua6, offs6;
+    logic        tex6, offs6;
     logic [7:0]  fogf6, fogf7;
     logic        fogv6, fogv7;
     logic        fog8, fog9;
@@ -121,9 +121,13 @@ module tsp_shade #(
     logic        at8, at9, at10;
     logic [9:0]  pix8, pix13;
     logic        buf8, buf13;
-    gpu_delay #(.W(10), .N(4))  u_d4  (.clk, .d({in_base[31:24], in_inst}), .q({base4a, inst4}));
-    gpu_delay #(.W(22), .N(6))  u_d6  (.clk, .d({in_base[31:24], in_tex, in_inst, in_ua, in_offs, in_fogf, in_fogv}),
-                                       .q({base6a, tex6, inst6, ua6, offs6, fogf6, fogv6}));
+    // UseAlpha = 0 (as on the chip): the vertex (base) alpha is taken as 255. The texture's alpha is not touched: it still gives the
+    // pixel's alpha for the decal and modulate instructions (a font atlas with transparent texels, IgnoreTexA = 0), and it is the factor
+    // of modulate alpha. (The alpha used to be forced to 255 at the end, which made every texel of such a texture opaque.)
+    wire  [7:0]  in_base_a = in_ua ? in_base[31:24] : 8'hFF;
+    gpu_delay #(.W(10), .N(4))  u_d4  (.clk, .d({in_base_a, in_inst}), .q({base4a, inst4}));
+    gpu_delay #(.W(21), .N(6))  u_d6  (.clk, .d({in_base_a, in_tex, in_inst, in_offs, in_fogf, in_fogv}),
+                                       .q({base6a, tex6, inst6, offs6, fogf6, fogv6}));
     gpu_delay #(.W(19), .N(8))  u_d8  (.clk, .d({in_fog, in_sf, in_df, in_at, in_pix, in_buf}),
                                        .q({fog8, sf8, df8, at8, pix8, buf8}));
     gpu_delay #(.W(11), .N(13)) u_d13 (.clk, .d({in_pix, in_buf}), .q({pix13, buf13}));
@@ -261,8 +265,7 @@ module tsp_shade #(
                 endcase
                 s7_cs[i] <= {1'b0, c[i]} + (offs6 ? {1'b0, o6[i*8 +: 8]} : 9'd0);
             end
-            if (!ua6) s7_a <= 8'hFF;
-            else if (!tex6 || inst6 == 2'd2) s7_a <= base6a;
+            if (!tex6 || inst6 == 2'd2) s7_a <= base6a;
             else if (inst6 == 2'd3) s7_a <= s6_p[3][15:8];
             else s7_a <= s6_tex[3];
         end
