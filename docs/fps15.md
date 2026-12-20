@@ -634,3 +634,9 @@ BIOS boot, 60 M clocks (`make bios FIPR_SER=1` with the nofwd CPU macros and the
 * `FPU_FWD` (+3 % JSR) does not fit; the max package's BTB neither. `FIT_UNCERT` with a larger value (0.6 - 0.8) was not tried; the closing rate of the nofwd netlist with 0.4 is 1 in 8 (plain: 0 in 24).
 * The clock-exact rewrites of the recurring paths (the data cache's tag compare -> miss machine, the FPU's hazard queue) were not made: each is a new netlist and a new lottery, and the gain per path is below the seed noise (+-0.3 ns).
 * Not rerun: Sonic Adventure 1 (stubs missing), `tools/max_check.sh` / `fp_stress.sh` (CPU RTL unchanged), hardware.
+
+## S.9 The UseAlpha fix (2026-12-20): the closing seed moves from 104 to 138
+
+`tsp_shade` treated `UseAlpha = 0` as a final override to 255 after the texture combine, so a texel with alpha 0x00 / 0x8C drew solid (Power Stone 2, Display Mode Select font; issue 13). Now a `UseAlpha = 0` vertex carries base alpha 255 into the combine and the texture's own alpha is kept (`sim/gpu/tsp_model.h` the same; a directed case in `tb_tsp`). Checks: `tb_tsp` seeds 1 - 4 (20,000 pixels) 0 errors; `gputn` seeds 1 - 16 with `+walker=1` and `+ta=1`: 30 of 32 pass, the two others (seeds 9, 13) show 0 bytes differ, the bench's own video-underflow flake; BIOS boot, 60 M clocks, output md5 `45397f9e...` identical to the tree before the change.
+
+The change moves the fit lottery: the tree before it closed at seed 104 (now -0.449). 64 seeds (101 - 164, `FIT_UNCERT=0.4`, 8 at once): **seed 138 closes**, 18,231 ALM, 308 M10K, 62 DSP, worst setup **+0.012 ns** (slow 85 C; slow 0 C +0.122, fast 85 C +4.794, fast 0 C +5.353), hold +0.293 / +0.266 / +0.119 / +0.043, minimum pulse +0.500; the best of the others -0.05 .. -0.14 ns. Recorded in `tools/nightly.env`. A thin margin, as every closure at this fill; no kit made and nothing installed (hardware not tried).
