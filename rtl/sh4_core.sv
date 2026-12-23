@@ -116,6 +116,13 @@ module sh4_core
     if (u.wpr) mk = mk | (12'd1 << CR_PR);
     if (u.br && u.bk == B_RTE) mk = mk | (12'd1 << CR_SR);
     if (u.clrs | u.sets) mk = mk | (12'd1 << CR_SR);
+`ifdef FPU_FWD_MLAB
+    // STS / STS.L sample FPSCR at issue. A compare has no pending
+    // FPR write to hold off the read of Cause. Speculative SZ also
+    // lets FSCHG overlap the read before the committed SZ changes.
+    if (u.fp && (u.fop == F_CMPEQ || u.fop == F_CMPGT || u.fop == F_SCHG))
+      mk = mk | (12'd1 << CR_FPSCR);
+`endif
     cr_wmask = mk;
   endfunction
   function automatic logic srw_of(input uop_t u);
@@ -363,6 +370,9 @@ module sh4_core
   assign ib0_ecode = ib0.pz ? EX_ADERR_R : (ib0.ill | (ib0.priv & ~sr_md)) ? (ib0.ds ? EX_SLOTILL : EX_ILLEGAL) : (ib0.ds ? EX_SLOTFPU : EX_FPUDIS);
   logic [11:0] cr_w_e, cr_w_m, cr_r_u;
   logic        rte_in_flight, mulk_in_e, e_ld, e_fplong, m_fplong, e_fcmp, e_fp;
+`ifdef FPU_FWD_MLAB
+  logic e_sq_op_q, m_pref_q;
+`endif
   assign cr_r_u = ib0.crm;
   always_comb begin
     cr_w_e = e.v ? e.cwm : 12'd0;
@@ -391,7 +401,14 @@ module sh4_core
     hz_fp  = fpu_hz | (u.fp & u.fe & fpu_ser & ~pipe_empty)
            | (ib0.h_tt & (fpu_tpend | e_fcmp));
     // irreversible starts (multiplier, FPU) and stores/maintenance when the store path is full
+`ifdef FPU_FWD_MLAB
+    // A store or PREF in E can replay when a queue is draining, or
+    // when a PREF in M starts the burst now. An irreversible younger
+    // operation would execute before replay reaches E and then twice.
+    hz_misc = (ib0.h_mf & (e_ld | (e.v & e_sq_op_q & (dw_sqbusy | m_pref_q)))) | (ib0.h_stm & dw_full)
+`else
     hz_misc = (ib0.h_mf & e_ld) | (ib0.h_stm & dw_full)
+`endif
             // STC SR reads T / M / Q at issue: a writer of them in EX or MEM is waited for
             | (ib0.h_srr & ((e.v & (e.u.wr_t | e.u.wr_mq)) | (m.v & (m.t_we | m.mq_we))))
             // the shift amount of SHAD / SHLD is read at issue: a load in MEM (or a producer in EX, which the sequence excludes) waits
@@ -1340,6 +1357,10 @@ module sh4_core
       shd_b_q <= iss & ~x_start & ~rp_v & u.wr0 & ~ib0_ex & dec_take & (d_ent.pb == ib0.pw0);
       ib0.v <= ib0_vn;
       if (x_start) ib0.pr <= 5'd23;             // R15 is read through the R0 port for SGR (ib0 is discarded at x_fire)
+`ifdef FPU_FWD_MLAB
+      e_sq_op_q <= u.is_st | (u.mop == MO_PREF);
+      m_pref_q <= e.v & (e.u.mop == MO_PREF);
+`endif
       e <= e_n; if (x_start | rp_v) e.v <= 1'b0;          // (every use of a bundle's fields is qualified by its valid bit)
       e_kill <= br_a & ~e.u.dly & ~miss;
       m <= m_n;

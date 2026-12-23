@@ -12,6 +12,12 @@
   `define FPUSHARE_FLOAT
  `endif
 `endif
+// FPU_FWD_MLAB uses FPU_FWD's early scoreboard clear with a registered FPR address.
+`ifdef FPU_FWD_MLAB
+ `ifndef FPU_FWD
+  `define FPU_FWD
+ `endif
+`endif
 // SH-4 FPU controller: 32 single-precision registers in two banks (FPR file in MLAB), FPSCR, FPUL, and the
 // sequencing of the arithmetic units (sh4_fpu_fma / _divsqrt / _misc / _dot, sh4_fpu_cmp).
 //
@@ -121,9 +127,16 @@ module sh4_fpu #(
   // ------------------------------------------------------------ FPR file: 4 read ports, 1 write port
   logic [4:0]  ra [4]; logic [31:0] q [4]; logic [31:0] qb [4];     // qb: what the issue stage's reads see (FPU_FWD: a result landing in this cycle is taken from the write data)
   logic        we; logic [4:0] wi; logic [31:0] wd;
+`ifdef FPU_FWD_MLAB
+  wire take_read;
+`endif
   genvar gi;
   generate for (gi = 0; gi < 4; gi++) begin : g_rd
+`ifdef FPU_FWD_MLAB
+    sh4_fpu_rfport p (.clk, .ra(ra[gi]), .rd(q[gi]), .we, .wi, .wd, .take_read);
+`else
     sh4_fpu_rfport p (.clk, .ra(ra[gi]), .rd(q[gi]), .we, .wi, .wd);
+`endif
   end endgenerate
 
   // ------------------------------------------------------------ sequencing state
@@ -139,6 +152,14 @@ module sh4_fpu #(
   logic [63:0] wide, wfpul;                                                   // widened results (s2d)
   logic [31:0] qr [4];                    // the operands the issue stage read: registered every clock, held in E and the start cycle of an exclusive operation; the sequencer's reads
   logic        sq_sel; logic [19:0] sq_ri;
+`ifdef FPU_FWD_MLAB
+  // An exclusive operation keeps its operands for the start cycle.
+`ifdef WI_FPUFAST
+  assign take_read = !g_x && (ftick0 || sq_sel);
+`else
+  assign take_read = !g_x;
+`endif
+`endif
   logic        ldw_v; logic [4:0] ldw_i; logic [31:0] ldw_d;
   logic        tpend_q;
   logic        t_we_x, t_val_x, tw_p, tv_p;               // T written by an exclusive FCMP (at its start) / by a pipelined one (the clock after E: its compare is done in E)
@@ -228,6 +249,21 @@ module sh4_fpu #(
     if (c_fop == F_SQRT) cvcf = cvn[37:32];
     if (c_fop == F_FTRC || c_fop == F_CNVDS) cvcf = cvm[37:32];
   end
+`ifdef FPU_FWD_MLAB
+  always_ff @(posedge clk)
+    if (start & dbl) begin cpa <= d2s_a({qr[0], qr[1]}, rm[0]); cpb <= d2s_a({qr[2], qr[3]}, rm[0]); end
+  // Double-precision conversion replaces the first two operands for S_CVT.
+  logic [31:0] cv_n, cv_m;
+  logic converted;
+  always_ff @(posedge clk) begin
+    if (take_read || st == S_CVA) converted <= (st == S_CVA);
+    if (st == S_CVA) begin cv_n <= cvn[31:0]; cv_m <= cvm[31:0]; end
+  end
+  assign qr[0] = converted ? cv_n : q[0];
+  assign qr[1] = converted ? cv_m : q[1];
+  assign qr[2] = q[2];
+  assign qr[3] = q[3];
+`else
   // the converted operands are registered (cv) and copied into qr one cycle later (S_CVA): the conversion is not in a loop
   // through qr and the FPR read
   always_ff @(posedge clk) begin
@@ -239,6 +275,7 @@ module sh4_fpu #(
     if (start & dbl) begin cpa <= d2s_a({qr[0], qr[1]}, rm[0]); cpb <= d2s_a({qr[2], qr[3]}, rm[0]); end
     if (st == S_CVA) begin qr[0] <= cvn[31:0]; qr[1] <= cvm[31:0]; end
   end
+`endif
 
   // ------------------------------------------------------------ units
   logic        lv; logic [1:0] lch, lchq;          // a unit start in this cycle (the read of the previous one); lchq: the chain code, 0 when there is no start (a register of its own: the FMA's first stage reads it)
@@ -483,11 +520,17 @@ module sh4_fpu #(
   // the area-technique fits). The issued entry is never cleared in its own clock (its write lands 2 clocks or more later): the order does not matter
   (* keep *) logic [31:0] p_set, p_hold;
   assign p_set  = ((i_isq | i_isp | i_isb) & i_wn) ? (32'd1 << i_phn) : 32'd0;
+`ifdef FPU_FWD_MLAB
+  // The early clear has already removed the entry by writeback. Only a
+  // background divide has an unpredictable landing and clears it there.
+  assign p_hold = pend & ~fn_oh & ~({32{bg_wr}} & (32'd1 << bg_wi)) & ~clr_k;
+`else
   assign p_hold = pend & ~((ldw_v | qw_v | p_wr) ? (32'd1 << (ldw_v ? ldw_i : qw_v ? qw_i : p_wi)) : 32'd0) & ~({32{bg_wr}} & (32'd1 << bg_wi)) & ~clr_k
 `ifdef FPU_FWD
                   & ~fn_oh                 // (FPU_FWD: the register that lands in the next clock is cleared a clock early, the landing's own clear stays)
 `endif
                   ;
+`endif
   always_comb begin
     clr_k = 32'd0;
     clr_k = ({32{c1}} & s1m) | ({32{c2}} & s2m) | ({32{c3}} & s3m);
@@ -582,7 +625,9 @@ module sh4_fpu #(
     fwd_v <= fn_v & ~rst;  fwd_i <= fn_i;  fwd_s <= fn_s;
   end
   assign fwd_d = (fwd_s == 2'd0) ? ldw_d : (fwd_s == 2'd1) ? qw_d : p_wd;
+`ifndef FPU_FWD_MLAB
   always_comb for (int i = 0; i < 4; i++) qb[i] = (fwd_v && fwd_i == ra[i]) ? fwd_d : q[i];
+`endif
 `ifdef FPST_E
   // FPST_E: the register that lands in the clock after next (a load issued one clock ago, a pipelined result two stages before its end; a quick result is known one clock ahead only): the stores' scoreboard drops it
 `ifdef FPUSHARE_FTRC
@@ -602,7 +647,13 @@ module sh4_fpu #(
   // issues one clock earlier than its source register is in the file (hz_r: a store does not wait for the register that lands in the next clock)
   logic [4:0]  st_ra; logic [31:0] q5;
   always_ff @(posedge clk) st_ra <= ra[0];
+`ifdef FPU_FWD_MLAB
+  // Port 0 already holds the store's FPR address in E. A store cannot issue
+  // while an exclusive operation holds that port.
+  assign q5 = q[0];
+`else
   sh4_fpu_rfport p5 (.clk, .ra(st_ra), .rd(q5), .we, .wi, .wd);
+`endif
   assign st_data = (fwd_v && fwd_i == st_ra) ? fwd_d : q5;
 `endif
 `else
@@ -611,6 +662,31 @@ module sh4_fpu #(
 `ifdef FPST_E
   initial $error("FPST_E needs FPU_FWD");
 `endif
+`endif
+`ifdef FPU_FWD_MLAB
+  // Earlier issue can move a younger compare ahead of an older multiply
+  // or background divide. The older flags still contribute to Flag.
+  // The newest live arithmetic operation owns FPSCR.Cause. Its tag
+  // moves to writeback with the result. Keep accumulating sticky flags
+  // from every operation. Commit ownership only past the replay point.
+  // From this point compare writes immediately, the misc unit
+  // takes three clocks, and FMA takes six.
+  logic [5:0] cause_pipe;
+  logic cause_bg;
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      cause_bg <= 1'b0;
+      cause_pipe <= '0;
+    end else if (go_r && !kill_r && c_p) begin
+      cause_bg <= 1'b0;
+      cause_pipe <= op_cmp ? 6'd0 : op_ms ? 6'd4 : 6'd32;
+    end else if (start && op_ds && !pser) begin
+      cause_bg <= 1'b1;
+      cause_pipe <= '0;
+    end else begin
+      cause_pipe <= {1'b0, cause_pipe[5:1]};
+    end
+  end
 `endif
   // (st_ds = st == S_DS, a register of its own from st_n; du_v of S_DS spelled out: st -> its decode -> bg_wr -> the scoreboard was a worst path)
   logic  st_ds;
@@ -625,11 +701,15 @@ module sh4_fpu #(
   wire [4:0]  o_dst = i_phn;
   // the lookup of a register in the scoreboard of the next clock: its bit, and no write clears it (the compares run beside the 32:1 selection: no decoder in front of it)
   function automatic logic lkp(input logic [4:0] x);
+`ifdef FPU_FWD_MLAB
+    lkp = pend[x] & ~((fn_v & (fn_i == x)) | (bg_wr & (bg_wi == x)));
+`else
     lkp = pend[x] & ~((ldw_v & (ldw_i == x)) | (qw_v & (qw_i == x)) | (p_wr & (p_wi == x)) | (bg_wr & (bg_wi == x))
 `ifdef FPU_FWD
                       | (fn_v & (fn_i == x))
 `endif
                       );
+`endif
   endfunction
   // (the two candidates are formed apart (keep), the late n_take only chooses)
   wire        o_cs = i_v & (i_isq | i_isp | i_isb) & i_wn;                                                     // (o_set without n_take)
@@ -666,6 +746,10 @@ module sh4_fpu #(
     if (st_ds != (st == S_DS) || bg_wr != ((st == S_DS) & bg_v & du_v)) $error("sh4_fpu: st_ds / bg_wr disagree with the state");
     if (bg_wr & (ldw_v | qw_v | p_wr)) $error("sh4_fpu: a background divide's write with another write");
     if (!rst && !pend_nz && (|pend)) $error("sh4_fpu: pend_nz 0 with pend %h", pend);
+`ifdef FPU_FWD_MLAB
+    if (!rst && pw_v && !bg_wr && pend[pw_i])
+      $error("sh4_fpu: ordinary writeback to FR%0d missed its early clear", pw_i);
+`endif
     if (bg_wr & ~pend[bg_wi]) $error("sh4_fpu: a background divide's write without its scoreboard entry");
   end
 `endif
@@ -827,10 +911,22 @@ module sh4_fpu #(
       if (rs1_done) rs2 <= 1'b1;
       else if ((st == S_DS) & ds_ov & rs2) rs2 <= 1'b0;
       // ---- pipelined results: the flags of the operation (none can raise an exception: DN = 1, no enable bit)
+`ifdef FPU_FWD_MLAB
+      if (p_fv | p_mv) begin
+        if (cause_pipe[0]) cause <= p_fl;
+        flagr <= flagr | p_fl[4:0];
+      end
+`else
       if (p_fv | p_mv) begin cause <= p_fl; flagr <= flagr | p_fl[4:0]; end
+`endif
       // ---- scalar results
       if (dv) begin
+`ifdef FPU_FWD_MLAB
+        if (!bg_wr || cause_bg) cause <= dfl;
+        flagr <= flagr | dfl[4:0] | ((p_fv | p_mv) ? p_fl[4:0] : 5'd0);
+`else
         cause <= dfl; flagr <= flagr | dfl[4:0] | ((p_fv | p_mv) ? p_fl[4:0] : 5'd0);
+`endif
         if (cur_ex) exc_v <= 1'b1;
         else begin
           if (op_cmp & ~c_p & ~bg_wr) begin t_we_x <= 1'b1; t_val_x <= cmp_tr; end
@@ -864,6 +960,9 @@ endmodule
 
 // one read port of the FPR file: a 32 x 32 MLAB array (written identically in every port)
 module sh4_fpu_rfport (
+`ifdef FPU_FWD_MLAB
+  input  logic        take_read,
+`endif
   input  logic        clk,
   input  logic [4:0]  ra,
   output logic [31:0] rd,
@@ -871,7 +970,37 @@ module sh4_fpu_rfport (
   input  logic [4:0]  wi,
   input  logic [31:0] wd
 );
+`ifdef FPU_FWD_MLAB
+  // A dependent issue may read the register written on this edge. Request
+  // NEW_DATA explicitly. Inferring this behavior on Quartus 25.1 can
+  // expand each 32 x 32 array into 1,024 registers.
+`ifndef VERILATOR
+  altsyncram #(
+    .operation_mode("DUAL_PORT"), .intended_device_family("Cyclone V"),
+    .ram_block_type("MLAB"), .read_during_write_mode_mixed_ports("NEW_DATA"),
+    .width_a(32), .widthad_a(5), .numwords_a(32), .width_byteena_a(1),
+    .width_b(32), .widthad_b(5), .numwords_b(32), .width_byteena_b(1),
+    .address_reg_b("CLOCK0"), .outdata_reg_b("UNREGISTERED"),
+    .power_up_uninitialized("TRUE")
+  ) mem (
+    .clock0(clk), .wren_a(we), .address_a(wi), .data_a(wd), .address_b(ra),
+    .addressstall_b(~take_read), .q_b(rd), .clocken0(1'b1), .clocken1(1'b1),
+    .clocken2(1'b1), .clocken3(1'b1), .byteena_a(1'b1), .byteena_b(1'b1),
+    .clock1(1'b1), .rden_a(1'b1), .rden_b(1'b1), .data_b(32'd0),
+    .addressstall_a(1'b0), .aclr0(1'b0), .aclr1(1'b0), .wren_b(1'b0)
+  );
+`else
+  logic [4:0] read_addr;
+  logic [31:0] m [0:31];
+  always_ff @(posedge clk) begin
+    if (we) m[wi] <= wd;
+    if (take_read) read_addr <= ra;
+  end
+  assign rd = m[read_addr];
+`endif
+`else
   (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] m [0:31];
   always_ff @(posedge clk) if (we) m[wi] <= wd;
   assign rd = m[ra];
+`endif
 endmodule

@@ -94,6 +94,33 @@ module sh4_fpu_fma
   // the summary (in2, pz2, cz2) are made from them in R2 (timing: in_op -> operand order -> kind -> summary was a long path into R1)
   logic [3:0]  fa1, fb1, fc1; logic dn1, hc1, fl1, ft1, xe1, xf1;
   logic [9:0]  ep1; logic [7:0] ec1; logic [23:0] ma1, mb1, mc1; logic [7:0] ml1;
+`ifdef FPU_FWD_MLAB
+  // Capture the selected operands at R1. Move exponent arithmetic,
+  // special-value detection and zero masking to the product stage.
+  // Keep the pipeline tags and the four-cycle chain distance unchanged.
+  logic [30:0] raw_a, raw_b, raw_c;
+  logic [31:0] raw_i;
+  always_ff @(posedge clk) begin
+    v1 <= in_v & ~rst; ch1 <= in_chain; rm1 <= in_rm;
+    sp1 <= fl ? ii[31] : pa[31] ^ pb[31]; sc1 <= ~fl & ~ft & cc[31];
+    dn1 <= in_dn; hc1 <= has_c | fl | ft; fl1 <= fl; ft1 <= ft;
+    raw_a <= pa[30:0]; raw_b <= pb[30:0]; raw_c <= cc[30:0]; raw_i <= ii;
+  end
+  always_comb begin
+    fa1 = fl1 ? (raw_i[31] ? 4'b0000 : 4'b1010) : ft1 ? {raw_a[30:23] == 8'h00, 1'b0, raw_a[30:23] == 8'h00, 1'b0} :
+                  {raw_a[30:23] == 8'h00, raw_a[30:23] == 8'hFF, raw_a[22:0] == 23'd0, raw_a[22]};   // (FLOAT: P normal / zero, C normal; FTRC: P zero or normal, its class beside: xe1, xf1)
+    xe1 = raw_a[30:23] == 8'hFF; xf1 = raw_a[22:0] == 23'd0;
+    fb1 = fl1 ? 4'b0000 : {raw_b[30:23] == 8'h00, raw_b[30:23] == 8'hFF, raw_b[22:0] == 23'd0, raw_b[22]};
+    fc1 = (fl1 | ft1) ? 4'b0000 : {raw_c[30:23] == 8'h00, raw_c[30:23] == 8'hFF, raw_c[22:0] == 23'd0, raw_c[22]};
+    ep1 = {2'b00, raw_a[30:23]} + {2'b00, raw_b[30:23]} - 10'd127;
+    ec1 = raw_c[30:23];
+    // zero operands have zero mantissas: a zero product or a missing addend then adds nothing in the datapath
+    ma1 = fl1 ? {raw_i[31], 23'd0} : (raw_a[30:23] == 8'd0) ? 24'd0 : {1'b1, raw_a[22:0]};   // (a denormal: zero, or an E error)
+    mb1 = fl1 ? 24'h800000 : (raw_b[30:23] == 8'd0) ? 24'd0 : {1'b1, raw_b[22:0]};
+    mc1 = ft1 ? 24'h800000 : fl1 ? raw_i[31:8] : (~hc1 || raw_c[30:23] == 8'd0) ? 24'd0 : {1'b1, raw_c[22:0]};
+    ml1 = fl1 ? raw_i[7:0] : 8'd0;
+  end
+`else
   always_ff @(posedge clk) begin
     v1 <= in_v & ~rst; ch1 <= in_chain; rm1 <= in_rm;
     sp1 <= fl ? ii[31] : pa[31] ^ pb[31]; sc1 <= ~fl & ~ft & cc[31];                 // (FLOAT: P is negative for a negative integer, C is the positive pattern)
@@ -111,6 +138,7 @@ module sh4_fpu_fma
     mc1 <= ft ? 24'h800000 : fl ? ii[31:8] : (~has_c || cc[30:23] == 8'd0) ? 24'd0 : {1'b1, cc[22:0]};
     ml1 <= fl ? ii[7:0] : 8'd0;
   end
+`endif
 
   // ---------------------------------------------------------------- R2: product
   logic        v2, rm2, sp2, sc2, pz2, cz2; logic [1:0] ch2; logic [7:0] in2;

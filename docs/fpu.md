@@ -124,6 +124,27 @@ and the CPI from 3.81 to 3.01 (docs/cpu-perf.md). The FPSCR *cause* field is the
 
 What a dual-issue, 3-4 clock FPU would still do better: FDIV / FSQRT (29 clocks here against 12-13 at twice the clock), FIPR / FTRV occupying the FPU for 12-15 clocks, the 9-clock FMA latency.
 
+### Optional MLAB forwarding
+
+`FPU_FWD_MLAB` enables the `FPU_FWD` issue schedule. Each of four copies of the register file captures its read address on the write edge.
+Mixed-port `NEW_DATA` supplies the new value to a dependent instruction. An exclusive start holds the read address.
+With `FPST_E` a store reads port 0 in E. The FMA captures raw operands at R1 and classifies them in the product stage.
+
+In this mode the newest live arithmetic instruction in program order owns FPSCR.Cause. All completed operations still contribute to the sticky Flag bits.
+An immediate FPSCR read waits for a compare or FSCHG. An operation that cannot be rolled back waits behind a store or PREF that may retry
+during a store queue burst. This can add a stall for a store to the other queue.
+
+On a clean checkout, with the toolchain in `tools/env.sh`, run the forwarding regressions with the nightly CPU options and early stores.
+
+```sh
+. tools/nightly.env
+make -C sim -B build_x/Vsh4_top XDEF="$(printf '+define+%s ' $CPU_MACROS FPU_FWD_MLAB FPST_E)"
+SIM="$PWD/sim/build_x/Vsh4_top" tools/run_sys.sh tests/asm/fp_fwd_mlab.S tests/asm/forwarding/*.S
+```
+
+The tests under `forwarding/` exercise the interlocks specific to this option. For a Pocket build, add `FPU_FWD_MLAB` to
+`CPU_MACROS` before generating the CPU VQM and check fit and timing for the full design.
+
 ## Area of the options (stage B)
 
 docs/area.md has the CPU configurations at the final commit (sh4_top with the FPU: 6523 ALMs with FIPR_SER=0, 5520 with
