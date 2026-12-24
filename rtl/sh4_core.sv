@@ -1075,6 +1075,16 @@ module sh4_core
     else                             tgt_hx = 5'd0;
   end
   assign d_go     = rr_d_v & (~rr_d_dly | dqds);
+`ifdef SH4_EARLY
+`ifdef VERILATOR
+  logic [31:0] rr_ref;
+  always_ff @(posedge clk) begin
+    if (dec_take && d_ent.pred && !dec_ds) rr_ref <= d_rel;
+    if (!rst_any && rr_d_v && (rr_ref !== rr_id_tgt || (rr_d_dly && !dec_ds)))
+      $error("sh4: early DEC target changed while valid");
+  end
+`endif
+`endif
   assign fe_qg    = rr_q_v & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_fe & ~rh_r);  // the DQ prediction acts now
   assign fe_dg    = d_go & ~x_fire & ~rp_v & ~rr_e_v & ~rr_i_v & ~(rp_fe & ~rh_r) & ~rr_q_v;   // the DEC prediction acts now
   assign ib_flush = fe_redir & ~fe_dg & ~fe_qg;                                       // (they keep the issue register)
@@ -1330,9 +1340,23 @@ module sh4_core
   wire mv_nx = e.v & ~e_kill & ~x_start & ~rp_v;
   assign ib0_vn = dec_take ? 1'b1 : ib_flush ? (k0 & ~iss & ib0.v) : (ib0.v & ~iss);
 
+`ifdef SH4_EARLY
+  // Compare both candidates before the late issue decision. r_ld is the
+  // registered dec_take, and e.v already includes the exception and replay flushes.
+  logic shd_a_ld, shd_a_hold, shd_b_ld;
+  assign shd_a_q = r_ld ? shd_a_ld : shd_a_hold;
+  assign shd_b_q = r_ld & e.v & shd_b_ld;
+`endif
+
   always_ff @(posedge clk) begin
     if (rst_any) begin
-      hz_ld_q <= 1'b0; hz_cr_q <= 1'b0; shd_a_q <= 1'b0; shd_b_q <= 1'b0; e.v <= 1'b0; m.v <= 1'b0; m_p0.en <= 1'b0; m_p1.en <= 1'b0; w_p0.en <= 1'b0; w_p1.en <= 1'b0; ib0.v <= 1'b0; e_kill <= 1'b0;   // (valid bits only)
+      hz_ld_q <= 1'b0; hz_cr_q <= 1'b0;
+`ifdef SH4_EARLY
+      shd_a_ld <= 1'b0; shd_a_hold <= 1'b0; shd_b_ld <= 1'b0;
+`else
+      shd_a_q <= 1'b0; shd_b_q <= 1'b0;
+`endif
+      e.v <= 1'b0; m.v <= 1'b0; m_p0.en <= 1'b0; m_p1.en <= 1'b0; w_p0.en <= 1'b0; w_p1.en <= 1'b0; ib0.v <= 1'b0; e_kill <= 1'b0;   // (valid bits only)
       sr_md <= 1'b1; sr_rb <= 1'b1; sr_bl <= 1'b1; sr_fd <= 1'b0; sr_imask <= 4'hF;
       sr_m <= 1'b0; sr_q <= 1'b0; sr_s <= 1'b0; sr_t <= 1'b0;
       vbr <= 32'd0; reg_expevt <= rst_n ? 12'h20 : 12'h0;
@@ -1353,8 +1377,14 @@ module sh4_core
       // and what MEM will hold (EX's now); the late `iss` and `dec_take` only choose
       hz_cr_q <= (dec_take ? (|(d_ent.crm & cr_wmask(u)) & ev_nx) | (|(d_ent.crm & e.cwm) & mv_nx)
                            : (|(ib0.crm & cr_wmask(u)) & ev_nx) | (|(ib0.crm & e.cwm) & mv_nx));
+`ifdef SH4_EARLY
+      shd_a_ld <= (mp1_n.idx == d_ent.pb);
+      shd_a_hold <= (mp1_n.idx == ib0.pb);
+      shd_b_ld <= u.wr0 & ~ib0_ex & (d_ent.pb == ib0.pw0);
+`else
       shd_a_q <= (mp1_n.idx == (dec_take ? d_ent.pb : ib0.pb));
       shd_b_q <= iss & ~x_start & ~rp_v & u.wr0 & ~ib0_ex & dec_take & (d_ent.pb == ib0.pw0);
+`endif
       ib0.v <= ib0_vn;
       if (x_start) ib0.pr <= 5'd23;             // R15 is read through the R0 port for SGR (ib0 is discarded at x_fire)
 `ifdef FPU_FWD_MLAB
@@ -1376,7 +1406,14 @@ module sh4_core
       rr_keep <= (br_a & ~miss) ? e.u.dly : br_ik;   // (rr_e_v ? EX's slot flag : rr_i_v & the issue's)
       rr_i_v <= br_iss & ~x_start;
       // (while a DEC prediction waits for its slot, its branch is in ib0: no register-indirect branch is there)
-      if (dec_take & d_ent.pred & ~dec_ds)          // BRA / BSR / BT/S / BF/S: the target from the raw displacement
+`ifdef SH4_EARLY
+      // Capture the PC-relative target while DQ is valid. The request
+      // still requires dec_take. Only a branch waiting for its delay slot
+      // needs to hold the previous value, and dec_ds is set throughout.
+      if (dq_v && d_ent.pred && !dec_ds)
+`else
+      if (dec_take & d_ent.pred & ~dec_ds)
+`endif
         rr_id_tgt <= d_rel;                      // (the decoder's PC-relative address: pc + 4 + the displacement)
       // (a BT / BF without slot is predicted from DQ unless it came straight from a response: then here)
       if (dec_take & d_ent.pred & ~dec_ds & (dp.dly | ~dq_qp) & ~(BTBE & dq_bf)) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end

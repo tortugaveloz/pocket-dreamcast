@@ -129,16 +129,18 @@ What a dual-issue, 3-4 clock FPU would still do better: FDIV / FSQRT (29 clocks 
 `FPU_FWD_MLAB` enables the `FPU_FWD` issue schedule. Each of four copies of the register file captures its read address on the write edge.
 Mixed-port `NEW_DATA` supplies the new value to a dependent instruction. An exclusive start holds the read address.
 With `FPST_E` a store reads port 0 in E. The FMA captures raw operands at R1 and classifies them in the product stage.
+FCMP compares groups of eight bits in E and combines the registered results in M. Exclusive operations latch their
+first two operands at the end of E in the registers already used for double conversion. The schedule is unchanged.
 
 In this mode the newest live arithmetic instruction in program order owns FPSCR.Cause. All completed operations still contribute to the sticky Flag bits.
 An immediate FPSCR read waits for a compare or FSCHG. An operation that cannot be rolled back waits behind a store or PREF that may retry
 during a store queue burst. This can add a stall for a store to the other queue.
 
-On a clean checkout, with the toolchain in `tools/env.sh`, run the forwarding regressions with the nightly CPU options and early stores.
+On a clean checkout, with the toolchain in `tools/env.sh`, run the forwarding regressions with the nightly CPU options, early stores and the optional `SH4_EARLY` timing changes.
 
 ```sh
 . tools/nightly.env
-make -C sim -B build_x/Vsh4_top XDEF="$(printf '+define+%s ' $CPU_MACROS FPU_FWD_MLAB FPST_E)"
+make -C sim -B build_x/Vsh4_top XDEF="$(printf '+define+%s ' $CPU_MACROS FPU_FWD_MLAB FPST_E SH4_EARLY)"
 SIM="$PWD/sim/build_x/Vsh4_top" tools/run_sys.sh tests/asm/fp_fwd_mlab.S tests/asm/forwarding/*.S
 ```
 

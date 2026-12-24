@@ -250,14 +250,25 @@ module sh4_fpu #(
     if (c_fop == F_FTRC || c_fop == F_CNVDS) cvcf = cvm[37:32];
   end
 `ifdef FPU_FWD_MLAB
-  always_ff @(posedge clk)
-    if (start & dbl) begin cpa <= d2s_a({qr[0], qr[1]}, rm[0]); cpb <= d2s_a({qr[2], qr[3]}, rm[0]); end
-  // Double-precision conversion replaces the first two operands for S_CVT.
   logic [31:0] cv_n, cv_m;
+  always_ff @(posedge clk)
+    if (start & dbl) begin cpa <= d2s_a({cv_n, cv_m}, rm[0]); cpb <= d2s_a({q[2], q[3]}, rm[0]); end
+  // Double-precision conversion replaces the first two operands for S_CVT.
   logic converted;
   always_ff @(posedge clk) begin
     if (take_read || st == S_CVA) converted <= (st == S_CVA);
     if (st == S_CVA) begin cv_n <= cvn[31:0]; cv_m <= cvm[31:0]; end
+    // Exclusive operations start one clock after E. Save the operands
+    // for conversion and division here, reusing the S_CVT registers.
+    else if (g_x) begin cv_n <= q[0]; cv_m <= q[1]; end
+`ifdef VERILATOR
+    // Single-precision square root and FSRRA consume only the first operand.
+    if (!rst && ((start && dbl) || (lau && op_ds)) &&
+        ((cv_n !== qr[0]) || (((start && dbl) || c_fop == F_DIV) && (cv_m !== qr[1]))))
+      $error("sh4: exclusive operands differ");
+    if (!rst && go && (g_fop == F_CMPEQ || g_fop == F_CMPGT) && converted)
+      $error("sh4: compare held a converted operand");
+`endif
   end
   assign qr[0] = converted ? cv_n : q[0];
   assign qr[1] = converted ? cv_m : q[1];
@@ -305,7 +316,11 @@ module sh4_fpu #(
   logic        rs1_q;                                                          // (a clock after: the square root's result is held, and the decode of the state stays off the unit's inputs)
   always_ff @(posedge clk) rs1_q <= rs1_done & ~rst;
   sh4_fpu_divsqrt dsq (.clk, .rst, .in_v((lau & op_ds) | rs1_q), .in_sqrt((c_fop == F_SQRT) | ((c_fop == F_SRRA) & ~rs2)),
+`ifdef FPU_FWD_MLAB
+                       .in_a(rs1_q ? 32'h3F800000 : cv_n), .in_b(rs1_q ? ds_res : cv_m), .in_rm(rm[0]), .in_dn(dn),
+`else
                        .in_a(rs1_q ? 32'h3F800000 : qr[0]), .in_b(rs1_q ? ds_res : qr[1]), .in_rm(rm[0]), .in_dn(dn),
+`endif
                        .busy(), .out_v(ds_ov), .out_res(ds_res), .out_flags(ds_fl));
   logic        ms_ov; logic [31:0] ms_res; logic [5:0] ms_fl;
 `ifdef FPUSHARE_FTRC
@@ -314,6 +329,21 @@ module sh4_fpu #(
   sh4_fpu_misc msc (.clk, .rst, .in_v((lau & op_ms) | go_pm), .in_op(g_sm ? g_ftrc : c_ftrc), .in_a((g_sm ? g_ftrc : c_ftrc) ? qr[1] : fpul),
                     .in_rm(rm[0]), .out_v(ms_ov), .out_res(ms_res), .out_flags(ms_fl));
 `endif
+`ifdef FPU_FWD_MLAB
+  // Compare the operand groups in E and reduce the registered terms
+  // during the existing M-stage result and flag cycle.
+  logic cmp_t32, cmp_v32, cmp_t64, cmp_v64, cmp_tr, cmp_vr, cmp_pr;
+  wire compare_greater = g_fop == F_CMPGT;
+  wire [31:0] cmp_a = q[0], cmp_b = q[1];
+  sh4_fpu_cmp_stage #(.WIDTH(32), .FRAC(23)) cmpu32 (
+      .clk, .en(go), .a(cmp_a), .b(cmp_b), .gt(compare_greater), .t(cmp_t32), .v(cmp_v32));
+  sh4_fpu_cmp_stage #(.WIDTH(64), .FRAC(52)) cmpu64 (
+      .clk, .en(go), .a({cmp_a, cmp_b}), .b({qr[2], qr[3]}), .gt(compare_greater),
+      .t(cmp_t64), .v(cmp_v64));
+  always_ff @(posedge clk) if (go) cmp_pr <= pr;
+  assign {cmp_tr, cmp_vr} = cmp_pr ? {cmp_t64, cmp_v64} : {cmp_t32, cmp_v32};
+  assign tv_p = cmp_t32;
+`else
   logic        cmp_t, cmp_v, cmp_tr, cmp_vr;                                   // FCMP, evaluated in E (qr holds the operands)
   sh4_fpu_cmp cmpu (.dbl(pr), .a({qr[0], pr ? qr[1] : 32'd0}), .b(pr ? {qr[2], qr[3]} : {qr[1], 32'd0}), .gt(g_fop == F_CMPGT),
                     .t(cmp_t), .v(cmp_v));
@@ -322,6 +352,7 @@ module sh4_fpu #(
   // compare of its own without the double-precision operand muxes (timing: qr -> the shared compare -> tv_p failed in two of six seeds)
   logic        cmp_t32;
   sh4_fpu_cmp cmpu32 (.dbl(1'b0), .a({qr[0], 32'd0}), .b({qr[1], 32'd0}), .gt(g_fop == F_CMPGT), .t(cmp_t32), .v());
+`endif
 
   // inner products: positions p of the reads (one per cycle, the unit is started in the next cycle)
   //   FIPR_SER = 0: p = 0 (FIPR: FVm) or p = 0..3 (FTRV: row p of XMTRX); the dot unit gets qr and ys (FVn)
@@ -832,7 +863,10 @@ module sh4_fpu #(
 
   always_ff @(posedge clk) begin
     t_we_x <= 1'b0; lv <= 1'b0; lchq <= 2'd0;
-    tw_p <= go & g_isp & (g_fop == F_CMPEQ || g_fop == F_CMPGT) & ~rst;  tv_p <= cmp_t32;
+    tw_p <= go & g_isp & (g_fop == F_CMPEQ || g_fop == F_CMPGT) & ~rst;
+`ifndef FPU_FWD_MLAB
+    tv_p <= cmp_t32;
+`endif
     ldw_v <= ld_v & ~rst; ldw_i <= phys(ld_fn, fr); ldw_d <= ld_data;
     if (exc_ack) exc_v <= 1'b0;
     tpend_q <= ~rst & go & ~g_isp & (g_fop == F_CMPEQ || g_fop == F_CMPGT);       // (a pipelined FCMP writes T in the clock after E: nothing to wait for)
