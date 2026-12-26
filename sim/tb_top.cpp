@@ -126,6 +126,7 @@ int main(int argc, char** argv) {
     // ---- sample outputs
     if (top->irq_ack || top->irq_ack_nmi) { top->irq_req = 0; top->nmi_req = 0; irq_cycle = 0; }
     if (verbose && top->trc_v) printf("%8llu  %08x\n", (unsigned long long)cyc, top->trc_pc);
+    if (verbose && top->trc_v && top->ret_n == 2) printf("%8llu  %08x\n", (unsigned long long)cyc, top->trc_pc + 2u);
     retired += top->ret_n;
     if (beat) { RdOp& r = rq.front(); r.sent++; if (r.sent == r.beats) rq.pop_front(); }
     if (top->rd_req && top->rd_ready) {

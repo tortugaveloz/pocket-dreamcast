@@ -124,6 +124,41 @@ and the CPI from 3.81 to 3.01 (docs/cpu-perf.md). The FPSCR *cause* field is the
 
 What a dual-issue, 3-4 clock FPU would still do better: FDIV / FSQRT (29 clocks here against 12-13 at twice the clock), FIPR / FTRV occupying the FPU for 12-15 clocks, the 9-clock FMA latency.
 
+### Optional MLAB forwarding
+
+`FPU_FWD_MLAB` enables the `FPU_FWD` issue schedule. Each of four copies of the register file captures its read address on the write edge.
+Mixed-port `NEW_DATA` supplies the new value to a dependent instruction. An exclusive start holds the read address.
+With `FPST_E` a store reads port 0 in E. The FMA captures raw operands at R1 and classifies them in the product stage.
+FCMP compares groups of eight bits in E and combines the registered results in M. Exclusive operations latch their
+first two operands at the end of E in the registers already used for double conversion. The schedule is unchanged.
+
+In this mode the newest live arithmetic instruction in program order owns FPSCR.Cause. All completed operations still contribute to the sticky Flag bits.
+An immediate FPSCR read waits for a compare or FSCHG. An operation that cannot be rolled back waits behind a store or PREF that may retry
+during a store queue burst. This can add a stall for a store to the other queue.
+
+On a clean checkout, with the toolchain in `tools/env.sh`, run the forwarding regressions with the nightly CPU options, early stores and the optional `SH4_EARLY` timing changes.
+
+```sh
+. tools/nightly.env
+make -C sim -B build_x/Vsh4_top XDEF="$(printf '+define+%s ' $CPU_MACROS FPU_FWD_MLAB FPST_E SH4_EARLY)"
+SIM="$PWD/sim/build_x/Vsh4_top" tools/run_sys.sh tests/asm/fp_fwd_mlab.S tests/asm/forwarding/*.S
+```
+
+The tests under `forwarding/` exercise the interlocks specific to this option. For a Pocket build, add `FPU_FWD_MLAB` to
+`CPU_MACROS` before generating the CPU VQM and check fit and timing for the full design.
+
+## Optional radix-8 division and radix-4 square root
+
+Enable `DIV8` together with `DIV4`. The first FDIV digit represents one integer bit and two fraction bits.
+For normalized significands A and B it is floor(4A/B), from 2 to 7. Each step stores twice the residual,
+so the two-bit shift of the stored value at the next step tests eight times the residual.
+Nine digits give 27 quotient bits with the units bit at bit 26. The residual contributes to the sticky bit.
+
+FSQRT consumes four radicand bits per step and emits two root bits. For partial root Q, remainder R and the
+next nibble N, choose the largest digit k in 0 through 3 satisfying k(8Q + k) ≤ 16R + N. The resulting root
+is 4Q + k. `make -C sim/fpu check-div8` checks both operations against an integer model including flags,
+latency, cancellation, busy cycles and all normalized square-root significands at both exponent parities.
+
 ## Area of the options (stage B)
 
 docs/area.md has the CPU configurations at the final commit (sh4_top with the FPU: 6523 ALMs with FIPR_SER=0, 5520 with

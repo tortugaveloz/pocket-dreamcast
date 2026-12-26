@@ -34,6 +34,28 @@ static void wr_be(uint32_t a, uint32_t d, uint32_t be) {
 
 struct Resp { uint64_t due; uint64_t data; uint8_t tag; };
 
+// The mock has a single instruction way. Use the returning tag even if
+// a redirect has issued a new request. The core handles byte order.
+template <typename DUT>
+static auto fetch_half(DUT *m, uint64_t data, unsigned tag, int)
+    -> decltype(m->if_second, void()) {
+  uint16_t half = uint16_t(data >> (16 * (tag & 3)));
+  m->if_half0 = m->if_half1 = half;
+  m->if_second = 0;
+}
+template <typename DUT>
+static void fetch_half(DUT *, uint64_t, unsigned, long) {}
+
+// The pipeline's I-cache accepts at most one unresolved lookup. This
+// memory model supplies no redirect cancellation, so let a stale lookup
+// return before accepting its replacement. Back-to-back responses are OK.
+template <typename DUT>
+static auto fetch_ready(DUT *m, bool free, int) -> decltype(m->if_second, bool()) {
+  return free;
+}
+template <typename DUT>
+static bool fetch_ready(DUT *, bool, long) { return true; }
+
 static uint64_t lcg_s = 0x12345678ABCDEFull;
 static uint32_t rnd() { lcg_s = lcg_s * 6364136223846793005ull + 1442695040888963407ull; return (uint32_t)(lcg_s >> 33); }
 
@@ -109,6 +131,7 @@ int main(int argc, char** argv) {
   auto ticks = [&]() {};
 #endif
   for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); ticks(); rise(); }
+  fetch_half(top, 0, 0, 0);
   top->rst_n = 1;
 
   while (!done && cyc < maxcyc) {
@@ -118,8 +141,12 @@ int main(int argc, char** argv) {
     top->replay_hold = hold > 0; if (hold > 0) hold--;
     bool resp = !iq.empty() && iq.front().due <= cyc;
     top->if_rvalid = resp;
-    if (resp) { top->if_rdata = iq.front().data; top->if_rtag = iq.front().tag; }
-    top->if_ready = 1;
+    if (resp) {
+      top->if_rdata = iq.front().data;
+      top->if_rtag = iq.front().tag;
+      fetch_half(top, iq.front().data, iq.front().tag, 0);
+    }
+    top->if_ready = fetch_ready(top, iq.empty() || resp, 0);
     top->dr_data = rd_reg;
     if (irq_cycle && cyc >= irq_cycle) {
       if (nmi) top->nmi_req = 1; else { top->irq_req = 1; top->irq_lvl = irq_lvl; top->irq_code = irq_code; }
@@ -138,6 +165,7 @@ int main(int argc, char** argv) {
     if (dbgc && cyc >= dbgc && cyc < dbgc + 40) { auto *Rr = top->rootp; printf("c%llu iss %d ib0v %d pc %08x dq_v %d qc %d fe_redir %d rr_d_v %d rr_q_v %d d_go %d rr_e_v %d rr_i_v %d if_req %d rvalid %d\n", (unsigned long long)cyc, (int)Rr->sh4_core__DOT__iss, (int)Rr->sh4_core__DOT__dbg_ib0_v, (unsigned)Rr->sh4_core__DOT__dbg_pc, (int)Rr->sh4_core__DOT__dq_v, (int)Rr->sh4_core__DOT__qc, (int)Rr->sh4_core__DOT__fe_redir, (int)Rr->sh4_core__DOT__rr_d_v, (int)Rr->sh4_core__DOT__rr_q_v, (int)Rr->sh4_core__DOT__d_go, (int)Rr->sh4_core__DOT__rr_e_v, (int)Rr->sh4_core__DOT__rr_i_v, (int)top->if_req, (int)top->if_rvalid); }
 #endif
     if (verbose && top->trc_v) printf("%8llu  %08x\n", (unsigned long long)cyc, top->trc_pc);
+    if (verbose && top->trc_v && top->ret_n == 2) printf("%8llu  %08x\n", (unsigned long long)cyc, top->trc_pc + 2u);
     if (creg_we) creg[creg_a] = creg_wd;
     (void)creg_re;
     retired += top->ret_n;

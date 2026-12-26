@@ -13,6 +13,14 @@ build_fma/VTOP: $(PKG) ../../rtl/sh4_fpu_fma.sv tb_fpu.cpp
 	$(VERILATOR) $(VF) --top-module sh4_fpu_fma --prefix VTOP --Mdir build_fma $(PKG) ../../rtl/sh4_fpu_fma.sv tb_fpu.cpp -o VTOP
 build_chain/VTOP: $(PKG) ../../rtl/sh4_fpu_fma.sv tb_dot.cpp
 	$(VERILATOR) $(VF) -CFLAGS -DCHAIN --top-module sh4_fpu_fma --prefix VTOP --Mdir build_chain $(PKG) ../../rtl/sh4_fpu_fma.sv tb_dot.cpp -o VTOP
+.PHONY: check-div8
+check-div8: build_div8/Vsh4_fpu_divsqrt
+	$<
+	$< all-roots
+
+# Independent integer reference, exception flags, completion timing and resets.
+build_div8/Vsh4_fpu_divsqrt: $(PKG) ../../rtl/sh4_fpu_divsqrt.sv tb_div8.cpp
+	$(VERILATOR) $(VF) --assert -DDIV4 -DDIV8 --top-module sh4_fpu_divsqrt --Mdir build_div8 $^
 build_divsqrt/VTOP: $(PKG) ../../rtl/sh4_fpu_divsqrt.sv tb_fpu.cpp
 	$(VERILATOR) $(VF) -CFLAGS -DSERIAL --top-module sh4_fpu_divsqrt --prefix VTOP --Mdir build_divsqrt $(PKG) ../../rtl/sh4_fpu_divsqrt.sv tb_fpu.cpp -o VTOP
 build_misc/VTOP: $(PKG) ../../rtl/sh4_fpu_misc.sv tb_fpu.cpp

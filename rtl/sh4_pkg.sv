@@ -290,7 +290,11 @@ package sh4_pkg;
     logic        f_rn, f_rm, f_r0, f_wn, f_ru, f_wu;   // FPR / FPUL operands (fp_flags)
     logic [2:0]  f_ws;      // write slot of the FPR file: 0 none, 1 FP load (issue + 3), 2 quick result (issue + 2), 3 FMA (issue + 8), 4 FLOAT / FTRC (issue + 5)
     logic        f_mac;     // FMAC: FR0 on read port 0, FRn on port 2
+`ifdef SH4_PIPE
+    logic        f_ov;      // FP load / FLDI0 / FLDI1, or FSCHG with FPUOV_SZ, may pass a running vector
+`else
     logic        f_ov;      // FP load / FLDI0 / FLDI1: reads no FPR, writes one: may issue behind a FIPR / FTRV in flight (FPU_OV)
+`endif
     logic [1:0]  f_vx;      // FIPR / FTRV: {FTRV, either}
     logic [1:0]  agb;       // address generation: base 0 = register, 1 = GBR, 2 = zero
     logic [2:0]  agi;       // ... index 0 = zero, 1 = immediate, 2 = R0, 3 = minus size, 4 = plus size
@@ -331,7 +335,11 @@ package sh4_pkg;
     logic [1:0]  fmo;            // ... FMA operation 0 add, 1 sub, 2 mul, 3 mac
     logic        ftr;            // ... FTRC (else FLOAT)
     logic        fxq, fsf, fsm;  // registered selects for the FPU's E stage: exclusive FP micro-op (holds qr), pipelined FMA-unit op, pipelined FLOAT / FTRC op
+`ifdef SH4_PIPE
+    logic        fov;            // ... copy of ibe_t f_ov
+`else
     logic        fov;            // ... FP load / FLDI0 / FLDI1 (ibe_t f_ov): its E stage leaves the FPU's captured micro-op alone
+`endif
     logic        fsw;            // ... FSCHG
     logic [31:0] vba;            // the ALU's copy of vb: the control register read at issue (STC/STS), minus the size (@-Rn)
     logic [31:0] va, vb, vr;     // operands as read at issue (with the write-back bypass); vr is the address index of loads / stores
@@ -472,16 +480,29 @@ package sh4_pkg;
     rn = 1'b0; rm = 1'b0; r0 = 1'b0; wn = 1'b0; ru = 1'b0; wu = 1'b0; ws = 3'd0; mac = 1'b0;
     if (u.fp) begin
       case (u.fop)
+`ifdef SH4_PIPE
+        F_ADD, F_SUB: begin rn = 1'b1; rm = 1'b1; wn = 1'b1; ws = 3'd3; end
+        F_MUL:        begin rn = 1'b1; rm = 1'b1; wn = 1'b1; ws = 3'd5; end
+`else
         F_ADD, F_SUB, F_MUL: begin rn = 1'b1; rm = 1'b1; wn = 1'b1; ws = 3'd3; end
+`endif
         F_MAC:   begin rn = 1'b1; rm = 1'b1; r0 = 1'b1; wn = 1'b1; ws = 3'd3; mac = 1'b1; end
 `ifdef FPUSHARE_FLOAT
+`ifdef SH4_PIPE
+        F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 3'd4; end
+`else
         F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 3'd3; end      // (on the FMA unit: the write slot of FADD)
+`endif
 `else
         F_FLOAT: begin ru = 1'b1; wn = 1'b1; ws = 3'd4; end
 `endif
         F_CMPEQ, F_CMPGT: begin rn = 1'b1; rm = 1'b1; end
 `ifdef FPUSHARE_FTRC
+`ifdef SH4_PIPE
+        F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 3'd4; end
+`else
         F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 3'd3; end      // (on the FMA unit: the write slot of FADD)
+`endif
 `else
         F_FTRC:  begin rm = 1'b1; wu = 1'b1; ws = 3'd4; end
 `endif

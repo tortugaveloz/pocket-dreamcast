@@ -9,12 +9,9 @@
 #include "verilated.h"
 #include "Vsnap_top___024root.h"
 #include "Vsnap_top_snap_top.h"
-#if __has_include("Vsnap_top_dc_sys__FBz1_Oz1_T12c_Vz2.h")
-#include "Vsnap_top_dc_sys__FBz1_Oz1_T12c_Vz2.h"
-#elif __has_include("Vsnap_top_dc_sys__FBz1_Oz2_T12c_Vz3.h")
-#include "Vsnap_top_dc_sys__FBz1_Oz2_T12c_Vz3.h"
-#endif
-#include "Vsnap_top_dc_top__pi1.h"
+// Parameterized hierarchy names vary with the Verilator version and
+// selected features. The symbol table includes the matching definitions.
+#include "Vsnap_top__Syms.h"
 #include "sdram_chip.h"
 #include <cstdio>
 #include <cstring>
@@ -198,8 +195,8 @@ int main(int argc, char **argv)
             }
             pstart = sv;
         }
-        { static FILE *rtf = nullptr; static uint64_t rtfrom = arg(argc, argv, "+rtfrom=", 0), rtto = arg(argc, argv, "+rtto=", 0); static bool rtinit = false; if (!rtinit) { rtinit = true; std::string rtn = sarg(argc, argv, "+rtrace=", ""); if (!rtn.empty()) rtf = fopen(rtn.c_str(), "wb"); }
-          if (rtf && cyc >= rtfrom && cyc < rtto && m->ret_n) { uint32_t rec[2] = {(uint32_t)cyc, (uint32_t)((m->dbg_pc & 0xffffff) | ((uint32_t)m->ret_n << 24))}; fwrite(rec, 4, 2, rtf); } }   // +rtrace=<file> +rtfrom= +rtto=: every retiring clock (clock, pc | ret_n << 24)
+        { static FILE *rtf = nullptr; static uint64_t rtfrom = arg(argc, argv, "+rtfrom=", 0), rtto = arg(argc, argv, "+rtto=", maxcyc); static bool rtinit = false; if (!rtinit) { rtinit = true; std::string rtn = sarg(argc, argv, "+rtrace=", ""); if (!rtn.empty()) rtf = fopen(rtn.c_str(), "wb"); }
+          if (rtf && cyc >= rtfrom && cyc < rtto && m->ret_n) { uint32_t rec[2] = {(uint32_t)cyc, (uint32_t)((T->trc_pc & 0xffffff) | ((uint32_t)m->ret_n << 24))}; fwrite(rec, 4, 2, rtf); } }   // +rtrace=<file> +rtfrom= +rtto=: every retiring clock (clock, pc | ret_n << 24)
         { // +ctrace=<file> +ctfrom= +ctto=: one 16-byte record per clock (fps15 bounds model): pc of the instruction in the issue register / queue head, pc of the micro-op committed in MEM,
           // a mask of the issue stage's state (bit 0 issue, 1 ib0 valid, 2 replay, 3 fp_ser_act, 4 x_busy, 5 blk, 6 hz_fp, 7 hz_ld, 8 hz_misc, 9 hz_cr, 10 hz_mac, 11 need_ds, 12 redirect pending, 13 dq_v, 14 I-cache busy, 15 retire, 16 commit, 17 dw_full,
           // 18 ta stall, 19 replay_hold, 20 dec_take, 21 fpu busy) and the FPU hazard reason / queue count
@@ -215,8 +212,24 @@ int main(int argc, char **argv)
                                (uint32_t)(Q->u_cpu__DOT__core__DOT__fpu_dbg_hz & 15) | ((uint32_t)(Q->u_cpu__DOT__core__DOT__qc & 15) << 4) | ((uint32_t)(Q->u_cpu__DOT__core__DOT__ret_n & 3) << 8)};
             fwrite(rec, 4, 4, ctf); } }
         if (m->ret_n) { { static FILE *ptf = nullptr; static uint64_t ptn = 0, ptmax = arg(argc, argv, "+pctracen=", 0); static std::string ptn_ = sarg(argc, argv, "+pctrace=", "");   // +pctrace=<file> +pctracen=N: the first N game pcs (>= 0x8c000000), 32-bit words
-            if (ptmax && !ptn_.empty() && (m->dbg_pc >> 24) == 0x8c && ptn < ptmax) { if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, (unsigned)m->dbg_pc); if (!ptf) ptf = fopen(ptn_.c_str(), "wb"); uint32_t q = m->dbg_pc; fwrite(&q, 4, 1, ptf); if (++ptn == ptmax) fclose(ptf); } }
-          pc = m->dbg_pc; n_ret += m->ret_n; w_ret += m->ret_n; if (is_idle(pc)) { n_idle += m->ret_n; w_idle += m->ret_n; } pcs[pc >> 4] += m->ret_n; { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
+            // trc_pc and ret_n are registered together. A dual packet
+            // commits the instruction at trc_pc and its adjacent halfword.
+            for (unsigned lane=0; lane<unsigned(m->ret_n); ++lane) {
+                uint32_t q = T->trc_pc + 2u*lane;
+                if (ptmax && !ptn_.empty() && (q >> 24) == 0x8c && ptn < ptmax) {
+                    if (ptn < 40 && getenv("PCTRACE_T")) printf("PCT %llu %08x\n", (unsigned long long)cyc, q);
+                    if (!ptf) ptf = fopen(ptn_.c_str(), "wb");
+                    fwrite(&q, 4, 1, ptf);
+                    if (++ptn == ptmax) fclose(ptf);
+                }
+            }
+          }
+          pc = T->trc_pc;
+          for (unsigned lane=0; lane<unsigned(m->ret_n); ++lane) {
+              uint32_t addr = pc + 2u*lane;
+              ++n_ret; ++w_ret; ++pcs[addr >> 4];
+              if (is_idle(addr)) { ++n_idle; ++w_idle; }
+          } { static bool inrom = false; bool r = (pc >> 28) == 0xa && pc < 0xa0100000; if (r != inrom) { inrom = r; printf("%11llu %s the boot ROM at pc %08x; expevt %03x tea %08x spc %08x ssr %08x tra %02x; last pcs:", (unsigned long long)cyc, r ? "entering" : "leaving", pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__reg_tea, (unsigned)T->u_cpu__DOT__core__DOT__spc, (unsigned)T->u_cpu__DOT__core__DOT__ssr, (unsigned)T->u_cpu__DOT__core__DOT__reg_tra); if (r) for (size_t i = lastpc.size() > 12 ? lastpc.size() - 12 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } { static bool insys = false; bool r = (pc & 0x1fffffff) >= 0x0c000000 && (pc & 0x1fffffff) < 0x0c000800; if (r != insys) { insys = r; if (r) { printf("%11llu entering the system area at pc %08x, SR.BL?; last pcs:", (unsigned long long)cyc, pc); for (size_t i = lastpc.size() > 16 ? lastpc.size() - 16 : 0; i < lastpc.size(); i++) printf(" %08x", lastpc[i]); printf("\n"); } } }
             lastpc.push_back(pc); if (lastpc.size() > 64) lastpc.erase(lastpc.begin());
             if (vbr && ((pc == vbr + 0x100 || pc == vbr + 0x400 || pc == 0xa0000000 + 0) || (pc == vbr + 0x600 && nexc < 4)) && nexc < 40 && cyc > t_run + 1000) {
                 nexc++; printf("%11llu EXC pc %08x expevt %03x spc %08x ssr %08x tea %08x; last pcs:", (unsigned long long)cyc, pc, (unsigned)T->u_cpu__DOT__core__DOT__reg_expevt, (unsigned)T->u_cpu__DOT__core__DOT__spc,
