@@ -600,7 +600,11 @@ module sh4_fpu #(
   // FADD, FSUB and FMAC. Only FMAC reads FR0. At issue, cal[7]
   // excludes any older result due on the shortened write clock.
   // On collision keep the full latency and the normal write slot.
+`ifndef SH4_COMPACT
   wire i_add6 = (i_ws == 3'd3) && !i_r0 && !cal[7];
+`else
+  wire i_add6 = 1'b0;
+`endif
 `endif
   logic        xb;                        // an exclusive operation has issued and is not done
 `ifdef SH4_PIPE

@@ -36,12 +36,17 @@ build_ft/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 build_x/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 	$(VERILATOR) $(VFLAGS) -DPF_ALL $(XDEF) -GFIPR_SER=1 --top-module sh4_top --Mdir build_x $(RTL) $(RTLT) tb_top.cpp
 
-# the core alone with the branch target buffer (BTB, docs/fps15.md); XDEF as for build_x
+# Match the standalone core to the cache wrapper. The compact profile omits the BTB.
+ifneq ($(filter +define+SH4_COMPACT -DSH4_COMPACT,$(XDEF)),)
+SB_FETCH = -GBTBE=0 -GTGW=3
+else
+SB_FETCH = -GBTBE=1 -GTGW=8
+endif
 build_sb/Vsh4_core: $(RTL) tb_core.cpp
-	$(VERILATOR) $(VFLAGS) $(XDEF) -GBTBE=1 -GTGW=8 -GFIPR_SER=1 --top-module sh4_core --Mdir build_sb $(RTL) ../rtl/sh4_mem.sv tb_core.cpp
+	$(VERILATOR) $(VFLAGS) $(XDEF) $(SB_FETCH) -GFIPR_SER=1 --top-module sh4_core --Mdir build_sb $(RTL) ../rtl/sh4_mem.sv tb_core.cpp
 
 # experiment builds of the max package (docs/fps15.md, tools/max_check.sh): a second build directory for XDEF variants (rm -rf build_xv build_sbv first: make does not see XDEF change)
 build_xv/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 	$(VERILATOR) $(VFLAGS) -DPF_ALL $(XDEF) -GFIPR_SER=1 --top-module sh4_top --Mdir build_xv $(RTL) $(RTLT) tb_top.cpp
 build_sbv/Vsh4_core: $(RTL) tb_core.cpp
-	$(VERILATOR) $(VFLAGS) $(XDEF) -GBTBE=1 -GTGW=8 -GFIPR_SER=1 --top-module sh4_core --Mdir build_sbv $(RTL) ../rtl/sh4_mem.sv tb_core.cpp
+	$(VERILATOR) $(VFLAGS) $(XDEF) $(SB_FETCH) -GFIPR_SER=1 --top-module sh4_core --Mdir build_sbv $(RTL) ../rtl/sh4_mem.sv tb_core.cpp

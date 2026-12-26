@@ -117,8 +117,14 @@ module sh4_core
 `ifndef DIV4
   initial $error("SH4_PIPE requires DIV4");
 `endif
+`ifndef SH4_COMPACT
 `ifndef D64K
   initial $error("SH4_PIPE requires D64K");
+`endif
+`else
+`ifdef D64K
+  initial $error("SH4_COMPACT excludes D64K");
+`endif
 `endif
 `ifndef IC_EF
   initial $error("SH4_PIPE requires IC_EF");
@@ -153,11 +159,28 @@ module sh4_core
 `ifndef SH4_EARLY
   initial $error("SH4_PIPE requires SH4_EARLY");
 `endif
+`ifndef SH4_COMPACT
 `ifndef BTB
   initial $error("SH4_PIPE requires BTB");
 `endif
 `ifndef DIV8
   initial $error("SH4_PIPE requires DIV8");
+`endif
+`else
+`ifdef BTB
+  initial $error("SH4_COMPACT excludes BTB");
+`endif
+`ifdef DIV8
+  initial $error("SH4_COMPACT excludes DIV8");
+`endif
+`ifndef SH4_PAIR
+  initial $error("SH4_COMPACT requires SH4_PAIR");
+`endif
+`endif
+`endif
+`ifdef SH4_COMPACT
+`ifndef SH4_PIPE
+  initial $error("SH4_COMPACT requires SH4_PIPE");
 `endif
 `endif
 `ifdef SH4_PAIR

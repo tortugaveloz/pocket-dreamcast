@@ -1,29 +1,40 @@
 # Experimental SH-4 pipeline
 
-The normal release and nightly settings are unchanged. The CPU, its caches and the console still share one clock. Both experiments use serial FIPR and FTRV on the shared FMA.
+The normal release and nightly settings are unchanged. The CPU, its caches and the console still share one clock. All three profiles use serial FIPR and FTRV on the shared FMA.
 
 ## Build and test
 
-Start at the repository root with the toolchain described in `tools/env.sh`. Set `pair=0` to test the scalar version alone. Use `-B` after changing options because the compiler flags are not Makefile dependencies.
+Run this in Bash from the repository root with the toolchain described in `tools/env.sh`. Choose `compact`, `paired` or `scalar`. Always rebuild with `-B` after changing options, including before `max_check.sh`, because Make does not track compiler flags.
 
-```sh
+```bash
 . tools/env.sh
 . tools/nightly.env
 . tools/macros.sh
-pair=1
-cpu="$CPU_MACROS FPU_FWD_MLAB FPST_E SH4_EARLY BTB DIV8 SH4_PIPE"
-if [ "$pair" = 1 ]; then cpu="$cpu SH4_PAIR"; fi
+profile=compact
+common="FPU_FWD_MLAB FPST_E SH4_EARLY"
+case "$profile" in
+  compact) cpu="${CPU_MACROS/ D64K/} $common SH4_PIPE SH4_PAIR SH4_COMPACT" ;;
+  paired)  cpu="$CPU_MACROS $common BTB DIV8 SH4_PIPE SH4_PAIR" ;;
+  scalar)  cpu="$CPU_MACROS $common BTB DIV8 SH4_PIPE" ;;
+  *) exit 2 ;;
+esac
 check_macros "$cpu" || exit 1
 defs="$(printf '+define+%s ' $cpu)"
 make -C sim -B build_sb/Vsh4_core build_x/Vsh4_top XDEF="$defs"
 export WORK="$(mktemp -d)"
 SIM="$PWD/sim/build_x/Vsh4_top" tools/run_sys.sh tests/asm/pair_*.S tests/asm/fp_fwd_mlab.S tests/asm/forwarding/*.S
 sim/build_x/Vsh4_top "$WORK/pair_irq/t.bin" +cache +bgap=4 +ilat=3 +dwait=20 +irq=1800,5,2a0 +pair_stats
-make -C sim/fpu check-div8
+if [ "$profile" != compact ]; then make -C sim/fpu check-div8; fi
 MAXDEF="$defs" tools/max_check.sh full
 ```
 
-The profile requires the options listed above. `tools/macros.sh` checks for missing options and incompatible combinations. To map an experimental CPU, pass `CPU_MACROS="$cpu"` to `tools/cpu_vqm.sh`. Regenerate the VQM and check the complete board at every timing corner before using it on a Pocket. The release placement seed was chosen for a different CPU.
+Each profile requires the options listed above. `tools/macros.sh` checks for missing options and incompatible combinations. To map an experimental CPU, pass `CPU_MACROS="$cpu"` to `tools/cpu_vqm.sh`. Regenerate the VQM and check the complete board at every timing corner before using it on a Pocket. The release placement seed was chosen for a different CPU.
+
+## Compact paired issue
+
+`SH4_COMPACT` keeps the same in-order pairing rules, forwarding and 32 KiB two-way instruction cache. It uses a 32 KiB direct-mapped data cache, omits the branch target buffer and uses `DIV4` for division and square root. FADD and FSUB go through the normal FMA path. The scheduler and arithmetic unit both disable the short add path. The short multiply path is still available.
+
+The compact build requires both `SH4_PIPE` and `SH4_PAIR`. Omit `D64K`, `BTB` and `DIV8`. The standalone simulator uses three fetch tag bits with the BTB disabled, matching `sh4_top`. For an area-oriented CPU netlist use `CPU_TECH=AREA CPU_MACROS="$cpu" tools/cpu_vqm.sh "$PWD/sh4_cpu.vqm"`. Fitting in logic alone does not guarantee 100 MHz timing.
 
 ## Scalar pipeline
 

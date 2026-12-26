@@ -189,8 +189,12 @@ module sh4_fpu_fma
   // in_short on an ADD or SUB reserves R3 after R1. Its product
   // would have been exactly FRm times 1, including zero masking.
   // Keep R1 classification, R4 alignment and all rounding unchanged.
+`ifndef SH4_COMPACT
   always_ff @(posedge clk)
     add1 <= !rst && in_v && in_short && !in_op[1];
+`else
+  assign add1 = 1'b0;
+`endif
   always_ff @(posedge clk) begin
     short1 <= in_short && in_op[1] && in_v && !rst;
     short2 <= short1 && !rst;
