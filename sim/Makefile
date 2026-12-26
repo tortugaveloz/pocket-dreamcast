@@ -36,11 +36,14 @@ build_ft/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 build_x/Vsh4_top: $(RTL) $(RTLT) tb_top.cpp
 	$(VERILATOR) $(VFLAGS) -DPF_ALL $(XDEF) -GFIPR_SER=1 --top-module sh4_top --Mdir build_x $(RTL) $(RTLT) tb_top.cpp
 
-# Match the standalone core to the cache wrapper. The compact profile omits the BTB.
-ifneq ($(filter +define+SH4_COMPACT -DSH4_COMPACT,$(XDEF)),)
-SB_FETCH = -GBTBE=0 -GTGW=3
-else
+# Match paired profiles to the wrapper. Preserve the standalone BTB default.
+# Read both VEXTRA (in VFLAGS) and XDEF. One +define+ can name several switches.
+SB_DEFS := $(subst +, ,$(filter +define+% -D%,$(VFLAGS) $(XDEF)))
 SB_FETCH = -GBTBE=1 -GTGW=8
+ifneq ($(filter SH4_PAIR -DSH4_PAIR SH4_PAIR=% -DSH4_PAIR=%,$(SB_DEFS)),)
+ifeq ($(filter BTB -DBTB BTB=% -DBTB=%,$(SB_DEFS)),)
+SB_FETCH = -GBTBE=0 -GTGW=3
+endif
 endif
 build_sb/Vsh4_core: $(RTL) tb_core.cpp
 	$(VERILATOR) $(VFLAGS) $(XDEF) $(SB_FETCH) -GFIPR_SER=1 --top-module sh4_core --Mdir build_sb $(RTL) ../rtl/sh4_mem.sv tb_core.cpp

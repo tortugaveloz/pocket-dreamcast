@@ -23,6 +23,9 @@ check_sh4_profile() {
     for m in BTB DIV8 D64K; do
       case "$seen" in *" $m "*|*" $m="*) echo "SH4_COMPACT excludes $m" >&2; return 1 ;; esac
     done
+  elif [ "$pair" = 1 ]; then
+    required="$required D64K"
+    case "$seen" in *" BTB "*|*" DIV8 "*) required="$required BTB DIV8" ;; esac
   else
     required="$required BTB DIV8 D64K"
   fi

@@ -1,10 +1,10 @@
 # Experimental SH-4 pipeline
 
-The normal release and nightly settings are unchanged. The CPU, its caches and the console still share one clock. All three profiles use serial FIPR and FTRV on the shared FMA.
+The normal release and nightly settings are unchanged. The CPU, its caches and the console still share one clock. All four profiles use serial FIPR and FTRV on the shared FMA.
 
 ## Build and test
 
-Run this in Bash from the repository root with the toolchain described in `tools/env.sh`. Choose `compact`, `paired` or `scalar`. Always rebuild with `-B` after changing options, including before `max_check.sh`, because Make does not track compiler flags.
+Run this in Bash from the repository root with the toolchain described in `tools/env.sh`. Choose `compact`, `balanced`, `paired` or `scalar`. Always rebuild with `-B` after changing options, including before `max_check.sh`, because Make does not track compiler flags.
 
 ```bash
 . tools/env.sh
@@ -14,6 +14,7 @@ profile=compact
 common="FPU_FWD_MLAB FPST_E SH4_EARLY"
 case "$profile" in
   compact) cpu="${CPU_MACROS/ D64K/} $common SH4_PIPE SH4_PAIR SH4_COMPACT" ;;
+  balanced) cpu="$CPU_MACROS $common SH4_PIPE SH4_PAIR" ;;
   paired)  cpu="$CPU_MACROS $common BTB DIV8 SH4_PIPE SH4_PAIR" ;;
   scalar)  cpu="$CPU_MACROS $common BTB DIV8 SH4_PIPE" ;;
   *) exit 2 ;;
@@ -24,7 +25,7 @@ make -C sim -B build_sb/Vsh4_core build_x/Vsh4_top XDEF="$defs"
 export WORK="$(mktemp -d)"
 SIM="$PWD/sim/build_x/Vsh4_top" tools/run_sys.sh tests/asm/pair_*.S tests/asm/fp_fwd_mlab.S tests/asm/forwarding/*.S
 sim/build_x/Vsh4_top "$WORK/pair_irq/t.bin" +cache +bgap=4 +ilat=3 +dwait=20 +irq=1800,5,2a0 +pair_stats
-if [ "$profile" != compact ]; then make -C sim/fpu check-div8; fi
+case "$profile" in paired|scalar) make -C sim/fpu check-div8 ;; esac
 MAXDEF="$defs" tools/max_check.sh full
 ```
 
@@ -35,6 +36,12 @@ Each profile requires the options listed above. `tools/macros.sh` checks for mis
 `SH4_COMPACT` keeps the same in-order pairing rules, forwarding and 32 KiB two-way instruction cache. It uses a 32 KiB direct-mapped data cache, omits the branch target buffer and uses `DIV4` for division and square root. FADD and FSUB go through the normal FMA path. The scheduler and arithmetic unit both disable the short add path. The short multiply path is still available.
 
 The compact build requires both `SH4_PIPE` and `SH4_PAIR`. Omit `D64K`, `BTB` and `DIV8`. The standalone simulator uses three fetch tag bits with the BTB disabled, matching `sh4_top`. For an area-oriented CPU netlist use `CPU_TECH=AREA CPU_MACROS="$cpu" tools/cpu_vqm.sh "$PWD/sh4_cpu.vqm"`. Fitting in logic alone does not guarantee 100 MHz timing.
+
+## Balanced paired issue
+
+Use `SH4_PIPE SH4_PAIR` with `D64K` and the shared options above. Omit `BTB` and `DIV8` together. This keeps the 64 KiB data cache and short FADD and FSUB paths from the paired profile. It uses the same three-bit fetch tags and `DIV4` unit as the compact profile. The standalone simulator selects the same fetch settings as the cache wrapper.
+
+To map this configuration, run `CPU_MODE=BALANCED CPU_MACROS="$cpu" tools/cpu_vqm.sh "$PWD/sh4_cpu.vqm"`. `CPU_MODE` controls Quartus mapping and does not select a CPU profile.
 
 ## Scalar pipeline
 

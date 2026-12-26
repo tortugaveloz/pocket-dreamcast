@@ -160,11 +160,17 @@ module sh4_core
   initial $error("SH4_PIPE requires SH4_EARLY");
 `endif
 `ifndef SH4_COMPACT
-`ifndef BTB
-  initial $error("SH4_PIPE requires BTB");
-`endif
+`ifdef BTB
 `ifndef DIV8
-  initial $error("SH4_PIPE requires DIV8");
+  initial $error("SH4_PIPE with BTB requires DIV8");
+`endif
+`else
+`ifdef DIV8
+  initial $error("SH4_PIPE with DIV8 requires BTB");
+`endif
+`ifndef SH4_PAIR
+  initial $error("SH4_PIPE without BTB requires SH4_PAIR");
+`endif
 `endif
 `else
 `ifdef BTB
