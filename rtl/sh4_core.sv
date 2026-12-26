@@ -160,6 +160,11 @@ module sh4_core
   initial $error("SH4_PIPE requires DIV8");
 `endif
 `endif
+`ifdef SH4_PAIR
+`ifndef SH4_PIPE
+  initial $error("SH4_PAIR requires SH4_PIPE");
+`endif
+`endif
   // =====================================================================================
   //  helpers
   // =====================================================================================
@@ -283,8 +288,17 @@ module sh4_core
   logic        dq_v, dq_pz;  logic [15:0] dq_ir;  logic [31:0] dq_pc;
   logic        dec_ds;                    // the next decoded instruction is a delay slot
 `ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  // The fetch queue can supply an adjacent instruction along with the
+  // normal head. Never consume a second instruction from a fresh bus beat.
+  wire wide_pop;
+  logic dq_pair, ib_pair;
+  logic [15:0] dq_second, ib_second;
+  wire pair_wait;
+`else
   wire wide_pop = 1'b0;
   wire pair_wait = 1'b0;
+`endif
 `endif
   logic        dqds;                      // = dq_v & dec_ds, a register of its own (stall / d_go / boundary / kd start from it: one LUT less in the issue cone)
 
@@ -312,7 +326,18 @@ module sh4_core
   // (the DQ prediction acts before DEC's: a younger branch's would win; with the BHT a forward BT / BF right after a BT / BF from a response)
   logic        dq_after_dp;
 `ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  // A double pop preserves the low halfword bit and always carries.
+  // The single-pop path toggles it and carries when it was set.
+  wire [31:2] fpc_inc = fpc[31:2] + 30'd1;
+  wire [31:0] fpc_step = {(fpc[1] || wide_pop) ? fpc_inc : fpc[31:2],
+                          fpc[1] ^ !wide_pop, fpc[0]};
+  wire [QB-1:1] qh_inc = qh[QB-1:1] + (QB-1)'(1);
+  wire [QB-1:0] qh_step = {(qh[0] || wide_pop) ? qh_inc : qh[QB-1:1],
+                            qh[0] ^ !wide_pop};
+`else
   wire [31:0] fpc_step = wide_pop ? fpc + 32'd4 : fpc + 32'd2;
+`endif
   // Two synchronous read addresses. The instruction in DQ was fetched at
   // the last fpc. A consumed head can also jump to the queued target.
   // The late load decision selects registered outputs, never RAM addresses.
@@ -331,9 +356,25 @@ module sh4_core
   logic bht_wv, bht_advance, bht_forward_a, bht_forward_b;
   logic [1:0] bht_wd, bht_previous, bht_ra_q, bht_rb_q;
   logic [1:0] bht_hold, bht_ib, bht_ex;
+`ifdef SH4_PAIR
+  // Compute both fall-through indices and all three bypass tests before
+  // the queue finishes checking the second instruction. The late issue
+  // width only selects an address and a one-bit collision result.
+  wire [2*BHT_W-1:0] bht_pc1 = {fpc[1] ? fpc_inc[2*BHT_W:2] : fpc[2*BHT_W:2], ~fpc[1]};
+  wire [2*BHT_W-1:0] bht_pc2 = {fpc_inc[2*BHT_W:2], fpc[1]};
+  wire [BHT_W-1:0] bht_one = bht_index(bht_pc1);
+  wire [BHT_W-1:0] bht_two = bht_index(bht_pc2);
+  wire [BHT_W-1:0] bht_target = bht_index(bt_head[2*BHT_W:1]);
+  (* keep *) wire bht_hit_one = bht_wv && (bht_wa == bht_one);
+  (* keep *) wire bht_hit_two = bht_wv && (bht_wa == bht_two);
+  (* keep *) wire bht_hit_target = bht_wv && (bht_wa == bht_target);
+  wire [BHT_W-1:0] bht_ra = (BTBE && ld_jp) ? bht_target : (wide_pop ? bht_two : bht_one);
+  wire bht_collision = (BTBE && ld_jp) ? bht_hit_target : (wide_pop ? bht_hit_two : bht_hit_one);
+`else
   wire [BHT_W-1:0] bht_ra = (BTBE && ld_jp) ? bht_index(bt_head[2*BHT_W:1])
                                              : (wide_pop ? bht_index(fpc[2*BHT_W:1] + 2'd2) : bht_index(fpc[2*BHT_W:1] + 1'b1));
   wire bht_collision = bht_wv && (bht_wa == bht_ra);
+`endif
   // On an address collision a separate register supplies the new value.
   // Neither mixed-port read-during-write result is consumed.
   (* ramstyle = "M10K, no_rw_check" *) logic [1:0] bht_a [1<<BHT_W];
@@ -518,6 +559,24 @@ module sh4_core
     // read addresses straight from the opcode (sh4_pkg::ra_of / rb_of; equal to the decoder's where the operand is used)
     d_ent.pa = phys(ra_of(d_ir, dstep, fp_sz_d), bk); d_ent.pb = phys(rb_of(d_ir, dstep, fp_sz_d), bk);
     d_ent.pw0 = phys(wd0_of(d_ir, dstep, fp_sz_d), bk);     // the same for write port 0's destination (where wr0 is set)
+`ifdef SH4_PIPE
+`ifdef SH4_PAIR
+    // A paired head leaves the dedicated R0 read for the tail.
+    // The second operand can share it, including LVT, WB and replay.
+    if (dq_pair) begin
+      d_ent.pr = phys({2'b0, dq_second[15:12] == 4'h6 ? dq_second[7:4] : dq_second[11:8]}, bk);
+      d_ent.pw0 = phys({2'b0, dq_second[11:8]}, bk);
+      // rb_of already points at R0 for FMOV. Its ordinary load-use
+      // and GPR forwarding paths are independent of the tail operand.
+      if (d_ir[15:12] == 4'hF && d_ir[3:1] == 3'b011) begin
+        d_ent.u.use_r0 = 1'b0;
+        d_ent.u.use_b = 1'b1;
+        d_ent.u.rb = 6'd0;
+        d_ent.agi = 3'd4;
+      end
+    end
+`endif
+`endif
   end
 `ifdef VERILATOR
 `ifdef SH4_PIPE
@@ -537,6 +596,21 @@ module sh4_core
   assign srw_m = m.v & m.srw;
 `ifdef SH4_PIPE
   wire ib_take;
+`ifdef SH4_PAIR
+  logic pair_e, pair_m;
+  logic [4:0] pair_win;
+  logic [31:0] pair_base;
+  logic [7:0] pair_imm;
+  wire pair_launch;
+  wire [4:0] pair_dst;
+  // Independently reconstruct the forwarded operand for the check in EX.
+  // The normal port-zero adder produces the architectural result.
+  logic [1:0] pair_sel;
+  wire [31:0] pair_value = pair_sel == 2'd1 ? m_p0.data :
+                           pair_sel == 2'd2 ? w_p0.data :
+                           pair_sel == 2'd3 ? w_p1.data : pair_base;
+  wire [31:0] pair_result = pair_value + {{24{pair_imm[7]}}, pair_imm};
+`endif
 `endif
   logic ib0_srw;
   assign ib0_srw = ib0.v & ib0.srw;
@@ -641,6 +715,19 @@ module sh4_core
   // ---- register file read (bypass from the write-back stage), forwarding selects (registered)
   logic [14:0]  rd_idx;  logic [95:0] rd_q;
   logic [31:0]  bva, bvb, bvr;
+`ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  // MOV #imm,Rn, ADD #imm,Rn, and MOV Rm,Rn use a single independent
+  // read port. The other three ports keep serving the oldest instruction.
+  wire [15:0] pair_ir = ib_second;
+  wire pair_movi = pair_ir[15:12] == 4'hE;
+  wire pair_addi = pair_ir[15:12] == 4'h7;
+  wire pair_movr = pair_ir[15:12] == 4'h6 && pair_ir[3:0] == 4'h3;
+  wire [4:0] pair_src = phys({2'b0, pair_movr ? pair_ir[7:4] : pair_ir[11:8]}, bk);
+  assign pair_dst = phys({2'b0, pair_ir[11:8]}, bk);
+  wire [31:0] pair_byp;
+`endif
+`endif
   assign rd_idx = {ib0.pr, ib0.pb, ib0.pa};     // (during an exception the R0 port reads R15 for SGR: see x_start)
   // The R0 port's index does not depend on the instruction (R0 of the bank at decode; R15 while an exception starts), so its
   // write-back bypass compares and its live-value select are prepared a clock earlier, for both cases of the issue register
@@ -648,7 +735,15 @@ module sh4_core
   // not used in the clock after x_start (the index has just been forced to R15; SGR is taken one clock later, at x_fire).
   logic [31:0] lvt_nx;
   logic        r_ld, r_h0l, r_h1l, r_lsl, r_h0h, r_h1h, r_lsh, r_h0, r_h1;
+`ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  wire [4:0] r0_dec = d_ent.pr;
+`else
   wire  [4:0]  r0_dec = {1'b0, bk, 3'b000};          // = phys(0, bk), what DEC loads into ib0.pr
+`endif
+`else
+  wire  [4:0]  r0_dec = {1'b0, bk, 3'b000};          // = phys(0, bk), what DEC loads into ib0.pr
+`endif
   always_ff @(posedge clk) begin
 `ifdef SH4_PIPE
     r_ld  <= ib_take;
@@ -662,6 +757,11 @@ module sh4_core
   assign r_h1 = r_ld ? r_h1l : r_h1h;
   sh4_regfile #(.NR(3)) rf (.clk(clk), .rd_idx(rd_idx), .rd_data(rd_q), .ls_ext(3'b100), .ls({r_ld ? r_lsl : r_lsh, 2'b00}), .lvt_nx(lvt_nx),
     .we0(w_p0.en), .wi0(w_p0.idx), .wd0(w_p0.data), .we1(w_p1.en), .wi1(w_p1.idx), .wd1(w_p1.data));
+`ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  assign pair_byp = bvr;
+`endif
+`endif
   sh4_byp byp_a (.idx(ib0.pa), .rfv(rd_q[31:0]),   .s0(w_p0), .s1(w_p1), .q(bva));
   sh4_byp byp_b (.idx(ib0.pb), .rfv(rd_q[63:32]),  .s0(w_p0), .s1(w_p1), .q(bvb));
   assign bvr = (w_p1.en & r_h1) ? w_p1.data : (w_p0.en & r_h0) ? w_p0.data : rd_q[95:64];
@@ -713,6 +813,14 @@ module sh4_core
 `endif
     e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop); e_n.bf = ib0.bf; e_n.bs = ib0.bs;
     e_n.ef = {u.fop == F_CMPEQ || u.fop == F_CMPGT, u.fp, u.fe | u.fpl, u.wr1, u.is_ld, u.mulk != MU_NONE, u.br && u.bk == B_RTE, srw_of(u)};
+`ifdef SH4_PIPE
+`ifdef SH4_PAIR
+    // Older instruction owns MEM and has no port-0 result. Its ordinary
+    // kill, exception and replay logic now covers the second result too.
+    // Both addresses are known in decode, independent of launch timing.
+    if (ib_pair) e_n.u.wr0 = 1'b1;
+`endif
+`endif
     e_n.ef[7:4] = e_n.ef[7:4] & {4{~ib0_ex}};
     e_n.fcl = (ib0.fc == 3'd2) ? (fpu_pser ? 2'd0 : 2'd2) : (ib0.fc == 3'd1) ? 2'd1 : 2'd0;
 `ifdef FPUSHARE_FLOAT
@@ -816,6 +924,21 @@ module sh4_core
       else if (u.is_alu) e_n.rs = s_sum ? 6'b000001 : s_shd ? 6'b000010 : 6'b000100;
       else if (u.crr)    e_n.rs = 6'b000100;                     // the control register, moved by the ALU
       else               e_n.rs = 6'b000000;
+`ifdef SH4_PIPE
+`ifdef SH4_PAIR
+      // No eligible head writes a pointer. Comparisons still use ts.
+      if (ib_pair) e_n.rs = 6'b001000;
+      if (ib_pair) begin
+        // A memory op uses the address adder and the store operand.
+        // MT compares those same operands. Neither needs the ALU adder.
+        e_n.rs[0] = 1'b1;
+        e_n.adc = adder_ctl(A_ADD);
+        e_n.sal = 8'd0;
+        e_n.vba = pair_movi ? 32'd0 : pair_byp;
+        e_n.sbl = pair_movi ? 8'd0 : {4{fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1)}};
+      end
+`endif
+`endif
     end
   end
 
@@ -849,7 +972,13 @@ module sh4_core
   //  EX
   // =====================================================================================
 `ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  logic [31:0] alu_va;
+  always_ff @(posedge clk)
+    alu_va <= ib_pair ? (pair_movr ? 32'd0 : {{24{pair_ir[7]}}, pair_ir[7:0]}) : e_n.va;
+`else
   wire [31:0] alu_va = e.va;
+`endif
 `endif
   logic [31:0] opa, opb, opr, opa2, opb2;     // opa / opb: ALU and compare; opa2 / opb2: address, branch, multiplier, store data
   always_comb begin
@@ -881,7 +1010,15 @@ module sh4_core
   logic c_eq, c_ge, c_pz, c_pl, c_str, c_tst;  logic alu_t, alu_m, alu_q;
   assign alu_b = opb;                       // immediates are put in the operand at issue
   sh4_alu alu (.op(e.u.aop), .a(opa), .b(alu_b), .c_inv(e.adc[5]), .c_zero(e.adc[4]), .c_ones(e.adc[3]), .c_div(e.adc[2]), .sh_neg(e.shn), .sh_sgn(e.shf), .sh_amt(e.sha), .c_cin(e.adc[1:0]), .rs_shd(e.rs[1]), .rs_oth(e.rs[2]), .t_in(t_f), .m_in(m_f), .q_in(q_f), .res(alu_res), .res_sum(alu_sum), .res_shd(alu_shd), .res_oth(alu_oth), .t_out(alu_t), .t_sum(alu_tsum), .t_oth(alu_toth), .t_c(a_tc), .t_v(a_tv), .t_dt(a_tdt), .t_d1(a_td1), .m_out(alu_m), .q_out(alu_q));
+`ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  sh4_mt  mt  (.a(opa2), .b(opb2), .sgn(e.ts[8] | e.ts[10]), .strict(e.ts[9] | e.ts[10]), .c_eq, .c_ge, .c_pz, .c_pl, .c_str, .c_tst);
+`else
   sh4_mt  mt  (.a(opa), .b(alu_b), .sgn(e.ts[8] | e.ts[10]), .strict(e.ts[9] | e.ts[10]), .c_eq, .c_ge, .c_pz, .c_pl, .c_str, .c_tst);
+`endif
+`else
+  sh4_mt  mt  (.a(opa), .b(alu_b), .sgn(e.ts[8] | e.ts[10]), .strict(e.ts[9] | e.ts[10]), .c_eq, .c_ge, .c_pz, .c_pl, .c_str, .c_tst);
+`endif
 
   // address generation: one adder, registered operand selects (the arrangement is made at issue)
   logic [31:0] ls_ea, ls_sd;
@@ -1204,7 +1341,13 @@ module sh4_core
   logic [31:0] m_pcd;
   always_comb m_pcd = m.pc + (m.exany ? (m.trapa ? 32'd2 : 32'hFFFF_FFFE) : m.wpr ? 32'd4 : 32'hFFFF_FFFE);
   assign ex_any = m.exany;
+`ifdef SH4_PIPE
+  // A younger trap or address error can reach M just as an older miss
+  // redirects fetch. Let the older instruction replay before taking it.
+  assign take   = m.v & ex_any & ~rp_v;
+`else
   assign take   = m.v & ex_any;
+`endif
   assign ok     = m.v & ~ex_any & ~rp_v;
 
   // on-chip registers owned by the core (TEA TRA EXPEVT INTEVT); the rest goes to the cache / store-queue block
@@ -1296,7 +1439,15 @@ module sh4_core
     fpul_wr = ok & m.cw & (m.cr == CR_FPUL); fpscr_wr = ok & m.cw & (m.cr == CR_FPSCR); fpu_cw_data = m.wdat;
     mul_wr_h = ok & m.cw & (m.cr == CR_MACH); mul_wr_l = ok & m.cw & (m.cr == CR_MACL); mul_wd = m.wdat;
   end
+`ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  assign ret_n = (ok & ~miss & m.last) ? (pair_m ? 2'd2 : 2'd1) : 2'd0;
+`else
   assign ret_n  = (ok & ~miss & m.last) ? 2'd1 : 2'd0;
+`endif
+`else
+  assign ret_n  = (ok & ~miss & m.last) ? 2'd1 : 2'd0;
+`endif
   assign trc_v  = ok & ~miss;
   assign trc_pc = m.pc;
   assign dbg_pc = ib0.v ? ib0.pc : dq_v ? dq_pc : fpc;
@@ -1555,10 +1706,105 @@ module sh4_core
   // issue register is empty; dtn1: it issues unless held or stalled) and the late terms (the redirect, the hold, the stall) at the end: one LUT behind them
   wire dtb  = dq_v & ~srw_pend & sz_ok & ~x_busy & ~rp_fe & ~rp_v;
 `ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  // Only an independent MOV or ADD may share issue with the head.
+  // The packet advances in order and both instructions retire together.
+  // A stall holds the packet. An exception or replay cancels both writes.
+  // If an EX load can block the current IB packet, the previous
+  // cycle must have transferred that packet from DQ at issue.
+  logic pair_ld_hit;
+  // Use the valid load result after decode exception masking, just like e_ldw.
+  always_ff @(posedge clk) pair_ld_hit <= e_n.ef[4] && ib0.pw1 == d_ent.pr;
+  // Decode source use while accepting the packet. Keep this bit
+  // with the younger instruction across stalls, redirects and retries.
+  (* preserve *) logic pair_needs_reg;
+  always_ff @(posedge clk) if (ib_take) pair_needs_reg <= dq_second[15:12] != 4'hE;
+  wire pair_raw = pair_needs_reg && e.v && r_ld && pair_ld_hit;
+  assign pair_wait = ib_pair && ib0.v && pair_raw;
+  wire pair_head = !ib0.ds && !ib0.sq && !ib0_ex && !u.wr0 && !u.br &&
+      !u.crw && !u.sleep && !u.ldtlb && !u.trapa && !ib0.srw &&
+      (u.fp ? (!fpu_pser && (ib0.fc == 3'd1 || ib0.fc == 3'd2 || u.fpl || u.fps)) :
+              (u.is_ld || u.is_st || u.is_alu || u.is_mt)) &&
+      !(u.wr1 && ib0.pw1 == pair_dst);
+`endif
   assign ib_take = dec_take;
 `endif
   wire dtn0 = dtb & ~ib0.v;
 `ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  wire pair_try = ib_pair && !ib0_ex && !rp_v && !x_start;
+  assign pair_launch = pair_try && iss;
+  // In-order pairs always launch with their head. Validity and
+  // exceptions travel on the same pipe as the ordinary port-zero result.
+  logic pair_m_tag;
+  assign pair_e = e.v && !e.exc && e.rs[3];
+  assign pair_m = m.v && pair_m_tag;
+  always_ff @(posedge clk) begin
+    pair_m_tag <= e.rs[3] && !e.exc;
+    pair_win <= ib0.pw0;
+    pair_base <= pair_movi ? 32'd0 : pair_byp;
+    pair_sel <= pair_movi ? 2'd0 : fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1);
+    pair_imm <= pair_movr ? 8'd0 : pair_ir[7:0];
+  end
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any) begin
+    if (pair_e && (mp0_n.data !== pair_result || e.rs[2:1] != 2'd0))
+      $error("paired adder mismatch pc=%x",e.pc);
+    if (e.v && !e.rs[3] && e.va !== alu_va) $error("ordinary ALU operand");
+    if (e.v && e.u.is_mt && !e.rs[3] && (opa !== opa2 || opb !== opb2))
+      $error("comparison operands changed at %x", e.pc);
+  end
+`endif
+`ifdef VERILATOR
+  logic [15:0] pair_check_ir, pair_check_ir_m;
+  logic [4:0] pair_check_src, pair_check_src_m;
+  wire [31:0] pair_check_imm = {{24{pair_check_ir_m[7]}},pair_check_ir_m[7:0]};
+  wire [31:0] pair_expected = pair_check_ir_m[15:12] == 4'hE ? pair_check_imm :
+                              pair_check_ir_m[15:12] == 4'h7 ? rf_rd(pair_check_src_m) + pair_check_imm :
+                              rf_rd(pair_check_src_m);
+  logic [31:0] pair_pc;
+  logic [4:0] pair_dst_m;
+  longint unsigned p_dual, p_ret, p_replay, p_add, p_mov, p_imm;
+  always_ff @(posedge clk) if (!rst_any) begin
+    if (pair_launch) begin
+      if (!ib_pair || !pair_head || !ib0.sqlast || !(pair_addi || pair_movi || pair_movr) ||
+          (u.wr1 && !pair_movi && ib0.pw1 == pair_src) || pair_raw)
+        $error("wide issue eligibility pc=%h first=%h second=%h",ib0.pc,ib0.ir,pair_ir);
+      if (u.use_r0 || u.sd_r0 || pair_src != ib0.pr || ib0.pw0 != pair_dst)
+        $error("wide third port conflict %x + %x", ib0.ir, pair_ir);
+      if (!pair_movi && pair_byp !== rf_rd(pair_src)) $error("wide RF bypass");
+      pair_pc <= ib0.pc;
+      pair_check_ir <= pair_ir;
+      pair_check_src <= pair_src;
+      p_dual <= p_dual + 1;
+      if (pair_addi) p_add <= p_add + 1;
+      if (pair_movr) p_mov <= p_mov + 1;
+      if (pair_movi) p_imm <= p_imm + 1;
+    end
+    if (ib0.v && ib_pair && (pair_raw !== (!pair_movi && e_ldw && e.pw1 == pair_src)))
+      $error("wide registered load comparison");
+    if (ib0.v && ib_pair && !ib0_ex && !rp_v && !x_start && ib_take && dq_pc != ib0.pc+4)
+      $error("wide next pc %x expected %x",dq_pc,ib0.pc+4);
+    if (pair_e) begin
+      if (!e.v || e.pc != pair_pc || e.pw0 != pair_win || !e.u.wr0 ||
+          mp0_n.idx != pair_win) $error("wide EX");
+      pair_check_ir_m <= pair_check_ir;
+      pair_check_src_m <= pair_check_src;
+      pair_dst_m <= pair_win;
+    end
+    if (pair_m) begin
+      if (!m.v || !m.last || m.isds || (wn0.en != (ok && !miss)) ||
+          (wn0.en && (wn0.idx != pair_dst_m || wn0.data !== pair_expected || ret_n != 2)))
+        $error("pair MEM");
+      if (miss) p_replay <= p_replay + 1;
+      if (ret_n == 2) p_ret <= p_ret + 1;
+    end
+  end
+  final if ($test$plusargs("pair_stats"))
+    $display("PAIR dual=%0d retired=%0d replay=%0d add=%0d mov=%0d imm=%0d",
+             p_dual,p_ret,p_replay,p_add,p_mov,p_imm);
+`endif
+`endif
   // Prepare the next decode in parallel with redirect arbitration. A
   // replay blocks dtb. An EX/ISS redirect kills decode unless kd
   // retains the slot, in which case a valid IB0 must itself be the
@@ -1647,15 +1893,30 @@ module sh4_core
   // Redirects clear qc before this candidate can be consumed.
   wire dq_advance = dq_ready & ~irq_hold & ~stall;
   wire lv_l1 = qc_ok & (dq_advance ? dc_q1 : dc_q2); // d_last = 1
-`else
-  wire lv_l1 = qc_ok & (iss ? dc_q1 : dc_q2);      // d_last = 1
+`ifdef SH4_PAIR
+  // Resolve the two-word candidate before the late load and last
+  // decisions. qd_r and qd_n include response truncation and poison.
+  wire [QB:0] qc_nx_d2 = qc_nx_d - (QB+1)'(1);
+  wire [QB:0] qc_pop = wide_pop ? qc_nx_d2 : qc_nx_d;
+  (* keep *) wire [QB:0] qc_nx_l0 = lv_l0 ? qc_pop : qc_nx_k;
+  (* keep *) wire [QB:0] qc_nx_l1 = lv_l1 ? qc_pop : qc_nx_k;
+  wire [QB:0] qc_nx = d_last ? qc_nx_l1 : qc_nx_l0;
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && dq_load_nx) begin
+    if (fpc_step != fpc + (wide_pop ? 32'd4 : 32'd2)) $error("PC step");
+    if (qh_step != qh + (wide_pop ? QB'(2) : QB'(1))) $error("queue step");
+  end
 `endif
+`else
   (* keep *) wire [QB:0] qc_nx_l0 = lv_l0 ? qc_nx_d : qc_nx_k;
   (* keep *) wire [QB:0] qc_nx_l1 = lv_l1 ? qc_nx_d : qc_nx_k;
-`ifdef SH4_PIPE
   wire [QB:0] qc_nx_base = d_last ? qc_nx_l1 : qc_nx_l0;
   wire [QB:0] qc_nx = qc_nx_base - (QB+1)'(wide_pop && dq_load_nx);
+`endif
 `else
+  wire lv_l1 = qc_ok & (iss ? dc_q1 : dc_q2);      // d_last = 1
+  (* keep *) wire [QB:0] qc_nx_l0 = lv_l0 ? qc_nx_d : qc_nx_k;
+  (* keep *) wire [QB:0] qc_nx_l1 = lv_l1 ? qc_nx_d : qc_nx_k;
   wire [QB:0] qc_nx = d_last ? qc_nx_l1 : qc_nx_l0;
 `endif
 `ifdef VERILATOR
@@ -1719,6 +1980,75 @@ module sh4_core
 `endif
   assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
   // (from the queue only: a halfword that comes straight from a response is predicted in DEC)
+`ifdef SH4_PIPE
+`ifdef SH4_PAIR
+  // The second opcode is from the next queue entry. Decode only pairs
+  // that cannot redirect, change modes or need a second memory operation.
+  // Read both halves of the pair at the same queue index. Rotate
+  // the inputs of the second selector by one, including the flags.
+  wire [15:0] neighbor_hw [FQ];
+  wire [FQ-1:0] neighbor_pz, neighbor_bf, neighbor_jp;
+  genvar gn;
+  generate for (gn = 0; gn < FQ; gn = gn+1) begin : g_neighbor
+    localparam int N = (gn + 1) % FQ;
+    assign neighbor_hw[gn] = q_h[N];
+    assign neighbor_pz[gn] = q_pz[N];
+    assign neighbor_bf[gn] = q_bf[N];
+    assign neighbor_jp[gn] = q_jp[N];
+  end endgenerate
+  wire [15:0] qa = q_h[qh], qb = neighbor_hw[qh];
+  wire qa_cmp = (qa[15:12] == 4'h2 && qa[3:0] == 4'h8) ||
+                (qa[15:12] == 4'h3 && (qa[3:0] == 0 || qa[3:0] == 2 ||
+                 qa[3:0] == 3 || qa[3:0] == 6 || qa[3:0] == 7));
+  wire qa_ld = (qa[15:12] == 4'h6 && qa[3:0] <= 2) ||
+               qa[15:12] == 4'h5 || qa[15:12] == 4'hD || qa[15:12] == 4'h9;
+  wire qa_st = (qa[15:12] == 4'h2 && qa[3:0] <= 2) || qa[15:12] == 4'h1;
+  // FPUL transfers and conversions, FNEG/FABS and FLDI0/1 have
+  // no GPR destination or R0 input. They use one decode step in
+  // both move sizes. Keep FPSCR serialization and FD exclusions.
+  wire qa_scalar = qa[3:0] == 4'hD &&
+                   (qa[7:4] <= 5 || qa[7:5] == 3'b100);
+  // Single-word FMOV without pointer updates. The address of
+  // an indexed FMOV uses the free B port for R0. The decoded move
+  // size includes older toggles, except one still in DQ itself.
+  wire qa_move = !fp_sz_d && !(dq_v && dq_ir == 16'hF3FD) &&
+                 (qa[3:1] == 3'b011 || qa[3:0] == 8 || qa[3:0] == 10 || qa[3:0] == 12);
+  wire qa_fp = FPU && qa[15:12] == 4'hF &&
+               (qa_scalar || qa_move || qa[3:0] <= 2 || qa[3:0] == 4 || qa[3:0] == 5 || qa[3:0] == 14) &&
+               !fpu_pser && !sr_fd && !srw_pend && !(dq_v && d_ent.srw);
+  wire qb_mov = qb[15:12] == 4'h6 && qb[3:0] == 4'h3;
+  wire qb_legal = qb_mov || qb[15:12] == 4'h7 || qb[15:12] == 4'hE;
+  wire qa_conflict = qa_ld && ((qa[11:8] == qb[11:8]) || (qb_mov && qa[11:8] == qb[7:4]));
+  assign wide_pop = qc >= 2 && !ld_ds && !rp_arm && !q_pz[qh] && !neighbor_pz[qh] &&
+                    !(BTBE && (q_bf[qh] || q_jp[qh] || neighbor_bf[qh] || neighbor_jp[qh])) &&
+                    (qa_cmp || qa_ld || qa_st || qa_fp) && qb_legal && !qa_conflict;
+  always_ff @(posedge clk) begin
+    if (dq_load_nx) begin dq_pair <= wide_pop; dq_second <= qb; end
+    if (ib_take) begin ib_pair <= dq_pair; ib_second <= dq_second; end
+  end
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any) begin
+    if (qc >= 2 && {qb, neighbor_pz[qh], neighbor_bf[qh], neighbor_jp[qh]} !=
+        {q_h[qh + QB'(1)], q_pz[qh + QB'(1)], q_bf[qh + QB'(1)], q_jp[qh + QB'(1)]})
+      $error("second queue entry disagrees with wrapped index");
+    if (dq_load && wide_pop && (ld_ir != qa || byp || ld_pz || ld_bf || ld_jp || ld_ds || qc < 2))
+      $error("wide consumed invalid queue entry");
+    if (dq_v && dq_pair && (dqds || dq_pz || dq_bf || d_seq || !d_last || d_ent.u.br ||
+        d_ent.u.wr0 || d_ent.u.use_r0 || d_ent.u.sd_r0 || d_ent.ill || d_ent.srw || dq_res))
+      $error("wide decode pc=%h first=%h second=%h",dq_pc,d_ir,dq_second);
+    if (dq_v && dq_pair && d_ent.u.am == AM_R0 &&
+        (!(d_ent.u.fpl || d_ent.u.fps) || !dp.use_r0 || dp.use_b || d_ent.agi != 3'd4 ||
+         !d_ent.u.use_b || d_ent.pb != phys(6'd0,bk) || fp_sz_d))
+      $error("invalid indexed pair decode");
+    if (ib0.v && ib_pair && u.am == AM_R0 && !ib0_ex && !x_start && !rp_v && iss &&
+        (ib0.agi != 3'd4 || ib0.pb != phys(6'd0,bk) || e_n.vr !== rf_rd(phys(6'd0,bk)) ||
+         e_n.sr !== fsel(phys(6'd0,bk), ex_w0, e.pw0, m_p0, m_p1)))
+      $error("invalid indexed pair issue");
+    if (qc > FQ) $error("wide count");
+  end
+`endif
+`endif
+`endif
   assign dq_after_dp = (dec_take & d_ent.pred & ~dec_ds & ~dq_qp & ~dq_bf) | rr_d_v;
   assign pq = BP & (qc != '0) & (~dq_v | (dec_take & d_last)) & ~fe_redir & ~x_start & ~q_pz[qh] & ~ld_ds &
               ((q_h[qh][15:8] == 8'h89) | (q_h[qh][15:8] == 8'h8B)) & ((q_h[qh][7] & ~(&q_h[qh][6:1])) | bht_q) & ~dq_after_dp & ~(BTBE & q_bf[qh]);
@@ -2102,15 +2432,22 @@ module sh4_core
             else if (BTBE & bt_use & ~bt_p3) begin fa <= bt_tgt[31:3]; f_off <= bt_tgt[2:1]; end        // (the BTB: the next request is the target's window)
             else begin fa <= fa + 29'd1; f_off <= 2'd0; end
           end
-`ifdef FPC_SEL
 `ifdef SH4_PIPE
-          qh <= qh + (dq_load_nx ? (wide_pop ? QB'(2) : QB'(1)) : QB'(0));
-`else
-          qh <= qh + QB'(dq_load_nx);
+`ifdef SH4_PAIR
+          if (dq_load_nx) qh <= qh_step;
+`ifndef FPC_SEL
+          if (dq_load_nx) fpc <= (BTBE & ld_jp) ? bt_head : fpc_step;
 `endif
 `else
-`ifdef SH4_PIPE
+`ifdef FPC_SEL
+          qh <= qh + (dq_load_nx ? (wide_pop ? QB'(2) : QB'(1)) : QB'(0));
+`else
           qh <= qh + (dq_load_nx ? (wide_pop ? QB'(2) : QB'(1)) : QB'(0)); if (dq_load_nx) fpc <= (BTBE & ld_jp) ? bt_head : fpc_step;
+`endif
+`endif
+`else
+`ifdef FPC_SEL
+          qh <= qh + QB'(dq_load_nx);
 `else
           qh <= qh + QB'(dq_load_nx); if (dq_load_nx) fpc <= (BTBE & ld_jp) ? bt_head : fpc + 32'd2;
 `endif

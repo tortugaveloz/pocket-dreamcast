@@ -147,6 +147,18 @@ SIM="$PWD/sim/build_x/Vsh4_top" tools/run_sys.sh tests/asm/fp_fwd_mlab.S tests/a
 The tests under `forwarding/` exercise the interlocks specific to this option. For a Pocket build, add `FPU_FWD_MLAB` to
 `CPU_MACROS` before generating the CPU VQM and check fit and timing for the full design.
 
+## Optional radix-8 division and radix-4 square root
+
+Enable `DIV8` together with `DIV4`. The first FDIV digit represents one integer bit and two fraction bits.
+For normalized significands A and B it is floor(4A/B), from 2 to 7. Each step stores twice the residual,
+so the two-bit shift of the stored value at the next step tests eight times the residual.
+Nine digits give 27 quotient bits with the units bit at bit 26. The residual contributes to the sticky bit.
+
+FSQRT consumes four radicand bits per step and emits two root bits. For partial root Q, remainder R and the
+next nibble N, choose the largest digit k in 0 through 3 satisfying k(8Q + k) ≤ 16R + N. The resulting root
+is 4Q + k. `make -C sim/fpu check-div8` checks both operations against an integer model including flags,
+latency, cancellation, busy cycles and all normalized square-root significands at both exponent parities.
+
 ## Area of the options (stage B)
 
 docs/area.md has the CPU configurations at the final commit (sh4_top with the FPU: 6523 ALMs with FIPR_SER=0, 5520 with
