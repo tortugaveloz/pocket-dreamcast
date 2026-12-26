@@ -7,12 +7,20 @@
 #include <vector>
 #include "VTOP.h"
 #include "verilated.h"
+// Standalone tests exercise the ordinary FMA schedule.
+template <typename DUT>
+static auto normal_latency(DUT *m, int) -> decltype(m->in_short, void()) { m->in_short = 0; }
+template <typename DUT>
+static void normal_latency(DUT *, long) {}
+
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   FILE* fi = fopen(argv[1], "r"); FILE* fo = fopen(argv[2], "w");
   struct V { uint32_t rm, dn, x[4], y[4]; }; std::vector<V> v; V t;
   while (fscanf(fi, "%x %x %x %x %x %x %x %x %x %x", &t.rm, &t.dn, &t.x[0], &t.x[1], &t.x[2], &t.x[3], &t.y[0], &t.y[1], &t.y[2], &t.y[3]) == 10) v.push_back(t);
-  VTOP* top = new VTOP; size_t sent = 0, got = 0, guard = 0;
+  VTOP* top = new VTOP;
+  normal_latency(top, 0);
+  size_t sent = 0, got = 0, guard = 0;
   top->rst = 1; top->in_v = 0; for (int i = 0; i < 4; i++) { top->clk = 0; top->eval(); top->clk = 1; top->eval(); } top->rst = 0;
   auto tick = [&]() {
     top->clk = 0; top->eval(); top->clk = 1; top->eval();

@@ -170,6 +170,53 @@ module sh4_fpu_cmp (
   end
 endmodule
 
+`ifdef SH4_PIPE
+module sh4_fpu_cmp_stage #(
+  parameter int WIDTH = 32,
+  parameter int FRAC = 23
+) (
+  input  logic             clk, en,
+  input  logic [WIDTH-1:0] a, b,
+  input  logic             gt,
+  output logic             t, v
+);
+  localparam int GROUPS = WIDTH / 8;
+  wire [WIDTH-1:0] magnitude_a = {1'b0, a[WIDTH-2:0]};
+  wire [WIDTH-1:0] magnitude_b = {1'b0, b[WIDTH-2:0]};
+  wire nan_a = (&a[WIDTH-2:FRAC]) && (|a[FRAC-1:0]);
+  wire nan_b = (&b[WIDTH-2:FRAC]) && (|b[FRAC-1:0]);
+  logic [GROUPS-1:0] equal_group, less_group;
+  logic neg_a, same_sign, both_zero, ordered, greater_test;
+
+  always_ff @(posedge clk) if (en) begin
+    for (int group = 0; group < GROUPS; group++) begin
+      equal_group[group] <= magnitude_a[8*group +: 8] == magnitude_b[8*group +: 8];
+      less_group[group] <= magnitude_a[8*group +: 8] < magnitude_b[8*group +: 8];
+    end
+    neg_a <= a[WIDTH-1];
+    same_sign <= a[WIDTH-1] == b[WIDTH-1];
+    both_zero <= !(|{a[WIDTH-2:0], b[WIDTH-2:0]});
+    ordered <= !(nan_a || nan_b);
+    v <= (nan_a && a[FRAC-1]) || (nan_b && b[FRAC-1]);
+    greater_test <= gt;
+  end
+
+  wire [GROUPS-1:0] first_less;
+  genvar group;
+  generate
+    for (group = 0; group < GROUPS; group = group + 1) begin : g_compare
+      if (group == GROUPS-1) assign first_less[group] = less_group[group];
+      else assign first_less[group] = less_group[group] && (&equal_group[GROUPS-1:group+1]);
+    end
+  endgenerate
+  wire equal_magnitude = &equal_group;
+  wire less_magnitude = |first_less;
+  wire equal_value = both_zero || (same_sign && equal_magnitude);
+  wire greater_value = same_sign ? (neg_a ? less_magnitude : !less_magnitude && !equal_magnitude)
+                                 : !neg_a && !both_zero;
+  assign t = ordered && (greater_test ? greater_value : equal_value);
+endmodule
+`else
 `ifdef FPU_FWD_MLAB
 module sh4_fpu_cmp_stage #(
   parameter int WIDTH = 32,
@@ -216,4 +263,5 @@ module sh4_fpu_cmp_stage #(
                                  : !neg_a && !both_zero;
   assign t = ordered && (greater_test ? greater_value : equal_value);
 endmodule
+`endif
 `endif

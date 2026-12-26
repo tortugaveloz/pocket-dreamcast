@@ -19,6 +19,11 @@ module sh4_fpu_divsqrt
   output logic [31:0] out_res,
   output logic [5:0]  out_flags
 );
+`ifdef DIV8
+`ifndef DIV4
+  initial $error("DIV8 requires DIV4");
+`endif
+`endif
   // special operands: a result code {0 computed, 1 qNaN, 2 infinity, 3 zero} with the sign s_r, and flags
   logic [2:0] ka, kb;
   logic [1:0] sp_c; logic [5:0] sp_fl; logic s_r;

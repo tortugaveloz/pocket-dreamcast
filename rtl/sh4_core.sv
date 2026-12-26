@@ -43,11 +43,18 @@ module sh4_core
 
   // instruction port
   output logic        if_req,
+`ifdef SH4_PIPE
+  output logic        if_redirect,
+`endif
   output logic [31:0] if_addr,
   output logic [4:0]  if_hx,                 // hx(if_addr), from each candidate before the select (sh4_icache IHASH: not behind the address select)
   output logic [TGW-1:0] if_tag,
   input  logic        if_ready,
   input  logic        if_rvalid,
+`ifdef SH4_PIPE
+  input  logic [15:0] if_half0, if_half1,
+  input  logic        if_second,
+`endif
   input  logic [63:0] if_rdata,
   input  logic [TGW-1:0] if_rtag,
   input  logic        btb_inv,                 // the instruction cache is invalidated: the branch target buffer is too
@@ -97,6 +104,62 @@ module sh4_core
   output logic [31:0] trc_pc,
   output logic [35:0] dbg_st              // observation: the FPU's state and what the issue stage waits for
 );
+`ifdef SH4_PIPE
+`ifndef FPUSHARE
+  initial $error("SH4_PIPE requires FPUSHARE");
+`endif
+`ifndef FPUOV
+  initial $error("SH4_PIPE requires FPUOV");
+`endif
+`ifndef PREF
+  initial $error("SH4_PIPE requires PREF");
+`endif
+`ifndef DIV4
+  initial $error("SH4_PIPE requires DIV4");
+`endif
+`ifndef D64K
+  initial $error("SH4_PIPE requires D64K");
+`endif
+`ifndef IC_EF
+  initial $error("SH4_PIPE requires IC_EF");
+`endif
+`ifndef FSCHG_SPEC
+  initial $error("SH4_PIPE requires FSCHG_SPEC");
+`endif
+`ifndef FDIV_ND
+  initial $error("SH4_PIPE requires FDIV_ND");
+`endif
+`ifndef DC_CONF
+  initial $error("SH4_PIPE requires DC_CONF");
+`endif
+`ifndef FPC_SEL
+  initial $error("SH4_PIPE requires FPC_SEL");
+`endif
+`ifndef FPU_HZQ
+  initial $error("SH4_PIPE requires FPU_HZQ");
+`endif
+`ifndef DQ_PRE
+  initial $error("SH4_PIPE requires DQ_PRE");
+`endif
+`ifndef IC_ACLS
+  initial $error("SH4_PIPE requires IC_ACLS");
+`endif
+`ifndef FPU_FWD_MLAB
+  initial $error("SH4_PIPE requires FPU_FWD_MLAB");
+`endif
+`ifndef FPST_E
+  initial $error("SH4_PIPE requires FPST_E");
+`endif
+`ifndef SH4_EARLY
+  initial $error("SH4_PIPE requires SH4_EARLY");
+`endif
+`ifndef BTB
+  initial $error("SH4_PIPE requires BTB");
+`endif
+`ifndef DIV8
+  initial $error("SH4_PIPE requires DIV8");
+`endif
+`endif
   // =====================================================================================
   //  helpers
   // =====================================================================================
@@ -116,11 +179,21 @@ module sh4_core
     if (u.wpr) mk = mk | (12'd1 << CR_PR);
     if (u.br && u.bk == B_RTE) mk = mk | (12'd1 << CR_SR);
     if (u.clrs | u.sets) mk = mk | (12'd1 << CR_SR);
+`ifdef SH4_PIPE
+    // FSCHG_SPEC predicts SZ for FMOV decode. STS and STS.L read the
+    // committed FPSCR at issue, before a preceding FSCHG in E/M toggles SZ.
+    if (u.fp && u.fop == F_SCHG) mk = mk | (12'd1 << CR_FPSCR);
+`endif
 `ifdef FPU_FWD_MLAB
+`ifdef SH4_PIPE
+    // A compare has no FPR destination to hold an STS or STS.L of FPSCR.
+    if (u.fp && (u.fop == F_CMPEQ || u.fop == F_CMPGT))
+`else
     // STS / STS.L sample FPSCR at issue. A compare has no pending
     // FPR write to hold off the read of Cause. Speculative SZ also
     // lets FSCHG overlap the read before the committed SZ changes.
     if (u.fp && (u.fop == F_CMPEQ || u.fop == F_CMPGT || u.fop == F_SCHG))
+`endif
       mk = mk | (12'd1 << CR_FPSCR);
 `endif
     cr_wmask = mk;
@@ -191,6 +264,9 @@ module sh4_core
   logic [15:0] q_h  [FQ];
   logic        q_pz [FQ];
   logic        q_bf [FQ], q_jp [FQ];      // BTB: the halfword is a branch that the fetch followed to its target; the last halfword before the fetch's jump
+`ifdef SH4_PIPE
+  logic        ld_jp;
+`endif
   logic        dq_bf, dq_bs, q_bs [FQ];                     // ... the halfword in DQ is such a branch (it needs no prediction of DEC's)
   logic [64-BTB_IB:0] bt_rq;
   logic        bt_stab, bt_we, bt_swp, bt_push, bt_pop, bt_use, bt_ent_hit;
@@ -206,6 +282,10 @@ module sh4_core
   // output register of the queue: the instruction being decoded
   logic        dq_v, dq_pz;  logic [15:0] dq_ir;  logic [31:0] dq_pc;
   logic        dec_ds;                    // the next decoded instruction is a delay slot
+`ifdef SH4_PIPE
+  wire wide_pop = 1'b0;
+  wire pair_wait = 1'b0;
+`endif
   logic        dqds;                      // = dq_v & dec_ds, a register of its own (stall / d_go / boundary / kd start from it: one LUT less in the issue cone)
 
   // exception sequencing
@@ -231,6 +311,43 @@ module sh4_core
   // a halfword that comes into DQ behind a branch that DEC predicts now or whose DEC prediction waits is on the wrong path: not predicted in DQ
   // (the DQ prediction acts before DEC's: a younger branch's would win; with the BHT a forward BT / BF right after a BT / BF from a response)
   logic        dq_after_dp;
+`ifdef SH4_PIPE
+  wire [31:0] fpc_step = wide_pop ? fpc + 32'd4 : fpc + 32'd2;
+  // Two synchronous read addresses. The instruction in DQ was fetched at
+  // the last fpc. A consumed head can also jump to the queued target.
+  // The late load decision selects registered outputs, never RAM addresses.
+  localparam int BHT_W = 12;
+  function automatic logic [BHT_W-1:0] bht_index(input logic [2*BHT_W-1:0] word);
+    return word[BHT_W-1:0] ^ word[2*BHT_W-1:BHT_W];
+  endfunction
+  function automatic logic [1:0] bht_update(input logic [1:0] prior, input logic taken);
+    return taken ? ((&prior) ? prior : prior + 2'd1) :
+                   ((|prior) ? prior - 2'd1 : prior);
+  endfunction
+  // A BTB-tagged window jumps directly to bt_head. Use the same
+  // address for the look-ahead history read, including write forwarding.
+  wire [BHT_W-1:0] bht_rb = bht_index(fpc[2*BHT_W:1]);
+  logic [BHT_W-1:0] bht_wa;
+  logic bht_wv, bht_advance, bht_forward_a, bht_forward_b;
+  logic [1:0] bht_wd, bht_previous, bht_ra_q, bht_rb_q;
+  logic [1:0] bht_hold, bht_ib, bht_ex;
+  wire [BHT_W-1:0] bht_ra = (BTBE && ld_jp) ? bht_index(bt_head[2*BHT_W:1])
+                                             : (wide_pop ? bht_index(fpc[2*BHT_W:1] + 2'd2) : bht_index(fpc[2*BHT_W:1] + 1'b1));
+  wire bht_collision = bht_wv && (bht_wa == bht_ra);
+  // On an address collision a separate register supplies the new value.
+  // Neither mixed-port read-during-write result is consumed.
+  (* ramstyle = "M10K, no_rw_check" *) logic [1:0] bht_a [1<<BHT_W];
+  (* ramstyle = "M10K, no_rw_check" *) logic [1:0] bht_b [1<<BHT_W];
+  initial for (int i=0; i<(1<<BHT_W); i++) begin
+    bht_a[i] = '0;
+    bht_b[i] = '0;
+  end
+  wire [1:0] bht_now = bht_forward_b ? bht_previous : bht_rb_q;
+  wire [1:0] bht_next = bht_forward_a ? bht_previous : bht_ra_q;
+  wire [1:0] bht_dec = bht_advance ? bht_now : bht_hold;
+  assign bht_q = bht_advance ? bht_next[1] : bht_now[1];
+  assign bht_d = dq_qp | bht_dec[1];
+`else
   // (one bit an entry, the last outcome, in two MLAB copies read without a clock (DQ's and DEC's reads): no counters to read back, no reset;
   // the 2-bit form's 64 x 2 registers and two 64-to-1 selections were about 220 LUTs)
   (* ramstyle = "MLAB, no_rw_check" *) logic bht_a [64];
@@ -239,6 +356,7 @@ module sh4_core
   assign bht_d = dq_qp | bht_b[dq_pc[6:1]];
 `ifndef SYNTHESIS
   initial for (int i = 0; i < 64; i++) begin bht_a[i] = 1'b0; bht_b[i] = 1'b0; end
+`endif
 `endif
   logic [31:0] rr_e_tgt, rr_id_tgt, rp_pc, rp_ipc;    // rr_id_tgt: target of the DEC redirect
   logic [2:0]  rp_step;  logic rp_arm;
@@ -286,7 +404,11 @@ module sh4_core
       4'h0:    seq_lastidx = 3'd4;                                                            // MAC.L
       4'h4:    seq_lastidx = (x[3:0] == 4'hF) ? 3'd4 : (x[3:0] == 4'hB) ? 3'd3 : 3'd1;       // MAC.W, TAS.B, the rest
       4'hC:    seq_lastidx = (x[9:8] == 2'b00) ? 3'd1 : 3'd2;                                 // TST.B / AND.B XOR.B OR.B
+`ifdef SH4_PIPE
+      default: seq_lastidx = (x[3:0] == 4'h6 || x[3:0] == 4'h7) ? 3'd2 : 3'd1;   // FMOV, SZ = 1
+`else
       default: seq_lastidx = (x[3:0] == 4'h6 || x[3:0] == 4'h7 || x[3:0] == 4'h9) ? 3'd2 : 3'd1;   // FMOV, SZ = 1
+`endif
     endcase
   endfunction
 `ifdef DQ_PRE
@@ -310,7 +432,13 @@ module sh4_core
     r.fc     = fp_class(uu);
     {r.f_rn, r.f_rm, r.f_r0, r.f_wn, r.f_ru, r.f_wu, r.f_ws, r.f_mac} = fp_flags(uu);
     r.fsw    = uu.fp & (uu.fop == F_SCHG);
+`ifdef SH4_PIPE
+    r.f_ov   = uu.fp & (uu.fop == F_LD || uu.fop == F_LDI0 || uu.fop == F_LDI1
+                         || uu.fop == F_SCHG
+                         );
+`else
     r.f_ov   = uu.fp & (uu.fop == F_LD || uu.fop == F_LDI0 || uu.fop == F_LDI1);
+`endif
     r.f_vx   = {uu.fp & (uu.fop == F_TRV), uu.fp & (uu.fop == F_IPR || uu.fop == F_TRV)};
     r.h_stm  = uu.is_st | (uu.mop != MO_NONE);
     r.u = uu;
@@ -327,18 +455,63 @@ module sh4_core
     mk_ent = r;
   endfunction
   ibe_t        d_ent, d_entp, d_ents;
+`ifdef SH4_PIPE
+  // The scoreboard needs the register-use bits before it needs the
+  // decoded operation. Bypass the full sequence and FP class decoders.
+  // Steps that only form an address or finish a postincrement touch no FPR.
+  wire hz_fp_group = d_ir[15:12] == 4'hF;
+  wire hz_idx_addr = d_seq && d_ir[3:1] == 3'b011 && dec_step == 0;
+  wire hz_post_inc = 1'b0;
+  wire hz_arith = (d_ir[3:0] <= 4'h5) || d_ir[3:0] == 4'hE;
+  wire hz_neg_abs_sqrt = (d_ir[3:0] == 4'hD) &&
+                         (d_ir[7:4] == 4 || d_ir[7:4] == 5 || d_ir[7:4] == 6);
+  wire hz_rn = hz_fp_group && (hz_arith || hz_neg_abs_sqrt);
+  wire hz_rm = hz_fp_group && !hz_idx_addr && (hz_arith ||
+              d_ir[3:0] == 4'h7 || d_ir[3:0] == 4'hA || d_ir[3:0] == 4'hB ||
+              d_ir[3:0] == 4'hC || (d_ir[3:0] == 4'hD && d_ir[7:6] == 0 && d_ir[4]));
+  wire hz_r0 = hz_fp_group && d_ir[3:0] == 4'hE;
+  wire hz_wn = hz_fp_group && !hz_idx_addr && !hz_post_inc &&
+              (d_ir[3:2] == 0 || d_ir[3:0] == 4'hE || hz_neg_abs_sqrt ||
+               d_ir[3:0] == 4'h6 || d_ir[3:1] == 3'b100 || d_ir[3:0] == 4'hC ||
+               (d_ir[3:0] == 4'hD && (d_ir[7:4] == 0 || d_ir[7:4] == 2 || d_ir[7:5] == 3'b100)));
+`endif
   assign d_entp = mk_ent(dp,  bk, fpscr_o[19]);
   assign d_ents = mk_ent(dsu, bk, fpscr_o[19]);
+`ifdef SH4_PIPE
+  // A return can use the existing delayed redirect if PR has already
+  // committed. Keep issue-time resolution for any intervening PR writer,
+  // including the second micro-op of LDS.L, or a replayed branch.
+  wire d_is_rts = d_ir == 16'h000b;
+  wire pr_inflight = (ib0.v && (ib0.u.wpr || (ib0.u.crw && ib0.u.cr == CR_PR))) ||
+                     (e.v && e.cwm[CR_PR]) ||
+                     (m.v && (m.wpr || (m.cw && m.cr == CR_PR)));
+  wire d_return = BP && d_is_rts && !pr_inflight && !rp_arm && !dec_ds && !d_pz;
+  wire [31:0] d_redirect = d_is_rts ? pr_r : d_rel;
+  wire pr_at_dec = ib0.pred && ib0.u.bk == B_RTS;
+`endif
   always_comb begin
     d_ent = d_seq ? d_ents : d_entp;
+`ifdef SH4_PIPE
+    {d_ent.f_rn, d_ent.f_rm, d_ent.f_r0, d_ent.f_wn} = {hz_rn, hz_rm, hz_r0, hz_wn};
+`endif
     d_ent.srw = d_ent.srw & ~dp.br;                       // (the delay slot of RTE must still be decoded)
     d_ent.v = 1'b1; d_ent.pc = d_pc; d_ent.ir = d_ir; d_ent.pz = d_pz; d_ent.ds = dec_ds;
     d_ent.ill = dp.ill | (dec_ds & dp.noslot) | (~FPU & dp.fpu); d_ent.priv = dp.priv; d_ent.fpud = dp.fpu;
     // static prediction: BRA / BSR, and BT / BF with a negative displacement beyond -2 (target below the branch)
+`ifdef SH4_PIPE
+    // A missed operand in a slot re-fetches the branch with rp_arm set.
+    // Keep the existing static delayed prediction during this recovery.
+    d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && ((d_ir[7] && !(&d_ir[6:1])) || (bht_d && (!dp.dly || !rp_arm)))));
+`else
     d_ent.pred = BP & dp.br & (dp.bk == B_BRA || dp.bk == B_BSR || ((dp.bk == B_BT || dp.bk == B_BF) && ((d_ir[7] && !(&d_ir[6:1])) || (bht_d && !dp.dly))));
+`endif
     d_ent.bs   = BTBE & dq_bs;
     d_ent.bf   = BTBE & dq_bf;                              // the fetch followed this branch to its target (BTB): predicted taken, and nothing to redirect
+`ifdef SH4_PIPE
+    if (d_return || (BTBE & dq_bf)) d_ent.pred = 1'b1;
+`else
     if (BTBE & dq_bf) d_ent.pred = 1'b1;
+`endif
     d_ent.sq = d_seq; d_ent.sqstep = dec_step; d_ent.sqlast = d_last;
     d_ent.crm = crm_of(d_ir, dstep);           // flat from the opcode (= cr_rmask of the micro-op)
     d_ent.h_shd = (d_ir[15:12] == 4'h4) && (d_ir[3:1] == 3'b110) && (dstep != '0);   // SHAD / SHLD, flat from the opcode (= the micro-op's test, which is the second micro-op's only: the first is A_SHPRE): one level, not the decoder's output
@@ -347,6 +520,11 @@ module sh4_core
     d_ent.pw0 = phys(wd0_of(d_ir, dstep, fp_sz_d), bk);     // the same for write port 0's destination (where wr0 is set)
   end
 `ifdef VERILATOR
+`ifdef SH4_PIPE
+  wire [9:0] check_fr = fp_flags(d_ent.u);
+  always_ff @(posedge clk) if (!rst_any && dq_v && check_fr[9:6] !== {hz_rn,hz_rm,hz_r0,hz_wn})
+    $error("sh4: scoreboard flags disagree for %h step %d",d_ir,dec_step);
+`endif
   always_ff @(posedge clk) if (dq_v && !dp.ill && d_ent.h_shd != (d_seq ? d_ents.h_shd : d_entp.h_shd)) $error("h_shd disagrees with the decoder: %h", d_ir);
   always_ff @(posedge clk) if (dq_v && d_seq != (dp.seq | (dp.fmov2 & fp_sz_d))) $error("seq_of disagrees with the decoder: %h", d_ir);
   always_ff @(posedge clk) if (dq_v && d_seq && !dp.ill && d_last != dsl) $error("seq_lastidx disagrees with the decoder: %h %d", d_ir, dstep);
@@ -357,6 +535,9 @@ module sh4_core
   logic srw_pend, srw_e, srw_m;
   assign srw_e = e.v & e.ef[0];
   assign srw_m = m.v & m.srw;
+`ifdef SH4_PIPE
+  wire ib_take;
+`endif
   logic ib0_srw;
   assign ib0_srw = ib0.v & ib0.srw;
   assign srw_pend = ib0_srw | srw_e | srw_m;
@@ -374,6 +555,17 @@ module sh4_core
   logic e_sq_op_q, m_pref_q;
 `endif
   assign cr_r_u = ib0.crm;
+`ifdef SH4_PIPE
+  // Only FLOAT and FSTS read FPUL in E. Their register value is
+  // already current after a writer in M. STS and the memory forms
+  // still observe the original issue-stage interlock.
+  function automatic logic [11:0] mem_cr_reads(input ibe_t r);
+    logic [11:0] mk;
+    mk = r.crm;
+    if (r.f_wn && r.f_ru) mk[CR_FPUL] = 1'b0;
+    mem_cr_reads = mk;
+  endfunction
+`endif
   always_comb begin
     cr_w_e = e.v ? e.cwm : 12'd0;
     cr_w_m = m.v ? m.cwm : 12'd0;
@@ -390,6 +582,14 @@ module sh4_core
   logic hz_ld, hz_cr, hz_mac, hz_fp, hz_misc, blk, need_ds, stall, iss;
   logic e_ldw;  logic [4:0] e_ldi;
   logic hz_ld_q, hz_cr_q;
+`ifdef SH4_PIPE
+  // A pipelined single FCMP writes T in M. A following BT or BF
+  // reads it at the same time in EX. Leave the SR, delay slots,
+  // serial comparisons and the FPU's own pending flag alone.
+  wire cmp_branch = e_fcmp && e.u.fp && e.fcl == 2'd2 && !e_kill && !e.exc &&
+                    u.br && !u.dly && (u.bk == B_BT || u.bk == B_BF);
+  logic cmp_use, cmp_t;
+`endif
   logic shd_a_q, shd_b_q;               // SHAD / SHLD's shift-amount hazard: the compares of its register against MEM's load port / EX's write port, made a clock ahead
   assign e_ldw = e.v & e.ef[4];
   assign e_ldi = e.pw1;
@@ -399,7 +599,11 @@ module sh4_core
     hz_mac = (ib0.h_maca & (mul_busy | mulk_in_e))
            | (ib0.h_macb & (cr_w_e[CR_MACH] | cr_w_e[CR_MACL] | cr_w_m[CR_MACH] | cr_w_m[CR_MACL]));
     hz_fp  = fpu_hz | (u.fp & u.fe & fpu_ser & ~pipe_empty)
+`ifdef SH4_PIPE
+           | (ib0.h_tt & (fpu_tpend | (e_fcmp & ~cmp_branch)));
+`else
            | (ib0.h_tt & (fpu_tpend | e_fcmp));
+`endif
     // irreversible starts (multiplier, FPU) and stores/maintenance when the store path is full
 `ifdef FPU_FWD_MLAB
     // A store or PREF in E can replay when a queue is draining, or
@@ -418,7 +622,11 @@ module sh4_core
   logic rr_any;  assign rr_any = rr_e_v | rr_i_v | rp_v;
   logic irq_hold;
   assign blk = srw_e | srw_m | (ib0.ds & rte_in_flight);
+`ifdef SH4_PIPE
+  assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc | pair_wait)) | (need_ds & ~dqds);
+`else
   assign stall = blk | (~ib0_ex & (hz_ld | hz_cr | hz_mac | hz_fp | hz_misc)) | (need_ds & ~dqds);
+`endif
   // after a redirect request only the pending delay slot may still issue
   // (an issue in the cycle an exception starts is harmless: EX is cleared and ib0 is discarded when the exception fires)
   // (iss_b: the issue condition without its late terms - the stall and the interrupt's hold, each three LUT levels from registers; the terms that
@@ -442,7 +650,11 @@ module sh4_core
   logic        r_ld, r_h0l, r_h1l, r_lsl, r_h0h, r_h1h, r_lsh, r_h0, r_h1;
   wire  [4:0]  r0_dec = {1'b0, bk, 3'b000};          // = phys(0, bk), what DEC loads into ib0.pr
   always_ff @(posedge clk) begin
+`ifdef SH4_PIPE
+    r_ld  <= ib_take;
+`else
     r_ld  <= dec_take;
+`endif
     r_h0l <= (m_p0.idx == r0_dec); r_h1l <= (m_p1.idx == r0_dec); r_lsl <= lvt_nx[r0_dec];
     r_h0h <= (m_p0.idx == ib0.pr); r_h1h <= (m_p1.idx == ib0.pr); r_lsh <= lvt_nx[ib0.pr];
   end
@@ -494,7 +706,11 @@ module sh4_core
   always_comb begin
     e_n = '0;
     e_n.v = iss;
+`ifdef SH4_PIPE
+    e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ecode_c(ib0_ecode);
+`else
     e_n.u = u; e_n.pc = ib0.pc; e_n.isds = ib0.ds; e_n.last = ib0.sqlast; e_n.exc = ib0_ex; e_n.ecode = ecode_c(ib0_ecode); e_n.pred = ib0.pred | jp_iss;
+`endif
     e_n.pw0 = ib0.pw0; e_n.pw1 = ib0.pw1; e_n.cwm = cr_wmask(u); e_n.adc = adder_ctl(u.aop); e_n.bf = ib0.bf; e_n.bs = ib0.bs;
     e_n.ef = {u.fop == F_CMPEQ || u.fop == F_CMPGT, u.fp, u.fe | u.fpl, u.wr1, u.is_ld, u.mulk != MU_NONE, u.br && u.bk == B_RTE, srw_of(u)};
     e_n.ef[7:4] = e_n.ef[7:4] & {4{~ib0_ex}};
@@ -533,8 +749,21 @@ module sh4_core
     e_n.vb = u.b_imm ? u.imm : u.sd_r0 ? bvr : bvb;
     e_n.sb = u.b_imm ? 2'b00 : u.sd_r0 ? fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1) : fsel(ib0.pb, ex_w0, e.pw0, m_p0, m_p1);
     case (ib0.agi)
+`ifdef SH4_PIPE
+      3'd4: begin e_n.vr = bvb; e_n.sr = fsel(ib0.pb, ex_w0, e.pw0, m_p0, m_p1); end
+`endif
       3'd2:    begin e_n.vr = bvr;                              e_n.sr = fsel(ib0.pr, ex_w0, e.pw0, m_p0, m_p1); end
+`ifdef SH4_PIPE
+      3'd1: begin
+        e_n.vr = u.imm;
+        // Paired postincrement, second beat. The address unit reads Rm+4
+        // while the otherwise idle integer adder writes Rm+8.
+        if (u.fpl && u.wr0) e_n.vr[3:2] = 2'b01;
+        e_n.sr = 2'b00;
+      end
+`else
       3'd1:    begin e_n.vr = u.imm;                            e_n.sr = 2'b00; end
+`endif
       3'd3:    begin e_n.vr = (u.sz == 2'd0) ? 32'hFFFFFFFF : (u.sz == 2'd1) ? 32'hFFFFFFFE : 32'hFFFFFFFC; e_n.sr = 2'b00; end
       default: begin e_n.vr = 32'd0;                            e_n.sr = 2'b00; end
     endcase
@@ -558,7 +787,11 @@ module sh4_core
       shb = (m_p0.en && m_p0.idx == ib0.pb) ? m_p0.data : bvb;
       e_n.shn = shb[31]; e_n.sha = shb[31] ? ~shb[4:0] : shb[4:0]; e_n.shf = shb[31] & (e_n.u.aop == A_SHAD);
     end
+`ifdef SH4_PIPE
+    jp_iss = u.br & (((u.bk == B_RTS) && !pr_at_dec) | ((u.bk == B_JMP || u.bk == B_JSR) && fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1) == 2'b00));
+`else
     jp_iss = u.br & ((u.bk == B_RTS) | ((u.bk == B_JMP || u.bk == B_JSR) && fsel(ib0.pa, ex_w0, e.pw0, m_p0, m_p1) == 2'b00));
+`endif
     e_n.pred = ib0.pred | jp_iss;
     begin
       logic s_sum, s_shd;
@@ -594,6 +827,18 @@ module sh4_core
   assign ri_tgt = (u.bk == B_RTS) ? pr_r : bva;               // (for the check below)
 `ifdef VERILATOR
   logic [31:0] ri_chk;
+`ifdef SH4_PIPE
+  logic [31:0] saved_pr;
+  always_ff @(posedge clk) begin
+    if (dec_take && d_return) saved_pr <= pr_r;
+    if (!rst_any && iss && u.br && !ib0_ex && pr_at_dec) begin
+      if (jp_iss || saved_pr !== pr_r) $error("early RTS did not use committed PR");
+      if (!ib0.u.dly || ib0.ir != 16'h000b) $error("early RTS decode");
+    end
+    if (!rst_any && dec_take && d_return && !(dp.br && dp.bk == B_RTS && dp.dly))
+      $error("bad RTS classification");
+  end
+`endif
   always_ff @(posedge clk) begin
     ri_chk <= ri_tgt;
     if (!rst_any && rr_i_v && (e.va != ri_chk || e.sa2 != 2'b00)) $error("ISS redirect: e.va is not the target: %h %h", e.va, ri_chk);
@@ -603,10 +848,17 @@ module sh4_core
   // =====================================================================================
   //  EX
   // =====================================================================================
+`ifdef SH4_PIPE
+  wire [31:0] alu_va = e.va;
+`endif
   logic [31:0] opa, opb, opr, opa2, opb2;     // opa / opb: ALU and compare; opa2 / opb2: address, branch, multiplier, store data
   always_comb begin
     for (int k = 0; k < 4; k++) begin          // one select copy per byte lane
+`ifdef SH4_PIPE
+      case (e.sal[2*k +: 2]) 2'd0: opa[8*k +: 8] = alu_va[8*k +: 8]; 2'd1: opa[8*k +: 8] = m_p0.data[8*k +: 8];
+`else
       case (e.sal[2*k +: 2]) 2'd0: opa[8*k +: 8] = e.va[8*k +: 8]; 2'd1: opa[8*k +: 8] = m_p0.data[8*k +: 8];
+`endif
                              2'd2: opa[8*k +: 8] = w_p0.data[8*k +: 8]; default: opa[8*k +: 8] = w_p1.data[8*k +: 8]; endcase
       case (e.sbl[2*k +: 2]) 2'd0: opb[8*k +: 8] = e.vba[8*k +: 8]; 2'd1: opb[8*k +: 8] = m_p0.data[8*k +: 8];
                              2'd2: opb[8*k +: 8] = w_p0.data[8*k +: 8]; default: opb[8*k +: 8] = w_p1.data[8*k +: 8]; endcase
@@ -693,8 +945,13 @@ module sh4_core
   assign br_cond = (e.u.bk == B_BT) | (e.u.bk == B_BF);
   always_comb begin
     case (e.u.bk)
+`ifdef SH4_PIPE
+      B_BT:    br_taken =  (cmp_use ? cmp_t : t_f);
+      B_BF:    br_taken = ~(cmp_use ? cmp_t : t_f);
+`else
       B_BT:    br_taken = t_f;
       B_BF:    br_taken = ~t_f;
+`endif
       default: br_taken = 1'b1;
     endcase
     br_tgt_act = ls_ea;                        // the operands were arranged at issue
@@ -705,11 +962,13 @@ module sh4_core
   logic [11:0] dbg_br;
   assign dbg_br = {br_v & (e.u.bk == B_RTS), br_v & (e.u.bk == B_JMP || e.u.bk == B_JSR), br_v & (e.u.bk == B_BRAF || e.u.bk == B_BSRF || e.u.bk == B_BSR || e.u.bk == B_BRA), br_v & br_cond, e.u.dly, br_taken,
                    e.pred, e.va < e.pc, br_redir, 3'd0};
+`ifndef SH4_PIPE
   logic       bht_wv, bht_wt;  logic [5:0] bht_wa;
   always_ff @(posedge clk) begin
     bht_wv <= br_v & br_cond & ~rst_any; bht_wt <= br_taken; bht_wa <= e.pc[6:1];
     if (bht_wv) begin bht_a[bht_wa] <= bht_wt; bht_b[bht_wa] <= bht_wt; end
   end
+`endif
   assign re_tgt   = br_taken ? br_tgt_act : br_fall;
 
   // multiplier
@@ -724,6 +983,16 @@ module sh4_core
   // FPU
   logic        fp_go, fpu_ld_v, fpul_wr, fpscr_wr, fpu_t_we, fpu_t_val, fpu_exc_v, fpu_exc_ack;
   logic [4:0]  fpu_ld_fn;
+`ifdef SH4_PIPE
+  always_ff @(posedge clk)
+    cmp_use <= !rst_any && iss && !x_start && !rp_v && !ib0_ex && cmp_branch;
+  assign cmp_t = fpu_t_val;
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && cmp_use && br_v &&
+      (!fpu_t_we || !br_cond || e.u.dly || (m.v && m.t_we)))
+    $error("FCMP branch forwarded without a unique T write");
+`endif
+`endif
   logic [31:0] fpu_exc_pc, fpu_cw_data;
   logic [31:0] ld_val;
   assign fp_go = ev & e.u.fp;                 // acted on one cycle later, unless flushed meanwhile (kill)
@@ -756,6 +1025,26 @@ module sh4_core
   `define FPGO(x) (x)
 `endif
   generate if (FPU) begin : g_fpu
+`ifdef SH4_PIPE
+`ifdef FPU_HZQ
+    // The half of a paired FMOV follows the transfer order. Indexed
+    // accesses have an address step first. Pre-decrement stores start
+    // with the high address. Register moves always start on the even FR.
+    wire hz_half = (d_ir[3:0] == 4'hC) ? dec_step[0] :
+                   (be_m ^ ((d_ir[3:1] == 3'b011) ? (dec_step != 3'd1) :
+                            ((dec_step != 3'd0) ^ (d_ir[3:0] == 4'hB))));
+    wire hz_unary = (d_ir[3:0] == 4'hD) &&
+                    (d_ir[7:4] == 4'h1 || d_ir[7:4] == 4'h3 || d_ir[7:4] == 4'hB);
+    wire [4:0] hz_fn = d_seq ? {d_ir[8], d_ir[11:9], hz_half} : {1'b0, d_ir[11:8]};
+    wire [4:0] hz_fm = d_seq ? {d_ir[4], d_ir[7:5], hz_half} : {1'b0, hz_unary ? d_ir[11:8] : d_ir[7:4]};
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!rst_any && dq_v) begin
+      if ((d_ent.f_rn || d_ent.f_wn) && hz_fn !== d_ent.u.fn) $error("sh4: scoreboard FRn decode");
+      if (d_ent.f_rm && hz_fm !== d_ent.u.fm) $error("sh4: scoreboard FRm decode");
+    end
+`endif
+`endif
+`endif
 `ifdef WI_FPU
     sh4_fpu_wi #(.FIPR_SER(FIPR_SER)) fpu (.i_fop(ib0.u.fop), .i_v(ib0.v & ~blk & ~rp_wait & ~x_busy), .clk(clk), .rst(rst_any), .flush(x_start | rp_v),
 `else
@@ -770,10 +1059,16 @@ module sh4_core
                .i_st(ib0.frf[0]),
 `endif
 `ifdef FPU_HZQ
+`ifdef SH4_PIPE
+               .n_take(dec_take_nx),
+               .i_v(ib0.v), .n_rn(d_ent.f_rn), .n_rm(d_ent.f_rm), .n_r0(d_ent.f_r0), .n_wn(d_ent.f_wn),
+               .n_fn(hz_fn), .n_fm(hz_fm),
+`else
                .n_take(dec_take_nx), .i_v(ib0.v), .n_rn(d_ent.f_rn), .n_rm(d_ent.f_rm), .n_r0(d_ent.f_r0), .n_wn(d_ent.f_wn),
                // the register numbers of the entry from the opcode's bits (bits 4:1 and the bank bit of a sequence's DRn / XDn), only bit 0 (the step's half) from the decode: it is the last select of the lookup
                .n_fn({d_seq & d_ir[8], d_ir[11:9], d_ent.u.fn[0]}),
                .n_fm({d_seq & d_ir[4], (~d_seq & (d_ir[3:0] == 4'hD) && (d_ir[7:4] == 4'h1 || d_ir[7:4] == 4'h3 || d_ir[7:4] == 4'hB)) ? d_ir[11:9] : d_ir[7:5], d_ent.u.fm[0]}),
+`endif
 `endif
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(`FPG(iss & ~ib0_ex)), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(`FPL(fpu_ld_v)), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
@@ -961,9 +1256,18 @@ module sh4_core
   assign dr_xflush = x_start;
   assign dr_mv   = m.v & m.ld & ~ex_any & ~rp_v;
   // store-queue conflict: such an access already passed issue when the burst started (dw_full is checked at issue only)
+`ifdef SH4_PIPE
+  // Decide which stores need to wait in parallel with exception and
+  // replay cancellation. Both outputs still require a live store.
+  (* keep *) wire sq_block = (m.ea[31:26] == 6'b111000) & dw_sqbusy &
+                             ((m.st_op == 3'd2) | ((m.st_op == 3'd0) & (m.ea[5] == dw_sqsel)));
+  (* keep *) wire external_store = m.st & ~m_mem_int & ~m_creg & ~sq_block;
+  wire sq_conf = ok & m.st & sq_block;
+`else
   logic sq_conf;
   assign sq_conf = m.v & m.st & ~ex_any & ~rp_v & (m.ea[31:26] == 6'b111000) & dw_sqbusy &
                    ((m.st_op == 3'd2) | ((m.st_op == 3'd0) & (m.ea[5] == dw_sqsel)));
+`endif
   assign miss    = (dr_mv & dr_miss) | sq_conf;
   // the redirect registers' terms other than the miss, apart (keep): the load's miss (the D-cache's tags -> hit -> miss) comes in their last level
   // only (the tags -> miss -> e_kill -> rr_keep / rr_e_v was the worst path of the area-technique seed 91)
@@ -971,7 +1275,11 @@ module sh4_core
   assign br_a  = br_redir & ~x_start & ~rp_v;
   assign br_ik = br_iss & ~x_start & u.dly;
   assign dr_done = dr_mv & ~dr_miss;       // dr_miss must be 0 for the on-chip register space
+`ifdef SH4_PIPE
+  assign dw_req  = ok & external_store;
+`else
   assign dw_req  = ok & m.st & ~m_mem_int & ~m_creg & ~sq_conf;
+`endif
   assign dw_addr = m.ea; assign dw_data = m.wdat; assign dw_be = m.st_be; assign dw_op = m.st_op;
   assign creg_we    = ok & m.st & m_creg & (m.st_op == 3'd0);
   assign creg_re    = ok & m.ld & m_creg;
@@ -1023,7 +1331,20 @@ module sh4_core
   assign boundary = ~(ib0.v & ib0.ds) & ~(~ib0.v & dqds) & ~(ib0.v ? (ib0.sq & (ib0.sqstep != 3'd0)) : (dq_v & (dstep != 3'd0))) & ~rr_any & ~rp_wait;
   logic irq_ok_r;                                           // the acceptance condition one cycle old (the pipe is drained before it is acted on)
   always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any;
+`ifdef SH4_PIPE
+  // A missed load can already have triggered a device read. Taking an IRQ
+  // in the gap before its retry would discard the reply and read it again.
+  // Release at issue so a stream of loads cannot starve a pending interrupt.
+  logic retry_load;
+  always_ff @(posedge clk) begin
+    if (rst_any || x_start) retry_load <= 1'b0;
+    else if (dr_mv && dr_miss) retry_load <= 1'b1;
+    else if (iss && u.is_ld) retry_load <= 1'b0;
+  end
+  assign irq_hold = irq_ok_r & boundary & ~x_busy & ~retry_load;
+`else
   assign irq_hold = irq_ok_r & boundary & ~x_busy;
+`endif
   assign irq_go   = irq_hold & pipe_empty;
   assign fpx_go   = fpu_exc_v & ~x_busy & pipe_empty & ~take;
   assign fpu_exc_ack = x_start & fpx_go;
@@ -1040,8 +1361,13 @@ module sh4_core
   // =====================================================================================
   //  fetch queue control
   // =====================================================================================
+`ifdef SH4_PIPE
+  // rp_wait is itself registered. Never feed this combinationally to issue.
+  wire         rh_r = replay_hold;
+`else
   logic        rh_r;                      // replay_hold, registered
   always_ff @(posedge clk) rh_r <= replay_hold;
+`endif
   // The replayed instruction is fetched and decoded again at once (the redirect of rp_v) and waits in the issue register until the memory side
   // lets go (rp_wait holds only the issue): Chaos 0 snapshots -1 % of the CPU's clocks.
   localparam bit RPE = 1'b1;
@@ -1050,6 +1376,10 @@ module sh4_core
   logic [31:0] tgt_f;
   logic [2:0]  off_r, enq_n;
   logic [15:0] hw [4];
+`ifdef SH4_PIPE
+  // Select the target and the I-cache index in pairs. The three pair
+  // enables are mutually exclusive, including on a replay of a branch.
+`else
   always_comb begin
     // priority: exception > replay > EX redirect > ISS redirect
     fe_redir = 1'b1;
@@ -1062,8 +1392,27 @@ module sh4_core
     else if (d_go)                   tgt_f = rr_id_tgt;
     else begin                       tgt_f = 32'd0; fe_redir = 1'b0; end
   end
+`endif
   function automatic logic [4:0] hx(input logic [31:0] a); return a[HXL+4 -: 5] ^ a[HXL+9 -: 5]; endfunction
   logic [4:0] tgt_hx;
+`ifdef SH4_PIPE
+  wire pick_x = x_fire | rp_v | (~rr_e_v & ~rr_i_v & rp_fe & ~rh_r);
+  wire pick_e = ~(x_fire | rp_v) & (rr_e_v | rr_i_v);
+  wire pick_q = ~(x_fire | rp_v | rr_e_v | rr_i_v | (rp_fe & ~rh_r)) & (rr_q_v | d_go);
+  wire [36:0] red_x = x_fire ? {hx(x_tgt), x_tgt} : {hx(rp_pc), rp_pc};
+  wire [36:0] red_e = rr_e_v ? {hx(rr_e_tgt), rr_e_tgt} : {hx(e.va), e.va};
+  wire [36:0] red_q = rr_q_v ? {hx(rr_q_tgt), rr_q_tgt} : {hx(rr_id_tgt), rr_id_tgt};
+  // Only the execute/issue or queue/decode pair can issue a fetch
+  // during a redirect. The exception and replay PC never use the
+  // incremented address. Start the increment before d_go is known.
+  wire [28:0] fast_base = (rr_e_v | rr_i_v) ? red_e[31:3] : red_q[31:3];
+  // A redirect flushes the queue regardless of which source wins.
+  // Keep the target priority encoder out of the flush condition.
+  assign fe_redir = x_fire | rp_v | rr_e_v | rr_i_v | (rp_fe & ~rh_r) | rr_q_v | d_go;
+  assign {tgt_hx, tgt_f} = ({37{pick_x}} & red_x) |
+                            ({37{pick_e}} & red_e) |
+                            ({37{pick_q}} & red_q);
+`else
   always_comb begin                     // (tgt_f's priority, on each candidate's hx)
     if (x_fire)                      tgt_hx = hx(x_tgt);
     else if (rp_v)                   tgt_hx = hx(rp_pc);
@@ -1074,12 +1423,17 @@ module sh4_core
     else if (d_go)                   tgt_hx = hx(rr_id_tgt);
     else                             tgt_hx = 5'd0;
   end
+`endif
   assign d_go     = rr_d_v & (~rr_d_dly | dqds);
 `ifdef SH4_EARLY
 `ifdef VERILATOR
   logic [31:0] rr_ref;
   always_ff @(posedge clk) begin
+`ifdef SH4_PIPE
+    if (dec_take && d_ent.pred && !dec_ds) rr_ref <= d_redirect;
+`else
     if (dec_take && d_ent.pred && !dec_ds) rr_ref <= d_rel;
+`endif
     if (!rst_any && rr_d_v && (rr_ref !== rr_id_tgt || (rr_d_dly && !dec_ds)))
       $error("sh4: early DEC target changed while valid");
   end
@@ -1100,7 +1454,18 @@ module sh4_core
   // request goes out (one would be stale anyway: the flush starts), so a fetch never carries an address its request did not choose
   assign fe_fast_a = (rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~tgt_fault;
   assign fe_fast   = fe_fast_a & ~x_start;
+`ifdef SH4_PIPE
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && fe_fast && fast_base != tgt_f[31:3])
+    $error("fast redirect base differs from selected target");
+`endif
+`endif
   assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_fe & ~x_start);
+`ifdef SH4_PIPE
+  // Candidate from the registered redirects. If x_start cancels it,
+  // if_req is low, so the cache cannot accept a replacement.
+  assign if_redirect = fe_fast_a;
+`endif
   assign if_addr   = fe_fast_a ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
   assign if_hx     = fe_fast_a ? tgt_hx : hx({fa, 3'b000});
 `ifdef VERILATOR
@@ -1129,7 +1494,14 @@ module sh4_core
   wire [1:0]         bt_pos  = bt_rq[3:2];
   wire               bt_str  = bt_rq[1];
   assign bt_ent_hit = bt_rq[0] & (bt_tag == fa[28:BTB_IB]) & (bt_pos >= f_off);
+`ifdef SH4_PIPE
+  // During a slot replay keep delayed prediction in decode. A fetch
+  // redirect here also tags the branch as taken, bypassing rp_arm in DQ.
+  wire bt_replay = rp_arm & bt_dly;
+  assign bt_use = BTBE & bt_stab & bt_ent_hit & sr_md & ~bt_swp & (bt_n != 2'd2) & ~bt_sp_v & ~bt_replay;
+`else
   assign bt_use = BTBE & bt_stab & bt_ent_hit & sr_md & ~bt_swp & (bt_n != 2'd2) & ~bt_sp_v;
+`endif
   wire [31:1] bt_hp_t = bt_sp_v ? bt_sp_t : bt_tgt;
   assign bt_p3  = bt_use & bt_dly & (&bt_pos);
   assign bt_hop = bt_sp_v | (bt_use & ~bt_p3);
@@ -1163,13 +1535,39 @@ module sh4_core
       default: qt_enq = qt_pz + QB'(3'd1);
     endcase
   end
+`ifdef SH4_PIPE
+  // The cache has one lookup slot. Accepting a redirect replaces that slot
+  // even when the discarded lookup missed and produced no response.
+  // IC_STREAM can also return a beat and accept its successor together.
+  assign f_infl_n  = (if_req & if_ready) ? 3'd1 : if_rvalid ? 3'd0 : f_infl;
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any) begin
+    if (f_infl > 3'd1 || f_stale > f_infl) $error("invalid I-cache credits");
+    if (if_rvalid && f_infl != 3'd1) $error("unexpected I-cache response");
+    if (if_req && if_ready && f_infl != 3'd0 && !if_rvalid && !fe_fast) $error("invalid I-cache replacement");
+  end
+`endif
+`else
   assign f_infl_n  = f_infl + {2'b00, (if_req & if_ready)} - {2'b00, if_rvalid};
+`endif
   assign pzw       = pz_pend | pz_seq;
   // dec_take = dq_v & (~ib0.v | iss) & ~srw_pend & sz_ok & ~(fe_redir & ~dq_keep) & ~x_busy & ~x_start & ~rp_fe & ~rp_v, as two terms apart (dtn0: the
   // issue register is empty; dtn1: it issues unless held or stalled) and the late terms (the redirect, the hold, the stall) at the end: one LUT behind them
   wire dtb  = dq_v & ~srw_pend & sz_ok & ~x_busy & ~rp_fe & ~rp_v;
+`ifdef SH4_PIPE
+  assign ib_take = dec_take;
+`endif
   wire dtn0 = dtb & ~ib0.v;
+`ifdef SH4_PIPE
+  // Prepare the next decode in parallel with redirect arbitration. A
+  // replay blocks dtb. An EX/ISS redirect kills decode unless kd
+  // retains the slot, in which case a valid IB0 must itself be the
+  // kept delay slot (k0). Actual execution still uses the full iss_b.
+  wire dq_ready = ib0.v & ~x_busy & ~sleep_q & ~fp_ser_act & ~rp_wait;
+  wire dtn1 = dtb & dq_ready;
+`else
   wire dtn1 = dtb & iss_b;
+`endif
   wire dt_r = fe_redir & ~dq_keep;
   assign dec_take  = ~dt_r & ~x_start & (dtn0 | (dtn1 & ~irq_hold & ~stall));
   logic dq_load;
@@ -1179,6 +1577,12 @@ module sh4_core
   //  DQ registers' enables through byp: x_cnt -> dr_xflush -> byp -> dq_load_nx -> fpc was a worst path)
   assign byp       = if_rvalid & (f_stale == 3'd0) & (qc == '0) & ~pzw;
   wire  dq_pb = ((qc != '0) | byp);
+`ifdef SH4_PIPE
+  // If DQ accepts a word when the queue is empty, it must come from
+  // this clock's response. Drive the data muxes from the count. Keep
+  // response validity, replay and reset on the original enables.
+  wire pick_response = (qc == '0);
+`endif
   wire dql0 = dq_pb & (~dq_v | (dtn0 & d_last));         // (dq_load without the late terms: nothing leaves DQ unless the issue register is empty)
   wire dql1 = dq_pb & dtn1 & d_last;                     // (... and what the issue adds when neither the hold nor the stall is there)
   assign dq_load   = ~fe_redir & ~x_start & (dql0 | (dql1 & ~irq_hold & ~stall));
@@ -1187,6 +1591,12 @@ module sh4_core
   logic dec_take_nx, dq_load_nx;
   assign dec_take_nx = ~dt_r & (dtn0 | (dtn1 & ~irq_hold & ~stall));
   assign dq_load_nx  = ~fe_redir & (dql0 | (dql1 & ~irq_hold & ~stall));
+`ifdef SH4_PIPE
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && dq_load_nx && (byp !== pick_response))
+    $error("sh4_core: invalid fetch source on queue advance");
+`endif
+`endif
   // the queue count: the four candidates from registers (the response's offset, pzw), the late terms (the response flag, iss, the decode's last step) only choose.
   // qk_*: stays (+ the response's halfwords, + pzw); qd_*: one leaves. Written as lookups on qc, pzw and the offset (no "- 1" of an expression: the mapper
   // turned "late ? x - 1 : x" into a chain of four LUTs behind d_last)
@@ -1227,20 +1637,48 @@ module sh4_core
   wire qc_ok   = qc_resp ? (qc_nz | ~pzw) : qc_nz;
   wire dc_q0 = ~dq_v;                              // (dc_i0 / dc_i1 for d_last = 0 ...)
   wire dc_q1 = ~dq_v | dt_base;
+`ifdef SH4_PIPE
+  wire dc_q2 = ~dq_v | dtn0;         // (... dc_i0 for d_last = 1; dc_i1 for d_last = 1 is dc_q1)
+`else
   wire dc_q2 = ~dq_v | (dt_base & ~ib0.v);         // (... dc_i0 for d_last = 1; dc_i1 for d_last = 1 is dc_q1)
+`endif
   wire lv_l0 = qc_ok & dc_q0;                      // d_last = 0: dc_i0 = dc_i1 = ~dq_v
+`ifdef SH4_PIPE
+  // Redirects clear qc before this candidate can be consumed.
+  wire dq_advance = dq_ready & ~irq_hold & ~stall;
+  wire lv_l1 = qc_ok & (dq_advance ? dc_q1 : dc_q2); // d_last = 1
+`else
   wire lv_l1 = qc_ok & (iss ? dc_q1 : dc_q2);      // d_last = 1
+`endif
   (* keep *) wire [QB:0] qc_nx_l0 = lv_l0 ? qc_nx_d : qc_nx_k;
   (* keep *) wire [QB:0] qc_nx_l1 = lv_l1 ? qc_nx_d : qc_nx_k;
+`ifdef SH4_PIPE
+  wire [QB:0] qc_nx_base = d_last ? qc_nx_l1 : qc_nx_l0;
+  wire [QB:0] qc_nx = qc_nx_base - (QB+1)'(wide_pop && dq_load_nx);
+`else
   wire [QB:0] qc_nx = d_last ? qc_nx_l1 : qc_nx_l0;
+`endif
 `ifdef VERILATOR
   always_ff @(posedge clk) if (!rst_any && (x_busy_q != (x_cnt != 2'd0) || x_fire_q != (x_cnt == 2'd1))) $error("x_busy / x_fire registers disagree with x_cnt");
+`ifdef SH4_PIPE
+  always_ff @(posedge clk) if (!rst_any) begin
+    if (hz_cr_q != (|(cr_r_u & cr_w_e) | |(mem_cr_reads(ib0) & cr_w_m)))
+      $error("control-register hazard register disagrees");
+    if (ib0.v && ib0.f_wn && ib0.f_ru && !(u.fp && (u.fop == F_FLOAT || u.fop == F_STS)))
+      $error("unexpected late FPUL consumer");
+  end
+`else
   always_ff @(posedge clk) if (!rst_any && hz_cr_q != |(cr_r_u & (cr_w_e | cr_w_m))) $error("control-register hazard register disagrees");
+`endif
   logic x_start_q; always_ff @(posedge clk) x_start_q <= x_start | rp_v;
   always_ff @(posedge clk) if (!rst_any && !x_start_q && ib0.v && ib0.h_shd && (((m_p1.en & (m_p1.idx == ib0.pb)) | (ex_w0 & (e.pw0 == ib0.pb))) != ((m_p1.en & shd_a_q) | shd_b_q))) $error("shift-amount hazard registers disagree");
   always_ff @(posedge clk) if (!rst_any && !x_start_q && ib0.v && (e_ldw & ((u.use_a && ib0.pa == e_ldi) | (u.use_b && ib0.pb == e_ldi) | (u.use_r0 && ib0.pr == e_ldi))) != hz_ld_q) $error("load-use hazard register disagrees");
   always_ff @(posedge clk) if (!rst_any && !x_start && !fe_redir &&
+`ifdef SH4_PIPE
+      (qc_nx != qc - (QB+1)'(dq_load) - (QB+1)'(wide_pop && dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw)))
+`else
       (qc_nx != qc - (QB+1)'(dq_load) + (QB+1)'(enq_n) + (QB+1)'(pzw)))
+`endif
     $error("queue count candidates disagree");
 `endif
   function automatic logic dly_of(input logic [15:0] x);      // delayed branch (flat from the opcode)
@@ -1248,12 +1686,37 @@ module sh4_core
              (x[15:12] == 4'h0 && x[7:0] == 8'h23) | (x[15:12] == 4'h0 && x[7:0] == 8'h03) |                // BRAF BSRF
              (x[15:12] == 4'h4 && (x[7:0] == 8'h2B || x[7:0] == 8'h0B)) | (x == 16'h000B) | (x == 16'h002B);  // JMP JSR RTS RTE
   endfunction
+`ifdef SH4_PIPE
+  wire [15:0] half0 = be_m ? bswap16(if_half0) : if_half0;
+  wire [15:0] half1 = be_m ? bswap16(if_half1) : if_half1;
+  wire [15:0] first_hw = if_second ? half1 : half0;
+  assign ld_ir = pick_response ? first_hw : q_h[qh];
+`ifdef DQ_PRE
+  function automatic logic [4:0] predecode(input logic [15:0] x);
+    return {seq_of(x, 1'b0), (x[15:12] == 4'hF && x[3:0] >= 4'h6 && x[3:0] <= 4'hC), seq_lastidx(x)};
+  endfunction
+  // Keep the way select after the two decoders. The tag comparisons can
+  // finish while the data RAMs supply both possible instructions.
+  (* keep *) wire [4:0] pre0 = predecode(half0);
+  (* keep *) wire [4:0] pre1 = predecode(half1);
+`endif
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && if_rvalid && first_hw != hw[off_r[1:0]])
+    $error("I-cache first halfword disagrees with response");
+`endif
+  assign ld_pz = pick_response ? 1'b0 : q_pz[qh];
+  logic ld_bf, ld_bs;                                         // BTB flags of the halfword loaded now
+  assign ld_bf = BTBE & (pick_response ? (r_bfl & (off_r[1:0] == r_bpos)) : q_bf[qh]);
+  assign ld_bs = BTBE & (pick_response ? r_str : q_bs[qh]);
+  assign ld_jp = BTBE & (pick_response ? (r_jp & (off_r[1:0] == r_last)) : q_jp[qh]);
+`else
   assign ld_ir = byp ? hw[off_r[1:0]] : q_h[qh];
   assign ld_pz = byp ? 1'b0 : q_pz[qh];
   logic ld_bf, ld_jp, ld_bs;                                         // BTB flags of the halfword loaded now
   assign ld_bf = BTBE & (byp ? (r_bfl & (off_r[1:0] == r_bpos)) : q_bf[qh]);
   assign ld_bs = BTBE & (byp ? r_str : q_bs[qh]);
   assign ld_jp = BTBE & (byp ? (r_jp & (off_r[1:0] == r_last)) : q_jp[qh]);
+`endif
   assign ld_ds = dq_v ? dly_of(dq_ir) : dec_ds;               // the halfword loaded now is a delay slot
   // (from the queue only: a halfword that comes straight from a response is predicted in DEC)
   assign dq_after_dp = (dec_take & d_ent.pred & ~dec_ds & ~dq_qp & ~dq_bf) | rr_d_v;
@@ -1263,6 +1726,26 @@ module sh4_core
     for (int j = 0; j < 4; j++) hw[j] = be_m ? bswap16(if_rdata[16*j +: 16]) : if_rdata[16*j +: 16];
   end
 
+`ifdef SH4_PIPE
+
+  // One update per conditional branch. Transport the observed counter
+  // with the instruction, avoiding a third read for the saturating update.
+  always_ff @(posedge clk) begin
+    if (bht_wv) begin bht_a[bht_wa] <= bht_wd; bht_b[bht_wa] <= bht_wd; end
+    bht_ra_q <= bht_a[bht_ra];
+    bht_rb_q <= bht_b[bht_rb];
+    bht_previous <= bht_wd;
+    bht_forward_a <= bht_collision;
+    bht_forward_b <= bht_wv && (bht_wa == bht_rb);
+    bht_wv <= br_v & br_cond & ~rst_any;
+    bht_wa <= bht_index(e.pc[2*BHT_W:1]);
+    bht_wd <= bht_update(bht_ex, br_taken);
+    bht_advance <= dq_load_nx;
+    if (bht_advance) bht_hold <= bht_now;
+    if (dec_take_nx) bht_ib <= bht_dec;
+    bht_ex <= bht_ib;
+  end
+`endif
 
   // BTB: the entry's write (a clock after the branch is in EX), the target FIFO, the sweep, the lookup's validity
   generate if (BTBE) begin : g_btbc
@@ -1338,11 +1821,19 @@ module sh4_core
   logic ib0_vn;
   wire ev_nx = iss & ~x_start & ~rp_v;                 // EX / MEM hold a valid bundle in the next clock
   wire mv_nx = e.v & ~e_kill & ~x_start & ~rp_v;
+`ifdef SH4_PIPE
+  assign ib0_vn = ib_take ? 1'b1 : ib_flush ? (k0 & ~iss & ib0.v) : (ib0.v & ~iss);
+`else
   assign ib0_vn = dec_take ? 1'b1 : ib_flush ? (k0 & ~iss & ib0.v) : (ib0.v & ~iss);
+`endif
 
 `ifdef SH4_EARLY
   // Compare both candidates before the late issue decision. r_ld is the
+`ifdef SH4_PIPE
+  // registered ib_take, and e.v already includes the exception and replay flushes.
+`else
   // registered dec_take, and e.v already includes the exception and replay flushes.
+`endif
   logic shd_a_ld, shd_a_hold, shd_b_ld;
   assign shd_a_q = r_ld ? shd_a_ld : shd_a_hold;
   assign shd_b_q = r_ld & e.v & shd_b_ld;
@@ -1366,24 +1857,48 @@ module sh4_core
       rr_e_v <= 1'b0; rr_i_v <= 1'b0; rr_keep <= 1'b0; rp_v <= 1'b0; rp_wait <= 1'b0; rp_arm <= 1'b0; dq_res <= 1'b0; dstep <= 3'd0; rr_d_v <= 1'b0; rr_q_v <= 1'b0;
     end else begin
       // ---------------------------------------------------------------- pipeline registers
+`ifdef SH4_PIPE
+      if (ib_take) ib0 <= d_ent;
+`else
       if (dec_take) ib0 <= d_ent;
+`endif
       // the load-use hazard of the next clock: EX holds this clock's issue (its destination, ib0.pw1, if it is a load) and ib0 the
+`ifdef SH4_PIPE
+      // instruction DEC hands over now; both are known here, the late `iss` and `ib_take` only choose
+      hz_ld_q <= iss & ~x_start & ~rp_v & u.wr1 & ~ib0_ex & ib_take &
+`else
       // instruction DEC hands over now; both are known here, the late `iss` and `dec_take` only choose
       hz_ld_q <= iss & ~x_start & ~rp_v & u.wr1 & ~ib0_ex & dec_take &
+`endif
                  ((d_ent.u.use_a && d_ent.pa == ib0.pw1) | (d_ent.u.use_b && d_ent.pb == ib0.pw1) | (d_ent.u.use_r0 && d_ent.pr == ib0.pw1));
       // the shift-amount hazard of the next clock: the register ib0 will hold (the one DEC hands over, or the one it holds), against the
       // port MEM will have (EX's now: mp1_n.idx) and against EX's next write (this clock's issue)
       // the control-register hazard of the next clock: the register ib0 will hold (DEC's or its own) reads, against what EX will hold (this clock's issue)
+`ifdef SH4_PIPE
+      // and what MEM will hold (EX's now); the late `iss` and `ib_take` only choose
+      hz_cr_q <= (ib_take ? (|(d_ent.crm & cr_wmask(u)) & ev_nx) | (|(mem_cr_reads(d_ent) & e.cwm) & mv_nx)
+                           : (|(ib0.crm & cr_wmask(u)) & ev_nx) | (|(mem_cr_reads(ib0) & e.cwm) & mv_nx));
+`else
       // and what MEM will hold (EX's now); the late `iss` and `dec_take` only choose
       hz_cr_q <= (dec_take ? (|(d_ent.crm & cr_wmask(u)) & ev_nx) | (|(d_ent.crm & e.cwm) & mv_nx)
                            : (|(ib0.crm & cr_wmask(u)) & ev_nx) | (|(ib0.crm & e.cwm) & mv_nx));
+`endif
 `ifdef SH4_EARLY
       shd_a_ld <= (mp1_n.idx == d_ent.pb);
       shd_a_hold <= (mp1_n.idx == ib0.pb);
+`ifdef SH4_PIPE
+      shd_b_ld <= e_n.u.wr0 & ~ib0_ex & (d_ent.pb == e_n.pw0);
+`else
       shd_b_ld <= u.wr0 & ~ib0_ex & (d_ent.pb == ib0.pw0);
+`endif
+`else
+`ifdef SH4_PIPE
+      shd_a_q <= (mp1_n.idx == (ib_take ? d_ent.pb : ib0.pb));
+      shd_b_q <= iss & ~x_start & ~rp_v & e_n.u.wr0 & ~ib0_ex & ib_take & (d_ent.pb == e_n.pw0);
 `else
       shd_a_q <= (mp1_n.idx == (dec_take ? d_ent.pb : ib0.pb));
       shd_b_q <= iss & ~x_start & ~rp_v & u.wr0 & ~ib0_ex & dec_take & (d_ent.pb == ib0.pw0);
+`endif
 `endif
       ib0.v <= ib0_vn;
       if (x_start) ib0.pr <= 5'd23;             // R15 is read through the R0 port for SGR (ib0 is discarded at x_fire)
@@ -1414,7 +1929,11 @@ module sh4_core
 `else
       if (dec_take & d_ent.pred & ~dec_ds)
 `endif
+`ifdef SH4_PIPE
+        rr_id_tgt <= d_redirect;
+`else
         rr_id_tgt <= d_rel;                      // (the decoder's PC-relative address: pc + 4 + the displacement)
+`endif
       // (a BT / BF without slot is predicted from DQ unless it came straight from a response: then here)
       if (dec_take & d_ent.pred & ~dec_ds & (dp.dly | ~dq_qp) & ~(BTBE & dq_bf)) begin rr_d_v <= 1'b1; rr_d_dly <= dp.dly; end
       else if (fe_redir | x_start) rr_d_v <= 1'b0;         // acted on, or the branch was flushed by an older redirect
@@ -1530,10 +2049,15 @@ module sh4_core
       else if (dec_take_nx && d_last) dq_bf <= 1'b0;
 `ifdef FPC_SEL
 `ifdef DQ_PRE
+`ifdef SH4_PIPE
+      if (dq_load_nx) begin       // (both sources of ld_ir, selected by queue occupancy)
+        {dq_sqa,dq_sqb,dq_lidx} <= pick_response ? (if_second ? pre1 : pre0) : predecode(q_h[qh]);
+`else
       if (dq_load_nx) begin       // (each decoded on both sources of ld_ir, the late select (byp) last)
         dq_sqa  <= byp ? seq_of(hw[off_r[1:0]], 1'b0) : seq_of(q_h[qh], 1'b0);
         dq_sqb  <= byp ? ((hw[off_r[1:0]][15:12] == 4'hF) && (hw[off_r[1:0]][3:0] >= 4'h6) && (hw[off_r[1:0]][3:0] <= 4'hC)) : ((q_h[qh][15:12] == 4'hF) && (q_h[qh][3:0] >= 4'h6) && (q_h[qh][3:0] <= 4'hC));
         dq_lidx <= byp ? seq_lastidx(hw[off_r[1:0]]) : seq_lastidx(q_h[qh]);
+`endif
       end
 `endif
       if (dq_load_nx) begin dq_ir <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc; end     // (the data registers: the late select only; they mean nothing while dq_v is 0)
@@ -1551,14 +2075,22 @@ module sh4_core
       end
 `ifdef FPC_SEL
       // FPC_SEL (docs/fps15.md): the fetch pc as one last-level select: the late dq_load_nx (behind the FPU's hazard and the stall) picks between the next-line / BTB value and the held / redirect one (formed apart)
+`ifdef SH4_PIPE
+      fpc <= (dq_load_nx & ~x_start) ? ((BTBE & ld_jp) ? bt_head : fpc_step) : ((fe_redir & ~x_start) ? tgt_f : fpc);
+`else
       fpc <= (dq_load_nx & ~x_start) ? ((BTBE & ld_jp) ? bt_head : fpc + 32'd2) : ((fe_redir & ~x_start) ? tgt_f : fpc);
+`endif
 `endif
       if (x_start) begin
         f_halt <= 1'b1; pz_pend <= 1'b0; qc <= '0; qt <= qh;
       end else begin
         if (fe_redir) begin
           f_halt <= tgt_fault; pz_pend <= tgt_fault;
+`ifdef SH4_PIPE
+          if (fe_fast & if_ready) begin fa <= fast_base + 29'd1; f_off <= 2'd0; end
+`else
           if (fe_fast & if_ready) begin fa <= tgt_f[31:3] + 29'd1; f_off <= 2'd0; end
+`endif
           else begin fa <= tgt_f[31:3]; f_off <= tgt_f[2:1]; end
 `ifndef FPC_SEL
           fpc <= tgt_f;
@@ -1571,9 +2103,17 @@ module sh4_core
             else begin fa <= fa + 29'd1; f_off <= 2'd0; end
           end
 `ifdef FPC_SEL
+`ifdef SH4_PIPE
+          qh <= qh + (dq_load_nx ? (wide_pop ? QB'(2) : QB'(1)) : QB'(0));
+`else
           qh <= qh + QB'(dq_load_nx);
+`endif
+`else
+`ifdef SH4_PIPE
+          qh <= qh + (dq_load_nx ? (wide_pop ? QB'(2) : QB'(1)) : QB'(0)); if (dq_load_nx) fpc <= (BTBE & ld_jp) ? bt_head : fpc_step;
 `else
           qh <= qh + QB'(dq_load_nx); if (dq_load_nx) fpc <= (BTBE & ld_jp) ? bt_head : fpc + 32'd2;
+`endif
 `endif
           // (= qc - dq_load + enq_n + pzw; x_start and the redirects are handled above)
           qc <= qc_nx;
