@@ -23,7 +23,7 @@ check_macros "$cpu" || exit 1
 defs="$(printf '+define+%s ' $cpu)"
 make -C sim -B build_sb/Vsh4_core build_x/Vsh4_top XDEF="$defs"
 export WORK="$(mktemp -d)"
-SIM="$PWD/sim/build_x/Vsh4_top" tools/run_sys.sh tests/asm/pair_*.S tests/asm/fp_fwd_mlab.S tests/asm/forwarding/*.S
+SIM="$PWD/sim/build_x/Vsh4_top" tools/run_sys.sh tests/asm/pair_*.S tests/asm/pipeline/btb_rewrite.S tests/asm/fp_fwd_mlab.S tests/asm/forwarding/*.S
 sim/build_x/Vsh4_top "$WORK/pair_irq/t.bin" +cache +bgap=4 +ilat=3 +dwait=20 +irq=1800,5,2a0 +pair_stats
 case "$profile" in paired|scalar) make -C sim/fpu check-div8 ;; esac
 MAXDEF="$defs" tools/max_check.sh full
@@ -59,6 +59,7 @@ Both instructions issue in order. A stalled head holds the pair. A replay or exc
 
 ## Directed cases
 
+* `pipeline/btb_rewrite.S` replaces a taken BRA in P2 with a BT to another target. The old slot must not run. In the pipelined profiles the BTB ignores P2 and P4 fetches and stays invalid with instruction caching disabled. An instruction-cache invalidate blocks prediction on the first cycle of the sweep. The sweep advances on the final micro-op of each instruction reaching EX so a stalled, previously fetched branch cannot repopulate a cleared entry. Cacheable code changes still require software to invalidate the instruction cache.
 * `pair_deps.S` checks forwarded operands, load destinations, store data, bank selection, delay slots and indexed floating-point moves.
 * `pair_fault.S` verifies the value observed by a synchronous exception handler, the saved instruction address and the result after resuming.
 * `pair_irq.S` checks loop counts and memory writes across an interrupt, a bank switch and exception return. The direct invocation above also exercises burst gaps and random stalls.

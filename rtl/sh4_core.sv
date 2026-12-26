@@ -1678,7 +1678,17 @@ module sh4_core
   // During a slot replay keep delayed prediction in decode. A fetch
   // redirect here also tags the branch as taken, bypassing rp_arm in DQ.
   wire bt_replay = rp_arm & bt_dly;
+`ifdef BTB
+`define SH4_PIPE_BTB
+  // A flagged branch suppresses decode's redirect. P2 and P4 can
+  // change without an I-cache invalidation, so use the fetched opcode
+  // for those regions. Block new predictions on the sweep trigger too.
+  wire bt_uncached = fa[28] & fa[26];  // if_addr[31:29] is 101 or 111
+  assign bt_use = BTBE & bt_stab & bt_ent_hit & sr_md & ~bt_swp & (bt_n != 2'd2) & ~bt_sp_v &
+                  ~bt_replay & ~bt_uncached & ~btb_inv;
+`else
   assign bt_use = BTBE & bt_stab & bt_ent_hit & sr_md & ~bt_swp & (bt_n != 2'd2) & ~bt_sp_v & ~bt_replay;
+`endif
 `else
   assign bt_use = BTBE & bt_stab & bt_ent_hit & sr_md & ~bt_swp & (bt_n != 2'd2) & ~bt_sp_v;
 `endif
@@ -2117,7 +2127,14 @@ module sh4_core
       // (a strong entry that was wrong becomes weak: rewritten as the taken case's data with the strength cleared)
       bt_wd <= {e.pc[31:BTB_IB+3], br_tgt_act[31:1], e.u.dly, e.pc[2:1], br_taken, 1'b1};
       bt_wi <= br_v & bt_kind & (br_taken | (br_cond & e.bf & e.bs)) & ~x_start & ~rp_v & ~rst_any;
+`ifdef SH4_PIPE_BTB
+      // The M10K has no read-during-write guarantee. Discard a lookup
+      // that collides with training or the final invalidation write.
+      bt_stab <= ~(if_req & if_ready) & ~fe_redir & ~x_start & ~rst_any &
+                 ~(bt_we & (fa[BTB_IB-1:0] == bt_wa_m));
+`else
       bt_stab <= ~(if_req & if_ready) & ~fe_redir & ~x_start & ~rst_any;
+`endif
       if (rst_any | x_start | fe_redir) bt_sp_v <= 1'b0;
       else if (if_req & if_ready) begin
         bt_sp_v <= bt_use & bt_p3 & ~bt_sp_v;                                   // (a delayed branch in a window's last halfword: its slot window is the next request)
@@ -2125,7 +2142,17 @@ module sh4_core
       end
       if (rst_any) begin bt_swp <= 1'b1; bt_sw <= '0; end                          // (the sweep after a reset clears the RAM)
       else if (btb_inv) begin bt_swp <= 1'b1; bt_sw <= '0; end
+`ifdef SH4_PIPE_BTB
+      // A fetched branch can wait for its delay slot throughout an
+      // I-cache sweep. Count final micro-ops so that all pre-invalidate
+      // instructions drain before training resumes, even under stalls.
+      else if (bt_swp && e.v && e.last) begin bt_sw <= bt_sw + 1'b1; if (&bt_sw) bt_swp <= 1'b0; end
+`else
       else if (bt_swp) begin bt_sw <= bt_sw + 1'b1; if (&bt_sw) bt_swp <= 1'b0; end
+`endif
+`ifdef SH4_PIPE_BTB
+`undef SH4_PIPE_BTB
+`endif
       // (a two-entry ring: a push writes the entry the write pointer names, a pop only moves the read pointer: the late pop (the decode's last step) reaches three flip-flops)
       if (rst_any | x_start | fe_redir) begin bt_n <= 2'd0; bt_wp <= 1'b0; bt_rp <= 1'b0; end
       else begin

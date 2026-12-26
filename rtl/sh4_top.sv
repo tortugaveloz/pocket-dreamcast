@@ -48,6 +48,9 @@ module sh4_top #(
   assign rst = ~rst_n | ~man_rst_n;
 
 `ifdef BTB
+ `ifdef SH4_PIPE
+  `define SH4_PIPE_BTB
+ `endif
   localparam bit BTBE = 1'b1; localparam int TGW = 8;           // the fetch unit's branch target buffer (docs/fps15.md)
  `ifdef BTB_IB
   localparam int BTB_IB = `BTB_IB;
@@ -80,7 +83,14 @@ module sh4_top #(
     .if_redirect,
     .if_half0, .if_half1, .if_second,
 `endif
+`ifdef SH4_PIPE_BTB
+`undef SH4_PIPE_BTB
+    // The BTB remembers taken instructions across fetches. Keep it
+    // invalid while instruction caching is off, even in P0 and P1.
+    .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag, .btb_inv(ici_pulse | oc_inv | ~ccr_ice),
+`else
     .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag, .btb_inv(ici_pulse | oc_inv),
+`endif
     .dr_req, .dr_st, .dr_addr, .dr_size, .dr_regpg, .dr_mv, .dr_done, .dr_xflush, .dr_data, .dr_miss, .replay_hold,
     .dw_req, .dw_addr, .dw_data, .dw_be, .dw_op, .dw_full, .dw_sqbusy, .dw_sqsel,
     .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata,

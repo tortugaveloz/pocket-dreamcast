@@ -1134,7 +1134,21 @@ module sh4_icache #(
 `ifdef IC_ACLS
   logic        a_acls;                                                    // IC_ACLS: the address class (not P2, not P4) of the request in flight, a register of its own (a_addr[31:29] -> a_cacheable -> the response's data mux -> DQ_PRE's decode was a worst path)
   always_ff @(posedge clk) if (if_req && if_ready) a_acls <= (if_addr[31:29] != 3'b101) && (if_addr[31:29] != 3'b111);
+`ifndef SH4_PIPE
   assign a_cacheable = ice && a_acls;
+`elsif BTB
+  // An eight-bit tag may already commit fetch to a predicted target.
+  // Keep the cache mode that applied when that request was accepted.
+  generate if (TGW == 8) begin : g_tagged_ice
+    logic a_ice;
+    always_ff @(posedge clk) if (if_req && if_ready) a_ice <= ice;
+    assign a_cacheable = a_ice && a_acls;
+  end else begin : g_live_ice
+    assign a_cacheable = ice && a_acls;
+  end endgenerate
+`else
+  assign a_cacheable = ice && a_acls;
+`endif
 `else
   assign a_cacheable = ice && (a_addr[31:29] != 3'b101) && (a_addr[31:29] != 3'b111);
 `endif
